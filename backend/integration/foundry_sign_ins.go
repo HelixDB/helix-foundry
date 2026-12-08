@@ -183,7 +183,11 @@ func (s *Service) GetFoundrySignIn(
 	}
 	signIn, err := get(ctx)
 	if err == nil && input.Wait {
-		signIn, err = waitWhile(ctx, s, started, signIn, func(si *foundryv1.ConnectorSignIn) bool { return !signInDone(si.GetStatus()) }, get)
+		signIn, err = waitWhile(ctx, s, started, s.Wait, signIn,
+			func(si *foundryv1.ConnectorSignIn) bool { return !signInDone(si.GetStatus()) }, get,
+			func(si *foundryv1.ConnectorSignIn) string {
+				return "Sign-in " + EnumName(si.GetStatus().String(), "CONNECTOR_SIGN_IN_STATUS_")
+			})
 	}
 	if err != nil {
 		return GetFoundrySignInOutput{}, 0, FoundryError(err)

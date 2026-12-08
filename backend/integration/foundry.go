@@ -1068,11 +1068,11 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryAsk,
 			Description: "Answer a question about a business from its Foundry ontology, with every claim citing the entities, facts, rows or document quotes it read: " +
 				"use it, in plain language, for questions about the user's customers, accounts, people, deals, documents or anything else their connected data holds. " +
-				"Waits up to 25 seconds; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget.",
+				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until it is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
-		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish.")
+		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to "+waitWords(s.questionWait())+" for it to finish.")
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
@@ -1709,7 +1709,7 @@ func (s *Service) GetFoundryQuestion(
 // WaitForQuestion waits for the question to be done, or hands it to a task when the call's client
 // takes tasks.
 func (s *Service) WaitForQuestion(ctx context.Context, started time.Time, req *foundryv1.GetFoundryQuestionRequest, question *foundryv1.FoundryQuestion) (*foundryv1.FoundryQuestion, error) {
-	return waitOrTask(ctx, s, started, question, func(q *foundryv1.FoundryQuestion) bool { return !QuestionDone(q.GetStatus()) },
+	return waitOrTask(ctx, s, started, s.questionWait(), question, func(q *foundryv1.FoundryQuestion) bool { return !QuestionDone(q.GetStatus()) },
 		func(ctx context.Context) (*foundryv1.FoundryQuestion, error) {
 			response, err := s.Foundry.GetFoundryQuestion(ctx, req)
 			return response.GetQuestion(), err
@@ -1718,20 +1718,34 @@ func (s *Service) WaitForQuestion(ctx context.Context, started time.Time, req *f
 		func(q *foundryv1.FoundryQuestion) string { return "Question " + q.GetStatus() })
 }
 
+// questionWait is how long ask and get_question wait for a question to end: QuestionWait, else
+// Wait, else defaultFoundryWait.
+func (s *Service) questionWait() time.Duration {
+	return cmp.Or(s.QuestionWait, s.Wait, defaultFoundryWait)
+}
+
+// waitWords is a wait in words, for a tool's description: "25 seconds", "6 minutes".
+func waitWords(d time.Duration) string {
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	}
+	return fmt.Sprintf("%d seconds", d/time.Second)
+}
+
 // waitWhile gets what it waits on again while live holds of it, after each of s.Polls in
 // turn (the last repeating), and returns it as it last stood once live no longer holds or
-// s.Wait has passed since started, the call's start. That bound is hard: the looks run
-// under its deadline, so one in flight at it is cut. A look that fails, cut or not, leaves the
-// last one read, which the agent reads again by calling again. A deadline on ctx ends the wait
-// too, waitDeadlineMargin early so there is time to answer with what was read; only the caller
-// hanging up is an error, since it is the deadline's error that would lose a running question's
-// ID. Ask and get_question always wait; the get tools of a generation, load or sync when asked
-// to.
-func waitWhile[T any](ctx context.Context, s *Service, started time.Time, current T, live func(T) bool, get func(context.Context) (T, error)) (T, error) {
-	duration, polls := s.Wait, s.Polls
-	if duration == 0 {
-		duration = defaultFoundryWait
-	}
+// bound (s.Wait when 0, else defaultFoundryWait) has passed since started, the call's start.
+// That bound is hard: the looks run under its deadline, so one in flight at it is cut. A look
+// that fails, cut or not, leaves the last one read, which the agent reads again by calling again.
+// A deadline on ctx ends the wait too, waitDeadlineMargin early so there is time to answer with
+// what was read; only the caller hanging up is an error, since it is the deadline's error that
+// would lose a running question's ID. After each look, a client that asked for progress (a
+// progressToken) is told what say makes of it, so one that resets its timeout on progress keeps
+// waiting. Ask and get_question always wait; the get tools of a generation, load or sync when
+// asked to.
+func waitWhile[T any](ctx context.Context, s *Service, started time.Time, bound time.Duration, current T, live func(T) bool,
+	get func(context.Context) (T, error), say func(T) string) (T, error) {
+	duration, polls := cmp.Or(bound, s.Wait, defaultFoundryWait), s.Polls
 	if len(polls) == 0 {
 		polls = defaultFoundryPolls
 	}
@@ -1741,6 +1755,11 @@ func waitWhile[T any](ctx context.Context, s *Service, started time.Time, curren
 	}
 	wait, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
+	req, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
+	var token any
+	if req != nil && req.Session != nil && req.Params != nil {
+		token = req.Params.GetProgressToken()
+	}
 	var zero T
 	for look := 0; live(current); look++ {
 		select {
@@ -1759,6 +1778,12 @@ func waitWhile[T any](ctx context.Context, s *Service, started time.Time, curren
 			return current, nil
 		}
 		current = next
+		if token != nil {
+			// Progress is a courtesy: a client that can't take it still gets the answer.
+			_ = req.Session.NotifyProgress(wait, &mcp.ProgressNotificationParams{
+				ProgressToken: token, Progress: float64(look + 1), Message: say(current),
+			})
+		}
 	}
 	return current, nil
 }
@@ -1791,7 +1816,7 @@ func (s *Service) GetFoundryGeneration(
 	}
 	generation, err := get(ctx)
 	if err == nil && input.Wait {
-		generation, err = waitOrTask(ctx, s, started, generation, func(g *foundryv1.OntologyGeneration) bool {
+		generation, err = waitOrTask(ctx, s, started, s.Wait, generation, func(g *foundryv1.OntologyGeneration) bool {
 			return g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED ||
 				g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_RUNNING
 		}, get, generationTask{input.WorkspaceID, input.OntologyID, input.GenerationID},
@@ -1832,7 +1857,7 @@ func (s *Service) GetFoundryLoad(
 	load, err := get(ctx)
 	if err == nil && input.Wait {
 		// A ready load still changes while an extract adds documents to it.
-		load, err = waitOrTask(ctx, s, started, load, func(l *foundryv1.FoundryLoad) bool {
+		load, err = waitOrTask(ctx, s, started, s.Wait, load, func(l *foundryv1.FoundryLoad) bool {
 			return l.GetStatus() == "writing" || slices.ContainsFunc(l.GetJobs(), func(job *foundryv1.FoundryGraphJob) bool {
 				return job.GetStatus() == "queued" || job.GetStatus() == "running"
 			})
@@ -2128,7 +2153,7 @@ func (s *Service) GetFoundrySync(
 		return GetFoundrySyncOutput{}, 0, errCodeNotFound
 	}
 	if err == nil && input.Wait {
-		sync, err = waitOrTask(ctx, s, started, sync, func(sync *foundryv1.ConnectorSync) bool {
+		sync, err = waitOrTask(ctx, s, started, s.Wait, sync, func(sync *foundryv1.ConnectorSync) bool {
 			return sync.GetStatus() == foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED ||
 				sync.GetStatus() == foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING
 		}, get, syncTask{input.WorkspaceID, input.ConnectorID, input.SyncID},

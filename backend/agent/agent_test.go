@@ -891,7 +891,7 @@ func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 	h := &harness{db: &memStore{ontologies: []*model.FoundryOntology{{ID: ontology, WorkspaceID: ws, Name: "Sales graph"}}},
 		model: &scripted{steps: steps}, backend: b, keys: keys}
 	service := (&integration.Service{Foundry: b, Actions: integration.FoundryClients{FoundryServiceClient: b}, Confirmations: &confirmations{},
-		Workflows: b, FoundryURL: "http://localhost:3000", Wait: time.Second, Directory: directory{},
+		Workflows: b, FoundryURL: "http://localhost:3000", Wait: time.Second, QuestionWait: time.Second, Directory: directory{},
 		SampleDatabase: &integration.SampleDatabase{Host: "acme-db", DisableTLS: true}, AgentHosts: true, PublicDashboards: true, Events: true}).ForAgent()
 	h.host = &sessions{service: service}
 	catalog, err := ai.VendoredCatalog()
@@ -1272,7 +1272,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-24", PromptVersion)
+	assert.Equal(t, "assistant-25", PromptVersion)
 }
 
 func TestTitle(t *testing.T) {
@@ -1648,4 +1648,12 @@ func TestAModelsWindowBoundsTheTranscript(t *testing.T) {
 	assert.True(t, f.Permanent)
 	assert.Contains(t, f.Message, "16384 tokens, is too small")
 	assert.Empty(t, h.model.requests)
+}
+
+func TestPromptAsksOnceAndReadsNoMoreThanTheAnswer(t *testing.T) {
+	// helix_foundry_ask waits for its question in process: the prompt doesn't send the model to poll
+	// get_question, nor to read the graph again for what an answer already said.
+	assert.Contains(t, systemPrompt, "It waits for the question to end; only if it comes back not done (done is false), read it with helix_foundry_get_question.")
+	assert.Contains(t, systemPrompt, "don't read the graph again to check it or add to it")
+	assert.NotContains(t, systemPrompt, "until it ends. Use helix_foundry_read_graph for exact records you need yourself")
 }

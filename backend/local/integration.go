@@ -169,6 +169,9 @@ func LocalService(dir *directory.Store, conn *grpc.ClientConn, documents config.
 		Directory: localIntegrationDirectory{dir, directoryv1.NewDirectoryServiceClient(conn)}, Confirmations: directory.Confirmations{Store: dir},
 		Documents: documents, FoundryURL: strings.TrimRight(siteOrigin, "/"), ResourceURI: mcpAudience, Logger: logger, AgentHosts: true,
 		AutomationsOff: !automations,
+		// Its agents ask once and get the answer: the wait ends with the question, telling a
+		// client that asks for progress how it goes.
+		QuestionWait: integration.MaxQuestionWait,
 		// The sample company's tables, in the install's acme-db (local/compose.yaml), which serves no TLS.
 		SampleDatabase: &integration.SampleDatabase{Host: "acme-db", DisableTLS: true},
 	}
