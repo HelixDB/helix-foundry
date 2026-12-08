@@ -5013,6 +5013,56 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions/{id}:rate": {
+      "post": {
+        "operationId": "FoundryService_RateFoundryQuestion",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryQuestionResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceRateFoundryQuestionBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/review-cards": {
       "get": {
         "summary": "The review walk's cards of the ontology's current load, a page at a\ntime in the walk's order: names, held claims and values to decide, or\nfor information.",
@@ -7878,6 +7928,21 @@
         }
       },
       "description": "PutFoundryDataLayoutRequest replaces the layout the caller read:\nFAILED_PRECONDITION when expected_revision is no longer the workspace's."
+    },
+    "FoundryServiceRateFoundryQuestionBody": {
+      "type": "object",
+      "properties": {
+        "rating": {
+          "type": "integer",
+          "format": "int32",
+          "description": "1 to 5."
+        },
+        "note": {
+          "type": "string",
+          "description": "What was right or wrong, at most 2,000 characters; empty for none."
+        }
+      },
+      "description": "RateFoundryQuestionRequest grades an answer: the caller's own rating of an\nanswered or cannot_answer question, 1 (poor) to 5 (excellent), with an\noptional note. A person has one rating per question; rating again replaces\nit. A question still running, failed or cancelled is FAILED_PRECONDITION,\nand a caller who is no person (a service key) INVALID_ARGUMENT."
     },
     "FoundryServiceReadFoundryGraphBody": {
       "type": "object",
@@ -12885,6 +12950,10 @@
         "validAt": {
           "type": "string",
           "description": "The day it is answered as of, YYYY-MM-DD; empty for when it was asked."
+        },
+        "myRating": {
+          "$ref": "#/definitions/v1FoundryQuestionRating",
+          "description": "The caller's own rating of its answer (RateFoundryQuestion); unset until\nthey rate it."
         }
       },
       "description": "FoundryQuestion is one question asked of one load of an ontology. The\nfoundry-ask-worker answers it with the ontology agent's read-only Ask; its\nrun streams events (ListFoundryQuestionEvents), then it ends with a result."
@@ -12947,6 +13016,26 @@
         }
       },
       "description": "FoundryQuestionEvent is one event of a question's run, in order from seq 1."
+    },
+    "v1FoundryQuestionRating": {
+      "type": "object",
+      "properties": {
+        "rating": {
+          "type": "integer",
+          "format": "int32",
+          "description": "1 (poor) to 5 (excellent)."
+        },
+        "note": {
+          "type": "string",
+          "description": "What was right or wrong; empty for none."
+        },
+        "ratedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When they last rated it."
+        }
+      },
+      "description": "FoundryQuestionRating is one person's grade of a question's answer."
     },
     "v1FoundryQuestionResponse": {
       "type": "object",

@@ -566,6 +566,12 @@ service FoundryService {
       body: "*"
     };
   }
+  rpc RateFoundryQuestion(RateFoundryQuestionRequest) returns (FoundryQuestionResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}:rate"
+      body: "*"
+    };
+  }
   rpc StopFoundryLoadEnrichment(StopFoundryLoadEnrichmentRequest) returns (FoundryLoadResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:stop-enrichment"
@@ -2063,6 +2069,21 @@ message CancelFoundryQuestionRequest {
   string workspace_id = 1;
   string ontology_id = 2;
   string id = 3;
+}
+
+// RateFoundryQuestionRequest grades an answer: the caller's own rating of an
+// answered or cannot_answer question, 1 (poor) to 5 (excellent), with an
+// optional note. A person has one rating per question; rating again replaces
+// it. A question still running, failed or cancelled is FAILED_PRECONDITION,
+// and a caller who is no person (a service key) INVALID_ARGUMENT.
+message RateFoundryQuestionRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string id = 3;
+  // 1 to 5.
+  int32 rating = 4;
+  // What was right or wrong, at most 2,000 characters; empty for none.
+  string note = 5;
 }
 
 // DeleteFoundryLoadRequest deletes a ready, partial, failed or delete_failed

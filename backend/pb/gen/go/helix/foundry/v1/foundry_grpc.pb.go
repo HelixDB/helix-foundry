@@ -122,6 +122,7 @@ const (
 	FoundryService_ListFoundryQuestions_FullMethodName                  = "/helix.foundry.v1.FoundryService/ListFoundryQuestions"
 	FoundryService_ListFoundryQuestionEvents_FullMethodName             = "/helix.foundry.v1.FoundryService/ListFoundryQuestionEvents"
 	FoundryService_CancelFoundryQuestion_FullMethodName                 = "/helix.foundry.v1.FoundryService/CancelFoundryQuestion"
+	FoundryService_RateFoundryQuestion_FullMethodName                   = "/helix.foundry.v1.FoundryService/RateFoundryQuestion"
 	FoundryService_StopFoundryLoadEnrichment_FullMethodName             = "/helix.foundry.v1.FoundryService/StopFoundryLoadEnrichment"
 	FoundryService_SendFoundryAgentMessage_FullMethodName               = "/helix.foundry.v1.FoundryService/SendFoundryAgentMessage"
 	FoundryService_ListFoundryAgentThreads_FullMethodName               = "/helix.foundry.v1.FoundryService/ListFoundryAgentThreads"
@@ -402,6 +403,7 @@ type FoundryServiceClient interface {
 	ListFoundryQuestions(ctx context.Context, in *ListFoundryQuestionsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionsResponse, error)
 	ListFoundryQuestionEvents(ctx context.Context, in *ListFoundryQuestionEventsRequest, opts ...grpc.CallOption) (*ListFoundryQuestionEventsResponse, error)
 	CancelFoundryQuestion(ctx context.Context, in *CancelFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
+	RateFoundryQuestion(ctx context.Context, in *RateFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
 	StopFoundryLoadEnrichment(ctx context.Context, in *StopFoundryLoadEnrichmentRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	// The Assistant: a person's conversations with Foundry's own agent, which
 	// reads the workspace with Foundry's tools and prepares actions only that
@@ -1710,6 +1712,16 @@ func (c *foundryServiceClient) CancelFoundryQuestion(ctx context.Context, in *Ca
 	return out, nil
 }
 
+func (c *foundryServiceClient) RateFoundryQuestion(ctx context.Context, in *RateFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryQuestionResponse)
+	err := c.cc.Invoke(ctx, FoundryService_RateFoundryQuestion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) StopFoundryLoadEnrichment(ctx context.Context, in *StopFoundryLoadEnrichmentRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryLoadResponse)
@@ -2645,6 +2657,7 @@ type FoundryServiceServer interface {
 	ListFoundryQuestions(context.Context, *ListFoundryQuestionsRequest) (*ListFoundryQuestionsResponse, error)
 	ListFoundryQuestionEvents(context.Context, *ListFoundryQuestionEventsRequest) (*ListFoundryQuestionEventsResponse, error)
 	CancelFoundryQuestion(context.Context, *CancelFoundryQuestionRequest) (*FoundryQuestionResponse, error)
+	RateFoundryQuestion(context.Context, *RateFoundryQuestionRequest) (*FoundryQuestionResponse, error)
 	StopFoundryLoadEnrichment(context.Context, *StopFoundryLoadEnrichmentRequest) (*FoundryLoadResponse, error)
 	// The Assistant: a person's conversations with Foundry's own agent, which
 	// reads the workspace with Foundry's tools and prepares actions only that
@@ -3237,6 +3250,9 @@ func (UnimplementedFoundryServiceServer) ListFoundryQuestionEvents(context.Conte
 }
 func (UnimplementedFoundryServiceServer) CancelFoundryQuestion(context.Context, *CancelFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryQuestion not implemented")
+}
+func (UnimplementedFoundryServiceServer) RateFoundryQuestion(context.Context, *RateFoundryQuestionRequest) (*FoundryQuestionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RateFoundryQuestion not implemented")
 }
 func (UnimplementedFoundryServiceServer) StopFoundryLoadEnrichment(context.Context, *StopFoundryLoadEnrichmentRequest) (*FoundryLoadResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method StopFoundryLoadEnrichment not implemented")
@@ -5313,6 +5329,24 @@ func _FoundryService_CancelFoundryQuestion_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_RateFoundryQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RateFoundryQuestionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).RateFoundryQuestion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_RateFoundryQuestion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).RateFoundryQuestion(ctx, req.(*RateFoundryQuestionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_StopFoundryLoadEnrichment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(StopFoundryLoadEnrichmentRequest)
 	if err := dec(in); err != nil {
@@ -7041,6 +7075,10 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelFoundryQuestion",
 			Handler:    _FoundryService_CancelFoundryQuestion_Handler,
+		},
+		{
+			MethodName: "RateFoundryQuestion",
+			Handler:    _FoundryService_RateFoundryQuestion_Handler,
 		},
 		{
 			MethodName: "StopFoundryLoadEnrichment",

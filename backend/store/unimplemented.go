@@ -871,6 +871,14 @@ func (u Unimplemented) CancelFoundryQuestion(context.Context, string, string) (*
 	u.unimplemented("CancelFoundryQuestion")
 	return nil, nil
 }
+func (u Unimplemented) RateFoundryQuestion(context.Context, model.FoundryQuestionRating) (model.FoundryQuestionRating, error) {
+	u.unimplemented("RateFoundryQuestion")
+	return model.FoundryQuestionRating{}, nil
+}
+func (u Unimplemented) ListFoundryQuestionRatings(context.Context, string, []string) (map[string]model.FoundryQuestionRating, error) {
+	u.unimplemented("ListFoundryQuestionRatings")
+	return nil, nil
+}
 func (u Unimplemented) ListDueFoundryRefreshes(context.Context, time.Time, string, int) ([]*model.FoundryOntology, error) {
 	u.unimplemented("ListDueFoundryRefreshes")
 	return nil, nil

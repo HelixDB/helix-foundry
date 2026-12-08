@@ -26,8 +26,9 @@ const (
 // rules names every method of FoundryService and FoundryEventsService, so a
 // method added without a rule fails the package's tests. A grantee only
 // reads, asks and cancels its own questions, talks to Founder in its own
-// threads, starts and finishes its own workflow runs, and links and unlinks
-// its own Slack account: it changes nothing else.
+// threads, starts and finishes its own workflow runs, rates the answers to
+// its own questions, and links and unlinks its own Slack account: it changes
+// nothing else.
 var rules = map[string]Rule{
 	// Founder: a grantee talks to Founder in its own threads, from its
 	// restriction on; Founder only reads and asks for it (the turn's Reach),
@@ -118,6 +119,8 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryQuestions_FullMethodName:      Ontology,
 	foundryv1.FoundryService_ListFoundryQuestionEvents_FullMethodName: Ontology,
 	foundryv1.FoundryService_CancelFoundryQuestion_FullMethodName:     Ontology,
+	// A grantee rates the answers to its own questions.
+	foundryv1.FoundryService_RateFoundryQuestion_FullMethodName: Ontology,
 
 	// Review decisions.
 	foundryv1.FoundryService_ListFoundryReviewDecisions_FullMethodName:  Deny,

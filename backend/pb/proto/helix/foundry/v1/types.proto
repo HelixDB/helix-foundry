@@ -1804,6 +1804,19 @@ message FoundryQuestion {
   int64 reserved_micros = 17;
   // The day it is answered as of, YYYY-MM-DD; empty for when it was asked.
   string valid_at = 18;
+  // The caller's own rating of its answer (RateFoundryQuestion); unset until
+  // they rate it.
+  FoundryQuestionRating my_rating = 19;
+}
+
+// FoundryQuestionRating is one person's grade of a question's answer.
+message FoundryQuestionRating {
+  // 1 (poor) to 5 (excellent).
+  int32 rating = 1;
+  // What was right or wrong; empty for none.
+  string note = 2;
+  // When they last rated it.
+  google.protobuf.Timestamp rated_at = 3;
 }
 
 // FoundryQuestionBudget is a workspace's questions budget this calendar
