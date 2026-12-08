@@ -44,13 +44,13 @@
               "type": "object",
               "properties": {
                 "max_output_tokens": {
-                  "description": "The output bound the probe found the model accepts, when it had to lower the task's: the role's model runs under it. None when the model's default bound works.",
+                  "description": "The most output one of the role's responses may write, when the model refused what\nthe role's steps ask and passed asked for this much less: the role's spec should\ncarry it as its `max_output_tokens`. None when the role's own bound works.",
                   "type": [
                     "integer",
                     "null"
                   ],
                   "format": "uint32",
-                  "minimum": 0
+                  "minimum": 1
                 },
                 "reasoning": {
                   "description": "Whether it passed with the provider's reasoning knob sent: the role's model runs so.",
@@ -97,7 +97,7 @@
                   "$ref": "#/$defs/ModelFailure"
                 },
                 "provider_message": {
-                  "description": "The provider's own error text, trimmed, at most 400 characters, never holding the key; none when it said nothing.",
+                  "description": "What the provider said of the error status it failed on, from OpenAI and Azure\nOpenAI only: their own words, trimmed, on one line, at most 400 characters, with the\nkey and anything shaped like a key taken out. None from any other provider, or when\nthe check failed some other way.",
                   "type": [
                     "string",
                     "null"
@@ -280,27 +280,27 @@
           "const": "unpriced"
         },
         {
-          "description": "The resource refuses key sign-in (Azure's AuthenticationTypeDisabled): only Microsoft Entra ID may call it.",
+          "description": "The resource refuses API keys: it takes only Microsoft Entra ID sign-in.",
           "type": "string",
           "const": "key_auth_disabled"
         },
         {
-          "description": "The resource refuses calls from public networks: it takes only a private endpoint's.",
+          "description": "The resource takes no traffic from Foundry's network: its public network access is off,\nor only its private endpoints or its firewall's networks may call it.",
           "type": "string",
           "const": "network_restricted"
         },
         {
-          "description": "The deployment or model can't serve the API the agent calls (Azure's OperationNotSupported).",
+          "description": "The deployment's model can't serve the API Foundry calls (the Responses API).",
           "type": "string",
           "const": "api_unsupported"
         },
         {
-          "description": "The request's output bound is more than the model writes, at every bound the probe tried.",
+          "description": "The model refused to write as much as the role's steps ask, even at the least bound the\nprobe tries.",
           "type": "string",
           "const": "output_too_large"
         },
         {
-          "description": "A tokens-per-minute rate limit that the request alone exceeds.",
+          "description": "One of the role's requests alone needs more tokens than the deployment's or account's\ntokens-per-minute limit allows.",
           "type": "string",
           "const": "tpm_too_low"
         },

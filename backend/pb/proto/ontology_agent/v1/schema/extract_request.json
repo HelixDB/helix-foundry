@@ -126,7 +126,7 @@
       "type": "string"
     },
     "AzureEndpoint": {
-      "description": "An Azure OpenAI resource's endpoint: https on a host of `openai.azure.com`,\n`cognitiveservices.azure.com` or `services.ai.azure.com`, with no port, user, query or\nfragment, and no path but `/openai/v1`. It is kept as `{origin}/openai/v1`.",
+      "description": "An Azure OpenAI resource's endpoint: https on a host of `openai.azure.com`,\n`cognitiveservices.azure.com` or `services.ai.azure.com`, with no port, user, query or\nfragment, and no path but `/openai` or `/openai/v1`. It is kept as `{origin}/openai/v1`,\nthe form Foundry sends whatever URL of the resource its user pasted.",
       "type": "string"
     },
     "Bucket": {
