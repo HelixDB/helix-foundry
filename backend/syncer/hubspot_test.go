@@ -1,6 +1,8 @@
 package syncer
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -238,15 +240,22 @@ func TestHubSpotSyncs(t *testing.T) {
 // (connector's TestHubSpotLive says its JSON) through the syncer on Pro: a
 // full read stores every table and the activities' documents, then a
 // contact whose job title the test changes (and restores) is followed by a
-// change read.
+// change read. That contact is the highest by id but the merged result:
+// connector's TestHubSpotLive, which go test may run at once, edits the
+// lowest and the merged result.
 func TestHubSpotLiveSyncs(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_HUBSPOT")
 	if raw == "" {
 		t.Skip("FOUNDRY_LIVE_HUBSPOT is not set")
 	}
 	var account struct {
-		Token  string         `json:"token"`
-		Seeded map[string]int `json:"seeded"`
+		Token   string         `json:"token"`
+		Seeded  map[string]int `json:"seeded"`
+		Details struct {
+			Merged struct {
+				ResultID string `json:"result_id"`
+			} `json:"merged"`
+		} `json:"seeded_details"`
 	}
 	if err := json.Unmarshal([]byte(raw), &account); err != nil || account.Token == "" {
 		t.Fatalf("FOUNDRY_LIVE_HUBSPOT: %v", err)
@@ -259,18 +268,28 @@ func TestHubSpotLiveSyncs(t *testing.T) {
 	if conn.SecretCiphertext, conn.SecretKeyID, err = f.syncer.Keys.Seal([]byte(account.Token), connector.SecretContext("conn-1")); err != nil {
 		t.Fatal(err)
 	}
+	// api sends one request, retrying HubSpot's 10-second rate limit,
+	// which the connector's live test may have spent.
 	api := func(method, path string, body any, out any) {
 		t.Helper()
 		encoded, _ := json.Marshal(body)
-		req, _ := http.NewRequest(method, connector.DefaultEndpoints().HubSpot+path, strings.NewReader(string(encoded)))
-		req.Header.Set("Authorization", "Bearer "+account.Token)
-		req.Header.Set("Content-Type", "application/json")
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
+		var res *http.Response
+		var got []byte
+		for attempt := 0; ; attempt++ {
+			req, _ := http.NewRequest(method, connector.DefaultEndpoints().HubSpot+path, bytes.NewReader(encoded))
+			req.Header.Set("Authorization", "Bearer "+account.Token)
+			req.Header.Set("Content-Type", "application/json")
+			var err error
+			if res, err = http.DefaultClient.Do(req); err != nil {
+				t.Fatal(err)
+			}
+			got, _ = io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.StatusCode != http.StatusTooManyRequests || attempt == 5 {
+				break
+			}
+			time.Sleep(2 * time.Second)
 		}
-		defer res.Body.Close()
-		got, _ := io.ReadAll(res.Body)
 		if res.StatusCode >= 300 {
 			t.Fatalf("%s %s: HTTP %d: %s", method, path, res.StatusCode, got)
 		}
@@ -313,7 +332,8 @@ func TestHubSpotLiveSyncs(t *testing.T) {
 	t.Logf("full read: %d rows in %d tables", res.Rows, len(f.store.tables))
 
 	titles := jobTitles(t)
-	contact := slices.Sorted(maps.Keys(titles))[0]
+	ids := slices.DeleteFunc(slices.Collect(maps.Keys(titles)), func(id string) bool { return id == account.Details.Merged.ResultID })
+	contact := slices.MaxFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b)) })
 	tag := fmt.Sprintf("Foundry syncer %d", time.Now().UnixNano())
 	path := "/crm/objects/" + hubspotAPIVersion + "/contacts/" + contact
 	api(http.MethodPatch, path, map[string]any{"properties": map[string]string{"jobtitle": tag}}, nil)

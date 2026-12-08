@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +30,13 @@ import (
 //	 "limited_token": "pat-eu1-…",
 //	 "seeded": {"contacts": 20, "companies": 5, "notes": 10},
 //	 "seeded_details": {"created": {"notes": 10}, "archived": {"contacts": ["…"]},
-//	   "merged": {"contacts": ["…", "…"], "result_id": "…"}, "custom_object": null}}
+//	   "merged": {"contacts": ["…", "…"], "result_id": "…"}, "custom_object": null,
+//	   "contact_properties": {"foundry_seats": "number", "foundry_renewal_date": "date"},
+//	   "deal_pipelines": {"default": "Sales Pipeline (9 deals)",
+//	     "123": "Renewals (6 deals; stages Due, Renewed, Churned)"},
+//	   "association_label": {"label": "Economic buyer", "category": "USER_DEFINED",
+//	     "deals_to_contacts_typeId": 1, "pairs": 6},
+//	   "company_parent_child": {"parent": "…", "child": "…", "typeId": 13}}}
 //
 // token is a service key (or private app token) with every scope the
 // site's guide lists, plus write access to contacts, companies and notes
@@ -39,7 +47,11 @@ import (
 // rows each table holds; seeded_details what the account was seeded with:
 // the activities created (each with a body, so each a document), the
 // records archived and merged (none of which a full read may hold), and
-// its custom object, if its plan has them.
+// its custom object, if its plan has them; the contact properties it
+// added (each a number column when its type starts "number", else a
+// string), its deal pipelines (each "<label> (…; stages <a>, <b>)" by id),
+// the label it gave deals' contacts on that many pairs, and a parent and
+// child company. Each check of a detail is skipped when it is absent.
 type hubspotLiveAccount struct {
 	PortalID     string         `json:"portal_id"`
 	Hublet       string         `json:"hublet"`
@@ -53,7 +65,20 @@ type hubspotLiveAccount struct {
 			Contacts []string `json:"contacts"`
 			ResultID string   `json:"result_id"`
 		} `json:"merged"`
-		CustomObject json.RawMessage `json:"custom_object"`
+		CustomObject      json.RawMessage   `json:"custom_object"`
+		ContactProperties map[string]string `json:"contact_properties"`
+		DealPipelines     map[string]string `json:"deal_pipelines"`
+		AssociationLabel  struct {
+			Label    string      `json:"label"`
+			Category string      `json:"category"`
+			TypeID   json.Number `json:"deals_to_contacts_typeId"`
+			Pairs    int         `json:"pairs"`
+		} `json:"association_label"`
+		CompanyParentChild struct {
+			Parent string      `json:"parent"`
+			Child  string      `json:"child"`
+			TypeID json.Number `json:"typeId"`
+		} `json:"company_parent_child"`
 	} `json:"seeded_details"`
 }
 
@@ -130,6 +155,22 @@ func (a hubspotLiveAPI) do(t *testing.T, method, path string, body, out any) {
 // hubspotLiveLink is a Markdown link's target.
 var hubspotLiveLink = regexp.MustCompile(`\]\((https?://[^)\s]+)\)`)
 
+// hubspotLiveStages is a seeded pipeline's description: its label, then
+// its stages' labels in order, when it names them.
+var hubspotLiveStages = regexp.MustCompile(`^(.*?) \((?:[^;]*; )*(?:stages (.*)|[^;]*)\)$`)
+
+// hubspotLiveRequests is a transport that records each request's path and
+// query, in the order sent.
+type hubspotLiveRequests struct{ sent []string }
+
+func (r *hubspotLiveRequests) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.sent = append(r.sent, req.URL.Path+"?"+req.URL.RawQuery)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// hubspotLiveByID orders record ids as numbers: shorter first.
+func hubspotLiveByID(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b)) }
+
 func TestHubSpotLive(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_HUBSPOT")
 	if raw == "" {
@@ -197,9 +238,17 @@ func TestHubSpotLive(t *testing.T) {
 		for _, c := range contacts.Columns {
 			types[c.Name] = c.Type
 		}
-		if types["foundry_seats"] != "number" || types["foundry_renewal_date"] != "string" || types["foundry_interests"] != "string" ||
-			types["num_notes"] != "number" {
-			t.Errorf("contacts' custom property columns = %q %q %q", types["foundry_seats"], types["foundry_renewal_date"], types["foundry_interests"])
+		if types["num_notes"] != "number" {
+			t.Errorf("contacts' num_notes column = %q, want number", types["num_notes"])
+		}
+		for name, kind := range account.Details.ContactProperties {
+			want := "string"
+			if strings.HasPrefix(kind, "number") {
+				want = "number"
+			}
+			if types[name] != want {
+				t.Errorf("contacts' seeded property %s (%s) column = %q, want %s", name, kind, types[name], want)
+			}
 		}
 		if pair := findTable(t, d, "deal_contacts"); !slices.Equal(pair.PrimaryKey, []string{"deal_id", "contact_id", "category", "type_id"}) {
 			t.Errorf("deal_contacts key = %v", pair.PrimaryKey)
@@ -270,28 +319,50 @@ func TestHubSpotLive(t *testing.T) {
 		if r := account.Details.Merged.ResultID; r != "" && !slices.Contains(ids("contacts", "id"), r) {
 			t.Errorf("contacts: no merged record %s", r)
 		}
-		labelled := 0
-		for _, row := range rowsOf["deal_contacts"].rows {
-			if row["category"] == "USER_DEFINED" && row["label"] != nil {
-				labelled++
+		if l := account.Details.AssociationLabel; l.Label != "" {
+			labelled := 0
+			for _, row := range rowsOf["deal_contacts"].rows {
+				if row["category"] == l.Category && row["label"] == l.Label && fmt.Sprint(row["type_id"]) == l.TypeID.String() {
+					labelled++
+				}
+			}
+			if labelled < l.Pairs {
+				t.Errorf("deal_contacts: %d rows labelled %q (%s %s), want %d", labelled, l.Label, l.Category, l.TypeID, l.Pairs)
 			}
 		}
-		if labelled < 6 {
-			t.Errorf("deal_contacts: %d rows with a label of the account's own, want 6", labelled)
-		}
-		if !slices.ContainsFunc(rowsOf["company_companies"].rows, func(r map[string]any) bool {
-			return slices.Contains([]string{"13", "14"}, fmt.Sprint(r["type_id"]))
-		}) {
-			t.Errorf("company_companies holds no parent or child: %v", rowsOf["company_companies"].rows)
-		}
-		var renewals int
-		for _, row := range rowsOf["pipeline_stages"].rows {
-			if row["object_type"] == "deals" && row["pipeline_id"] == "4453934290" {
-				renewals++
+		if pc := account.Details.CompanyParentChild; pc.Parent != "" {
+			ends := []string{pc.Parent, pc.Child}
+			if !slices.ContainsFunc(rowsOf["company_companies"].rows, func(r map[string]any) bool {
+				pair := []string{fmt.Sprint(r["company_id"]), fmt.Sprint(r["associated_company_id"])}
+				slices.Sort(pair)
+				return fmt.Sprint(r["type_id"]) == pc.TypeID.String() && slices.Equal(pair, slices.Sorted(slices.Values(ends)))
+			}) {
+				t.Errorf("company_companies holds no type %s between %s and %s: %v", pc.TypeID, pc.Parent, pc.Child, rowsOf["company_companies"].rows)
 			}
 		}
-		if !slices.Contains(ids("pipelines", "pipeline_id"), "4453934290") || renewals != 5 {
-			t.Errorf("pipelines = %v, %d Enterprise Renewals stages", ids("pipelines", "pipeline_id"), renewals)
+		for id, about := range account.Details.DealPipelines {
+			m := hubspotLiveStages.FindStringSubmatch(about)
+			if m == nil {
+				t.Errorf("seeded deal pipeline %s: can't read %q", id, about)
+				continue
+			}
+			if !slices.ContainsFunc(rowsOf["pipelines"].rows, func(r map[string]any) bool {
+				return r["object_type"] == "deals" && r["pipeline_id"] == id && r["label"] == m[1]
+			}) {
+				t.Errorf("pipelines: no deal pipeline %s labelled %q in %v", id, m[1], rowsOf["pipelines"].rows)
+			}
+			if m[2] == "" {
+				continue
+			}
+			var stages []string
+			for _, row := range rowsOf["pipeline_stages"].rows {
+				if row["object_type"] == "deals" && row["pipeline_id"] == id {
+					stages = append(stages, fmt.Sprint(row["label"]))
+				}
+			}
+			if want := strings.Split(m[2], ", "); !slices.Equal(slices.Sorted(slices.Values(stages)), slices.Sorted(slices.Values(want))) {
+				t.Errorf("pipeline_stages of deal pipeline %s = %q, want %q", id, stages, want)
+			}
 		}
 		if len(rowsOf["owners"].rows) == 0 {
 			t.Error("no owners")
@@ -311,8 +382,12 @@ func TestHubSpotLive(t *testing.T) {
 			for _, doc := range puts {
 				text := string(doc.Text)
 				if doc.At.IsZero() || !strings.HasPrefix(doc.Version, "1|") || !strings.HasPrefix(text, "# ") ||
-					!strings.Contains(text, "\n- When: ") || doc.ExternalID == "" || doc.Title == "" || strings.Count(doc.Title, "**")%2 != 0 {
+					!strings.Contains(text, "\n- When: ") || doc.ExternalID == "" || doc.Title == "" {
 					t.Errorf("%s %s: document = %+v", s.Name, doc.ExternalID, doc)
+				}
+				// A note's title is its first line of text: no Markdown.
+				if s.Name == "notes" && strings.ContainsAny(doc.Title, "*[\\") {
+					t.Errorf("notes %s: title %q holds Markdown", doc.ExternalID, doc.Title)
 				}
 				for _, tag := range []string{"<p>", "<br", "<b>", "<strong>", "<ul>", "<li>", "<div", "&nbsp;", "&amp;"} {
 					if strings.Contains(text, tag) {
@@ -422,8 +497,15 @@ func TestHubSpotLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		requests := &hubspotLiveRequests{}
+		rk := &hubspotKind{base: k.base, http: &http.Client{Transport: requests, Timeout: k.http.Timeout}}
+		archivedMeetings := func() bool {
+			return slices.ContainsFunc(requests.sent, func(r string) bool {
+				return strings.Contains(r, "/meetings?") && strings.Contains(r, "archived=true")
+			})
+		}
 		ch := newHSChanges()
-		raw, err := k.Changes(ctx, sync, d.Tables, begin.Cursor, ch)
+		raw, err := rk.Changes(ctx, sync, d.Tables, begin.Cursor, ch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -435,8 +517,24 @@ func TestHubSpotLive(t *testing.T) {
 			t.Fatalf("cursor = %s", raw)
 		}
 		// HubSpot can't list archived meetings: their deletes wait for
-		// the full reads.
+		// the full reads. Every other object's recycle bin lists.
 		t.Logf("%d ops; recycle bins left to full reads: %v", len(ch.ops), next.ArchivedOver)
+		if !slices.Equal(next.ArchivedOver, []string{"meetings"}) || !archivedMeetings() {
+			t.Errorf("recycle bins left to full reads = %v (archived meetings asked for: %t), want meetings", next.ArchivedOver, archivedMeetings())
+		}
+		// The next read carries that on and never asks for them again.
+		requests.sent = nil
+		again, err := rk.Changes(ctx, sync, d.Tables, raw, newHSChanges())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var after hubspotCursor
+		if err := json.Unmarshal(again, &after); err != nil || !slices.Equal(after.ArchivedOver, []string{"meetings"}) {
+			t.Errorf("next cursor = %s, want meetings left to full reads", again)
+		}
+		if len(requests.sent) == 0 || archivedMeetings() {
+			t.Errorf("the next read asked for archived meetings: %v", requests.sent)
+		}
 	})
 
 	t.Run("follows a changed contact, a new note and an archived company", func(t *testing.T) {
@@ -453,15 +551,12 @@ func TestHubSpotLive(t *testing.T) {
 		nonce := make([]byte, 4)
 		_, _ = rand.Read(nonce)
 		tag := hex.EncodeToString(nonce)
-		// A contact neither merged nor seeded as merged's result, whose
-		// job title the test sets and then restores.
-		contact := ""
-		for _, id := range ids("contacts", "id") {
-			if id != account.Details.Merged.ResultID {
-				contact = id
-				break
-			}
-		}
+		// The lowest contact by id but the merged result (which the merge
+		// subtest edits), whose job title the test sets and then restores.
+		// The syncer's live test, which may run at once, edits the highest.
+		contacts := slices.DeleteFunc(ids("contacts", "id"), func(id string) bool { return id == account.Details.Merged.ResultID })
+		slices.SortFunc(contacts, hubspotLiveByID)
+		contact := contacts[0]
 		var before struct {
 			Properties map[string]*string `json:"properties"`
 		}
@@ -508,7 +603,7 @@ func TestHubSpotLive(t *testing.T) {
 			t.Errorf("resets = %v", ch.resets)
 		}
 		i := slices.IndexFunc(ch.puts, func(d Document) bool { return d.ExternalID == note.ID })
-		if i < 0 || !strings.Contains(string(ch.puts[i].Text), "**"+tag+"**") || !strings.Contains(string(ch.puts[i].Text), "- Renewal call booked") ||
+		if i < 0 || ch.puts[i].Title != "Foundry live test "+tag || !strings.Contains(string(ch.puts[i].Text), "**"+tag+"**") || !strings.Contains(string(ch.puts[i].Text), "- Renewal call booked") ||
 			!strings.Contains(ch.puts[i].URL, account.uiHost()+"/contacts/"+account.PortalID+"/record/0-1/"+contact) {
 			t.Errorf("note document = %+v", ch.puts)
 		}
@@ -529,14 +624,27 @@ func TestHubSpotLive(t *testing.T) {
 		if result == "" || len(account.Details.Merged.Contacts) == 0 {
 			t.Skip("the account was seeded with no merged contacts")
 		}
-		var merged struct {
-			UpdatedAt time.Time `json:"updatedAt"`
+		// The merge is old: touch its result (its job title, restored
+		// after) so a change read from just before finds it.
+		path := "/crm/objects/" + hubspotVersion + "/contacts/" + result
+		var before struct {
+			Properties map[string]*string `json:"properties"`
 		}
-		api.do(t, http.MethodGet, "/crm/objects/"+hubspotVersion+"/contacts/"+result, nil, &merged)
-		since := merged.UpdatedAt.Add(-time.Second)
-		if time.Since(since) > hubspotDeletedWindow-24*time.Hour {
-			t.Skipf("the merged contact last changed %s, past what a change cursor follows", merged.UpdatedAt)
+		api.do(t, http.MethodGet, path+"?properties=jobtitle,hs_merged_object_ids", nil, &before)
+		for _, id := range account.Details.Merged.Contacts {
+			if v := before.Properties["hs_merged_object_ids"]; v == nil || !slices.Contains(hubspotSplit(*v), id) {
+				t.Fatalf("contact %s's hs_merged_object_ids = %v, want %s in it", result, v, id)
+			}
 		}
+		t.Cleanup(func() {
+			old := ""
+			if v := before.Properties["jobtitle"]; v != nil {
+				old = *v
+			}
+			api.do(t, http.MethodPatch, path, map[string]any{"properties": map[string]string{"jobtitle": old}}, nil)
+		})
+		since := time.Now().Add(-time.Minute).UTC()
+		api.do(t, http.MethodPatch, path, map[string]any{"properties": map[string]string{"jobtitle": "Foundry merged " + since.Format(time.RFC3339)}}, nil)
 		tables := []Table{findTable(t, d, "contacts"), findTable(t, d, "contact_companies")}
 		cursor := json.RawMessage(encode(t, hubspotCursor{Portal: account.PortalID,
 			Tables: map[string]time.Time{"contacts": since, "contact_companies": since}}))
@@ -546,5 +654,62 @@ func TestHubSpotLive(t *testing.T) {
 		}
 		want = append(want, "upsert contacts "+result)
 		changes(t, tables, cursor, func(ch *hsChanges) bool { return has(ch, want...) })
+	})
+
+	// Runs after the subtests above: the merge subtest's touch is a contact
+	// changed within the cursor's window, and the follow subtest's archived
+	// company is in companies' recycle bin.
+	t.Run("pages change reads by key, and bounds them", func(t *testing.T) {
+		page, archivedCap, changedCap := hubspotSearchPage, hubspotArchivedCap, hubspotChangedCap
+		t.Cleanup(func() { hubspotSearchPage, hubspotArchivedCap, hubspotChangedCap = page, archivedCap, changedCap })
+		hubspotSearchPage = 2
+		contacts, _ := hubspotFixedObject("contacts")
+		c := k.client(sync)
+
+		// Every contact, two a search, from before any was made.
+		got, ok, err := c.changedSince(ctx, contacts, time.UnixMilli(0))
+		if err != nil || !ok {
+			t.Fatalf("changedSince = %v, %v", ok, err)
+		}
+		if want := slices.Sorted(slices.Values(ids("contacts", "id"))); !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+			t.Errorf("changedSince by pages of 2 = %d ids, the full read %d: %v, want %v", len(got), len(want), got, want)
+		}
+		// A millisecond's records, paged by id as changedSince pages a
+		// page that all changed at once: HubSpot filters and sorts by
+		// hs_object_id.
+		first, err := c.search(ctx, contacts, []hubspotFilter{{contacts.modified, "GTE", "0"}}, contacts.modified)
+		if err != nil || len(first) == 0 {
+			t.Fatalf("search = %v, %v", first, err)
+		}
+		at := strconv.FormatInt(first[0].modified, 10)
+		same, err := c.search(ctx, contacts, []hubspotFilter{{contacts.modified, "EQ", at}, {"hs_object_id", "GT", "0"}}, "hs_object_id")
+		if err != nil || !slices.ContainsFunc(same, func(f hubspotFound) bool { return f.id == first[0].id }) ||
+			!slices.IsSortedFunc(same, func(a, b hubspotFound) int { return hubspotLiveByID(a.id, b.id) }) {
+			t.Fatalf("search at %s by id = %v, %v; want %s among them, by id", at, same, err, first[0].id)
+		}
+		past, err := c.search(ctx, contacts, []hubspotFilter{{contacts.modified, "EQ", at}, {"hs_object_id", "GT", first[0].id}}, "hs_object_id")
+		if err != nil || slices.ContainsFunc(past, func(f hubspotFound) bool { return hubspotLiveByID(f.id, first[0].id) <= 0 }) {
+			t.Fatalf("search at %s past %s = %v, %v", at, first[0].id, past, err)
+		}
+		// Past hubspotChangedCap, changedSince gives up.
+		hubspotChangedCap = 5
+		if got, ok, err := c.changedSince(ctx, contacts, time.UnixMilli(0)); err != nil || ok || got != nil {
+			t.Fatalf("changedSince past the cap = %v, %v, %v", got, ok, err)
+		}
+		// A change read resets a table past the cap, and leaves a recycle
+		// bin past hubspotArchivedCap to the full reads.
+		hubspotChangedCap, hubspotArchivedCap = 0, 1
+		since := time.Now().Add(-hubspotDeletedWindow + 24*time.Hour)
+		tables := []Table{findTable(t, d, "contacts"), findTable(t, d, "companies")}
+		ch := newHSChanges()
+		raw, err := k.Changes(ctx, sync, tables, json.RawMessage(encode(t, hubspotCursor{Portal: account.PortalID,
+			Tables: map[string]time.Time{"contacts": since, "companies": since}})), ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var next hubspotCursor
+		if err := json.Unmarshal(raw, &next); err != nil || !slices.Contains(next.ArchivedOver, "companies") || !slices.Contains(ch.resets, "contacts") {
+			t.Fatalf("cursor = %s, resets %v; want companies' recycle bin over and contacts reset", raw, ch.resets)
+		}
 	})
 }
