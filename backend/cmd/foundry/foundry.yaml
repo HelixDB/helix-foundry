@@ -87,10 +87,12 @@ foundry:
   ontology:
     http: { listen: "127.0.0.1:8098" }
     timeout: "45m"
-    # Two drafts at once, each one of the agent's two turns
-    # (--max-concurrent-turns in local/compose.yaml): an install with
-    # several ontologies doesn't wait out one long draft for the next.
-    concurrency: 2
+    # One draft at a time: the drafts' snapshot cache in the agent's files
+    # root prunes what the attempt running doesn't read, so two at once
+    # would delete each other's tables. Each draft holds one of the agent's
+    # turns (--max-concurrent-turns in local/compose.yaml), which must
+    # leave two more for a graph job and an enrichment measure.
+    concurrency: 1
     agent:
       limits:
         max_usd: 10

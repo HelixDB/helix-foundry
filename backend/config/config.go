@@ -1420,8 +1420,11 @@ type OntologyConfig struct {
 	MaxQuestionRounds int `koanf:"max_question_rounds"`
 	// Concurrency is the drafts one worker runs at once, each holding one
 	// of the agent's turns (its --max-concurrent-turns, which must be at
-	// least this). Revisions run in a lane of their own beside them, one
-	// at a time, so an edit's preview or save never waits behind a draft.
+	// least this plus two, for a graph job and an enrichment measure).
+	// Above 1 it needs a snapshot cache that keeps what another attempt
+	// reads: GenerationCache prunes every file the running attempt doesn't.
+	// Revisions run in a lane of their own beside them, one at a time, so
+	// an edit's preview or save never waits behind a draft.
 	Concurrency int         `koanf:"concurrency"`
 	Agent       AgentConfig `koanf:"agent"`
 }

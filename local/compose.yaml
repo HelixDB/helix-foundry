@@ -179,8 +179,12 @@ services:
       - serve
       - --files-root
       - /work
+      # Each of foundry's drafts at once (foundry.ontology.concurrency)
+      # holds one, and the graph worker's job and an enrichment measure one
+      # each; past them the agent refuses a call (cmd/foundry's
+      # TestBakedConfig checks the sum).
       - --max-concurrent-turns
-      - "2"
+      - "3"
       - --max-concurrent-reads
       - "8"
       - --max-concurrent-asks
