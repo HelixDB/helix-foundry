@@ -53,10 +53,21 @@ type OutsideForeignKey struct {
 	Table   string   `json:"table"`
 }
 
+// DeclaringTable is one table a request sends from a database connector:
+// its connector, that connector's schema (a MySQL database), and its stored
+// discovery.
+type DeclaringTable struct {
+	ConnectorID string
+	Schema      string
+	Row         *model.ConnectorTable
+}
+
 // DeclaredSchemas reads each table's stored discovery (connector_tables'
 // columns, primary key, unique keys and foreign keys) into what it declares,
-// by its source id (TableSourceID). rows are the tables the request sends,
-// all of connectorID, whose tables are in schema (a MySQL database).
+// by its source id (TableSourceID). tables are every table the request sends
+// from one database's connectors: one connector per schema (or MySQL
+// database) of it, or several, so a key into another schema finds its table
+// when another connector sends it.
 //
 // A table whose columns don't read, or that has none with a name, declares
 // nothing. A column named twice keeps its first place, and a type past
@@ -65,20 +76,28 @@ type OutsideForeignKey struct {
 // key's columns in any order.
 //
 // A foreign key is its rows under one constraint name, into one table. One
-// from a column the table doesn't declare is left out. One into a table in
-// rows is sent unless it names a column that table doesn't declare (a table
-// that declares none is taken at its word); one into any other table, of
-// schema or another, is named in OutsideForeignKeys. Rows stored before
-// discovery named constraints are one key each, but rows without a name into
-// one table that reference more than one of its columns are left out
-// together: one composite key and several single-column keys read alike, and
-// taking a composite key's columns apart would join wrong.
-func DeclaredSchemas(connectorID, schema string, rows []*model.ConnectorTable) map[string]*Declared {
+// from a column the table doesn't declare is left out. One into a sent table
+// (its own connector's first, else the first connector's in tables that
+// sends that schema's table) is sent unless it names a column that table
+// doesn't declare (a table that declares none is taken at its word); one into
+// a table nothing sends is named in OutsideForeignKeys, `<schema>.<table>`.
+// Rows stored before discovery named constraints are one key each, but rows
+// without a name into one table that reference more than one of its columns
+// are left out together: one composite key and several single-column keys
+// read alike, and taking a composite key's columns apart would join wrong.
+func DeclaredSchemas(tables []DeclaringTable) map[string]*Declared {
 	out := map[string]*Declared{}
 	names := map[string]map[string]bool{} // source id to its declared column names
-	for _, row := range rows {
+	sent := map[[2]string]string{}        // a (schema, table) to the source id first sending it
+	owned := map[[2]string]bool{}         // a (connector, table) sent
+	for _, t := range tables {
+		id := TableSourceID(t.ConnectorID, t.Row.TableName)
+		if _, ok := sent[[2]string{t.Schema, t.Row.TableName}]; !ok {
+			sent[[2]string{t.Schema, t.Row.TableName}] = id
+		}
+		owned[[2]string{t.ConnectorID, t.Row.TableName}] = true
 		var columns []connector.Column
-		if json.Unmarshal(row.Columns, &columns) != nil || len(columns) == 0 {
+		if json.Unmarshal(t.Row.Columns, &columns) != nil || len(columns) == 0 {
 			continue
 		}
 		d := &Declared{}
@@ -98,7 +117,7 @@ func DeclaredSchemas(connectorID, schema string, rows []*model.ConnectorTable) m
 				!slices.ContainsFunc(key, func(c string) bool { return !seen[c] })
 		}
 		var key []string
-		_ = json.Unmarshal(row.PrimaryKey, &key)
+		_ = json.Unmarshal(t.Row.PrimaryKey, &key)
 		if holds(key) {
 			d.PrimaryKey = key
 		}
@@ -107,28 +126,28 @@ func DeclaredSchemas(connectorID, schema string, rows []*model.ConnectorTable) m
 				d.Unique = append(d.Unique, unique)
 			}
 		}
-		id := TableSourceID(connectorID, row.TableName)
 		out[id], names[id] = d, seen
 	}
-	sent := map[string]bool{}
-	for _, row := range rows {
-		sent[row.TableName] = true
-	}
-	for _, row := range rows {
-		id := TableSourceID(connectorID, row.TableName)
+	for _, t := range tables {
+		id := TableSourceID(t.ConnectorID, t.Row.TableName)
 		d := out[id]
 		if d == nil {
 			continue
 		}
 		var pairs []connector.ForeignKey
-		_ = json.Unmarshal(row.ForeignKeys, &pairs)
+		_ = json.Unmarshal(t.Row.ForeignKeys, &pairs)
 		for _, key := range foreignKeys(pairs) {
 			first := key[0]
 			if slices.ContainsFunc(key, func(fk connector.ForeignKey) bool { return !names[id][fk.Column] }) {
 				continue
 			}
-			if first.ReferencedSchema != "" || !sent[first.ReferencedTable] {
-				outside := OutsideForeignKey{Table: cmp.Or(first.ReferencedSchema, schema) + "." + first.ReferencedTable}
+			schema := cmp.Or(first.ReferencedSchema, t.Schema)
+			ref, ok := sent[[2]string{schema, first.ReferencedTable}]
+			if schema == t.Schema && owned[[2]string{t.ConnectorID, first.ReferencedTable}] {
+				ref, ok = TableSourceID(t.ConnectorID, first.ReferencedTable), true
+			}
+			if !ok {
+				outside := OutsideForeignKey{Table: schema + "." + first.ReferencedTable}
 				for _, fk := range key {
 					outside.Columns = append(outside.Columns, fk.Column)
 				}
@@ -139,7 +158,6 @@ func DeclaredSchemas(connectorID, schema string, rows []*model.ConnectorTable) m
 				}
 				continue
 			}
-			ref := TableSourceID(connectorID, first.ReferencedTable)
 			referenced, declares := names[ref]
 			if declares && slices.ContainsFunc(key, func(fk connector.ForeignKey) bool { return !referenced[fk.ReferencedColumn] }) {
 				continue
