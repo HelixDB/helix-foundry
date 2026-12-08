@@ -33,13 +33,15 @@ import (
 // refusal when it is set.
 type agentStore struct {
 	foundrystore.Unimplemented
-	mu       sync.Mutex
-	threads  map[string]*foundrymodel.FoundryAgentThread
-	turns    map[string]*foundrymodel.FoundryAgentTurn
-	actions  map[string]*foundrymodel.FoundryAgentAction
-	events   map[string][]json.RawMessage
-	refusal  error
-	finished []foundrymodel.FoundryAgentActionEnd
+	mu      sync.Mutex
+	threads map[string]*foundrymodel.FoundryAgentThread
+	turns   map[string]*foundrymodel.FoundryAgentTurn
+	actions map[string]*foundrymodel.FoundryAgentAction
+	events  map[string][]json.RawMessage
+	refusal error
+	// moveRefusal is what moving a thread to Foundry's worker fails with.
+	moveRefusal error
+	finished    []foundrymodel.FoundryAgentActionEnd
 	// currentLoad is Sales graph's (ont-1).
 	currentLoad string
 	// generations are Sales graph's, by id.
@@ -169,6 +171,18 @@ func (s *agentStore) GetFoundryAgentThread(_ context.Context, ws, id string) (*f
 		return t, nil
 	}
 	return nil, foundrystore.ErrNotFound
+}
+
+func (s *agentStore) MoveFoundryAgentThreadToAPI(_ context.Context, ws, id string) error {
+	if s.moveRefusal != nil {
+		return s.moveRefusal
+	}
+	t, ok := s.threads[id]
+	if !ok || t.WorkspaceID != ws {
+		return foundrystore.ErrNotFound
+	}
+	t.Runtime, t.RuntimeSessionID = foundrymodel.FoundryAgentRuntimeAPI, ""
+	return nil
 }
 
 // RecordFoundryAgentThreadGrants records a turn's reach as the store does:
@@ -952,6 +966,7 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 	})
 	t.Run("a helper's thread goes on only while a helper runs it", func(t *testing.T) {
 		f, hosts := withHosts(t)
+		hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeCodex)
 		a := f.prepared(t, "act-1")
 		f.store.threads["th-1"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
 		resp, err := execute(f, personCtx, "act-1", a.PayloadHash)
@@ -971,6 +986,26 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 		resp, err = execute(f, personCtx, "act-3", c.PayloadHash)
 		require.NoError(t, err)
 		assert.Nil(t, resp.GetContinuation(), "a helper just revoked runs nothing more")
+	})
+	t.Run("a helper's thread goes on on the install's provider once the workspace runs there again", func(t *testing.T) {
+		f, hosts := withHosts(t)
+		hosts.hosts = nil
+		a := f.prepared(t, "act-1")
+		f.store.threads["th-1"].Runtime, f.store.threads["th-1"].RuntimeSessionID = foundrymodel.FoundryAgentRuntimeCodex, "s-1"
+		resp, err := execute(f, personCtx, "act-1", a.PayloadHash)
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetContinuation(), "the workspace runs on Foundry's worker: the thread goes on there")
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeAPI, f.store.threads["th-1"].Runtime)
+		assert.Empty(t, f.store.threads["th-1"].RuntimeSessionID, "the helper's session is forgotten")
+
+		// A thread that can't be moved ends with its click.
+		b := f.prepared(t, "act-2")
+		f.store.threads["th-1"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
+		f.store.moveRefusal = errors.New("store down")
+		resp, err = execute(f, personCtx, "act-2", b.PayloadHash)
+		require.NoError(t, err)
+		assert.Equal(t, "succeeded", resp.GetAction().GetStatus())
+		assert.Nil(t, resp.GetContinuation())
 	})
 	t.Run("a helper's thread on a host without helpers ends with its click", func(t *testing.T) {
 		f := newAgentFixture(t)

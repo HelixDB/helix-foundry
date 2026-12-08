@@ -140,7 +140,8 @@ func (s *Service) RevokeFoundryAgentHost(ctx context.Context, req *foundryv1.Rev
 // a new thread the workspace's (a Slack install's bot's, Foundry's worker:
 // a helper runs on its owner's subscription, which isn't the bot's),
 // refusing a helper's while none that offers it is online
-// (FOUNDRY_AGENT_HOST_OFFLINE).
+// (FOUNDRY_AGENT_HOST_OFFLINE), unless the thread goes on on Foundry's
+// worker (agentLeavesHelper).
 func (s *Service) agentThreadRuntime(ctx context.Context, workspaceID string, principal foundrymodel.FoundryAgentPrincipal,
 	threadID string) (foundrymodel.FoundryAgentRuntime, error) {
 	runtime := foundrymodel.FoundryAgentRuntimeAPI
@@ -170,10 +171,41 @@ func (s *Service) agentThreadRuntime(ctx context.Context, workspaceID string, pr
 	switch {
 	case err != nil:
 		return "", status.Errorf(codes.Internal, "look for a helper: %v", err)
-	case !online:
+	case online:
+		return runtime, nil
+	case threadID == "":
 		return "", foundryPrecondition(workspaceID, "FOUNDRY_AGENT_HOST_OFFLINE", s.offlineWhy(ctx, runtime))
 	}
-	return runtime, nil
+	switch left, err := s.agentLeavesHelper(ctx, workspaceID, threadID); {
+	case err != nil:
+		return "", err
+	case left:
+		return foundrymodel.FoundryAgentRuntimeAPI, nil
+	}
+	return "", foundryPrecondition(workspaceID, "FOUNDRY_AGENT_HOST_OFFLINE", s.offlineWhy(ctx, runtime))
+}
+
+// agentLeavesHelper moves a thread whose helper isn't online onto Foundry's
+// worker once the workspace's own runtime is Foundry's worker again: its
+// owner chose the install's provider for new threads, and a thread started
+// on a helper would otherwise wait for one that may never come back (not
+// paired, revoked, or stopped). Its CLI session is dropped; Foundry's worker
+// reads the thread's turns. It reports whether the thread moved.
+func (s *Service) agentLeavesHelper(ctx context.Context, workspaceID, threadID string) (bool, error) {
+	setting, err := s.deps.AgentHosts.AgentRuntime(ctx, workspaceID)
+	switch {
+	case err != nil:
+		return false, status.Errorf(codes.Internal, "read the runtime: %v", err)
+	case setting.Runtime.Subscription():
+		return false, nil
+	}
+	switch err := s.deps.DB.MoveFoundryAgentThreadToAPI(ctx, workspaceID, threadID); {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return false, status.Error(codes.NotFound, "thread not found")
+	case err != nil:
+		return false, status.Errorf(codes.Internal, "move the thread to the install's provider: %v", err)
+	}
+	return true, nil
 }
 
 // offlineWhy says why no helper runs runtime: one online whose Codex is

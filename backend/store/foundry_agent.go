@@ -850,6 +850,25 @@ SET h.runtime_session_id=? WHERE t.id=?`, nullString(sessionID), turnID)
 	})
 }
 
+// MoveFoundryAgentThreadToAPI runs a helper's thread on Foundry's worker from
+// its next turn: its runtime becomes 'api' and the helper's CLI session is
+// forgotten (Foundry's worker reads the thread's turns as it reads any
+// thread's). A thread already on 'api' stays as it is; ErrNotFound when the
+// workspace has no such thread.
+func (s *mysqlDB) MoveFoundryAgentThreadToAPI(ctx context.Context, workspaceID, threadID string) error {
+	var runtime string
+	err := s.db.QueryRowContext(ctx, `SELECT runtime FROM foundry_agent_threads WHERE workspace_id=? AND id=?`, workspaceID, threadID).Scan(&runtime)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET runtime='api', runtime_session_id=NULL WHERE workspace_id=? AND id=?`,
+		workspaceID, threadID)
+	return err
+}
+
 // EndUnclaimedFoundryAgentTurns fails runtime's turns that waited for a
 // claim since before, with why: queued and due since then, or running under
 // a lease that ran out then. Only a helper's runtime: Foundry's worker

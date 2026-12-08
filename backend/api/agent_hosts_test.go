@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -262,15 +263,39 @@ func TestASendRunsOnItsThreadsRuntime(t *testing.T) {
 		assert.Empty(t, f.store.turns, "nothing is queued")
 
 		// An existing thread keeps its runtime, whatever the workspace's is now.
-		hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeAPI)
+		hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeClaudeCode)
 		f.store.threads["th-codex"] = &foundrymodel.FoundryAgentThread{ID: "th-codex", WorkspaceID: "ws-1", Principal: foundrymodel.AgentPerson{UserID: person.UserID},
-			Runtime: foundrymodel.FoundryAgentRuntimeCodex}
+			Runtime: foundrymodel.FoundryAgentRuntimeCodex, RuntimeSessionID: "s-1"}
 		_, err = send(f, "c2", "th-codex")
 		assert.Equal(t, "FOUNDRY_AGENT_HOST_OFFLINE", reasonOf(err))
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeCodex, f.store.threads["th-codex"].Runtime)
 		f.store.threads["th-claude"] = &foundrymodel.FoundryAgentThread{ID: "th-claude", WorkspaceID: "ws-1", Principal: foundrymodel.AgentPerson{UserID: person.UserID},
 			Runtime: foundrymodel.FoundryAgentRuntimeClaudeCode}
 		_, err = send(f, "c3", "th-claude")
 		require.NoError(t, err)
+
+		// Once the workspace runs on Foundry's worker again, a thread whose
+		// helper isn't online goes on there; one whose helper runs stays on it.
+		hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeAPI)
+		_, err = send(f, "c4", "th-codex")
+		require.NoError(t, err)
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeAPI, f.store.threads["th-codex"].Runtime)
+		assert.Empty(t, f.store.threads["th-codex"].RuntimeSessionID, "the helper's session is forgotten")
+		_, err = send(f, "c5", "th-claude")
+		require.NoError(t, err)
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeClaudeCode, f.store.threads["th-claude"].Runtime)
+
+		// On Foundry's worker, it needs the workspace's model, as any thread does.
+		f.store.threads["th-codex"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
+		f.s.deps.AI = deployment(t, aiConfig(modeLocal, true))
+		_, err = send(f, "c6", "th-codex")
+		assert.Equal(t, "FOUNDRY_AI_NOT_CONFIGURED", reasonOf(err))
+
+		// A thread that can't be moved says so.
+		f.store.threads["th-codex"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
+		f.store.moveRefusal = errors.New("store down")
+		_, err = send(f, "c7", "th-codex")
+		assert.Equal(t, codes.Internal, status.Code(err))
 	})
 	t.Run("a host without helpers runs every new thread on its worker", func(t *testing.T) {
 		f := newAgentFixture(t)

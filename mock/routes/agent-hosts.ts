@@ -231,6 +231,21 @@ export function hostOffline(
 }
 
 /**
+ * Moves a thread whose helper isn't online onto the workspace's AI model
+ * once the workspace's own runtime is that again, as the backend's
+ * agentLeavesHelper: whether it did, or it already ran there.
+ */
+export function leaveHelper(ws: string, thread: { runtime: AgentRuntime }) {
+  if (
+    thread.runtime !== "api" &&
+    workspaceRuntime(ws) === "api" &&
+    hostOffline(ws, thread.runtime)
+  )
+    thread.runtime = "api";
+  return thread.runtime === "api";
+}
+
+/**
  * Why a helper's turn fails as it starts, in the backend's words
  * (hostFailureText): its CLI is signed out on every helper online that
  * runs it. Undefined for a turn that runs.

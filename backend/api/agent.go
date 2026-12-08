@@ -674,9 +674,10 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 }
 
 // agentContinues reports whether a click's thread goes on from it: always
-// on Foundry's worker; on a helper's runtime only while a helper that runs
-// it is online, since a turn queued for none (the helper just revoked, or
-// stopped) would only wait. A failed read goes on, as before helpers.
+// on Foundry's worker; on a helper's runtime while a helper that runs it is
+// online, or once the thread moved to Foundry's worker (agentLeavesHelper),
+// since a turn queued for no helper (the helper just revoked, or stopped)
+// would only wait. A failed read goes on, as before helpers.
 func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID string) bool {
 	thread, err := s.deps.DB.GetFoundryAgentThread(ctx, workspaceID, threadID)
 	if err != nil || !thread.Runtime.Subscription() {
@@ -685,8 +686,11 @@ func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID stri
 	if s.deps.AgentHosts == nil {
 		return false
 	}
-	online, err := s.deps.AgentHosts.AgentRuntimeOnline(ctx, thread.Runtime)
-	return err != nil || online
+	if online, err := s.deps.AgentHosts.AgentRuntimeOnline(ctx, thread.Runtime); err != nil || online {
+		return true
+	}
+	left, err := s.agentLeavesHelper(ctx, workspaceID, threadID)
+	return err == nil && left
 }
 
 // approveOnClick approves the automation a create or an edit the person just

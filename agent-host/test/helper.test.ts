@@ -1112,7 +1112,9 @@ describe("install", () => {
         (e: Error) =>
           why.test(e.message) &&
           e.message.includes("so the service would never start") &&
-          e.message.includes(`npm view @helixdb/foundry-agent-host@${VERSION} version`),
+          e.message.includes(
+            `npm view @helixdb/foundry-agent-host@${VERSION} version`,
+          ),
       );
       assert.deepEqual(ran, ["/usr/local/bin/npx"], "nothing started");
       await assert.rejects(readdir(join(dir, "bad")), "nothing written");

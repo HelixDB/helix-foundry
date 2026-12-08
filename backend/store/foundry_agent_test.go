@@ -671,6 +671,42 @@ VALUES (?, ?, ?, ?, 'codex', 'message', 'x', 'queued', 5)`, f.turnID(4), f.works
 	assert.Error(t, err)
 }
 
+// A helper's thread moved to Foundry's worker forgets its CLI session, and
+// its next turn is an 'api' turn, with its cap.
+func TestFoundryAgentThreadMovesToAPI(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "moves")
+	first := &model.FoundryAgentTurn{ID: f.turnID(1), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: agentPerson,
+		Kind: model.FoundryAgentTurnMessage, Input: "load it", MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, first, &model.FoundryAgentThread{ID: f.threadID(1), WorkspaceID: f.workspaceID,
+		Principal: agentPerson, Title: "Load it", Runtime: model.FoundryAgentRuntimeClaudeCode}, f.limits(), nil))
+	claim := f.claim()
+	claim.Runtime = model.FoundryAgentRuntimeClaudeCode
+	claimed, err := f.db.ClaimFoundryAgentTurn(ctx, "w1", claim)
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	require.NoError(t, f.db.SetFoundryAgentThreadSession(ctx, claimed.ID, "w1", "s-1"))
+	require.NoError(t, f.db.SettleFoundryAgentTurn(ctx, claimed.ID, "w1", model.FoundryAgentTurnOutcome{Status: model.FoundryAgentTurnDone, Steps: 1}))
+
+	require.NoError(t, f.db.MoveFoundryAgentThreadToAPI(ctx, f.workspaceID, f.threadID(1)))
+	got, err := f.db.GetFoundryAgentThread(ctx, f.workspaceID, f.threadID(1))
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentRuntimeAPI, got.Runtime)
+	assert.Empty(t, got.RuntimeSessionID)
+	require.NoError(t, f.db.MoveFoundryAgentThreadToAPI(ctx, f.workspaceID, f.threadID(1)), "an 'api' thread stays as it is")
+
+	next := &model.FoundryAgentTurn{ID: f.turnID(2), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: agentPerson,
+		Kind: model.FoundryAgentTurnMessage, Input: "and again", MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, next, nil, f.limits(), nil))
+	stored, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, next.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentRuntimeAPI, stored.Runtime)
+	assert.Equal(t, int64(500_000), stored.MaxUSDMicros)
+
+	assert.ErrorIs(t, f.db.MoveFoundryAgentThreadToAPI(ctx, id26("AWS-elsewhere"), f.threadID(1)), store.ErrNotFound, "another workspace's")
+	assert.ErrorIs(t, f.db.MoveFoundryAgentThreadToAPI(ctx, f.workspaceID, f.threadID(9)), store.ErrNotFound)
+}
+
 func TestFoundryAgentUnclaimedHelperTurnsEnd(t *testing.T) {
 	ctx := context.Background()
 	f := newAgentFixture(t, "unclaimed")

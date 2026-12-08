@@ -119,6 +119,7 @@ import {
   cancelAgentTurn,
   deleteAgentThread,
   sendAgentMessage,
+  setAgentRuntime,
   threadBusy,
   turnEvents,
 } from "./queries";
@@ -343,7 +344,8 @@ export function useThreadRuntime(
  * Where the open thread (or a new one) runs, when it is a helper's: on the
  * person's subscription; while none runs it, how to start the helper paired
  * for it, or, with none paired, to pair one in Settings (the WFE refuses to
- * send until one runs).
+ * send until one runs), and, in one click, to run new threads on the
+ * workspace's AI model again, which this thread then goes on on too.
  */
 export function RuntimeLine({
   runtime,
@@ -361,6 +363,23 @@ export function RuntimeLine({
 }) {
   const r = RUNTIMES[runtime],
     which = thread ? "this thread" : "new threads";
+  const { id: ws, notify } = useWorkspace(),
+    qc = useQueryClient();
+  const [moving, setMoving] = useState(false);
+  const toApi = async () => {
+    setMoving(true);
+    try {
+      qc.setQueryData(
+        agentQueries.runtime(ws).queryKey,
+        await setAgentRuntime(ws, "api"),
+      );
+      notify(`New Founder threads run on ${RUNTIMES.api.on}.`);
+    } catch (e) {
+      notify(sentence((e as Error).message), true);
+    } finally {
+      setMoving(false);
+    }
+  };
   return (
     <div
       className={cx("ag-runtime", state !== "ready" && "is-offline")}
@@ -404,6 +423,20 @@ export function RuntimeLine({
             To keep it running at every login, use install in place of run.
           </p>
         </>
+      )}
+      {state !== "ready" && (
+        <p className="ag-runtime-line">
+          <Button
+            size="sm"
+            variant="secondary"
+            pending={moving}
+            onClick={() => void toApi()}
+          >
+            {thread
+              ? `Continue on ${RUNTIMES.api.on}`
+              : `Run new threads on ${RUNTIMES.api.on}`}
+          </Button>
+        </p>
       )}
     </div>
   );
