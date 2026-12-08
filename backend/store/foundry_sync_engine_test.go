@@ -74,7 +74,7 @@ func TestConnectorSchedules(t *testing.T) {
 		db := newTestStore(t)
 		c := scheduledConnector(t, db, workspaceID, "c", nil)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-s1"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
-		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		rows := int64(1)
 		next := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
@@ -87,7 +87,7 @@ func TestConnectorSchedules(t *testing.T) {
 		assert.WithinDuration(t, next, *stored.NextSyncAt, time.Millisecond)
 
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-s2"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
-		claimed, err = db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err = db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "w1", model.ConnectorSyncOutcome{
 			Status: model.ConnectorSyncFailed, Error: "Stripe rejected this key", Schedule: &model.ConnectorScheduleOutcome{Paused: "Stripe rejected this key"},
@@ -115,7 +115,7 @@ func TestConnectorSchedules(t *testing.T) {
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-m1"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
 		manual := 0
 		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{Schedule: &model.ConnectorScheduleUpdate{SyncEverySeconds: &manual}}))
-		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		next := time.Now().Add(time.Hour)
 		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "w1", model.ConnectorSyncOutcome{
@@ -135,7 +135,7 @@ func TestConnectorSchedules(t *testing.T) {
 		c := scheduledConnector(t, db, workspaceID, "md", nil)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-md1"), ConnectorID: c.ID, WorkspaceID: workspaceID,
 			Mode: model.ConnectorSyncChanges}))
-		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "w1", model.ConnectorSyncOutcome{
 			Status: model.ConnectorSyncSucceeded, Mode: model.ConnectorSyncFull,
@@ -155,7 +155,7 @@ func TestConnectorSchedules(t *testing.T) {
 		c := scheduledConnector(t, db, workspaceID, "e", nil)
 		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{Schedule: &model.ConnectorScheduleUpdate{SyncEverySeconds: &manual}}))
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-e1"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
-		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		owners := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 		require.NoError(t, db.UpdateConnector(ctx, workspaceID, c.ID, model.ConnectorUpdate{Schedule: &model.ConnectorScheduleUpdate{NextSyncAt: &owners}}))
@@ -174,7 +174,7 @@ func TestConnectorSchedules(t *testing.T) {
 		db := newTestStore(t)
 		c := scheduledConnector(t, db, workspaceID, "cur", nil)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("SC-cur1"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
-		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.ErrorIs(t, db.UpdateConnectorCursor(ctx, c.ID, 0, json.RawMessage(`{"event":"evt_1"}`), claimed.ID, "w2"), store.ErrNotFound)
 		require.NoError(t, db.UpdateConnectorCursor(ctx, c.ID, 0, json.RawMessage(`{"event":"evt_1"}`), claimed.ID, "w1"))
@@ -202,7 +202,7 @@ func cdcConnector(t *testing.T, db store.Store, workspaceID, tag, kind, cursor s
 	}
 	require.NoError(t, db.CreateConnector(ctx, c))
 	require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CDCS-" + tag), ConnectorID: c.ID, WorkspaceID: workspaceID}))
-	claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+	claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 	require.NoError(t, err)
 	require.Equal(t, c.ID, claimed.ConnectorID)
 	require.NoError(t, db.UpdateConnectorCursor(ctx, c.ID, 0, json.RawMessage(cursor), claimed.ID, "w1"))
@@ -268,7 +268,7 @@ func TestStrandedConnectorCursors(t *testing.T) {
 		require.NoError(t, db.ClearConnectorCursor(ctx, c.ID, json.RawMessage(slot)))
 		assert.NotNil(t, cursor(), "a live sync owns the cursor")
 
-		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "w1", paused))
 		require.NoError(t, db.ClearConnectorCursor(ctx, c.ID, json.RawMessage(`{"lsn": "0/16B3748", "slot": "helix_foundry_x"}`)))
@@ -294,7 +294,7 @@ func TestConnectorChangeBatches(t *testing.T) {
 		t.Helper()
 		ctx := context.Background()
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CB-" + suffix), ConnectorID: connectorID, WorkspaceID: workspaceID}))
-		sync, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		sync, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, sync)
 		return sync

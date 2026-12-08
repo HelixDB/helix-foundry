@@ -3,11 +3,13 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"sync"
 	"testing"
 	"time"
 )
@@ -32,7 +34,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, id26("SYNC-A"), active.ID)
 
-		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "worker-1", succeeded(7)))
 		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("B")), "a finished sync no longer blocks the next")
@@ -41,25 +43,25 @@ func TestConnectorSyncQueue(t *testing.T) {
 	t.Run("claims a due sync once and reclaims it when the lease expires", func(t *testing.T) {
 		ctx := context.Background()
 		db := newTestStore(t)
-		none, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		none, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Nil(t, none)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
 
-		first, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second)
+		first, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second, 1)
 		require.NoError(t, err)
 		require.NotNil(t, first)
 		assert.Equal(t, model.ConnectorSyncRunning, first.Status)
 		assert.Equal(t, 1, first.Attempts)
 
-		second, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		second, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, second, "an expired lease is claimable")
 		assert.Equal(t, 2, second.Attempts)
 		assert.ErrorIs(t, db.FinishConnectorSync(ctx, first.ID, "worker-1", succeeded(1)), store.ErrNotFound,
 			"the worker that lost the lease cannot finish the sync")
 
-		again, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute)
+		again, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Nil(t, again, "a live lease is not claimable")
 	})
@@ -69,12 +71,12 @@ func TestConnectorSyncQueue(t *testing.T) {
 		ctx := context.Background()
 		db := newTestStore(t)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
-		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 
 		later := time.Now().Add(time.Hour)
 		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "worker-1", model.ConnectorSyncOutcome{RetryAt: &later, Error: "stripe 500"}))
-		notYet, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		notYet, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Nil(t, notYet)
 
@@ -93,7 +95,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		ctx := context.Background()
 		db := newTestStore(t)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
-		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.ErrorIs(t, db.RequeueConnectorSync(ctx, claimed.ID, "worker-2"), store.ErrNotFound)
 
@@ -106,7 +108,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		assert.Nil(t, stored.LeaseUntil)
 		assert.ErrorIs(t, db.RequeueConnectorSync(ctx, claimed.ID, "worker-1"), store.ErrNotFound, "a queued sync is given back once")
 
-		again, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		again, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, again, "it is due at once")
 		assert.Equal(t, 1, again.Attempts, "the stopped attempt is not counted")
@@ -123,20 +125,118 @@ func TestConnectorSyncQueue(t *testing.T) {
 			require.NoError(t, db.EnqueueConnectorSync(ctx, s))
 			time.Sleep(2 * time.Millisecond)
 		}
-		first, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		first, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Equal(t, id26("FAIR-A"), first.ID)
-		second, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		second, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Equal(t, id26("FAIR-C"), second.ID, "the busy workspace's next sync waits")
-		none, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute)
+		none, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Nil(t, none)
 
 		require.NoError(t, db.FinishConnectorSync(ctx, first.ID, "worker-1", succeeded(1)))
-		third, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		third, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Equal(t, id26("FAIR-B"), third.ID, "the workspace's next sync runs once its last ends")
+	})
+
+	// A deployment may let a workspace run more syncs at once: up to the cap,
+	// in each class, and no more.
+	t.Run("runs up to max_running syncs per workspace", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		ws := id26("CAP-WS")
+		createWorkspace(t, ws)
+		for _, suffix := range []string{"A", "B", "C", "D"} {
+			require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CAP-" + suffix), ConnectorID: id26("CAP-C" + suffix), WorkspaceID: ws}))
+			time.Sleep(2 * time.Millisecond)
+		}
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CAP-E"), ConnectorID: id26("CAP-CE"), WorkspaceID: ws,
+			Origin: model.ConnectorSyncEvents}))
+		var claimed []string
+		for range 4 {
+			sync, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 3)
+			require.NoError(t, err)
+			require.NotNil(t, sync)
+			claimed = append(claimed, sync.ID)
+		}
+		assert.Equal(t, []string{id26("CAP-A"), id26("CAP-B"), id26("CAP-C"), id26("CAP-E")}, claimed, "three of the class, and the event source's beside them")
+		none, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 3)
+		require.NoError(t, err)
+		assert.Nil(t, none, "the fourth waits")
+	})
+
+	// Workers claiming at once each count what the claims before them
+	// committed: the workspace's cap holds, and every sync due is claimed by
+	// one worker at most.
+	t.Run("holds the cap under claims at once", func(t *testing.T) {
+		for _, maxRunning := range []int{1, 2, 3} {
+			t.Run(fmt.Sprint(maxRunning), func(t *testing.T) {
+				ctx := context.Background()
+				db := newTestStore(t)
+				ws, other := id26("RACE-WS"), id26("RACE-OTHER")
+				createWorkspace(t, ws)
+				createWorkspace(t, other)
+				for i := range 8 {
+					require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26(fmt.Sprintf("RACE-%d", i)),
+						ConnectorID: id26(fmt.Sprintf("RACE-C%d", i)), WorkspaceID: ws}))
+				}
+				var wg sync.WaitGroup
+				got := make(chan *model.ConnectorSync, 16)
+				for i := range 16 {
+					wg.Go(func() {
+						sync, err := db.ClaimConnectorSync(ctx, fmt.Sprintf("worker-%d", i), time.Minute, maxRunning)
+						assert.NoError(t, err)
+						if sync != nil {
+							got <- sync
+						}
+					})
+				}
+				wg.Wait()
+				close(got)
+				ids := map[string]bool{}
+				for sync := range got {
+					assert.False(t, ids[sync.ID], "%s claimed twice", sync.ID)
+					ids[sync.ID] = true
+				}
+				assert.NotEmpty(t, ids)
+				assert.LessOrEqual(t, len(ids), maxRunning, "the workspace runs at most its cap")
+				// A claimer that lost the turn gave nil; the next polls fill the cap.
+				for len(ids) < maxRunning {
+					sync, err := db.ClaimConnectorSync(ctx, "worker-late", time.Minute, maxRunning)
+					require.NoError(t, err)
+					require.NotNil(t, sync)
+					ids[sync.ID] = true
+				}
+				none, err := db.ClaimConnectorSync(ctx, "worker-late", time.Minute, maxRunning)
+				require.NoError(t, err)
+				assert.Nil(t, none)
+				var running int
+				require.NoError(t, testDB.QueryRow(`SELECT COUNT(*) FROM connector_syncs WHERE workspace_id=? AND status='running'`, ws).Scan(&running))
+				assert.Equal(t, maxRunning, running)
+				require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("RACE-O"), ConnectorID: id26("RACE-CO"), WorkspaceID: other}))
+				next, err := db.ClaimConnectorSync(ctx, "worker-x", time.Minute, maxRunning)
+				require.NoError(t, err)
+				require.NotNil(t, next, "another workspace's sync runs beside them")
+				assert.Equal(t, id26("RACE-O"), next.ID)
+			})
+		}
+	})
+
+	// A workspace that is gone has no row to take turns on: its syncs are
+	// still claimed, to end at once.
+	t.Run("claims a deleted workspace's sync", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		ws := id26("GONE-WS")
+		createWorkspace(t, ws)
+		deleteWorkspace(t, ws)
+		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("GONE-A"), ConnectorID: id26("GONE-C"), WorkspaceID: ws}))
+		sync, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
+		require.NoError(t, err)
+		require.NotNil(t, sync)
+		assert.Equal(t, id26("GONE-A"), sync.ID)
 	})
 
 	// A dead worker's sync must not block its workspace until the lease is reclaimed.
@@ -148,7 +248,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 			require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("LAPSE-" + suffix), ConnectorID: id26("LAPSE-C" + suffix), WorkspaceID: ws}))
 			time.Sleep(2 * time.Millisecond)
 		}
-		dead, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second)
+		dead, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second, 1)
 		require.NoError(t, err)
 		assert.Equal(t, id26("LAPSE-A"), dead.ID)
 		// Another claim holding the lapsed row makes this one look past it.
@@ -156,12 +256,12 @@ func TestConnectorSyncQueue(t *testing.T) {
 		require.NoError(t, err)
 		_, err = tx.ExecContext(ctx, "SELECT id FROM connector_syncs WHERE id=? FOR UPDATE", dead.ID)
 		require.NoError(t, err)
-		next, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		next, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
 		require.NoError(t, tx.Rollback())
 		require.NoError(t, err)
 		require.NotNil(t, next, "a lapsed lease does not hold the workspace")
 		assert.Equal(t, id26("LAPSE-B"), next.ID)
-		blocked, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute)
+		blocked, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Nil(t, blocked, "B is live now, so the lapsed A waits")
 	})
@@ -177,7 +277,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 			require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("HELD-" + suffix), ConnectorID: id26("HELD-C" + suffix), WorkspaceID: ws}))
 			time.Sleep(2 * time.Millisecond)
 		}
-		running, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		running, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Equal(t, id26("HELD-A"), running.ID)
 		tx, err := testDB.BeginTx(ctx, nil)
@@ -185,7 +285,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		_, err = tx.ExecContext(ctx, "SELECT id FROM connector_syncs WHERE id=? FOR UPDATE", running.ID)
 		require.NoError(t, err)
 		claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		next, err := db.ClaimConnectorSync(claimCtx, "worker-2", time.Minute)
+		next, err := db.ClaimConnectorSync(claimCtx, "worker-2", time.Minute, 1)
 		cancel()
 		require.NoError(t, tx.Rollback())
 		require.NoError(t, err)
@@ -207,28 +307,28 @@ func TestConnectorSyncQueue(t *testing.T) {
 				WorkspaceID: ws, Origin: s.origin}))
 			time.Sleep(2 * time.Millisecond)
 		}
-		events, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		events, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Equal(t, id26("CLASS-E1"), events.ID)
-		database, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		database, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, database, "a database's sync runs beside an event source's")
 		assert.Equal(t, id26("CLASS-DB"), database.ID)
-		none, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute)
+		none, err := db.ClaimConnectorSync(ctx, "worker-3", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Nil(t, none, "the second event source sync and the manual sync wait for their class")
 
 		require.NoError(t, db.FinishConnectorSync(ctx, events.ID, "worker-1", succeeded(1)))
-		next, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		next, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, next, "an event source's sync runs beside the database's")
 		assert.Equal(t, id26("CLASS-E2"), next.ID)
-		none, err = db.ClaimConnectorSync(ctx, "worker-3", time.Minute)
+		none, err = db.ClaimConnectorSync(ctx, "worker-3", time.Minute, 1)
 		require.NoError(t, err)
 		assert.Nil(t, none, "the manual sync still waits for the database's")
 
 		require.NoError(t, db.FinishConnectorSync(ctx, database.ID, "worker-2", succeeded(1)))
-		manual, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		manual, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, manual)
 		assert.Equal(t, id26("CLASS-M"), manual.ID, "the workspace's next other sync runs once the database's ends")
@@ -238,7 +338,7 @@ func TestConnectorSyncQueue(t *testing.T) {
 		ctx := context.Background()
 		db := newTestStore(t)
 		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
-		first, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		first, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NoError(t, db.FinishConnectorSync(ctx, first.ID, "worker-1", model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: "key revoked"}))
 		time.Sleep(2 * time.Millisecond)
@@ -280,7 +380,7 @@ func TestConnectorTables(t *testing.T) {
 		t.Helper()
 		ctx := context.Background()
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("TBL-SYNC-" + suffix), ConnectorID: connectorID, WorkspaceID: workspaceID}))
-		sync, err := db.ClaimConnectorSync(ctx, workerID, lease)
+		sync, err := db.ClaimConnectorSync(ctx, workerID, lease, 1)
 		require.NoError(t, err)
 		require.NotNil(t, sync)
 		return sync
@@ -321,7 +421,7 @@ func TestConnectorTables(t *testing.T) {
 		ctx := context.Background()
 		db := newStore(t)
 		stale := claim(t, db, "1", "worker-1", -time.Second)
-		taken, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		taken, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, taken)
 		require.NoError(t, db.UpsertConnectorTable(ctx, table("customers", "new", taken), nil, "worker-2"))
@@ -402,7 +502,7 @@ func TestPushedConnectorSchedules(t *testing.T) {
 		ctx := context.Background()
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id.New(), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID,
 			Origin: model.ConnectorSyncEvents}))
-		sync, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		sync, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, sync)
 		require.Equal(t, c.ID, sync.ConnectorID)

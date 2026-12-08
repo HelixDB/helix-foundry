@@ -55,27 +55,49 @@ FROM connector_syncs WHERE connector_id=? AND workspace_id=? ORDER BY created_at
 	return scanAll(rows, scanConnectorSync)
 }
 
+// connectorSyncDue is a sync c a worker may claim: a queued one whose retry
+// time has come, or a running one whose lease expired, of a workspace whose
+// syncs of its class running under a live lease are fewer than the
+// statement's next argument. The classes are event sources' syncs (origin
+// events) and the rest: an event source's sync takes seconds, and must not
+// wait hours behind a database's, nor hold one back.
+const connectorSyncDue = `((c.status='queued' AND c.next_attempt_at <= NOW(6)) OR (c.status='running' AND c.lease_until < NOW(6)))
+  AND (SELECT COUNT(*) FROM connector_syncs r
+    WHERE r.workspace_id=c.workspace_id AND r.status='running' AND r.lease_until >= NOW(6) AND r.id<>c.id
+      AND (r.origin='events') = (c.origin='events')) < ?`
+
 // ClaimConnectorSync leases the oldest due sync to workerID: a queued one whose
-// retry time has come, or a running one whose lease expired. Nil means none is due.
-func (s *mysqlDB) ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration) (*model.ConnectorSync, error) {
+// retry time has come, or a running one whose lease expired, while its
+// workspace runs fewer than maxRunning syncs of its class, so a workspace
+// with many connectors can't hold every worker. Nil means none is due.
+//
+// Claims in one workspace take turns: each locks the workspace's row first,
+// before its transaction reads anything, so its count reads what every
+// claim before it committed, and maxRunning holds however many workers claim
+// at once. The workspace comes from a read before the transaction, without
+// a lock; one another claim filled meanwhile gives nil, and the next poll
+// looks again. A workspace that is gone has no row to lock: its syncs, which
+// end at once (the syncer fails them), are claimed without taking turns.
+func (s *mysqlDB) ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error) {
+	var workspaceID string
+	switch err := s.db.QueryRowContext(ctx, `SELECT c.workspace_id FROM connector_syncs c WHERE `+connectorSyncDue+`
+ORDER BY c.next_attempt_at, c.id LIMIT 1`, maxRunning).Scan(&workspaceID); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("select connector sync claim: %w", err)
+	}
 	return claimLease(ctx, s.root, "connector sync", "connector_syncs", workerID, lease, func(tx *sql.Tx) (*model.ConnectorSync, string, error) {
-		// One running sync per workspace and class keeps a workspace with many
-		// connectors from holding every worker. The classes are event sources'
-		// syncs (origin events) and the rest: an event source's sync takes
-		// seconds, and must not wait hours behind a database's, nor hold one
-		// back. The check reads without locking, so two workers claiming at once
-		// can still start two of a class's syncs; that costs fairness only, since
-		// a connector has one live sync at most. A locking clause locks only the
-		// outer query's rows, which is why the subquery takes none; Vitess cannot
-		// parse FOR UPDATE OF.
+		if err := s.workspaces.Lock(ctx, tx, workspaceID); err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, "", fmt.Errorf("lock workspace %s: %w", workspaceID, err)
+		}
+		// A locking clause locks only the outer query's rows, which is why the
+		// count takes none; Vitess cannot parse FOR UPDATE OF.
 		sync, err := scanConnectorSync(tx.QueryRowContext(ctx, "SELECT "+connectorSyncColumns+`
 FROM connector_syncs c
-WHERE ((c.status='queued' AND c.next_attempt_at <= NOW(6)) OR (c.status='running' AND c.lease_until < NOW(6)))
-  AND NOT EXISTS (SELECT 1 FROM connector_syncs r
-    WHERE r.workspace_id=c.workspace_id AND r.status='running' AND r.lease_until >= NOW(6) AND r.id<>c.id
-      AND (r.origin='events') = (c.origin='events'))
+WHERE c.workspace_id=? AND `+connectorSyncDue+`
 ORDER BY c.next_attempt_at, c.id
-LIMIT 1 FOR UPDATE SKIP LOCKED`))
+LIMIT 1 FOR UPDATE SKIP LOCKED`, workspaceID, maxRunning))
 		if err != nil {
 			return nil, "", err
 		}
