@@ -20,7 +20,8 @@ const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 // kinds to choose from (./connect-data.tsx ConnectorPicker), and
 // /data/new/:kind, that kind's form under its logo and name (KindForm),
 // bound to an agent's sign-in by ?sign_in=<id>; /data/new/teams is
-// Microsoft 365's with Teams on. Once connected the
+// Microsoft 365's with Teams on, and /data/new/<provider> (rds, supabase…)
+// a hosted database's engine's with its guide. Once connected the
 // connection's page takes the form's place in the history, so Back goes to
 // the kinds. Members are told an owner or admin adds data; they may still
 // request a connector from the picker.
@@ -88,6 +89,7 @@ export function NewConnectionPage() {
             key={`${kind} ${signIn}`}
             kind={entry.kind}
             teams={!!entry.teams}
+            provider={entry.provider}
             signIn={signIn}
             onKind={(k) =>
               navigate(paths.newConnector(k, signIn), { replace: true })

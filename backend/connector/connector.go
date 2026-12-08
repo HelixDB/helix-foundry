@@ -312,6 +312,7 @@ type Endpoints struct {
 	GoogleToken string
 	Databuddy   string
 	Attio       string
+	HubSpot     string
 	// S3 and STS replace AWS's own endpoints in tests; empty uses AWS's.
 	S3  string
 	STS string
@@ -322,6 +323,9 @@ type Endpoints struct {
 	// Snowflake replaces an account's own https://<account>.snowflakecomputing.com
 	// in tests; empty uses the account's.
 	Snowflake string
+	// BigQuery is BigQuery's API root (its token endpoint is GoogleToken);
+	// tests point it at a fake or the BigQuery emulator.
+	BigQuery string
 	// Salesforce replaces every Salesforce org's My Domain in tests; empty
 	// sends each connector's requests to its own org.
 	Salesforce string
@@ -333,6 +337,17 @@ type Endpoints struct {
 	// exchanged for a token.
 	MicrosoftGraph string
 	MicrosoftLogin string
+	// Redshift and RedshiftServerless replace AWS's Redshift API endpoints
+	// in tests; empty uses AWS's.
+	Redshift           string
+	RedshiftServerless string
+	// Databricks replaces a workspace's own https://<host> in tests; empty
+	// sends each connector's requests to its workspace.
+	Databricks string
+	// PowerBI is the Power BI REST API's root for the caller's organization,
+	// and Fabric the Fabric REST API's; both sign in at MicrosoftLogin.
+	PowerBI string
+	Fabric  string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -351,10 +366,14 @@ func DefaultEndpoints() Endpoints {
 		GoogleToken: "https://oauth2.googleapis.com/token",
 		Databuddy:   "https://api.databuddy.cc",
 		Attio:       "https://api.attio.com",
+		HubSpot:     "https://api.hubapi.com",
 		Atlassian:   "https://{site}.atlassian.net",
+		BigQuery:    "https://bigquery.googleapis.com",
 
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
+		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
+		Fabric:         "https://api.fabric.microsoft.com/v1",
 	}
 }
 
@@ -392,10 +411,26 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&sqlserverKind{guard: guard},
 		// A statement waits up to 45 seconds for its result before it is polled.
 		&snowflakeKind{base: endpoints.Snowflake, http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		// A query waits up to 20 seconds for its result before it is polled,
+		// and a page of its result is at most 10 MB.
+		&bigqueryKind{base: endpoints.BigQuery, tokenURL: endpoints.GoogleToken,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		// A ClickHouse server is the customer's, dialed through guard.
+		&clickhouseKind{guard: guard},
+		newMongoDBKind(guard),
+		&oracleKind{guard: guard},
+		// Its role connections take the s3 kind's chain into the customer's role.
+		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
+		newDatabricksKind(endpoints.Databricks, guard),
+		&sapHanaKind{guard: guard},
 		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
 		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},
+		// A page of a model's rows may take a while to answer.
+		&powerbiKind{api: endpoints.PowerBI, fabric: endpoints.Fabric, login: endpoints.MicrosoftLogin,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		&hubspotKind{base: endpoints.HubSpot, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

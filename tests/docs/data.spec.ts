@@ -233,6 +233,7 @@ test("data: each connector's form", async ({ page }) => {
     "Google Workspace": "google",
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
+    "Power BI": "powerbi",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -242,6 +243,7 @@ test("data: each connector's form", async ({ page }) => {
     ["Slack", { "Bot token": "xoxb-DocsExample" }],
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
+    ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
     [
       "Atlassian",
       {
@@ -287,6 +289,59 @@ test("data: each connector's form", async ({ page }) => {
         Username: "FOUNDRY",
         Warehouse: "FOUNDRY_XS",
         Database: "ANALYTICS",
+      },
+    ],
+    [
+      "Oracle",
+      {
+        Host: "db.example.com",
+        "Service name": "ORCLPDB1",
+        Username: "FOUNDRY",
+      },
+    ],
+    [
+      "Databricks",
+      {
+        "Workspace URL": "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        "SQL warehouse ID": "a1b2c3d4e5f67890",
+        "Client ID": "00000000-0000-0000-0000-000000000000",
+        Catalogs: "main",
+      },
+    ],
+    [
+      "SAP HANA",
+      {
+        Host: "abc.hana.prod-eu10.hanacloud.ondemand.com",
+        Username: "FOUNDRY",
+      },
+    ],
+    [
+      "BigQuery",
+      {
+        "Project ID (optional)": "acme-analytics",
+        "Datasets (optional)": "sales",
+      },
+    ],
+    [
+      "ClickHouse",
+      {
+        Host: "abc123.eu-west-1.aws.clickhouse.cloud",
+        Username: "foundry_reader",
+      },
+    ],
+    [
+      "MongoDB",
+      {
+        "Connection string":
+          "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+        "Databases (optional)": "shop",
+      },
+    ],
+    [
+      "Power BI",
+      {
+        "Directory (tenant) ID": "contoso.onmicrosoft.com",
+        "Application (client) ID": "00000000-0000-0000-0000-000000000000",
       },
     ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],

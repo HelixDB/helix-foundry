@@ -37,7 +37,15 @@ describe("categories", () => {
       "postgres",
       "mysql",
       "sqlserver",
+      "oracle",
+      "sap_hana",
+      "mongodb",
       "snowflake",
+      "bigquery",
+      "redshift",
+      "databricks",
+      "clickhouse",
+      "powerbi",
       "s3",
       "sharepoint_server",
     ])
@@ -49,7 +57,14 @@ describe("categories", () => {
   });
 
   it("lists every other kind, API sources and unknown ones as applications", () => {
-    for (const kind of ["stripe", "salesforce", "google", "events", "nope"])
+    for (const kind of [
+      "stripe",
+      "salesforce",
+      "google",
+      "hubspot",
+      "events",
+      "nope",
+    ])
       expect(connectorCategory(kind)).toBe("applications");
   });
 
@@ -72,7 +87,9 @@ describe("categories", () => {
 
 describe("the catalog", () => {
   it("holds every kind once, enterprise first and API sources last", () => {
-    const kinds = CATALOG.filter((e) => !e.teams).map((e) => e.kind);
+    const kinds = CATALOG.filter((e) => !e.teams && !e.provider).map(
+      (e) => e.kind,
+    );
     expect([...kinds].sort()).toEqual([...KINDS].sort());
     expect(CATALOG.map(catalogSlug)).toEqual([
       "salesforce",
@@ -80,6 +97,10 @@ describe("the catalog", () => {
       "teams",
       "snowflake",
       "sqlserver",
+      "oracle",
+      "sap_hana",
+      "databricks",
+      "powerbi",
       "atlassian",
       "google",
       "slack",
@@ -87,6 +108,15 @@ describe("the catalog", () => {
       "sharepoint_server",
       "postgres",
       "mysql",
+      "mongodb",
+      "bigquery",
+      "redshift",
+      "clickhouse",
+      "supabase",
+      "neon",
+      "rds",
+      "cloudsql",
+      "azure",
       "s3",
       "stripe",
       "workos",
@@ -97,6 +127,7 @@ describe("the catalog", () => {
       "granola",
       "databuddy",
       "attio",
+      "hubspot",
       "events",
     ]);
   });
@@ -126,7 +157,12 @@ describe("the catalog", () => {
     expect(catalogTitle("teams")).toBe("Microsoft Teams");
     expect(catalogEntry("microsoft365")?.teams).toBeUndefined();
     expect(catalogEntry("nope")).toBeUndefined();
-    // Each slug is one entry's.
+    // Each slug is one entry's, and no hosted database's is a kind.
+    expect(
+      CATALOG.filter((e) => e.provider).every(
+        (e) => !(KINDS as readonly string[]).includes(catalogSlug(e)),
+      ),
+    ).toBe(true);
     const slugs = CATALOG.map(catalogSlug);
     expect(new Set(slugs).size).toBe(slugs.length);
   });
@@ -141,6 +177,19 @@ describe("the catalog", () => {
     const stripe = CATALOG.find((e) => e.kind === "stripe")!;
     expect(catalogDescription(stripe, true)).toBe(stripe.description);
   });
+
+  it("offers each hosted database as its first engine's form, under its provider's slug", () => {
+    expect(catalogEntry("rds")).toMatchObject({
+      kind: "postgres",
+      title: "Amazon RDS and Aurora",
+      group: "databases",
+      provider: "rds",
+    });
+    expect(catalogEntry("supabase")?.kind).toBe("postgres");
+    expect(catalogTitle("azure")).toBe("Azure Database");
+    // The engines' own entries are no provider's.
+    expect(catalogEntry("postgres")?.provider).toBeUndefined();
+  });
 });
 
 describe("the kinds a workspace may add", () => {
@@ -149,15 +198,35 @@ describe("the kinds a workspace may add", () => {
       addableKinds(
         [
           { kind: "stripe" },
-          { kind: "postgres", available: false },
+          { kind: "snowflake", available: false },
           { kind: "sharepoint_server" },
         ],
         { gateway: false },
       ).map((k) => [k.kind, k.available]),
     ).toEqual([
-      ["postgres", false],
+      ["snowflake", false],
       ["stripe", true],
     ]);
+    expect(
+      addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug),
+    ).toEqual(["mysql", "rds", "cloudsql", "azure"]);
+  });
+
+  it("offers a hosted database as the first engine offered, available while either engine is", () => {
+    const hosted = (offered: { kind: string; available?: boolean }[]) =>
+      addableKinds(offered, { gateway: true })
+        .filter((k) => k.provider)
+        .map((k) => [catalogSlug(k), k.kind, k.available]);
+    expect(
+      hosted([{ kind: "postgres", available: false }, { kind: "mysql" }]),
+    ).toEqual([
+      ["supabase", "postgres", false],
+      ["neon", "postgres", false],
+      ["rds", "postgres", true],
+      ["cloudsql", "postgres", true],
+      ["azure", "postgres", true],
+    ]);
+    expect(hosted([{ kind: "stripe" }])).toEqual([]);
   });
 
   it("offers only what the WFE offers, in the catalog's order", () => {
@@ -179,14 +248,27 @@ describe("the kinds a workspace may add", () => {
   it("keeps one page's kinds", () => {
     expect(
       addableKinds(every, { gateway: true, category: "databases" }).map(
-        (k) => k.kind,
+        catalogSlug,
       ),
     ).toEqual([
       "snowflake",
       "sqlserver",
+      "oracle",
+      "sap_hana",
+      "databricks",
+      "powerbi",
       "sharepoint_server",
       "postgres",
       "mysql",
+      "mongodb",
+      "bigquery",
+      "redshift",
+      "clickhouse",
+      "supabase",
+      "neon",
+      "rds",
+      "cloudsql",
+      "azure",
       "s3",
     ]);
     expect(
@@ -205,7 +287,10 @@ describe("the kinds a workspace may add", () => {
       addableKinds(every, { gateway: true, term, overHttp }).map((k) => k.kind);
     expect(found("  STRIPE ")).toEqual(["stripe"]);
     expect(found("jira")).toEqual(["atlassian"]);
-    expect(found("crm")).toEqual(["salesforce", "attio"]);
+    expect(found("crm")).toEqual(["salesforce", "attio", "hubspot"]);
+    expect(
+      addableKinds(every, { gateway: true, term: "aurora" }).map(catalogSlug),
+    ).toEqual(["rds"]);
     // Teams' tile is Microsoft 365's kind.
     expect(
       addableKinds(every, { gateway: true, term: "teams" }).map((k) => [

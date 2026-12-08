@@ -44,6 +44,7 @@ const SIGN_IN_KINDS = {
   stripe: ["Stripe", "Use a restricted key instead"],
   google: ["Google", "Use a service account key instead"],
   attio: ["Attio", "Use an access token instead"],
+  hubspot: ["HubSpot", "Use a service key instead"],
 } as const;
 export type SignInKind = keyof typeof SIGN_IN_KINDS;
 

@@ -201,6 +201,17 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "powerbi" in config)
+    items.push(
+      { label: "Tenant", value: config.powerbi.tenantId, mono: true },
+      { label: "App", value: config.powerbi.clientId, mono: true },
+      {
+        label: "Workspaces",
+        value:
+          (config.powerbi.workspaces || []).join(", ") || "Every workspace",
+        mono: !!config.powerbi.workspaces?.length,
+      },
+    );
   if (config && "salesforce" in config)
     items.push(
       {
@@ -395,6 +406,236 @@ function details(
           ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
           : "None: every sync reads every table",
       },
+    );
+  }
+  if (config && "oracle" in config) {
+    const o = config.oracle,
+      cursors = Object.entries(o.cursorColumns || {});
+    items.push(
+      {
+        label: "Host",
+        value: `${o.host}${o.port ? ":" + o.port : ""}`,
+        mono: true,
+      },
+      { label: "Service", value: o.serviceName, mono: true },
+      { label: "User", value: o.user, mono: true },
+      {
+        label: "Schemas",
+        value: o.schemas?.length
+          ? o.schemas.join(", ")
+          : "Every schema the user can read",
+      },
+      {
+        label: "Tables",
+        value: o.tables?.length ? o.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Encryption",
+        value: o.disableTls
+          ? noTlsLabel("oracle")
+          : o.serverCertDn
+            ? `TCPS, verified as ${o.serverCertDn}`
+            : o.ca
+              ? "TCPS, verified with your CA"
+              : "TCPS, verified",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "redshift" in config) {
+    const r = config.redshift,
+      cursors = Object.entries(r.cursorColumns || {});
+    items.push(
+      { label: "Endpoint", value: r.host, mono: true },
+      { label: "Port", value: String(r.port || 5439), mono: true },
+      { label: "Database", value: r.database, mono: true },
+      { label: "Schema", value: r.schema || "public", mono: true },
+      "role" in r
+        ? { label: "IAM role", value: r.role.roleArn, mono: true }
+        : { label: "User", value: r.password.user, mono: true },
+      {
+        label: "Tables",
+        value: r.tables?.length ? r.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+      { label: "Encryption", value: "TLS, verified against Amazon’s CAs" },
+    );
+  }
+  if (config && "databricks" in config) {
+    const d = config.databricks,
+      cursors = Object.entries(d.cursorColumns || {});
+    items.push(
+      {
+        label: "Workspace",
+        value: (d.workspaceUrl || "").replace(/^https:\/\//, ""),
+        mono: true,
+      },
+      { label: "SQL warehouse", value: d.warehouseId, mono: true },
+      {
+        label: "Signs in as",
+        value:
+          "oauth" in d
+            ? `Service principal ${d.oauth.clientId || ""}`
+            : "A personal access token",
+      },
+      { label: "Catalogs", value: (d.catalogs || []).join(", "), mono: true },
+      {
+        label: "Schemas",
+        value: d.schemas?.length
+          ? d.schemas.join(", ")
+          : "Every schema of the catalogs",
+      },
+      {
+        label: "Tables",
+        value: d.tables?.length ? d.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "sapHana" in config) {
+    const h = config.sapHana,
+      cursors = Object.entries(h.cursorColumns || {});
+    items.push(
+      {
+        label: "Host",
+        value: `${h.host}${h.port ? ":" + h.port : ""}`,
+        mono: true,
+      },
+      { label: "User", value: h.user, mono: true },
+      {
+        label: "Schemas",
+        value: h.schemas?.length ? h.schemas.join(", ") : "Every schema",
+      },
+      {
+        label: "Tables",
+        value: h.tables?.length ? h.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Encryption",
+        value: h.disableTls
+          ? "No TLS"
+          : h.ca
+            ? "TLS, verified with your CA"
+            : "TLS, verified",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "bigquery" in config) {
+    const b = config.bigquery,
+      cursors = Object.entries(b.cursorColumns || {});
+    items.push(
+      { label: "Project", value: b.project, mono: true },
+      {
+        label: "Datasets",
+        value: b.datasets?.length
+          ? b.datasets.join(", ")
+          : "Every dataset it can read",
+      },
+      {
+        label: "Tables",
+        value: b.tables?.length ? b.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "clickhouse" in config) {
+    const ch = config.clickhouse,
+      cursors = Object.entries(ch.cursorColumns || {}),
+      keys = Object.entries(ch.keyColumns || {});
+    items.push(
+      {
+        label: "Server",
+        value: `${ch.host}${ch.port ? ":" + ch.port : ""}`,
+        mono: true,
+      },
+      { label: "User", value: ch.user, mono: true },
+      {
+        label: "Encryption",
+        value: ch.disableTls ? "No TLS" : "TLS, certificate verified",
+      },
+      {
+        label: "Databases",
+        value: ch.databases?.length
+          ? ch.databases.join(", ")
+          : "Every database",
+      },
+      {
+        label: "Tables",
+        value: ch.tables?.length ? ch.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Key columns",
+        value: keys.length
+          ? keys
+              .map(([t, k]) => `${t} (${(k.columns || []).join(", ")})`)
+              .join(", ")
+          : "Merging engines’ sorting keys only",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "mongodb" in config) {
+    const m = config.mongodb,
+      fields = Object.entries(m.cursorFields || {});
+    items.push(
+      // Stored without its password.
+      { label: "Connection string", value: m.connectionString, mono: true },
+      {
+        label: "Databases",
+        value: m.databases?.length
+          ? m.databases.join(", ")
+          : "Every database the user can read",
+      },
+      {
+        label: "Collections",
+        value: m.tables?.length ? m.tables.join(", ") : "Every collection",
+      },
+      {
+        label: "Changes",
+        value: m.changeStreams
+          ? "Change streams, where the plan reads a database’s log"
+          : fields.length
+            ? `Cursor fields: ${fields.map(([t, f]) => `${t}.${f}`).join(", ")}`
+            : "None: every sync reads every collection",
+      },
+      {
+        label: "Sample",
+        value: `${(m.sampleSize || 1000).toLocaleString("en")} documents per collection`,
+      },
+      ...(m.ca
+        ? [{ label: "Encryption", value: "TLS, verified with your CA" }]
+        : []),
     );
   }
   items.push({
@@ -963,10 +1204,13 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             onClose={() => setEditing(null)}
           >
             <div className="dc-connect-form">
-              {/* The kind's S3 setup decides the form's access choices, and
-                Slack's whether it may read through Helix's app, so those
-                forms wait for the kinds. */}
-              {(c.kind !== "s3" && c.kind !== "slack") || kinds.data ? (
+              {/* The kind's S3 setup decides the form's access choices (S3's
+                and Redshift's), and Slack's whether it may read through
+                Helix's app, so those forms wait for the kinds. */}
+              {(c.kind !== "s3" &&
+                c.kind !== "redshift" &&
+                c.kind !== "slack") ||
+              kinds.data ? (
                 <ConnectionForm
                   kind={c.kind}
                   connector={c}

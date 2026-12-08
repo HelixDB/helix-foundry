@@ -26,7 +26,7 @@ import { SyncedTablePage } from "./table";
 
 // /data: every connection. The Helix MCP's connector links (?add=<kind>,
 // with the sign-in an agent started: &sign_in=<id>; add=teams, Microsoft
-// 365's form with Teams on; ?add=1, or a kind this build doesn't know, for
+// 365's form with Teams on; add=<provider>, a hosted database's; ?add=1, or a kind this build doesn't know, for
 // any kind) open the new-connector pages in its place.
 export function DataHome() {
   const [params] = useSearchParams(),

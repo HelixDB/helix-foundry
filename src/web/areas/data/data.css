@@ -646,6 +646,12 @@
   gap: 8px;
   margin-top: 8px;
 }
+/* A hosted database of both engines (Amazon RDS, Cloud SQL, Azure): its
+   choice of engine, on a line of its own above the form, under All
+   sources. */
+.dc-engine {
+  margin-bottom: 20px;
+}
 /* The connection form's fields are minimal.css inputs; its Selects match
    them. */
 .connect-data .hf-select-trigger {

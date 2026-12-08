@@ -1,5 +1,6 @@
 import type {
   AtlassianConnectorConfig,
+  ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
   ConnectorForeignKey,
@@ -7,6 +8,7 @@ import type {
   ConnectorSync,
   ConnectorTable,
   DatabaseConnectorConfig,
+  DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
   DocumentSetConnector,
   EventSourceCapacity,
@@ -17,17 +19,23 @@ import type {
   GitHubConnectorConfig,
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
+  MongoDBConnectorConfig,
   GranolaConnectorConfig,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
+  RedshiftConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
   ConnectorSlackStatus,
   SlackConnectorConfig,
   SlackConnectorSetup,
   SnowflakeConnectorConfig,
+  OracleConnectorConfig,
+  SapHanaConnectorConfig,
+  BigQueryConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
+  PowerBIConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -64,9 +72,18 @@ export const KINDS: readonly ConnectorKindName[] = [
   "s3",
   "sqlserver",
   "snowflake",
+  "bigquery",
+  "clickhouse",
+  "mongodb",
+  "oracle",
+  "redshift",
+  "databricks",
+  "sap_hana",
   "salesforce",
   "atlassian",
   "microsoft365",
+  "powerbi",
+  "hubspot",
   "events",
   "sharepoint_server",
 ];
@@ -80,16 +97,27 @@ export const isKnownKind = (kind: string): kind is ConnectorKindName =>
   (KINDS as readonly string[]).includes(kind);
 /**
  * The label of the database form's Encryption option that turns TLS off:
- * SQL Server still encrypts its login, so its option says so. The form, the
- * connection page and `tlsHint` all name it from here.
+ * SQL Server still encrypts its login, and Oracle never sends the password
+ * (O5LOGON), so their options say so. The form, the connection page and
+ * `tlsHint` all name it from here.
  *
  * ```ts
  * noTlsLabel("postgres"); // "No TLS"
  * noTlsLabel("sqlserver"); // "No TLS but the login’s, unverified"
+ * noTlsLabel("oracle"); // "No TLS (the password stays encrypted)"
+ * noTlsLabel("clickhouse"); // "No TLS (port 8123)"
  * ```
  */
-export const noTlsLabel = (kind: DatabaseKind): string =>
-  kind === "sqlserver" ? "No TLS but the login’s, unverified" : "No TLS";
+export const noTlsLabel = (
+  kind: DatabaseKind | "oracle" | "sap_hana" | "clickhouse",
+): string =>
+  kind === "sqlserver"
+    ? "No TLS but the login’s, unverified"
+    : kind === "oracle"
+      ? "No TLS (the password stays encrypted)"
+      : kind === "clickhouse"
+        ? "No TLS (port 8123)"
+        : "No TLS";
 /**
  * What to try when a database's test fails TLS verification: the backend's
  * words name the CA and server name, but not that a database with no
@@ -107,7 +135,7 @@ export const noTlsLabel = (kind: DatabaseKind): string =>
  */
 export const tlsHint = (
   message: string,
-  kind: DatabaseKind,
+  kind: DatabaseKind | "oracle" | "sap_hana" | "clickhouse",
 ): string | undefined =>
   /^TLS verification failed/i.test(message)
     ? `If the database has no certificate Helix can verify, paste its CA certificate, or choose ${noTlsLabel(kind)}, both under Connection options › Encryption.`
@@ -177,11 +205,276 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
-/** Kinds whose test lists tables to choose from: the databases, S3 and Snowflake. */
+/**
+ * A hosted PostgreSQL or MySQL service the picker offers a card for: no kind
+ * of its own, but the postgres or mysql form preset for it, with its own
+ * guide. Which one a connection is comes from its host (detectProvider), else
+ * from the card it was opened from.
+ */
+export type DatabaseProvider =
+  | "supabase"
+  | "neon"
+  | "rds"
+  | "cloudsql"
+  | "azure";
+export const DATABASE_PROVIDERS: Record<
+  DatabaseProvider,
+  {
+    title: string;
+    // What a connection's suggested name says of it.
+    name: string;
+    // What its catalog entry says it reads.
+    description: string;
+    // The engines it runs, the first its card opens with.
+    kinds: readonly ("postgres" | "mysql")[];
+    // The form's placeholders, where they differ from a plain database's.
+    placeholders: Partial<Record<"host" | "database" | "user", string>>;
+  }
+> = {
+  supabase: {
+    name: "Supabase",
+    title: "Supabase",
+    description: "Tables from a Supabase project’s Postgres",
+    kinds: ["postgres"],
+    placeholders: {
+      host: "aws-0-us-east-1.pooler.supabase.com",
+      database: "postgres",
+      user: "foundry_readonly.abcdefghijklmnopqrst",
+    },
+  },
+  neon: {
+    name: "Neon",
+    title: "Neon",
+    description: "Tables from a Neon branch",
+    kinds: ["postgres"],
+    placeholders: {
+      host: "ep-cool-darkness-123456.us-east-2.aws.neon.tech",
+      database: "neondb",
+    },
+  },
+  rds: {
+    name: "Amazon RDS",
+    title: "Amazon RDS and Aurora",
+    description: "Tables from RDS or Aurora, PostgreSQL or MySQL",
+    kinds: ["postgres", "mysql"],
+    placeholders: {
+      host: "app.c7tj4example.us-east-1.rds.amazonaws.com",
+    },
+  },
+  cloudsql: {
+    name: "Cloud SQL",
+    title: "Google Cloud SQL",
+    description: "Tables from Cloud SQL, PostgreSQL or MySQL",
+    kinds: ["postgres", "mysql"],
+    placeholders: { host: "The instance’s public IP address" },
+  },
+  azure: {
+    name: "Azure",
+    title: "Azure Database",
+    description: "Tables from an Azure PostgreSQL or MySQL flexible server",
+    kinds: ["postgres", "mysql"],
+    placeholders: { host: "app.postgres.database.azure.com" },
+  },
+};
+export const isDatabaseProvider = (v: string): v is DatabaseProvider =>
+  Object.hasOwn(DATABASE_PROVIDERS, v);
+
+/**
+ * The hosted service a database host belongs to, by the names each gives its
+ * hosts; undefined for any other host, an IP address among them (a Cloud SQL
+ * instance's public IP says nothing).
+ *
+ * ```ts
+ * detectProvider("aws-0-eu-west-2.pooler.supabase.com"); // "supabase"
+ * detectProvider("ep-x-123.us-east-2.aws.neon.tech"); // "neon"
+ * detectProvider("db.example.com"); // undefined
+ * ```
+ */
+export function detectProvider(host: string): DatabaseProvider | undefined {
+  const h = host.trim().toLowerCase().replace(/\.$/, "");
+  if (/\.supabase\.(co|com)$/.test(h)) return "supabase";
+  if (/\.neon\.tech$/.test(h)) return "neon";
+  if (/\.rds\.amazonaws\.com(\.cn)?$/.test(h)) return "rds";
+  if (/\.sql\.goog$/.test(h)) return "cloudsql";
+  if (
+    /\.(postgres|mysql)\.database\.(azure\.com|usgovcloudapi\.net|chinacloudapi\.cn)$/.test(
+      h,
+    )
+  )
+    return "azure";
+  return undefined;
+}
+
+/**
+ * The hosted service a PostgreSQL or MySQL connection reads, by its host (a
+ * Cloud SQL instance reached by IP is none).
+ *
+ * ```ts
+ * connectorProvider({ id: "c", kind: "postgres", config: { postgres: { host: "ep-x.us-east-2.aws.neon.tech" } } });
+ * // "neon"
+ * ```
+ */
+export function connectorProvider(
+  c: Pick<Connector, "kind" | "config">,
+): DatabaseProvider | undefined {
+  const host =
+    c.config && "postgres" in c.config
+      ? c.config.postgres.host
+      : c.config && "mysql" in c.config
+        ? c.config.mysql.host
+        : undefined;
+  const provider = host ? detectProvider(host) : undefined;
+  return provider &&
+    (DATABASE_PROVIDERS[provider].kinds as readonly string[]).includes(c.kind)
+    ? provider
+    : undefined;
+}
+
+/**
+ * The URL of the RDS CA bundle for an RDS or Aurora host's region (GovCloud's
+ * from its own trust store), else the global bundle that holds every
+ * commercial region's.
+ *
+ * ```ts
+ * rdsBundleUrl("app.c7tj4example.eu-west-2.rds.amazonaws.com");
+ * // "https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem"
+ * ```
+ */
+export function rdsBundleUrl(host: string): string {
+  const region = /\.([a-z]{2}(?:-gov)?-[a-z]+-\d+)\.rds\.amazonaws\.com$/.exec(
+    host.trim().toLowerCase(),
+  )?.[1];
+  if (!region)
+    return "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem";
+  const store = region.includes("-gov-")
+    ? "truststore.pki.us-gov-west-1.rds.amazonaws.com"
+    : "truststore.pki.rds.amazonaws.com";
+  return `https://${store}/${region}/${region}-bundle.pem`;
+}
+
+/**
+ * What a database form's host says about it: a provider's quirks that its
+ * test would only report as a failed connection, as sentences to show under
+ * the fields. `provider` is the guide shown (the host's, else the card's).
+ *
+ * ```ts
+ * providerHints(
+ *   { ...emptyForm("postgres"), host: "aws-0-us-east-1.pooler.supabase.com", port: "6543" },
+ *   "supabase",
+ * );
+ * // ["Port 6543 is Supabase’s transaction pooler, …"]
+ * ```
+ */
+export function providerHints(
+  f: ConnectionForm,
+  provider: DatabaseProvider | undefined,
+): string[] {
+  const form =
+    f.kind === "postgres" || f.kind === "mysql" || f.kind === "sqlserver"
+      ? f
+      : undefined;
+  if (!provider || !form) return [];
+  const host = form.host.trim().toLowerCase(),
+    user = form.user.trim(),
+    { title, kinds } = DATABASE_PROVIDERS[provider],
+    hints: string[] = [];
+  const engine = (kind: DatabaseKind) =>
+    kind === "postgres" ? "PostgreSQL" : "MySQL";
+  // A host whose name says its engine (Azure's), or a provider of one engine.
+  const azureEngine = /\.(postgres|mysql)\.database\./.exec(host)?.[1],
+    wants =
+      provider === "azure" && azureEngine
+        ? azureEngine === "postgres"
+          ? "postgres"
+          : "mysql"
+        : kinds.length === 1
+          ? kinds[0]
+          : undefined;
+  if (wants && wants !== form.kind) {
+    hints.push(
+      `This is ${provider === "azure" ? `an Azure Database for ${engine(wants)} server` : `${title}, which runs ${engine(wants)}`}: connect it as ${engine(wants)}.`,
+    );
+    return hints;
+  }
+  if (provider === "supabase") {
+    const direct = /^db\.([a-z0-9]+)\.supabase\.co$/.exec(host)?.[1],
+      pooler = host.endsWith(".pooler.supabase.com");
+    if (direct)
+      hints.push(
+        "Supabase’s direct host answers over IPv6 only, unless the project has the IPv4 add-on. If the test can’t connect, use the Session pooler’s host from Supabase’s Connect dialog, on port 5432.",
+      );
+    if (direct && user.endsWith(`.${direct}`))
+      hints.push(
+        `The direct host takes the role alone: ${user.slice(0, -direct.length - 1)}, without .${direct}.`,
+      );
+    if (pooler && form.port.trim() === "6543")
+      hints.push(
+        "Port 6543 is Supabase’s transaction pooler, which doesn’t keep the prepared statements a sync reads with: use port 5432, the session pooler.",
+      );
+    if (pooler && user && !user.includes("."))
+      hints.push(
+        `On Supabase’s pooler the username is the role, a dot and the project ref: ${user}.<project-ref>. Without it the pooler answers “Tenant or user not found”.`,
+      );
+  }
+  if (provider === "neon" && /^ep-[^.]+-pooler\./.test(host))
+    hints.push(
+      "This is Neon’s pooled host. A sync reads each table in one long transaction, which Neon advises a direct connection for: remove -pooler from the host.",
+    );
+  if (
+    provider === "cloudsql" &&
+    form.tls === "verify" &&
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+  )
+    hints.push(
+      "Cloud SQL’s certificates name the instance, not its IP address, so Helix can’t verify one reached by IP: see the guide’s Encryption step.",
+    );
+  // Once a host is typed: before, the guide says it.
+  if (host && form.tls === "verify" && !form.ca.trim()) {
+    if (provider === "supabase")
+      hints.push(
+        "Supabase signs its certificates with its own CA: paste it under Connection options › CA certificate (Database Settings › SSL Configuration › Download certificate).",
+      );
+    if (provider === "rds" && !/\.proxy-[^.]+\./.test(host))
+      hints.push(
+        "RDS signs its certificates with Amazon’s RDS CA: paste the region’s bundle under Connection options › CA certificate.",
+      );
+  }
+  return hints;
+}
+
+const TABLE_CHOICE_KINDS = [
+  "s3",
+  "snowflake",
+  "oracle",
+  "redshift",
+  "databricks",
+  "sap_hana",
+  "bigquery",
+  "clickhouse",
+  "mongodb",
+  "powerbi",
+] as const;
+/**
+ * Kinds whose test lists tables to choose from: the databases, S3, the
+ * warehouses, MongoDB's collections and Power BI's semantic models.
+ */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" =>
-  isDatabase(kind) || kind === "s3" || kind === "snowflake";
+): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
+  isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
+/** Oracle's listener port unless the form names another. */
+export const ORACLE_PORT = "1521";
+/** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
+export const SAP_HANA_PORT = "443";
+/**
+ * An SAP HANA Cloud instance's SQL endpoint, which takes TLS only: the WFE
+ * refuses No TLS for it.
+ *
+ * @example
+ * isHanaCloudHost("abc.hana.prod-eu10.hanacloud.ondemand.com:443"); // true
+ */
+export const isHanaCloudHost = (host: string) =>
+  /\.hanacloud\.ondemand\.com(:\d+)?$/i.test(host.trim());
 
 // ---------------------------------------------------------------- Syncs
 
@@ -811,9 +1104,10 @@ export function setHolding(s: FoundryDocumentSet) {
 
 /**
  * The Connectors pages a connection is listed on: Databases (databases,
- * warehouses and files: PostgreSQL, MySQL, SQL Server, Snowflake, Amazon
- * S3, SharePoint Server), Slack, and Applications (every other kind, the
- * SaaS apps and API sources).
+ * warehouses, BI models and files: PostgreSQL, MySQL, SQL Server, Oracle,
+ * SAP HANA, MongoDB, Snowflake, BigQuery, Amazon Redshift, Databricks,
+ * ClickHouse, Power BI, Amazon S3, SharePoint Server), Slack, and
+ * Applications (every other kind, the SaaS apps and API sources).
  */
 export type ConnectorCategory = "databases" | "applications" | "slack";
 /** Where a kind sits on the new-connector page, in this order. */
@@ -826,6 +1120,10 @@ export type ConnectorGroup =
  * A kind the new-connector page offers: what it is called and reads.
  * `teams` is Microsoft Teams, no kind of its own but a Microsoft 365
  * connection with Teams on, which has an entry of its own (`catalogSlug`).
+ * `provider` is a hosted PostgreSQL or MySQL service (DATABASE_PROVIDERS),
+ * no kind of its own either: its entry opens its first engine's form (its
+ * `kind`) with the service's guide, a service of both engines with a
+ * choice of engine.
  */
 export type CatalogEntry = {
   kind: ConnectorKindName;
@@ -833,13 +1131,22 @@ export type CatalogEntry = {
   description: string;
   group: ConnectorGroup;
   teams?: true;
+  provider?: DatabaseProvider;
 };
 
 const DATABASE_KINDS: ReadonlySet<string> = new Set([
   "postgres",
   "mysql",
   "sqlserver",
+  "oracle",
+  "sap_hana",
+  "mongodb",
   "snowflake",
+  "bigquery",
+  "redshift",
+  "databricks",
+  "clickhouse",
+  "powerbi",
   "s3",
   "sharepoint_server",
 ]);
@@ -862,9 +1169,10 @@ export const connectorCategory = (kind: string): ConnectorCategory =>
 
 /**
  * Every kind a connection can be made of, enterprise systems first, then
- * databases, applications and, last, API sources: the order of the
- * new-connector page and of the tiles of kinds to add. Microsoft Teams
- * follows Microsoft 365, whose form it opens with Teams on. The API
+ * databases (the hosted PostgreSQL and MySQL services after the engines),
+ * applications and, last, API sources: the order of the new-connector page
+ * and of the tiles of kinds to add. Microsoft Teams follows Microsoft 365,
+ * whose form it opens with Teams on. The API
  * source's description is the one for a stamp that takes pieces over the
  * Helix MCP only; `catalogDescription` words it for one that takes HTTP
  * too.
@@ -889,6 +1197,25 @@ export const CATALOG: readonly CatalogEntry[] = [
     "Tables from SQL Server or Azure SQL",
     "enterprise",
   ],
+  [
+    "oracle",
+    "Oracle",
+    "Tables from Oracle or Autonomous Database",
+    "enterprise",
+  ],
+  [
+    "sap_hana",
+    "SAP HANA",
+    "Tables from SAP HANA or SAP HANA Cloud",
+    "enterprise",
+  ],
+  [
+    "databricks",
+    "Databricks",
+    "Unity Catalog tables through a SQL warehouse",
+    "enterprise",
+  ],
+  ["powerbi", "Power BI", "Tables from Power BI semantic models", "enterprise"],
   ["atlassian", "Atlassian", "Jira issues and Confluence pages", "enterprise"],
   [
     "google",
@@ -906,6 +1233,25 @@ export const CATALOG: readonly CatalogEntry[] = [
   ],
   ["postgres", "PostgreSQL", "Tables from your database", "databases"],
   ["mysql", "MySQL", "Tables from your database", "databases"],
+  [
+    "mongodb",
+    "MongoDB",
+    "Collections from MongoDB or MongoDB Atlas",
+    "databases",
+  ],
+  ["bigquery", "BigQuery", "Tables from BigQuery datasets", "databases"],
+  [
+    "redshift",
+    "Amazon Redshift",
+    "Tables from a Redshift cluster or Serverless workgroup",
+    "databases",
+  ],
+  [
+    "clickhouse",
+    "ClickHouse",
+    "Tables from ClickHouse or ClickHouse Cloud",
+    "databases",
+  ],
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket", "databases"],
   ["stripe", "Stripe", "Customers and payments", "applications"],
   ["workos", "WorkOS", "Users and organizations", "applications"],
@@ -927,6 +1273,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "hubspot",
+    "HubSpot",
+    "CRM: contacts, companies, deals, tickets, activities and custom objects",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -939,30 +1291,46 @@ export const CATALOG: readonly CatalogEntry[] = [
     description: description!,
     group: group as ConnectorGroup,
   };
-  return kind === "microsoft365"
-    ? [
-        entry,
-        {
-          ...entry,
-          title: "Microsoft Teams",
-          description:
-            "Channels, messages and replies of the teams you add the app to",
-          teams: true,
-        },
-      ]
-    : [entry];
+  if (kind === "microsoft365")
+    return [
+      entry,
+      {
+        ...entry,
+        title: "Microsoft Teams",
+        description:
+          "Channels, messages and replies of the teams you add the app to",
+        teams: true,
+      },
+    ];
+  // The hosted services follow the engines' own entries, before S3.
+  if (kind === "s3")
+    return [
+      ...(Object.keys(DATABASE_PROVIDERS) as DatabaseProvider[]).map(
+        (provider): CatalogEntry => ({
+          kind: DATABASE_PROVIDERS[provider].kinds[0]!,
+          title: DATABASE_PROVIDERS[provider].title,
+          description: DATABASE_PROVIDERS[provider].description,
+          group: "databases",
+          provider,
+        }),
+      ),
+      entry,
+    ];
+  return [entry];
 });
 
 /**
  * An entry's path segment on the new-connector pages (/data/new/<slug>,
- * /data?add=<slug>) and its key: its kind, or `teams` for Microsoft Teams.
+ * /data?add=<slug>) and its key: its kind, `teams` for Microsoft Teams, or
+ * a hosted database's provider (`rds`).
  *
  * @example
  * CATALOG.filter((e) => e.kind === "microsoft365").map(catalogSlug);
  * // ["microsoft365", "teams"]
+ * CATALOG.filter((e) => e.provider === "rds").map(catalogSlug); // ["rds"]
  */
 export const catalogSlug = (entry: CatalogEntry) =>
-  entry.teams ? "teams" : entry.kind;
+  entry.teams ? "teams" : (entry.provider ?? entry.kind);
 
 /**
  * The catalog's entry for a slug (`catalogSlug`), if any.
@@ -1014,17 +1382,21 @@ export type Addable = CatalogEntry & { available: boolean };
  * The kinds the WFE offers (`offered`, its connector kinds: a local build's
  * query drops API sources), in the catalog's order, with whether the
  * workspace's plan includes each (`available: false` opens the Pro gate).
- * SharePoint Server needs the stamp's foundry-events door (`gateway`); a
- * kind the catalog doesn't hold is left out. `category` keeps one
+ * A hosted database is offered while either of its engines is, as the
+ * first of them offered, and available while either is. SharePoint Server
+ * needs the stamp's foundry-events door (`gateway`); a kind the catalog
+ * doesn't hold is left out. `category` keeps one
  * Connectors page's kinds; a search `term` (any case) keeps those whose
  * title or description holds it.
  *
  * @example
  * addableKinds(
- *   [{ kind: "stripe" }, { kind: "postgres", available: false }, { kind: "sharepoint_server" }],
+ *   [{ kind: "stripe" }, { kind: "snowflake", available: false }, { kind: "sharepoint_server" }],
  *   { gateway: false },
  * ).map((k) => [k.kind, k.available]);
- * // [["postgres", false], ["stripe", true]]
+ * // [["snowflake", false], ["stripe", true]]
+ * addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug);
+ * // ["mysql", "rds", "cloudsql", "azure"]
  */
 export function addableKinds(
   offered: readonly { kind: string; available?: boolean }[],
@@ -1043,8 +1415,11 @@ export function addableKinds(
   const kinds = new Map(offered.map((k) => [k.kind, k])),
     wanted = term.trim().toLowerCase();
   return CATALOG.flatMap((entry): Addable[] => {
-    const k = kinds.get(entry.kind);
-    if (!k || (isGatewaySource(entry.kind) && !gateway)) return [];
+    const engines = (
+      entry.provider ? DATABASE_PROVIDERS[entry.provider].kinds : [entry.kind]
+    ).flatMap((kind) => kinds.get(kind) ?? []);
+    const first = engines[0];
+    if (!first || (isGatewaySource(entry.kind) && !gateway)) return [];
     if (category && connectorCategory(entry.kind) !== category) return [];
     if (
       wanted &&
@@ -1053,7 +1428,13 @@ export function addableKinds(
         .includes(wanted)
     )
       return [];
-    return [{ ...entry, available: k.available !== false }];
+    return [
+      {
+        ...entry,
+        kind: first.kind as ConnectorKindName,
+        available: engines.some((k) => k.available !== false),
+      },
+    ];
   });
 }
 
@@ -1424,7 +1805,7 @@ export function picked(
 /** The credential form of one kind. Every field is text as typed. */
 export type ConnectionForm =
   | {
-      kind: "stripe" | "workos" | "linear" | "calcom" | "attio";
+      kind: "stripe" | "workos" | "linear" | "calcom" | "attio" | "hubspot";
       apiKey: string;
     }
   | {
@@ -1545,6 +1926,115 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "oracle";
+      host: string;
+      port: string;
+      serviceName: string;
+      user: string;
+      password: string;
+      // One per line or comma-separated; blank reads every schema the user
+      // can read tables of.
+      schemas: string;
+      tls: "verify" | "disable";
+      ca: string;
+      // The certificate's subject DN, checked in place of the host name.
+      serverCertDn: string;
+      // "SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
+      kind: "redshift";
+      // The endpoint, without its port or database (a pasted endpoint is
+      // split into the three by splitRedshiftEndpoint).
+      host: string;
+      // Blank is 5439.
+      port: string;
+      database: string;
+      // Blank is public.
+      schema: string;
+      // Both credentials stay in the form; `access` says which is sent.
+      access: "password" | "role";
+      user: string;
+      password: string;
+      roleArn: string;
+      // "TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
+      kind: "databricks";
+      // The workspace's URL, or its host.
+      workspaceUrl: string;
+      // The SQL warehouse's ID, or its HTTP path.
+      warehouseId: string;
+      // Both credentials stay in the form; `auth` says which is sent.
+      auth: "oauth" | "token";
+      clientId: string;
+      clientSecret: string;
+      token: string;
+      // One per line or comma-separated; at least one.
+      catalogs: string;
+      // CATALOG.SCHEMA (SCHEMA alone with one catalog), one per line or
+      // comma-separated; blank reads the catalogs whole.
+      schemas: string;
+      // "CATALOG.SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
+      kind: "sap_hana";
+      // The SQL endpoint's host; host:port as SAP HANA Cloud Central copies
+      // it is taken too.
+      host: string;
+      port: string;
+      user: string;
+      password: string;
+      // One per line or comma-separated; blank reads every schema.
+      schemas: string;
+      tls: "verify" | "disable";
+      ca: string;
+      // "SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
+      kind: "bigquery";
+      serviceAccountKey: string;
+      // Blank takes the key's project.
+      project: string;
+      // One per line or comma-separated; blank reads every dataset.
+      datasets: string;
+      // "DATASET.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
+      kind: "clickhouse";
+      // A host name, or the URL ClickHouse Cloud's Connect shows.
+      host: string;
+      // Blank: 8443 with TLS, 8123 without.
+      port: string;
+      user: string;
+      password: string;
+      // One per line or comma-separated; blank reads every database.
+      databases: string;
+      tls: "verify" | "disable";
+      ca: string;
+      // "DATABASE.TABLE COLUMN", one per line.
+      cursorColumns: string;
+      // "DATABASE.TABLE COLUMN, COLUMN", one per line.
+      keyColumns: string;
+    }
+  | {
+      kind: "mongodb";
+      // mongodb:// or mongodb+srv://, perhaps with the password in it.
+      connectionString: string;
+      password: string;
+      // One per line or comma-separated; blank reads every database.
+      databases: string;
+      // "DATABASE.COLLECTION FIELD", one per line.
+      cursorFields: string;
+      // Blank for the WFE's 1,000.
+      sampleSize: string;
+      ca: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1564,6 +2054,16 @@ export type ConnectionForm =
       oneDrive: boolean;
       // Microsoft Teams too, through the app's Teams package.
       teams: boolean;
+    }
+  | {
+      kind: "powerbi";
+      // The customer's own Entra app registration, a Power BI service principal.
+      tenantId: string;
+      clientId: string;
+      clientSecret: string;
+      // Workspace IDs or addresses, one per line or comma-separated; blank
+      // reads every workspace the app is in.
+      workspaces: string;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -1573,6 +2073,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "linear":
     case "calcom":
     case "attio":
+    case "hubspot":
       return { kind, apiKey: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -1631,6 +2132,76 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         schemas: "",
         cursorColumns: "",
       };
+    case "oracle":
+      return {
+        kind,
+        host: "",
+        port: ORACLE_PORT,
+        serviceName: "",
+        user: "",
+        password: "",
+        schemas: "",
+        tls: "verify",
+        ca: "",
+        serverCertDn: "",
+        cursorColumns: "",
+      };
+    case "databricks":
+      return {
+        kind,
+        workspaceUrl: "",
+        warehouseId: "",
+        auth: "oauth",
+        clientId: "",
+        clientSecret: "",
+        token: "",
+        catalogs: "",
+        schemas: "",
+        cursorColumns: "",
+      };
+    case "sap_hana":
+      return {
+        kind,
+        host: "",
+        port: SAP_HANA_PORT,
+        user: "",
+        password: "",
+        schemas: "",
+        tls: "verify",
+        ca: "",
+        cursorColumns: "",
+      };
+    case "bigquery":
+      return {
+        kind,
+        serviceAccountKey: "",
+        project: "",
+        datasets: "",
+        cursorColumns: "",
+      };
+    case "clickhouse":
+      return {
+        kind,
+        host: "",
+        port: "",
+        user: "",
+        password: "",
+        databases: "",
+        tls: "verify",
+        ca: "",
+        cursorColumns: "",
+        keyColumns: "",
+      };
+    case "mongodb":
+      return {
+        kind,
+        connectionString: "",
+        password: "",
+        databases: "",
+        cursorFields: "",
+        sampleSize: "",
+        ca: "",
+      };
     case "atlassian":
       return {
         kind,
@@ -1654,6 +2225,19 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         secretAccessKey: "",
         endpoint: "",
       };
+    case "redshift":
+      return {
+        kind,
+        host: "",
+        port: "",
+        database: "",
+        schema: "",
+        access: "password",
+        user: "",
+        password: "",
+        roleArn: "",
+        cursorColumns: "",
+      };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
     case "microsoft365":
@@ -1666,6 +2250,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         oneDrive: false,
         teams: false,
       };
+    case "powerbi":
+      return {
+        kind,
+        tenantId: "",
+        clientId: "",
+        clientSecret: "",
+        workspaces: "",
+      };
   }
 }
 
@@ -1673,7 +2265,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
 export function configKind(
   config?: ConnectorConfig | null,
 ): ConnectorKindName | undefined {
-  return config ? KINDS.find((k) => k in config) : undefined;
+  return config ? KINDS.find((k) => configKey(k) in config) : undefined;
 }
 /**
  * How change data capture reads a database form's server: PostgreSQL's
@@ -1722,6 +2314,14 @@ export function cdcLine(
   };
 }
 
+/**
+ * A kind's field in a config, as protojson names it: sap_hana's is sapHana.
+ *
+ * @example
+ * configKey("sharepoint_server"); // "sharepointServer"
+ */
+export const configKey = (kind: ConnectorKindName) =>
+  kind.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 function databaseOf(
   config: ConnectorConfig,
 ): DatabaseConnectorConfig | undefined {
@@ -1830,6 +2430,113 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "oracle": {
+      const o = (config as { oracle: OracleConnectorConfig }).oracle;
+      return {
+        ...form,
+        host: o.host || "",
+        port: o.port ? String(o.port) : form.port,
+        serviceName: o.serviceName || "",
+        user: o.user || "",
+        schemas: (o.schemas || []).join("\n"),
+        tls: o.disableTls ? "disable" : "verify",
+        ca: o.ca || "",
+        serverCertDn: o.serverCertDn || "",
+        cursorColumns: Object.entries(o.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
+    case "redshift": {
+      const r = (config as { redshift: RedshiftConnectorConfig }).redshift;
+      return {
+        ...form,
+        host: r.host || "",
+        port: r.port ? String(r.port) : "",
+        database: r.database || "",
+        schema: r.schema || "",
+        access: "role" in r ? "role" : "password",
+        user: ("password" in r && r.password?.user) || "",
+        roleArn: ("role" in r && r.role?.roleArn) || "",
+        cursorColumns: Object.entries(r.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
+    case "databricks": {
+      const d = (config as { databricks: DatabricksConnectorConfig })
+        .databricks;
+      return {
+        ...form,
+        workspaceUrl: d.workspaceUrl || "",
+        warehouseId: d.warehouseId || "",
+        auth: "token" in d ? "token" : "oauth",
+        clientId: ("oauth" in d && d.oauth.clientId) || "",
+        catalogs: (d.catalogs || []).join("\n"),
+        schemas: (d.schemas || []).join("\n"),
+        cursorColumns: Object.entries(d.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
+    case "sap_hana": {
+      const h = (config as { sapHana: SapHanaConnectorConfig }).sapHana;
+      return {
+        ...form,
+        host: h.host || "",
+        port: h.port ? String(h.port) : form.port,
+        user: h.user || "",
+        schemas: (h.schemas || []).join("\n"),
+        tls: h.disableTls ? "disable" : "verify",
+        ca: h.ca || "",
+        cursorColumns: Object.entries(h.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
+    case "bigquery": {
+      const b = (config as { bigquery: BigQueryConnectorConfig }).bigquery;
+      return {
+        ...form,
+        project: b.project || "",
+        datasets: (b.datasets || []).join("\n"),
+        cursorColumns: Object.entries(b.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
+    case "clickhouse": {
+      const c = (config as { clickhouse: ClickHouseConnectorConfig })
+        .clickhouse;
+      return {
+        ...form,
+        host: c.host || "",
+        port: c.port ? String(c.port) : "",
+        user: c.user || "",
+        databases: (c.databases || []).join("\n"),
+        tls: c.disableTls ? "disable" : "verify",
+        ca: c.ca || "",
+        cursorColumns: Object.entries(c.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+        keyColumns: Object.entries(c.keyColumns || {})
+          .map(([table, key]) => `${table} ${(key.columns || []).join(", ")}`)
+          .join("\n"),
+      };
+    }
+    case "mongodb": {
+      const m = (config as { mongodb: MongoDBConnectorConfig }).mongodb;
+      return {
+        ...form,
+        connectionString: m.connectionString || "",
+        databases: (m.databases || []).join("\n"),
+        cursorFields: Object.entries(m.cursorFields || {})
+          .map(([table, field]) => `${table} ${field}`)
+          .join("\n"),
+        sampleSize: m.sampleSize ? String(m.sampleSize) : "",
+        ca: m.ca || "",
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1877,6 +2584,15 @@ export function formFromConfig(
         teams: !!m.teams,
       };
     }
+    case "powerbi": {
+      const p = (config as { powerbi: PowerBIConnectorConfig }).powerbi;
+      return {
+        ...form,
+        tenantId: p.tenantId || "",
+        clientId: p.clientId || "",
+        workspaces: (p.workspaces || []).join("\n"),
+      };
+    }
     default:
       return form;
   }
@@ -1913,22 +2629,110 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake or SQL Server form names: a line per table
- * (Snowflake's SCHEMA.TABLE, SQL Server's table in the schema) and the
- * column, apart by spaces, a colon or an equals sign. A line without both is
- * left out; the WFE checks the rest.
+ * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA, SQL Server or
+ * ClickHouse form names, or a MongoDB form's cursor fields: a line per table
+ * (Snowflake's, Oracle's and SAP HANA's SCHEMA.TABLE, Databricks'
+ * CATALOG.SCHEMA.TABLE, SQL Server's table in the schema, ClickHouse's
+ * DATABASE.TABLE, MongoDB's DATABASE.COLLECTION, BigQuery's DATASET.TABLE or
+ * PROJECT:DATASET.TABLE) and then the column, apart by spaces, a colon or an
+ * equals sign; the table's name may hold spaces and colons, the column's
+ * none. A line without both is left out; the WFE checks the rest.
  *
  * @example
- * parseCursorColumns("SALES.ORDERS UPDATED_AT\nSALES.ITEMS: ID\nnope");
- * // { "SALES.ORDERS": "UPDATED_AT", "SALES.ITEMS": "ID" }
+ * parseCursorColumns("SALES.ORDERS UPDATED_AT\nsales.Line Items: id\nnope");
+ * // { "SALES.ORDERS": "UPDATED_AT", "sales.Line Items": "id" }
  */
 export function parseCursorColumns(text: string): Record<string, string> {
   return Object.fromEntries(
     text
       .split("\n")
-      .map((line) => line.trim().split(/\s*[:=]\s*|\s+/))
-      .filter((parts) => parts.length === 2 && parts[0] && parts[1]),
+      .map((line) => line.trim().match(/^(.+?)\s*(?:[:=]\s*|\s+)([^\s:=]+)$/))
+      .filter((m) => m !== null)
+      .map((m) => [m[1], m[2]]),
   );
+}
+
+/**
+ * The project a pasted service account JSON key belongs to, which a
+ * BigQuery connection reads when its form names none; "" for anything else.
+ *
+ * @example
+ * keyProject('{"type":"service_account","project_id":"acme"}'); // "acme"
+ */
+export function keyProject(key: string): string {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    return isRecord(parsed) && typeof parsed.project_id === "string"
+      ? parsed.project_id.trim()
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The key columns a ClickHouse form names: a line per DATABASE.TABLE and
+ * its columns, the table apart from them by spaces, a colon or an equals
+ * sign, the columns by commas or spaces. A line without both is left out;
+ * the WFE checks the rest.
+ *
+ * @example
+ * parseKeyColumns("shop.events: id, at\nshop.orders id\nnope");
+ * // { "shop.events": { columns: ["id", "at"] }, "shop.orders": { columns: ["id"] } }
+ */
+export function parseKeyColumns(
+  text: string,
+): Record<string, { columns: string[] }> {
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => /^\s*([^\s:=]+)\s*[:=]?\s*(.*)$/.exec(line))
+      .map(
+        (m) =>
+          [
+            m?.[1] || "",
+            (m?.[2] || "").split(/[\s,]+/).filter(Boolean),
+          ] as const,
+      )
+      .filter(([table, columns]) => table && columns.length)
+      .map(([table, columns]) => [table, { columns }]),
+  );
+}
+
+/**
+ * Who a MongoDB connection string signs in as: no one (a server without
+ * sign-in), a user whose password is entered apart, or a user with the
+ * password in the string (user:password before the last @ ahead of its
+ * options).
+ *
+ * @example
+ * mongodbSignIn("mongodb+srv://ada:s3cret@cluster0.abcde.mongodb.net/"); // "password"
+ * mongodbSignIn("mongodb://ada@db.example.com/"); // "user"
+ * mongodbSignIn("mongodb://db.example.com/shop"); // "none"
+ */
+export function mongodbSignIn(text: string): "none" | "user" | "password" {
+  const userinfo = /^mongodb(?:\+srv)?:\/\/([^?]*)@/i.exec(text.trim())?.[1];
+  if (!userinfo || userinfo.includes("/")) return "none";
+  return /^[^:]+:./.test(userinfo) ? "password" : "user";
+}
+
+/**
+ * The host a MongoDB connection string names first, for a connection's
+ * name: its first host without the port, or a mongodb+srv:// name; "" for
+ * anything else.
+ *
+ * @example
+ * mongodbHost("mongodb+srv://ada:pw@cluster0.abcde.mongodb.net/?appName=x"); // "cluster0.abcde.mongodb.net"
+ * mongodbHost("mongodb://a.example.com:27018,b.example.com/shop"); // "a.example.com"
+ */
+export function mongodbHost(text: string): string {
+  const m = /^mongodb(?:\+srv)?:\/\/([^/?]*)/i.exec(text.trim());
+  if (!m) return "";
+  const hosts = m[1]!.slice(m[1]!.lastIndexOf("@") + 1),
+    first = hosts.split(",")[0]!;
+  return first.startsWith("[")
+    ? first.slice(0, first.indexOf("]") + 1)
+    : first.replace(/:\d*$/, "").toLowerCase();
 }
 
 /**
@@ -1972,6 +2776,8 @@ export function toConfig(
       return { calcom: { apiKey: form.apiKey.trim() } };
     case "attio":
       return { attio: { apiKey: form.apiKey.trim() } };
+    case "hubspot":
+      return { hubspot: { apiKey: form.apiKey.trim() } };
     case "granola":
       return {
         granola: {
@@ -2104,6 +2910,140 @@ export function toConfig(
         },
       };
     }
+    case "oracle": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        verify = form.tls === "verify";
+      return {
+        oracle: {
+          host: form.host.trim(),
+          port: Number(form.port) || 0,
+          serviceName: form.serviceName.trim(),
+          user: form.user.trim(),
+          // Sent byte for byte: a password may start or end with spaces.
+          password: form.password,
+          ...(schemas.length ? { schemas } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(verify ? {} : { disableTls: true }),
+          ...(verify && form.ca.trim() ? { ca: form.ca } : {}),
+          ...(verify && form.serverCertDn.trim()
+            ? { serverCertDn: form.serverCertDn.trim() }
+            : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
+    }
+    case "redshift": {
+      const schema = form.schema.trim(),
+        cursorColumns = parseCursorColumns(form.cursorColumns);
+      const redshift: RedshiftConnectorConfig = {
+        host: form.host.trim(),
+        port: Number(form.port) || 0,
+        database: form.database.trim(),
+        ...(schema ? { schema } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(form.access === "role"
+          ? { role: { roleArn: form.roleArn.trim() } }
+          : // Sent byte for byte: a password may start or end with spaces.
+            { password: { user: form.user.trim(), password: form.password } }),
+      };
+      return { redshift };
+    }
+    case "databricks": {
+      const list = (text: string) => text.split(/[\s,]+/).filter(Boolean),
+        catalogs = list(form.catalogs),
+        schemas = list(form.schemas),
+        cursorColumns = parseCursorColumns(form.cursorColumns);
+      const databricks: DatabricksConnectorConfig = {
+        workspaceUrl: form.workspaceUrl.trim(),
+        warehouseId: form.warehouseId.trim(),
+        catalogs,
+        ...(schemas.length ? { schemas } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(form.auth === "oauth"
+          ? {
+              oauth: {
+                clientId: form.clientId.trim(),
+                clientSecret: form.clientSecret.trim(),
+              },
+            }
+          : { token: { token: form.token.trim() } }),
+      };
+      return { databricks };
+    }
+    case "sap_hana": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        disableTls = form.tls === "disable";
+      return {
+        sapHana: {
+          host: form.host.trim(),
+          port: Number(form.port) || 0,
+          user: form.user.trim(),
+          // Sent byte for byte: a password may start or end with spaces.
+          password: form.password,
+          ...(schemas.length ? { schemas } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(disableTls ? { disableTls } : {}),
+          ...(!disableTls && form.ca.trim() ? { ca: form.ca } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
+    }
+    case "bigquery": {
+      const datasets = form.datasets.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        project = form.project.trim();
+      return {
+        bigquery: {
+          serviceAccountKey: form.serviceAccountKey.trim(),
+          ...(project ? { project } : {}),
+          ...(datasets.length ? { datasets } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
+    }
+    case "clickhouse": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        keyColumns = parseKeyColumns(form.keyColumns);
+      return {
+        clickhouse: {
+          host: form.host.trim(),
+          port: Number(form.port) || 0,
+          user: form.user.trim(),
+          // Sent byte for byte: a password may start or end with spaces.
+          password: form.password,
+          ...(databases.length ? { databases } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(form.tls === "disable" ? { disableTls: true } : {}),
+          ...(form.tls === "verify" && form.ca.trim() ? { ca: form.ca } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          ...(Object.keys(keyColumns).length ? { keyColumns } : {}),
+        },
+      };
+    }
+    case "mongodb": {
+      // A password is kept byte for byte, as a database's.
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean),
+        cursorFields = parseCursorColumns(form.cursorFields),
+        sampleSize = Number(form.sampleSize) || 0,
+        ca = form.ca.trim();
+      return {
+        mongodb: {
+          connectionString: form.connectionString.trim(),
+          ...(form.password ? { password: form.password } : {}),
+          ...(databases.length ? { databases } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(Object.keys(cursorFields).length ? { cursorFields } : {}),
+          ...(sampleSize ? { sampleSize } : {}),
+          ...(ca ? { ca } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -2144,6 +3084,16 @@ export function toConfig(
           teams: form.teams,
         },
       };
+    case "powerbi":
+      return {
+        powerbi: {
+          tenantId: form.tenantId.trim(),
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          workspaces: form.workspaces.split(/[\s,]+/).filter(Boolean),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
   }
 }
 
@@ -2154,7 +3104,8 @@ export function toConfig(
  * Slack's history, PostHog's project and event history (US Cloud only: EU
  * Cloud and self-hosted keep their key), Google's event history (it reads as the
  * person who signs in, with no service account or subject); nothing for
- * Linear, Notion, Cal.com, Stripe and Attio. Undefined for a kind that can't.
+ * Linear, Notion, Cal.com, Stripe, Attio and HubSpot. Undefined for a kind
+ * that can't.
  *
  * @example
  * signInConfig({ kind: "slack", credential: "token", botToken: "", historyDays: "30", noticeVersion: 0 }); // { slack: { historyDays: 30 } }
@@ -2197,8 +3148,37 @@ export function signInConfig(
       return { stripe: {} };
     case "attio":
       return { attio: {} };
+    case "hubspot":
+      return { hubspot: {} };
     default:
       return undefined;
+  }
+}
+
+/**
+ * The credential an edit leaves blank and must enter again to test, so it
+ * can change which tables sync, as its field is labelled.
+ *
+ * @example
+ * credentialName(emptyForm("bigquery")); // "the service account JSON key"
+ * credentialName(emptyForm("oracle")); // "the password"
+ */
+export function credentialName(form: ConnectionForm): string {
+  switch (form.kind) {
+    case "snowflake":
+      return "the private key";
+    case "databricks":
+      return form.auth === "oauth"
+        ? "the OAuth secret"
+        : "the personal access token";
+    case "bigquery":
+      return "the service account JSON key";
+    case "powerbi":
+      return "the client secret's value";
+    case "s3":
+      return "the secret access key";
+    default:
+      return "the password";
   }
 }
 
@@ -2211,9 +3191,24 @@ export function hasCredential(form: ConnectionForm) {
     case "postgres":
     case "mysql":
     case "sqlserver":
+    case "oracle":
+    case "sap_hana":
+    case "clickhouse":
       return !!form.password;
     case "snowflake":
       return !!form.privateKey.trim();
+    case "redshift":
+      return form.access === "role" ? !!form.roleArn.trim() : !!form.password;
+    case "databricks":
+      return form.auth === "oauth"
+        ? !!form.clientSecret.trim()
+        : !!form.token.trim();
+    case "bigquery":
+      return !!form.serviceAccountKey.trim();
+    case "mongodb":
+      // A password in the string is one too, and a server without sign-in
+      // needs none.
+      return !!form.password || mongodbSignIn(form.connectionString) !== "user";
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -2231,6 +3226,7 @@ export function hasCredential(form: ConnectionForm) {
     case "atlassian":
       return !!form.apiToken.trim();
     case "microsoft365":
+    case "powerbi":
       return !!form.clientSecret.trim();
     default:
       return !!form.apiKey.trim();
@@ -2251,7 +3247,10 @@ const utf8 = new TextEncoder();
  * @example
  * suggestedName({ kind: "stripe", apiKey: "rk_live_abc" }); // "Stripe (live)"
  */
-export function suggestedName(form: ConnectionForm) {
+export function suggestedName(
+  form: ConnectionForm,
+  provider?: DatabaseProvider,
+) {
   switch (form.kind) {
     case "stripe": {
       const mode = /^(?:sk|rk)_(live|test)_/.exec(form.apiKey.trim())?.[1];
@@ -2275,6 +3274,8 @@ export function suggestedName(form: ConnectionForm) {
       return "Databuddy";
     case "attio":
       return "Attio";
+    case "hubspot":
+      return "HubSpot";
     case "slack":
       return "Slack";
     case "notion":
@@ -2292,13 +3293,51 @@ export function suggestedName(form: ConnectionForm) {
       return site ? `${product} (${site})` : product;
     }
     case "postgres":
-      return form.database.trim() || "PostgreSQL";
-    case "mysql":
-      return form.database.trim() || "MySQL";
+    case "mysql": {
+      const database = form.database.trim(),
+        on = provider && DATABASE_PROVIDERS[provider].name;
+      return on
+        ? database
+          ? `${database} (${on})`
+          : on
+        : database || (form.kind === "postgres" ? "PostgreSQL" : "MySQL");
+    }
     case "sqlserver":
       return form.database.trim() || "SQL Server";
     case "snowflake":
       return form.database.trim() || "Snowflake";
+    case "oracle":
+      return form.serviceName.trim() || "Oracle";
+    case "redshift":
+      return form.database.trim() || "Amazon Redshift";
+    case "databricks": {
+      const catalogs = form.catalogs.split(/[\s,]+/).filter(Boolean);
+      return catalogs.length === 1
+        ? `${catalogs[0]!.replace(/`/g, "")} (Databricks)`
+        : "Databricks";
+    }
+    case "sap_hana": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean);
+      return schemas.length === 1 ? schemas[0]! : "SAP HANA";
+    }
+    case "bigquery": {
+      const datasets = form.datasets.split(/[\s,]+/).filter(Boolean);
+      return datasets.length === 1
+        ? datasets[0]
+        : form.project.trim() ||
+            keyProject(form.serviceAccountKey) ||
+            "BigQuery";
+    }
+    case "clickhouse": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean);
+      return databases.length === 1 ? databases[0]! : "ClickHouse";
+    }
+    case "mongodb": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean);
+      return databases.length === 1
+        ? databases[0]!
+        : mongodbHost(form.connectionString) || "MongoDB";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -2325,6 +3364,8 @@ export function suggestedName(form: ConnectionForm) {
       return "Salesforce";
     case "microsoft365":
       return "Microsoft 365";
+    case "powerbi":
+      return "Power BI";
   }
 }
 
@@ -2346,6 +3387,63 @@ export function sourceSummary(c: Connector): string {
   if ("snowflake" in config) {
     const s = config.snowflake;
     return `${s.user ? s.user + "@" : ""}${s.account}/${s.database}`;
+  }
+  if ("oracle" in config) {
+    const o = config.oracle;
+    return `${o.user ? o.user + "@" : ""}${o.host}${o.port ? ":" + o.port : ""}/${o.serviceName}`;
+  }
+  if ("redshift" in config) {
+    const r = config.redshift,
+      where = `${r.host}${r.port ? ":" + r.port : ""}/${r.database}`;
+    return "role" in r
+      ? `${where} · IAM role`
+      : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
+  }
+  if ("databricks" in config) {
+    const d = config.databricks;
+    return [
+      (d.workspaceUrl || "").replace(/^https:\/\//, ""),
+      (d.catalogs || []).join(", "),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  if ("sapHana" in config) {
+    const h = config.sapHana,
+      schemas = h.schemas || [];
+    return `${h.user ? h.user + "@" : ""}${h.host}${h.port ? ":" + h.port : ""}${
+      schemas.length > 2
+        ? ` · ${schemas.length} schemas`
+        : schemas.length
+          ? " · " + schemas.join(", ")
+          : ""
+    }`;
+  }
+  if ("bigquery" in config) {
+    const b = config.bigquery,
+      datasets = b.datasets || [];
+    return datasets.length === 1
+      ? `${b.project}.${datasets[0]}`
+      : b.project || "";
+  }
+  if ("clickhouse" in config) {
+    const c = config.clickhouse,
+      databases = c.databases || [];
+    return `${c.user ? c.user + "@" : ""}${c.host}${c.port ? ":" + c.port : ""}${
+      databases.length ? "/" + databases.join(", ") : ""
+    }`;
+  }
+  if ("mongodb" in config) {
+    // The stored string holds no password: its user and hosts.
+    const m = config.mongodb,
+      dbs = m.databases || [],
+      where = /^mongodb(?:\+srv)?:\/\/([^/?]*)/.exec(m.connectionString || "");
+    return [
+      where?.[1],
+      dbs.length > 2 ? `${dbs.length} databases` : dbs.join(", "),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   if ("posthog" in config) {
     const p = config.posthog,
@@ -2400,6 +3498,14 @@ export function sourceSummary(c: Connector): string {
     ]
       .filter(Boolean)
       .join(" · ");
+  }
+  if ("powerbi" in config) {
+    const workspaces = config.powerbi.workspaces || [];
+    return workspaces.length === 1
+      ? "1 workspace"
+      : workspaces.length
+        ? `${workspaces.length} workspaces`
+        : "Every workspace";
   }
   return c.secretHint || "";
 }
@@ -2567,6 +3673,136 @@ export function s3PermissionsPolicy(bucket: string, prefix: string) {
       Resource: `arn:aws:s3:::${b}/${folder}*`,
     },
   ]);
+}
+
+/**
+ * A Redshift endpoint pasted whole, as the console shows it
+ * (host:5439/dev) or as a JDBC URL, split into its host, port and
+ * database; null for a host alone. The WFE splits it again.
+ *
+ * @example
+ * splitRedshiftEndpoint("jdbc:redshift://default.123456789012.us-east-1.redshift-serverless.amazonaws.com:5439/dev");
+ * // { host: "default.123456789012.us-east-1.redshift-serverless.amazonaws.com", port: "5439", database: "dev" }
+ */
+export function splitRedshiftEndpoint(
+  value: string,
+): { host: string; port: string; database: string } | null {
+  const m =
+    /^(?:[a-z:]+:\/\/)?([^:/?\s]+)(?::(\d+))?(?:\/([^?\s]*))?(?:\?.*)?$/i.exec(
+      value.trim(),
+    );
+  if (!m || (!m[2] && m[3] === undefined && !/:\/\//.test(value))) return null;
+  return {
+    host: m[1]!.toLowerCase(),
+    port: m[2] || "",
+    database: (m[3] || "").replace(/\/+$/, ""),
+  };
+}
+
+/**
+ * What a Redshift endpoint names, as the WFE reads it: a cluster
+ * (<cluster>.<id>.<region>.redshift.amazonaws.com) or a Serverless
+ * workgroup (<workgroup>.<account>.<region>.redshift-serverless.amazonaws.com);
+ * null for any other host, such as a custom domain, which an IAM role
+ * can't sign in to.
+ *
+ * @example
+ * redshiftEndpoint("sales.c1abc2.us-west-2.redshift.amazonaws.com");
+ * // { serverless: false, name: "sales", region: "us-west-2", account: "" }
+ */
+export function redshiftEndpoint(host: string): {
+  serverless: boolean;
+  name: string;
+  region: string;
+  account: string;
+} | null {
+  const h = host.trim().toLowerCase(),
+    cluster =
+      /^([a-z][a-z0-9-]{0,62})\.[a-z0-9]+\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift\.amazonaws\.com$/.exec(
+        h,
+      ),
+    workgroup =
+      /^([a-z0-9-]{3,64})\.(\d{12})\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift-serverless\.amazonaws\.com$/.exec(
+        h,
+      );
+  if (cluster)
+    return {
+      serverless: false,
+      name: cluster[1]!,
+      region: cluster[2]!,
+      account: "",
+    };
+  if (workgroup)
+    return {
+      serverless: true,
+      name: workgroup[1]!,
+      account: workgroup[2]!,
+      region: workgroup[3]!,
+    };
+  return null;
+}
+
+/**
+ * The database user Redshift maps an IAM role to, IAMR:<role name>, quoted
+ * as a GRANT names it; a placeholder until the ARN names a role.
+ *
+ * @example
+ * redshiftRoleUser("arn:aws:iam::123456789012:role/helix-foundry"); // '"IAMR:helix-foundry"'
+ */
+export function redshiftRoleUser(roleArn: string) {
+  const name = /^arn:aws:iam::\d{12}:role\/(?:.*\/)?([^/]+)$/.exec(
+    roleArn.trim(),
+  )?.[1];
+  return `"IAMR:${name || "<role name>"}"`;
+}
+
+/**
+ * The permissions a Redshift role needs: temporary credentials for the
+ * cluster's database (GetClusterCredentialsWithIAM) or the workgroup's
+ * (GetCredentials), as narrow as the endpoint and role say; what they
+ * don't name is a wildcard. A workgroup's ARN ends in its id, which no
+ * endpoint names.
+ */
+export function redshiftPermissionsPolicy(
+  host: string,
+  database: string,
+  roleArn: string,
+) {
+  const ep = redshiftEndpoint(host),
+    db = database.trim() || "*",
+    account =
+      ep?.account || /^arn:aws:iam::(\d{12}):/.exec(roleArn.trim())?.[1] || "*",
+    region = ep?.region || "*";
+  return policy(
+    ep && !ep.serverless
+      ? [
+          {
+            Effect: "Allow",
+            Action: "redshift:GetClusterCredentialsWithIAM",
+            Resource: `arn:aws:redshift:${region}:${account}:dbname:${ep.name}/${db}`,
+          },
+        ]
+      : ep
+        ? [
+            {
+              Effect: "Allow",
+              Action: "redshift-serverless:GetCredentials",
+              Resource: `arn:aws:redshift-serverless:${region}:${account}:workgroup/*`,
+            },
+          ]
+        : [
+            {
+              Effect: "Allow",
+              Action: "redshift:GetClusterCredentialsWithIAM",
+              Resource: `arn:aws:redshift:${region}:${account}:dbname:*/${db}`,
+            },
+            {
+              Effect: "Allow",
+              Action: "redshift-serverless:GetCredentials",
+              Resource: `arn:aws:redshift-serverless:${region}:${account}:workgroup/*`,
+            },
+          ],
+  );
 }
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];

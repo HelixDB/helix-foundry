@@ -67,6 +67,9 @@ var signInSettings = map[string]func(FoundryConnectInput) *foundryv1.ConnectorCo
 	"attio": func(FoundryConnectInput) *foundryv1.ConnectorConfig {
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Attio{Attio: &foundryv1.AttioConnectorConfig{}}}
 	},
+	"hubspot": func(FoundryConnectInput) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Hubspot{Hubspot: &foundryv1.HubSpotConnectorConfig{}}}
+	},
 }
 
 type GetFoundrySignInInput struct {

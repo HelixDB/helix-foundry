@@ -8,6 +8,7 @@ import {
   Dialog,
   EmptyState,
   SearchInput,
+  Segmented,
   SourceLogo,
   StatusBadge,
   Tag,
@@ -21,17 +22,20 @@ import { connectorKindsQuery, connectorsQuery, signInQuery } from "./data-api";
 import { EventSourceForm } from "./event-source-form";
 import { GATEWAY_URL, GatewaySourceForm } from "./gateway-source";
 import {
+  DATABASE_PROVIDERS,
   addableKinds,
   catalogDescription,
   catalogEntry,
   catalogGroups,
   catalogSlug,
   catalogTitle,
+  connectorProvider,
   isEventSource,
   isGatewaySource,
   isKnownKind,
   type Addable,
   type CatalogEntry,
+  type DatabaseProvider,
 } from "./model";
 import { RequestConnectorDialog } from "./request-connector";
 import { AgentSignIn, SignInReturn } from "./sign-in";
@@ -49,6 +53,13 @@ import { AgentSignIn, SignInReturn } from "./sign-in";
 // a kind of its own: its tile, beside Microsoft 365's, /data/new/teams and
 // add=teams open the Microsoft 365 form with Teams on (the catalog's
 // `teams` entry).
+//
+// Hosted databases (Supabase, Neon, Amazon RDS and Aurora, Google Cloud SQL,
+// Azure Database) are PostgreSQL and MySQL connections too: each tile,
+// /data/new/<provider> and add=<provider> open its engine's form with the
+// service's guide (model.ts DATABASE_PROVIDERS), a service of both engines
+// with a choice of engine above the form. A tile counts the connections
+// whose host is the service's (connectorProvider).
 
 // Set per stamp in next.config.ts: empty where API sources take pieces only
 // over the Helix MCP (prod, local mode). The same door SharePoint Server's
@@ -162,19 +173,21 @@ export function KindTile({
 
 /**
  * How many connections of each catalog entry the workspace has: of its
- * kind, and for Microsoft Teams those of Microsoft 365 with Teams on.
+ * kind, for Microsoft Teams those of Microsoft 365 with Teams on, and for a
+ * hosted database those whose host is its service's.
  */
 export function useKindCounts() {
   const { id } = useWorkspace(),
     connectors = useQuery(connectorsQuery(id)).data?.connectors || [];
   return (entry: CatalogEntry) =>
-    connectors.filter(
-      (c) =>
-        c.kind === entry.kind &&
-        (!entry.teams ||
-          (!!c.config &&
-            "microsoft365" in c.config &&
-            !!c.config.microsoft365.teams)),
+    connectors.filter((c) =>
+      entry.provider
+        ? connectorProvider(c) === entry.provider
+        : c.kind === entry.kind &&
+          (!entry.teams ||
+            (!!c.config &&
+              "microsoft365" in c.config &&
+              !!c.config.microsoft365.teams)),
     ).length;
 }
 
@@ -268,14 +281,17 @@ export function ConnectorPicker({
  * credential form (with its guide; by signing in where the kind does). A
  * link's sign-in (`signIn`, an agent's &sign_in=) binds it to the sign-in
  * its agent started, for that sign-in's own kind (`onKind` moves to it),
- * until `onUnbind`. `teams` opens Microsoft 365's form with Teams on. `onCreated` hears of a source as soon as it is made;
+ * until `onUnbind`. `teams` opens Microsoft 365's form with Teams on, and
+ * `provider` a hosted database's engine's with its guide (a choice of its
+ * engines the WFE offers above it). `onCreated` hears of a source as soon as it is made;
  * `onDone` of the connection made, with what to say. A sign-in's callback
  * returns to `returnPath` (else the page's SignInReturn, else the new
  * connection's page).
  */
 export function KindForm({
-  kind,
+  kind: entryKind,
   teams = false,
+  provider,
   signIn,
   onKind,
   onUnbind,
@@ -285,6 +301,7 @@ export function KindForm({
 }: {
   kind: ConnectorKindName;
   teams?: boolean;
+  provider?: DatabaseProvider;
   signIn?: string | null;
   onKind: (kind: ConnectorKindName) => void;
   onUnbind: () => void;
@@ -294,6 +311,16 @@ export function KindForm({
 }) {
   const { id } = useWorkspace(),
     kinds = useQuery(connectorKindsQuery(id));
+  // A hosted database's engines the WFE offers, and the one its form is for
+  // (the first offered until another is chosen).
+  const engines = provider
+      ? DATABASE_PROVIDERS[provider].kinds.filter((k) =>
+          (kinds.data?.kinds || []).some((o) => o.kind === k),
+        )
+      : [],
+    [engine, setEngine] = useState<(typeof engines)[number] | null>(null),
+    kind: ConnectorKindName =
+      (engine && engines.includes(engine) ? engine : engines[0]) ?? entryKind;
   const bound = useQuery({
       ...signInQuery(id, signIn || ""),
       enabled: !!signIn,
@@ -335,41 +362,61 @@ export function KindForm({
         onUnbind={onUnbind}
       />
     );
+  const choice = engines.length > 1 && (
+    <div className="dc-engine">
+      <Segmented
+        label="Engine"
+        value={kind}
+        onChange={(v) => setEngine(v as (typeof engines)[number])}
+        options={engines.map((k) => ({
+          value: k,
+          label: catalogTitle(k) || k,
+        }))}
+      />
+    </div>
+  );
   if (chosen.available === false)
     return (
-      <ProGate
-        feature={
-          isEventSource(kind)
-            ? "API sources"
-            : `${(teams ? "Microsoft Teams" : catalogTitle(kind)) || kind} connections`
-        }
-      />
+      <>
+        {choice}
+        <ProGate
+          feature={
+            isEventSource(kind)
+              ? "API sources"
+              : `${(teams ? "Microsoft Teams" : provider ? DATABASE_PROVIDERS[provider].title : catalogTitle(kind)) || kind} connections`
+          }
+        />
+      </>
     );
   if (isEventSource(kind))
     return <EventSourceForm onCreated={onCreated} onDone={onDone} />;
   if (isGatewaySource(kind))
     return <GatewaySourceForm onCreated={onCreated} onDone={onDone} />;
   return (
-    <ConnectionForm
-      key={kind + (teams ? ":teams" : "")}
-      kind={kind}
-      teams={teams}
-      setup={chosen.s3}
-      slack={chosen.slack}
-      // Where Helix's Slack app reads Slack, it is how Slack connects:
-      // Pipes' sign-in isn't offered beside it.
-      signIn={!!chosen.signIn && !chosen.slack}
-      installUrl={chosen.github?.installUrl}
-      returnPath={returnPath}
-      onDone={onDone}
-    />
+    <>
+      {choice}
+      <ConnectionForm
+        key={kind + (teams ? ":teams" : "") + (provider ?? "")}
+        kind={kind}
+        teams={teams}
+        provider={provider}
+        setup={chosen.s3}
+        slack={chosen.slack}
+        // Where Helix's Slack app reads Slack, it is how Slack connects:
+        // Pipes' sign-in isn't offered beside it.
+        signIn={!!chosen.signIn && !chosen.slack}
+        installUrl={chosen.github?.installUrl}
+        returnPath={returnPath}
+        onDone={onDone}
+      />
+    </>
   );
 }
 
 /**
  * Adding data without leaving the page (the ontology's wizard and
  * Generate): the picker, then the kind's form, in a dialog; `initialKind`
- * (a slug: a kind, or `teams`) opens that kind's form (one the catalog
+ * (a slug: a kind, `teams` or a hosted database's provider) opens that kind's form (one the catalog
  * doesn't offer, the picker),
  * bound to an agent's sign-in (`signIn`). Once connected it closes, says
  * so and hands the connection to `onConnected`; a sign-in's callback comes
@@ -431,6 +478,7 @@ export function ConnectData({
           <KindForm
             kind={kind}
             teams={!!entry?.teams}
+            provider={entry?.provider}
             signIn={bound}
             onKind={(k) => setEntry(catalogEntry(k) || null)}
             onUnbind={() => setBound(null)}

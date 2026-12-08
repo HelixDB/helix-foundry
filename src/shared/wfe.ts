@@ -569,11 +569,20 @@ export type ConnectorKindName =
   | "s3"
   | "sqlserver"
   | "snowflake"
+  | "bigquery"
+  | "clickhouse"
+  | "mongodb"
   | "events"
   | "salesforce"
   | "atlassian"
   | "microsoft365"
-  | "sharepoint_server";
+  | "powerbi"
+  | "hubspot"
+  | "sharepoint_server"
+  | "oracle"
+  | "redshift"
+  | "databricks"
+  | "sap_hana";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -625,7 +634,7 @@ export type ConnectorKind = {
   // True when the caller can connect the kind by signing in at its
   // provider (StartConnectorSignIn) instead of entering a key: hosted, the
   // kinds Pipes signs in to that the stamp lists (GitHub, Linear, Slack,
-  // Notion, PostHog, Cal.com, Stripe, Google Workspace, Attio), for a member
+  // Notion, PostHog, Cal.com, Stripe, Google Workspace, Attio, HubSpot), for a member
   // of the workspace's WorkOS organization.
   signIn?: boolean;
 };
@@ -737,6 +746,14 @@ export type AttioConnectorConfig = {
   apiKey?: string;
 };
 /**
+ * v1HubSpotConnectorConfig: a HubSpot service key or private app access
+ * token (pat-<region>-…); the connector reads everything its scopes allow.
+ */
+export type HubSpotConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+};
+/**
  * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client
  * credentials flow of an External Client App; the app's Run As user decides
  * what it reads.
@@ -841,6 +858,158 @@ export type SnowflakeConnectorConfig = {
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
 };
+/**
+ * v1OracleConnectorConfig: an Oracle Database's tables over Oracle Net, as a
+ * user signing in with a password, TCPS unless disableTls.
+ */
+export type OracleConnectorConfig = {
+  host?: string;
+  // 0 means 1521.
+  port?: number;
+  // FREEPDB1, ORCLPDB1, or an Autonomous Database's <name>_low.adb.oraclecloud.com.
+  serviceName?: string;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every schema the user can read tables of, but Oracle's own.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // The certificate's subject, checked in place of the host name.
+  serverCertDn?: string;
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+};
+/** v1DatabricksOAuth: a service principal, OAuth machine-to-machine. */
+export type DatabricksOAuth = {
+  // The service principal's client ID (its application ID), a UUID.
+  clientId?: string;
+  // Write-only: an OAuth secret with the sql scope.
+  clientSecret?: string;
+};
+/** v1DatabricksTokenAuth: a personal access token. */
+export type DatabricksTokenAuth = {
+  // Write-only.
+  token?: string;
+};
+/**
+ * v1DatabricksConnectorConfig: Unity Catalog tables through a SQL
+ * warehouse's Statement Execution API, on the warehouse named. Names are
+ * folded to lower case. `oauth` and `token` are a proto oneof (auth), so
+ * exactly one is set.
+ */
+export type DatabricksConnectorConfig = {
+  // https://<workspace>.cloud.databricks.com, adb-….azuredatabricks.net or
+  // ….gcp.databricks.com; comes back as https:// and its host.
+  workspaceUrl?: string;
+  // The warehouse's ID; its HTTP path is taken too.
+  warehouseId?: string;
+  // At least one, at most 10.
+  catalogs?: string[];
+  // CATALOG.SCHEMA (SCHEMA alone with one catalog); a catalog none is named
+  // in is read whole.
+  schemas?: string[];
+  // CATALOG.SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // CATALOG.SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+} & ({ oauth: DatabricksOAuth } | { token: DatabricksTokenAuth });
+/**
+ * v1SapHanaConnectorConfig: SAP HANA or SAP HANA Cloud tables over SQL, as a
+ * database user with a password.
+ */
+export type SapHanaConnectorConfig = {
+  // The SQL endpoint's host; SAP HANA Cloud Central's host:443 is taken too.
+  host?: string;
+  // 0 or unset means 443, SAP HANA Cloud's.
+  port?: number;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every schema with a table the user can read, but SAP's own.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // Refused for SAP HANA Cloud, which requires TLS.
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+};
+/**
+ * v1BigQueryConnectorConfig: tables of one Google Cloud project's BigQuery
+ * datasets, read as a service account with query jobs billed to the project.
+ */
+export type BigQueryConnectorConfig = {
+  // Write-only: the service account's JSON key.
+  serviceAccountKey?: string;
+  // Empty takes the key's project_id.
+  project?: string;
+  // Dataset IDs; empty reads every dataset the account can see.
+  datasets?: string[];
+  // DATASET.TABLE; empty means every table.
+  tables?: string[];
+  // DATASET.TABLE to the column its application sets on every write.
+  cursorColumns?: Record<string, string>;
+};
+/**
+ * v1ClickHouseConnectorConfig: tables of a ClickHouse server (self-hosted or
+ * ClickHouse Cloud) over its HTTP interface. A table whose engine merges
+ * rows by key (ReplacingMergeTree, …) is read with FINAL and keyed by its
+ * sorting and partition key columns; any other has a key only when
+ * `keyColumns` names one.
+ */
+export type ClickHouseConnectorConfig = {
+  // Host name, or its URL (https://<service>.clickhouse.cloud:8443).
+  host?: string;
+  // 0: 8443 with TLS, 8123 without.
+  port?: number;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every database the user can see but ClickHouse's own.
+  databases?: string[];
+  // DATABASE.TABLE; empty means every table.
+  tables?: string[];
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // DATABASE.TABLE to the column its application sets on every write.
+  cursorColumns?: Record<string, string>;
+  // DATABASE.TABLE to the columns that tell its rows apart.
+  keyColumns?: Record<string, { columns?: string[] }>;
+};
+/**
+ * v1MongoDBConnectorConfig: a MongoDB deployment's collections (self-hosted
+ * or Atlas), each DATABASE.COLLECTION a table keyed by _id whose columns
+ * are the top-level fields of a sample of its documents.
+ */
+export type MongoDBConnectorConfig = {
+  // mongodb:// or mongodb+srv://. A password in it is taken out and kept as
+  // the password: it comes back without one.
+  connectionString?: string;
+  // Write-only. Empty takes the connection string's, or keeps the stored one.
+  password?: string;
+  // Empty reads the string's database when it names one, else every
+  // database the user may read.
+  databases?: string[];
+  // DATABASE.COLLECTION; empty means every collection.
+  tables?: string[];
+  // DATABASE.COLLECTION to a top-level field its application sets on every
+  // write (dates, timestamps or integers).
+  cursorFields?: Record<string, string>;
+  // Documents a collection's columns are inferred from; 0 means 1,000.
+  sampleSize?: number;
+  // PEM bundle trusted besides the system roots; needs TLS.
+  ca?: string;
+  // Output only: change streams follow the collections on plans with log
+  // capture.
+  changeStreams?: boolean;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -864,6 +1033,32 @@ export type S3ConnectorConfig = {
   // Tables to sync; empty means every table.
   tables?: string[];
 } & ({ role: S3RoleAuth } | { keys: S3KeyAuth });
+/** v1RedshiftPasswordAuth: a database user; the password is write-only. */
+export type RedshiftPasswordAuth = { user?: string; password?: string };
+/**
+ * v1RedshiftRoleAuth: an IAM role Helix assumes with the workspace's
+ * external ID (the kind's `s3` setup), signing in as IAMR:<role name>.
+ */
+export type RedshiftRoleAuth = { roleArn?: string };
+/**
+ * v1RedshiftConnectorConfig: one schema of an Amazon Redshift database, a
+ * cluster's or a Serverless workgroup's, over TLS verified against Amazon's
+ * CAs. `password` and `role` are a proto oneof (auth), so exactly one is set.
+ */
+export type RedshiftConnectorConfig = {
+  // The endpoint, without its port or database; a role needs Amazon's own
+  // (….redshift.amazonaws.com or ….redshift-serverless.amazonaws.com).
+  host?: string;
+  // 0 means 5439.
+  port?: number;
+  database?: string;
+  // Empty means public.
+  schema?: string;
+  // Tables to sync; empty means every table.
+  tables?: string[];
+  // Table to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+} & ({ password: RedshiftPasswordAuth } | { role: RedshiftRoleAuth });
 /** v1EventSourceField: one top-level field of an API source's pieces. */
 export type EventSourceField = {
   name: string;
@@ -892,6 +1087,24 @@ export type EventsConnectorConfig = {
   // Changing it queues one full sync, which re-renders the newest pieces,
   // and is FAILED_PRECONDITION while a sync of the source is live.
   textField?: string;
+};
+/**
+ * v1PowerBIConnectorConfig: Power BI semantic models, read as the customer's
+ * own Entra app registration (a service principal) from the workspaces it
+ * was added to.
+ */
+export type PowerBIConnectorConfig = {
+  // The directory (tenant) ID, or one of the tenant's domains.
+  tenantId?: string;
+  // The application (client) ID.
+  clientId?: string;
+  // A client secret's value. Write-only.
+  clientSecret?: string;
+  // Workspace IDs (or addresses); empty reads every workspace the app is in.
+  workspaces?: string[];
+  // Tables to sync (<model>__<id>.<table>, semantic_models, measures); empty
+  // means every table.
+  tables?: string[];
 };
 /**
  * v1SharePointServerConnectorConfig: on-premises SharePoint (2016, 2019,
@@ -936,11 +1149,20 @@ export type ConnectorConfig =
   | { s3: S3ConnectorConfig }
   | { sqlserver: DatabaseConnectorConfig }
   | { snowflake: SnowflakeConnectorConfig }
+  | { bigquery: BigQueryConnectorConfig }
+  | { clickhouse: ClickHouseConnectorConfig }
+  | { mongodb: MongoDBConnectorConfig }
   | { events: EventsConnectorConfig }
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
-  | { sharepointServer: SharePointServerConnectorConfig };
+  | { powerbi: PowerBIConnectorConfig }
+  | { hubspot: HubSpotConnectorConfig }
+  | { sharepointServer: SharePointServerConnectorConfig }
+  | { oracle: OracleConnectorConfig }
+  | { redshift: RedshiftConnectorConfig }
+  | { databricks: DatabricksConnectorConfig }
+  | { sapHana: SapHanaConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

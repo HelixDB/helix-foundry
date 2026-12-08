@@ -8583,6 +8583,41 @@
         }
       }
     },
+    "v1BigQueryConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "serviceAccountKey": {
+          "type": "string",
+          "description": "The service account's JSON key; write-only. The account needs BigQuery\nData Viewer on the datasets and BigQuery Job User on the project."
+        },
+        "project": {
+          "type": "string",
+          "description": "Project ID holding the datasets, where the queries run; empty takes the\nkey's project_id."
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Dataset IDs to read; empty reads every dataset the account can see."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as DATASET.TABLE; empty means every table."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "DATASET.TABLE to the column its application sets on every write (a\nTIMESTAMP, DATETIME, DATE or INT64); a change sync reads only rows past\nthe column's last value."
+        }
+      },
+      "description": "BigQueryConnectorConfig reads tables of one Google Cloud project's\nBigQuery datasets as a service account, with query jobs that run in, and\nare billed to, the project."
+    },
     "v1CalcomConnectorConfig": {
       "type": "object",
       "properties": {
@@ -8597,6 +8632,74 @@
       "properties": {
         "workspaceId": {
           "type": "string"
+        }
+      }
+    },
+    "v1ClickHouseConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The server's host name; its URL (https://\u003cservice\u003e.clickhouse.cloud:8443)\nis taken too, its scheme setting TLS and its port the port."
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 8443 with TLS, 8123 without."
+        },
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Databases to read; empty reads every database the user can see but\nClickHouse's own."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as DATABASE.TABLE; empty means every table."
+        },
+        "disableTls": {
+          "type": "boolean"
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "DATABASE.TABLE to the column its application sets on every write (a\nDateTime, DateTime64, Date or integer); a change sync reads only rows\npast the column's last value. The table needs a key."
+        },
+        "keyColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/v1ClickHouseKeyColumns"
+          },
+          "description": "DATABASE.TABLE to the columns that tell its rows apart, in place of the\nkey its engine gives it, or none."
+        }
+      },
+      "description": "ClickHouseConnectorConfig reads tables of a ClickHouse server, self-hosted\nor ClickHouse Cloud, over its HTTP interface. ClickHouse enforces no key: a\ntable whose engine merges rows by their sorting key (ReplacingMergeTree,\nCollapsingMergeTree, SummingMergeTree, AggregatingMergeTree, …) is read\nwith FINAL and keyed by its sorting and partition key columns; any other\nhas a key only when key_columns names one."
+    },
+    "v1ClickHouseKeyColumns": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -8817,6 +8920,33 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "redshift": {
+          "$ref": "#/definitions/v1RedshiftConnectorConfig"
+        },
+        "databricks": {
+          "$ref": "#/definitions/v1DatabricksConnectorConfig"
+        },
+        "oracle": {
+          "$ref": "#/definitions/v1OracleConnectorConfig"
+        },
+        "sapHana": {
+          "$ref": "#/definitions/v1SapHanaConnectorConfig"
+        },
+        "bigquery": {
+          "$ref": "#/definitions/v1BigQueryConnectorConfig"
+        },
+        "clickhouse": {
+          "$ref": "#/definitions/v1ClickHouseConnectorConfig"
+        },
+        "mongodb": {
+          "$ref": "#/definitions/v1MongoDBConnectorConfig"
+        },
+        "powerbi": {
+          "$ref": "#/definitions/v1PowerBIConnectorConfig"
+        },
+        "hubspot": {
+          "$ref": "#/definitions/v1HubSpotConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8877,7 +9007,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, postgres,\nmysql, s3, sqlserver, snowflake or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake or events."
         },
         "displayName": {
           "type": "string"
@@ -9396,6 +9526,78 @@
           "description": "Change data capture from the database's log; plans with log capture\nonly. Not SQL Server, which follows tables by cursor column."
         }
       }
+    },
+    "v1DatabricksConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "workspaceUrl": {
+          "type": "string",
+          "description": "The workspace URL, https://\u003cworkspace\u003e.cloud.databricks.com (or\nadb-….azuredatabricks.net, ….gcp.databricks.com); stored as its host."
+        },
+        "warehouseId": {
+          "type": "string",
+          "description": "The SQL warehouse's ID; its HTTP path (/sql/1.0/warehouses/\u003cid\u003e) is\ntaken too."
+        },
+        "oauth": {
+          "$ref": "#/definitions/v1DatabricksOAuth"
+        },
+        "token": {
+          "$ref": "#/definitions/v1DatabricksTokenAuth"
+        },
+        "catalogs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Catalogs read through their information_schema; at least one, at most 10."
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas to read, as CATALOG.SCHEMA; a catalog none is named in is read\nwhole. With one catalog, SCHEMA alone is taken."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as CATALOG.SCHEMA.TABLE; empty means every table. With\none catalog, SCHEMA.TABLE is taken."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "CATALOG.SCHEMA.TABLE to the column its application updates on every\nwrite (a timestamp, date or integer); a change sync reads only rows\npast the column's last value."
+        }
+      },
+      "description": "DatabricksConnectorConfig reads Unity Catalog tables through a Databricks\nSQL warehouse's Statement Execution API, signed in as a service principal\nwith OAuth (its client ID and OAuth secret) or with a personal access\ntoken, on the warehouse named: every read spends its DBUs. Names are\nUnity Catalog's, folded to lower case as it stores them."
+    },
+    "v1DatabricksOAuth": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "The service principal's client ID (its application ID), a UUID."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "An OAuth secret of the service principal, with the sql scope;\nwrite-only."
+        }
+      },
+      "description": "DatabricksOAuth signs in as a service principal, OAuth machine-to-machine."
+    },
+    "v1DatabricksTokenAuth": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "Write-only."
+        }
+      },
+      "description": "DatabricksTokenAuth signs in with a personal access token."
     },
     "v1DatabuddyConnectorConfig": {
       "type": "object",
@@ -15130,6 +15332,16 @@
         }
       }
     },
+    "v1HubSpotConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "HubSpot service key or private app access token (pat-\u003cregion\u003e-…), made\nwith read scopes; write-only."
+        }
+      },
+      "description": "HubSpotConnectorConfig reads a HubSpot account's CRM: contacts,\ncompanies, deals, tickets, tasks, products, line items, quotes and custom\nobjects, the associations between them, owners and pipelines, and notes,\nemails, calls and meetings (each also a Markdown document), as far as the\ntoken's scopes allow."
+    },
     "v1LinearConnectorConfig": {
       "type": "object",
       "properties": {
@@ -15758,6 +15970,54 @@
       },
       "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, its users and groups, and, with Teams on, the\nteams its Teams app was added to. PDFs, Office files (as PDFs) and text\nfiles are also documents, and so is each channel's day of Teams messages."
     },
+    "v1MongoDBConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "connectionString": {
+          "type": "string",
+          "description": "mongodb:// or mongodb+srv:// connection string. A password in it is\ntaken out and kept as the password: the stored string, and every\nresponse, has none, and only the options Helix reads are kept."
+        },
+        "password": {
+          "type": "string",
+          "description": "The user's password; write-only. Empty takes the connection string's,\nor on an update keeps the stored one."
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Databases to read; empty reads the connection string's database when it\nnames one, else every database the user may read."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Collections to sync, as DATABASE.COLLECTION; empty means every collection."
+        },
+        "cursorFields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "DATABASE.COLLECTION to a top-level field its application sets on every\nwrite (dates, timestamps or integers): where no change stream follows\nit, a change sync reads only documents past the field's last value."
+        },
+        "sampleSize": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Documents a collection's columns are inferred from, the first and last\nhalf by _id: 100 to 10,000; 0 means 1,000."
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots; needs TLS."
+        },
+        "changeStreams": {
+          "type": "boolean",
+          "description": "Output only: the deployment is a replica set or sharded cluster whose\nchange streams the user may open, so plans with log capture follow its\ncollections by them."
+        }
+      },
+      "description": "MongoDBConnectorConfig reads the collections of a MongoDB deployment\n(self-hosted or Atlas) as tables, one per DATABASE.COLLECTION keyed by\n_id, its columns the top-level fields of a sample of its documents."
+    },
     "v1NotionConnectorConfig": {
       "type": "object",
       "properties": {
@@ -16126,6 +16386,64 @@
       },
       "description": "OntologyVersionResponse leaves version unset when the ontology has no current version."
     },
+    "v1OracleConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 1521."
+        },
+        "serviceName": {
+          "type": "string",
+          "description": "The database service: a pluggable database's (FREEPDB1, ORCLPDB1) or\nan Autonomous Database's (\u003cname\u003e_low.adb.oraclecloud.com)."
+        },
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas (owners) to read; empty reads every schema the user can read\ntables of, except Oracle's own."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as SCHEMA.TABLE; empty means every table."
+        },
+        "disableTls": {
+          "type": "boolean",
+          "description": "TCP without TLS: the password is still never sent (Oracle's O5LOGON),\nbut the rows are not encrypted."
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots."
+        },
+        "serverCertDn": {
+          "type": "string",
+          "description": "The server certificate's subject DN (CN=db.example.com,O=Acme,C=US),\nchecked in place of the host name, as Oracle's SSL_SERVER_CERT_DN: for a\ncertificate that names no host, as orapki makes them. Empty checks the\nhost name."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "SCHEMA.TABLE to the column its application updates on every write (a\nDATE, TIMESTAMP or NUMBER); a change sync reads only rows past the\ncolumn's last value."
+        }
+      },
+      "description": "OracleConnectorConfig reads tables of an Oracle Database (12c and later,\non premises or Autonomous) over Oracle Net, as a database user signing in\nwith a password: TCPS (TLS) by default, verified without a wallet."
+    },
     "v1PostHogConnectorConfig": {
       "type": "object",
       "properties": {
@@ -16158,6 +16476,38 @@
           "$ref": "#/definitions/v1S3ConnectorConfig"
         }
       }
+    },
+    "v1PowerBIConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "description": "The app registration's directory (tenant) ID, or one of the tenant's domains."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The app registration's application (client) ID."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "A client secret's value, from the app registration's Certificates \u0026\nsecrets; write-only."
+        },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The workspaces read, by ID (or their address in Power BI); none reads\nevery workspace the app is in."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as the connection names them\n(\u003cmodel\u003e__\u003cmodel id's first 8\u003e.\u003ctable\u003e, semantic_models, measures);\nempty means every table."
+        }
+      },
+      "description": "PowerBIConnectorConfig reads Power BI semantic models as the customer's\nown Entra app registration (a service principal, signed in with its\nclient secret) through the Power BI REST API: the models of the\nworkspaces the app was added to, each model table's rows through DAX\nqueries (Execute Queries), and the models and their measures (with their\nDAX, never evaluated) as two tables of their own. Every sync reads every\ntable in full, at most once an hour."
     },
     "v1PreviewFoundryAccessChangeResponse": {
       "type": "object",
@@ -16229,6 +16579,70 @@
         }
       },
       "description": "ReadFoundryGraphResponse is the agent's ReadResult (read_result.json): one\nresult per read, in order, each its value or its own error."
+    },
+    "v1RedshiftConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The cluster's or workgroup's endpoint, without its port or database:\n\u003ccluster\u003e.\u003cid\u003e.\u003cregion\u003e.redshift.amazonaws.com or\n\u003cworkgroup\u003e.\u003caccount\u003e.\u003cregion\u003e.redshift-serverless.amazonaws.com. An\nIAM role needs one of these, which name the cluster or workgroup and\nits region; a password takes any host, such as a custom domain."
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 5439."
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string",
+          "description": "Empty means public."
+        },
+        "password": {
+          "$ref": "#/definitions/v1RedshiftPasswordAuth"
+        },
+        "role": {
+          "$ref": "#/definitions/v1RedshiftRoleAuth"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync; empty means every table."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Table to the column its application updates on every write (a\ntimestamp, date or integer); a change sync reads only rows past the\ncolumn's last value."
+        }
+      },
+      "description": "RedshiftConnectorConfig reads one schema of an Amazon Redshift database,\na provisioned cluster's or a Serverless workgroup's, over its PostgreSQL\nwire protocol with TLS verified against Amazon's certificate authorities.\nIt signs in as a database user with a password, or through the\ncustomer's IAM role, which Foundry assumes with the workspace's external\nID (the kind carries the s3 kind's S3ConnectorSetup) to get temporary\ndatabase credentials. A table with a cursor column is followed by change\nreads; every other table is read in full."
+    },
+    "v1RedshiftPasswordAuth": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        }
+      },
+      "description": "RedshiftPasswordAuth signs in as a database user."
+    },
+    "v1RedshiftRoleAuth": {
+      "type": "object",
+      "properties": {
+        "roleArn": {
+          "type": "string"
+        }
+      },
+      "description": "RedshiftRoleAuth signs in through an IAM role the customer's account\nholds, which trusts Helix's connector role with the workspace's external\nID and may call redshift:GetClusterCredentialsWithIAM (a cluster) or\nredshift-serverless:GetCredentials (a workgroup). Redshift signs it in\nas the database user IAMR:\u003crole name\u003e."
     },
     "v1ResearchFoundryCompanyResponse": {
       "type": "object",
@@ -16331,6 +16745,57 @@
         }
       },
       "description": "SalesforceConnectorConfig reads a Salesforce org through the REST API,\nsigned in with the client credentials flow of an External Client App the\ncustomer makes: its standard CRM objects (accounts, contacts, leads,\nopportunities, cases, …) and every custom object, as far as the app's Run\nAs user may read them."
+    },
+    "v1SapHanaConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The SQL endpoint's host: SAP HANA Cloud's\n\u003cinstance\u003e.hana.\u003cregion\u003e.hanacloud.ondemand.com, or an on-premises\nserver's name."
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 443, SAP HANA Cloud's. An on-premises tenant database's SQL\nport is 3\u003cinstance\u003e15 or 3\u003cinstance\u003e41."
+        },
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas to read; empty reads every schema with a table the user can\nread, but SAP's own."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as SCHEMA.TABLE; empty means every table."
+        },
+        "disableTls": {
+          "type": "boolean",
+          "description": "No TLS: refused for SAP HANA Cloud, which requires it."
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "SCHEMA.TABLE to the column its application updates on every write (a\ntimestamp, date or integer); a change sync reads only rows past the\ncolumn's last value."
+        }
+      },
+      "description": "SapHanaConnectorConfig reads SAP HANA or SAP HANA Cloud tables over SQL\n(the hdb protocol), as a database user with a password: the schemas'\ncolumn and row tables, followed by cursor columns."
     },
     "v1SetFoundryAccessGrantsResponse": {
       "type": "object",

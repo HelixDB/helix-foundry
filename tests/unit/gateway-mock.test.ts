@@ -91,7 +91,9 @@ afterEach(() => vi.useRealTimers());
 describe("a SharePoint Server connection in the Data routes", () => {
   it("is a kind on every plan, made with a description and no credential, and gets send tokens", async () => {
     expect(
-      ok(await call("GET", `${base}/connector-kinds`)).kinds.at(-1),
+      ok(await call("GET", `${base}/connector-kinds`)).kinds.find(
+        (k: { kind: string }) => k.kind === "sharepoint_server",
+      ),
     ).toMatchObject({
       kind: "sharepoint_server",
       displayName: "SharePoint Server",
