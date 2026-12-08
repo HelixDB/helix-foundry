@@ -44,10 +44,16 @@ import { MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
-import { VersionChanges } from "./version-changes";
-import { comparedWith, type ComparedWith } from "./version-changes-model";
+import {
+  canStage,
+  isStaged,
+  type PlanDraft,
+  type SplitRun,
+} from "./split-model";
 import * as subgraphs from "./subgraphs";
 import { SubgraphFilter, useSubgraphParam } from "./use-subgraph";
+import { VersionChanges } from "./version-changes";
+import { comparedWith, type ComparedWith } from "./version-changes-model";
 import {
   AgentLinks,
   AgentMappings,
@@ -353,6 +359,25 @@ function VersionTabs({
   const [edits, setEdits] = useState<OntologyEdit[]>([]);
   const [run, setRun] = useState<RevisionRun | null>(null);
   const [tryBase, setTryBase] = useState<TryBase | null>(null);
+  // Likewise the split being edited on the Subgraphs tab and its Check or
+  // Create. One revision carries edits or a split, so each tab holds its
+  // Create back while the other has something staged.
+  const [draft, setDraft] = useState<PlanDraft | null>(null);
+  const [splitRun, setSplitRun] = useState<SplitRun | null>(null);
+  const stageable = r.format === "agent_bundle" && canStage(v, canManage(role));
+  // A split counts as staged only while this viewer can still make it: one
+  // on a version that can no longer be split is dropped, so the Edit tab is
+  // never blocked by a draft no tab can discard.
+  useEffect(() => {
+    if (stageable) return;
+    setDraft(null);
+    setSplitRun(null);
+  }, [stageable]);
+  const splitStaged =
+    stageable &&
+    r.format === "agent_bundle" &&
+    !!draft &&
+    isStaged(draft, r.bundle);
   const items = tabsOf(r, shown, v.splitAvailable === true);
   const [tab, setTab] = useTabParam(items.map((t) => t.id));
   const graph = useMemo(() => (shown ? agentGraph(shown) : undefined), [shown]);
@@ -436,7 +461,23 @@ function VersionTabs({
         <AgentQuestions bundle={shown} sources={sources} />
       </TabPanel>
       <TabPanel id="subgraphs" value={tab}>
-        <VersionSubgraphs bundle={bundle} canSplit={canManage(role)} />
+        <VersionSubgraphs
+          bundle={bundle}
+          canSplit={canManage(role)}
+          version={v}
+          split={
+            stageable
+              ? {
+                  sources,
+                  draft,
+                  setDraft,
+                  run: splitRun,
+                  setRun: setSplitRun,
+                  editsStaged: edits.length > 0,
+                }
+              : undefined
+          }
+        />
       </TabPanel>
       <TabPanel id="edit" value={tab}>
         <AgentEdit
@@ -448,6 +489,7 @@ function VersionTabs({
           setRun={setRun}
           tryBase={tryBase}
           setTryBase={setTryBase}
+          splitStaged={splitStaged}
         />
       </TabPanel>
       <TabPanel id="toml" value={tab}>

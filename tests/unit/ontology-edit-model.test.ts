@@ -518,4 +518,56 @@ describe("stored revision result", () => {
       ),
     ).toBeUndefined();
   });
+
+  // A split's counts are its parent's as they are: only its result may be
+  // revised with a rule still unevaluated.
+  const unevaluated = {
+    status: "revised",
+    findings: [],
+    cards: [],
+    rules: { count: 6, evaluated: 5 },
+  };
+  it("reads a split's revised result whose rules aren't all evaluated", () => {
+    const raw = JSON.stringify(unevaluated);
+    expect(edit.readRevisionResult(raw)).toBeUndefined();
+    expect(edit.readRevisionResult(raw, { split: false })).toBeUndefined();
+    expect(edit.readRevisionResult(raw, { split: true })).toEqual(unevaluated);
+  });
+  it.each([
+    { rules: { count: 5, evaluated: 6 } },
+    { rules: null },
+    { rules: undefined },
+    { status: "refused" },
+  ])("still refuses a split's malformed counts %#", (value) =>
+    expect(
+      edit.readRevisionResult(JSON.stringify({ ...unevaluated, ...value }), {
+        split: true,
+      }),
+    ).toBeUndefined(),
+  );
+
+  it("keeps a finding's boundary when it is one it knows, and leaves any other out", () => {
+    const finding = {
+      code: "Validation",
+      item_id: "link.billed_to",
+      message: "link `billed_to` joins two subgraphs",
+    };
+    const read = (boundary?: unknown) =>
+      edit.readRevisionResult(
+        JSON.stringify({
+          status: "refused",
+          findings: [{ ...finding, boundary }],
+          cards: [],
+        }),
+      )?.findings;
+    expect(read("link_unbridged")).toEqual([
+      { ...finding, boundary: "link_unbridged" },
+    ]);
+    // A code from a newer engine, a value that is no code, null and none:
+    // the finding is read, without a boundary.
+    for (const unknown of ["link_teleports", 7, null, undefined]) {
+      expect(read(unknown)).toEqual([finding]);
+      expect(read(unknown)![0]).not.toHaveProperty("boundary");
+    }
+  });
 });

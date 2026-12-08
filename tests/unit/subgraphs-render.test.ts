@@ -8,12 +8,20 @@ import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import { agentGraph, readAgentBundle } from "@/web/areas/ontology/model";
 import { InOntology } from "@/web/areas/ontology/scope";
 import * as subgraphs from "@/web/areas/ontology/subgraphs";
+import { SplitEditor } from "@/web/areas/ontology/split-editor";
+import {
+  reduce,
+  startDraft,
+  type DraftId,
+  type PlanDraft,
+} from "@/web/areas/ontology/split-model";
 import { SubgraphFilter } from "@/web/areas/ontology/use-subgraph";
 import { read, tabsOf } from "@/web/areas/ontology/version";
 import { AgentLinks, AgentTypes } from "@/web/areas/ontology/version-agent";
+import { AgentEdit } from "@/web/areas/ontology/version-edit";
 import { VersionSubgraphs } from "@/web/areas/ontology/version-subgraphs";
 import { WorkspaceContext, type WorkspaceRole } from "@/web/ui";
-import type { OntologyVersion } from "@/shared/wfe";
+import type { OntologyEdit, OntologyVersion } from "@/shared/wfe";
 
 // A version's page with and without subgraphs, as it first renders: a whole
 // version has the tabs, the links table and the type cards it always had,
@@ -48,6 +56,18 @@ const NO_SOURCES = {
   key: "",
   resolve: () => undefined,
   member: () => ({ name: "", detail: "" }),
+} as never;
+/** Sources that name every table by its id. */
+const SOURCES = {
+  key: "",
+  resolve: () => undefined,
+  member: (ref: { sourceId?: string }) => ({
+    id: ref.sourceId || "",
+    tableId: ref.sourceId || "",
+    source: "upload",
+    table: ref.sourceId || "",
+    label: "Stripe",
+  }),
 } as never;
 const render = (element: ReactElement, role: WorkspaceRole = "owner") =>
   renderToStaticMarkup(
@@ -148,7 +168,11 @@ describe("a version's tabs", () => {
 describe("the Subgraphs tab", () => {
   it("lists a split version's subgraphs and its bridges", () => {
     const html = render(
-      createElement(VersionSubgraphs, { bundle: split, canSplit: true }),
+      createElement(VersionSubgraphs, {
+        bundle: split,
+        version: SPLIT,
+        canSplit: true,
+      }),
     );
     expect(html).toContain("Customers and the contracts signed with them.");
     expect(html).toContain("The invoices customers are billed.");
@@ -168,7 +192,11 @@ describe("the Subgraphs tab", () => {
       ),
     });
     const html = render(
-      createElement(VersionSubgraphs, { bundle: broken, canSplit: true }),
+      createElement(VersionSubgraphs, {
+        bundle: broken,
+        version: SPLIT,
+        canSplit: true,
+      }),
     );
     expect(html).toContain("This version’s subgraphs don’t add up");
     expect(html).toContain("type `Invoice` has no `subgraph`");
@@ -178,18 +206,205 @@ describe("the Subgraphs tab", () => {
 
   it("tells a whole version's reader it can be split, by whom", () => {
     const owner = render(
-      createElement(VersionSubgraphs, { bundle: whole, canSplit: true }),
+      createElement(VersionSubgraphs, {
+        bundle: whole,
+        version: WHOLE,
+        canSplit: true,
+      }),
     );
     expect(owner).toContain("One ontology, no subgraphs");
     expect(owner).toContain("Split this version into subgraphs");
     const member = render(
-      createElement(VersionSubgraphs, { bundle: whole, canSplit: false }),
+      createElement(VersionSubgraphs, {
+        bundle: whole,
+        version: WHOLE,
+        canSplit: false,
+      }),
       "member",
     );
     expect(member).toContain(
       "An owner or admin can split this version into subgraphs.",
     );
     expect(member).not.toContain("Split this version");
+  });
+});
+
+describe("the way into the split editor", () => {
+  const state = {
+    sources: SOURCES,
+    draft: null,
+    setDraft: () => {},
+    run: null,
+    setRun: () => {},
+    editsStaged: false,
+  };
+
+  it("is Split into subgraphs on a whole version that can be split now", () => {
+    const html = render(
+      createElement(VersionSubgraphs, {
+        bundle: whole,
+        version: WHOLE,
+        canSplit: true,
+        split: state,
+      }),
+    );
+    expect(html).toContain("One ontology, no subgraphs");
+    expect(html).toMatch(/<button[^>]*>.*Split into subgraphs<\/button>/);
+    // Without it (a member, or splitting off) there is no button.
+    expect(
+      render(
+        createElement(VersionSubgraphs, {
+          bundle: whole,
+          version: WHOLE,
+          canSplit: true,
+        }),
+      ),
+    ).not.toContain("<button");
+  });
+
+  it("is Edit split on a split version, above what it declares", () => {
+    const html = render(
+      createElement(VersionSubgraphs, {
+        bundle: split,
+        version: SPLIT,
+        canSplit: true,
+        split: state,
+      }),
+    );
+    expect(html).toMatch(/<button[^>]*>.*Edit split<\/button>/);
+    expect(html).toContain("The invoices customers are billed.");
+    expect(
+      render(
+        createElement(VersionSubgraphs, {
+          bundle: split,
+          version: SPLIT,
+          canSplit: false,
+        }),
+        "member",
+      ),
+    ).not.toContain("Edit split");
+  });
+});
+
+describe("the split editor", () => {
+  const editor = (
+    bundle: typeof whole,
+    version: OntologyVersion,
+    draft: PlanDraft | null = null,
+    editsStaged = false,
+  ) =>
+    render(
+      createElement(SplitEditor, {
+        bundle,
+        version,
+        sources: SOURCES,
+        draft,
+        setDraft: () => {},
+        run: null,
+        setRun: () => {},
+        editsStaged,
+        onClose: () => {},
+      }),
+    );
+
+  it("starts a whole version as one subgraph, core, still to describe", () => {
+    const html = editor(whole, WHOLE);
+    expect(html).toContain("<h2>Split into subgraphs</h2>");
+    expect(html).toMatch(/<input id="on-split-name-s1"[^>]*value="core"/);
+    expect(html).toContain("0 of 240 bytes");
+    expect(html).toContain("3 types");
+    // Its one problem, in the engine's words, and why Check waits.
+    expect(html).toContain(
+      "Subgraph <code>core</code> has no description: say what it holds in a sentence or two.",
+    );
+    expect(html).toContain("Name and describe each subgraph to check.");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Check<\/button>/);
+    expect(html).toMatch(
+      /<button[^>]*disabled=""[^>]*>Create version 1<\/button>/,
+    );
+    // One subgraph: nothing to use, to filter by or to move to.
+    expect(html).not.toContain("Uses");
+    expect(html).not.toContain("shown to");
+    // Every rule, constraint and relation is left to Foundry, and lands
+    // in the one subgraph.
+    expect(html.match(/Leave to Foundry · core/g)).toHaveLength(6);
+    expect(html).not.toContain("Fix all");
+  });
+
+  it("starts a split version from its own split, with nothing to fix", () => {
+    const html = editor(split, SPLIT);
+    expect(html).toContain("<h2>Edit split</h2>");
+    expect(html).toMatch(/<input id="on-split-name-s1"[^>]*value="billing"/);
+    expect(html).toMatch(/<input id="on-split-name-s2"[^>]*value="core"/);
+    expect(html).toContain('value="The invoices customers are billed."');
+    expect(html).not.toContain("Problems");
+    expect(html).toContain("Leave to Foundry · billing");
+    expect(html).toMatch(/<button[^>]*>Check<\/button>/);
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Check<\/button>/);
+  });
+
+  it("lists a draft's crossings with their fixes beside its missing descriptions", () => {
+    const S2 = "s2" as DraftId;
+    const draft = [
+      { kind: "add" } as const,
+      { kind: "rename", subgraph: S2, name: "billing" } as const,
+      { kind: "move", type: "Invoice", to: S2 } as const,
+    ].reduce(reduce, startDraft(whole));
+    const html = editor(whole, WHOLE, draft);
+    expect(html).toContain("Subgraph <code>billing</code> has no description");
+    expect(html).toContain(
+      "Link <code>billed_to</code> joins <code>Invoice</code> (<code>billing</code>) and <code>Customer</code> (<code>core</code>), and neither subgraph uses the other",
+    );
+    expect(html).toContain(">Let billing use core</button>");
+    expect(html).toContain(">Fix all</button>");
+    expect(html).not.toContain("Splitting cannot divide a mapping");
+  });
+
+  it("holds Check back while edits are pending on the Edit tab", () => {
+    const html = editor(split, SPLIT, null, true);
+    expect(html).toContain(
+      "Create or undo the pending edits on the Edit tab first.",
+    );
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Check<\/button>/);
+  });
+});
+
+describe("the Edit tab beside a staged split", () => {
+  const tab = (splitStaged: boolean) =>
+    render(
+      createElement(AgentEdit, {
+        bundle: whole,
+        version: WHOLE,
+        edits: [{ remove: { itemId: "rule.invoiced" } }] as OntologyEdit[],
+        setEdits: () => {},
+        run: null,
+        setRun: () => {},
+        tryBase: null,
+        setTryBase: () => {},
+        splitStaged,
+      }),
+    );
+
+  it("previews and creates as before without one", () => {
+    const html = tab(false);
+    expect(html).not.toContain("Subgraphs tab");
+    expect(html).toMatch(/<button[^>]*>Preview edits<\/button>/);
+    expect(html).not.toMatch(
+      /<button[^>]*disabled=""[^>]*>Preview edits<\/button>/,
+    );
+  });
+
+  it("holds its Preview and Create back until the split is done with", () => {
+    const html = tab(true);
+    expect(html).toContain(
+      "Finish or discard the split on the Subgraphs tab first.",
+    );
+    expect(html).toMatch(
+      /<button[^>]*disabled=""[^>]*>Preview edits<\/button>/,
+    );
+    expect(html).toMatch(
+      /<button[^>]*disabled=""[^>]*>Create version<\/button>/,
+    );
   });
 });
 

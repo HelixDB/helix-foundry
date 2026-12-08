@@ -14,6 +14,7 @@ import {
   readRuleCounts,
   type AgentBundle,
 } from "./model";
+import * as subgraphs from "./subgraphs";
 
 export type EditKind =
   | "extraction"
@@ -1279,9 +1280,17 @@ export function canCreateRevision(
   );
 }
 
-/** Validate the backend's result and rule counts; preserve engine evidence verbatim. */
+/**
+ * Validate the backend's result and rule counts; preserve engine evidence
+ * verbatim. A result is read as what was asked: only a split's (`split`, a
+ * revision by partition) may be revised with rules still unevaluated, since
+ * its counts are its parent's as they are. A finding's `boundary` is kept
+ * when it is one this page knows and left out otherwise, never a reason to
+ * refuse the result.
+ */
 export function readRevisionResult(
   raw: string | undefined,
+  { split = false }: { split?: boolean } = {},
 ): wfe.OntologyReviseResult | undefined {
   if (!raw) return undefined;
   try {
@@ -1342,12 +1351,18 @@ export function readRevisionResult(
     const rules = readRuleCounts(value.rules);
     if (
       value.status === "revised" &&
-      (!rules || rules.evaluated !== rules.count)
+      (!rules || (!split && rules.evaluated !== rules.count))
     )
       return undefined;
     if (value.status === "refused" && Object.hasOwn(value, "rules"))
       return undefined;
-    const evidence = { findings: value.findings, cards: value.cards };
+    const findings = value.findings.map(
+      ({ boundary, ...finding }: wfe.OntologyReviseFinding) =>
+        subgraphs.BOUNDARY_CODES.includes(boundary as wfe.BoundaryCode)
+          ? { ...finding, boundary }
+          : finding,
+    );
+    const evidence = { findings, cards: value.cards };
     return value.status === "revised"
       ? { ...evidence, status: "revised", rules: rules! }
       : { ...evidence, status: "refused" };

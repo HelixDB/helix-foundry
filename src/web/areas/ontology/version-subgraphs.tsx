@@ -1,12 +1,31 @@
 import { useSearchParams } from "react-router-dom";
-import { ArrowRight, Boxes, TriangleAlert } from "lucide-react";
-import { DataGrid, EmptyState, Section, Tag } from "../../kit";
+import { ArrowRight, Boxes, Split, TriangleAlert } from "lucide-react";
+import type { OntologyVersion } from "../../../shared/wfe";
+import { Button, DataGrid, EmptyState, Section, Tag } from "../../kit";
 import type { AgentBundle } from "./model";
+import type { Sources } from "./sources";
+import { SplitEditor } from "./split-editor";
+import type { PlanDraft, SplitRun } from "./split-model";
 
 // A version's Subgraphs tab: the subgraphs it declares, with what each
 // holds, uses and exports, and its bridges (the links whose ends sit in two
 // subgraphs). A row opens the version's types read through that subgraph.
-// A whole version that can be split says so.
+// A whole version that can be split says so. Where the version can be split
+// now, by this viewer, it opens the split editor (`?split=edit`).
+
+/**
+ * What the split editor works on, kept by the version page so it outlives
+ * the tab: the draft, and the Check or Create it started.
+ */
+export type SplitState = {
+  sources: Sources;
+  draft: PlanDraft | null;
+  setDraft: (draft: PlanDraft | null) => void;
+  run: SplitRun | null;
+  setRun: (run: SplitRun | null) => void;
+  // Edits are pending on the Edit tab.
+  editsStaged: boolean;
+};
 
 /** The names of `homes`' entries homed in `subgraph`. */
 const homed = (homes: ReadonlyMap<string, string | null>, subgraph: string) =>
@@ -14,14 +33,35 @@ const homed = (homes: ReadonlyMap<string, string | null>, subgraph: string) =>
 
 export function VersionSubgraphs({
   bundle,
+  version,
   canSplit,
+  split,
 }: {
   bundle: AgentBundle;
-  // Whether the viewer may split the version: an owner or admin.
+  version: OntologyVersion;
+  // Whether the viewer may split versions: an owner or admin.
   canSplit: boolean;
+  // The editor's state, where this version can be split now by this viewer.
+  split?: SplitState;
 }) {
-  const [, setParams] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const { layout } = bundle;
+  const edit = (open: boolean) =>
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      if (open) next.set("split", "edit");
+      else next.delete("split");
+      return next;
+    });
+  if (split && params.get("split") === "edit")
+    return (
+      <SplitEditor
+        bundle={bundle}
+        version={version}
+        {...split}
+        onClose={() => edit(false)}
+      />
+    );
   if (layout.kind === "whole")
     return (
       <EmptyState
@@ -31,6 +71,13 @@ export function VersionSubgraphs({
           canSplit
             ? "Split this version into subgraphs to read its types, links and data in groups. Nothing it defines changes."
             : "An owner or admin can split this version into subgraphs."
+        }
+        action={
+          split && (
+            <Button variant="primary" icon={Split} onClick={() => edit(true)}>
+              Split into subgraphs
+            </Button>
+          )
         }
       />
     );
@@ -67,6 +114,13 @@ export function VersionSubgraphs({
     : [];
   return (
     <div className="on-stack">
+      {split && (
+        <div className="hf-form-actions on-split-open">
+          <Button icon={Split} onClick={() => edit(true)}>
+            Edit split
+          </Button>
+        </div>
+      )}
       {layout.problems[0] && (
         <div className="on-card is-danger" role="alert">
           <span className="on-card-icon" aria-hidden>

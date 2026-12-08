@@ -92,7 +92,9 @@ export function RevisionEvidence({
 }: {
   generation: wfe.OntologyGeneration;
 }) {
-  const result = readRevisionResult(g.revision?.resultJson),
+  const result = readRevisionResult(g.revision?.resultJson, {
+      split: !!g.revision?.split,
+    }),
     withheld = !!g.revision?.resultWithheld;
   // Revise fails a refusal, so a withheld result that succeeded revised.
   const revised = withheld
@@ -167,6 +169,7 @@ export function AgentEdit({
   setRun,
   tryBase,
   setTryBase,
+  splitStaged = false,
 }: {
   bundle: AgentBundle;
   version: wfe.OntologyVersion;
@@ -176,6 +179,9 @@ export function AgentEdit({
   setRun: Dispatch<SetStateAction<RevisionRun | null>>;
   tryBase: TryBase | null;
   setTryBase: Dispatch<SetStateAction<TryBase | null>>;
+  // A split is staged on the Subgraphs tab: one revision carries edits or a
+  // split, so nothing here is previewed or created until it is done with.
+  splitStaged?: boolean;
 }) {
   const { id: ws, role } = useWorkspace(),
     { id: o } = useOntology(),
@@ -253,6 +259,7 @@ export function AgentEdit({
   ) {
     if (
       pending ||
+      splitStaged ||
       (isLive(g) && !save) ||
       dirty ||
       !batch.length ||
@@ -330,7 +337,7 @@ export function AgentEdit({
           bundle={bundle}
           ask={ask}
           setName={sets.data?.find((x) => x.id === ask.setId)?.name || ""}
-          busy={busy}
+          busy={busy || splitStaged}
           onSave={saveLink}
         />
       )}
@@ -438,7 +445,7 @@ export function AgentEdit({
             before={before(selected.slice("type.".length))}
             settings={settings.data}
             nextVersion={nextVersion}
-            blocked={dirty}
+            blocked={dirty || splitStaged}
             onSave={(batch) =>
               saveAsVersion(selected.slice("type.".length), batch)
             }
@@ -488,6 +495,9 @@ export function AgentEdit({
         )}
       </fieldset>
       {dirty && <p>Stage this item before previewing.</p>}
+      {splitStaged && (
+        <p>Finish or discard the split on the Subgraphs tab first.</p>
+      )}
       {(error || query.error) && (
         <p role="alert" className="hf-form-error">
           {error || query.error?.message}
@@ -495,13 +505,16 @@ export function AgentEdit({
       )}
       <div className="hf-form-actions">
         <Button
-          disabled={!edits.length || busy || dirty}
+          disabled={!edits.length || busy || dirty || splitStaged}
           pending={pending}
           onClick={() => void start(true)}
         >
           Preview edits
         </Button>
-        <Button disabled={!ready} onClick={() => void start(false)}>
+        <Button
+          disabled={!ready || splitStaged}
+          onClick={() => void start(false)}
+        >
           Create version
         </Button>
       </div>

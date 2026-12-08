@@ -125,11 +125,14 @@ const WHAT: Record<Kind, What> = {
  * subgraph (`loop`: using it would close a loop of `uses`), or that
  * subgraph doesn't export the type.
  */
-type Hidden =
+export type Hidden =
   | { kind: "unused"; subgraph: string; other: string; loop: boolean }
   | { kind: "unexported"; other: string; type: string };
-/** One write of a mapping or route, in the words its error names it by. */
-type Write = { words: string; subgraph: string };
+/**
+ * One write of a mapping or route, in the words its error names it by, with
+ * the type it fills or creates (none for a link it states).
+ */
+export type Write = { words: string; subgraph: string; type?: string };
 
 type Params = {
   subgraph_name: { name: string };
@@ -354,18 +357,37 @@ export const MESSAGES: { [K in BoundaryCode]: (p: Params[K]) => string } = {
   more: (p) => `and ${p.n} more boundary errors: fix these and check again`,
 };
 
+/**
+ * What a boundary error is about, by its code: the names its sentence is
+ * made of, for a reader that acts on one (the split editor's fixes) without
+ * parsing its words.
+ */
+export type Detail = {
+  [K in BoundaryCode]: { boundary: K } & Params[K];
+}[BoundaryCode];
+/** A boundary error with what it is about. */
+export type Explained = BoundaryProblem & { detail: Detail };
+
 /** A boundary error: its sentence from MESSAGES, its finding code from CODES. */
 const problem = <K extends BoundaryCode>(
   boundary: K,
   itemId: string | null,
   params: Params[K],
   code = CODES[boundary],
-): BoundaryProblem => ({
+): Explained => ({
   code,
   boundary,
   itemId,
   message: MESSAGES[boundary](params),
+  detail: { boundary, ...params } as Detail,
 });
+/** A boundary error as the engine's finding has it: without what it is about. */
+const bare = ({
+  code,
+  boundary,
+  itemId,
+  message,
+}: BoundaryProblem): BoundaryProblem => ({ code, boundary, itemId, message });
 
 // The engine's item order: `subgraph.*`, then type, link, relation, rule,
 // constraint, mapping, extraction, enrichment.
@@ -387,7 +409,7 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  * Problems as the engine lists them: those about no item first, then by
  * item, then by code in CODES' order; the first 100, then one `more`.
  */
-function listed(problems: BoundaryProblem[]): BoundaryProblem[] {
+function listed(problems: Explained[]): Explained[] {
   const key = (p: BoundaryProblem): [number, string] => {
     if (p.itemId === null) return [-1, ""];
     const dot = p.itemId.indexOf(".");
@@ -593,8 +615,8 @@ function structure(
   declared: ReadonlyMap<string, Table>,
   judged: Record<Kind, ReadonlyMap<string, unknown>>,
   fromPlan: boolean,
-): BoundaryProblem[] {
-  const found: BoundaryProblem[] = [];
+): Explained[] {
+  const found: Explained[] = [];
   const all = names(declared);
   if (all.length > MAX_SUBGRAPHS)
     found.push(
@@ -701,13 +723,18 @@ const written = (doc: Doc, declared: ReadonlyMap<string, Table>): Cut => {
   };
 };
 
+/** A cut refused in pass 1, each error with what it is about. */
+type Refused = { kind: "refused"; problems: Explained[] };
+
 /** A file's own cut, or what is wrong with how it declares one. */
 export type FileResolution =
   | { kind: "whole" }
   | { kind: "split"; resolved: Resolved }
   | { kind: "refused"; problems: BoundaryProblem[] };
 
-function resolveDoc(doc: Doc): FileResolution {
+function resolveDoc(
+  doc: Doc,
+): Exclude<FileResolution, { kind: "refused" }> | Refused {
   const items = {
     types: doc.types,
     relations: doc.relations,
@@ -760,8 +787,12 @@ function resolveDoc(doc: Doc): FileResolution {
  * split with every home written, or its structural errors, among them a
  * `subgraph` key in a file that declares no subgraphs.
  */
-export const resolveFile = (ontologyToml: string): FileResolution =>
-  resolveDoc(readDoc(ontologyToml, ""));
+export const resolveFile = (ontologyToml: string): FileResolution => {
+  const file = resolveDoc(readDoc(ontologyToml, ""));
+  return file.kind === "refused"
+    ? { kind: "refused", problems: file.problems.map(bare) }
+    : file;
+};
 
 // ---------------------------------------------------------------- Derived homes
 
@@ -862,7 +893,11 @@ function scopeOf(cut: Cut, doc: Doc) {
         subgraph = cut.types.get(type);
       if (subgraph === undefined) continue;
       if (isRecord(b.props) && Object.keys(b.props).length)
-        fills.push({ words: `bind.${binding} fills \`${type}\``, subgraph });
+        fills.push({
+          words: `bind.${binding} fills \`${type}\``,
+          subgraph,
+          type,
+        });
       else if (b.missing === "create")
         creates.push({
           words: `bind.${binding} creates \`${type}\``,
@@ -906,9 +941,9 @@ function scopeOf(cut: Cut, doc: Doc) {
         subgraph = cut.types.get(type);
       if (subgraph === undefined) continue;
       if (t.create === true)
-        creates.push({ words: `it creates \`${type}\``, subgraph });
+        creates.push({ words: `it creates \`${type}\``, subgraph, type });
       else if (texts(t.props).length)
-        fills.push({ words: `it fills \`${type}\``, subgraph });
+        fills.push({ words: `it fills \`${type}\``, subgraph, type });
       else resolves.push(type);
     }
     const stated = sortedSet(texts(r.links)).flatMap((link): Write[] => {
@@ -990,9 +1025,9 @@ function homesOf(cut: Cut, doc: Doc): { homes: Homes; bridges: string[] } {
  * and `exports` don't allow, each once. An item with no home is skipped:
  * its own error says why it has none.
  */
-function crossingsOf(cut: Cut, doc: Doc): BoundaryProblem[] {
+function crossingsOf(cut: Cut, doc: Doc): Explained[] {
   const scope = scopeOf(cut, doc);
-  const found: BoundaryProblem[] = [];
+  const found: Explained[] = [];
   // D3: every step of a chain is readable from its owner's home.
   const chain = (owner: string, item: string, home: string, t: Table) => {
     const steps = (Array.isArray(t.chain) ? t.chain : []).flatMap(texts);
@@ -1272,10 +1307,12 @@ export const crossings = (
   ontologyToml: string,
   mappingsToml: string,
 ): BoundaryProblem[] =>
-  listed(crossingsOf(cutOf(cut), readDoc(ontologyToml, mappingsToml)));
+  listed(crossingsOf(cutOf(cut), readDoc(ontologyToml, mappingsToml))).map(
+    bare,
+  );
 
 /** A file's cut and its problems: its structural errors, else its crossings. */
-function checkDoc(doc: Doc): BoundaryProblem[] {
+function checkDoc(doc: Doc): Explained[] {
   const file = resolveDoc(doc);
   return file.kind === "refused"
     ? file.problems
@@ -1292,7 +1329,7 @@ function checkDoc(doc: Doc): BoundaryProblem[] {
 export const checkFile = (
   ontologyToml: string,
   mappingsToml: string,
-): BoundaryProblem[] => checkDoc(readDoc(ontologyToml, mappingsToml));
+): BoundaryProblem[] => checkDoc(readDoc(ontologyToml, mappingsToml)).map(bare);
 
 /**
  * A version's subgraphs, read from its two files. Whole when ontology.toml
@@ -1315,7 +1352,7 @@ export function layoutOf(ontologyToml: string, mappingsToml: string): Layout {
     kind: "split",
     subgraphs: [first, ...rest],
     ...homesOf(written(doc, doc.declared), doc),
-    problems: checkDoc(doc),
+    problems: checkDoc(doc).map(bare),
   };
 }
 
@@ -1367,10 +1404,20 @@ const planHomes = (v: unknown) =>
 export const resolvePlan = (
   bundle: Pick<AgentBundle, "ontologyToml" | "mappingsToml">,
   plan: OntologyPartition,
-): PlanResolution =>
-  resolvePlanDoc(readDoc(bundle.ontologyToml, bundle.mappingsToml), plan);
+): PlanResolution => {
+  const placed = resolvePlanDoc(
+    readDoc(bundle.ontologyToml, bundle.mappingsToml),
+    plan,
+  );
+  return placed.kind === "refused"
+    ? { kind: "refused", problems: placed.problems.map(bare) }
+    : placed;
+};
 
-function resolvePlanDoc(doc: Doc, plan: OntologyPartition): PlanResolution {
+function resolvePlanDoc(
+  doc: Doc,
+  plan: OntologyPartition,
+): Exclude<PlanResolution, { kind: "refused" }> | Refused {
   const declared = new Map(
     (isRecord(plan.subgraphs) ? Object.entries(plan.subgraphs) : []).map(
       ([name, s]): [string, Table] => [name, isRecord(s) ? s : {}],
@@ -1389,7 +1436,7 @@ function resolvePlanDoc(doc: Doc, plan: OntologyPartition): PlanResolution {
     rules: doc.rules,
     constraints: doc.constraints,
   };
-  const found: BoundaryProblem[] = [];
+  const found: Explained[] = [];
   const judged: Record<Kind, Map<string, unknown>> = {
     types: new Map(),
     relations: new Map(),
@@ -1643,6 +1690,17 @@ export function checkPlan(
   bundle: Pick<AgentBundle, "ontologyToml" | "mappingsToml">,
   plan: OntologyPartition,
 ): { ontologyToml: string; layout: Layout } | { problems: BoundaryProblem[] } {
+  const judged = judgePlan(bundle, plan);
+  if ("problems" in judged) return { problems: judged.problems.map(bare) };
+  const ontologyToml = renderSplit(bundle.ontologyToml, judged.cut);
+  return { ontologyToml, layout: layoutOf(ontologyToml, bundle.mappingsToml) };
+}
+
+/** A partition's cut when nothing is wrong with it, else its problems (both passes). */
+function judgePlan(
+  bundle: Pick<AgentBundle, "ontologyToml" | "mappingsToml">,
+  plan: OntologyPartition,
+): { cut: Resolved } | { problems: Explained[] } {
   const doc = readDoc(bundle.ontologyToml, bundle.mappingsToml);
   const plan1 = resolvePlanDoc(doc, plan);
   if (plan1.kind === "refused") return { problems: plan1.problems };
@@ -1656,10 +1714,23 @@ export function checkPlan(
       }),
     ),
   ]);
-  if (problems.length) return { problems };
-  const ontologyToml = renderSplit(bundle.ontologyToml, cut);
-  return { ontologyToml, layout: layoutOf(ontologyToml, bundle.mappingsToml) };
+  return problems.length ? { problems } : { cut };
 }
+
+/**
+ * What is wrong with a partition, as checkPlan lists it, each problem with
+ * what it is about (`detail`); none for a plan checkPlan takes.
+ *
+ * @example
+ * explainPlan(bundle, plan)[0]?.detail; // { boundary: "link_unbridged", link: "billed_to", user: "billing", use: "core", … }
+ */
+export const explainPlan = (
+  bundle: Pick<AgentBundle, "ontologyToml" | "mappingsToml">,
+  plan: OntologyPartition,
+): Explained[] => {
+  const judged = judgePlan(bundle, plan);
+  return "problems" in judged ? judged.problems : [];
+};
 
 /**
  * A split version's own partition: its subgraphs and the home of every
