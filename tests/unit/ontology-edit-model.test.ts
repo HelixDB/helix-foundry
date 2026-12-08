@@ -540,6 +540,30 @@ describe("a rule or constraint edit on a version split into subgraphs", () => {
       expect(edit.editBoundaryProblem(split, other)).toBeUndefined();
   });
 
+  it("checks a batch over what of it can be read", () => {
+    // An edit of a kind the files don't hold, and a snippet that doesn't
+    // parse, change nothing of the files the batch leaves.
+    expect(
+      edit.batchBoundaryProblems(split, [
+        put("mapping.customers", "[mappings.customers]"),
+        put("rule.large", "["),
+        put("rule.large", "rules = 3"),
+        large("billing"),
+      ]),
+    ).toEqual([]);
+    // Files that don't parse are no draft the Edit tab edits.
+    expect(
+      edit.batchBoundaryProblems(
+        readAgentBundle({
+          ...fixture,
+          ontology_toml: cut.ontologyToml,
+          mappings_toml: "[",
+        }),
+        [large("billing")],
+      ),
+    ).toEqual([]);
+  });
+
   it("starts a new rule or constraint with its subgraph line", () => {
     expect(edit.newItemSnippet(split, "rule", "overdue", null)).toBe(
       '[rules.overdue]\nsubgraph = "billing"\n',

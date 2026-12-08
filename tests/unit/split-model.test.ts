@@ -883,6 +883,124 @@ describe("the cuts membership alone can't make valid", () => {
   });
 });
 
+describe("what relations and chains get wrong", () => {
+  // Two subgraphs that don't use each other. In `x`: A, a link on it that
+  // implies a relation of `y`, a relation that implies that one too, and a
+  // relation chained through a link of `y`. One relation nothing names.
+  const bundle = readAgentBundle({
+    format: "agent_bundle",
+    status: "done",
+    ontology_toml: [
+      'version = "draft"',
+      "[types.A]",
+      'description = "A."',
+      "[types.B]",
+      'description = "B."',
+      "[links.aa]",
+      'from = "A"',
+      'to = "A"',
+      'description = "A to A."',
+      'implies = ["theirs"]',
+      "[links.bb]",
+      'from = "B"',
+      'to = "B"',
+      'description = "B to B."',
+      "[relations.far]",
+      'description = "Through bb."',
+      'chain = [["bb"]]',
+      "[relations.ours]",
+      'description = "Implies theirs."',
+      'implies = ["theirs"]',
+      "[relations.theirs]",
+      'description = "Of y."',
+      "[relations.unused]",
+      'description = "Named by nothing."',
+    ].join("\n"),
+    mappings_toml: 'version = "draft"\nontology = "draft"\n',
+  });
+  const d = run(
+    startDraft(bundle),
+    { kind: "rename", subgraph: S1, name: "x" },
+    { kind: "describe", subgraph: S1, description: "X." },
+    { kind: "add" },
+    { kind: "rename", subgraph: S2, name: "y" },
+    { kind: "describe", subgraph: S2, description: "Y." },
+    { kind: "move", type: "B", to: S2 },
+    { kind: "place", item: "relations", name: "far", to: S1 },
+    { kind: "place", item: "relations", name: "ours", to: S1 },
+    { kind: "place", item: "relations", name: "theirs", to: S2 },
+  );
+
+  it("each has the move or the use that clears it, and an unplaced one none", () => {
+    expect(
+      planProblems(bundle, d).map((p) => [p.boundary, p.itemId, p.offers]),
+    ).toEqual([
+      [
+        "implies_across",
+        "link.aa",
+        [
+          {
+            label: "Move relation theirs to x",
+            fixes: [
+              { kind: "place", item: "relations", name: "theirs", to: "s1" },
+            ],
+          },
+        ],
+      ],
+      [
+        "chain_step_hidden",
+        "relation.far",
+        [
+          {
+            label: "Let x use y",
+            fixes: [{ kind: "use", subgraph: "s1", uses: "s2" }],
+          },
+        ],
+      ],
+      [
+        "relation_across",
+        "relation.ours",
+        [
+          {
+            label: "Move relation theirs to x",
+            fixes: [
+              { kind: "place", item: "relations", name: "theirs", to: "s1" },
+            ],
+          },
+        ],
+      ],
+      ["plan_unplaced", "relation.unused", []],
+    ]);
+  });
+
+  it("offers a chain nothing when the use would close a loop", () => {
+    // y uses x, so x can't use y: the chain's sentence has no fix but its own.
+    const looped = reduce(d, { kind: "use", subgraph: S2, uses: S1, on: true });
+    const chain = planProblems(bundle, looped).find(
+      (p) => p.boundary === "chain_step_hidden",
+    );
+    expect(chain?.message).toBe(
+      "`far` of subgraph `x` chains through `bb`: `x` does not use `y`: drop the chain",
+    );
+    expect(chain?.offers).toEqual([]);
+  });
+
+  it("is walked by Fix all up to what only the person can place", () => {
+    // The relation moves, x uses y for the chain, and y exports the type
+    // the chain's link ends at.
+    const fixed = fixAll(bundle, d);
+    expect(fixed.applied).toBe(3);
+    expect(placedOf(fixed.draft)).toMatchObject({ "relations.theirs": "x" });
+    expect(shape(fixed.draft)).toEqual({
+      x: { types: ["A"], uses: ["y"], exports: [] },
+      y: { types: ["B"], uses: [], exports: ["B"] },
+    });
+    expect(
+      planProblems(bundle, fixed.draft).map((p) => [p.boundary, p.itemId]),
+    ).toEqual([["plan_unplaced", "relation.unused"]]);
+  });
+});
+
 describe("the engine's findings in the editor's list", () => {
   const instant = planProblems(whole, twoSubgraphs());
   const unbridged = instant[0]!;
