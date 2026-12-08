@@ -46,10 +46,10 @@ type IngestRequest struct {
 	OntologyTOML string `json:"ontology_toml"`
 	// OntologyVersion is what the graph records in place of the TOML's own:
 	// foundry-v<version number>.
-	OntologyVersion string      `json:"ontology_version"`
-	Helix           HelixTarget `json:"helix"`
-	DryRun          bool        `json:"dry_run"`
-	MappingsTOML    string      `json:"mappings_toml"`
+	OntologyVersion model.LoadLabel `json:"ontology_version"`
+	Helix           HelixTarget     `json:"helix"`
+	DryRun          bool            `json:"dry_run"`
+	MappingsTOML    string          `json:"mappings_toml"`
 	// Sources are the tables the mappings read, as the generation named them.
 	Sources   []Source `json:"sources"`
 	ChunkRows uint64   `json:"chunk_rows"`
@@ -140,9 +140,9 @@ type ExtractRequest struct {
 	Database  string `json:"database"`
 	// Load is the load written to. Ingest must have created it with
 	// OntologyVersion and it must not be being deleted, or nothing is written.
-	Load            string `json:"load"`
-	OntologyTOML    string `json:"ontology_toml"`
-	OntologyVersion string `json:"ontology_version"`
+	Load            string          `json:"load"`
+	OntologyTOML    string          `json:"ontology_toml"`
+	OntologyVersion model.LoadLabel `json:"ontology_version"`
 	// MappingsTOML is the version's mappings, whose [extractions.*] routes
 	// scope each document by its set.
 	MappingsTOML string            `json:"mappings_toml"`
@@ -173,9 +173,9 @@ type ExtractRequest struct {
 
 // ExtractFold is the version a load moves from in place (ExtractRequest.Fold).
 type ExtractFold struct {
-	FromVersion      string `json:"from_version"`
-	FromOntologyTOML string `json:"from_ontology_toml"`
-	FromMappingsTOML string `json:"from_mappings_toml"`
+	FromVersion      model.LoadLabel `json:"from_version"`
+	FromOntologyTOML string          `json:"from_ontology_toml"`
+	FromMappingsTOML string          `json:"from_mappings_toml"`
 }
 
 // FoldEvent is an Extract's "fold" event: what came of moving the load in

@@ -1089,7 +1089,7 @@ func TestFoundryOntologyLifecycle(t *testing.T) {
 			t.Fatalf("a current version that declares none: %v", got)
 		}
 		// Its load is still read at the unsplit version: the list is the current version's.
-		store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: loadID, OntologyID: "ont-1", VersionID: whole, Version: 1, Status: foundrymodel.FoundryLoadReady})
+		store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: loadID, OntologyID: "ont-1", VersionID: whole, Version: 1, MarkerVersion: 1, Status: foundrymodel.FoundryLoadReady})
 		store.ontologies["ont-1"].CurrentVersionID, store.ontologies["ont-1"].CurrentLoadID = &split, &loadID
 		if got, want := named(), []string{"billing (Invoices.) 3", "core (Accounts.) 5"}; !slices.Equal(got, want) {
 			t.Fatalf("subgraphs = %v, want %v", got, want)
@@ -2096,6 +2096,39 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		}
 	})
 
+	// A load set-current moved in place between versions is named by the
+	// version it is read at, by id and by number, wherever people see it:
+	// the label its graph still records is the engine's alone.
+	t.Run("names a load by the version it is read at", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		loadID := "load-1"
+		store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: loadID, WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-split", Version: 5,
+			MarkerVersion: 4, Status: foundrymodel.FoundryLoadReady})
+		store.versions = append(store.versions, &foundrymodel.OntologyVersion{ID: "v-split", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 5,
+			Format: foundrymodel.OntologyFormatAgentBundle, Definition: json.RawMessage(`{}`), DocumentSetIDs: &[]string{}})
+		store.ontologies["ont-1"].CurrentLoadID = &loadID
+		list, err := s.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || len(list.GetLoads()) != 1 {
+			t.Fatalf("list = (%+v, %v)", list, err)
+		}
+		one, err := s.GetFoundryLoad(ctx, &foundryv1.GetFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: loadID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []*foundryv1.FoundryLoad{list.GetLoads()[0], one.GetLoad()} {
+			if l.GetVersionId() != "v-split" || l.GetVersion() != "foundry-v5" || !l.GetCurrent() {
+				t.Fatalf("load = %+v: want it read at v-split, foundry-v5", l)
+			}
+		}
+		o, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := o.GetOntology().GetCurrentLoad(); c.GetId() != loadID || c.GetVersionId() != "v-split" || c.GetVersion() != "foundry-v5" {
+			t.Fatalf("current load = %+v: want it read at v-split, foundry-v5", c)
+		}
+	})
+
 	// A current load gains an extract per upload for as long as it is
 	// current: the Loads page, which polls, gets the newest of them and the
 	// count and spend of all, so its rows stay small.
@@ -2580,7 +2613,7 @@ func TestFoundryOntologyRefreshSetting(t *testing.T) {
 
 // The loads list tells a refresh from a load someone started.
 func TestFoundryLoadOrigin(t *testing.T) {
-	load := &foundrymodel.FoundryLoad{ID: "l1", Version: 2, Status: foundrymodel.FoundryLoadReady, Origin: foundrymodel.FoundryLoadByRefresh, CreatedAt: time.Now()}
+	load := &foundrymodel.FoundryLoad{ID: "l1", Version: 2, MarkerVersion: 2, Status: foundrymodel.FoundryLoadReady, Origin: foundrymodel.FoundryLoadByRefresh, CreatedAt: time.Now()}
 	if got := foundryLoadToProto(load, &foundrymodel.FoundryOntology{}, foundrymodel.FoundryLoadJobs{}, nil, nil, foundrymodel.FoundryLoadUnread{}, false).GetOrigin(); got != "refresh" {
 		t.Fatalf("origin = %q", got)
 	}

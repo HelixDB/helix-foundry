@@ -690,13 +690,18 @@ func (s *memStore) FoundryLoadMoveOwed(context.Context, string) (*model.FoundryH
 	return s.moveOwed, nil
 }
 
-func (s *memStore) RecordFoundryLoadMove(_ context.Context, _, _ string, _ *model.FoundryHealFill, outcome model.FoundryFoldOutcome) error {
+// RecordFoundryLoadMove records the outcome and, moved, puts the load at the
+// version it moved to, where the engine put its marker, as the store does.
+func (s *memStore) RecordFoundryLoadMove(_ context.Context, _, _ string, fill *model.FoundryHealFill, outcome model.FoundryFoldOutcome) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.moveErr != nil {
 		return s.moveErr
 	}
 	s.moves, s.moveOwed = append(s.moves, outcome), nil
+	if load := s.loads[fill.LoadID]; load != nil && outcome.State == model.FoundryFillMoved {
+		load.VersionID, load.Version, load.MarkerVersion = fill.ToVersionID, fill.ToVersion, fill.ToVersion
+	}
 	return nil
 }
 
@@ -1217,6 +1222,12 @@ func newHarness(t *testing.T) *harness {
 			SyncID: firstPin.SyncID, SyncedAt: firstPin.SyncedAt, ChangeSeq: firstPin.ChangeSeq}},
 		extractions: map[string]*model.FoundryDocumentExtraction{}, kept: map[string]bool{},
 		enrich: enrichmentState{steps: map[string]*model.FoundryLoadEnrichment{}},
+		// The load a load job creates (job-1) and the one the other jobs
+		// write (load-0), each at the version it was written at.
+		loads: map[string]*model.FoundryLoad{
+			"job-1":  {ID: "job-1", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3},
+			"load-0": {ID: "load-0", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3},
+		},
 	}
 	b := &bucket{objects: map[string][]byte{
 		"ws/ws-1/connectors/conn-1/customers/s1.jsonl.gz": gz(t, `{"id":"cus_1","name":"Acme"}`+"\n"),
@@ -2881,7 +2892,8 @@ func TestSetAllowance(t *testing.T) {
 		job := loadJob()
 		job.Origin = model.FoundryLoadByRefresh
 		h.store.loads = map[string]*model.FoundryLoad{job.LoadID: {
-			ID: job.LoadID, OntologyID: "ont-1", Origin: model.FoundryLoadByRefresh, RefreshesLoadID: refreshes,
+			ID: job.LoadID, OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3, Origin: model.FoundryLoadByRefresh,
+			RefreshesLoadID: refreshes,
 		}}
 		return job
 	}
@@ -2997,20 +3009,22 @@ func TestSetAllowance(t *testing.T) {
 			free      []string
 			loadReads int
 		}{
-			"a refresh": {func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, replaced, []string{"set-a-p0"}, 1},
+			// Every job reads its load once for the label its calls send; a
+			// refresh reads it again for the load it replaces.
+			"a refresh": {func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, replaced, []string{"set-a-p0"}, 2},
 			"a refresh of a load that recorded none of them, though another ontology's did": {
-				func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, otherOntology, nil, 1},
-			"a refresh of no load": {func(h *harness) *model.FoundryGraphJob { return refresh(h, nil) }, replaced, nil, 1},
+				func(h *harness) *model.FoundryGraphJob { return refresh(h, new("load-0")) }, otherOntology, nil, 2},
+			"a refresh of no load": {func(h *harness) *model.FoundryGraphJob { return refresh(h, nil) }, replaced, nil, 2},
 			"an extract into a refresh": {func(*harness) *model.FoundryGraphJob {
 				job := extractJob()
 				job.Origin = model.FoundryLoadByRefresh
 				return job
-			}, replaced, nil, 0},
+			}, replaced, nil, 1},
 			"a load no one asked for that no refresh queued": {func(*harness) *model.FoundryGraphJob {
 				job := loadJob()
 				job.Origin = model.FoundryLoadByUser
 				return job
-			}, replaced, nil, 0},
+			}, replaced, nil, 1},
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)

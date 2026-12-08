@@ -106,10 +106,23 @@ type FoundryLoad struct {
 	ID          string
 	WorkspaceID string
 	OntologyID  string
-	VersionID   string
-	// Version is the version's number, which the graph records as foundry-v<Version>.
+	// VersionID is the version the load is read at: the one its jobs, reads
+	// and reviews take their definition and scope from. It is the version
+	// the load was written at until a move in place: the engine's, which
+	// moves the graph's marker too (a suggestion's "Add this link"), or
+	// set-current's between versions that differ only in subgraph
+	// membership, which leaves the marker where it was.
+	VersionID string
+	// Version is the number of VersionID: what people see, foundry-v<Version>
+	// (VersionLabel).
 	Version int
-	Status  FoundryLoadStatus
+	// MarkerVersion is the number of the version the graph's load marker
+	// records, which every engine call for the load names
+	// (OntologyVersion). It is Version unless set-current moved the load
+	// between membership-equal versions since the marker was last written
+	// (a foundry_load_moves row).
+	MarkerVersion int
+	Status        FoundryLoadStatus
 	// IngestViolations is how many violation records the load's ingest left
 	// open, as its report counted them; nil when the report did not count
 	// every chunk. Extraction and later sweeps change the live records, not
@@ -162,8 +175,29 @@ type FoundryLoadDocumentSet struct {
 	Unresolved int64
 }
 
-// OntologyVersion is the version the graph records the load under.
-func (l *FoundryLoad) OntologyVersion() string {
+// LoadLabel is the version label the graph's load marker records, which
+// an engine call must name or the engine refuses it (load_mismatch): the
+// engine compares it with the marker, never with the ontology.toml it is
+// sent. Only FoundryLoad.OntologyVersion and OntologyVersion.LoadLabel make
+// one, so no caller builds it from a version number that the marker may not
+// hold.
+type LoadLabel string
+
+// OntologyVersion is the label the graph records the load under, for every
+// engine call that reads or writes the load: that of its marker's version,
+// which is not the version it is read at after set-current moved it in
+// place.
+//
+//	(&FoundryLoad{Version: 3, MarkerVersion: 2}).OntologyVersion() // "foundry-v2"
+func (l *FoundryLoad) OntologyVersion() LoadLabel {
+	return LoadLabel(fmt.Sprintf("foundry-v%d", l.MarkerVersion))
+}
+
+// VersionLabel names the version the load is read at, as answers show it
+// to people: foundry-v<Version>.
+//
+//	(&FoundryLoad{Version: 3, MarkerVersion: 2}).VersionLabel() // "foundry-v3"
+func (l *FoundryLoad) VersionLabel() string {
 	return fmt.Sprintf("foundry-v%d", l.Version)
 }
 

@@ -56,6 +56,17 @@ type OntologyVersion struct {
 	CreatedAt       time.Time
 }
 
+// LoadLabel is the label a load written at the version records in its
+// graph, and the one a move in place by the engine leaves there
+// (ExtractFold): foundry-v<Version>. For a load that exists, the label to
+// send is its own (FoundryLoad.OntologyVersion), which may be another
+// version's.
+//
+//	(&OntologyVersion{Version: 3}).LoadLabel() // "foundry-v3"
+func (v *OntologyVersion) LoadLabel() LoadLabel {
+	return LoadLabel(fmt.Sprintf("foundry-v%d", v.Version))
+}
+
 // OntologyVersionSubgraph is one subgraph a version declares: a
 // `[subgraphs.<name>]` table of its ontology.toml, with how many of its types
 // name it as their `subgraph`. Its JSON is the stored column's and the

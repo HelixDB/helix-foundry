@@ -438,7 +438,9 @@ const foundryFillSpendQueued = 7 * 24 * time.Hour
 // moved one of an open finding whose documents to collect, where the load
 // has no fill applying, records the version it moved to or one a later move
 // in place reached (each only adds, so the link stays: any move that gained
-// links, whatever its fill came to), and no moved fill of the load is
+// links, whatever its fill came to; the version is the one the graph's
+// marker records, which says what links the graph holds, not the one
+// set-current may have moved the load to since), and no moved fill of the load is
 // collected or backs off after a failed collect (paused_until: a load
 // collects one fill at a time, ClaimFoundryFillCollect), the one with the
 // least support first, with its suggestion as stored; an applying one to resume, whose pause ended or who owes
@@ -452,13 +454,14 @@ func (s *mysqlDB) DueFoundryHealFills(ctx context.Context, limit int) ([]model.F
 	rows, err := s.db.QueryContext(ctx, `SELECT `+foundryHealFillColumns+`, o.workspace_id, h.finding, f.state='applying'`+foundryHealFillFrom+`
 JOIN foundry_ontologies o ON o.id=f.ontology_id AND o.current_load_id=f.load_id
 JOIN foundry_loads l ON l.id=f.load_id
+LEFT JOIN foundry_load_moves m ON m.load_id=l.id
 JOIN `+s.workspaces.Table()+` ws ON ws.id=o.workspace_id
 JOIN foundry_heal_findings h ON h.ontology_id=f.ontology_id AND h.fingerprint=f.fingerprint
 WHERE o.deleted_at IS NULL AND ws.deleted_at IS NULL AND ws.status NOT IN ('deleting', 'deleted') AND l.status IN ('ready', 'partial')
   AND ((f.state='moved' AND h.status='open'
         AND NOT EXISTS (SELECT 1 FROM foundry_heal_fills p WHERE p.load_id=f.load_id AND p.state='moved' AND p.paused_until>NOW(6))
-        AND (l.version_id=f.to_version_id OR EXISTS (SELECT 1 FROM foundry_heal_fills c WHERE c.load_id=f.load_id
-          AND c.to_version_id=l.version_id AND c.links_added IS NOT NULL))
+        AND (COALESCE(m.marker_version_id, l.version_id)=f.to_version_id OR EXISTS (SELECT 1 FROM foundry_heal_fills c
+          WHERE c.load_id=f.load_id AND c.to_version_id=COALESCE(m.marker_version_id, l.version_id) AND c.links_added IS NOT NULL))
         AND NOT EXISTS (SELECT 1 FROM foundry_heal_fills a WHERE a.load_id=f.load_id AND a.state='applying'))
     OR (f.state='applying' AND (f.paused_until IS NULL OR f.paused_until<=NOW(6))
         AND EXISTS (SELECT 1 FROM foundry_load_resends w WHERE w.load_id=f.load_id AND w.reason=? AND w.status='owed')

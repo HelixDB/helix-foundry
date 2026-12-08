@@ -1903,9 +1903,14 @@ message FoundryOntologyLastLoad {
 
 message FoundryOntologyCurrentLoad {
   string id = 1;
-  // The version it writes, as the graph records it: foundry-v<number>.
+  // The version it is read at: foundry-v<number>, the number of version_id.
   string version = 2;
   google.protobuf.Timestamp finished_at = 3;
+  // The version it is read at. It is the version the load was written at
+  // until the load moves in place: making current a version that differs
+  // from it only in its subgraphs reads the load at that version without
+  // writing it again.
+  string version_id = 4;
 }
 
 message FoundryOntologyActiveJob {
@@ -2344,8 +2349,10 @@ message FoundryGraphJob {
 // newest others, five in all, and deletes the rest in the background.
 message FoundryLoad {
   string id = 1;
+  // The version it is read at: the one it was written at, until it moves
+  // in place to a version that differs from it only in its subgraphs.
   string version_id = 2;
-  // The version it writes, as the graph records it: foundry-v<number>.
+  // The version it is read at: foundry-v<number>, the number of version_id.
   string version = 3;
   // writing, ready, partial, failed, deleting or delete_failed.
   string status = 4;

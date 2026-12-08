@@ -44,11 +44,16 @@ const (
 
 func (r FoundryLoadRefusal) Error() string { return string(r) }
 
-const foundryLoadColumns = `l.id, l.workspace_id, l.ontology_id, l.version_id, v.version, l.status, l.ingest_violations, l.finished_at,
-       l.created_at, l.deleted_at, l.origin, l.refreshes_load_id, l.applied_at`
+const foundryLoadColumns = `l.id, l.workspace_id, l.ontology_id, l.version_id, v.version, COALESCE(mv.version, v.version), l.status,
+       l.ingest_violations, l.finished_at, l.created_at, l.deleted_at, l.origin, l.refreshes_load_id, l.applied_at`
 
-// foundryLoadFrom joins each load to its version for the version's number.
-const foundryLoadFrom = ` FROM foundry_loads l JOIN foundry_ontology_versions v ON v.id = l.version_id`
+// foundryLoadFrom joins each load to its version for the version's number,
+// and to its move between versions, if set-current moved it in place
+// (foundry_load_moves), for the number of the version its graph's marker
+// still records: every load is read through it, so none is read without the
+// label its engine calls send (model.FoundryLoad.OntologyVersion).
+const foundryLoadFrom = ` FROM foundry_loads l JOIN foundry_ontology_versions v ON v.id = l.version_id
+LEFT JOIN foundry_load_moves m ON m.load_id = l.id LEFT JOIN foundry_ontology_versions mv ON mv.id = m.marker_version_id`
 
 // CreateFoundryLoad queues job, a load job, with the load it creates (whose
 // id is the job's), in one transaction under the ontology's lock. A live
@@ -323,8 +328,13 @@ func (s *mysqlDB) QueueFoundryRebuild(ctx context.Context, workspaceID, ontology
 		var versionID string
 		var createdAt time.Time
 		var sample bool
+		// A sample's load is told by the generation of the version it was
+		// written at, its marker's: a split of a sample is a revision, which
+		// names no sample, and a load moved to it in place is still the
+		// sample's.
 		if err := tx.db.QueryRowContext(ctx, `SELECT l.version_id, l.created_at,`+sampleRun+`
-FROM foundry_loads l JOIN foundry_ontology_versions v ON v.id = l.version_id
+FROM foundry_loads l LEFT JOIN foundry_load_moves m ON m.load_id = l.id
+JOIN foundry_ontology_versions v ON v.id = COALESCE(m.marker_version_id, l.version_id)
 LEFT JOIN foundry_ontology_generations g ON g.id = v.generation_id
 WHERE l.id=?`, *o.CurrentLoadID).Scan(&versionID, &createdAt, &sample); err != nil {
 			return fmt.Errorf("read current load %s: %w", *o.CurrentLoadID, err)
@@ -1033,8 +1043,8 @@ func scanFoundryLoad(scanner rowScanner) (*model.FoundryLoad, error) {
 	var finishedAt, deletedAt, appliedAt sql.NullTime
 	var origin string
 	var refreshes sql.NullString
-	if err := scanner.Scan(&l.ID, &l.WorkspaceID, &l.OntologyID, &l.VersionID, &l.Version, &status, &l.IngestViolations, &finishedAt,
-		&l.CreatedAt, &deletedAt, &origin, &refreshes, &appliedAt); err != nil {
+	if err := scanner.Scan(&l.ID, &l.WorkspaceID, &l.OntologyID, &l.VersionID, &l.Version, &l.MarkerVersion, &status, &l.IngestViolations,
+		&finishedAt, &l.CreatedAt, &deletedAt, &origin, &refreshes, &appliedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
 		}

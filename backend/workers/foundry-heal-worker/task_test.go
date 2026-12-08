@@ -330,6 +330,37 @@ func (w *world) latestRun() *model.FoundryHealRun {
 	return run
 }
 
+// An audit of a load set-current moved in place names the load by the label
+// its graph records: the version its move row keeps, not the one it is read
+// at.
+func TestHealAuditsALoadMovedInPlaceByItsMarkersLabel(t *testing.T) {
+	w := newWorld(t)
+	load := w.load(2)
+	written := id26(w.prefix + "V1")
+	split := id26(w.prefix + "V2")
+	def, _ := json.Marshal(map[string]string{"format": "agent_bundle", "ontology_toml": "version = \"v2\"\n", "mappings_toml": "version = \"v1\"\n"})
+	exec(t, `INSERT INTO foundry_ontology_versions (id, workspace_id, ontology_id, version, format, definition, source) VALUES (?, ?, ?, 2, 'agent_bundle', ?, 'generated')`,
+		split, w.workspace, w.ontology, string(def))
+	exec(t, `UPDATE foundry_loads SET version_id=? WHERE id=?`, split, load)
+	exec(t, `UPDATE foundry_ontologies SET current_version_id=? WHERE id=?`, split, w.ontology)
+	exec(t, `INSERT INTO foundry_load_moves (load_id, workspace_id, ontology_id, marker_version_id) VALUES (?, ?, ?, ?)`, load, w.workspace, w.ontology, written)
+	agent := &fakeAgent{t: t, respond: backed("aa")}
+	w.runnerOf(agent, 10).tick(context.Background())
+	if run := w.latestRun(); run.Status != model.FoundryHealRunComplete {
+		t.Fatalf("run = %+v", run)
+	}
+	sent := agent.sent()
+	if len(sent) == 0 {
+		t.Fatal("no page was audited")
+	}
+	for i, req := range sent {
+		if req.Load != load || req.OntologyVersion != "foundry-v1" || req.OntologyTOML != "version = \"v2\"\n" {
+			t.Fatalf("call %d audits %s as %s with %q: want its marker's foundry-v1 and the definition of the version it is read at",
+				i, req.Load, req.OntologyVersion, req.OntologyTOML)
+		}
+	}
+}
+
 // Three runs of a load store each finding once, its support the load's,
 // never summed across runs; the rows go with the first call alone, and a
 // load whose every page was read stores its findings.

@@ -230,7 +230,7 @@ func (s *Service) granteeFoundryLoad(ctx context.Context, o *foundrymodel.Foundr
 		return nil, status.Errorf(codes.Internal, "get load: %v", err)
 	}
 	out := &foundryv1.FoundryLoad{
-		Id: load.ID, VersionId: load.VersionID, Version: load.OntologyVersion(), Status: string(load.Status), Current: true,
+		Id: load.ID, VersionId: load.VersionID, Version: load.VersionLabel(), Status: string(load.Status), Current: true,
 		CreatedAt: timestamppb.New(load.CreatedAt), Origin: string(load.Origin),
 	}
 	if load.FinishedAt != nil {
@@ -495,7 +495,7 @@ func (s *Service) foundryRereads(ctx context.Context, o *foundrymodel.FoundryOnt
 func foundryLoadToProto(l *foundrymodel.FoundryLoad, o *foundrymodel.FoundryOntology, jobs foundrymodel.FoundryLoadJobs, step *foundrymodel.FoundryLoadEnrichment,
 	sources []foundrymodel.FoundryLoadSource, unread foundrymodel.FoundryLoadUnread, rereads bool) *foundryv1.FoundryLoad {
 	out := &foundryv1.FoundryLoad{
-		Id: l.ID, VersionId: l.VersionID, Version: l.OntologyVersion(), Status: string(l.Status),
+		Id: l.ID, VersionId: l.VersionID, Version: l.VersionLabel(), Status: string(l.Status),
 		Current: o.CurrentLoadID != nil && *o.CurrentLoadID == l.ID, CreatedAt: timestamppb.New(l.CreatedAt),
 		JobCount: int32(jobs.Count), UsdMicros: jobs.USDMicros, IngestViolations: l.IngestViolations, Origin: string(l.Origin),
 	}

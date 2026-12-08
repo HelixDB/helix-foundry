@@ -668,6 +668,23 @@ func TestGranteeAnswers(t *testing.T) {
 		if l.GetId() != "load-1" || !l.GetCurrent() || l.GetJobs() != nil || l.GetUsdMicros() != 0 || l.GetSources() != nil {
 			t.Fatalf("%+v", l)
 		}
+		// A grantee sees the load named as anyone does: by the version it is
+		// read at, never by the label its graph records.
+		for _, stored := range store.loads {
+			if stored.ID == "load-1" {
+				was := *stored
+				stored.VersionID, stored.Version, stored.MarkerVersion = "ver-1", 6, 5
+				defer func() { *stored = was }()
+			}
+		}
+		moved, err := client.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || len(moved.GetLoads()) != 1 || moved.GetLoads()[0].GetVersion() != "foundry-v6" || moved.GetLoads()[0].GetVersionId() != "ver-1" {
+			t.Fatalf("a moved load: %+v, %v", moved, err)
+		}
+		granted, err := client.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if c := granted.GetOntology().GetCurrentLoad(); err != nil || c.GetVersion() != "foundry-v6" || c.GetVersionId() != "ver-1" {
+			t.Fatalf("a moved load on its ontology: %+v, %v", c, err)
+		}
 		// What the load made of its documents counts every set it holds, which
 		// a grantee may not see: only the host's caller gets it.
 		documents, members := store.documents, store.members["load-1"]
@@ -855,7 +872,7 @@ func TestGranteePartial(t *testing.T) {
 	mixed := "load-4"
 	store.ontologies["ont-4"] = &foundrymodel.FoundryOntology{ID: "ont-4", WorkspaceID: "ws-1", Name: "Mixed", ProjectID: "proj-1", TenantID: "tenant-4",
 		CurrentLoadID: &mixed, CreatedAt: time.Now()}
-	store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: "load-4", OntologyID: "ont-4", VersionID: "ver-4", Version: 4, Status: foundrymodel.FoundryLoadReady})
+	store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: "load-4", OntologyID: "ont-4", VersionID: "ver-4", Version: 4, MarkerVersion: 4, Status: foundrymodel.FoundryLoadReady})
 	generation := "gen-4"
 	store.versions = append(store.versions, &foundrymodel.OntologyVersion{ID: "ver-4", WorkspaceID: "ws-1", OntologyID: "ont-4",
 		Format: foundrymodel.OntologyFormatAgentBundle, GenerationID: &generation,
@@ -924,6 +941,22 @@ func TestGranteePartial(t *testing.T) {
 			t.Fatal(err)
 		}
 		reader.result = view
+	})
+	// The view of a load set-current moved in place is read under the label
+	// its graph records.
+	t.Run("the version of a load moved in place", func(t *testing.T) {
+		for _, l := range store.loads {
+			if l.ID == "load-4" {
+				l.MarkerVersion = 3
+				defer func() { l.MarkerVersion = 4 }()
+			}
+		}
+		if _, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-4", Id: "ver-4"}); err != nil {
+			t.Fatal(err)
+		}
+		if read := reader.requests[len(reader.requests)-1]; read.GetOntologyVersion() != "foundry-v3" || read.GetOntologyToml() != "whole" {
+			t.Fatalf("the view was read as %s of %q: want the marker's foundry-v3 and the version's own file", read.GetOntologyVersion(), read.GetOntologyToml())
+		}
 	})
 	// The stored list names every subgraph of the version, the withheld
 	// ones included. One who holds part of the load gets the list its

@@ -201,7 +201,7 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.Fo
 	}
 	out := &foundryv1.FoundryOntology{
 		Id: o.ID, Name: o.Name, CreatedAt: timestamppb.New(o.CreatedAt), PartialAccess: granted.Partial,
-		CurrentLoad: &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.OntologyVersion()},
+		CurrentLoad: &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.VersionLabel(), VersionId: load.VersionID},
 	}
 	if load.FinishedAt != nil {
 		out.CurrentLoad.FinishedAt = timestamppb.New(*load.FinishedAt)
@@ -321,7 +321,7 @@ func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.Fo
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "get current load: %v", err)
 		}
-		out.CurrentLoad = &foundryv1.FoundryOntologyCurrentLoad{Id: current.ID, Version: current.OntologyVersion()}
+		out.CurrentLoad = &foundryv1.FoundryOntologyCurrentLoad{Id: current.ID, Version: current.VersionLabel(), VersionId: current.VersionID}
 		if current.FinishedAt != nil {
 			out.CurrentLoad.FinishedAt = timestamppb.New(*current.FinishedAt)
 		}

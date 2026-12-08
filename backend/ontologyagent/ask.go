@@ -43,9 +43,9 @@ type AskRequest struct {
 	// Load is the load the agent reads; its store is bound to it.
 	Load string `json:"load"`
 	// OntologyVersion is what the load recorded as its version: foundry-v<n>.
-	OntologyVersion string `json:"ontology_version"`
-	OntologyTOML    string `json:"ontology_toml"`
-	MappingsTOML    string `json:"mappings_toml"`
+	OntologyVersion model.LoadLabel `json:"ontology_version"`
+	OntologyTOML    string          `json:"ontology_toml"`
+	MappingsTOML    string          `json:"mappings_toml"`
 	// DraftJSON and QuestionsJSON are the version's Definition.draft and
 	// Definition.questions, as JSON text.
 	DraftJSON     string `json:"draft_json"`
