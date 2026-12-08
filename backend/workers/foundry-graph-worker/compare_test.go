@@ -34,8 +34,9 @@ func (f *fakeAgent) Compare(_ context.Context, req *agentv1.CompareRequest) (*ag
 func rebuildJob(h *harness, appliedAt *time.Time) *model.FoundryGraphJob {
 	refreshes := "load-0"
 	h.store.loads = map[string]*model.FoundryLoad{
-		"job-1":  {ID: "job-1", OntologyID: "ont-1", Origin: model.FoundryLoadByRefresh, RefreshesLoadID: &refreshes},
-		"load-0": {ID: "load-0", OntologyID: "ont-1", AppliedAt: appliedAt},
+		"job-1": {ID: "job-1", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3, Origin: model.FoundryLoadByRefresh,
+			RefreshesLoadID: &refreshes},
+		"load-0": {ID: "load-0", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3, AppliedAt: appliedAt},
 	}
 	job := loadJob()
 	job.Origin, job.RefreshesLoadID = model.FoundryLoadByRefresh, &refreshes

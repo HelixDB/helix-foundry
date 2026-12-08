@@ -251,7 +251,7 @@ func newDashboardFixture(t *testing.T) dashboardFixture {
 	def, _ := json.Marshal(map[string]any{"format": "agent_bundle", "status": "done", "ontology_toml": "version = \"v3\"\n", "mappings_toml": ""})
 	fs.versions = append(fs.versions, &foundrymodel.OntologyVersion{ID: "v-3", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 3,
 		Format: foundrymodel.OntologyFormatAgentBundle, Definition: def})
-	fs.loads = append(fs.loads, &foundrymodel.FoundryLoad{ID: "load-1", WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-3", Version: 3,
+	fs.loads = append(fs.loads, &foundrymodel.FoundryLoad{ID: "load-1", WorkspaceID: "ws-1", OntologyID: "ont-1", VersionID: "v-3", Version: 3, MarkerVersion: 3,
 		Status: foundrymodel.FoundryLoadReady})
 	current := "load-1"
 	fs.ontologies["ont-1"].CurrentLoadID = &current

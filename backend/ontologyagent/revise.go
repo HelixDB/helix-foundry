@@ -38,12 +38,12 @@ type ReviseDefinition struct {
 // reports no_comparable_load and caps changed constraints at warn.
 // Evaluation never writes to this target.
 type ReviseEval struct {
-	Database        string      `json:"database"`
-	Load            string      `json:"load"`
-	OntologyVersion string      `json:"ontology_version"`
-	OntologyTOML    string      `json:"ontology_toml"`
-	MappingsTOML    string      `json:"mappings_toml"`
-	Helix           HelixTarget `json:"helix"`
+	Database        string          `json:"database"`
+	Load            string          `json:"load"`
+	OntologyVersion model.LoadLabel `json:"ontology_version"`
+	OntologyTOML    string          `json:"ontology_toml"`
+	MappingsTOML    string          `json:"mappings_toml"`
+	Helix           HelixTarget     `json:"helix"`
 }
 
 // ReviseRequest is Revise's unary request. The agent owns edit

@@ -227,9 +227,12 @@ func newRevisionFixture(t *testing.T) (*revisionFixture, *Task, *queue) {
 	d := ontologyagent.ReviseDefinition{OntologyTOML: "new ontology", MappingsTOML: "new mappings", DraftJSON: `{"draft":{"items":{"constraint.new":{"verdict":"warn","card":{"rev":1,"sample":"No comparable load; no entities measured.","instances":0,"confirmed":0,"added":0,"contradicted":0,"unmeasurable":false,"precision":null,"failure_rate_bound":null,"violations":[],"subjects":0,"violation_rate":null,"review_facts":0,"unrepresentable":0,"counterexamples":[],"reason":"No comparable load; capped at warn.","unmeasured":"load"}}}}}`, QuestionsJSON: `[]`}
 	reply, _ := json.Marshal(ontologyagent.ReviseResult{Status: ontologyagent.ReviseRevised, Definition: &d, Rules: &ontologyagent.RuleCounts{Count: 2, Evaluated: 2}, Findings: []ontologyagent.ReviseFinding{{Code: ontologyagent.ReviseNoComparableLoad, Message: "No comparable load"}}, Cards: []ontologyagent.ReviseCard{{Item: "constraint.new", Verdict: ontologyagent.ReviseWarn, Card: json.RawMessage(`{"rev":1,"sample":"No comparable load; no entities measured.","instances":0,"confirmed":0,"added":0,"contradicted":0,"unmeasurable":false,"precision":null,"failure_rate_bound":null,"violations":[],"subjects":0,"violation_rate":null,"review_facts":0,"unrepresentable":0,"counterexamples":[],"reason":"No comparable load; capped at warn.","unmeasured":"load"}`)}}})
 	loaded, _ := json.Marshal(ontologyagent.Definition{Format: "agent_bundle", Status: ontologyagent.StatusDone, OntologyTOML: "loaded ontology", MappingsTOML: "loaded mappings"})
+	// The current load was moved in place by set-current: it is read at
+	// version 8, and its graph still records version 7's label, which is the
+	// one a revision is measured under.
 	f := &revisionFixture{parent: &model.OntologyVersion{ID: "parent", Format: model.OntologyFormatAgentBundle, Definition: raw},
-		loaded:   &model.OntologyVersion{ID: "loaded", Version: 7, Format: model.OntologyFormatAgentBundle, Definition: loaded},
-		ontology: &model.FoundryOntology{ID: "o", WorkspaceID: "ws", CurrentLoadID: &current}, load: &model.FoundryLoad{ID: current, VersionID: "loaded", Version: 7, Status: model.FoundryLoadReady},
+		loaded:   &model.OntologyVersion{ID: "loaded", Version: 8, Format: model.OntologyFormatAgentBundle, Definition: loaded},
+		ontology: &model.FoundryOntology{ID: "o", WorkspaceID: "ws", CurrentLoadID: &current}, load: &model.FoundryLoad{ID: current, VersionID: "loaded", Version: 8, MarkerVersion: 7, Status: model.FoundryLoadReady},
 		version: ontologyagent.ContractVersion, reply: reply}
 	user := "user"
 	q := newQueue(&model.OntologyGeneration{ID: "revise", WorkspaceID: "ws", OntologyID: "o", Attempts: 1, RequestedByUserID: &user, Input: model.OntologyGenerationInput{Revise: &model.OntologyRevision{ParentVersionID: "parent", Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}}})

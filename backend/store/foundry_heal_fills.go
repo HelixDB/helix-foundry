@@ -29,6 +29,20 @@ const foundryHealFillFrom = ` FROM foundry_heal_fills f JOIN foundry_ontology_ve
 // version_id in one transaction (moveFoundryLoadVersion); a crash between
 // leaves the marker ahead, which ReconcileFoundryLoadMarker puts right from
 // the recorded row, never from a marker no row records.
+//
+// Set-current moves a load in place too, between versions that differ only
+// in subgraph membership, without the engine: the marker stays, and a
+// foundry_load_moves row says which version it records. Once the engine has
+// moved the marker to the version the load's row names, the two agree again
+// and that row goes (dropFoundryLoadMove).
+
+// dropFoundryLoadMove forgets that load loadID is read at another version
+// than its marker's: the engine moved the marker to the version the load's
+// row now names. In the transaction that moves the row.
+func (s *mysqlDB) dropFoundryLoadMove(ctx context.Context, loadID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM foundry_load_moves WHERE load_id=?`, loadID)
+	return err
+}
 
 // moveFoundryLoadVersion moves load loadID from version from to version to,
 // with its jobs that are queued or running at from, so no attempt runs at a
@@ -122,7 +136,9 @@ WHERE load_id=? AND document_id='' AND reason=? AND status='owed'`, job.ID, job.
 // right. Such a row is moving again, its move owed: sent again, the engine
 // says moved at the new version and what the load gained, which records the
 // links the load's Extracts ask apart. reconciled reports the load moved here;
-// the caller retries what met the mismatch once.
+// the caller retries what met the mismatch once. The load's row then names
+// the version its marker records, so its foundry_load_moves row, if
+// set-current had moved it, goes.
 func (s *mysqlDB) ReconcileFoundryLoadMarker(ctx context.Context, loadID, storedVersion string) (reconciled bool, err error) {
 	err = s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -153,6 +169,9 @@ ORDER BY f.created_at DESC, f.id DESC LIMIT 1`, loadID, storedVersion).Scan(&id,
 			return err
 		}
 		if reconciled, err = tx.moveFoundryLoadVersion(ctx, loadID, from, to); err != nil || !reconciled {
+			return err
+		}
+		if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
 			return err
 		}
 		if state == string(model.FoundryFillMoving) || state == string(model.FoundryFillMoved) {
@@ -436,7 +455,9 @@ ORDER BY f.to_version_id=l.version_id DESC, f.from_version_id=l.version_id DESC,
 // marker at a version no move of Foundry's records, needs_load with why. A
 // move the load already made (its row at the new version, as after a
 // reconcile) records the links alone; a load whose row records neither
-// version records nothing (ErrConflict), for the job to try again. Every
+// version records nothing (ErrConflict), for the job to try again. Moved,
+// the marker is at the version the load's row names: its foundry_load_moves
+// row, if set-current had moved it, goes with it. Every
 // other row moving from the same version is answered too: moved where it was
 // to the same version, else needs_load (the load moved elsewhere, why
 // load_moved and the version). The move's request ends once no row moves.
@@ -468,6 +489,9 @@ func (s *mysqlDB) RecordFoundryLoadMove(ctx context.Context, jobID, workerID str
 				if at != fill.ToVersionID {
 					return fmt.Errorf("%w: load %s records version %s, neither of its move's", ErrConflict, loadID, at)
 				}
+			}
+			if err := tx.dropFoundryLoadMove(ctx, loadID); err != nil {
+				return err
 			}
 			links, err := json.Marshal(outcome.LinksAdded)
 			if err != nil {

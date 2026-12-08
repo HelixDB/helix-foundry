@@ -31,7 +31,7 @@ func slackService(t *testing.T, visible ...string) (*Service, *accessStore) {
 	chatter := "load-5"
 	store.ontologies["ont-5"] = &foundrymodel.FoundryOntology{ID: "ont-5", WorkspaceID: "ws-1", Name: "Chatter", ProjectID: "proj-1", TenantID: "tenant-5",
 		CurrentLoadID: &chatter, CreatedAt: time.Now()}
-	store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: "load-5", OntologyID: "ont-5", VersionID: "ver-5", Version: 5, Status: foundrymodel.FoundryLoadReady})
+	store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: "load-5", OntologyID: "ont-5", VersionID: "ver-5", Version: 5, MarkerVersion: 5, Status: foundrymodel.FoundryLoadReady})
 	store.versions = append(store.versions, &foundrymodel.OntologyVersion{ID: "ver-5", WorkspaceID: "ws-1", OntologyID: "ont-5",
 		Format: foundrymodel.OntologyFormatAgentBundle, Definition: json.RawMessage(`{"format":"agent_bundle","ontology_toml":"whole","mappings_toml":"every mapping"}`)})
 	conversations := access.SetRef{SetID: "set-slack", ConnectorID: "conn-slack"}

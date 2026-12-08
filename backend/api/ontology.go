@@ -148,7 +148,7 @@ func (s *Service) projectVersion(ctx context.Context, o *foundrymodel.FoundryOnt
 		return status.Errorf(codes.Internal, "get load: %v", err)
 	}
 	read, err := s.deps.FoundryRead.Read(ctx, &foundryreadv1.ReadRequest{
-		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: granted.LoadID, OntologyVersion: load.OntologyVersion(),
+		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: granted.LoadID, OntologyVersion: string(load.OntologyVersion()),
 		OntologyToml: def.OntologyTOML, ReadsJson: `[{"view":{}}]`, VisibilityJson: visibility, MappingsToml: def.MappingsTOML,
 	})
 	if err != nil {

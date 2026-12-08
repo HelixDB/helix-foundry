@@ -544,7 +544,13 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 		return a, err
 	}
 	defer stop()
-	ontologyVersion := fmt.Sprintf("foundry-v%d", version.Version)
+	// The label every call names the load by is the load's own, its
+	// marker's: not the job's version's, which set-current may have moved
+	// the load to in place since the graph recorded it.
+	ontologyVersion, err := r.loadLabel(ctx, job)
+	if err != nil {
+		return a, err
+	}
 	if !a.ingestDone {
 		if err := r.ingest(ctx, job, version, def, binding, target, ontologyVersion, item, profiles, a); err != nil {
 			return a, err
@@ -566,7 +572,10 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 			if err := json.Unmarshal(version.Definition, &def); err != nil {
 				return a, permanent("the version the load moved to is not an ontology agent draft", err)
 			}
-			ontologyVersion = fmt.Sprintf("foundry-v%d", version.Version)
+			// The engine moved the marker: the load's label is the new version's.
+			if ontologyVersion, err = r.loadLabel(ctx, job); err != nil {
+				return a, err
+			}
 			if a.askedApart, err = r.db.FoundryAskedApart(ctx, job.LoadID); err != nil {
 				return a, retry("could not read the links the version asks apart; Helix will retry", err)
 			}
@@ -583,6 +592,17 @@ func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt,
 		r.compareRebuild(ctx, job, def, binding, target, ontologyVersion)
 	}
 	return a, err
+}
+
+// loadLabel is the label the job's load is recorded under in the graph,
+// which every engine call of the job sends (model.FoundryLoad.OntologyVersion).
+// A load job's own load exists from the queue, at the version it writes.
+func (r *runner) loadLabel(ctx context.Context, job *model.FoundryGraphJob) (model.LoadLabel, error) {
+	load, err := r.db.GetFoundryLoad(ctx, job.OntologyID, job.LoadID)
+	if err != nil {
+		return "", retry("could not read the load; Helix will retry", err)
+	}
+	return load.OntologyVersion(), nil
 }
 
 // unread ends a load job whose documents the model left unread as they
@@ -646,14 +666,23 @@ func (r *runner) unread(ctx context.Context, job *model.FoundryGraphJob, err err
 // store.QueueFoundryRebuild) is not compared: what differs there is how the
 // engines write the graph (text against Helix's typed DateTime, say), not
 // what the applies did, and comparing each would read both loads whole.
+//
+// Nor is a rebuild of a load set-current moved in place between versions
+// (counted skipped): the engine's Compare takes one version label for both
+// loads, and the replaced load's graph records another than the rebuild's.
 func (r *runner) compareRebuild(ctx context.Context, job *model.FoundryGraphJob, def ontologyagent.Definition, binding graphproxy.Binding,
-	target ontologyagent.HelixTarget, ontologyVersion string) {
+	target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel) {
 	if job.RefreshesLoadID == nil || (job.ClientToken != nil && strings.HasPrefix(*job.ClientToken, model.FoundryRebuildToken)) {
 		return
 	}
 	logger := log.From(ctx).With("job", job.ID, "ontology", job.OntologyID)
 	replaced, err := r.db.GetFoundryLoad(ctx, job.OntologyID, *job.RefreshesLoadID)
 	if err != nil || replaced.AppliedAt == nil {
+		return
+	}
+	if replaced.OntologyVersion() != ontologyVersion {
+		rebuilds.WithLabelValues("skipped").Inc()
+		logger.Info("graph job: a rebuild was not compared: the load it replaces was moved in place", "applied", replaced.ID)
 		return
 	}
 	body, err := json.Marshal(ontologyagent.CompareRequest{
@@ -944,7 +973,7 @@ func (r *runner) documentTables(ctx context.Context, job *model.FoundryGraphJob,
 // removed once Ingest returns: the profiles' bytes are the load's, so every
 // attempt stages the same ones.
 func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version *model.OntologyVersion, def ontologyagent.Definition,
-	binding graphproxy.Binding, target ontologyagent.HelixTarget, ontologyVersion string, item *ontologyagent.Enrichment,
+	binding graphproxy.Binding, target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel, item *ontologyagent.Enrichment,
 	profiles *model.FoundryEnrichmentApplied, a *attempt) error {
 	if err := r.update(ctx, job, model.FoundryGraphJobIngest, a); err != nil {
 		return err
@@ -1208,7 +1237,7 @@ type allowanceSet struct {
 // attempt that owes the sweep and sent nothing sends an empty Extract,
 // which spends nothing.
 func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def ontologyagent.Definition,
-	binding graphproxy.Binding, target ontologyagent.HelixTarget, ontologyVersion string, providers []string, a *attempt) (err error) {
+	binding graphproxy.Binding, target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel, providers []string, a *attempt) (err error) {
 	if err := r.update(ctx, job, model.FoundryGraphJobDocuments, a); err != nil {
 		return err
 	}
@@ -1444,7 +1473,7 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 // documents whose model calls a new version changes, passes its budget where
 // this passes none.
 func (r *runner) resend(ctx context.Context, job *model.FoundryGraphJob, def ontologyagent.Definition,
-	binding graphproxy.Binding, target ontologyagent.HelixTarget, ontologyVersion string, providers []string, a *attempt) error {
+	binding graphproxy.Binding, target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel, providers []string, a *attempt) error {
 	if err := r.update(ctx, job, model.FoundryGraphJobDocuments, a); err != nil {
 		return err
 	}
@@ -1633,7 +1662,7 @@ func (r *runner) resend(ctx context.Context, job *model.FoundryGraphJob, def ont
 // document that can't be sent ends refused; each that ends is recorded by
 // recordFill.
 func (r *runner) fill(ctx context.Context, job *model.FoundryGraphJob, def ontologyagent.Definition, binding graphproxy.Binding,
-	target ontologyagent.HelixTarget, ontologyVersion string, providers []string, a *attempt) error {
+	target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel, providers []string, a *attempt) error {
 	fill, err := r.db.FoundryFillApplying(ctx, job.LoadID)
 	if err != nil {
 		return retry("could not read the load's fill; Helix will retry", err)
@@ -1900,6 +1929,16 @@ func (r *runner) recordFill(ctx context.Context, job *model.FoundryGraphJob, eve
 // job's version. moved reports the load, and job, records the new version
 // now. The engine's move is idempotent: sent again after its event was lost,
 // it finds the marker moved and says so.
+//
+// The fold names the version it moves from by the load's own label, its
+// marker's, which is not the fill's from version's where set-current moved
+// the load in place since the graph recorded it. Where that label is already
+// the target's (the load's row records the target while the fill still
+// moves, as ReconcileFoundryLoadMarker leaves it after an attempt moved the
+// marker and ended before its record), the fold names the fill's own from
+// version, as it did before: the engine refuses a from_version equal to
+// ontology_version before it reads the marker, and with the fill's it finds
+// the marker at the target and says moved, with the links.
 func (r *runner) move(ctx context.Context, job *model.FoundryGraphJob, binding graphproxy.Binding, target ontologyagent.HelixTarget,
 	providers []string, a *attempt) (moved bool, err error) {
 	fill, err := r.db.FoundryLoadMoveOwed(ctx, job.LoadID)
@@ -1936,10 +1975,16 @@ func (r *runner) move(ctx context.Context, job *model.FoundryGraphJob, binding g
 		c := ai.ResolveFailure(err).Logged(ctx, err)
 		return false, &failure{Message: c.Message, Permanent: c.Permanent, Err: err}
 	}
-	label := func(v *model.OntologyVersion) string { return fmt.Sprintf("foundry-v%d", v.Version) }
+	fromLabel, err := r.loadLabel(ctx, job)
+	if err != nil {
+		return false, err
+	}
+	if fromLabel == to.LoadLabel() {
+		fromLabel = from.LoadLabel()
+	}
 	body, err := json.Marshal(ontologyagent.ExtractRequest{
 		RequestID: job.ID + ":move", Database: binding.TenantID, Load: job.LoadID, OntologyTOML: toDef.OntologyTOML,
-		OntologyVersion: label(to), MappingsTOML: toDef.MappingsTOML, Helix: target, Documents: []ontologyagent.ExtractDocument{},
+		OntologyVersion: to.LoadLabel(), MappingsTOML: toDef.MappingsTOML, Helix: target, Documents: []ontologyagent.ExtractDocument{},
 		// A move in place does nothing else (contract 4.33.0): no decision goes
 		// with it, so none is applied that this call wouldn't record.
 		Limits: ontologyagent.ExtractLimits{
@@ -1947,7 +1992,7 @@ func (r *runner) move(ctx context.Context, job *model.FoundryGraphJob, binding g
 		},
 		Models: resolved.Extract(),
 		Fold: &ontologyagent.ExtractFold{
-			FromVersion: label(from), FromOntologyTOML: fromDef.OntologyTOML, FromMappingsTOML: fromDef.MappingsTOML,
+			FromVersion: fromLabel, FromOntologyTOML: fromDef.OntologyTOML, FromMappingsTOML: fromDef.MappingsTOML,
 		},
 	})
 	if err != nil {
@@ -2004,7 +2049,7 @@ func (r *runner) move(ctx context.Context, job *model.FoundryGraphJob, binding g
 	case err != nil:
 		return false, retry("could not record the load's move; Helix will retry", err)
 	}
-	log.From(ctx).Info("graph job: a move in place", "job", job.ID, "load", job.LoadID, "from", label(from), "to", label(to),
+	log.From(ctx).Info("graph job: a move in place", "job", job.ID, "load", job.LoadID, "from", fromLabel, "to", to.LoadLabel(),
 		"outcome", folded.Outcome.Kind, "links", folded.Outcome.LinksAdded)
 	if outcome.State != model.FoundryFillMoved {
 		return false, nil
@@ -2225,7 +2270,7 @@ func allowanceSpent(spend model.FoundryDocumentSetSpend, a model.FoundrySetAllow
 // decisions than an Extract takes, fails for good before it is sent
 // (failure.TooLarge).
 func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontologyagent.Definition, binding graphproxy.Binding,
-	target ontologyagent.HelixTarget, ontologyVersion, requestID, call string, documents []ontologyagent.ExtractDocument, remove []string,
+	target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []ontologyagent.ExtractDocument, remove []string,
 	maxUSD float64, providers []string, a *attempt) (exhausted bool, err error) {
 	decisions, err := r.decisions(ctx, job, def.OntologyTOML, documents, a)
 	if err != nil {
@@ -2820,7 +2865,7 @@ func (r *runner) documentAliases(ctx context.Context, job *model.FoundryGraphJob
 // smaller Extract sends less of that. sent says an Extract went: one that
 // recorded every document too_large sent none, so the run's sweep is owed.
 func (r *runner) sendSplit(ctx context.Context, job *model.FoundryGraphJob, def ontologyagent.Definition, binding graphproxy.Binding,
-	target ontologyagent.HelixTarget, ontologyVersion, requestID, call string, documents []ontologyagent.ExtractDocument,
+	target ontologyagent.HelixTarget, ontologyVersion model.LoadLabel, requestID, call string, documents []ontologyagent.ExtractDocument,
 	maxUSD float64, providers []string, a *attempt) (exhausted, sent bool, err error) {
 	count, start := 0, a.spent
 	var each func(batch []ontologyagent.ExtractDocument) error

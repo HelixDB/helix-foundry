@@ -522,7 +522,7 @@ func newHarness(t *testing.T) *harness {
 	store := &memStore{
 		ontology: &model.FoundryOntology{ID: "ont-1", WorkspaceID: "ws-1", TenantID: "tenant-1", ProjectID: "proj-1"},
 		tenant:   &ports.Database{TenantID: "tenant-1", WorkspaceID: "ws-1", ProjectID: "proj-1"},
-		load:     &model.FoundryLoad{ID: "load-1", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, Status: model.FoundryLoadReady},
+		load:     &model.FoundryLoad{ID: "load-1", OntologyID: "ont-1", VersionID: "ver-3", Version: 3, MarkerVersion: 3, Status: model.FoundryLoadReady},
 		// The catalog names the sets of the load's version's scope, which
 		// may be more than its generation picked (a revision's routes).
 		version: &model.OntologyVersion{
@@ -981,6 +981,22 @@ func TestAnswer(t *testing.T) {
 	})
 }
 
+// A question of a load set-current moved in place names the load by the
+// label its graph records, not by the version the load is read at, whose
+// definition it still sends.
+func TestAnswerOfALoadMovedInPlace(t *testing.T) {
+	h := newHarness(t)
+	h.store.load.MarkerVersion = 2
+	if settled := h.run(t, question(1)); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+		t.Fatalf("settled %+v", settled)
+	}
+	req, _ := decodeAsk(t, h.agent.calls()[0])
+	if req.Load != "load-1" || req.OntologyVersion != "foundry-v2" || req.OntologyTOML != "version = \"draft\"\n" {
+		t.Fatalf("asked load %s as %s with %q: want its marker's foundry-v2 and the definition of the version it is read at",
+			req.Load, req.OntologyVersion, req.OntologyTOML)
+	}
+}
+
 func TestSharedReadProxy(t *testing.T) {
 	// The pod's questions share its one read-only proxy, each with a token of
 	// its own: a question's reads reach only its own ontology's database
@@ -992,7 +1008,7 @@ func TestSharedReadProxy(t *testing.T) {
 		b.task.runner.proxy = a.task.runner.proxy
 		b.store.ontology = &model.FoundryOntology{ID: "ont-2", WorkspaceID: "ws-1", TenantID: "tenant-2", ProjectID: "proj-1"}
 		b.store.tenant = &ports.Database{TenantID: "tenant-2", WorkspaceID: "ws-1", ProjectID: "proj-1"}
-		b.store.load = &model.FoundryLoad{ID: "load-2", OntologyID: "ont-2", VersionID: "ver-3", Version: 3, Status: model.FoundryLoadReady}
+		b.store.load = &model.FoundryLoad{ID: "load-2", OntologyID: "ont-2", VersionID: "ver-3", Version: 3, MarkerVersion: 3, Status: model.FoundryLoadReady}
 		b.store.version.OntologyID = "ont-2"
 		qb := question(1)
 		qb.ID, qb.OntologyID, qb.LoadID = "q-b", "ont-2", "load-2"

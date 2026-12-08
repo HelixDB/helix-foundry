@@ -14870,11 +14870,12 @@
           "type": "string"
         },
         "versionId": {
-          "type": "string"
+          "type": "string",
+          "description": "The version it is read at: the one it was written at, until it moves\nin place to a version that differs from it only in its subgraphs."
         },
         "version": {
           "type": "string",
-          "description": "The version it writes, as the graph records it: foundry-v\u003cnumber\u003e."
+          "description": "The version it is read at: foundry-v\u003cnumber\u003e, the number of version_id."
         },
         "status": {
           "type": "string",
@@ -15367,11 +15368,15 @@
         },
         "version": {
           "type": "string",
-          "description": "The version it writes, as the graph records it: foundry-v\u003cnumber\u003e."
+          "description": "The version it is read at: foundry-v\u003cnumber\u003e, the number of version_id."
         },
         "finishedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "versionId": {
+          "type": "string",
+          "description": "The version it is read at. It is the version the load was written at\nuntil the load moves in place: making current a version that differs\nfrom it only in its subgraphs reads the load at that version without\nwriting it again."
         }
       }
     },
