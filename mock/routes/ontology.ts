@@ -104,6 +104,16 @@ import {
 // to run and draft as before from then, or :cancel ends it. Answers due `answersDueAt` (askedAt plus
 // ANSWER_DAYS) are given the agent's defaults on the next read, as the
 // worker does.
+//
+// An AI draft reports what its agent is doing as the backend's worker does
+// (`progress`): while it runs, its phase moves from reading through writing
+// to checking, its steps, spend and tables read with it. With
+// `ontologyStopsEarly: true`, a new draft stops at its time cap after both
+// its continues: its version is a budget_exhausted draft that left its last
+// table unchecked, and the generation is `continuable`. A generation
+// asked to continue it (`continueGenerationId`) reads what it read, under
+// its goal and title, and runs to the end. Any new draft lets earlier
+// stopped ones go, as the backend drops their turns.
 
 import { aiModel, aiRefusal, draftFailure } from "./ai";
 import { currentLoadVersionId, liveJob, queueLoad } from "./loads";
@@ -124,6 +134,8 @@ type Knobs = {
   ontologyQuestions?: boolean | "time_zone";
   ontologyStepMs?: number;
   ontologyOutcome?: Outcome;
+  // A new draft stops early at its time cap, continuable.
+  ontologyStopsEarly?: boolean;
   // "budget": measuring a revision's rules on a comparable load takes past
   // its budget.
   reviseOutcome?: "budget";
@@ -133,6 +145,14 @@ type Knobs = {
   oneValuedLinks?: string[];
 };
 const knobs = config as typeof config & Knobs;
+// The local install's caps on one draft (foundry.yaml), and the backend's
+// continues.
+const AGENT_CAPS = {
+  maxSteps: 200,
+  maxUsd: 10,
+  maxWallSecs: 2400,
+  maxContinues: 2,
+};
 const STEP_MS = 1500,
   MAX_TABLES = 200,
   MAX_SETS = 20,
@@ -164,6 +184,8 @@ type Plan = {
   // When its run is timed from: its creation, else when it was answered.
   from?: number;
   revision?: ReviseOntologyVersionRequest & { overBudget: boolean };
+  // It stops early at its time cap, after its continues.
+  stopsEarly?: boolean;
 };
 
 const state = {
@@ -452,6 +474,7 @@ function seed() {
   delete knobs.ontologyQuestions;
   delete knobs.ontologyStepMs;
   delete knobs.ontologyOutcome;
+  delete knobs.ontologyStopsEarly;
   delete knobs.reviseOutcome;
   delete knobs.oneValuedLinks;
 }
@@ -633,6 +656,38 @@ function advance(g: StoredGeneration) {
       });
   };
   run(1, step);
+  // The agent's progress over its run, as the worker writes it every few
+  // seconds: a share of the run through reading, writing and checking.
+  if (
+    !plan.revision &&
+    !g.sample &&
+    g.status === "ONTOLOGY_GENERATION_STATUS_RUNNING"
+  ) {
+    const share = Math.min(1, Math.max(0, (elapsed - step) / step)),
+      tables = (g.tables || []).length + (g.documents || []).length;
+    g.progress = {
+      ...AGENT_CAPS,
+      phase:
+        share < 0.3
+          ? "ONTOLOGY_GENERATION_PHASE_READING"
+          : share < 0.45
+            ? "ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS"
+            : share < 0.75
+              ? "ONTOLOGY_GENERATION_PHASE_WRITING"
+              : share < 0.95
+                ? "ONTOLOGY_GENERATION_PHASE_DRY_RUN"
+                : "ONTOLOGY_GENERATION_PHASE_FINISHING",
+      steps: Math.round(share * 60),
+      usd: Math.round(share * 300) / 100,
+      elapsedSecs: Math.round((elapsed - step) / 1000),
+      tablesRead: Math.min(tables, Math.ceil(share * 3 * tables)),
+      tables,
+      continues: g.progress?.continues || 0,
+      wrappingUp: share >= 0.9,
+      stopped: "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+      updatedAt: now(),
+    };
+  }
   if (elapsed < 2 * step) return;
   let end = 2 * step;
   if (plan.outcome === "retry") {
@@ -801,6 +856,38 @@ function advance(g: StoredGeneration) {
     createdAt: finishedAt,
     documentSetIds: liveScope(g.workspaceId!, g.documentSetIds || []),
   };
+  // Stopped early at its time cap, after both its continues: the last
+  // complete draft, its last table left unchecked, kept to continue.
+  const last = picked.at(-1);
+  if (plan.stopsEarly && last) {
+    const draft = (
+      version.definition.draft as { draft: Record<string, unknown> }
+    ).draft;
+    version.definition.status = "budget_exhausted";
+    draft.left_out = [
+      ...((draft.left_out as unknown[]) || []),
+      {
+        what: last.source ?? sourceId(last.connector.id, last.table.name || ""),
+        reason: "Not assessed: the turn’s budget ran out first.",
+        because: "not_assessed",
+      },
+    ];
+    g.continuable = true;
+  }
+  if (g.progress)
+    g.progress = {
+      ...g.progress,
+      phase: "ONTOLOGY_GENERATION_PHASE_FINISHING",
+      wrappingUp: false,
+      updatedAt: finishedAt,
+      ...(plan.stopsEarly && last
+        ? {
+            elapsedSecs: AGENT_CAPS.maxWallSecs,
+            continues: AGENT_CAPS.maxContinues,
+            stopped: "ONTOLOGY_GENERATION_STOP_WALL" as const,
+          }
+        : {}),
+    };
   state.versions.push(version);
   Object.assign(g, {
     status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
@@ -899,6 +986,9 @@ const generationOut = (
   documents: (g.documents || []).map((d) => ({ ...d })),
   sample: g.sample || "",
   loadWhenReady: !!g.loadWhenReady,
+  progress: g.progress ? { ...g.progress } : null,
+  continuable: !!g.continuable,
+  continuedFromGenerationId: g.continuedFromGenerationId || "",
   revision: g.revision
     ? {
         parentVersionId: g.revision.parentVersionId || "",
@@ -911,6 +1001,89 @@ const generationOut = (
       }
     : null,
 });
+// A new draft drops the turns earlier stopped ones kept, as the backend's
+// enqueue does.
+const letStoppedGo = (ontologyId: string) =>
+  state.generations
+    .filter((x) => x.ontologyId === ontologyId)
+    .forEach((x) => (x.continuable = false));
+
+// A generation that goes on from a stopped-early one's draft, as the WFE's
+// GenerateOntology with continue_generation_id: what it read, under its goal
+// and title, with a fresh budget, once.
+function continueDraft(
+  userId: string,
+  workspaceId: string,
+  ontologyId: string,
+  body: Partial<GenerateOntologyRequest>,
+) {
+  if (
+    body.goal ||
+    body.connectorIds?.length ||
+    body.documentSetIds?.length ||
+    body.noConnectors ||
+    body.eventSources?.length ||
+    body.sample
+  )
+    return fail(
+      "INVALID_ARGUMENT",
+      "a continue reads what the generation it continues read: leave goal, connectors, sets, event sources and sample unset",
+    );
+  const mine = state.generations.filter((g) => g.ontologyId === ontologyId);
+  mine.forEach(advance);
+  if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
+  const from = mine.find((g) => g.id === body.continueGenerationId);
+  if (!from) return fail("NOT_FOUND", "ontology generation not found");
+  if (!from.continuable)
+    return fail(
+      "FAILED_PRECONDITION",
+      "only a draft that stopped early can be continued, once, and only until the ontology's next generation: generate again instead",
+    );
+  letStoppedGo(ontologyId);
+  const createdAt = now(),
+    tables = (from.tables || []).length + (from.documents || []).length;
+  const g: StoredGeneration = {
+    id: id("gen"),
+    workspaceId,
+    ontologyId,
+    status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+    ...(from.goal ? { goal: from.goal } : {}),
+    ...(from.title ? { title: from.title } : {}),
+    ...(body.loadWhenReady ? { loadWhenReady: true } : {}),
+    tables: structuredClone(from.tables || []),
+    documentSetIds: [...(from.documentSetIds || [])],
+    documents: structuredClone(from.documents || []),
+    baseVersionId: from.baseVersionId || "",
+    attempts: 0,
+    requestedByUserId: userId,
+    createdAt,
+    nextAttemptAt: createdAt,
+    continuedFromGenerationId: from.id,
+    // As the store queues it: the tables its draft had read, nothing spent.
+    progress: {
+      ...AGENT_CAPS,
+      phase: "ONTOLOGY_GENERATION_PHASE_PREPARING",
+      steps: 0,
+      usd: 0,
+      elapsedSecs: 0,
+      tablesRead: Math.max(0, tables - 1),
+      tables,
+      continues: 0,
+      wrappingUp: false,
+      stopped: "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+      updatedAt: createdAt,
+    },
+  };
+  state.generations.unshift(g);
+  state.plans.set(g.id, {
+    stepMs: knobs.ontologyStepMs ?? STEP_MS,
+    outcome: knobs.ontologyOutcome ?? "succeed",
+  });
+  return ok({
+    generation: generationOut(g),
+  } satisfies OntologyGenerationResponse);
+}
+
 const limitOf = (query: URLSearchParams) => {
   const n = Number(query.get("limit") || 0);
   return Math.min(n > 0 ? n : 20, 100);
@@ -1120,6 +1293,8 @@ export const ontologyRoutes: MockRoute[] = [
       const unset = aiRefusal(m.workspaceId);
       if (unset) return unset;
       const body = (req.body || {}) as Partial<GenerateOntologyRequest>;
+      if (body.continueGenerationId)
+        return continueDraft(req.principal.user.id, m.workspaceId, o.id, body);
       const goal = (body.goal || "").trim(),
         wanted = body.connectorIds || [],
         none = body.noConnectors === true;
@@ -1302,10 +1477,12 @@ export const ontologyRoutes: MockRoute[] = [
         createdAt,
         nextAttemptAt: createdAt,
       };
+      letStoppedGo(o.id);
       state.generations.unshift(g);
       state.plans.set(g.id, {
         stepMs: knobs.ontologyStepMs ?? STEP_MS,
         outcome: knobs.ontologyOutcome ?? "succeed",
+        stopsEarly: !!knobs.ontologyStopsEarly && !sample,
         // The sample's draft is ready-made: no agent asks.
         asks:
           !!knobs.ontologyQuestions &&

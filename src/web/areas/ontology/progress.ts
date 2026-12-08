@@ -2,6 +2,9 @@ import type {
   GraphJob,
   JobPhase,
   OntologyGeneration,
+  OntologyGenerationPhase,
+  OntologyGenerationProgress,
+  OntologyGenerationStop,
 } from "../../../shared/wfe";
 import { phaseLabel } from "./model";
 
@@ -19,11 +22,15 @@ import { phaseLabel } from "./model";
 //   they were read since this browser first saw them being read
 //   (`DocumentSample`), so it shows once two reads of the job are apart by a
 //   document.
-// - a generation says only queued, running and when it started. Its bar is
+// - a generation says queued, running and when it started. Its bar is
 //   its time running against how long this ontology's drafts have taken
 //   (`expectedDuration`: the median of its last succeeded ones of the same
 //   kind), else the usual time, and holds short of the end until it ends.
-//   Past that, it says it's taking longer than usual.
+//   Past that, it says it's taking longer than usual. An AI draft also says
+//   what its agent is doing (`progress`, written every few seconds): its
+//   step is the agent's phase, and its page lists the agent's steps, spend,
+//   time and tables read against their caps (`agentStats`), the stage it is
+//   at (`draftStage`) and why it stopped early (`stoppedText`).
 
 /** What a bar shows of a job. */
 export type JobProgress = {
@@ -197,7 +204,8 @@ export function generationProgress(
         step: "Done",
       };
     case "ONTOLOGY_GENERATION_STATUS_RUNNING": {
-      const overdue = elapsedMs > expectedMs;
+      const overdue = elapsedMs > expectedMs,
+        phase = phaseOf(g.progress);
       return {
         fraction: Math.min(MAX_LIVE_FRACTION, elapsedMs / expectedMs),
         remainingMs: overdue ? null : expectedMs - elapsedMs,
@@ -207,17 +215,26 @@ export function generationProgress(
           ? g.revision.dryRun
             ? "Checking the edits"
             : "Creating the edited version"
-          : "Drafting types, links and mappings",
+          : phase
+            ? `${PHASE_TEXT[phase]}${g.progress?.wrappingUp ? " · wrapping up" : ""}`
+            : "Drafting types, links and mappings",
       };
     }
-    case "ONTOLOGY_GENERATION_STATUS_QUEUED":
+    case "ONTOLOGY_GENERATION_STATUS_QUEUED": {
+      // A turn that stopped short waits to go on from its draft.
+      const stop = stoppedOf(g.progress);
       return {
         fraction: 0,
         remainingMs: null,
         overdue: false,
         elapsedMs: 0,
-        step: (g.attempts || 0) > 0 ? "Waiting to retry" : "Waiting to start",
+        step: stop
+          ? `Continuing: ${STOP_TEXT[stop].toLowerCase()}`
+          : (g.attempts || 0) > 0
+            ? "Waiting to retry"
+            : "Waiting to start",
       };
+    }
     default:
       return {
         fraction: null,
@@ -266,4 +283,131 @@ export function progressLine(p: JobProgress): string {
     return timeLeft(p.remainingMs);
   if (p.overdue) return `Taking longer than usual · ${timeSoFar(p.elapsedMs)}`;
   return p.elapsedMs ? timeSoFar(p.elapsedMs) : "";
+}
+
+type Phase = Exclude<
+  OntologyGenerationPhase,
+  "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED"
+>;
+type Stop = Exclude<
+  OntologyGenerationStop,
+  "ONTOLOGY_GENERATION_STOP_UNSPECIFIED"
+>;
+
+/** What the agent is doing, by the phase of its last tool. */
+export const PHASE_TEXT: Record<Phase, string> = {
+  ONTOLOGY_GENERATION_PHASE_PREPARING: "Preparing the sources",
+  ONTOLOGY_GENERATION_PHASE_READING: "Reading tables and documents",
+  ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS: "Checking keys and joins",
+  ONTOLOGY_GENERATION_PHASE_WRITING: "Writing types, links and mappings",
+  ONTOLOGY_GENERATION_PHASE_DRY_RUN: "Trying the mappings on the data",
+  ONTOLOGY_GENERATION_PHASE_PREVIEWING: "Trying extraction on documents",
+  ONTOLOGY_GENERATION_PHASE_EVALUATING: "Evaluating rules on the data",
+  ONTOLOGY_GENERATION_PHASE_CHECKING: "Checking the draft",
+  ONTOLOGY_GENERATION_PHASE_FINISHING: "Finishing the draft",
+};
+
+/** Why a draft stopped early, as a sentence's subject and verb. */
+export const STOP_TEXT: Record<Stop, string> = {
+  ONTOLOGY_GENERATION_STOP_WALL: "It ran out of time",
+  ONTOLOGY_GENERATION_STOP_STEPS: "It used all its steps",
+  ONTOLOGY_GENERATION_STOP_USD: "It spent its budget",
+  ONTOLOGY_GENERATION_STOP_CONTEXT:
+    "Its conversation grew too long for the model",
+  ONTOLOGY_GENERATION_STOP_PENDING:
+    "It was still checking evidence for its rules",
+  ONTOLOGY_GENERATION_STOP_MODEL: "The model kept failing",
+};
+
+// The WFE's names are trusted only once they are ones this build knows.
+const phaseOf = (p: OntologyGenerationProgress | null | undefined) =>
+  p?.phase && p.phase in PHASE_TEXT ? (p.phase as Phase) : undefined;
+
+/** Why `p`'s draft stopped early, or undefined while it hasn't. */
+export const stoppedOf = (
+  p: OntologyGenerationProgress | null | undefined,
+): Stop | undefined =>
+  p?.stopped && p.stopped in STOP_TEXT ? (p.stopped as Stop) : undefined;
+
+/**
+ * Why a draft stopped early, in a sentence; "" when it didn't.
+ *
+ * @example
+ * stoppedText({ stopped: "ONTOLOGY_GENERATION_STOP_WALL", continues: 2 })
+ * // "It ran out of time, after continuing 2 times."
+ */
+export function stoppedText(
+  p: OntologyGenerationProgress | null | undefined,
+): string {
+  const stop = stoppedOf(p);
+  if (!stop) return "";
+  const n = p?.continues || 0;
+  return `${STOP_TEXT[stop]}${n ? `, after continuing ${n === 1 ? "once" : `${n} times`}` : ""}.`;
+}
+
+/**
+ * Where a draft's agent is: reading its sources (0), drafting the types,
+ * links and mappings (1), or checking the draft on the data (2). The agent
+ * goes back to read or write as it needs, so the stage can move back.
+ *
+ * @example
+ * draftStage("ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS") // 1
+ */
+export function draftStage(
+  phase: OntologyGenerationPhase | undefined,
+): 0 | 1 | 2 {
+  switch (phase) {
+    case "ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS":
+    case "ONTOLOGY_GENERATION_PHASE_WRITING":
+      return 1;
+    case "ONTOLOGY_GENERATION_PHASE_DRY_RUN":
+    case "ONTOLOGY_GENERATION_PHASE_PREVIEWING":
+    case "ONTOLOGY_GENERATION_PHASE_EVALUATING":
+    case "ONTOLOGY_GENERATION_PHASE_CHECKING":
+    case "ONTOLOGY_GENERATION_PHASE_FINISHING":
+      return 2;
+    default:
+      return 0;
+  }
+}
+
+const dollars = (n: number) => `$${n.toFixed(2)}`;
+const minutes = (secs: number) => Math.ceil(secs / 60);
+
+/**
+ * What the agent has used against its caps, as a page's key-values: its
+ * steps, the tables it has looked at, its spend, the current turn's time
+ * and, once it has, how often it continued.
+ *
+ * @example
+ * agentStats({ steps: 42, maxSteps: 200, usd: 1.2, maxUsd: 10,
+ *   elapsedSecs: 700, maxWallSecs: 2400, tablesRead: 3, tables: 5 })
+ * // Steps "42 of 200", Tables read "3 of 5", Spend "$1.20 of $10.00",
+ * // This turn "12 of 40 min"
+ */
+export function agentStats(
+  p: OntologyGenerationProgress,
+): { label: string; value: string }[] {
+  return [
+    { label: "Steps", value: `${p.steps || 0} of ${p.maxSteps || 0}` },
+    ...(p.tables
+      ? [{ label: "Tables read", value: `${p.tablesRead || 0} of ${p.tables}` }]
+      : []),
+    {
+      label: "Spend",
+      value: `${dollars(p.usd || 0)} of ${dollars(p.maxUsd || 0)}`,
+    },
+    {
+      label: "This turn",
+      value: `${minutes(p.elapsedSecs || 0)} of ${minutes(p.maxWallSecs || 0)} min`,
+    },
+    ...(p.continues
+      ? [
+          {
+            label: "Continued",
+            value: `${p.continues} of ${p.maxContinues || p.continues} times`,
+          },
+        ]
+      : []),
+  ];
 }

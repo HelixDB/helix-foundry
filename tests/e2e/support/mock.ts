@@ -53,6 +53,7 @@ export const mock = {
     // provider refused the workspace's key).
     ontologyStepMs?: number;
     ontologyOutcome?: "succeed" | "fail" | "retry" | "auth";
+    ontologyStopsEarly?: boolean;
     // A new generation's agent asks three questions before it drafts.
     ontologyQuestions?: boolean | "time_zone";
     // A revision measuring rules on a comparable load is over its budget.
