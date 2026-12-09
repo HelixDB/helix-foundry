@@ -1767,7 +1767,7 @@ describe("testing and creating", () => {
     expect(all.discovery.tables[0].preview).toEqual([]);
     const nousers = tested("secret_nousers1");
     expect(nousers.discovery.unavailable).toEqual([
-      "users: turn on Read user information in the integration's capabilities",
+      "users: choose User information with email addresses on the connection's Configuration tab",
     ]);
     expect(links(nousers, "pages")).toEqual([]);
   });

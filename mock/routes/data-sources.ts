@@ -8190,7 +8190,7 @@ export function discover(
         : {
             tables,
             unavailable: [
-              "users: turn on Read user information in the integration's capabilities",
+              "users: choose User information with email addresses on the connection's Configuration tab",
             ],
           },
       settings: s,

@@ -225,7 +225,7 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   await runTest(page);
   await expect(listed(objects)).toHaveCount(3);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
-    "users: turn on Read user information in the integration's capabilities",
+    "users: choose User information with email addresses on the connection's Configuration tab",
   ]);
 
   await secretField.fill(secret);

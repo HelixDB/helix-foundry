@@ -242,7 +242,7 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 		d.Tables = append(d.Tables, Table{Name: "users", Columns: notionUserColumns, PrimaryKey: []string{"user_id"}, Dense: true})
 		pages.ForeignKeys = []ForeignKey{foreignKey("created_by_id", "users", "user_id"), foreignKey("last_edited_by_id", "users", "user_id")}
 	} else {
-		d.Unavailable = append(d.Unavailable, Unavailable{Name: "users", Reason: "turn on Read user information in the integration's capabilities"})
+		d.Unavailable = append(d.Unavailable, Unavailable{Name: "users", Reason: "choose User information with email addresses on the connection's Configuration tab"})
 	}
 	d.Tables = append(d.Tables, pages)
 	for i, s := range notionSources(listed) {
