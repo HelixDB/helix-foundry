@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
+import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import { joinKey } from "../../mock/graph/extract";
 import { compile } from "../../mock/graph/rules";
 import {
@@ -14,6 +16,12 @@ import {
   type Visibility,
 } from "../../mock/graph/view";
 import { parseAgentOntology } from "@/web/areas/ontology/model";
+import {
+  checkPlan,
+  layoutOf,
+  resolveFile,
+  subgraphsOf,
+} from "@/web/areas/ontology/subgraphs";
 
 // The mock's view of a version, as the ontology agent's `mapping::view` works
 // it out: who could have written each type, property and link, the ontology
@@ -394,6 +402,131 @@ missing = "report"
 `,
     );
     expect(derived.links.get("next")).toBeUndefined();
+  });
+});
+
+describe("a reader's view of a version split into subgraphs", () => {
+  // The contracts draft in two subgraphs: core (Contract and Customer, both
+  // exported) and billing (Invoice), which uses core.
+  const cut = checkPlan(
+    {
+      ontologyToml: contracts.ontology_toml,
+      mappingsToml: contracts.mappings_toml,
+    },
+    CONTRACTS_SPLIT,
+  );
+  if (!("ontologyToml" in cut)) throw new Error("the fixture split is refused");
+  const CUSTOMERS = "src_d15a4b332975dac0",
+    INVOICES = "src_07e1ecea14a36bd9";
+  const reader = (
+    sources: string[],
+    documents: Visibility["documents"] = { only: [] },
+  ) =>
+    viewOf(
+      { sources, documents, sets: [], enrichment: false, withheld: [] },
+      cut.ontologyToml,
+      contracts.mappings_toml,
+    );
+  const split = (toml: string) => {
+    const layout = layoutOf(toml, "");
+    if (layout.kind !== "split") throw new Error("a whole layout");
+    return layout;
+  };
+
+  it("leaves out a subgraph it keeps nothing of, by name and by every mention", () => {
+    // Billing's table alone: Invoice, and nothing of core.
+    const view = reader([INVOICES]);
+    expect(view.whole).toBe(false);
+    const layout = split(view.ontologyToml);
+    expect(subgraphsOf(layout)).toEqual([
+      {
+        name: "billing",
+        description: "The invoices customers are billed.",
+        types: 1,
+      },
+    ]);
+    // billing used core: it uses nothing the reader isn't shown.
+    expect(layout.subgraphs).toEqual([
+      {
+        name: "billing",
+        description: "The invoices customers are billed.",
+        uses: [],
+        exports: [],
+      },
+    ]);
+    for (const gone of [
+      "core",
+      "Customers and the contracts",
+      "uses",
+      "exports",
+      "Customer",
+      "Contract",
+    ])
+      expect(view.ontologyToml).not.toContain(gone);
+    expect(view.ontologyToml).toContain(
+      '[types.Invoice]\nsubgraph = "billing"',
+    );
+  });
+
+  it("keeps a subgraph's exports only for the types it still holds", () => {
+    // Core's table alone: Customer, without the Contract documents state.
+    const view = reader([CUSTOMERS]);
+    expect(split(view.ontologyToml).subgraphs).toEqual([
+      {
+        name: "core",
+        description: "Customers and the contracts signed with them.",
+        uses: [],
+        exports: ["Customer"],
+      },
+    ]);
+    for (const gone of ["billing", "The invoices", 'Contract"', "Invoice"])
+      expect(view.ontologyToml).not.toContain(gone);
+  });
+
+  it("projects a valid file: a split with no error of its own", () => {
+    for (const sources of [[INVOICES], [CUSTOMERS], [CUSTOMERS, INVOICES]]) {
+      const view = reader(sources);
+      expect(resolveFile(view.ontologyToml).kind).toBe("split");
+      expect(split(view.ontologyToml).problems).toEqual([]);
+      const parsed = parseAgentOntology(view.ontologyToml);
+      expect(parsed.ok).toBe(true);
+    }
+    // Both tables, no documents: both subgraphs, the bridge between them,
+    // and billing still using core.
+    const both = split(reader([CUSTOMERS, INVOICES]).ontologyToml);
+    expect(both.subgraphs.map((s) => [s.name, s.uses, s.exports])).toEqual([
+      ["billing", ["core"], []],
+      ["core", [], ["Customer"]],
+    ]);
+    expect(both.bridges).toEqual(["billed_to"]);
+  });
+
+  it("is the version's own file, subgraphs and all, for a reader who holds it all", () => {
+    const all = reader([CUSTOMERS, INVOICES], "all");
+    expect(all.whole).toBe(true);
+    expect(all.ontologyToml).toBe(cut.ontologyToml);
+  });
+
+  it("shows no subgraph at all to a reader who holds nothing", () => {
+    const view = reader([]);
+    expect(layoutOf(view.ontologyToml, "")).toEqual({ kind: "whole" });
+    expect(view.ontologyToml).not.toContain("subgraph");
+  });
+
+  it("adds nothing to the view of a version without subgraphs", () => {
+    const view = viewOf(
+      {
+        sources: [INVOICES],
+        documents: { only: [] },
+        sets: [],
+        enrichment: false,
+        withheld: [],
+      },
+      contracts.ontology_toml,
+      contracts.mappings_toml,
+    );
+    expect(view.ontologyToml).not.toContain("subgraph");
+    expect(layoutOf(view.ontologyToml, "")).toEqual({ kind: "whole" });
   });
 });
 

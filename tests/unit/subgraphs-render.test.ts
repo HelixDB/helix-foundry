@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import { GraphView } from "@/web/areas/ontology/graph";
+import { OntologyHome } from "@/web/areas/ontology/home";
 import { generationEnding } from "@/web/areas/ontology/job-dock";
 import { agentGraph, readAgentBundle } from "@/web/areas/ontology/model";
 import { OntologiesPanel } from "@/web/areas/ontology/ontologies-panel";
@@ -777,5 +778,73 @@ describe("a split's card in the job dock", () => {
     expect(
       ended({ id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_RUNNING" }),
     ).toBeNull();
+  });
+});
+
+describe("a grantee's overview", () => {
+  // What the WFE gives a grantee of billing's table: the split's file with
+  // only billing in it.
+  const PROJECTED = `version = "draft"
+[subgraphs.billing]
+description = "The invoices customers are billed."
+[types.Invoice]
+subgraph = "billing"
+description = "A Stripe invoice, identified by its invoice id."
+key = [ "invoice_id" ]
+[types.Invoice.props]
+invoice_id = "string"
+`;
+  const home = (ontology_toml: string, url = "/ontology/ont_1") => {
+    const client = new QueryClient(),
+      ontology: FoundryOntology = {
+        id: "ont_1",
+        name: "Contracts",
+        currentLoad: { id: "load_1", version: "foundry-v2" },
+        partialAccess: true,
+      };
+    client.setQueryData(ontologyQueries.loads("ws_1", "ont_1").queryKey, {
+      loads: [{ id: "load_1", versionId: "ver_2", current: true }],
+    });
+    client.setQueryData(
+      ontologyQueries.version("ws_1", "ont_1", "ver_2").queryKey,
+      {
+        version: {
+          id: "ver_2",
+          version: 2,
+          format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
+          definition: { ontology_toml, mappings_toml: 'version = "draft"\n' },
+        },
+      },
+    );
+    return render(createElement(OntologyHome), "member", ontology, {
+      url,
+      client,
+      grantee: true,
+    });
+  };
+
+  it("draws the subgraphs it holds, with the filter over them", () => {
+    const html = home(PROJECTED);
+    expect(html).toContain("Shared with you");
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toMatch(/aria-checked="false"[^>]*>billing<span>1<\/span>/);
+    expect(html).toContain("1 subgraph · 0 bridges");
+    // Nothing of a subgraph the file leaves out.
+    expect(html).not.toContain("core");
+  });
+
+  it("reads one of them through `?subgraph=`", () => {
+    const html = home(PROJECTED, "/ontology/ont_1?subgraph=billing");
+    expect(html).toMatch(/aria-checked="true"[^>]*>billing<span>1<\/span>/);
+    expect(html).toContain("1 type · 0 links");
+  });
+
+  it("is as it was for a version without subgraphs", () => {
+    const html = home(
+      '[types.Invoice]\ndescription = "A Stripe invoice."\nkey = ["invoice_id"]\n[types.Invoice.props]\ninvoice_id = "string"\n',
+    );
+    expect(html).toContain("1 type · 0 links");
+    expect(html).not.toContain("radiogroup");
+    expect(html).not.toContain("subgraph");
   });
 });
