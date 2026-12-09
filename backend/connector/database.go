@@ -180,7 +180,11 @@ func pgFailure(err error, pgErr *pgconn.PgError) error {
 		if strings.HasSuffix(pgErr.Message, "no encryption") || strings.HasSuffix(pgErr.Message, "SSL off") {
 			return refused(err, "the server refused a connection without TLS; require TLS, then test again")
 		}
-		return refused(err, "the server refused this user from Helix's address (pg_hba.conf or a firewall); allow Helix's outbound addresses for this user and database, then test again")
+		// Any other 28000 is the role: it does not exist or may not log in.
+		if strings.HasPrefix(pgErr.Message, "no pg_hba.conf entry") || strings.HasPrefix(pgErr.Message, "pg_hba.conf rejects") {
+			return refused(err, "the server refused this user from Helix's address (pg_hba.conf or a firewall); allow Helix's outbound addresses for this user and database, then test again")
+		}
+		return refused(err, "authentication failed; check the username, password and that the role may log in, then test again")
 	case "28P01":
 		return refused(err, "authentication failed; check the username, password and read permissions, then test again")
 	case "3D000":
