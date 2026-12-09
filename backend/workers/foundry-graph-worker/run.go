@@ -249,6 +249,17 @@ type attempt struct {
 	// ontologyCreated when the ontology it serves was created (starting).
 	proxy           *graphproxy.Proxy
 	ontologyCreated time.Time
+	// grant gives back what the attempt holds of its workspace's month
+	// (budget), or is nil.
+	grant func()
+}
+
+// letGo gives back what the attempt holds of its workspace's month.
+func (a *attempt) letGo() {
+	if a.grant != nil {
+		a.grant()
+		a.grant = nil
+	}
 }
 
 const (
@@ -339,42 +350,56 @@ type runner struct {
 	// maxRequestBytes is the most JSON one Extract may send
 	// (ontologyagent.MaxRequestBytes).
 	maxRequestBytes int
-	// runs counts the attempts this process runs of each workspace, which
-	// share what is left of its month (budget).
-	runs workspaceRuns
+	// grants is what this process's Extracts hold of each workspace's month
+	// (budget).
+	grants monthGrants
 }
 
-// workspaceRuns counts the attempts one process runs at once by workspace:
-// a local install's slots all run its one workspace's loads, and each
-// Extract is handed its share of the month, so loads at once never spend
-// past it together. Its zero value counts none.
-type workspaceRuns struct {
-	mu sync.Mutex
-	n  map[string]int
+// monthGrants is what the Extracts this process runs hold of each
+// workspace's month, in millionths of a dollar. An Extract is granted what
+// it may spend only once the month, less what the others hold, covers all of
+// it, and otherwise waits for one to give its grant back: loads at once (a
+// local install's slots all run its one workspace's) never spend past the
+// month together, and none stops short for money another holds and doesn't
+// spend. A grant still counts what its Extract has recorded of it, so the
+// wait is conservative. It is per process: hosted replicas of one workspace
+// can still each spend up to what the month leaves. Its zero value holds
+// none.
+type monthGrants struct {
+	mu   sync.Mutex
+	held map[string]int64
+	// released is closed, and replaced, whenever a grant is given back.
+	released chan struct{}
 }
 
-// start counts an attempt of ws until done is called.
-func (w *workspaceRuns) start(ws string) (done func()) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.n == nil {
-		w.n = map[string]int{}
+// take grants want of workspace ws's month, of which left is unspent, when
+// what the others hold leaves room for it: release gives it back, once. Else
+// release is nil and released closes when another grant is given back.
+func (m *monthGrants) take(ws string, want, left int64) (release func(), released <-chan struct{}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.released == nil {
+		m.released = make(chan struct{})
 	}
-	w.n[ws]++
+	if m.held[ws] > left-want {
+		return nil, m.released
+	}
+	if m.held == nil {
+		m.held = map[string]int64{}
+	}
+	m.held[ws] += want
+	var once sync.Once
 	return func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		if w.n[ws]--; w.n[ws] == 0 {
-			delete(w.n, ws)
-		}
-	}
-}
-
-// count is ws's attempts running, at least 1: the caller's.
-func (w *workspaceRuns) count(ws string) int64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return int64(max(w.n[ws], 1))
+		once.Do(func() {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.held[ws] -= want; m.held[ws] == 0 {
+				delete(m.held, ws)
+			}
+			close(m.released)
+			m.released = make(chan struct{})
+		})
+	}, nil
 }
 
 // run runs an attempt of job.
@@ -419,8 +444,8 @@ func (w *workspaceRuns) count(ws string) int64 {
 // first read of them pinned, and its table files still uploaded in the
 // version's sets (documentTables).
 func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt, error) {
-	defer r.runs.start(job.WorkspaceID)()
 	a := &attempt{ingestDone: !job.Phase.RunsIngest(), results: map[string]json.RawMessage{}, aliases: map[string][]*model.FoundryReviewDecision{}}
+	defer a.letGo()
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
 	info, err := r.agent.Info(infoCtx)
 	cancelInfo()
@@ -1132,6 +1157,7 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 		}
 		if len(documents) > 0 {
 			exhausted, sent, err := r.sendSplit(ctx, job, def, binding, target, ontologyVersion, job.ID, "extract", documents, maxUSD, providers, a)
+			a.letGo()
 			switch {
 			case err != nil:
 				return err
@@ -1171,12 +1197,14 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 			return err
 		}
 		if len(documents) == 0 {
+			a.letGo()
 			finished[set.id] = true
 			continue
 		}
 		remainingUSD := float64(remaining) / 1e6
 		exhausted, sent, err := r.sendSplit(ctx, job, def, binding, target, ontologyVersion, job.ID+":"+set.id, "extract:"+set.id, documents,
 			min(maxUSD, remainingUSD), providers, a)
+		a.letGo()
 		switch {
 		case err != nil:
 			return err
@@ -1568,6 +1596,7 @@ func (r *runner) fill(ctx context.Context, job *model.FoundryGraphJob, def ontol
 		}
 		exhausted, err := r.send(ctx, job, def, binding, target, ontologyVersion, job.ID+":fill:"+strconv.Itoa(n), "fill:"+strconv.Itoa(n),
 			documents, nil, maxUSD, providers, a)
+		a.letGo()
 		if err != nil {
 			return err
 		}
@@ -2255,38 +2284,52 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 }
 
 // budget is what an Extract of the attempt may spend, in dollars: what is
-// left of the job's cap, less what the attempt recorded, and its share of
-// what is left of the workspace's month (split evenly between the
-// workspace's attempts this process runs, so loads at once can't overspend
-// it together), whichever is less. A job no person started (a refresh,
+// left of the job's cap, less what the attempt recorded, and of the
+// workspace's month, whichever is less. A job no person started (a refresh,
 // or an extract no one asked for) has the month less a job's cap
-// (model.FoundryGraphBudget.CapFor), which a person's work keeps. With
+// (model.FoundryGraphBudget.CapFor), which a person's work keeps. It is the
+// attempt's grant of the month (monthGrants) until the attempt's next budget
+// or its end, or until letGo; while the others this process runs hold too
+// much of the month for it, it waits for them to give some back. With
 // nothing left it is 0, and spent is how the run ends if it stops: the
 // documents still go, with nothing to spend, so those whose saved artifacts
 // replay commit at $0 (a refresh's, mostly), the rest wait, and the run ends
 // budget_exhausted, or done when every one replayed. It also reaches the
 // run's end, where the engine sweeps what an earlier attempt committed.
 func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *attempt) (maxUSD float64, spent *failure, err error) {
+	a.letGo()
 	g := r.cfg.Foundry.Graph
-	month := g.MonthBudget(r.now())
-	monthSpent, err := r.db.SumFoundryGraphJobSpend(ctx, job.WorkspaceID, month.Since)
-	if err != nil {
-		return 0, nil, retry("could not read the month's spend; Helix will retry", err)
+	for {
+		month := g.MonthBudget(r.now())
+		monthSpent, err := r.db.SumFoundryGraphJobSpend(ctx, job.WorkspaceID, month.Since)
+		if err != nil {
+			return 0, nil, retry("could not read the month's spend; Helix will retry", err)
+		}
+		monthCap := month.CapFor(job.RequestedByUserID)
+		jobLeft := int64(g.MaxJobUSD*1e6) - job.Spend.USDMicros - a.spent
+		monthLeft := monthCap - monthSpent
+		switch {
+		case jobLeft <= 0:
+			return 0, &failure{Budget: true, Message: fmt.Sprintf("the load spent its $%.2f cap", g.MaxJobUSD)}, nil
+		case monthLeft <= 0 && job.RequestedByUserID == nil:
+			return 0, &failure{Budget: true, Message: fmt.Sprintf(
+				"the workspace spent the $%.2f of this month's $%.2f that work no one started may use; the rest is kept for loads people start",
+				float64(monthCap)/1e6, g.MonthlyUSD)}, nil
+		case monthLeft <= 0:
+			return 0, &failure{Budget: true, Message: fmt.Sprintf("the workspace spent this month's $%.2f of loads", g.MonthlyUSD)}, nil
+		}
+		want := min(jobLeft, monthLeft)
+		release, released := r.grants.take(job.WorkspaceID, want, monthLeft)
+		if release != nil {
+			a.grant = release
+			return float64(want) / 1e6, nil, nil
+		}
+		select {
+		case <-released:
+		case <-ctx.Done():
+			return 0, nil, retry("the attempt stopped while other loads held the month's budget", ctx.Err())
+		}
 	}
-	monthCap := month.CapFor(job.RequestedByUserID)
-	jobLeft := int64(g.MaxJobUSD*1e6) - job.Spend.USDMicros - a.spent
-	monthLeft := monthCap - monthSpent
-	switch {
-	case jobLeft <= 0:
-		return 0, &failure{Budget: true, Message: fmt.Sprintf("the load spent its $%.2f cap", g.MaxJobUSD)}, nil
-	case monthLeft <= 0 && job.RequestedByUserID == nil:
-		return 0, &failure{Budget: true, Message: fmt.Sprintf(
-			"the workspace spent the $%.2f of this month's $%.2f that work no one started may use; the rest is kept for loads people start",
-			float64(monthCap)/1e6, g.MonthlyUSD)}, nil
-	case monthLeft <= 0:
-		return 0, &failure{Budget: true, Message: fmt.Sprintf("the workspace spent this month's $%.2f of loads", g.MonthlyUSD)}, nil
-	}
-	return float64(min(jobLeft, monthLeft/r.runs.count(job.WorkspaceID))) / 1e6, nil, nil
 }
 
 // stage downloads each pending document's text under jobDir, for the agent,

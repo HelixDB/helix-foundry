@@ -2061,32 +2061,28 @@ func TestLoadOutcomes(t *testing.T) {
 
 	// The cap sent is what is left of the job's and the month's budget,
 	// whichever is less. Work no person started has the month less a job's
-	// cap ($80 of the default $100), which a person's load may spend.
+	// cap ($80 of the default $100), which a person's load may spend. What
+	// another load holds of the month counts only once the month can't cover
+	// both.
 	t.Run("sends what is left of the budget", func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			requester *string
 			spent     int64
 			maxUSD    float64
-			// others are the workspace's other attempts this process runs.
-			others int
+			// held is what another load of the workspace holds of the month.
+			held int64
 		}{
 			"a person's load":     {new("user-1"), 95_500_000, 4.5, 0},
 			"work no one started": {nil, 75_500_000, 4.5, 0},
 			"a person's load past what work no one started may use": {new("user-1"), 80_000_000, 18, 0},
-			// Three loads at once share the month's $4.50 left.
-			"a person's load beside two others": {new("user-1"), 95_500_000, 1.5, 2},
+			"a person's load beside another the month covers too":   {new("user-1"), 0, 18, 20_000_000},
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)
-				others := make([]func(), tc.others)
-				for i := range others {
-					others[i] = h.task.runner.runs.start("ws-1")
+				if tc.held > 0 {
+					release, _ := h.task.runner.grants.take("ws-1", tc.held, 100_000_000-tc.spent)
+					defer release()
 				}
-				defer func() {
-					for _, done := range others {
-						done()
-					}
-				}()
 				h.store.spent = tc.spent
 				job := loadJob()
 				job.RequestedByUserID = tc.requester
@@ -2098,6 +2094,45 @@ func TestLoadOutcomes(t *testing.T) {
 					t.Fatalf("max_usd = %v, want %v", extract.Limits.MaxUSD, tc.maxUSD)
 				}
 			})
+		}
+	})
+
+	// Two loads of one workspace at once never spend past its month together:
+	// while another holds what the month can't spare, a load waits for it,
+	// and once that one gives its grant back the load extracts with all that
+	// is left, never ending budget_exhausted for money the month still has.
+	t.Run("waits for the month another load holds", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.spent = 95_500_000
+		release, _ := h.task.runner.grants.take("ws-1", 4_000_000, 4_500_000)
+		job := loadJob()
+		job.RequestedByUserID = new("user-1")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.task.process(context.Background(), job)
+		}()
+		select {
+		case <-done:
+			t.Fatal("the load ran while another held the month")
+		case <-time.After(200 * time.Millisecond):
+		}
+		if _, extracts := h.agent.calls(); len(extracts) != 0 {
+			t.Fatalf("%d extracts sent while another load held the month", len(extracts))
+		}
+		release()
+		<-done
+		outcome := h.store.finished[len(h.store.finished)-1]
+		if outcome.Status != model.FoundryGraphJobSucceeded || outcome.RetryAt != nil {
+			t.Fatalf("outcome = %+v, want succeeded", outcome)
+		}
+		_, extracts := h.agent.calls()
+		if extract := decodeExtract(t, extracts[0]); extract.Limits.MaxUSD != 4.5 {
+			t.Fatalf("max_usd = %v, want 4.5", extract.Limits.MaxUSD)
+		}
+		// The load gave its grant back as it ended.
+		if again, _ := h.task.runner.grants.take("ws-1", 4_500_000, 4_500_000); again == nil {
+			t.Fatal("the month is still held after the load ended")
 		}
 	})
 
