@@ -3166,6 +3166,17 @@ describe("testing and creating", () => {
         }),
       ).message,
     ).toContain("authMechanism MONGODB-AWS isn't supported");
+    // PLAIN (LDAP) sends the password itself, so only over TLS.
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb://foundry:p@db.example.com/?authMechanism=PLAIN",
+        }),
+      ).message,
+    ).toBe(
+      "authMechanism=PLAIN sends the password in clear text; add tls=true to the connection string",
+    );
     expect(test(mongo({ tables: ["orders"] })).message).toBe(
       "name collection orders as DATABASE.COLLECTION",
     );
@@ -3216,6 +3227,19 @@ describe("testing and creating", () => {
       changeStreams: true,
       password: "",
     });
+    // The read preference and its tag sets are kept, every one in order.
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: mongo({
+            connectionString:
+              "mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?readPreference=secondary&readPreferenceTags=nodeType:ANALYTICS&readPreferenceTags=&w=majority",
+          }),
+        }),
+      ).config.mongodb.connectionString,
+    ).toBe(
+      "mongodb+srv://foundry@cluster0.abcde.mongodb.net/?readPreference=secondary&readPreferenceTags=nodeType%3AANALYTICS&readPreferenceTags=",
+    );
     const noread = ok<any>(
       call("POST", `${base()}/connectors:test`, {
         config: mongo({ password: "noread-pw" }),

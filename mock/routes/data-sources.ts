@@ -6411,6 +6411,8 @@ const MONGO_KEPT = [
   "directConnection",
   "loadBalanced",
   "srvServiceName",
+  "readPreference",
+  "readPreferenceTags",
 ];
 const MONGO_REFUSED: Record<string, string> = {
   tlsinsecure:
@@ -6489,17 +6491,28 @@ function prepareMongoDB(
   if (sampleSize < 100 || sampleSize > 10000)
     return invalid("the sample size must be between 100 and 10000 documents");
   const tls = u.options.get("tls") ?? u.options.get("ssl");
-  if (raw.ca?.trim() && !(tls === "true" || (u.srv && tls !== "false")))
+  const tlsOn = tls === "true" || (u.srv && tls !== "false");
+  if (raw.ca?.trim() && !tlsOn)
     return invalid(
       "a CA certificate needs TLS; add tls=true to the connection string",
     );
+  const mechanism = [...u.options].find(
+    ([key]) => key.toLowerCase() === "authmechanism",
+  )?.[1];
+  if (mechanism?.toUpperCase() === "PLAIN" && !tlsOn)
+    return invalid(
+      "authMechanism=PLAIN sends the password in clear text; add tls=true to the connection string",
+    );
   // Stored without the password, with only the options Foundry reads.
+  // Each readPreferenceTags is one tag set, so every one is kept.
   const kept = new URLSearchParams(
     MONGO_KEPT.flatMap((k) => {
-      const v = [...u.options].find(
-        ([key]) => key.toLowerCase() === k.toLowerCase(),
-      )?.[1];
-      return v === undefined ? [] : [[k, v] as [string, string]];
+      const vs = [...u.options]
+        .filter(([key]) => key.toLowerCase() === k.toLowerCase())
+        .map(([, v]) => v);
+      return (k === "readPreferenceTags" ? vs : vs.slice(-1)).map(
+        (v) => [k, v] as [string, string],
+      );
     }),
   ).toString();
   const connectionString = `${u.srv ? "mongodb+srv" : "mongodb"}://${u.user ? encodeURIComponent(u.user) + "@" : ""}${u.hosts.join(",")}/${u.database}${kept ? "?" + kept : ""}`;

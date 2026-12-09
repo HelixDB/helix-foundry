@@ -363,3 +363,76 @@ func TestMongoDBServer(t *testing.T) {
 		t.Fatalf("dropped database = %v", err)
 	}
 }
+
+// An update whose event would be over 16 MB with its update description
+// (the document looked up, plus what changed) is read: the stream leaves
+// the description out.
+func TestMongoDBServerLargeEvent(t *testing.T) {
+	_, db, host := mongoServer(t)
+	ctx := t.Context()
+	name := db.Name()
+	big := strings.Repeat("x", 6<<20)
+	mongoInsert(t, db.Collection("files"), bson.D{{Key: "_id", Value: int32(1)}, {Key: "a", Value: big}})
+	k := newMongoDBKind(Guard{AllowPrivate: true})
+	src, d, err := discoverMongoDB(t, k, fmt.Sprintf(`{"uri":"mongodb://helix@%s/?authSource=admin","databases":[%q]}`, host, name), "helix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s MongoDBSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil || !s.ChangeStreams {
+		t.Fatalf("the replica set has no change streams: %s", src.Settings)
+	}
+	start, err := k.Start(ctx, src, d.Tables)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Collection("files").UpdateOne(ctx, bson.D{{Key: "_id", Value: int32(1)}}, bson.D{{Key: "$set", Value: bson.D{{Key: "b", Value: big}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w := &mongoChanges{}
+	if _, err := k.Changes(ctx, src, d.Tables, start.Cursor, w); err != nil {
+		t.Fatalf("Changes = %v", err)
+	}
+	if rows := w.upserts[name+".files"]; len(rows) != 1 || rows[0]["b"] != big {
+		t.Fatalf("upserts = %d rows", len(rows))
+	}
+}
+
+// A read preference other than the primary is kept and read through: full
+// and cursor-field reads wait, in a causally consistent session, for the
+// member to apply what the primary had (here, the one member).
+func TestMongoDBServerReadPreference(t *testing.T) {
+	_, db, host := mongoServer(t)
+	ctx := t.Context()
+	name := db.Name()
+	past := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	mongoInsert(t, db.Collection("orders"),
+		bson.D{{Key: "_id", Value: int32(1)}, {Key: "total", Value: int32(10)}, {Key: "updatedAt", Value: past}})
+	k := newMongoDBKind(Guard{AllowPrivate: true})
+	src, d, err := discoverMongoDB(t, k, fmt.Sprintf(`{"uri":"mongodb://helix@%s/?authSource=admin&readPreference=secondaryPreferred&readPreferenceTags=nodeType:ANALYTICS&readPreferenceTags=","databases":[%q],"cursor_fields":{%q:"updatedAt"}}`,
+		host, name, name+".orders"), "helix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s MongoDBSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil || !strings.Contains(s.URI, "readPreference=secondaryPreferred&readPreferenceTags=nodeType%3AANALYTICS&readPreferenceTags=") {
+		t.Fatalf("stored %s (%v)", s.URI, err)
+	}
+	orders := tableOf(t, d, name+".orders")
+	var sink rowSink
+	if _, err := k.Sync(ctx, src, orders, &sink); err != nil || len(sink.rows) != 1 {
+		t.Fatalf("Sync = (%v, %v)", sink.rows, err)
+	}
+	src.Captures = []Capture{CaptureFull, CaptureCursor}
+	start, err := k.Start(ctx, src, []Table{orders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Collection("orders").UpdateOne(ctx, bson.D{{Key: "_id", Value: int32(1)}}, bson.D{{Key: "$set", Value: bson.D{{Key: "total", Value: int32(11)}, {Key: "updatedAt", Value: time.Now()}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w := &mongoChanges{}
+	if _, err := k.Changes(ctx, src, []Table{orders}, start.Cursor, w); err != nil || len(w.upserts[name+".orders"]) != 1 {
+		t.Fatalf("Changes = (%v, %v)", w.upserts, err)
+	}
+}
