@@ -1231,7 +1231,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
               <strong>Add service principal</strong>. Its page opens on{" "}
               <strong>Configurations</strong>, where{" "}
               <strong>Databricks SQL access</strong> is already on; its{" "}
-              <strong>Application Id</strong> is the client ID.
+              <strong>Application Id</strong> is the client ID (
+              <External href="https://docs.databricks.com/aws/en/admin/users-groups/manage-service-principals">
+                Databricks’ guide
+              </External>
+              ).
             </li>
             <li>
               On its <strong>Secrets</strong> tab, click{" "}
@@ -1240,7 +1244,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
               <strong>Add scope</strong> › <code>sql</code>, keep its access at{" "}
               <strong>Read + Restricted query</strong> (Helix only reads), and
               click <strong>Generate</strong>. Copy the secret: it shows only
-              once.
+              once (
+              <External href="https://docs.databricks.com/aws/en/dev-tools/auth/oauth-m2m">
+                Databricks’ guide
+              </External>
+              ).
             </li>
           </ol>
         ) : (
@@ -1253,7 +1261,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
               enter a lifetime, choose <strong>Other APIs</strong> ›{" "}
               <strong>Add scope</strong> › <code>sql</code>, keep its access at{" "}
               <strong>Read + Restricted query</strong>, and click{" "}
-              <strong>Generate</strong>.
+              <strong>Generate</strong> (
+              <External href="https://docs.databricks.com/aws/en/dev-tools/auth/pat">
+                Databricks’ guide
+              </External>
+              ).
             </li>
             <li>
               The token reads as you, with your grants. For a connection the
@@ -1266,10 +1278,13 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
             In <strong>SQL Warehouses</strong>, open the warehouse that runs the
             reads. Click <strong>Permissions</strong> and give{" "}
             {sp ? "the service principal" : "yourself"} <strong>Can use</strong>
-            , unless <strong>All workspace users</strong> already can use it.
-            Its ID is beside its name on <strong>Overview</strong>, and ends the{" "}
-            <strong>HTTP path</strong> under <strong>Connection details</strong>{" "}
-            (paste either).
+            , unless <strong>All workspace users</strong> already can use it (
+            <External href="https://docs.databricks.com/aws/en/security/auth/access-control/">
+              Databricks’ guide
+            </External>
+            ). Its ID is beside its name on <strong>Overview</strong>, and ends
+            the <strong>HTTP path</strong> under{" "}
+            <strong>Connection details</strong> (paste either).
           </li>
           <li>
             In the SQL editor, grant {sp ? "it" : "yourself"} the catalog’s data

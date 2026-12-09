@@ -601,6 +601,17 @@ describe("database guides", () => {
     expect(text(t.guide(t.form("databricks")))).toContain(
       "GRANT SELECT ON CATALOG `main` TO",
     );
+    // Each step links Databricks' page for it: a service principal's two
+    // steps, or a token's one, then the warehouse's and the grants'.
+    for (const [auth, steps] of [
+      ["oauth", 4],
+      ["token", 3],
+    ] as const)
+      expect(
+        hrefs(t.guide(t.form("databricks", { auth }))).filter((h) =>
+          h.startsWith("https://docs.databricks.com/"),
+        ),
+      ).toHaveLength(steps);
   });
 
   it("S3 says which tables read only new files, its limits and archived files", async () => {
