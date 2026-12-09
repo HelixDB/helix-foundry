@@ -1107,7 +1107,7 @@ func TestNotionSync(t *testing.T) {
 			return fmt.Sprintf(`{"object":"block","id":%q,"type":%q,"has_children":%t,"in_trash":false,%q:{}}`, id, kind, children, kind)
 		}
 		children := map[string][]string{
-			"pg_1":  {block("pg_2", "child_page", true), block("blk_1", "toggle", true), block("db_1", "child_database", true),
+			"pg_1": {block("pg_2", "child_page", true), block("blk_1", "toggle", true), block("db_1", "child_database", true),
 				block("pg_4", "child_page", false), block("blk_2", "paragraph", false)},
 			"blk_1": {block("pg_3", "child_page", false), block("pg_5", "child_page", false)},
 			"pg_2":  {strings.Replace(block("pg_6", "child_page", false), `"in_trash":false`, `"in_trash":true`, 1)},
