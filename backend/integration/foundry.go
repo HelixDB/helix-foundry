@@ -366,6 +366,8 @@ type FoundryOntologyOutput struct {
 	DatabaseName     string `json:"database_name,omitempty"`
 	ProjectID        string `json:"project_id,omitempty"`
 	CurrentVersionID string `json:"current_version_id,omitempty"`
+	// Subgraphs are its current version's.
+	Subgraphs []FoundrySubgraphOutput `json:"subgraphs,omitempty" jsonschema:"The subgraphs its current version declares (for a grantee, its load's version), in name order; absent when it declares none."`
 	// PartialAccess: source grants give the caller only some of what the current load holds. Its
 	// reads see that part, and refuse to filter, order, group or count by the rest.
 	PartialAccess bool                    `json:"partial_access,omitempty"`
@@ -396,7 +398,10 @@ type FoundryVersionOutput struct {
 	CreatedAt    string `json:"created_at"`
 	// DocumentSetIDs is its scope: the document sets it was given, whose documents its loads
 	// hold. Which of them its loads read for facts is DocumentReads.
-	DocumentSetIDs []string `json:"document_set_ids"`
+	DocumentSetIDs []string                `json:"document_set_ids"`
+	Subgraphs      []FoundrySubgraphOutput `json:"subgraphs,omitempty" jsonschema:"The subgraphs it declares, in name order: named parts of the ontology each of its types, relations, rules and constraints belongs to. Absent when it declares none."`
+	// SplitAvailable is set only on a version read whole, as LoadRefusal is.
+	SplitAvailable bool `json:"split_available,omitempty" jsonschema:"revise_version takes a partition of this version into subgraphs: the stamp splits ontologies, and it is a finished agent draft. Only a version read whole says it; absent otherwise."`
 	// DocumentReads says which sets of the scope its extraction routes read. Like the
 	// definition, it is set only on an agent bundle read whole: a listed version has none
 	// whatever it reads, and so has one whose mappings can't be read.
@@ -439,6 +444,14 @@ type FoundryVersionChangesOutput struct {
 type FoundryDefinitionItemOutput struct {
 	Kind string `json:"kind" jsonschema:"type, prop, link, relation, mapping (a table mapping), route (a document route), enrichment (People enrichment), rule or constraint."`
 	Name string `json:"name" jsonschema:"Its name; a prop's is Type.prop."`
+}
+
+// FoundrySubgraphOutput is one subgraph a version declares, with how many of its types belong
+// to it.
+type FoundrySubgraphOutput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Types       int32  `json:"types"`
 }
 
 // FoundryVersionReadsOutput splits a version's scope by whether an extraction route of its
@@ -689,6 +702,8 @@ type FoundryQuestionAnswerOutput struct {
 type FoundryRevisionOutput struct {
 	ParentVersionID string `json:"parent_version_id"`
 	DryRun          bool   `json:"dry_run"`
+	// Split is set for a partition into subgraphs, whose result is never withheld.
+	Split bool `json:"split,omitempty"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
 	Result any `json:"result,omitempty" jsonschema:"Untrusted engine result once the revision ended: its status, findings and cards. Only helix_foundry_get_generation returns it."`
 	// ResultWithheld replaces the result for a caller who can't query the ontology's database:
@@ -2579,6 +2594,16 @@ func (s *Service) FoundryOntology(identity *Identity, workspaceID string, o *fou
 	if job := o.GetActiveJob(); job != nil {
 		out.ActiveJob = &FoundryActiveJobOutput{Kind: job.GetKind(), LoadID: job.GetLoadId(), Phase: job.GetPhase(), Progress: FoundryJobProgress(job.GetProgress())}
 	}
+	out.Subgraphs = foundrySubgraphs(o.GetSubgraphs())
+	return out
+}
+
+// foundrySubgraphs is nil for none, so an output without them leaves the field out.
+func foundrySubgraphs(subgraphs []*foundryv1.OntologyVersionSubgraph) []FoundrySubgraphOutput {
+	var out []FoundrySubgraphOutput
+	for _, sg := range subgraphs {
+		out = append(out, FoundrySubgraphOutput{Name: sg.GetName(), Description: sg.GetDescription(), Types: sg.GetTypes()})
+	}
 	return out
 }
 
@@ -2647,7 +2672,7 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 	out := FoundryVersionOutput{
 		ID: v.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "versions", v.GetId()), Version: v.GetVersion(), Format: "foundry_v1", Source: EnumName(v.GetSource().String(), "ONTOLOGY_SOURCE_"),
 		GenerationID: v.GetGenerationId(), Current: v.GetIsCurrent(), CreatedAt: protoTimestamp(v.GetCreatedAt()),
-		DocumentSetIDs: append([]string{}, v.GetDocumentSetIds()...),
+		DocumentSetIDs: append([]string{}, v.GetDocumentSetIds()...), Subgraphs: foundrySubgraphs(v.GetSubgraphs()), SplitAvailable: v.GetSplitAvailable(),
 	}
 	// A version from before formats is Definition v1.
 	if v.GetFormat() == foundryv1.OntologyFormat_ONTOLOGY_FORMAT_AGENT_BUNDLE {
@@ -2766,7 +2791,7 @@ func (s *Service) FoundryGeneration(workspaceID, ontologyID string, gen *foundry
 	out.AskedAt, out.QuestionRound, out.AnswersDueAt = protoTimestamp(gen.GetAskedAt()), gen.GetQuestionRound(), protoTimestamp(gen.GetAnswersDueAt())
 	if revision := gen.GetRevision(); revision != nil {
 		out.Revision = &FoundryRevisionOutput{
-			ParentVersionID: revision.GetParentVersionId(), DryRun: revision.GetDryRun(), ResultWithheld: revision.GetResultWithheld(),
+			ParentVersionID: revision.GetParentVersionId(), DryRun: revision.GetDryRun(), Split: revision.GetSplit(), ResultWithheld: revision.GetResultWithheld(),
 		}
 		if revision.GetResultJson() != "" {
 			out.Revision.Result = UntrustedJSON(revision.GetResultJson())
