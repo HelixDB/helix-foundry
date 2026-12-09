@@ -1,11 +1,15 @@
 import {
-  createFirstOntology,
+  createdOntology,
   csrfToken,
   expect,
+  file,
+  finishOntology,
   mock,
   signIn,
   signInToNewWorkspace,
+  startFirstOntology,
   test,
+  uploadCard,
 } from "./support/mock";
 
 // A draft's page (src/web/areas/ontology/generations.tsx) follows what its
@@ -90,7 +94,21 @@ test("continues a first draft that stopped early, then loads it", async ({
 }) => {
   await mock.configure({ ontologyStepMs: 300, ontologyStopsEarly: true });
   await signInToNewWorkspace(page);
-  await createFirstOntology(page);
+  // Drafted from a table file, the draft has a table it leaves unchecked.
+  await startFirstOntology(page);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload documents" }).click();
+  await (
+    await chooser
+  ).setFiles([file("accounts.csv", "id,name\n1,Acme\n2,Globex\n")]);
+  await expect(uploadCard(page, "accounts.csv")).toContainText("Uploaded");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled({
+    timeout: 10_000,
+  });
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
+  await finishOntology(page);
+  await createdOntology(page);
   await expect(page.getByText("Stopped early", { exact: true })).toBeVisible({
     timeout: 20_000,
   });

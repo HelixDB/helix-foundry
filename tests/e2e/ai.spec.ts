@@ -907,8 +907,9 @@ test("runs on a custom OpenAI-compatible server, only on https at a public addre
   );
   await key.fill("typed-for-llm");
   await url.fill("https://llm2.example.com/v1");
-  // A key typed for one server isn't sent to another, nor is the saved one.
-  await expect(key).toHaveValue("");
+  // A key typed stays as the base URL changes (the owner typed both); the
+  // saved one is sent only to its own server.
+  await expect(key).toHaveValue("typed-for-llm");
   await expect(key).toHaveAttribute(
     "placeholder",
     "Only if the server asks for one",
@@ -931,6 +932,7 @@ test("runs on a custom OpenAI-compatible server, only on https at a public addre
     "placeholder",
     "Leave blank to keep sk-or…wxyz",
   );
+  await key.fill("");
 
   // A model that can't call tools fails its test; the setting stays.
   await page.getByLabel("Model name").fill("tiny-notools");
