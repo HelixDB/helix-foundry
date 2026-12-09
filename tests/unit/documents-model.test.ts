@@ -507,9 +507,7 @@ describe("document states", () => {
     expect(tooLarge).toMatch(/^It is more than a load takes in one document:/);
     expect(tooLarge).toBe(tooLargeText(1));
     // A load page's line for several: each of them.
-    expect(tooLargeText(2)).toBe(
-      tooLarge.replace(/^It is/, "Each is"),
-    );
+    expect(tooLargeText(2)).toBe(tooLarge.replace(/^It is/, "Each is"));
     // The caps it names are the backend's, so a change there fails here.
     const caps = readFileSync(
       new URL("../../backend/store/model/foundry_resends.go", import.meta.url),

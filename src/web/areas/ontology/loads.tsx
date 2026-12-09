@@ -1371,10 +1371,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             title={`${plural(tooLarge, "document")} too large to read`}
             text={tooLargeText(tooLarge)}
             action={
-              <ButtonLink
-                size="sm"
-                to={paths.ontologyConnections(o, "failed")}
-              >
+              <ButtonLink size="sm" to={paths.ontologyConnections(o, "failed")}>
                 See what wasn’t read
               </ButtonLink>
             }
