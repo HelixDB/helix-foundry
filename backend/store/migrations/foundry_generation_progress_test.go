@@ -7,14 +7,14 @@ import (
 )
 
 const (
-	// foundryGatewayMigration is the migration before generation progress.
-	foundryGatewayMigration = 20261228000000
+	// foundryHeldTurnsMigration is the migration before generation progress.
+	foundryHeldTurnsMigration = 20261230000000
 	// foundryGenerationProgress adds progress and lets a turn's state come
 	// with $.resume in place of questions.
-	foundryGenerationProgress = 20261229000000
+	foundryGenerationProgress = 20261231000000
 )
 
-// 20261229000000 adds progress and lets a generation hold a state with
+// 20261231000000 adds progress and lets a generation hold a state with
 // $.resume and no questions, on a host that names checks as Vitess does or
 // as MySQL does; its Down drops such states, narrows the check again and
 // drops the column.
@@ -25,7 +25,7 @@ func TestFoundryGenerationProgressMigration(t *testing.T) {
 			if err := setup(db); err != nil {
 				t.Fatal(err)
 			}
-			if err := goose.UpTo(db, ".", foundryGatewayMigration); err != nil {
+			if err := goose.UpTo(db, ".", foundryHeldTurnsMigration); err != nil {
 				t.Fatal(err)
 			}
 			exec := func(query string, args ...any) error {
@@ -63,7 +63,7 @@ VALUES ('g1', 'w1', 'o1', 'running', '{}')`); err != nil {
 			if err := exec(`UPDATE foundry_ontology_generations SET status='needs_input', answers='[]' WHERE id='g1'`); err == nil {
 				t.Fatalf("vitess=%v: answers without questions were stored", vitess)
 			}
-			if err := goose.DownTo(db, ".", foundryGatewayMigration); err != nil {
+			if err := goose.DownTo(db, ".", foundryHeldTurnsMigration); err != nil {
 				t.Fatal(err)
 			}
 			var held int
