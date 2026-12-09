@@ -3240,6 +3240,48 @@ describe("testing and creating", () => {
     ).toBe(
       "mongodb+srv://foundry@cluster0.abcde.mongodb.net/?readPreference=secondary&readPreferenceTags=nodeType%3AANALYTICS&readPreferenceTags=",
     );
+    // In its canonical spelling, tags trimmed, as the backend stores them.
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: mongo({
+            connectionString:
+              "mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?readpreference=SECONDARYPREFERRED&readPreferenceTags=nodeType%20:%20ANALYTICS",
+          }),
+        }),
+      ).config.mongodb.connectionString,
+    ).toBe(
+      "mongodb+srv://foundry@cluster0.abcde.mongodb.net/?readPreference=secondaryPreferred&readPreferenceTags=nodeType%3AANALYTICS",
+    );
+    // An unknown mode, tags without a mode other than primary, and a
+    // malformed tag set are refused in the backend's words.
+    for (const [query, message] of [
+      [
+        "readPreference=fastest",
+        "the connection string's readPreference fastest isn't primary, primaryPreferred, secondary, secondaryPreferred or nearest",
+      ],
+      [
+        "readPreferenceTags=dc:ny",
+        "readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)",
+      ],
+      [
+        "readPreference=primary&readPreferenceTags=dc:ny",
+        "readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)",
+      ],
+      [
+        "readPreference=nearest&readPreferenceTags=dc",
+        'the connection string\'s readPreferenceTags "dc" is malformed; write name:value pairs joined by commas',
+      ],
+    ])
+      expect(
+        refusal(
+          call("POST", `${base()}/connectors:test`, {
+            config: mongo({
+              connectionString: `mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?${query}`,
+            }),
+          }),
+        ).message,
+      ).toBe(message);
     const noread = ok<any>(
       call("POST", `${base()}/connectors:test`, {
         config: mongo({ password: "noread-pw" }),

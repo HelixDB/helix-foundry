@@ -6423,6 +6423,15 @@ const MONGO_REFUSED: Record<string, string> = {
     "Helix can't read files; paste the CA certificate in the CA field instead of tlsCAFile",
 };
 
+// The read preference modes, as the driver spells them.
+const MONGO_READ_MODES = [
+  "primary",
+  "primaryPreferred",
+  "secondary",
+  "secondaryPreferred",
+  "nearest",
+];
+
 function prepareMongoDB(
   raw: MongoDBConnectorConfig,
   workspaceId: string,
@@ -6452,6 +6461,42 @@ function prepareMongoDB(
         `Helix signs in with a user and password (SCRAM, or PLAIN for LDAP); authMechanism ${value} isn't supported`,
       );
   }
+  // The read preference is stored in its canonical spelling, each tag set
+  // as trimmed name:value pairs; tags choose among secondaries.
+  let mode: string | undefined;
+  const tagSets: string[] = [];
+  for (const [key, value] of u.options) {
+    if (key.toLowerCase() === "readpreference") {
+      mode = MONGO_READ_MODES.find(
+        (m) => m.toLowerCase() === value.toLowerCase(),
+      );
+      if (!mode)
+        return invalid(
+          `the connection string's readPreference ${value} isn't primary, primaryPreferred, secondary, secondaryPreferred or nearest`,
+        );
+    }
+    if (key.toLowerCase() !== "readpreferencetags") continue;
+    const pairs = value === "" ? [] : value.split(",");
+    for (const pair of pairs) {
+      const at = pair.indexOf(":");
+      if (at < 0 || !pair.slice(0, at).trim())
+        return invalid(
+          `the connection string's readPreferenceTags ${JSON.stringify(value)} is malformed; write name:value pairs joined by commas`,
+        );
+    }
+    tagSets.push(
+      pairs
+        .map((p) => {
+          const at = p.indexOf(":");
+          return `${p.slice(0, at).trim()}:${p.slice(at + 1).trim()}`;
+        })
+        .join(","),
+    );
+  }
+  if (tagSets.length && (!mode || mode === "primary"))
+    return invalid(
+      "readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)",
+    );
   // The password field wins over the string's.
   const secret = raw.password || u.password;
   if (u.user && !secret) return invalid(`enter the password of user ${u.user}`);
@@ -6510,9 +6555,11 @@ function prepareMongoDB(
       const vs = [...u.options]
         .filter(([key]) => key.toLowerCase() === k.toLowerCase())
         .map(([, v]) => v);
-      return (k === "readPreferenceTags" ? vs : vs.slice(-1)).map(
-        (v) => [k, v] as [string, string],
-      );
+      if (k === "readPreferenceTags")
+        return tagSets.map((v) => [k, v] as [string, string]);
+      if (k === "readPreference")
+        return mode ? [[k, mode] as [string, string]] : [];
+      return vs.slice(-1).map((v) => [k, v] as [string, string]);
     }),
   ).toString();
   const connectionString = `${u.srv ? "mongodb+srv" : "mongodb"}://${u.user ? encodeURIComponent(u.user) + "@" : ""}${u.hosts.join(",")}/${u.database}${kept ? "?" + kept : ""}`;
