@@ -488,9 +488,22 @@ describe("document states", () => {
   });
 
   it("explains a failure, and when a load retries it", () => {
-    expect(failureText({ code: "too_large" })).toMatch(
-      /^It names more than one write can store/,
-    );
+    // too_large names every limit that records it, the engine's and the
+    // decision caps (which depend on the load), and that splitting helps:
+    // the load records only the code, not which limit it passed.
+    const tooLarge = failureText({ code: "too_large", retryable: false });
+    for (const cause of [
+      "its text may be too long",
+      "more than one write can store",
+      "names they linked",
+      "more than 10,000 of a kind, or 50,000 in all",
+      "Splitting it into smaller documents helps with each.",
+    ])
+      expect(tooLarge).toContain(cause);
+    expect(failureText({ code: "too_large" }, { id: "d" })).toBe(tooLarge);
+    expect(
+      failureText({ code: "too_large" }, { id: "d", mediaType: "text/markdown" }),
+    ).toBe(tooLarge);
     // A PDF a load couldn't read: why its read failed, or that the next
     // load reads the text an older load skipped.
     const pdf = (read: FoundryDocument["read"]): FoundryDocument => ({
@@ -528,6 +541,17 @@ describe("document states", () => {
         pdf({ state: "FOUNDRY_FILE_READ_STATE_READY" }),
       ),
     ).toBe("Its text wasn’t read when this load ran. The next load reads it.");
+    // A PDF whose text was read and that a load found too large is any
+    // document's: its read has nothing to say of it.
+    expect(
+      failureText(
+        { code: "too_large", retryable: false },
+        pdf({ state: "FOUNDRY_FILE_READ_STATE_READY", pages: 140 }),
+      ),
+    ).toBe(tooLarge);
+    expect(failureText({ code: "too_large" }, pdf(undefined))).toBe(
+      "Foundry couldn’t read its text.",
+    );
     expect(failureText({ code: "unsupported" }, pdf(undefined))).toBe(
       "Foundry couldn’t read its text.",
     );

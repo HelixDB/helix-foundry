@@ -624,9 +624,15 @@ export function readsText(
     : `No ontology reads ${setName} yet.`;
 }
 
+// too_large has several causes, and the load records only the code: the
+// engine's (its text past what one read takes, its sections or what the model
+// read from it past what one write stores) and Foundry's own decision caps
+// (FoundryExtractKindDecisionsMax and FoundryExtractAllDecisionsMax in
+// backend/store/model/foundry_resends.go), which count what people decided in
+// the whole ontology, so they depend on the load. Splitting helps with each.
 const failures: Record<NonNullable<ExtractionError["code"]>, string> = {
   too_large:
-    "It names more than one write can store. Split it into smaller documents.",
+    "It is more than one read can take: its text may be too long, its sections or what was read from it more than one write can store, or it may carry too many decisions people made in this ontology, such as names they linked (more than 10,000 of a kind, or 50,000 in all). Splitting it into smaller documents helps with each.",
   unsupported: "Ontologies don’t read its format yet.",
   model: "The model couldn’t read it.",
   store: "The database couldn’t store what was read.",
@@ -662,7 +668,8 @@ const rereads = new Set([
  * Why reading a document failed, in a sentence, and whether a load retries
  * it. A load records a PDF whose text couldn't be read with its read's code
  * (`unsupported`, `too_large`): that read says why. One a load skipped
- * before its text was read (an older load) is read by the next load.
+ * before its text was read (an older load) is read by the next load. A PDF
+ * whose text was read and that a load found too large is any document's.
  *
  * @example
  * failureText({ code: "model", retryable: true, modelFailure: "context_too_long" }); // "It was too long for the model to read. The next load tries again."
@@ -676,7 +683,9 @@ export function failureText(
   error?: ExtractionError | null,
   d?: FoundryDocument,
 ) {
-  const read = d && readKindOf(d) === "pdf" ? fileRead(d) : undefined;
+  const pdf = d && readKindOf(d) === "pdf" ? fileRead(d) : undefined,
+    read =
+      pdf?.state === "ready" && error?.code === "too_large" ? undefined : pdf;
   const why =
     read && (error?.code === "unsupported" || error?.code === "too_large")
       ? read.state === "failed"
