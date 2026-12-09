@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MOCK_REMINDERS_SECRET } from "../../mock/env";
-import { after, first } from "../../mock/reminder-schedule";
+import { after, first, zoneOf } from "../../mock/reminder-schedule";
 import {
   handleReminders,
   mockReminders,
@@ -68,6 +68,33 @@ describe("the backend's addresses", () => {
   it.each(addresses.refused.map((a) => [a] as const))("refuses %j", (address) =>
     expect(normalize(address)).toBeNull(),
   );
+});
+
+// backend/reminder's Zone: a zone Go's time.LoadLocation can't load is
+// UTC, never a refusal. Intl is laxer: case and offsets.
+describe("the zone kept", () => {
+  it.each([
+    ["Europe/London", "Europe/London"],
+    [" Asia/Kolkata ", "Asia/Kolkata"],
+    ["America/St_Johns", "America/St_Johns"],
+    ["Etc/GMT+5", "Etc/GMT+5"],
+    ["US/Eastern", "US/Eastern"],
+    ["UTC", "UTC"],
+  ])("keeps %j as %j", (name, kept) => expect(zoneOf(name)).toBe(kept));
+
+  it.each([
+    ["none", ""],
+    ["spaces", "  "],
+    ["Go's Local", "Local"],
+    ["an unknown zone", "Mars/Olympus_Mons"],
+    ["a path", "../../etc/passwd"],
+    ["a name over 64 bytes", "A".repeat(65)],
+    ["another case", "europe/london"],
+    ["upper case", "EUROPE/LONDON"],
+    ["lower-case utc", "utc"],
+    ["an offset", "+05:30"],
+    ["a negative offset", "-0800"],
+  ])("keeps %s as UTC", (_, name) => expect(zoneOf(name)).toBe("UTC"));
 });
 
 describe("the first reminder", () => {
@@ -172,6 +199,17 @@ describe("the mock's door", () => {
   it("takes a create without a zone, in UTC, as the door does", () => {
     expect(remind("ada@example.com").status).toBe(200);
     expect(mockReminders()[0]).toMatchObject({ timeZone: "UTC", client: "" });
+  });
+
+  it("keeps the zone as the backend does", () => {
+    remind("ada@example.com", { time_zone: " America/New_York " });
+    remind("bea@example.com", { time_zone: "america/new_york" });
+    remind("cy@example.com", { time_zone: "+05:30" });
+    expect(mockReminders().map((r) => r.timeZone)).toEqual([
+      "America/New_York",
+      "UTC",
+      "UTC",
+    ]);
   });
 
   it("refuses an address the backend refuses", () =>

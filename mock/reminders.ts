@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MOCK_REMINDERS_SECRET } from "./env";
-import { after, first, knownZone } from "./reminder-schedule";
+import { after, first, zoneOf } from "./reminder-schedule";
 import { config, onReset } from "./state";
 
 // The reminders to try Foundry on a computer at Foundry's door (backend/services/foundry-
@@ -163,7 +163,7 @@ export function handleReminders(
     return refuse(res, 429, "rate_limited", "too many reminders this hour", {
       "Retry-After": "900",
     });
-  const zone = knownZone(body.time_zone) ? body.time_zone : "UTC";
+  const zone = zoneOf(body.time_zone);
   let next = first(now, zone);
   if (kept?.lastSentAt) {
     const earliest = after(new Date(kept.lastSentAt), MIN_GAP_DAYS, zone);

@@ -57,14 +57,41 @@ const weekend = (day: number) => {
   return d === 0 || d === 6;
 };
 
-/** Whether `zone` is a time zone the browser knows (the backend's, in effect). */
-export function knownZone(zone: string) {
+/**
+ * The zone a reminder is kept in, as backend/reminder's Zone keeps it: the
+ * name trimmed, "UTC" for none, "Local", one over 64 bytes or one Go's
+ * time.LoadLocation can't load, else the name as given. Go's names are
+ * tzdata's files, so case counts and an offset (`+05:30`) is none, though
+ * Intl takes both: a name Intl reads back only in another case, or one not
+ * starting with a letter, is refused here. A link Intl reads back as its
+ * zone (Asia/Kolkata as Asia/Calcutta, in some ICU) keeps its own name, as
+ * Go does.
+ *
+ * @example
+ * zoneOf(" Asia/Kolkata "); // "Asia/Kolkata"
+ * zoneOf("europe/london"); // "UTC"
+ * zoneOf("+05:30"); // "UTC"
+ */
+export function zoneOf(name: string): string {
+  const zone = name.trim();
+  if (
+    !zone ||
+    zone === "Local" ||
+    Buffer.byteLength(zone, "utf8") > 64 ||
+    !/^[A-Za-z]/.test(zone)
+  )
+    return "UTC";
+  let read: string;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return true;
+    read = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+    }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return "UTC";
   }
+  return read !== zone && read.toLowerCase() === zone.toLowerCase()
+    ? "UTC"
+    : zone;
 }
 
 /** The first reminder: the earliest weekday 09:00 at least an hour away. */
