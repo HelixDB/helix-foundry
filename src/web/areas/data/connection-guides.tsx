@@ -882,11 +882,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
     ),
   sqlserver: (form) => {
     const host = form.kind === "sqlserver" ? form.host : "",
+      azure = azureSqlDatabase(host),
       rds = rdsSqlServer(host),
       mi = azureManagedInstance(host);
     return (
       <>
-        {azureSqlDatabase(host) ? (
+        {azure ? (
           <>
             <p>
               Azure SQL Database takes no <code>USE</code>: connect to the app’s
@@ -975,7 +976,7 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
           (<code>ALLOW_SNAPSHOT_ISOLATION ON</code>) is read at one moment per
           table.
         </p>
-        {rds ? (
+        {azure ? null : rds ? (
           <p>
             RDS signs SQL Server’s certificate with Amazon’s RDS CA (
             <External href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/SQLServer.Concepts.General.SSL.Using.html">
@@ -987,7 +988,8 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
                 ? "the RDS CA bundle"
                 : "your region’s RDS CA bundle"}
             </External>{" "}
-            and paste it under Connection options › CA certificate.
+            and paste it under Connection options › CA certificate. An RDS
+            Proxy endpoint has a public certificate and needs none.
           </p>
         ) : mi ? (
           <p>

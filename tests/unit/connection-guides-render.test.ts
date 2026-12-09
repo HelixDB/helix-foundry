@@ -542,6 +542,8 @@ describe("database guides", () => {
     );
     expect(azure).not.toMatch(/\bUSE /);
     expect(azure).toContain("GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;");
+    expect(azure).toContain("leave the CA certificate empty");
+    expect(azure).not.toContain("give SQL Server one");
     const own = text(
       t.guide(
         t.form("sqlserver", { host: "sql.example.com", database: "sales" }),
@@ -569,6 +571,17 @@ describe("database guides", () => {
     expect(out).toContain("Type MSSQL and Source Custom");
     expect(out).toContain("your region’s RDS CA bundle");
     expect(out).not.toContain("give SQL Server one");
+    // A proxy's certificate is public: the paragraph says it needs none.
+    const proxy = text(
+      t.guide(
+        t.form("sqlserver", {
+          host: "acme.proxy-c7tj4example.eu-west-2.rds.amazonaws.com",
+        }),
+      ),
+    );
+    expect(proxy).toContain(
+      "An RDS Proxy endpoint has a public certificate and needs none.",
+    );
   });
 
   it("a Managed Instance's guide turns its public endpoint on and opens 3342", async () => {
