@@ -30,33 +30,44 @@ func TestSAPHanaCapture(t *testing.T) {
 	}
 }
 
-// Times and integers can be cursors; anything else is refused by name, as
-// is a cursor on a table a change read couldn't merge.
+// Times, integers, fixed-point DECIMALs (an ABAP change stamp) and
+// NVARCHAR(8) dates (an ABAP DATS) can be cursors; anything else is refused
+// by name, as is (at a test) a cursor on a table a change read couldn't
+// merge, which a sync reads in full instead.
 func TestSAPHanaCursorColumn(t *testing.T) {
 	for typ, want := range map[string]string{
 		"TIMESTAMP": sapHanaCursorTime, "SECONDDATE": sapHanaCursorTime, "DATE": sapHanaCursorTime, "TINYINT": sapHanaCursorInt,
-		"SMALLINT": sapHanaCursorInt, "INTEGER": sapHanaCursorInt, "BIGINT": sapHanaCursorInt, "TIME": "", "DECIMAL(10,0)": "", "NVARCHAR": "",
+		"SMALLINT": sapHanaCursorInt, "INTEGER": sapHanaCursorInt, "BIGINT": sapHanaCursorInt, "TIME": "",
+		"DECIMAL(10,0)": sapHanaCursorDecimal, "DECIMAL(21,7)": sapHanaCursorDecimal, "DECIMAL": "", "SMALLDECIMAL": "",
+		"NVARCHAR(8)": sapHanaCursorDats, "VARCHAR(8)": sapHanaCursorDats, "NVARCHAR(10)": "", "NVARCHAR": "", "NCHAR(8)": "",
 	} {
 		if got := sapHanaCursorKind(typ); got != want {
 			t.Errorf("sapHanaCursorKind(%s) = %q, want %q", typ, got, want)
 		}
 	}
 	keyed := &Table{Name: "S.T", PrimaryKey: []string{"ID"}, Columns: []Column{{Name: "ID", Type: "INTEGER"}, {Name: "AT", Type: "TIMESTAMP"},
-		{Name: "NAME", Type: "NVARCHAR"}}}
+		{Name: "NAME", Type: "NVARCHAR(40)"}, {Name: "TIMESTAMPL", Type: "DECIMAL(21,7)"}, {Name: "AEDAT", Type: "NVARCHAR(8)"}}}
 	keyless := &Table{Name: "S.E", Columns: keyed.Columns}
 	for _, c := range []struct {
 		table  *Table
 		column string
+		keyed  bool
 		want   string
 	}{
-		{keyed, "AT", ""},
-		{keyed, "ID", ""},
-		{nil, "AT", "cursor column AT names table S.T, which is not in the schemas read"},
-		{keyed, "GONE", "table S.T has no column GONE to use as its cursor"},
-		{keyed, "NAME", "cursor column NAME of table S.T is NVARCHAR; choose a TIMESTAMP, SECONDDATE, DATE or integer column"},
-		{keyless, "AT", "table S.T has no primary key"},
+		{keyed, "AT", true, ""},
+		{keyed, "ID", true, ""},
+		{keyed, "TIMESTAMPL", true, ""},
+		{keyed, "AEDAT", true, ""},
+		{nil, "AT", true, "cursor column AT names table S.T, which is not in the schemas read"},
+		{keyed, "GONE", true, "table S.T has no column GONE to use as its cursor"},
+		{keyed, "NAME", true, "cursor column NAME of table S.T is NVARCHAR(40); choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)"},
+		{keyless, "AT", true, "table S.T has no primary key"},
+		// A sync reads a table that lost its key in full, never failing
+		// every other table's.
+		{keyless, "AT", false, ""},
+		{keyless, "NAME", false, "cursor column NAME of table S.T is NVARCHAR(40)"},
 	} {
-		err := checkSAPHanaCursorColumn(c.table, "S.T", c.column)
+		err := checkSAPHanaCursorColumn(c.table, "S.T", c.column, c.keyed)
 		var invalidErr *InvalidError
 		if c.want == "" && err != nil || c.want != "" && (!errors.As(err, &invalidErr) || !strings.HasPrefix(invalidErr.Message, c.want)) {
 			t.Errorf("check %s = %v, want %q", c.column, err, c.want)
@@ -77,6 +88,10 @@ func TestSAPHanaPastCursor(t *testing.T) {
 		{"AT", "TIMESTAMP", "x", `WHERE "AT" >= CAST(TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS.FF7') AS TIMESTAMP)`, []any{"x"}},
 		{"ID", "BIGINT", "42", `WHERE "ID" > ?`, []any{int64(42)}},
 		{"ID", "INTEGER", "", `WHERE "ID" IS NOT NULL`, nil},
+		{"ID", "DECIMAL(21,7)", "20260102030405.1234567", `WHERE "ID" > CAST(? AS DECIMAL(21,7))`, []any{"20260102030405.1234567"}},
+		{"ID", "DECIMAL(15,0)", "", `WHERE "ID" IS NOT NULL`, nil},
+		{"AT", "NVARCHAR(8)", "2026-01-02 03:04:05.0000000",
+			`WHERE "AT" >= TO_NVARCHAR(TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS.FF7'), 'YYYYMMDD')`, []any{"2026-01-02 03:04:05.0000000"}},
 	} {
 		query, args := sapHanaPastCursor(table, c.column, c.typ, c.after)
 		if !strings.HasSuffix(query, c.want) || !strings.HasPrefix(query, `SELECT "ID", "AT" FROM "S"."T" WHERE `) || !slices.Equal(args, c.args) {
@@ -99,6 +114,11 @@ func TestSAPHanaUnreadableCursor(t *testing.T) {
 	for after, ok := range map[string]bool{"42": true, "-7": true, "4.2": false, "": false} {
 		if sapHanaIntegerRE.MatchString(after) != ok {
 			t.Errorf("integer cursor %q readable = %v", after, !ok)
+		}
+	}
+	for after, ok := range map[string]bool{"42": true, "-7.25": true, "20260102030405.1234567": true, ".5": true, "1E5": false, "": false, "x": false} {
+		if sapHanaDecimalRE.MatchString(after) != ok {
+			t.Errorf("decimal cursor %q readable = %v", after, !ok)
 		}
 	}
 }

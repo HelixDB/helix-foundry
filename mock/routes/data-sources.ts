@@ -5993,10 +5993,13 @@ function discoverSapHana(
         "SMALLINT",
         "INTEGER",
         "BIGINT",
-      ].includes(type)
+        "NVARCHAR(8)",
+        "VARCHAR(8)",
+      ].includes(type) &&
+      !/^DECIMAL\(\d+,\d+\)$/.test(type)
     )
       return invalid(
-        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE or integer column`,
+        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)`,
       );
     if (!t.primaryKey?.length)
       return invalid(

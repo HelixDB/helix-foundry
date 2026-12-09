@@ -2125,9 +2125,11 @@ export function ConnectionForm({
                       onChange={(e) => update("cursorColumns", e.target.value)}
                     />
                     <small className="muted">
-                      One <code>SCHEMA.TABLE</code> and its timestamp, date or
-                      integer column per line, set on every write: syncs read
-                      only the rows changed since the last.
+                      One <code>SCHEMA.TABLE</code> and its timestamp, date,
+                      integer or <code>DECIMAL</code> column (an ABAP time
+                      stamp), or <code>NVARCHAR(8)</code> date, per line, set
+                      on every write: syncs read only the rows changed since
+                      the last.
                     </small>
                   </label>
                 </>

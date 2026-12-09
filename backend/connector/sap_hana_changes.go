@@ -38,7 +38,8 @@ type sapHanaCursors struct {
 type sapHanaColumnCursor struct {
 	Column string `json:"column"`
 	// After is where the next read starts: a time as sapHanaTimeFormat
-	// writes it, or an integer; empty while an integer column holds no value.
+	// writes it, or a number as TO_VARCHAR prints it; empty while a number
+	// column holds no value.
 	After string `json:"after,omitempty"`
 }
 
@@ -51,33 +52,55 @@ const (
 	// sapHanaCursorInt is an integer column, read past its highest value
 	// of the last read.
 	sapHanaCursorInt = "int"
+	// sapHanaCursorDecimal is a fixed-point DECIMAL(p,s), such as an ABAP
+	// TIMESTAMP (DEC 15) or TIMESTAMPL (DEC 21,7) change stamp, read past its
+	// highest value of the last read, compared exactly as a DECIMAL.
+	sapHanaCursorDecimal = "decimal"
+	// sapHanaCursorDats is an NVARCHAR(8) or VARCHAR(8) holding an ABAP DATS
+	// date as YYYYMMDD, read from the day of sapHanaCursorTime's bound.
+	sapHanaCursorDats = "dats"
 )
 
+// sapHanaFixedDecimalRE is a DECIMAL's type as Discover writes it with its
+// precision and scale; a floating-point DECIMAL has none.
+var sapHanaFixedDecimalRE = regexp.MustCompile(`^DECIMAL\(\d+,\d+\)$`)
+
 func sapHanaCursorKind(typ string) string {
-	switch typ {
-	case "TIMESTAMP", "SECONDDATE", "DATE":
+	switch {
+	case typ == "TIMESTAMP", typ == "SECONDDATE", typ == "DATE":
 		return sapHanaCursorTime
-	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT":
+	case typ == "TINYINT", typ == "SMALLINT", typ == "INTEGER", typ == "BIGINT":
 		return sapHanaCursorInt
+	case sapHanaFixedDecimalRE.MatchString(typ):
+		return sapHanaCursorDecimal
+	case typ == "NVARCHAR(8)", typ == "VARCHAR(8)":
+		return sapHanaCursorDats
 	}
 	return ""
 }
+
+// sapHanaCursorChoices names the columns sapHanaCursorKind takes, for a
+// refusal.
+const sapHanaCursorChoices = "choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)"
 
 // sapHanaTimeFormat is how a time cursor is written and read, to SAP
 // HANA's 100 ns.
 const sapHanaTimeFormat = "YYYY-MM-DD HH24:MI:SS.FF7"
 
-// sapHanaIntegerRE is an integer as TO_VARCHAR prints one, and
-// sapHanaTimeRE a time as sapHanaTimeFormat writes it.
+// sapHanaIntegerRE is an integer as TO_VARCHAR prints one,
+// sapHanaDecimalRE a fixed-point DECIMAL, and sapHanaTimeRE a time as
+// sapHanaTimeFormat writes it.
 var (
 	sapHanaIntegerRE = regexp.MustCompile(`^-?\d+$`)
+	sapHanaDecimalRE = regexp.MustCompile(`^-?(\d+\.?\d*|\.\d+)$`)
 	sapHanaTimeRE    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{7}$`)
 )
 
-// checkSAPHanaCursorColumn refuses a cursor column the table lacks, that a
-// change read can't compare, or on a table without a primary key, whose
-// changes can't be merged. A nil t is a table the schemas read lack.
-func checkSAPHanaCursorColumn(t *Table, table, column string) error {
+// checkSAPHanaCursorColumn refuses a cursor column the table lacks or that
+// a change read can't compare, and (when keyed, for a test) one on a table
+// without a primary key, whose changes can't be merged: a sync reads such a
+// table in full instead. A nil t is a table the schemas read lack.
+func checkSAPHanaCursorColumn(t *Table, table, column string, keyed bool) error {
 	if t == nil {
 		return invalid("cursor column %s names table %s, which is not in the schemas read", column, table)
 	}
@@ -85,8 +108,8 @@ func checkSAPHanaCursorColumn(t *Table, table, column string) error {
 	case typ == "":
 		return invalid("table %s has no column %s to use as its cursor", table, column)
 	case sapHanaCursorKind(typ) == "":
-		return invalid("cursor column %s of table %s is %s; choose a TIMESTAMP, SECONDDATE, DATE or integer column", column, table, typ)
-	case len(t.PrimaryKey) == 0:
+		return invalid("cursor column %s of table %s is %s; "+sapHanaCursorChoices, column, table, typ)
+	case keyed && len(t.PrimaryKey) == 0:
 		return invalid("table %s has no primary key, so its changes can't be followed: add one (ALTER TABLE … ADD PRIMARY KEY) or remove its cursor column", table)
 	}
 	return nil
@@ -131,12 +154,12 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 		typ := cursorColumnType(t, column)
 		kind := sapHanaCursorKind(typ)
 		if kind == "" {
-			return nil, invalid("cursor column %s of table %s is missing or can't be compared; choose a TIMESTAMP, SECONDDATE, DATE or integer column", column, t.Name)
+			return nil, invalid("cursor column %s of table %s is missing or can't be compared; "+sapHanaCursorChoices, column, t.Name)
 		}
 		name := sapHanaTableName(t.Name)
 		cursor := sapHanaColumnCursor{Column: column, After: bound}
 		old, seen := prev.Tables[t.Name]
-		if kind == sapHanaCursorInt {
+		if kind == sapHanaCursorInt || kind == sapHanaCursorDecimal {
 			var highest sql.NullString
 			if err := conn.QueryRowContext(ctx, "SELECT TO_VARCHAR(MAX("+sapHanaIdentifier(column)+")) FROM "+name).Scan(&highest); err != nil {
 				return nil, sapHanaReadFailure(err, "the highest "+column+" of "+t.Name)
@@ -154,7 +177,8 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 		case !seen || old.Column != column:
 			w.Reset(t.Name, "cursor column changed")
 		case kind == sapHanaCursorInt && old.After != "" && !sapHanaIntegerRE.MatchString(old.After),
-			kind == sapHanaCursorTime && !sapHanaTimeRE.MatchString(old.After):
+			kind == sapHanaCursorDecimal && old.After != "" && !sapHanaDecimalRE.MatchString(old.After),
+			(kind == sapHanaCursorTime || kind == sapHanaCursorDats) && !sapHanaTimeRE.MatchString(old.After):
 			w.Reset(t.Name, "cursor unreadable")
 		default:
 			query, args := sapHanaPastCursor(t, column, typ, old.After)
@@ -168,17 +192,23 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 
 // sapHanaPastCursor is the read of t's rows whose column reached after. A
 // time bound is cast to the column's own type, which only moves it earlier
-// (a DATE to its day), so a read never starts late.
+// (a DATE to its day, a DATS to YYYYMMDD of its day), so a read never starts
+// late; a DECIMAL bound is cast to the column's DECIMAL(p,s), compared
+// exactly.
 //
 //	sapHanaPastCursor(t, "UPDATED_AT", "TIMESTAMP", "2026-01-02 03:04:05.0000000")
 //	// SELECT … WHERE "UPDATED_AT" >= CAST(TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS.FF7') AS TIMESTAMP)
 func sapHanaPastCursor(t Table, column, typ, after string) (string, []any) {
 	query := "SELECT " + sapHanaSelectList(t) + " FROM " + sapHanaTableName(t.Name) + " WHERE " + sapHanaIdentifier(column)
-	switch {
-	case sapHanaCursorKind(typ) == sapHanaCursorTime:
+	switch kind := sapHanaCursorKind(typ); {
+	case kind == sapHanaCursorTime:
 		return query + " >= CAST(TO_TIMESTAMP(?, '" + sapHanaTimeFormat + "') AS " + typ + ")", []any{after}
+	case kind == sapHanaCursorDats:
+		return query + " >= TO_NVARCHAR(TO_TIMESTAMP(?, '" + sapHanaTimeFormat + "'), 'YYYYMMDD')", []any{after}
 	case after == "":
 		return query + " IS NOT NULL", nil
+	case kind == sapHanaCursorDecimal:
+		return query + " > CAST(? AS " + typ + ")", []any{after}
 	}
 	v, _ := strconv.ParseInt(after, 10, 64) // cursorChanges resets a table whose bound isn't one
 	return query + " > ?", []any{v}

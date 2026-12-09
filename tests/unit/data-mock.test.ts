@@ -2753,8 +2753,12 @@ describe("testing and creating", () => {
     expect(
       test(hana({ cursorColumns: { "sales.orders": "status" } })).message,
     ).toBe(
-      "cursor column STATUS of table SALES.ORDERS is NVARCHAR; choose a TIMESTAMP, SECONDDATE, DATE or integer column",
+      "cursor column STATUS of table SALES.ORDERS is NVARCHAR; choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)",
     );
+    // A fixed-point DECIMAL, such as an ABAP time stamp, is a cursor.
+    expect(
+      test(hana({ cursorColumns: { "sales.orders": "total" } })).status,
+    ).toBe(200);
     expect(
       test(hana({ cursorColumns: { "SALES.NOPE": "ID" } })).message,
     ).toContain("which is not in the schemas read");
