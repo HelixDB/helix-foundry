@@ -1842,9 +1842,12 @@ export type OntologyGenerationStop =
 
 /**
  * v1OntologyGenerationProgress: what a draft's agent turn has done against
- * its caps. A turn that stops short of them by its time, its steps, the
- * model's context or a model failure goes on by itself, up to maxContinues
- * times, within the same caps on spend and steps.
+ * its caps, which the generation's turns share. A turn that stops for the
+ * model's context, evidence still being gathered, an unfinished draft or a
+ * model failure another try may clear goes on by itself, up to
+ * maxContinues times, while a tenth of the generation's spend, steps and
+ * time is left. A turn stopped by its spend, steps or time has used what
+ * the generation had left, so it doesn't.
  */
 export type OntologyGenerationProgress = {
   phase?: OntologyGenerationPhase;

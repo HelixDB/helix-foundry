@@ -16395,7 +16395,7 @@
           "format": "date-time"
         }
       },
-      "description": "OntologyGenerationProgress is what a draft's agent turn has done against\nits caps. A turn that stops short of them by its wall time, its steps, the\nmodel's context or a model failure another try may clear goes on by\nitself, up to max_continues times, within the same caps on spend and\nsteps: continues counts them."
+      "description": "OntologyGenerationProgress is what a draft's agent turn has done against\nits caps, which the generation's turns share. A turn that stops for the\nmodel's context, evidence still being gathered, an unfinished draft or a\nmodel failure another try may clear goes on by itself, up to\nmax_continues times, while a tenth of the generation's spend, steps and\ntime is left: continues counts them. A turn stopped by its spend, steps\nor time has used what the generation had left, so it doesn't."
     },
     "v1OntologyGenerationQuestion": {
       "type": "object",

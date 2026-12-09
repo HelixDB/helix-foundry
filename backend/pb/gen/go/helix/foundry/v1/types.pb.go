@@ -9653,10 +9653,12 @@ func (x *OntologyGeneration) GetContinuedFromGenerationId() string {
 }
 
 // OntologyGenerationProgress is what a draft's agent turn has done against
-// its caps. A turn that stops short of them by its wall time, its steps, the
-// model's context or a model failure another try may clear goes on by
-// itself, up to max_continues times, within the same caps on spend and
-// steps: continues counts them.
+// its caps, which the generation's turns share. A turn that stops for the
+// model's context, evidence still being gathered, an unfinished draft or a
+// model failure another try may clear goes on by itself, up to
+// max_continues times, while a tenth of the generation's spend, steps and
+// time is left: continues counts them. A turn stopped by its spend, steps
+// or time has used what the generation had left, so it doesn't.
 type OntologyGenerationProgress struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

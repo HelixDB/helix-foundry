@@ -22,7 +22,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
   it("is 4.39.0, the engine that takes declared unique keys, says a provider's refusals and caps a question's reads", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.39.0 sha256:eef384e55a451e22");
+    expect(AGENT_CONTRACT_VERSION).toBe("4.39.0 sha256:7996ccbf5248b9cb");
   });
 
   it("takes asked_at for as_of, and refuses as_of", () => {
