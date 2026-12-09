@@ -4446,9 +4446,9 @@ describe("the S3 layout port", () => {
     // drops the archived files' rows.
     expect(
       tables(
-        "t/2026-01.csv",
-        { key: "t/2026-02.csv", size: 10, archived: true },
-        { key: "t/2026-03.csv", size: 10, archived: true },
+        "t/a.csv",
+        { key: "t/b.csv", size: 10, archived: true },
+        { key: "t/c.csv", size: 10, archived: true },
       ),
     ).toEqual({
       datasets: [],
@@ -4460,6 +4460,31 @@ describe("the S3 layout port", () => {
         },
       ],
     });
+    // An archived file never splits its folder: the table synced before
+    // stays listed, skipped, so a sync fails rather than pruning it.
+    expect(
+      tables("sales/orders-2026-01.csv", {
+        key: "sales/legacy.csv",
+        size: 10,
+        archived: true,
+      }),
+    ).toEqual({
+      datasets: [],
+      skipped: [
+        {
+          name: "sales",
+          reason:
+            "1 file is archived in Glacier; restore it or choose a narrower folder",
+        },
+      ],
+    });
+    // A folder with nothing readable keeps its archived files' families.
+    expect(
+      tables(
+        { key: "cold/orders.csv", size: 10, archived: true },
+        { key: "cold/users.csv", size: 10, archived: true },
+      ).skipped.map((s) => s.name),
+    ).toEqual(["cold/orders", "cold/users"]);
     const long = "t".repeat(256);
     expect(tables(`${long}.csv`).skipped).toEqual([
       { name: long, reason: "name too long" },

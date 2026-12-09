@@ -152,9 +152,15 @@ export function layout(
     });
   }
 
+  // A folder's families are its readable files'; archived ones count only
+  // in a folder with none, so an archived file joins its folder's table.
+  const readable = new Set(
+    placed.filter((p) => !p.file.archived).map((p) => p.dir),
+  );
   const families = new Map<string, Set<string>>();
   for (const p of placed)
-    families.set(p.dir, (families.get(p.dir) || new Set()).add(p.family));
+    if (!p.file.archived || !readable.has(p.dir))
+      families.set(p.dir, (families.get(p.dir) || new Set()).add(p.family));
   const tables = new Map<string, Placed[]>();
   for (const p of placed) {
     const several = families.get(p.dir)!.size > 1;

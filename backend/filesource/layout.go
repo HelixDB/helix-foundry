@@ -68,7 +68,9 @@ var (
 //   - a table is named by its folder, without Hive and date-only segments,
 //     and the file's name family (the stem without digits, UUIDs and words
 //     like part or chunk); a folder holding one family is one table, and a
-//     folder holding several gives each its own "folder/family" table;
+//     folder holding several gives each its own "folder/family" table; an
+//     archived file's family counts only in a folder with no readable file,
+//     so archiving a file never renames its folder's tables;
 //   - a table holding an archived file, mixing formats, or whose name is over
 //     [MaxTableName] bytes, is skipped by name: read without its archived
 //     files, a table would lose their rows.
@@ -105,8 +107,21 @@ func Layout(prefix, fallback string, objs []Listed) ([]Dataset, []Skipped) {
 		entries = append(entries, entry{obj: o, dir: dir, family: family(stem), format: formatExts[ext], lake: findLake(lakes, rel)})
 	}
 
+	// A folder's families are its readable files'; archived ones count only
+	// in a folder with none. Archiving a file then never renames or splits
+	// its folder's tables: it joins the table its folder already has, which
+	// is skipped whole rather than vanishing from the listing.
+	readable := map[string]bool{}
+	for _, e := range entries {
+		if !e.obj.Archived {
+			readable[e.dir] = true
+		}
+	}
 	families := map[string]map[string]bool{}
 	for _, e := range entries {
+		if e.obj.Archived && readable[e.dir] {
+			continue
+		}
 		if families[e.dir] == nil {
 			families[e.dir] = map[string]bool{}
 		}

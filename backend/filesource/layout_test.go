@@ -90,6 +90,33 @@ func TestLayoutDetails(t *testing.T) {
 			{"cold", "1 file is archived in Glacier; restore it or choose a narrower folder"},
 		}, skipped)
 	})
+	// An archived file joins its folder's table: counted as a family of its
+	// own, it would split the folder and the table synced before would
+	// vanish from the listing, so a sync would prune it rather than fail.
+	t.Run("an archived file joins its folder's table", func(t *testing.T) {
+		objs := listed("archive/old.csv", "archive/new.csv")
+		objs[0].Archived = true
+		tables, skipped := Layout("e2e/", "e2e", objs)
+		require.Empty(t, tables)
+		require.Equal(t, []Skipped{{"archive", "1 file is archived in Glacier; restore it or choose a narrower folder"}}, skipped)
+
+		objs = listed("sales/orders-2026-01.csv", "sales/orders-2026-02.csv", "sales/legacy.csv")
+		objs[2].Archived = true
+		tables, skipped = Layout("e2e/", "e2e", objs)
+		require.Empty(t, tables)
+		require.Equal(t, []Skipped{{"sales", "1 file is archived in Glacier; restore it or choose a narrower folder"}}, skipped)
+	})
+	t.Run("archived files of a folder with no readable one keep their families", func(t *testing.T) {
+		objs := listed("cold/orders.csv", "cold/users.csv", "mixed/orders.csv", "mixed/users.csv", "mixed/legacy.csv")
+		objs[0].Archived, objs[1].Archived, objs[4].Archived = true, true, true
+		tables, skipped := Layout("e2e/", "e2e", objs)
+		require.Equal(t, []string{"mixed/orders", "mixed/users"}, tableNames(tables))
+		require.Equal(t, []Skipped{
+			{"cold/orders", "1 file is archived in Glacier; restore it or choose a narrower folder"},
+			{"cold/users", "1 file is archived in Glacier; restore it or choose a narrower folder"},
+			{"mixed/legacy", "1 file is archived in Glacier; restore it or choose a narrower folder"},
+		}, skipped)
+	})
 	t.Run("an archived file of an unsupported type is skipped by key", func(t *testing.T) {
 		objs := listed("t/a.csv", "t/notes.xlsx")
 		objs[1].Archived = true
