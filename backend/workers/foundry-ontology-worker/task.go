@@ -83,16 +83,16 @@ type lane struct {
 
 // lanes are the worker's queues: foundry.ontology.concurrency drafts at
 // once and, with revision_lane, a revision (an edit's preview or save)
-// beside them, so an edit never waits behind drafts; without it, revisions
-// take the drafts' slots, so the worker runs no more than concurrency
-// attempts in all.
+// beside them, so an edit never waits behind drafts; without it, one lane
+// of concurrency slots takes whichever generation of either kind has been
+// due longest, so the worker runs no more than concurrency attempts in all
+// and neither kind waits behind the other.
 func lanes(cfg config.OntologyConfig) []lane {
-	drafts := make(chan struct{}, max(cfg.Concurrency, 1))
-	revisions := drafts
-	if cfg.RevisionLane {
-		revisions = make(chan struct{}, 1)
+	slots := make(chan struct{}, max(cfg.Concurrency, 1))
+	if !cfg.RevisionLane {
+		return []lane{{kind: model.OntologyAnyLane, slots: slots}}
 	}
-	return []lane{{kind: model.OntologyDraftLane, slots: drafts}, {kind: model.OntologyRevisionLane, slots: revisions}}
+	return []lane{{kind: model.OntologyDraftLane, slots: slots}, {kind: model.OntologyRevisionLane, slots: make(chan struct{}, 1)}}
 }
 
 // Task drafts queued ontologies with the ontology agent, up to

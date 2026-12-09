@@ -185,7 +185,8 @@ FROM foundry_ontology_generations WHERE ontology_id=? ORDER BY created_at DESC, 
 	return scanAll(rows, scanOntologyGeneration)
 }
 
-// ClaimOntologyGeneration leases the oldest due generation of lane to
+// ClaimOntologyGeneration leases the oldest due generation of lane (of
+// either kind for model.OntologyAnyLane) to
 // workerID: a queued one whose retry time has come, or a running one whose
 // lease expired. Nil means none is due. One that was answered, or continues
 // a turn, comes with its TurnState. One waiting for answers is never due.
@@ -196,9 +197,9 @@ func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, 
 		gen, err := scanOntologyGeneration(tx.QueryRowContext(ctx, "SELECT "+columns+`
 FROM foundry_ontology_generations
 WHERE ((status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6)))
-  AND (JSON_EXTRACT(input, '$.revise') IS NOT NULL) = ?
+  AND (? OR (JSON_EXTRACT(input, '$.revise') IS NOT NULL) = ?)
 ORDER BY next_attempt_at, id
-LIMIT 1 FOR UPDATE SKIP LOCKED`, lane == model.OntologyRevisionLane))
+LIMIT 1 FOR UPDATE SKIP LOCKED`, lane == model.OntologyAnyLane, lane == model.OntologyRevisionLane))
 		if err != nil {
 			return nil, "", err
 		}

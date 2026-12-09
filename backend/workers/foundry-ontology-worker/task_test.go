@@ -48,6 +48,8 @@ type queue struct {
 	askedBefore time.Time
 	// progress is what each generation's attempts reported, in order.
 	progress map[string][]model.OntologyGenerationProgress
+	// claimed are the generations claimed, in order.
+	claimed []string
 }
 
 func (q *queue) ListOntologyGenerationsAskedBefore(_ context.Context, asked time.Time, limit int) ([]*model.OntologyGeneration, error) {
@@ -89,18 +91,19 @@ func (q *queue) SumFoundryGraphJobSpend(_ context.Context, _ string, since time.
 }
 
 // ClaimOntologyGeneration hands out the lane's first pending generation:
-// revisions in theirs, drafts in the other.
+// revisions in theirs, drafts in the other, either in the one lane.
 func (q *queue) ClaimOntologyGeneration(_ context.Context, _ string, _ time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	i := slices.IndexFunc(q.pending, func(gen *model.OntologyGeneration) bool {
-		return (gen.Input.Revise != nil) == (lane == model.OntologyRevisionLane)
+		return lane == model.OntologyAnyLane || (gen.Input.Revise != nil) == (lane == model.OntologyRevisionLane)
 	})
 	if i < 0 {
 		return nil, nil
 	}
 	next := q.pending[i]
 	q.pending = slices.Delete(q.pending, i, i+1)
+	q.claimed = append(q.claimed, next.ID)
 	return next, nil
 }
 
@@ -645,9 +648,10 @@ func TestFoundryOntologyWorkerLanes(t *testing.T) {
 	}
 
 	// A hosted replica, sized for one attempt at a time, runs a revision
-	// only once its draft is done.
+	// only once its draft is done, and a revision due before a draft first:
+	// one lane takes either kind, the one due longest first.
 	t.Run("a revision takes a draft's slot without a lane", func(t *testing.T) {
-		q := newQueue(draft("d1"), revision)
+		q := newQueue(draft("d1"), revision, draft("d2"))
 		release := make(chan struct{})
 		started := make(chan string, 2)
 		task := newTask(q, func(_ context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error) {
@@ -668,13 +672,16 @@ func TestFoundryOntologyWorkerLanes(t *testing.T) {
 		_, revised := q.outcomes["rev"]
 		left := len(q.pending)
 		q.mu.Unlock()
-		if revised || left != 1 {
+		if revised || left != 2 {
 			t.Fatalf("revised %v, %d left", revised, left)
 		}
 		close(release)
 		task.settle(context.Background())
-		if len(q.outcomes) != 2 {
+		if len(q.outcomes) != 3 {
 			t.Fatalf("outcomes = %+v", q.outcomes)
+		}
+		if want := []string{"d1", "rev", "d2"}; !slices.Equal(q.claimed, want) {
+			t.Fatalf("claimed %v, want %v", q.claimed, want)
 		}
 	})
 }

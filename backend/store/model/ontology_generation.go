@@ -70,9 +70,10 @@ type OntologyGeneration struct {
 	Continuable bool
 }
 
-// OntologyGenerationLane is which of the ontology worker's queues a
-// generation waits in, so an edit's preview or save never waits behind
-// drafts.
+// OntologyGenerationLane is which of the ontology worker's queues a claim
+// takes a generation from: with foundry.ontology.revision_lane, drafts and
+// revisions apart, so an edit's preview or save never waits behind drafts;
+// without it, both in one.
 type OntologyGenerationLane int
 
 const (
@@ -80,6 +81,9 @@ const (
 	OntologyDraftLane OntologyGenerationLane = iota
 	// OntologyRevisionLane is revisions (Input.Revise).
 	OntologyRevisionLane
+	// OntologyAnyLane is drafts and revisions together, the one due longest
+	// first.
+	OntologyAnyLane
 )
 
 // OntologyGenerationPhase is what a generation's turn is doing, from the

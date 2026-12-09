@@ -78,6 +78,36 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("B"), perHour), "a finished generation no longer blocks the next")
 	})
 
+	// Drafts and revisions wait apart in their lanes, or together in the one
+	// lane, the one due longest first.
+	t.Run("claims by lane", func(t *testing.T) {
+		ctx := context.Background()
+		for _, tc := range []struct {
+			lanes []model.OntologyGenerationLane
+			want  []string
+		}{
+			{[]model.OntologyGenerationLane{model.OntologyDraftLane, model.OntologyRevisionLane}, []string{"L2", "L1"}},
+			{[]model.OntologyGenerationLane{model.OntologyAnyLane, model.OntologyAnyLane}, []string{"L1", "L2"}},
+		} {
+			db := newStore(t)
+			revision := newGeneration("L1")
+			revision.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L1").ID
+			revision.Input.BaseVersionID = ""
+			revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), DryRun: true,
+				Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+			require.NoError(t, db.EnqueueOntologyGeneration(ctx, revision, perHour))
+			draft := newGeneration("L2")
+			draft.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L2").ID
+			require.NoError(t, db.EnqueueOntologyGeneration(ctx, draft, perHour))
+			for i, lane := range tc.lanes {
+				claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, lane)
+				require.NoError(t, err)
+				require.NotNil(t, claimed)
+				assert.Equal(t, id26("GEN-"+tc.want[i]), claimed.ID)
+			}
+		}
+	})
+
 	// Generations spend on the model whatever becomes of them, so every one
 	// started in the last hour counts, across the workspace's ontologies.
 	t.Run("caps the generations a workspace starts in an hour", func(t *testing.T) {

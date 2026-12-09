@@ -771,11 +771,11 @@ type AskConfig struct {
 	MaxUSD      float64 `koanf:"max_usd"`
 	MaxSteps    int     `koanf:"max_steps"`
 	MaxWallSecs int     `koanf:"max_wall_secs"`
-	// MaxReads caps the reads one question makes (the agent's
-	// limits.max_reads, contract 4.39.0): each read tool call counts one
-	// (find_entities, get_entity, query, helix_query, search_sections,
-	// read_section and the others), so a question answers in a few reads
-	// rather than reading around it.
+	// MaxReads caps the reads of the graph one question makes (the agent's
+	// limits.max_reads, contract 4.39.0): each call of a tool that reads the
+	// graph counts one (find_entities, get_entity, query, helix_query and the
+	// others; search_sections and read_section don't count), so a question
+	// answers in a few reads rather than reading around it.
 	MaxReads int `koanf:"max_reads"`
 	// ReadWallMS and ReadScanEntities cap each read of the graph a question
 	// makes (the agent's limits.read: wall_ms and scan_entities): its wall
@@ -1464,9 +1464,9 @@ type OntologyConfig struct {
 	Concurrency int `koanf:"concurrency"`
 	// RevisionLane runs revisions (an edit's preview or save) in a lane of
 	// their own, one at a time beside the drafts, so an edit never waits
-	// behind a draft; the agent then needs a turn for it. Off, revisions
-	// share the drafts' Concurrency slots, as a hosted replica sized for one
-	// attempt at a time runs them.
+	// behind a draft; the agent then needs a turn for it. Off, drafts and
+	// revisions share the Concurrency slots, the one due longest first, as a
+	// hosted replica sized for one attempt at a time runs them.
 	RevisionLane bool        `koanf:"revision_lane"`
 	Agent        AgentConfig `koanf:"agent"`
 }
