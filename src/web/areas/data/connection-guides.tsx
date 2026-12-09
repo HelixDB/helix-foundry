@@ -1556,8 +1556,9 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         again whenever its files change.
       </p>
       <p>
-        A connection reads up to 10,000 files and 200 tables. Files in Glacier
-        or Deep Archive aren’t read until restored.
+        A connection reads up to 10,000 files and 200 tables. A table with a
+        file in Glacier, Deep Archive or an Intelligent-Tiering archive tier
+        isn’t read until that file is restored or removed.
       </p>
       {!LOCAL && (
         <p>
