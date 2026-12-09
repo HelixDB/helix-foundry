@@ -489,7 +489,8 @@ CREATE PUBLICATION %s FOR TABLE events;`, publication))
 		// Beside a published table, the partitioned one falls back and Test says why.
 		seedPostgres(t, schema, fmt.Sprintf("CREATE TABLE plain (id INT PRIMARY KEY); ALTER PUBLICATION %s ADD TABLE plain", publication))
 		d, err := discoverDatabase(t, postgresTestKind(), settings, "helix")
-		if err != nil || len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "carries events only through their partitions") {
+		if err != nil || len(d.Warnings) != 2 || !strings.Contains(d.Warnings[0], "carries events only through their partitions") ||
+			!strings.HasPrefix(d.Warnings[1], "partitions aren't read as tables of their own") {
 			t.Fatalf("Discover = (%v, %v)", d.Warnings, err)
 		}
 		seedPostgres(t, schema, fmt.Sprintf("ALTER PUBLICATION %s SET (publish_via_partition_root = true)", publication))

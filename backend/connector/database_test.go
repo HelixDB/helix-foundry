@@ -272,6 +272,13 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 		if got := tableNames(d); !slices.Equal(got, []string{"customers", "events", "fresh", "notes", "orders"}) {
 			t.Fatalf("tables = %v, want no partitions", got)
 		}
+		// A test names the partitions it leaves out, which a connection
+		// that read them before no longer reads.
+		left := "partitions aren't read as tables of their own, since their partitioned tables read their rows: " +
+			"events_high, events_high_a, events_high_b, events_later, events_low, and 1 more. One a connection read before is read no longer; choose it by name to keep it"
+		if !slices.Equal(d.Warnings, []string{left}) {
+			t.Fatalf("warnings = %q", d.Warnings)
+		}
 		events, fresh, customers := findTable(t, d, "events"), findTable(t, d, "fresh"), findTable(t, d, "customers")
 		if events.EstimatedRows == nil || *events.EstimatedRows != 175 || fresh.EstimatedRows != nil || customers.EstimatedRows != nil {
 			t.Fatalf("estimates: events %v, fresh %v, customers %v", events.EstimatedRows, fresh.EstimatedRows, customers.EstimatedRows)
@@ -283,7 +290,7 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 			t.Fatal(err)
 		}
 		high, later := findTable(t, d, "events_high"), findTable(t, d, "events_later")
-		if high.EstimatedRows == nil || *high.EstimatedRows != 75 || later.EstimatedRows != nil || slices.Contains(tableNames(d), "events_low") {
+		if high.EstimatedRows == nil || *high.EstimatedRows != 75 || later.EstimatedRows != nil || slices.Contains(tableNames(d), "events_low") || len(d.Warnings) != 0 {
 			t.Fatalf("chosen partitions: %v, events_high %v, events_later %v", tableNames(d), high.EstimatedRows, later.EstimatedRows)
 		}
 		// A partition a cursor column names is listed under every table, so
@@ -296,6 +303,11 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 		}
 		if got := tableNames(d); !slices.Equal(got, []string{"customers", "events", "events_later", "fresh", "notes", "orders"}) {
 			t.Fatalf("tables with a partition's cursor column = %v", got)
+		}
+		left = "partitions aren't read as tables of their own, since their partitioned tables read their rows: " +
+			"events_high, events_high_a, events_high_b, events_low, fresh_all. One a connection read before is read no longer; choose it by name to keep it"
+		if !slices.Equal(d.Warnings, []string{left}) {
+			t.Fatalf("warnings with a partition's cursor column = %q", d.Warnings)
 		}
 	})
 	// The server's own refusal is worded by its SQLSTATE.

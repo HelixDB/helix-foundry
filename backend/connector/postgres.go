@@ -7,6 +7,7 @@ import (
 	"net"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -106,8 +107,10 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	// partitions' known ones summed, at any depth, unknown when none is known.
 	// A partition is listed only when the settings name it (a chosen table
 	// or a cursor column's): its parent reads its rows already, so every
-	// table read would copy each row twice.
+	// table read would copy each row twice. A test of every table names the
+	// ones left out, since a connection that read one before no longer does.
 	tables := newTableSet()
+	var partitions []string
 	if err := pgRows(ctx, conn, `SELECT t.table_name, COALESCE(c.relispartition, false), (CASE
   WHEN c.relkind = 'p' THEN (
     WITH RECURSIVE tree(relid) AS (
@@ -128,6 +131,7 @@ WHERE t.table_schema=$1 AND t.table_type='BASE TABLE'`, []any{s.Schema}, func(r 
 			return err
 		}
 		if partition && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "" {
+			partitions = append(partitions, name)
 			return nil
 		}
 		tables.table(name).EstimatedRows = estimate
@@ -192,10 +196,19 @@ ORDER BY c.relname, con.conname, k.ord`, []any{s.Schema}, func(r pgx.Rows) error
 		return Discovery{}, connectFailure(err)
 	}
 	d, err := tables.discovery(s.Tables)
-	if err != nil || s.CDC == nil && len(s.CursorColumns) == 0 {
-		return d, err
+	if err == nil && (s.CDC != nil || len(s.CursorColumns) > 0) {
+		d, err = k.discoverFollowing(ctx, conn, src, s, d)
 	}
-	return k.discoverFollowing(ctx, conn, src, s, d)
+	if err == nil && !src.ForSync && len(s.Tables) == 0 && len(partitions) > 0 {
+		slices.Sort(partitions)
+		named := partitions
+		if len(named) > 5 {
+			named = append(slices.Clone(named[:5]), fmt.Sprintf("and %d more", len(partitions)-5))
+		}
+		d.Warnings = append(d.Warnings, "partitions aren't read as tables of their own, since their partitioned tables read their rows: "+
+			strings.Join(named, ", ")+". One a connection read before is read no longer; choose it by name to keep it")
+	}
+	return d, err
 }
 
 // discoverFollowing checks what a change read needs and records, in the
