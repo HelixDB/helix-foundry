@@ -406,9 +406,11 @@ func (k *calcomKind) list(ctx context.Context, key, path, version string, query 
 	return page, true, nil
 }
 
-// get sends one paced request with the version header its endpoint needs. A
-// rejected key and a spent rate limit are refused here, the limit with when
-// Cal.com lifts it, so the sync retries rather than failing for good.
+// get sends one paced request with the version header its endpoint needs.
+// fetch waits out a key's block (its reset header, a minute); a rejected
+// key, and a limit that outlasts the retries, are refused here, the limit
+// with when Cal.com lifts it, so the sync retries then rather than failing
+// for good.
 func (k *calcomKind) get(ctx context.Context, key, path, version string, query url.Values) (int, []byte, error) {
 	key = strings.TrimSpace(key)
 	target := k.base + path
