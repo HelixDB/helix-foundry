@@ -780,7 +780,9 @@ func (f *tableFailure) Unwrap() error { return f.err }
 //   - changes that took the table over the limit owe a reconcile, which
 //     says whether it still is, unless its last full read already stopped
 //     at the limit: its snapshot then waits for that interval, missing
-//     what changed meanwhile, as it misses what is past the limit.
+//     what changed meanwhile, as it misses what is past the limit. A
+//     pushed table has no interval: the first merge that fits again owes
+//     it a reconcile (mergeTable), which reads those changes back.
 //
 // A followed table with no snapshot can't fail alone: nothing stored would
 // say the cursor covers it, so every later sync would read the whole
@@ -1304,11 +1306,23 @@ func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapsh
 	if err := r.docs.finish(ctx, table.Name, key, pairs); err != nil {
 		return err
 	}
+	reconciledAt := prev.ReconciledAt
+	// A pushed table whose last full read stopped at a limit dropped every
+	// merge that went over it (failTable), and is never reconciled: the
+	// first merge that fits again owes it the full read that brings those
+	// arrivals back, before it is published, since the snapshot's write
+	// keeps a stored reconciled_at it isn't given.
+	if _, pushed := r.kind.(connector.Pushed); pushed && overLimit(prev) {
+		if err := s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, table.Name, r.sync.ID, nil, leaseOwner(r.sync)); err != nil {
+			return published(err, "owe table "+table.Name+" a reconcile")
+		}
+		reconciledAt = nil
+	}
 	row := &model.ConnectorTable{
 		ID: id.New(), ConnectorID: r.sync.ConnectorID, WorkspaceID: r.sync.WorkspaceID, TableName: table.Name,
 		Columns: columns, PrimaryKey: prev.PrimaryKey, ForeignKeys: prev.ForeignKeys,
 		RowCount: w.Rows(), SyncID: r.sync.ID, SyncedAt: s.now(), ContentDigest: snapshot.Digest(pairs, len(key) > 0),
-		ReconciledAt: prev.ReconciledAt,
+		ReconciledAt: reconciledAt,
 	}
 	batch := r.batch(table.Name, model.ConnectorChangesBatch)
 	batch.Inserts, batch.Updates, batch.Deletes = counts.Inserts, counts.Updates, counts.Deletes

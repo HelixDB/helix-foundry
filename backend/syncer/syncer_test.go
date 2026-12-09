@@ -1891,6 +1891,59 @@ func TestSyncerPushed(t *testing.T) {
 			t.Fatalf("sync-5 = (%+v, %v), starts = %d", res, err, kind.starts)
 		}
 	})
+	// The arrivals a pushed table over a limit dropped are past the cursor,
+	// and no reconcile reads them back: the first merge that fits again,
+	// once the limit rises, owes the full read that does.
+	t.Run("reads a pushed table back in full once a merge fits again", func(t *testing.T) {
+		pieces := func(ids ...string) func(connector.ChangeWriter) error {
+			return func(w connector.ChangeWriter) error {
+				for _, id := range ids {
+					if err := w.UpsertJSON("events", []byte(fmt.Sprintf(`{"id":%q}`, id))); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		}
+		kind := newPushedKind(0, `{"id":"a"}`)
+		kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "users", PrimaryKey: []string{"id"}})
+		kind.rows["users"] = []string{`{"id":"u"}`}
+		kind.changes = []func(connector.ChangeWriter) error{pieces("b", "c"), pieces("d", "e"), pieces("f")}
+		f := newChangeFixture(t, kind, "max")
+		if res, err := f.syncer.Run(context.Background(), f.sync); err != nil || res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("first sync = (%+v, %v)", res, err)
+		}
+		f.syncer.MaxRows = 2
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).TablesFailed {
+			t.Fatalf("sync-2: err = %v", err)
+		}
+		kind.rows["events"] = []string{`{"id":"a"}`, `{"id":"b"}`, `{"id":"c"}`}
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-3")); !failure(t, err).TablesFailed || !overLimit(f.store.tables["events"]) {
+			t.Fatalf("sync-3: err = %v, events = %+v", err, f.store.tables["events"])
+		}
+		// d and e go over the limit: dropped, owing nothing.
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-4")); !failure(t, err).TablesFailed ||
+			!slices.Equal(f.store.reconciles, []string{"events"}) || !slices.Equal(f.snapshotRows(t, "events"), []string{`{"id":"a"}`}) {
+			t.Fatalf("sync-4: err = %v, owed = %v, rows = %v", err, f.store.reconciles, f.snapshotRows(t, "events"))
+		}
+		// The limit rises: f merges onto the snapshot that lacks d and e,
+		// and owes the full read that brings them back.
+		f.syncer.MaxRows = 100
+		kind.rows["events"] = []string{`{"id":"a"}`, `{"id":"b"}`, `{"id":"c"}`, `{"id":"d"}`, `{"id":"e"}`, `{"id":"f"}`}
+		res, err := f.syncer.Run(context.Background(), newSync("sync-5"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 2 || f.store.tables["events"].ReconciledAt != nil ||
+			!slices.Equal(f.store.reconciles, []string{"events", "events"}) ||
+			!slices.Equal(f.snapshotRows(t, "events"), []string{`{"id":"a"}`, `{"id":"f"}`}) {
+			t.Fatalf("sync-5 = (%+v, %v), starts = %d, events = %+v, owed = %v, rows = %v", res, err, kind.starts,
+				f.store.tables["events"], f.store.reconciles, f.snapshotRows(t, "events"))
+		}
+		res, err = f.syncer.Run(context.Background(), newSync("sync-6"))
+		if err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 3 || overLimit(f.store.tables["events"]) ||
+			f.store.tables["events"].ReconciledAt == nil || !slices.Equal(f.snapshotRows(t, "events"), kind.rows["events"]) {
+			t.Fatalf("sync-6 = (%+v, %v), starts = %d, events = %+v, rows = %v", res, err, kind.starts,
+				f.store.tables["events"], f.snapshotRows(t, "events"))
+		}
+	})
 	t.Run("reads a pushed table owed a reconcile in full, from Start's Source", func(t *testing.T) {
 		kind := startSourceKind{newPushedKind(1, `{"id":"a"}`)}
 		f := newChangeFixture(t, kind, "max")
