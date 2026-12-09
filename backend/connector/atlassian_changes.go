@@ -43,9 +43,10 @@ func (k *atlassianKind) Start(_ context.Context, _ Source, tables []Table) (Star
 // Changes writes what changed in the followed tables since the cursor:
 // the issues updated since, each with its comments and links as they are
 // now (jiraChanges), and the pages edited since with their documents
-// (confluenceChanges). A table the cursor doesn't follow is reset and read
-// in full. Deletions aren't seen here: an issue or page deleted, trashed
-// or moved out of the projects or spaces read waits for the reconcile.
+// (confluenceChanges), with the pages in the trash deleted. A table the
+// cursor doesn't follow is reset and read in full. Other deletions aren't
+// seen here: an issue deleted, a page archived, or either moved out of the
+// projects or spaces read waits for the reconcile.
 func (k *atlassianKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	next := timeCursor(time.Now())
 	var prev atlassianCursor
@@ -69,7 +70,7 @@ func (k *atlassianKind) Changes(ctx context.Context, src Source, tables []Table,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.myself(ctx); err != nil {
+	if err := c.provesJira(ctx, s); err != nil {
 		return nil, err
 	}
 	if s.Jira != nil && (follow["issues"] || follow["issue_comments"] || follow["issue_links"]) {

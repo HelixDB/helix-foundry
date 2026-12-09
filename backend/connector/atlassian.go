@@ -321,7 +321,7 @@ func (k *atlassianKind) SyncPass(ctx context.Context, src Source, tables []Table
 	if err != nil {
 		return tables, err
 	}
-	if _, err := c.myself(ctx); err != nil {
+	if err := c.provesJira(ctx, s); err != nil {
 		return tables, err
 	}
 	for _, t := range tables {
@@ -426,6 +426,18 @@ func (c *atlassianClient) myself(ctx context.Context) (jira bool, err error) {
 		return false, atlassianRefusal(status, raw, "/rest/api/3/myself")
 	}
 	return true, nil
+}
+
+// provesJira proves the email and token (myself), and, for a connector
+// that reads Jira, that the account still has Jira on the site: without
+// it, Jira lists no projects to anyone, which a read would publish as
+// empty tables.
+func (c *atlassianClient) provesJira(ctx context.Context, s AtlassianSettings) error {
+	jira, err := c.myself(ctx)
+	if err == nil && s.Jira != nil && !jira {
+		return refused(nil, "this account has no access to Jira on %s any more; give it Jira back, or edit the connection to read Confluence alone", c.site)
+	}
+	return err
 }
 
 // atlassianRefusal words a failed request with Atlassian's own message:

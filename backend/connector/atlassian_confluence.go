@@ -82,13 +82,31 @@ func (c *atlassianClient) syncConfluence(ctx context.Context, conf AtlassianConf
 	return c.offerPages(ctx, offers, docs)
 }
 
-// confluenceChanges writes the pages edited from since, newest first, and
-// offers their documents. A page trashed, deleted or moved out of the
-// spaces read isn't seen; the reconcile's full read drops it.
+// confluenceChanges deletes the pages in the trash or deleted, then writes
+// the pages edited from since, newest first, and offers their documents. A
+// deleted row takes its document with it. Trashing a page makes no new
+// version, so the whole trash is read each time, not only what changed
+// since; it is usually small, and a page restored since is written again
+// by the list after it. A page archived or moved out of the spaces read
+// isn't seen; the reconcile's full read drops it.
 func (c *atlassianClient) confluenceChanges(ctx context.Context, conf AtlassianConfluence, since time.Time, w ChangeWriter) error {
 	spaces, _, err := c.confluenceSpaces(ctx, conf)
 	if err != nil {
 		return err
+	}
+	for _, query := range confluencePageLists(conf, spaces, "trashed,deleted") {
+		err := c.confluenceList(ctx, "/wiki/api/v2/pages", query, func(raw json.RawMessage) error {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" {
+				return fmt.Errorf("atlassian /wiki/api/v2/pages: a trashed page without its id")
+			}
+			return w.Delete("pages", map[string]any{"page_id": p.ID})
+		})
+		if err != nil {
+			return err
+		}
 	}
 	var offers []*confluencePage
 	err = c.confluencePages(ctx, conf, spaces, func(p *confluencePage) error {
@@ -172,19 +190,7 @@ type confluencePage struct {
 // may end a chunk's list with errAtlassianEnough.
 func (c *atlassianClient) confluencePages(ctx context.Context, conf AtlassianConfluence, spaces []confluenceSpace,
 	each func(*confluencePage) error) error {
-	chunks := [][]confluenceSpace{nil}
-	if len(conf.Spaces) > 0 {
-		chunks = slices.Collect(slices.Chunk(spaces, confluenceSpaceChunk))
-	}
-	for _, chunk := range chunks {
-		query := url.Values{"limit": {strconv.Itoa(confluencePageSize)}, "status": {"current"}, "sort": {"-modified-date"}}
-		if chunk != nil {
-			ids := make([]string, len(chunk))
-			for i, s := range chunk {
-				ids[i] = s.id
-			}
-			query.Set("space-id", strings.Join(ids, ","))
-		}
+	for _, query := range confluencePageLists(conf, spaces, "current") {
 		err := c.confluenceList(ctx, "/wiki/api/v2/pages", query, func(raw json.RawMessage) error {
 			p := &confluencePage{}
 			if err := json.Unmarshal(raw, p); err != nil {
@@ -202,6 +208,30 @@ func (c *atlassianClient) confluencePages(ctx context.Context, conf AtlassianCon
 		}
 	}
 	return nil
+}
+
+// confluencePageLists are the queries of the page lists that read the
+// pages of status (one, or several joined by commas), newest edit first:
+// one of every page the account can view when the settings name no space,
+// else one per chunk of the spaces read.
+func confluencePageLists(conf AtlassianConfluence, spaces []confluenceSpace, status string) []url.Values {
+	chunks := [][]confluenceSpace{nil}
+	if len(conf.Spaces) > 0 {
+		chunks = slices.Collect(slices.Chunk(spaces, confluenceSpaceChunk))
+	}
+	var out []url.Values
+	for _, chunk := range chunks {
+		query := url.Values{"limit": {strconv.Itoa(confluencePageSize)}, "status": {status}, "sort": {"-modified-date"}}
+		if chunk != nil {
+			ids := make([]string, len(chunk))
+			for i, s := range chunk {
+				ids[i] = s.id
+			}
+			query.Set("space-id", strings.Join(ids, ","))
+		}
+		out = append(out, query)
+	}
+	return out
 }
 
 // row is the page's row in the pages table.
