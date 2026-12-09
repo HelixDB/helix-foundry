@@ -50,11 +50,12 @@ var cacheDirs = struct {
 // every stale file's still pinned, and of what each download in flight has
 // written; a file with pins is never removed; a name maps to at most one
 // file, and a file that left the map (a failed download, Forget) is never
-// put back.
+// put back; held counts, by name, the stale files calls still pin.
 type cacheDir struct {
 	path  string
 	mu    sync.Mutex
 	files map[string]*cacheFile
+	held  map[string]int
 	bytes int64
 }
 
@@ -102,7 +103,7 @@ func openCacheDir(ctx context.Context, path string) (*cacheDir, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &cacheDir{path: path, files: map[string]*cacheFile{}}
+	d := &cacheDir{path: path, files: map[string]*cacheFile{}, held: map[string]int{}}
 	for _, e := range entries {
 		info, err := e.Info()
 		if err != nil || !info.Mode().IsRegular() || strings.HasSuffix(e.Name(), ".tmp") {
@@ -172,8 +173,8 @@ func (l *cacheLease) pin(name string, now time.Time) (f *cacheFile, fetch, ok bo
 }
 
 // release lets go of the lease's files, removing each stale one no call
-// pins any more (unless a fresh copy took its name), then evicts down to
-// budget.
+// pins any more (unless a fresh copy took its name: a download that then
+// fails removes it, fetch), then evicts down to budget.
 func (l *cacheLease) release(ctx context.Context, now time.Time, budget int64) {
 	d := l.dir
 	d.mu.Lock()
@@ -186,7 +187,10 @@ func (l *cacheLease) release(ctx context.Context, now time.Time, budget int64) {
 			continue
 		}
 		d.bytes -= f.size
-		if d.files[f.name] == nil {
+		if d.held[f.name]--; d.held[f.name] == 0 {
+			delete(d.held, f.name)
+		}
+		if d.files[f.name] == nil && d.held[f.name] == 0 {
 			if err := os.Remove(filepath.Join(d.path, f.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				log.From(ctx).Warn("remove forgotten ontology agent cache file failed", "file", f.name, "err", err)
 			}
@@ -330,6 +334,13 @@ func (c *SnapshotCache) fetch(ctx context.Context, d *cacheDir, name, key string
 		if d.files[name] == f {
 			delete(d.files, name)
 		}
+		// A stale file whose last pin went while this download held its
+		// name is still at its path, counted nowhere: no call holds it now.
+		if d.files[name] == nil && d.held[name] == 0 {
+			if err := os.Remove(filepath.Join(d.path, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.From(ctx).Warn("remove forgotten ontology agent cache file failed", "file", name, "err", err)
+			}
+		}
 		return err
 	}
 	f.size = n
@@ -424,6 +435,7 @@ func (c *SnapshotCache) Forget(sources []Source, source string) {
 	delete(d.files, name)
 	if f.pins > 0 {
 		f.stale = true
+		d.held[name]++
 		return
 	}
 	d.bytes -= f.size

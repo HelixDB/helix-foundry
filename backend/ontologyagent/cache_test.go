@@ -339,6 +339,52 @@ func TestSnapshotCacheSharing(t *testing.T) {
 		}
 	})
 
+	// A forgotten file let go of while a fresh copy downloads is removed
+	// when that download fails: nothing counts it, so nothing else would.
+	t.Run("a forgotten file goes when its fresh download fails", func(t *testing.T) {
+		c, b, tables := newCacheFixture(t, 1, 300)
+		held, endHeld := use(t, c, tables)
+		c.Forget(held, held[0].ID)
+		b.open = make(chan struct{})
+		b.fail.Store(1)
+		failed := make(chan error, 1)
+		go func() {
+			_, err := c.Sources(context.Background(), "ws-1", tables, nil)
+			failed <- err
+		}()
+		d := cacheDir0(c)
+		for deadline := time.Now().Add(5 * time.Second); b.now.Load() == 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the fresh download never started")
+			}
+		}
+		endHeld()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			held := len(d.held)
+			d.mu.Unlock()
+			if held == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the forgotten file is still held")
+			}
+		}
+		if files := cached(t, c); len(files) != 1 {
+			t.Fatalf("cache %v; the forgotten file stays while its fresh copy downloads", files)
+		}
+		close(b.open)
+		if err := <-failed; err == nil {
+			t.Fatal("the download passed")
+		}
+		d.mu.Lock()
+		known, bytes := len(d.files), d.bytes
+		d.mu.Unlock()
+		if files := cached(t, c); len(files) != 0 || known != 0 || bytes != 0 {
+			t.Fatalf("cache %v, %d known, %d bytes; nothing is left uncounted", files, known, bytes)
+		}
+	})
+
 	// Every sync writes its tables' snapshots under new keys: the ones they
 	// replace go once the unused files pass KeepBytes, however much more one
 	// attempt may use.
