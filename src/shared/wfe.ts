@@ -1854,7 +1854,8 @@ export type OntologyGenerationProgress = {
   // What the model calls cost, in US dollars, of at most maxUsd.
   usd?: number;
   maxUsd?: number;
-  // Seconds the current turn has run, of at most maxWallSecs a turn.
+  // Seconds the generation's turns have run, the current one's so far
+  // included, of at most maxWallSecs, which its turns share.
   elapsedSecs?: number;
   maxWallSecs?: number;
   // The tables (synced and table files) the agent has looked at.
@@ -6148,6 +6149,13 @@ export type FoundryAiDefault = {
   kind?: FoundryAiKind;
   models?: FoundryAiModels;
   label?: string;
+  // A local install's configured default (local/.env), tested once as
+  // foundry starts, when that test failed: as FoundryAiConfig's probe*
+  // say it. Empty when it passed, hasn't ended, or didn't run; it still runs.
+  probeRole?: string;
+  probeFailure?: string;
+  probeDetail?: string;
+  probeMessage?: string;
 };
 
 /**

@@ -310,6 +310,11 @@ func (s *Service) foundryAIResponse(ctx context.Context, workspaceID string, hin
 		out.Default = &foundryv1.FoundryAIDefault{
 			Kind: kindToProto[def.Settings.Provider.Kind()], Models: modelsToProto(def.Settings.Models), Label: ai.Label(def.Settings.Provider),
 		}
+		// Its failed test at start, said as a saved setting's is.
+		if f := def.Failed; f != nil {
+			out.Default.ProbeRole, out.Default.ProbeFailure, out.Default.ProbeDetail, out.Default.ProbeMessage =
+				f.Role, string(f.Failure), string(f.Detail), f.ProviderMessage
+		}
 	}
 	if d.Detected != nil {
 		found := d.Detected.Load()

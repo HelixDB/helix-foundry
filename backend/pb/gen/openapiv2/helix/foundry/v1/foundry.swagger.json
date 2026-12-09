@@ -9968,6 +9968,19 @@
         },
         "label": {
           "type": "string"
+        },
+        "probeRole": {
+          "type": "string",
+          "description": "A local install's configured default (local/.env) is tested once as\nfoundry starts; when that test failed: the task whose check failed\nfirst (draft, ask, extract, verify or title), the agent ModelFailure\nand the check's ProbeDetail, and what the provider said, as a saved\nsetting's probe_* say them. Empty when it passed, hasn't ended, or\ndidn't run; the default still runs."
+        },
+        "probeFailure": {
+          "type": "string"
+        },
+        "probeDetail": {
+          "type": "string"
+        },
+        "probeMessage": {
+          "type": "string"
         }
       },
       "description": "FoundryAIDefault is the deployment's provider."
@@ -16346,7 +16359,7 @@
         "elapsedSecs": {
           "type": "integer",
           "format": "int32",
-          "description": "Seconds the current turn has run, of at most max_wall_secs a turn."
+          "description": "Seconds the generation's turns have run, the current one's so far\nincluded, of at most max_wall_secs, which its turns share."
         },
         "maxWallSecs": {
           "type": "integer",

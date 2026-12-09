@@ -856,6 +856,10 @@ test("runs on a custom OpenAI-compatible server, only on https at a public addre
     "Only if the server asks for one",
   );
   await key.fill(SERVER_KEY);
+  // A key typed stays as the base URL changes, typed or pasted.
+  await url.fill("https://other.example.com/v1");
+  await url.fill("https://llm.example.com/v1");
+  await expect(key).toHaveValue(SERVER_KEY);
   const put = page.waitForRequest(
     (r) => r.method() === "PUT" && r.url().endsWith("/foundry/ai"),
   );

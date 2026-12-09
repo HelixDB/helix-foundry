@@ -124,6 +124,9 @@ import { isFoundryPro, proRequired } from "./billing";
 // FOUNDRY_AI_PROVIDER: no `detected`, and DetectFoundryAIDefault refused),
 // `aiDefaultProblem: "<why>"` (a local API whose .env names a default it
 // can't use: none, as `aiDefaultNamed`, and `defaultProblem` says why),
+// `aiDefaultTestFailure: {probeRole, probeFailure, probeDetail?,
+// probeMessage?}` (a local API whose .env's default failed its test as it
+// started: the default says why, and still runs),
 // `aiDetect: "anthropic" | "ollama" | "none"` (what DetectFoundryAIDefault
 // finds from then on, as `aiDefault` and `aiDefaultKind` set it: a key
 // given, or a model pulled, since the install started; unset, it finds
@@ -146,6 +149,12 @@ type Knobs = {
   aiDefaultKind?: "ollama";
   aiDefaultNamed?: boolean;
   aiDefaultProblem?: string;
+  aiDefaultTestFailure?: {
+    probeRole: string;
+    probeFailure: string;
+    probeDetail?: string;
+    probeMessage?: string;
+  };
   aiDetect?: "anthropic" | "ollama" | "none";
   ollamaBundled?: boolean;
   aiKinds?: FoundryAiProviderKind[];
@@ -204,6 +213,7 @@ onReset(() => {
   delete knobs.aiDefaultKind;
   delete knobs.aiDefaultNamed;
   delete knobs.aiDefaultProblem;
+  delete knobs.aiDefaultTestFailure;
   delete knobs.aiDetect;
   delete knobs.ollamaBundled;
   delete knobs.aiKinds;
@@ -635,6 +645,7 @@ function view(ws: string, owner = true): FoundryAi {
             ? free(def.models)
             : table(def.models),
         label: PROVIDERS[def.kind].label,
+        ...(LOCAL_TOKEN ? knobs.aiDefaultTestFailure : undefined),
       },
     }),
     ...(pending && { pending: configView(pending, owner) }),

@@ -1385,7 +1385,8 @@ message OntologyGenerationProgress {
   // What the model calls cost, in US dollars, of at most max_usd.
   double usd = 4;
   double max_usd = 5;
-  // Seconds the current turn has run, of at most max_wall_secs a turn.
+  // Seconds the generation's turns have run, the current one's so far
+  // included, of at most max_wall_secs, which its turns share.
   int32 elapsed_secs = 6;
   int32 max_wall_secs = 7;
   // The tables (synced and table files) the agent has looked at, of tables.
@@ -2977,6 +2978,16 @@ message FoundryAIDefault {
   FoundryAIKind kind = 1;
   FoundryAIModels models = 2;
   string label = 3;
+  // A local install's configured default (local/.env) is tested once as
+  // foundry starts; when that test failed: the task whose check failed
+  // first (draft, ask, extract, verify or title), the agent ModelFailure
+  // and the check's ProbeDetail, and what the provider said, as a saved
+  // setting's probe_* say them. Empty when it passed, hasn't ended, or
+  // didn't run; the default still runs.
+  string probe_role = 4;
+  string probe_failure = 5;
+  string probe_detail = 6;
+  string probe_message = 7;
 }
 
 // FoundryAIKey is whether a kind's calls carry an API key.

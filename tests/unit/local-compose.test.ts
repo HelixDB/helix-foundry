@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 // whatever .env still sets; empty, foundry finds one (the shell's
 // ANTHROPIC_API_KEY and OPENAI_API_KEY pass to it), and "none" is none.
 // tests/stack/run.sh's "none" and its Claude empty every other kind's field,
-// which foundry refuses for Claude ("foundry.ai.default.base_url is not used
+// which foundry refuses for Claude ("FOUNDRY_AI_BASE_URL is not used
 // by anthropic"). Needs Docker Compose, which reads the file without a
 // daemon.
 
@@ -803,4 +803,39 @@ describe.skipIf(!compose)("local/compose.yaml's ollama profile", () => {
     // And nothing more, without the profile.
     expect(Object.keys(composed({}, files).services)).not.toContain("ollama");
   });
+});
+
+// The release images local/compose.yaml pins, as local/README.md names
+// them, and the agent contract their pair speaks. On main (RELEASE_PINS,
+// which CI sets for pull requests into main and pushes to it) that must be
+// the contract this checkout vendors: foundry refuses an agent of another,
+// so a compose file shipped with stale pins fails every draft, load and
+// question for good. Read from the file, so it needs no Docker.
+describe("local/compose.yaml's release pins", () => {
+  const file = readFileSync("local/compose.yaml", "utf8"),
+    readme = readFileSync("local/README.md", "utf8");
+  const tag = (image: string) =>
+    file.match(
+      new RegExp(`ghcr\\.io/helixdb/${image}:(\\d+\\.\\d+\\.\\d+)@`),
+    )?.[1];
+
+  it("are the images local/README.md names", () => {
+    expect(readme).toContain(
+      `\`foundry-site\` ${tag("foundry-site")}, \`foundry\` ${tag("foundry")} and \`ontology-agent\` ${tag("ontology-agent")}`,
+    );
+  });
+
+  it.runIf(process.env.RELEASE_PINS === "true")(
+    "speak the agent contract this checkout vendors",
+    () => {
+      const pinned = readme.match(
+        /on one agent contract \((\d+\.\d+\.\d+) for these\)/,
+      )?.[1];
+      const vendored = readFileSync(
+        "contract/ontology_agent/VERSION",
+        "utf8",
+      ).split(" ")[0];
+      expect(pinned).toBe(vendored);
+    },
+  );
 });

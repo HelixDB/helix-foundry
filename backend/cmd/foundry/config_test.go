@@ -226,9 +226,9 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	}
 }
 
-// An install sets a question's reads and steps with HELIX_ variables, and
-// the compose file passes each one empty when local/.env leaves it out, which
-// keeps foundry.yaml's value; a cap of 0 stops the install before it starts.
+// An install sets a question's reads and steps with HELIX_ variables; an
+// empty one (an override left blank) keeps foundry.yaml's value, and a cap
+// of 0 stops the install before it starts.
 func TestAskCapsFromEnvironment(t *testing.T) {
 	secrets(t)
 	for _, k := range []string{"MAX_READS", "MAX_STEPS", "READ_SCAN_ENTITIES"} {
@@ -466,12 +466,12 @@ func TestUnusableAIDefaultStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, err := ai.NewDeployment(cfg.foundry())
-	if err != nil || d.Current() != nil || d.Problem != "foundry.ai.default.base_url is not used by anthropic" {
+	if err != nil || d.Current() != nil || d.Problem != "FOUNDRY_AI_BASE_URL is not used by anthropic" {
 		t.Fatalf("deployment = %+v, %v", d, err)
 	}
 	var logged bytes.Buffer
 	testAIDefault(context.Background(), cfg.foundry(), slog.New(slog.NewTextHandler(&logged, nil)))
-	if !strings.Contains(logged.String(), "base_url is not used by anthropic") || strings.Contains(logged.String(), "sk-ant-configured") {
+	if !strings.Contains(logged.String(), "FOUNDRY_AI_BASE_URL is not used by anthropic") || strings.Contains(logged.String(), "sk-ant-configured") {
 		t.Fatalf("logged %s", logged.String())
 	}
 }

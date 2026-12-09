@@ -129,7 +129,7 @@
       "type": "object",
       "properties": {
         "max_reads": {
-          "description": "Reads the question may make: calls of the tools that read (every tool but `answer` and\n`cannot_answer`), each counted once it reaches the store, whatever it finds; one refused\nfor its input, or shown again from an earlier result of the question, reads nothing and\nisn't counted. Past them a read fails unrun, saying so, and the model is told it has none\nleft; its steps go on, to answer from what it read. Left out, only the steps, the spend\nand the wall time bound them.",
+          "description": "Reads of the graph the question may make: calls of the tools that read it (every tool\nbut `answer`, `cannot_answer` and the documents' `search_sections` and `read_section`,\nwhich their own per-step caps bound), each counted once it reaches the store, whatever\nit finds; one refused for its input, or shown again from an earlier result of the\nquestion, reads nothing and isn't counted. Past them a read fails unrun, saying so, and the model is told it has none\nleft; its steps go on, to answer from what it read. Left out, only the steps, the spend\nand the wall time bound them.",
           "type": [
             "integer",
             "null"

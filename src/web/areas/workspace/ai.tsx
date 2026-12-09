@@ -222,10 +222,16 @@ function Status({ ai }: { ai: FoundryAi }) {
 function Notices({ ai }: { ai: FoundryAi }) {
   const now = useNow(5_000),
     wait = ai.pending && AI.testWait(ai.pending, now),
-    failed = ai.lastFailed;
+    failed = ai.lastFailed,
+    current = AI.inForce(ai),
+    // The .env's default, tested as foundry started, failed: it still runs.
+    untested =
+      current.source === "default" && current.default.probeFailure
+        ? current.default
+        : undefined;
   return (
     <>
-      {AI.inForce(ai).source === "none" &&
+      {current.source === "none" &&
         (ai.defaultProblem ? (
           <p role="alert" className="hf-form-error">
             The AI provider .env names (FOUNDRY_AI_PROVIDER) can’t be used:{" "}
@@ -236,6 +242,22 @@ function Notices({ ai }: { ai: FoundryAi }) {
           // A local install that looked for one says what it looked for.
           <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
         ))}
+      {untested && (
+        <div role="alert" className="hf-form-error wk-failed">
+          <p>
+            The AI provider .env names failed its test as Foundry started:{" "}
+            {AI.testFailureText({ id: "default", ...untested })} It still runs,
+            so its tasks may fail as the test did: fix .env and restart Foundry,
+            or choose one below.
+          </p>
+          {/* The provider's own words, as text: never markup. */}
+          {untested.probeMessage && (
+            <p className="wk-note">
+              {untested.label || "The provider"} said: “{untested.probeMessage}”
+            </p>
+          )}
+        </div>
+      )}
       {AI.paused(ai) && (
         <p role="alert" className="hf-form-error">
           {AI.PAUSED}
@@ -473,12 +495,6 @@ function OwnerForm({
     kind === AZURE && endpoint.trim()
       ? AI.endpointProblem(kind, endpoint, LOCAL)
       : undefined;
-  // A custom server's key belongs to its base URL: another one clears the key
-  // typed, and the setting's key stays with the setting's server.
-  const editServer = (s: AI.CompatFields) => {
-    if (AI.baseUrl(s.baseUrl) !== AI.baseUrl(server.baseUrl)) setApiKey("");
-    setServer(s);
-  };
   const keptElsewhere =
     kind === COMPAT &&
     activeKind === COMPAT &&
@@ -738,7 +754,12 @@ function OwnerForm({
                 <CompatServer
                   server={server}
                   disabled={pending}
-                  onServer={editServer}
+                  onServer={
+                    // A key typed stays as the base URL is typed or pasted:
+                    // the WFE keeps a saved key only for its own server (the
+                    // same normalized base URL), so none crosses to another.
+                    setServer
+                  }
                 />
               )}
               {kind === OLLAMA && (

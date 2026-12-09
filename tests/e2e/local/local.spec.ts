@@ -44,6 +44,13 @@ const configure = (config: {
   aiDefaultNamed?: boolean;
   // Its .env names a default it can't use: none, and why.
   aiDefaultProblem?: string;
+  // Its .env's default failed its test as the install started.
+  aiDefaultTestFailure?: {
+    probeRole: string;
+    probeFailure: string;
+    probeDetail?: string;
+    probeMessage?: string;
+  };
   aiDetect?: "anthropic" | "ollama" | "none";
   // false: the bundled Ollama isn't running.
   ollamaBundled?: boolean;
@@ -911,12 +918,12 @@ test("says why the default its .env names can't be used, and runs on a card", as
 }) => {
   await configure({
     aiDefaultProblem:
-      "foundry.ai.default.endpoint must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com",
+      "FOUNDRY_AI_ENDPOINT must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com",
     aiProbeMs: 600,
   });
   await page.goto("/settings/ai");
   await expect(page.getByRole("alert").first()).toHaveText(
-    "The AI provider .env names (FOUNDRY_AI_PROVIDER) can’t be used: foundry.ai.default.endpoint must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com. Choose one below, or fix .env and restart Foundry.",
+    "The AI provider .env names (FOUNDRY_AI_PROVIDER) can’t be used: FOUNDRY_AI_ENDPOINT must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com. Choose one below, or fix .env and restart Foundry.",
   );
   await expect(
     page.getByRole("radio", { name: "Install default", exact: true }),
@@ -941,6 +948,30 @@ test("says why the default its .env names can't be used, and runs on a card", as
     page.getByText("AI models now run on Azure OpenAI."),
   ).toBeVisible();
   await expect(page.getByText(/can’t be used/)).toHaveCount(0);
+});
+
+test("says why the default its .env names failed its test at start, which still runs", async ({
+  page,
+}) => {
+  await configure({
+    aiDefaultNamed: true,
+    aiDefaultTestFailure: {
+      probeRole: "draft",
+      probeFailure: "auth",
+      probeMessage: "invalid x-api-key",
+    },
+  });
+  await page.goto("/settings/ai");
+  const failed = page
+    .getByRole("alert")
+    .filter({ hasText: "failed its test as Foundry started" });
+  await expect(failed).toContainText(
+    "It still runs, so its tasks may fail as the test did: fix .env and restart Foundry, or choose one below.",
+  );
+  await expect(failed).toContainText("Claude said: “invalid x-api-key”");
+  await expect(
+    page.getByRole("radio", { name: "Install default", exact: true }),
+  ).toBeChecked();
 });
 
 test("finds a model pulled since the install started once Settings › AI models opens", async ({

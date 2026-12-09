@@ -422,12 +422,30 @@ func TestGetFoundryAI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetAi().GetDefault() != nil || out.GetAi().GetDefaultProblem() != "foundry.ai.default.models.ask: the agent has no price for this anthropic model" {
+		if out.GetAi().GetDefault() != nil || out.GetAi().GetDefaultProblem() != "FOUNDRY_AI_ASK_MODEL: the agent has no price for this anthropic model" {
 			t.Fatalf("FoundryAI = %v", out.GetAi())
 		}
 		if _, err := s.UpdateFoundryAI(ctx, &foundryv1.UpdateFoundryAIRequest{WorkspaceId: "ws-1",
 			Choice: &foundryv1.UpdateFoundryAIRequest_UseDefault{UseDefault: &emptypb.Empty{}}}); status.Code(err) != codes.FailedPrecondition {
 			t.Fatalf("use the default: %v", err)
+		}
+	})
+
+	// A local install's default that failed its test at start says why, as
+	// a saved setting's failed test does, and still runs.
+	t.Run("says why a local install's default failed its test", func(t *testing.T) {
+		cfg := aiConfig(modeLocal, false)
+		cfg.Host.DefaultTest = &config.LiveAIReport{}
+		s, _ := aiService(t, cfg, "")
+		cfg.Host.DefaultTest.Store([]byte(`{"checks":[{"role":"draft","passed":false,"reasoning":false,"seconds":0,` +
+			`"provider_message":"invalid x-api-key"}],"failed":{"role":"draft","failure":"auth","provider_message":"invalid x-api-key"}}`))
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := out.GetAi().GetDefault(); d == nil || d.GetProbeRole() != "draft" || d.GetProbeFailure() != "auth" || d.GetProbeDetail() != "" ||
+			d.GetProbeMessage() != "invalid x-api-key" {
+			t.Fatalf("FoundryAI default = %v", d)
 		}
 	})
 }

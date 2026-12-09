@@ -1661,7 +1661,7 @@ describe("a local API's own default", () => {
 
   it("says why a named default it can't use is none, locally only", async () => {
     const WHY =
-      "foundry.ai.default.endpoint must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com";
+      "FOUNDRY_AI_ENDPOINT must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com";
     const { call, read, config, ai } = await load(true);
     config({ aiDefaultProblem: WHY });
     const none = await read();

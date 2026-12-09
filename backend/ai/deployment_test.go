@@ -60,22 +60,22 @@ func TestNewDeployment(t *testing.T) {
 		"a model name with a space":   {func(c *config.Config) { c.Foundry.AI.Default.Models.Draft = "claude opus" }, "models.draft.name"},
 		"no default in cloud":         {func(c *config.Config) { c.Foundry.AI.Default = config.AIDefault{} }, "required in cloud"},
 		"an over-long key":            {func(c *config.Config) { c.Foundry.AI.Default.APIKey = strings.Repeat("k", MaxKeyBytes+1) }, "longer than"},
-		"a keyed Ollama locally":      {local(config.AIDefault{Provider: "ollama", APIKey: "sk", BaseURL: "http://127.0.0.1:11434", Models: models("qwen3:32b")}, true), "takes no key"},
-		"a keyless Claude locally":    {local(config.AIDefault{Provider: "anthropic", Models: models("claude-opus-5-5")}, true), "api_key is required"},
-		"a keyless OpenAI locally":    {local(config.AIDefault{Provider: "openai", Models: models("gpt-6.1-sol")}, true), "api_key is required"},
+		"a keyed Ollama locally":      {local(config.AIDefault{Provider: "ollama", APIKey: "sk", BaseURL: "http://127.0.0.1:11434", Models: models("qwen3:32b")}, true), "FOUNDRY_AI_API_KEY: ollama takes no key"},
+		"a keyless Claude locally":    {local(config.AIDefault{Provider: "anthropic", Models: models("claude-opus-5-5")}, true), "FOUNDRY_AI_API_KEY is required"},
+		"a keyless OpenAI locally":    {local(config.AIDefault{Provider: "openai", Models: models("gpt-6.1-sol")}, true), "FOUNDRY_AI_API_KEY is required"},
 		"an unpriced OpenAI locally":  {local(config.AIDefault{Provider: "openai", APIKey: "sk-proj-x", Models: models("gpt-next")}, true), "no price for this openai model"},
-		"an Azure default off Azure":  {local(config.AIDefault{Provider: "azure_openai", APIKey: "k", Endpoint: "https://llm.example.com", Models: models("gpt-6.1-sol")}, true), "provider.endpoint"},
-		"an endpoint for OpenAI":      {local(config.AIDefault{Provider: "openai", APIKey: "k", Endpoint: "https://acme.openai.azure.com", Models: models("gpt-6.1-sol")}, true), "endpoint is not used by openai"},
-		"a keyless Bedrock locally":   {local(config.AIDefault{Provider: "bedrock", Region: "us-east-1", Models: models(profile)}, true), "api_key is required"},
-		"a Bedrock default anywhere":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Models: models(profile)}, true), "provider.region"},
-		"a Bedrock region as a host":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "bedrock-runtime.us-east-1.amazonaws.com", Models: models(profile)}, true), "provider.region"},
+		"an Azure default off Azure":  {local(config.AIDefault{Provider: "azure_openai", APIKey: "k", Endpoint: "https://llm.example.com", Models: models("gpt-6.1-sol")}, true), "FOUNDRY_AI_ENDPOINT must be an Azure OpenAI endpoint"},
+		"an endpoint for OpenAI":      {local(config.AIDefault{Provider: "openai", APIKey: "k", Endpoint: "https://acme.openai.azure.com", Models: models("gpt-6.1-sol")}, true), "FOUNDRY_AI_ENDPOINT is not used by openai"},
+		"a keyless Bedrock locally":   {local(config.AIDefault{Provider: "bedrock", Region: "us-east-1", Models: models(profile)}, true), "FOUNDRY_AI_API_KEY is required"},
+		"a Bedrock default anywhere":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Models: models(profile)}, true), "FOUNDRY_AI_REGION must be an AWS region"},
+		"a Bedrock region as a host":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "bedrock-runtime.us-east-1.amazonaws.com", Models: models(profile)}, true), "FOUNDRY_AI_REGION must be"},
 		"an unpriced Bedrock model":   {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "us-east-1", Models: models("us.anthropic.claude-next")}, true), "no price for this bedrock model"},
-		"a base URL for Bedrock":      {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "us-east-1", BaseURL: "https://bedrock.example.com", Models: models(profile)}, true), "base_url is not used by bedrock"},
+		"a base URL for Bedrock":      {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "us-east-1", BaseURL: "https://bedrock.example.com", Models: models(profile)}, true), "FOUNDRY_AI_BASE_URL is not used by bedrock"},
 		"a session's Bedrock key":     {local(config.AIDefault{Provider: "bedrock", APIKey: "bedrock-api-key-" + strings.Repeat("Ym", 600), Region: "us-east-1", Models: models(profile)}, true), "use a long-term Bedrock API key"},
 		"a region for Claude":         {func(c *config.Config) { c.Foundry.AI.Default.Region = "us-east-1" }, "region is not used by anthropic"},
 		"a Cohere default":            {local(config.AIDefault{Provider: "cohere", APIKey: "co-k", Models: models("command-a-03-2025")}, true), "cohere can't be a default"},
-		"http without private hosts":  {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1", Models: models("m")}, false), "provider.base_url"},
-		"an unknown API for a server": {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "https://llm.example.com/v1", API: "messages", Models: models("m")}, true), "provider.api"},
+		"http without private hosts":  {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1", Models: models("m")}, false), "FOUNDRY_AI_BASE_URL must"},
+		"an unknown API for a server": {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "https://llm.example.com/v1", API: "messages", Models: models("m")}, true), "FOUNDRY_AI_API must be chat_completions or responses"},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			cfg := hostedConfig(sentinel)
@@ -129,15 +129,16 @@ func TestNewDeployment(t *testing.T) {
 			t.Fatalf("the Azure default = %+v, %v", d, err)
 		}
 		// A deployment named otherwise, from the portal's Target URI, is priced
-		// as the cheapest OpenAI model: .env names no price.
+		// as the dearest OpenAI model: .env names no price, and the caps must
+		// never count it low.
 		cfg.Foundry.AI.Default = config.AIDefault{Provider: "azure_openai", APIKey: "azure-key",
 			Endpoint: "https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview",
 			Models:   config.AIModels{Draft: "gpt-4o", Ask: "gpt-6.1-sol", Extract: "gpt-4o-mini", Verify: "gpt-4o"}}
 		if d, err = NewDeployment(&cfg); err != nil || d.Default == nil {
 			t.Fatalf("the Azure default = %+v, %v", d, err)
 		}
-		if m := d.Default.Settings.Models; m.Draft != (Model{Name: "gpt-4o", Price: PriceTableAs{Model: "gpt-6-luna"}}) ||
-			m.Ask != (Model{Name: "gpt-6.1-sol", Price: PriceTable{}}) || m.Extract.Price != (PriceTableAs{Model: "gpt-6-luna"}) {
+		if m := d.Default.Settings.Models; m.Draft != (Model{Name: "gpt-4o", Price: PriceTableAs{Model: "gpt-6-astra"}}) ||
+			m.Ask != (Model{Name: "gpt-6.1-sol", Price: PriceTable{}}) || m.Extract.Price != (PriceTableAs{Model: "gpt-6-astra"}) {
 			t.Fatalf("the Azure default's prices = %+v", m)
 		}
 		// Amazon Bedrock in the install's region, on an inference profile
@@ -231,16 +232,16 @@ func TestDetectedDefault(t *testing.T) {
 	})
 }
 
-// The cheapest row prices an Azure default's other deployments; a kind with
-// no rows has none.
-func TestCheapest(t *testing.T) {
+// The dearest row prices an Azure default's other deployments, a tie
+// going to the first name; a kind with no rows has none.
+func TestDearest(t *testing.T) {
 	catalog, err := VendoredCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for kind, want := range map[Kind]string{KindAzureOpenAI: "gpt-6-luna", KindOpenAI: "gpt-6-luna", KindAnthropic: "claude-haiku-5-5", KindCohere: ""} {
-		if got, ok := catalog.Cheapest(kind); got.Model != want || ok != (want != "") {
-			t.Errorf("Cheapest(%s) = %q, %v; want %q", kind, got.Model, ok, want)
+	for kind, want := range map[Kind]string{KindAzureOpenAI: "gpt-6-astra", KindOpenAI: "gpt-6-astra", KindAnthropic: "claude-opus-4-8", KindCohere: ""} {
+		if got, ok := catalog.Dearest(kind); got.Model != want || ok != (want != "") {
+			t.Errorf("Dearest(%s) = %q, %v; want %q", kind, got.Model, ok, want)
 		}
 	}
 }
@@ -265,6 +266,9 @@ func TestCurrentReadsTheDefaultsTest(t *testing.T) {
 	// The configured default itself is never changed.
 	if len(d.Default.Report.Checks) != 0 {
 		t.Fatalf("Default = %+v", d.Default)
+	}
+	if d.Current().Failed != nil {
+		t.Fatalf("a passed test failed: %+v", d.Current().Failed)
 	}
 	cfg.Host.DefaultTest.Store([]byte(`not json`))
 	if len(d.Current().Report.Checks) != 0 {
@@ -323,6 +327,12 @@ func TestTestDefault(t *testing.T) {
 	turn := d.Current().Report
 	if turn.MaxOutputTokens(RoleDraft) != 16384 || turn.Reasoning(RoleAsk) || !turn.Reasoning(RoleExtract) || !turn.Reasoning(RoleVerify) {
 		t.Fatalf("Current().Report = %+v", turn)
+	}
+	// The failed check is the default's too, for the settings page.
+	want := DefaultFailure{Role: "extract", Failure: "rate_limited", Detail: ontologyagent.ProbeTPMTooLow,
+		ProviderMessage: "Requests to the deployment exceed the token rate limit."}
+	if f := d.Current().Failed; f == nil || *f != want {
+		t.Fatalf("Current().Failed = %+v", f)
 	}
 
 	for name, tc := range map[string]struct {
