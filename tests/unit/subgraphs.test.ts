@@ -2312,6 +2312,32 @@ describe("the corners of the derived rules", () => {
     ).toEqual({ billed_under: "billing", co_signed: "core" });
   });
 
+  it("puts a relation only a rule placed by hand derives in that rule's subgraph", () =>
+    // co_signers reads signed_with (core), but a rule derives only its own
+    // subgraph's relations.
+    expect(
+      placedRelations(contractsFiles, {
+        ...CONTRACTS_SPLIT,
+        homes: { ...CONTRACTS_SPLIT.homes, rules: { co_signers: "billing" } },
+      }),
+    ).toEqual({ co_signed: "billing" }));
+
+  it("puts a relation read by rules of two subgraphs in the first of those by name", () => {
+    const read = withRules(
+      '\n[relations.unused]\ndescription = "Nothing implies or derives it."\n\n[rules.alpha_reader]\ndescription = "Customers it pairs."\ndatalog = "alpha_reader(c) :- unused(c, d)."\n\n[rules.zeta_reader]\ndescription = "Customers it pairs, again."\ndatalog = "zeta_reader(c) :- unused(c, d)."\n',
+    );
+    // billing, though alpha_reader comes first by name and is in core.
+    expect(
+      placedRelations(read, {
+        ...CONTRACTS_SPLIT,
+        homes: {
+          ...CONTRACTS_SPLIT.homes,
+          rules: { alpha_reader: "core", zeta_reader: "billing" },
+        },
+      }),
+    ).toEqual({ co_signed: "core", unused: "billing" });
+  });
+
   it("puts a relation nothing implies beside a rule placed by hand that reads it", () => {
     const read = withRules(
       '\n[relations.unused]\ndescription = "Nothing implies or derives it."\n\n[rules.paired]\ndescription = "Customers it pairs."\ndatalog = "paired(c) :- unused(c, d)."\n',
@@ -2520,6 +2546,29 @@ describe("the engine's case table", () => {
       ).toEqual([]);
     },
   );
+
+  it("holds the placements the engine pinned, each case once", () => {
+    for (const cases of [CASES.files, CASES.plans])
+      expect(new Set(cases.map((c) => c.name)).size).toBe(cases.length);
+    const homes = (name: string) => {
+      const c = CASES.plans.find((p) => p.name === name)!;
+      const checked = subgraphs.checkPlan(
+        { ontologyToml: c.ontology_toml, mappingsToml: c.mappings_toml },
+        c.partition,
+      );
+      if ("problems" in checked || checked.layout.kind !== "split")
+        throw new Error(`${name} is refused`);
+      return checked.layout.homes;
+    };
+    // Of the readers' subgraphs the first by name, not the first reader's.
+    const read = homes("relation_nothing_says_read_by_two_rules");
+    expect(read.rules.get("alpha_reader")).toBe("usage");
+    expect(read.relations.get("unused")).toBe("core");
+    // The subgraph of the rule placed by hand that derives it.
+    const derived = homes("relation_derived_by_a_rule_placed_by_hand");
+    expect(derived.rules.get("co_signers")).toBe("core");
+    expect(derived.relations.get("co_signed")).toBe("core");
+  });
 
   it("has a case for every boundary code, with the code the engine gives it", () => {
     const found = [...CASES.files, ...CASES.plans].flatMap((c) => c.findings);

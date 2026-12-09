@@ -1601,11 +1601,15 @@ function place(cut: Cut, doc: Doc, pending: ItemRef[]): [ItemRef, Placement][] {
             relations.some((x) => declares(x).includes(r)),
         )
         .map((r) => cut.relations.get(r)),
-      // A homed rule that defines a predicate the group defines or reads.
+      // A homed rule that defines a predicate the group defines or reads,
+      // or derives one of its relations: a rule derives only its own
+      // subgraph's relations.
       ...homedRules
         .filter((r) =>
           heads(r).some(
-            (h) => isPrivate(h) && (defined.includes(h) || read.includes(h)),
+            (h) =>
+              relations.includes(h) ||
+              (isPrivate(h) && (defined.includes(h) || read.includes(h))),
           ),
         )
         .map(homeOf),
@@ -1655,7 +1659,8 @@ function place(cut: Cut, doc: Doc, pending: ItemRef[]): [ItemRef, Placement][] {
     else for (const i of group) placed.set(key(i), { kind: "at", subgraph });
   }
   // A group with neither goes beside the rules and constraints, homed or
-  // placed above, that read one of its relations.
+  // placed above, that read one of its relations: of their subgraphs, the
+  // first by name (never the subgraph of the reader first by name).
   const settled = new Map<string, Placement>(placed);
   for (const group of waiting) {
     const relations = group
