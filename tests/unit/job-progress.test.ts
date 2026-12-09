@@ -243,8 +243,8 @@ describe("a generation's bar", () => {
     expect(generationProgress({ ...queued, attempts: 1 }, MIN, T0).step).toBe(
       "Waiting to retry",
     );
-    // One Helix's own restart stopped is given back uncounted: its error
-    // alone says an attempt ran.
+    // One Helix's own restart stopped before its turn began is given back
+    // uncounted: its error alone says an attempt ran.
     expect(
       generationProgress(
         {

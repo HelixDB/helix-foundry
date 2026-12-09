@@ -69,8 +69,9 @@ export const isUnderWay = (g?: OntologyGeneration | null) =>
 
 /**
  * A queued generation that has run before: an attempt ended and Helix
- * retries it. One that failed is counted (`attempts`); one Helix's own
- * restart stopped is given back uncounted, so only its `error` says so.
+ * retries it. One that failed is counted (`attempts`), as is one Helix's own
+ * restart stopped once its turn began; one it stopped before its turn began
+ * is given back uncounted, so only its `error` says so.
  */
 export const isRetrying = (g?: OntologyGeneration | null) =>
   g?.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&

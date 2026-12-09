@@ -127,7 +127,7 @@ Reading an ontology:
 
 - \`helix_foundry_list_ontologies\`: the workspace’s ontologies, each with its current version and load.
 - \`helix_foundry_get_context\`: what one holds before you ask it: its schema (types with their properties, keys and identifiers, links, rules and constraints) and up to four example questions, the ones Foundry suggests.
-- \`helix_foundry_ask\`, then \`helix_foundry_get_question\` until it is done: a question in plain words, answered from one load, citing the entities, facts, rows and document quotes it read. Write dates in full: “today” is the day it is asked.
+- \`helix_foundry_ask\`, then \`helix_foundry_get_question\` until it is done: a question in plain words, answered from one load, citing the entities, facts, rows and document quotes it read. Write dates in full: “today” is the day it is asked, or its valid_at day when it has one.
 - \`helix_foundry_read_guide\` (its kinds, then each kind you send), then \`helix_foundry_read_graph\`: structured reads of a load with its version’s rules applied: typed queries over its entities and facts, the evidence behind a fact, why a derived fact holds, and rule breaks, 1 to 20 a call.
 - \`helix_foundry_get_ontology\` and \`helix_foundry_get_version\`: its versions, loads and definition, its types, links and rules.
 - \`helix_foundry_list_documents\`: the documents it reads, and what each one’s extraction made of it.
