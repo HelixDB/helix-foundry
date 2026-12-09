@@ -414,6 +414,10 @@ describe("Microsoft guides", () => {
     expect(out).toContain("login.microsoftonline.com");
     expect(out).toContain("graph.microsoft.com");
     expect(out).toContain("login.microsoftonline.us");
+    // Its first step says what makes the files the last steps fill in.
+    expect(out).toContain(
+      "run its init, which writes config.json and secrets.env in the gateway’s folder",
+    );
     expect(hrefs(markup)).toContain(
       "https://learn.microsoft.com/en-us/graph/deployments",
     );

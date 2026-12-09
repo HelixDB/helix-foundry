@@ -177,8 +177,11 @@ export function GatewaySetup({ source }: { source: Connector }) {
       >
         <ol className="dc-gateway-steps" aria-label="Gateway setup steps">
           <li>
-            Install and configure the Helix Gateway on that server, and check it
-            with its <code>doctor</code> command.
+            Install the Helix Gateway on that server (Helix sends it with its
+            setup guide: ask your Helix contact), run its <code>init</code>,
+            which writes <code>config.json</code> and <code>secrets.env</code>{" "}
+            in the gateway’s folder beside its <code>compose.yaml</code>, and
+            check it with its <code>doctor</code> command.
           </li>
           <li>
             In the gateway’s Entra app registration (
@@ -228,9 +231,10 @@ export function GatewaySetup({ source }: { source: Connector }) {
           </li>
           <li>
             Create a send token below. Add the <code>foundry</code> key below
-            (the ingest URL and this connection’s ID) to the gateway’s{" "}
-            <code>config.json</code> and the token to its{" "}
-            <code>secrets.env</code>, then restart the gateway.
+            (the ingest URL and this connection’s ID) to the{" "}
+            <code>config.json</code> and the token to the{" "}
+            <code>secrets.env</code> that <code>init</code> wrote, then restart
+            the gateway.
           </li>
           <li>
             In the gateway’s dashboard, open Connections › Sync to Helix Foundry
