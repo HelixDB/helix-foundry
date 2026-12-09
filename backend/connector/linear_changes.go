@@ -36,7 +36,8 @@ func (k *linearKind) Start(_ context.Context, _ Source, tables []Table) (Start, 
 }
 
 // Changes upserts each table's nodes updated after the cursor, archived ones
-// included. A table the cursor has no time for is reset and read in full.
+// included, and deletes trashed issues and projects (deleting one in Linear
+// trashes it). A table the cursor has no time for is reset and read in full.
 // Permanently deleted nodes are invisible here; reconcile finds them.
 func (k *linearKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	next := timeCursor(time.Now())
@@ -50,7 +51,8 @@ func (k *linearKind) Changes(ctx context.Context, src Source, tables []Table, cu
 			w.Reset(t.Name, "the table has no change cursor yet")
 			continue
 		}
-		err := k.read(ctx, src, t.Name, &since, func(row map[string]any) error { return w.Upsert(t.Name, row) })
+		err := k.read(ctx, src, t.Name, &since, func(row map[string]any) error { return w.Upsert(t.Name, row) },
+			func(key map[string]any) error { return w.Delete(t.Name, key) })
 		if err != nil {
 			return nil, err
 		}

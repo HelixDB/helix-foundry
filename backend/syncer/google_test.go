@@ -619,13 +619,13 @@ func TestGoogleSyncChanges(t *testing.T) {
 		t.Fatalf("asked %v after the new token", asked)
 	}
 
-	// The daily reconcile reads every table in full, from new tokens.
+	// The daily reconcile reads files in full after the change read, from its tokens.
 	old := time.Now().Add(-25 * time.Hour)
 	f.store.tables["files"].ReconciledAt = &old
-	if res := f.run(t, "sync-8"); res.Mode != model.ConnectorSyncFull {
+	if res := f.run(t, "sync-8"); res.Mode != model.ConnectorSyncChanges {
 		t.Fatalf("mode = %s", res.Mode)
 	}
-	if asked := google.took(); fmt.Sprint(asked) != "map[files:1 start:1 window:2]" {
+	if asked := google.took(); fmt.Sprint(asked) != "map[changes:1 files:1 sync:1]" {
 		t.Fatalf("asked %v", asked)
 	}
 

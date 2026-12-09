@@ -1003,6 +1003,7 @@ func TestSlackSync(t *testing.T) {
 		if early, late := before.Add(2*time.Minute).UTC().Format("15:04 UTC"), after.Add(2*time.Minute).UTC().Format("15:04 UTC"); at != early && at != late {
 			t.Fatalf("retry at %q, want %s", at, early)
 		}
+		liftsIn(t, err, 2*time.Minute)
 	})
 	t.Run("refuses Slack's ratelimited error", func(t *testing.T) {
 		kind, _ := slackAt(t, map[string]func(*http.Request) (int, string){

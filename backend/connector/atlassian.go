@@ -393,6 +393,7 @@ func (c *atlassianClient) do(ctx context.Context, method, path string, query url
 			req.Header = http.Header{"Authorization": {c.auth}, "Accept": {"application/json"}}
 			if body != nil {
 				req.Header.Set("Content-Type", "application/json")
+				readOnly(req) // every POST here is a search
 			}
 		}
 		return req, err

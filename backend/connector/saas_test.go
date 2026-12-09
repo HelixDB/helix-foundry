@@ -88,8 +88,9 @@ func findTable(t *testing.T, d Discovery, name string) Table {
 	return Table{}
 }
 
-// TestRetryBackoff waits a Retry-After in seconds or until an HTTP date (at
-// least the doubling), up to 30 seconds, and doubles from 250ms without one.
+// TestRetryBackoff waits all of a Retry-After in seconds or until an HTTP
+// date (at least the doubling), and a random part of the doubling from
+// 250ms without one.
 func TestRetryBackoff(t *testing.T) {
 	date := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(http.TimeFormat) }
 	for _, c := range []struct {
@@ -99,27 +100,41 @@ func TestRetryBackoff(t *testing.T) {
 		least, most time.Duration
 	}{
 		{"seconds", 0, "3", 3 * time.Second, 3 * time.Second},
-		{"seconds past the cap", 0, "120", 30 * time.Second, 30 * time.Second},
-		{"zero seconds doubles", 2, "0", time.Second, time.Second},
-		{"none doubles", 0, "", 250 * time.Millisecond, 250 * time.Millisecond},
-		{"none doubles again", 3, "", 2 * time.Second, 2 * time.Second},
-		{"garbage doubles", 1, "soon", 500 * time.Millisecond, 500 * time.Millisecond},
+		// GitHub asks for a minute or more; waiting less is asking while limited.
+		{"seconds past half a minute, in full", 0, "120", 2 * time.Minute, 2 * time.Minute},
+		// A wait that names no time is at least half the doubling, so the retries outlast a short window.
+		{"zero seconds doubles", 2, "0", 500 * time.Millisecond, time.Second},
+		{"none doubles", 0, "", 125 * time.Millisecond, 250 * time.Millisecond},
+		{"none doubles again", 3, "", time.Second, 2 * time.Second},
+		{"garbage doubles", 1, "soon", 250 * time.Millisecond, 500 * time.Millisecond},
 		// An HTTP date has whole seconds: ten seconds from now is nine to ten away.
 		{"a date", 0, date(10 * time.Second), 8 * time.Second, 10 * time.Second},
-		{"a date past the cap", 0, date(time.Hour), 30 * time.Second, 30 * time.Second},
+		{"a date an hour away, in full", 0, date(time.Hour), 59 * time.Minute, time.Hour},
 		// A date sooner than the doubling, or passed (the clocks differ),
 		// waits the doubling.
 		{"a date passed", 4, date(-time.Minute), 4 * time.Second, 4 * time.Second},
 		{"a date sooner than the doubling", 5, date(time.Second), 8 * time.Second, 8 * time.Second},
 		{"a date later than the doubling", 1, date(5 * time.Second), 3 * time.Second, 5 * time.Second},
-		{"an RFC 850 date", 0, time.Now().Add(time.Hour).UTC().Format(time.RFC850), 30 * time.Second, 30 * time.Second},
+		{"an RFC 850 date", 0, time.Now().Add(time.Hour).UTC().Format(time.RFC850), 59 * time.Minute, time.Hour},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := retryBackoff(c.attempt, c.retryAfter); got < c.least || got > c.most {
-				t.Fatalf("retryBackoff(%d, %q) = %v, want %v to %v", c.attempt, c.retryAfter, got, c.least, c.most)
+			for range 100 { // the jitter is random
+				if got := retryBackoff(c.attempt, c.retryAfter); got < c.least || got > c.most {
+					t.Fatalf("retryBackoff(%d, %q) = %v, want %v to %v", c.attempt, c.retryAfter, got, c.least, c.most)
+				}
 			}
 		})
 	}
+	// Connectors refused together must not retry together.
+	t.Run("the doubling is jittered", func(t *testing.T) {
+		seen := map[time.Duration]bool{}
+		for range 20 {
+			seen[retryBackoff(6, "")] = true
+		}
+		if len(seen) < 2 {
+			t.Fatalf("20 waits of attempt 6 were all %v", seen)
+		}
+	})
 }
 
 func TestStripeConnector(t *testing.T) {
@@ -293,6 +308,43 @@ func TestPostHogConnector(t *testing.T) {
 			if !errors.As(err, &refusedErr) || refusedErr.Message != fmt.Sprintf("PostHog returned HTTP %d; try again", status) {
 				t.Fatalf("status %d: Discover error = %v, want a refusal", status, err)
 			}
+		}
+	})
+	// Groups are keyed by their type's name: a project holding groups needs
+	// Group Read, and a key without it gets groups unavailable, saying so.
+	t.Run("needs group types only when there are groups", func(t *testing.T) {
+		noBackoff(t)
+		settings := json.RawMessage(`{"region":"us","project_id":"42","event_days":30}`)
+		for name, tc := range map[string]struct {
+			groups      string
+			typesStatus int
+			unavailable []Unavailable
+			refusal     string
+		}{
+			"groups, Group Read":       {`{"results":[[1]]}`, http.StatusOK, nil, ""},
+			"groups, no Group Read":    {`{"results":[[1]]}`, http.StatusForbidden, []Unavailable{{"groups", msgPostHogGroupRead}}, ""},
+			"groups, types unreadable": {`{"results":[[1]]}`, http.StatusBadGateway, nil, "PostHog returned HTTP 502 for its group types; Helix will retry"},
+			"no groups, no Group Read": {`{"results":[]}`, http.StatusForbidden, nil, ""},
+		} {
+			t.Run(name, func(t *testing.T) {
+				api := newAPIServer(t, map[string]int{"/api/projects/42/groups_types/": tc.typesStatus},
+					map[string]string{"SELECT 1 FROM groups LIMIT 1": tc.groups, "/api/projects/42/groups_types/": `[]`})
+				d, err := kindOf(t, catalogFor(api.url), "posthog").Discover(context.Background(), Source{Secret: "phx_abc", Settings: settings})
+				if tc.refusal != "" {
+					var refusedErr *RefusedError
+					if !errors.As(err, &refusedErr) || refusedErr.Message != tc.refusal {
+						t.Fatalf("Discover error = %v", err)
+					}
+					return
+				}
+				if err != nil || !slices.Equal(d.Unavailable, tc.unavailable) {
+					t.Fatalf("unavailable = %v, err = %v", d.Unavailable, err)
+				}
+				asked := slices.ContainsFunc(api.requests, func(r *http.Request) bool { return r.URL.Path == "/api/projects/42/groups_types/" })
+				if asked != (tc.groups != `{"results":[]}`) {
+					t.Fatalf("asked for group types: %v", asked)
+				}
+			})
 		}
 	})
 	t.Run("asks which project when the key sees several", func(t *testing.T) {

@@ -1167,6 +1167,10 @@ func TestMicrosoft365Batch(t *testing.T) {
 	if err := c.batch(context.Background(), targets[:1], func(int, int, json.RawMessage) error { return nil }); !strings.Contains(m365Refusal(err), "throttling") {
 		t.Fatalf("err = %v", err)
 	}
+	f.routes["/things/0"] = func(*http.Request) m365Reply {
+		return m365Reply{status: http.StatusTooManyRequests, header: map[string]string{"retry-after": "600"}}
+	}
+	liftsIn(t, c.batch(context.Background(), targets[:1], func(int, int, json.RawMessage) error { return nil }), 10*time.Minute)
 	// An answer naming no request asked fails the batch.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

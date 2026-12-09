@@ -170,7 +170,7 @@ func TestS3Discover(t *testing.T) {
 		if got := tableNamesOf(d); !slices.Equal(got, []string{"api", "customers", "events", "products"}) {
 			t.Fatalf("tables = %v", got)
 		}
-		if !slices.Equal(d.Unavailable, []Unavailable{{"archive/old.csv", "archived in Glacier; restore it first"}, {"notes.xlsx", "unsupported file type"}}) {
+		if !slices.Equal(d.Unavailable, []Unavailable{{"archive", "1 file is archived in Glacier; restore it or choose a narrower folder"}, {"notes.xlsx", "unsupported file type"}}) {
 			t.Fatalf("unavailable = %v", d.Unavailable)
 		}
 		if string(d.Settings) != `{"bucket":"acme-exports","prefix":"e2e/","region":"eu-west-2","role":{"arn":"`+customerRole+`"}}` || d.MaxBytes != 4<<20 {
@@ -185,6 +185,68 @@ func TestS3Discover(t *testing.T) {
 		events := d.Tables[2]
 		if len(events.Columns) != 3 || len(events.Preview) != 2 || events.Problem != "" {
 			t.Fatalf("events = %+v", events)
+		}
+	})
+	// A table holding a file archived in Glacier is unavailable whole, as a
+	// sync without that file's rows would delete them; a restored copy is
+	// read.
+	t.Run("reads restored archives and none still archived", func(t *testing.T) {
+		h := newS3Harness(t, nil)
+		h.s3.put("e2e/orders/2026-01.csv", "id\n1\n")
+		h.s3.put("e2e/orders/2026-02.csv", "id\n2\n")
+		h.s3.put("e2e/events/2026-01.csv", "id\n1\n")
+		h.s3.put("e2e/events/2026-02.csv", "id\n2\n")
+		h.s3.put("e2e/events/2026-03.csv", "id\n3\n")
+		h.s3.put("e2e/people/a.csv", "id\n1\n")
+		class := func(key, storageClass, restore string) {
+			h.s3.mu.Lock()
+			defer h.s3.mu.Unlock()
+			o := h.s3.objects[key]
+			o.storageClass, o.restore = storageClass, restore
+			h.s3.objects[key] = o
+		}
+		class("e2e/orders/2026-01.csv", "GLACIER", "done")
+		class("e2e/events/2026-01.csv", "DEEP_ARCHIVE", "")
+		class("e2e/events/2026-02.csv", "GLACIER", "ongoing")
+		class("e2e/people/a.csv", "INTELLIGENT_TIERING", "")
+		src := h.keySource(t, `,"region":"eu-west-2"`)
+		d, err := h.kind.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNamesOf(d); !slices.Equal(got, []string{"orders", "people"}) {
+			t.Fatalf("tables = %v", got)
+		}
+		if !slices.Equal(d.Unavailable, []Unavailable{{"events", "2 files are archived in Glacier; restore them or choose a narrower folder"}}) {
+			t.Fatalf("unavailable = %v", d.Unavailable)
+		}
+		for _, r := range h.s3.seen() {
+			if r.list && r.optional != "RestoreStatus" {
+				t.Fatalf("a listing without RestoreStatus: %+v", r)
+			}
+		}
+		src, table := h.discovered(t, src, "orders")
+		sink := &rowSink{}
+		if _, err := h.kind.Sync(ctx, src, table, sink); err != nil || len(sink.rows) != 2 {
+			t.Fatalf("rows = %v, err = %v", sink.rows, err)
+		}
+	})
+	// A test says which file of a table sits in an Intelligent-Tiering
+	// archive tier, which only GetObject tells.
+	t.Run("names a file in an archive tier", func(t *testing.T) {
+		h := newS3Harness(t, nil)
+		h.s3.put("e2e/people/a.csv", "id\n1\n")
+		h.s3.mu.Lock()
+		o := h.s3.objects["e2e/people/a.csv"]
+		o.storageClass, o.itArchive = "INTELLIGENT_TIERING", true
+		h.s3.objects["e2e/people/a.csv"] = o
+		h.s3.mu.Unlock()
+		d, err := h.kind.Discover(ctx, h.keySource(t, `,"region":"eu-west-2"`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Tables) != 1 || d.Tables[0].Problem != "e2e/people/a.csv is archived (in Glacier or an Intelligent-Tiering archive tier); restore it or choose a narrower folder" {
+			t.Fatalf("tables = %+v", d.Tables)
 		}
 	})
 	t.Run("keeps a region it was given", func(t *testing.T) {
@@ -224,9 +286,13 @@ func TestS3Discover(t *testing.T) {
 		}
 	})
 	t.Run("a custom endpoint needs no region", func(t *testing.T) {
+		var optional atomic.Bool
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !strings.Contains(r.Header.Get("Authorization"), "/us-east-1/s3/") {
 				t.Errorf("signed for %s", r.Header.Get("Authorization"))
+			}
+			if r.Header.Get("X-Amz-Optional-Object-Attributes") != "" {
+				optional.Store(true)
 			}
 			w.Header().Set("Content-Type", "application/xml")
 			fmt.Fprint(w, `<ListBucketResult><Name>acme-exports</Name><Contents><Key>a.csv</Key><Size>4</Size><ETag>"1"</ETag></Contents></ListBucketResult>`)
@@ -239,6 +305,10 @@ func TestS3Discover(t *testing.T) {
 		d, err := h.kind.Discover(ctx, src)
 		if err != nil || !slices.Equal(tableNamesOf(d), []string{"a"}) || d.Settings != nil {
 			t.Fatalf("discovery = %+v, err = %v", d, err)
+		}
+		// S3-compatible stores may refuse AWS's optional attributes.
+		if optional.Load() {
+			t.Fatal("a custom endpoint was asked for RestoreStatus")
 		}
 	})
 	t.Run("limits", func(t *testing.T) {
@@ -693,16 +763,6 @@ func TestS3Sync(t *testing.T) {
 				defer f.mu.Unlock()
 				delete(f.objects, "e2e/customers.csv")
 			},
-			"archived": func(f *fakeS3) {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				f.fail = func(_ *http.Request, key string) (int, string) {
-					if key == "e2e/customers.csv" {
-						return http.StatusForbidden, "InvalidObjectState"
-					}
-					return 0, ""
-				}
-			},
 			// A store that ignores If-Match sends more than was listed.
 			"grown": func(f *fakeS3) {
 				f.mu.Lock()
@@ -719,6 +779,29 @@ func TestS3Sync(t *testing.T) {
 				edit(h.s3)
 				_, err := h.kind.Sync(ctx, src, table, &rowSink{})
 				if got := refusedMessage(t, err); got != "e2e/customers.csv changed while Helix read it; Helix will retry" {
+					t.Fatalf("message = %q", got)
+				}
+			})
+		}
+	})
+	// An archived object stays unreadable until someone restores it, so it
+	// fails the table for good rather than as a change Helix retries.
+	t.Run("fails for good on an archived object", func(t *testing.T) {
+		for name, edit := range map[string]func(o *fakeObject){
+			"intelligent-tiering archive tier": func(o *fakeObject) { o.storageClass, o.itArchive = "INTELLIGENT_TIERING", true },
+			"archived since the listing":       func(o *fakeObject) { o.storageClass = "DEEP_ARCHIVE" },
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newS3Harness(t, nil)
+				putE2E(h.s3)
+				src, table := h.discovered(t, h.keySource(t, ""), "customers")
+				h.s3.mu.Lock()
+				o := h.s3.objects["e2e/customers.csv"]
+				edit(&o)
+				h.s3.objects["e2e/customers.csv"] = o
+				h.s3.mu.Unlock()
+				_, err := h.kind.Sync(ctx, src, table, &rowSink{})
+				if got := invalidMessage(t, err); got != "e2e/customers.csv is archived (in Glacier or an Intelligent-Tiering archive tier); restore it or choose a narrower folder" {
 					t.Fatalf("message = %q", got)
 				}
 			})
