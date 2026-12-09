@@ -640,6 +640,8 @@ describe("database guides", () => {
       "GRANT SELECT ON ALL ICEBERG TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;",
     );
     expect(out).toContain("View account details");
+    // Hosted, with addresses to allow, it says where network policies are.
+    expect(out).toContain("Governance & security › Network policies");
   });
 
   it("Oracle grants READ, not SELECT", async () => {

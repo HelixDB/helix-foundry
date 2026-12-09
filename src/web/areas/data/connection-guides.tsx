@@ -1149,7 +1149,9 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
           <External href="https://docs.snowflake.com/en/user-guide/network-policies">
             network policy
           </External>{" "}
-          limits the account, allow <HelixAddresses />
+          (in Snowsight, <strong>Governance &amp; security</strong> ›{" "}
+          <strong>Network policies</strong>) limits the account, allow{" "}
+          <HelixAddresses />
         </p>
       )}
     </>
