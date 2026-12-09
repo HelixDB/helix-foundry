@@ -132,6 +132,15 @@ type ChangeReader interface {
 	Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error)
 }
 
+// KeylessFollower is a ChangeReader that follows a table without a key
+// too: its Changes writes no row of one and Resets it whenever its content
+// may have changed, so a sync keeps its snapshot otherwise. Its Start then
+// covers every table it follows, keyless ones included.
+type KeylessFollower interface {
+	ChangeReader
+	FollowsKeyless()
+}
+
 // Releaser is a kind that holds something on the source between change
 // reads, such as a replication slot, and must give it up when the connector
 // stops following changes.

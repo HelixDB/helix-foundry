@@ -110,6 +110,13 @@ func fileStart(tables []Table) (Start, error) {
 // read in full whenever its list changes, which only Changes can tell.
 func (k *s3Kind) Capture(Source, string) Capture { return CaptureCursor }
 
+// FollowsKeyless says Changes Resets a keyless table whenever its file list
+// changes (appendRows refuses to append to it), so an unchanged one is not
+// downloaded again.
+func (k *s3Kind) FollowsKeyless() {}
+
+var _ KeylessFollower = (*s3Kind)(nil)
+
 func (k *s3Kind) Start(_ context.Context, _ Source, tables []Table) (Start, error) {
 	return fileStart(tables)
 }

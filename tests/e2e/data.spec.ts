@@ -2292,29 +2292,29 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     page.getByRole("heading", { level: 1, name: "PostHog" }),
   ).toBeVisible();
   await expect(header(page)).toContainText("US Cloud · project 12345");
-  // A table over the row limit fails the sync for good: automatic syncs
-  // pause, and editing the connection takes Sync now's place.
+  // A table over the row limit fails alone: the other tables sync, the
+  // sync fails naming it, and automatic syncs go on.
+  const failed = page
+    .getByRole("alert")
+    .filter({ hasText: "The last sync failed" });
+  await expect(failed).toContainText(
+    "table events has more than 2,000,000 rows, the most one table may hold; the other tables synced",
+    SYNCED,
+  );
+  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible();
+  await expect(
+    failed.getByRole("button", { name: "Edit connection" }),
+  ).toBeVisible();
+  await expect(failed.getByRole("button", { name: "Sync now" })).toBeVisible();
   await expect(
     page.getByRole("alert").filter({
       hasText: "Automatic syncs are paused until this is fixed",
     }),
-  ).toContainText(
-    "Table events has more than 2,000,000 rows, the most one table may hold.",
-    SYNCED,
-  );
-  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Edit connection" }),
-  ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
-  await expect(
-    page.getByRole("alert").filter({ hasText: "The last sync failed." }),
   ).toHaveCount(0);
 
-  // Sync again from its menu; while it runs, a second sync and deleting are
-  // refused.
-  await page.getByRole("button", { name: "Connection actions" }).click();
-  await page.getByRole("menuitem", { name: "Sync now" }).click();
+  // Not paused, Sync now stays in the header; while it runs, a second sync
+  // and deleting are refused.
+  await header(page).getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByRole("button", { name: "Syncing…" })).toBeDisabled();
   const id = new URL(page.url()).pathname.split("/").pop()!;
   const again = await page.request.post(
@@ -2345,9 +2345,9 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     .getByRole("button", { name: "Cancel" })
     .click();
 
-  // Once it has ended, paused again, the connection deletes and leaves the
+  // Once it has ended, failed again, the connection deletes and leaves the
   // Data page.
-  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible(
+  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible(
     SYNCED,
   );
   await expect(
@@ -2365,7 +2365,7 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await expect(row(page, "Stripe")).toBeVisible();
 });
 
-test("warns of a table past the row limit, pauses on it and edits in the fix", async ({
+test("warns of a table past the row limit, syncs the rest and edits it out", async ({
   page,
 }) => {
   await signIn(page);
@@ -2391,24 +2391,27 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
     page.getByRole("heading", { level: 1, name, exact: true }),
   ).toBeVisible();
 
-  // Its sync stops at orders, for good: paused until the connection changes.
+  // Its sync fails orders alone: the other tables sync, and automatic
+  // syncs go on rather than pausing.
+  const failed = page
+    .getByRole("alert")
+    .filter({ hasText: "The last sync failed" });
+  await expect(failed).toContainText(
+    "table orders has more than 2,000,000 rows, the most one table may hold; the other tables synced",
+    SYNCED,
+  );
+  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("alert").filter({
       hasText: "Automatic syncs are paused until this is fixed",
     }),
-  ).toContainText(
-    "Table orders has more than 2,000,000 rows, the most one table may hold.",
-    SYNCED,
-  );
-  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
+  ).toHaveCount(0);
 
-  // Its fix in Sync now's place: the edit, with the key field focused.
-  await page.getByRole("button", { name: "Edit connection" }).click();
+  // The fix: leave orders out.
+  await failed.getByRole("button", { name: "Edit connection" }).click();
   const edit = page.getByRole("dialog", { name: `Edit ${name}` });
-  const password = edit.getByLabel("Password", { exact: true });
-  await expect(password).toBeFocused();
   // Choosing tables takes a test, which takes the password.
-  await password.fill("secret");
+  await edit.getByLabel("Password", { exact: true }).fill("secret");
   await edit.getByRole("button", { name: "Test connection" }).click();
   await edit.getByRole("button", { name: "Clear" }).click();
   await edit.getByRole("checkbox", { name: /^accounts/ }).check();
@@ -2416,15 +2419,11 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
   await edit.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator(".hf-toast")).toContainText("Connection saved");
 
-  // Saving cleared the pause; leaving orders out syncs the rest.
+  // Leaving orders out syncs the rest cleanly.
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("alert").filter({
-      hasText: "Automatic syncs are paused until this is fixed",
-    }),
-  ).toHaveCount(0);
+  await expect(failed).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
   await page.goto("/data/databases");
   await expect(row(page, name)).toContainText("Synced");
