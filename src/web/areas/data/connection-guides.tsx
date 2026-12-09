@@ -879,72 +879,138 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <DatabaseReach />
       </>
     ),
-  sqlserver: (form) => (
-    <>
-      {form.kind === "sqlserver" && azureSqlDatabase(form.host) ? (
-        <>
-          <p>
-            Azure SQL Database takes no <code>USE</code>: connect to the app’s
-            database itself as an administrator and make a contained user,
-            replacing the password (
-            <External href="https://learn.microsoft.com/en-us/azure/azure-sql/database/transact-sql-tsql-differences-sql-server">
-              Microsoft’s guide
-            </External>
-            ):
-          </p>
-          <pre>{`CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';
+  sqlserver: (form) => {
+    const host = form.kind === "sqlserver" ? form.host : "",
+      rds = rdsSqlServer(host),
+      mi = azureManagedInstance(host);
+    return (
+      <>
+        {azureSqlDatabase(host) ? (
+          <>
+            <p>
+              Azure SQL Database takes no <code>USE</code>: connect to the app’s
+              database itself as an administrator and make a contained user,
+              replacing the password (
+              <External href="https://learn.microsoft.com/en-us/azure/azure-sql/database/transact-sql-tsql-differences-sql-server">
+                Microsoft’s guide
+              </External>
+              ):
+            </p>
+            <pre>{`CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';
 GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
-          <p>
-            Allow Helix’s addresses under the server’s{" "}
-            <strong>Networking</strong> › <strong>Firewall rules</strong> (
-            <External href="https://learn.microsoft.com/en-us/azure/azure-sql/database/firewall-configure">
-              Microsoft’s guide
-            </External>
-            ). Azure SQL’s certificates come from public CAs Helix trusts: leave
-            the CA certificate empty.
-          </p>
-        </>
-      ) : (
-        <>
-          <p>
-            Run this as an administrator, replacing the database and password
-            (on Azure SQL Managed Instance, run <code>CREATE LOGIN</code> in{" "}
-            <code>master</code>):
-          </p>
-          <pre>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
+            <p>
+              Allow Helix’s addresses under the server’s{" "}
+              <strong>Networking</strong> › <strong>Firewall rules</strong> (
+              <External href="https://learn.microsoft.com/en-us/azure/azure-sql/database/firewall-configure">
+                Microsoft’s guide
+              </External>
+              ). Azure SQL’s certificates come from public CAs Helix trusts:
+              leave the CA certificate empty.
+            </p>
+          </>
+        ) : (
+          <>
+            <p>
+              Run this as an administrator, replacing the database and password
+              (on Azure SQL Managed Instance, run <code>CREATE LOGIN</code> in{" "}
+              <code>master</code>):
+            </p>
+            <pre>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
 USE ${sqlForm(form).database};
 CREATE USER foundry_readonly FOR LOGIN foundry_readonly;
 GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
+            {mi ? (
+              <p>
+                On the Managed Instance’s <strong>Security</strong> ›{" "}
+                <strong>Networking</strong>, set{" "}
+                <strong>Public endpoint (data)</strong> to{" "}
+                <strong>Enable</strong> and click <strong>Save</strong>. Its
+                public host, the one with <code>.public.</code> in it, takes
+                port <code>3342</code>. In the network security group of its
+                subnet, add an inbound rule for TCP port <code>3342</code>, with
+                a higher priority than <code>deny_all_inbound</code> (
+                <External href="https://learn.microsoft.com/en-us/azure/azure-sql/managed-instance/public-endpoint-configure">
+                  Microsoft’s guide
+                </External>
+                ), from <HelixAddresses cidr />
+              </p>
+            ) : rds ? (
+              <p>
+                In the{" "}
+                <External href="https://console.aws.amazon.com/rds/">
+                  RDS console
+                </External>
+                , the instance needs <strong>Public access</strong> on (Modify ›
+                Connectivity › Additional configuration). Under{" "}
+                <strong>Connectivity &amp; security</strong> ›{" "}
+                <strong>VPC security groups</strong>, open its group, then{" "}
+                <strong>Inbound rules › Edit inbound rules › Add rule</strong>,
+                with Type <strong>MSSQL</strong> and Source{" "}
+                <strong>Custom</strong>, then <strong>Save rules</strong>. Allow{" "}
+                <HelixAddresses cidr />
+              </p>
+            ) : (
+              <p>
+                A Managed Instance is reached over its public endpoint, on port{" "}
+                <code>3342</code> (
+                <External href="https://learn.microsoft.com/en-us/azure/azure-sql/managed-instance/public-endpoint-configure">
+                  Microsoft’s guide
+                </External>
+                ).
+              </p>
+            )}
+          </>
+        )}
+        <p>
+          Enter the host name alone: for a named instance, give its TCP port. To
+          read a table’s changes instead of all of it on every sync, give it a{" "}
+          <code>rowversion</code> column, which SQL Server updates on every
+          write, and name it under Connection options › Cursor columns. Rows
+          deleted since are found when Helix next reads the table in full, once
+          a day. A database with{" "}
+          <External href="https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options">
+            snapshot isolation allowed
+          </External>{" "}
+          (<code>ALLOW_SNAPSHOT_ISOLATION ON</code>) is read at one moment per
+          table.
+        </p>
+        {rds ? (
           <p>
-            A Managed Instance is reached over its public endpoint, on port{" "}
-            <code>3342</code> (
-            <External href="https://learn.microsoft.com/en-us/azure/azure-sql/managed-instance/public-endpoint-configure">
-              Microsoft’s guide
+            RDS signs SQL Server’s certificate with Amazon’s RDS CA (
+            <External href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/SQLServer.Concepts.General.SSL.Using.html">
+              Amazon’s guide
             </External>
-            ).
+            ). Download{" "}
+            <External href={rdsBundleUrl(host)}>
+              {rdsBundleUrl(host).includes("/global/")
+                ? "the RDS CA bundle"
+                : "your region’s RDS CA bundle"}
+            </External>{" "}
+            and paste it under Connection options › CA certificate.
           </p>
-        </>
-      )}
-      <p>
-        Enter the host name alone: for a named instance, give its TCP port. To
-        read a table’s changes instead of all of it on every sync, give it a{" "}
-        <code>rowversion</code> column, which SQL Server updates on every write,
-        and name it under Connection options › Cursor columns. Rows deleted
-        since are found when Helix next reads the table in full, once a day. A
-        database with snapshot isolation allowed is read at one moment per
-        table.
-      </p>
-      <p>
-        Helix verifies the server’s certificate, so give SQL Server one for its
-        host name (in its subject alternative names), from a public CA or your
-        own, and paste your CA under Connection options. The certificate SQL
-        Server makes for itself when it has none can’t be verified, and is made
-        again at every restart. Without one, choose “{noTlsLabel("sqlserver")}”:
-        the password is encrypted, but nothing is verified and the data isn’t.
-      </p>
-      <DatabaseReach />
-    </>
-  ),
+        ) : mi ? (
+          <p>
+            A Managed Instance’s certificates come from public CAs Helix trusts:
+            leave the CA certificate empty.
+          </p>
+        ) : (
+          <p>
+            Helix verifies the server’s certificate, so{" "}
+            <External href="https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/configure-sql-server-encryption">
+              give SQL Server one
+            </External>{" "}
+            for its host name (in its subject alternative names), from a public
+            CA or your own, and paste your CA under Connection options. The
+            certificate SQL Server makes for itself when it has none can’t be
+            verified, and is made again at every restart. Without a certificate,
+            choose “{noTlsLabel("sqlserver")}”: the password is encrypted, but
+            nothing is verified and the data isn’t.
+          </p>
+        )}
+        {!rds && !mi && <DatabaseReach />}
+      </>
+    );
+  },
   mongodb: () => (
     <>
       <p>
@@ -2055,6 +2121,16 @@ const azureSqlDatabase = (host: string) =>
   /^[a-z0-9-]+\.database\.(windows\.net|usgovcloudapi\.net|chinacloudapi\.cn)\.?$/.test(
     host.trim().toLowerCase(),
   );
+
+// A Managed Instance's public endpoint, which takes port 3342.
+const azureManagedInstance = (host: string) =>
+  /^[a-z0-9-]+\.public\.[a-z0-9]+\.database\.(windows\.net|usgovcloudapi\.net|chinacloudapi\.cn)\.?$/.test(
+    host.trim().toLowerCase(),
+  );
+
+// An RDS for SQL Server endpoint, whose certificate Amazon's RDS CA signs.
+const rdsSqlServer = (host: string) =>
+  /\.rds\.amazonaws\.com$/.test(host.trim().toLowerCase());
 
 // A read-only user's SQL, in the engine's words, for the database (and
 // PostgreSQL's schema) named: PostgreSQL's default privileges cover tables

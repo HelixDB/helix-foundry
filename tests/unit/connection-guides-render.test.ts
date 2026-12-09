@@ -503,6 +503,52 @@ describe("database guides", () => {
     expect(own).toContain("CREATE LOGIN foundry_readonly");
   });
 
+  it("SQL Server on RDS links the console and its region's CA, not a certificate to install", async () => {
+    const t = await load();
+    const markup = t.guide(
+      t.form("sqlserver", {
+        host: "acme.c7tj4example.eu-west-2.rds.amazonaws.com",
+      }),
+    );
+    expect(hrefs(markup)).toEqual(
+      expect.arrayContaining([
+        "https://console.aws.amazon.com/rds/",
+        "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/SQLServer.Concepts.General.SSL.Using.html",
+        "https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem",
+      ]),
+    );
+    const out = text(markup);
+    expect(out).toContain("Type MSSQL and Source Custom");
+    expect(out).toContain("your region’s RDS CA bundle");
+    expect(out).not.toContain("give SQL Server one");
+  });
+
+  it("a Managed Instance's guide turns its public endpoint on and opens 3342", async () => {
+    const t = await load();
+    const markup = t.guide(
+      t.form("sqlserver", {
+        host: "acme-mi.public.1a2b3c4d5e6f.database.windows.net",
+      }),
+    );
+    const out = text(markup);
+    expect(out).toContain("Public endpoint (data) to Enable");
+    expect(out).toContain("deny_all_inbound");
+    expect(out).toContain("leave the CA certificate empty");
+    expect(out).not.toContain("give SQL Server one");
+    expect(hrefs(markup)).toContain(
+      "https://learn.microsoft.com/en-us/azure/azure-sql/managed-instance/public-endpoint-configure",
+    );
+    // Any other host keeps the one-line hint and its own certificate.
+    const own = t.guide(t.form("sqlserver", { host: "sql.example.com" }));
+    expect(text(own)).toContain("reached over its public endpoint");
+    expect(hrefs(own)).toEqual(
+      expect.arrayContaining([
+        "https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/configure-sql-server-encryption",
+        "https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options",
+      ]),
+    );
+  });
+
   it("Supabase's change data capture uses the direct connection, not the pooler", async () => {
     const t = await load();
     const pooled = text(t.guide(t.form("postgres"), "supabase"));
