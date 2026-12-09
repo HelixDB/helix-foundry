@@ -346,6 +346,7 @@ func (c *bigqueryClient) call(ctx context.Context, method, path string, query ur
 			req.Header.Set("User-Agent", "helix-foundry")
 			if payload != nil {
 				req.Header.Set("Content-Type", "application/json")
+				readOnly(req) // its requestId runs a resent query once
 			}
 			return req, nil
 		})
