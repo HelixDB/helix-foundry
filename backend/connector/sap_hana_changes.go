@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -41,6 +42,9 @@ type sapHanaColumnCursor struct {
 	// writes it, or a number as TO_VARCHAR prints it; empty while a number
 	// column holds no value.
 	After string `json:"after,omitempty"`
+	// Highest is a DECIMAL column's highest value in the last read, which
+	// the read after next starts from (sapHanaDecimalCursor).
+	Highest string `json:"highest,omitempty"`
 }
 
 // How a cursor column is compared, by its type as Discover writes it.
@@ -53,8 +57,9 @@ const (
 	// of the last read.
 	sapHanaCursorInt = "int"
 	// sapHanaCursorDecimal is a fixed-point DECIMAL(p,s), such as an ABAP
-	// TIMESTAMP (DEC 15) or TIMESTAMPL (DEC 21,7) change stamp, read past its
-	// highest value of the last read, compared exactly as a DECIMAL.
+	// TIMESTAMP (DEC 15) or TIMESTAMPL (DEC 21,7) change stamp, read from
+	// its highest value one read behind, compared exactly as a DECIMAL
+	// (sapHanaDecimalCursor).
 	sapHanaCursorDecimal = "decimal"
 	// sapHanaCursorDats is an NVARCHAR(8) or VARCHAR(8) holding an ABAP DATS
 	// date as YYYYMMDD, read from the day of sapHanaCursorTime's bound.
@@ -121,14 +126,16 @@ func checkSAPHanaCursorColumn(t *Table, table, column string, keyed bool) error 
 //  1. Take the time bound before any row is read, so a row written
 //     meanwhile is read now and again next time.
 //  2. Per table, an integer cursor moves to the column's highest value,
-//     read before its rows; a time cursor to the bound of step 1.
+//     read before its rows; a DECIMAL cursor to it one read behind
+//     (sapHanaDecimalCursor); a time cursor to the bound of step 1.
 //  3. A table new to the cursor, whose column changed, or without a primary
 //     key to merge by, is read in full.
 //
 // A row is missed only when its transaction commits more than
 // ChangeOverlap after the time its application wrote in it, or, for an
-// integer cursor, after a row with a higher value committed: SAP HANA keeps
-// no record of commits that a cursor column could read past instead.
+// integer cursor, after a row with a higher value committed (for a DECIMAL
+// one, more than a read after a higher value was read): SAP HANA keeps no
+// record of commits that a cursor column could read past instead.
 func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Table, prev sapHanaCursors, w ChangeWriter) (json.RawMessage, error) {
 	s, err := k.settings(src)
 	if err != nil {
@@ -164,9 +171,13 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 			if err := conn.QueryRowContext(ctx, "SELECT TO_VARCHAR(MAX("+sapHanaIdentifier(column)+")) FROM "+name).Scan(&highest); err != nil {
 				return nil, sapHanaReadFailure(err, "the highest "+column+" of "+t.Name)
 			}
-			cursor.After = old.After
-			if highest.Valid {
+			switch {
+			case kind == sapHanaCursorDecimal:
+				cursor = sapHanaDecimalCursor(old, seen && old.Column == column, column, highest.String)
+			case highest.Valid:
 				cursor.After = highest.String
+			default:
+				cursor.After = old.After
 			}
 		}
 		next.Tables[t.Name] = cursor
@@ -190,6 +201,23 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 	return json.Marshal(next)
 }
 
+// sapHanaDecimalCursor is where a DECIMAL cursor's next read starts. An
+// ABAP change stamp is a time to the second (DEC 15) or 100 ns (DEC 21,7):
+// many rows share one, and an update task commits seconds after it stamps
+// a row. So a read starts at, not past, the highest value of the read
+// before the last: a row sharing the last read's highest stamp, or stamped
+// between the two, that commits after the last read is read by the next.
+// Rows read twice merge as no change. A table read in full from here
+// starts at its highest value; one followed keeps its bound while it holds
+// none.
+func sapHanaDecimalCursor(old sapHanaColumnCursor, followed bool, column, highest string) sapHanaColumnCursor {
+	if !followed {
+		return sapHanaColumnCursor{Column: column, After: highest, Highest: highest}
+	}
+	after := cmp.Or(old.Highest, old.After)
+	return sapHanaColumnCursor{Column: column, After: after, Highest: cmp.Or(highest, after)}
+}
+
 // sapHanaPastCursor is the read of t's rows whose column reached after. A
 // time bound is cast to the column's own type, which only moves it earlier
 // (a DATE to its day, a DATS to YYYYMMDD of its day), so a read never starts
@@ -208,7 +236,7 @@ func sapHanaPastCursor(t Table, column, typ, after string) (string, []any) {
 	case after == "":
 		return query + " IS NOT NULL", nil
 	case kind == sapHanaCursorDecimal:
-		return query + " > CAST(? AS " + typ + ")", []any{after}
+		return query + " >= CAST(? AS " + typ + ")", []any{after}
 	}
 	v, _ := strconv.ParseInt(after, 10, 64) // cursorChanges resets a table whose bound isn't one
 	return query + " > ?", []any{v}

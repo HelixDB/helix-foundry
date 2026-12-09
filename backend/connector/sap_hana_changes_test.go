@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -76,7 +77,8 @@ func TestSAPHanaCursorColumn(t *testing.T) {
 }
 
 // A time bound is cast to the column's own type; an integer reads past its
-// value, or every non-null value while the table held none.
+// value and a DECIMAL from it, or every non-null value while the table held
+// none.
 func TestSAPHanaPastCursor(t *testing.T) {
 	table := Table{Name: "S.T", Columns: []Column{{Name: "ID", Type: "INTEGER"}, {Name: "AT", Type: "DATE"}}}
 	for _, c := range []struct {
@@ -88,7 +90,7 @@ func TestSAPHanaPastCursor(t *testing.T) {
 		{"AT", "TIMESTAMP", "x", `WHERE "AT" >= CAST(TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS.FF7') AS TIMESTAMP)`, []any{"x"}},
 		{"ID", "BIGINT", "42", `WHERE "ID" > ?`, []any{int64(42)}},
 		{"ID", "INTEGER", "", `WHERE "ID" IS NOT NULL`, nil},
-		{"ID", "DECIMAL(21,7)", "20260102030405.1234567", `WHERE "ID" > CAST(? AS DECIMAL(21,7))`, []any{"20260102030405.1234567"}},
+		{"ID", "DECIMAL(21,7)", "20260102030405.1234567", `WHERE "ID" >= CAST(? AS DECIMAL(21,7))`, []any{"20260102030405.1234567"}},
 		{"ID", "DECIMAL(15,0)", "", `WHERE "ID" IS NOT NULL`, nil},
 		{"AT", "NVARCHAR(8)", "2026-01-02 03:04:05.0000000",
 			`WHERE "AT" >= TO_NVARCHAR(TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS.FF7'), 'YYYYMMDD')`, []any{"2026-01-02 03:04:05.0000000"}},
@@ -120,5 +122,72 @@ func TestSAPHanaUnreadableCursor(t *testing.T) {
 		if sapHanaDecimalRE.MatchString(after) != ok {
 			t.Errorf("decimal cursor %q readable = %v", after, !ok)
 		}
+	}
+}
+
+// An ABAP change stamp ties and commits late: many rows share one second,
+// and an update task commits after it stamped the row. A row sharing a
+// read's highest stamp, or stamped below it, that commits after that read
+// is read by the next one.
+func TestSAPHanaDecimalCursorReadsLateCommits(t *testing.T) {
+	const typ = "DECIMAL(15,0)"
+	table := Table{Name: "S.T", PrimaryKey: []string{"ID"}, Columns: []Column{{Name: "ID", Type: "NVARCHAR(10)"}, {Name: "STAMP", Type: typ}}}
+	committed := map[string]int64{}
+	// read is cursorChanges on one table: the highest stamp committed, then
+	// the rows sapHanaPastCursor's comparison selects past the old cursor.
+	read := func(old sapHanaColumnCursor, followed bool) (sapHanaColumnCursor, []string) {
+		var highest string
+		var top int64
+		for _, stamp := range committed {
+			if highest == "" || stamp > top {
+				top, highest = stamp, strconv.FormatInt(stamp, 10)
+			}
+		}
+		next := sapHanaDecimalCursor(old, followed, "STAMP", highest)
+		if !followed {
+			return next, nil
+		}
+		query, args := sapHanaPastCursor(table, "STAMP", typ, old.After)
+		var from int64
+		if len(args) == 1 {
+			from, _ = strconv.ParseInt(args[0].(string), 10, 64)
+		}
+		var rows []string
+		for id, stamp := range committed {
+			switch {
+			case strings.HasSuffix(query, `"STAMP" >= CAST(? AS `+typ+`)`) && stamp >= from,
+				strings.HasSuffix(query, `"STAMP" > CAST(? AS `+typ+`)`) && stamp > from,
+				strings.HasSuffix(query, `"STAMP" IS NOT NULL`):
+				rows = append(rows, id)
+			}
+		}
+		slices.Sort(rows)
+		return next, rows
+	}
+	committed["a"] = 20260102030405
+	cursor, _ := read(sapHanaColumnCursor{}, false)
+	if cursor != (sapHanaColumnCursor{Column: "STAMP", After: "20260102030405", Highest: "20260102030405"}) {
+		t.Fatalf("start cursor = %+v", cursor)
+	}
+	// b shares a's second and commits after the start; c is later.
+	committed["b"], committed["c"] = 20260102030405, 20260102030409
+	cursor, rows := read(cursor, true)
+	if !slices.Contains(rows, "b") || !slices.Contains(rows, "c") {
+		t.Fatalf("read after a tie committed late = %v, want b and c", rows)
+	}
+	// d is stamped below c, the last read's highest, and commits after it.
+	committed["d"] = 20260102030407
+	cursor, rows = read(cursor, true)
+	if !slices.Contains(rows, "d") {
+		t.Fatalf("read after a lower stamp committed late = %v, want d", rows)
+	}
+	// With nothing new the bound catches up, and a table that empties keeps it.
+	cursor, _ = read(cursor, true)
+	if cursor.After != "20260102030409" || cursor.Highest != "20260102030409" {
+		t.Fatalf("idle cursor = %+v", cursor)
+	}
+	clear(committed)
+	if cursor, _ = read(cursor, true); cursor.After != "20260102030409" || cursor.Highest != "20260102030409" {
+		t.Fatalf("emptied cursor = %+v", cursor)
 	}
 }
