@@ -397,9 +397,10 @@ func TestConnectorChangeBatches(t *testing.T) {
 		assert.Empty(t, replaced)
 	})
 
-	// A table a sync kept while the cursor moved on is read in full next;
-	// its snapshot and the sync that wrote it stay.
-	t.Run("owes a kept table a reconcile", func(t *testing.T) {
+	// A table a sync kept while the cursor moved on is read in full next,
+	// and one whose full read stopped at a limit records that read; its
+	// snapshot and the sync that wrote it stay either way.
+	t.Run("sets a kept table's reconcile", func(t *testing.T) {
 		ctx := context.Background()
 		db := newStore(t)
 		first := claim(t, db, "s1")
@@ -409,14 +410,23 @@ func TestConnectorChangeBatches(t *testing.T) {
 		require.NoError(t, db.UpsertConnectorTable(ctx, written, nil, "w1"))
 		finish(t, db, first)
 		second := claim(t, db, "s2")
-		assert.ErrorIs(t, db.OweConnectorTableReconcile(ctx, connectorID, "customers", second.ID, "w2"), store.ErrNotFound)
+		assert.ErrorIs(t, db.SetConnectorTableReconciled(ctx, connectorID, "customers", second.ID, nil, "w2"), store.ErrNotFound)
 		tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
 		require.NoError(t, err)
 		require.NotNil(t, tables[0].ReconciledAt, "a worker without the lease changed nothing")
-		require.NoError(t, db.OweConnectorTableReconcile(ctx, connectorID, "customers", second.ID, "w1"))
+		require.NoError(t, db.SetConnectorTableReconciled(ctx, connectorID, "customers", second.ID, nil, "w1"))
 		tables, err = db.ListConnectorTables(ctx, workspaceID, connectorID)
 		require.NoError(t, err)
 		assert.Nil(t, tables[0].ReconciledAt)
+		assert.Equal(t, "ws/customers/a", tables[0].S3Key)
+		assert.Equal(t, first.ID, tables[0].SyncID)
+		stopped := reconciled.Add(time.Hour)
+		require.NoError(t, db.SetConnectorTableReconciled(ctx, connectorID, "customers", second.ID, &stopped, "w1"))
+		tables, err = db.ListConnectorTables(ctx, workspaceID, connectorID)
+		require.NoError(t, err)
+		require.NotNil(t, tables[0].ReconciledAt)
+		assert.WithinDuration(t, stopped, *tables[0].ReconciledAt, time.Millisecond)
+		assert.True(t, tables[0].ReconciledAt.After(tables[0].SyncedAt), "the full read is later than the snapshot")
 		assert.Equal(t, "ws/customers/a", tables[0].S3Key)
 		assert.Equal(t, first.ID, tables[0].SyncID)
 	})

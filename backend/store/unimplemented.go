@@ -356,8 +356,8 @@ func (u Unimplemented) TouchConnectorTable(context.Context, string, string, stri
 	u.unimplemented("TouchConnectorTable")
 	return nil
 }
-func (u Unimplemented) OweConnectorTableReconcile(context.Context, string, string, string, string) error {
-	u.unimplemented("OweConnectorTableReconcile")
+func (u Unimplemented) SetConnectorTableReconciled(context.Context, string, string, string, *time.Time, string) error {
+	u.unimplemented("SetConnectorTableReconciled")
 	return nil
 }
 func (u Unimplemented) QueueDueConnectorSyncs(context.Context, int, time.Duration) (int, error) {

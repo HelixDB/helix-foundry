@@ -59,7 +59,7 @@ type store interface {
 	ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error)
 	UpsertConnectorTable(ctx context.Context, t *model.ConnectorTable, batch *model.ConnectorChangeBatch, workerID string) error
 	TouchConnectorTable(ctx context.Context, connectorID, table, syncID string, reconciled bool, workerID string) error
-	OweConnectorTableReconcile(ctx context.Context, connectorID, table, syncID, workerID string) error
+	SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error
 	PruneConnectorTables(ctx context.Context, workspaceID, connectorID string, keep []string, syncID, workerID string) ([]string, error)
 	UpdateConnectorCursor(ctx context.Context, connectorID string, generation int, cursor json.RawMessage, syncID, workerID string) error
 	SourceAudienceRead(ctx context.Context, workspaceID, connectorID string) (model.FoundrySourceAudienceRead, error)
@@ -222,7 +222,8 @@ const releaseTimeout = 30 * time.Second
 //     A table that did not change keeps its snapshot; one that did gets a
 //     new snapshot and a change batch, in one lease-guarded write. A table
 //     over a limit fails alone, as an unreadable one does: it keeps its
-//     snapshot and the rest go on. The sync fails for good only when every
+//     snapshot and the rest go on, and a followed one is read in full
+//     again no more than once a reconcile interval (failTable). The sync fails for good only when every
 //     table in scope failed, before storing anything more; otherwise it
 //     goes on to the end and then fails naming them (TablesFailed).
 //  5. Once every table is in, empty the document sets of streams no longer
@@ -368,7 +369,8 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			if reason == "" {
 				reason = "the connection cannot read it"
 			}
-			if err := r.failTable(ctx, &tableFailure{table: u.Name, message: fmt.Sprintf("table %s can't be synced: %s", u.Name, reason)}); err != nil {
+			if err := r.failTable(ctx, &tableFailure{table: u.Name, cause: tableUnreadable,
+				message: fmt.Sprintf("table %s can't be synced: %s", u.Name, reason)}); err != nil {
 				return res, err
 			}
 		}
@@ -743,16 +745,42 @@ type run struct {
 // the source can no longer read it. The other tables go on (failTable).
 type tableFailure struct {
 	table, message string
+	cause          tableCause
 	err            error
 }
+
+// tableCause is how a table failed alone, which says what its reconcile
+// becomes (failTable).
+type tableCause int
+
+const (
+	// tableUnreadable is a table the source can no longer read.
+	tableUnreadable tableCause = iota
+	// tableOverInFull is a full read that stopped at a limit.
+	tableOverInFull
+	// tableOverInMerge is a merge of changes that went over a limit.
+	tableOverInMerge
+)
 
 func (f *tableFailure) Error() string { return f.message }
 func (f *tableFailure) Unwrap() error { return f.err }
 
 // failTable records that a table failed this attempt alone and keeps its
 // snapshot, if it has one, so it is neither dropped nor emptied. The
-// cursor the sync stores may be past what that snapshot holds, so it owes
-// the table a reconcile: the next sync reads it in full (reconcileDue).
+// cursor the sync stores may be past what that snapshot holds, so a table
+// the source can't read owes a reconcile: the first sync that can read it
+// reads it in full (reconcileDue, readMode). A followed table over a
+// limit is read in full again no more than once a reconcile interval,
+// since each full read would stop at the limit again (a table no change
+// read follows is read in full, up to the limit, on every sync):
+//   - a full read that stopped at the limit records that read
+//     (reconciled_at, after the snapshot's synced_at: overLimit), so its
+//     next is a reconcile interval away, and a pushed table, never
+//     reconciled, isn't read in full again;
+//   - changes that took the table over the limit owe a reconcile, which
+//     says whether it still is, unless its last full read already stopped
+//     at the limit: its snapshot then waits for that interval, missing
+//     what changed meanwhile, as it misses what is past the limit.
 //
 // A followed table with no snapshot can't fail alone: nothing stored would
 // say the cursor covers it, so every later sync would read the whole
@@ -772,11 +800,26 @@ func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	if p == nil {
 		return nil
 	}
-	if err := r.s.DB.OweConnectorTableReconcile(ctx, r.sync.ConnectorID, f.table, r.sync.ID, leaseOwner(r.sync)); err != nil {
-		return published(err, "owe table "+f.table+" a reconcile")
-	}
 	r.keep(p)
+	var at *time.Time
+	switch {
+	case f.cause == tableOverInFull:
+		now := r.s.now()
+		at = &now
+	case f.cause == tableOverInMerge && overLimit(p):
+		return nil
+	}
+	if err := r.s.DB.SetConnectorTableReconciled(ctx, r.sync.ConnectorID, f.table, r.sync.ID, at, leaseOwner(r.sync)); err != nil {
+		return published(err, "set table "+f.table+"'s reconcile")
+	}
 	return nil
+}
+
+// overLimit reports a stored table whose last full read stopped at a limit
+// (failTable) and that no sync has written since: every write of a
+// snapshot stamps reconciled_at no later than synced_at.
+func overLimit(p *model.ConnectorTable) bool {
+	return p.ReconciledAt != nil && p.ReconciledAt.After(p.SyncedAt)
 }
 
 // tablesFailure is the sync's failure once tables failed alone, naming
@@ -948,7 +991,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 		var over []string
 		for _, table := range read {
 			// The writer that hit a limit names the table that went over it.
-			if limit := r.limitFailure(table.Name, writers[table.Name].err); limit != nil && r.docs.err == nil {
+			if limit := r.limitFailure(table.Name, writers[table.Name].err, tableOverInFull); limit != nil && r.docs.err == nil {
 				if err := r.failTable(ctx, limit); err != nil {
 					return err
 				}
@@ -1072,14 +1115,14 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 }
 
 // limitFailure names the limit a table went over, or returns nil. The
-// table fails alone (failTable).
-func (r *run) limitFailure(table string, err error) *tableFailure {
+// table fails alone (failTable), by cause.
+func (r *run) limitFailure(table string, err error, cause tableCause) *tableFailure {
 	switch {
 	case errors.Is(err, snapshot.ErrRowLimit):
-		return &tableFailure{table: table, err: err,
+		return &tableFailure{table: table, err: err, cause: cause,
 			message: message.NewPrinter(language.English).Sprintf("table %s has more than %d rows, the most one table may hold", table, r.s.MaxRows)}
 	case errors.Is(err, snapshot.ErrByteLimit):
-		return &tableFailure{table: table, err: err,
+		return &tableFailure{table: table, err: err, cause: cause,
 			message: fmt.Sprintf("table %s holds more than %s, the most one table may hold", table, connector.FormatBytes(r.s.MaxBytes))}
 	}
 	return nil
@@ -1116,7 +1159,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	} else {
 		written, err = r.kind.Sync(ctx, src, table, w)
 	}
-	if limit := r.limitFailure(table.Name, err); limit != nil && r.docs.err == nil {
+	if limit := r.limitFailure(table.Name, err, tableOverInFull); limit != nil && r.docs.err == nil {
 		return r.failTable(ctx, limit)
 	}
 	if err := r.readFailure(err); err != nil {
@@ -1244,7 +1287,7 @@ func (r *run) mergeTable(ctx context.Context, table connector.Table, set *snapsh
 		}
 	}
 	counts, err := snapshot.Merge(prevPath, set, w, file, table.Version, dense)
-	if limit := r.limitFailure(table.Name, err); limit != nil {
+	if limit := r.limitFailure(table.Name, err, tableOverInMerge); limit != nil {
 		return r.failTable(ctx, limit)
 	}
 	if err != nil {

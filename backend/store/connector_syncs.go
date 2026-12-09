@@ -263,16 +263,19 @@ WHERE connector_id=? AND table_name=?`, syncID, reconciled, connectorID, table)
 	})
 }
 
-// OweConnectorTableReconcile records that a sync kept the table's snapshot
-// while its connector's change cursor moved on, so the snapshot no longer
-// follows the cursor: it clears reconciled_at, and the next sync reads the
-// table in full. Only while workerID still holds syncID's lease
-// (ErrNotFound otherwise); the snapshot and its sync stay as they are.
-func (s *mysqlDB) OweConnectorTableReconcile(ctx context.Context, connectorID, table, syncID, workerID string) error {
+// SetConnectorTableReconciled records a table's last full read without
+// writing its snapshot, only while workerID still holds syncID's lease
+// (ErrNotFound otherwise); the snapshot and the sync that wrote it stay as
+// they are. A nil at owes the table a reconcile: a sync kept its snapshot
+// while the connector's change cursor moved on, so the next sync reads it
+// in full. A time is a full read that stopped at a limit then: its next
+// is a reconcile interval away, and reconciled_at after synced_at says the
+// table's last full read stopped at a limit until a sync writes it again.
+func (s *mysqlDB) SetConnectorTableReconciled(ctx context.Context, connectorID, table, syncID string, at *time.Time, workerID string) error {
 	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=NULL
-WHERE connector_id=? AND table_name=?`, connectorID, table); err != nil {
-			return fmt.Errorf("owe connector table %s a reconcile: %w", table, err)
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=?
+WHERE connector_id=? AND table_name=?`, utcPtr(at), connectorID, table); err != nil {
+			return fmt.Errorf("set connector table %s reconciled: %w", table, err)
 		}
 		return nil
 	})
