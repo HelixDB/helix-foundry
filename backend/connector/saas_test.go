@@ -102,10 +102,11 @@ func TestRetryBackoff(t *testing.T) {
 		{"seconds", 0, "3", 3 * time.Second, 3 * time.Second},
 		// GitHub asks for a minute or more; waiting less is asking while limited.
 		{"seconds past half a minute, in full", 0, "120", 2 * time.Minute, 2 * time.Minute},
-		{"zero seconds doubles", 2, "0", 0, time.Second},
-		{"none doubles", 0, "", 0, 250 * time.Millisecond},
-		{"none doubles again", 3, "", 0, 2 * time.Second},
-		{"garbage doubles", 1, "soon", 0, 500 * time.Millisecond},
+		// A wait that names no time is at least half the doubling, so the retries outlast a short window.
+		{"zero seconds doubles", 2, "0", 500 * time.Millisecond, time.Second},
+		{"none doubles", 0, "", 125 * time.Millisecond, 250 * time.Millisecond},
+		{"none doubles again", 3, "", time.Second, 2 * time.Second},
+		{"garbage doubles", 1, "soon", 250 * time.Millisecond, 500 * time.Millisecond},
 		// An HTTP date has whole seconds: ten seconds from now is nine to ten away.
 		{"a date", 0, date(10 * time.Second), 8 * time.Second, 10 * time.Second},
 		{"a date an hour away, in full", 0, date(time.Hour), 59 * time.Minute, time.Hour},
@@ -117,8 +118,10 @@ func TestRetryBackoff(t *testing.T) {
 		{"an RFC 850 date", 0, time.Now().Add(time.Hour).UTC().Format(time.RFC850), 59 * time.Minute, time.Hour},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := retryBackoff(c.attempt, c.retryAfter); got < c.least || got > c.most {
-				t.Fatalf("retryBackoff(%d, %q) = %v, want %v to %v", c.attempt, c.retryAfter, got, c.least, c.most)
+			for range 100 { // the jitter is random
+				if got := retryBackoff(c.attempt, c.retryAfter); got < c.least || got > c.most {
+					t.Fatalf("retryBackoff(%d, %q) = %v, want %v to %v", c.attempt, c.retryAfter, got, c.least, c.most)
+				}
 			}
 		})
 	}

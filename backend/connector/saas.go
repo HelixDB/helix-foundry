@@ -71,8 +71,10 @@ const maxRetryWait = 2 * time.Minute
 // date has whole seconds, and the clocks differ, so it waits at least the
 // doubling from 250ms, which spreads the retries over 15s, longer than a
 // window of Attio's limits (10s), however soon the date. An answer that asks
-// for no time waits a random part of the doubling (full jitter), so
-// connectors refused together don't retry together. Tests replace it.
+// for no time waits half the doubling and a random part of the rest (equal
+// jitter): connectors refused together don't retry together, and the six
+// retries still span 7.9s to 15.75s, about 12s on average, against a short
+// window such as HubSpot's 10 seconds. Tests replace it.
 var retryBackoff = func(attempt int, retryAfter string) time.Duration {
 	doubling := 250 * time.Millisecond << attempt
 	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
@@ -81,7 +83,7 @@ var retryBackoff = func(attempt int, retryAfter string) time.Duration {
 	if at, err := http.ParseTime(retryAfter); err == nil {
 		return max(time.Until(at), doubling)
 	}
-	return rand.N(doubling)
+	return doubling/2 + rand.N(doubling/2+1)
 }
 
 // asked is the wait a Retry-After asks for, in seconds or until an HTTP
