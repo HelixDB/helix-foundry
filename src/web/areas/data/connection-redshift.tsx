@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Copy, KeyRound, ShieldCheck } from "lucide-react";
 import type { S3ConnectorSetup } from "../../../shared/wfe";
 import { Button, cx } from "../../kit";
-import { External } from "./connection-guides";
+import { External, sqlIdent } from "./connection-guides";
 import { Policy, useCopy } from "./connection-s3";
 import {
   redshiftEndpoint,
@@ -45,7 +45,7 @@ export function RedshiftFields({
     roleOn = !!setup?.principalArn,
     endpoint = redshiftEndpoint(form.host),
     user = redshiftRoleUser(form.roleArn),
-    schema = form.schema.trim() || "public";
+    schema = sqlIdent("postgres", form.schema.trim() || "public");
   // A pasted endpoint (host:5439/dev, or a JDBC URL) fills the port and
   // database; it is not split while being typed.
   const split = (value: string) => {

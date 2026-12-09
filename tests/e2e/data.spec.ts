@@ -1115,7 +1115,7 @@ test("connects a SQL Server database, saying what a login can't read", async ({
   ).toBeVisible();
   const form = addData(page);
   const guide = form.locator(".connection-guide");
-  await expect(guide).toContainText("GRANT SELECT ON SCHEMA::dbo");
+  await expect(guide).toContainText("GRANT SELECT ON SCHEMA::[dbo]");
   await expect(guide).toContainText("rowversion");
   await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
     "placeholder",
@@ -1413,7 +1413,7 @@ test("connects Amazon Redshift through an IAM role, with its trust, permissions 
     .getByLabel("Role ARN")
     .fill("arn:aws:iam::222222222222:role/nocreds");
   await expect(grants).toContainText(
-    'GRANT USAGE ON SCHEMA public TO "IAMR:nocreds"',
+    'GRANT USAGE ON SCHEMA "public" TO "IAMR:nocreds"',
   );
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();

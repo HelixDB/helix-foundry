@@ -2151,12 +2151,13 @@ export function TeamsGuide({ clientId }: { clientId: string }) {
   );
 }
 
-// A name as an identifier in the engine's SQL: as typed when it is a plain
-// lowercase one (or blank), else quoted, so a hyphen or space can't break the
-// SQL and PostgreSQL keeps its case (the backend looks a publication up by its
-// name as typed).
-const sqlIdent = (kind: SqlForm["kind"], name: string) =>
-  /^([a-z_][a-z0-9_]*)?$/.test(name)
+// A name as an identifier in the engine's SQL, always quoted (blank stays
+// blank), so a hyphen, a space or a reserved word such as user or order can't
+// break the SQL and PostgreSQL keeps its case (the backend looks a publication
+// up by its name as typed): double quotes for PostgreSQL and Redshift,
+// backticks for MySQL, brackets for SQL Server.
+export const sqlIdent = (kind: SqlForm["kind"], name: string) =>
+  name === ""
     ? name
     : kind === "mysql"
       ? `\`${name.replaceAll("`", "``")}\``

@@ -433,10 +433,10 @@ describe("database guides", () => {
       t.guide(t.form("postgres", { database: "shop", schema: "sales" })),
     );
     expect(out).toContain(
-      "GRANT CONNECT ON DATABASE shop TO foundry_readonly;",
+      'GRANT CONNECT ON DATABASE "shop" TO foundry_readonly;',
     );
     expect(out).toContain(
-      "ALTER DEFAULT PRIVILEGES IN SCHEMA sales GRANT SELECT ON TABLES TO foundry_readonly;",
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA "sales" GRANT SELECT ON TABLES TO foundry_readonly;',
     );
     expect(out).not.toContain("CREATE PUBLICATION");
   });
@@ -448,11 +448,13 @@ describe("database guides", () => {
     );
     expect(out).toContain("wal_level = logical");
     expect(out).toContain("ALTER ROLE foundry_readonly WITH REPLICATION;");
-    expect(out).toContain("CREATE PUBLICATION orders_pub FOR TABLE public.");
+    expect(out).toContain(
+      'CREATE PUBLICATION "orders_pub" FOR TABLE "public".orders',
+    );
     expect(out).toContain("max_slot_wal_keep_size");
   });
 
-  it("quotes a name that isn't a plain lowercase identifier, as each engine does", async () => {
+  it("quotes every name as each engine does, reserved words included", async () => {
     const t = await load();
     const pg = text(
       t.guide(
@@ -506,13 +508,52 @@ describe("database guides", () => {
     expect(
       text(t.guide(t.form("redshift", { schema: "my-schema" }))),
     ).toContain('GRANT USAGE ON SCHEMA "my-schema" TO foundry_reader;');
+    // A reserved word is a name too: unquoted, user and order break the SQL.
+    const reserved = text(
+      t.guide(
+        t.form("postgres", {
+          database: "order",
+          schema: "user",
+          cdc: true,
+          publication: "order",
+        }),
+      ),
+    );
+    expect(reserved).toContain(
+      'GRANT CONNECT ON DATABASE "order" TO foundry_readonly;',
+    );
+    expect(reserved).toContain(
+      'GRANT USAGE ON SCHEMA "user" TO foundry_readonly;',
+    );
+    expect(reserved).toContain(
+      'CREATE PUBLICATION "order" FOR TABLE "user".orders, "user".customers;',
+    );
+    expect(text(t.guide(t.form("mysql", { database: "order" })))).toContain(
+      "GRANT SELECT ON `order`.* TO 'foundry'@'%';",
+    );
+    const ms2 = text(
+      t.guide(
+        t.form("sqlserver", {
+          host: "sql.example.com",
+          database: "order",
+          schema: "user",
+        }),
+      ),
+    );
+    expect(ms2).toContain("USE [order];");
+    expect(ms2).toContain(
+      "GRANT SELECT ON SCHEMA::[user] TO foundry_readonly;",
+    );
+    expect(text(t.guide(t.form("redshift", { schema: "user" })))).toContain(
+      'GRANT USAGE ON SCHEMA "user" TO foundry_reader;',
+    );
   });
 
   it("MySQL's change data capture grants the binary log", async () => {
     const t = await load();
     expect(text(t.guide(t.form("mysql")))).not.toContain("REPLICATION");
     const out = text(t.guide(t.form("mysql", { cdc: true, database: "shop" })));
-    expect(out).toContain("GRANT SELECT ON shop.* TO 'foundry'@'%';");
+    expect(out).toContain("GRANT SELECT ON `shop`.* TO 'foundry'@'%';");
     expect(out).toContain(
       "GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'foundry'@'%';",
     );
@@ -541,7 +582,9 @@ describe("database guides", () => {
       "CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';",
     );
     expect(azure).not.toMatch(/\bUSE /);
-    expect(azure).toContain("GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;");
+    expect(azure).toContain(
+      "GRANT SELECT ON SCHEMA::[dbo] TO foundry_readonly;",
+    );
     expect(azure).toContain("leave the CA certificate empty");
     expect(azure).not.toContain("give SQL Server one");
     const own = text(
@@ -549,7 +592,7 @@ describe("database guides", () => {
         t.form("sqlserver", { host: "sql.example.com", database: "sales" }),
       ),
     );
-    expect(own).toContain("USE sales;");
+    expect(own).toContain("USE [sales];");
     expect(own).toContain("CREATE LOGIN foundry_readonly");
   });
 
@@ -617,7 +660,7 @@ describe("database guides", () => {
     const direct = t.guide(t.form("postgres", { cdc: true }), "supabase");
     expect(text(direct)).toContain("Direct connection");
     expect(text(direct)).not.toContain("Session pooler");
-    expect(text(direct)).toContain("GRANT CONNECT ON DATABASE postgres");
+    expect(text(direct)).toContain('GRANT CONNECT ON DATABASE "postgres"');
     expect(hrefs(direct)).toContain(
       "https://supabase.com/docs/guides/database/postgres/setup-replication-external",
     );
@@ -633,7 +676,7 @@ describe("database guides", () => {
     const t = await load();
     const markup = t.guide(t.form("postgres", { cdc: true }), "neon");
     expect(text(markup)).toContain("Logical replication");
-    expect(text(markup)).toContain("GRANT CONNECT ON DATABASE neondb");
+    expect(text(markup)).toContain('GRANT CONNECT ON DATABASE "neondb"');
     expect(hrefs(markup)).toEqual(
       expect.arrayContaining([
         "https://neon.com/docs/guides/logical-replication-neon",
@@ -974,5 +1017,42 @@ describe("IAM steps", () => {
       `On the role’s Permissions tab, click ${inline}`,
     );
     expect(hrefs(markup)).toContain("https://console.aws.amazon.com/iam/");
+  });
+
+  it("Redshift's role grants quote the schema", async () => {
+    const t = await load();
+    const grants = (schema: string) =>
+      text(
+        t.html(
+          t.createElement(t.RedshiftFields, {
+            form: t.form("redshift", {
+              access: "role",
+              roleArn: "arn:aws:iam::111122223333:role/helix-foundry",
+              schema,
+            }),
+            setup,
+            editing: false,
+            storedPassword: false,
+            keyFocus: {},
+            onChange: () => {},
+          }),
+        ),
+      );
+    const user = grants("user");
+    expect(user).toContain(
+      'GRANT USAGE ON SCHEMA "user" TO "IAMR:helix-foundry";',
+    );
+    expect(user).toContain(
+      'GRANT SELECT ON ALL TABLES IN SCHEMA "user" TO "IAMR:helix-foundry";',
+    );
+    expect(user).toContain(
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA "user" GRANT SELECT ON TABLES TO "IAMR:helix-foundry";',
+    );
+    expect(grants('Sales "EU"')).toContain(
+      'GRANT USAGE ON SCHEMA "Sales ""EU""" TO "IAMR:helix-foundry";',
+    );
+    expect(grants("")).toContain(
+      'GRANT USAGE ON SCHEMA "public" TO "IAMR:helix-foundry";',
+    );
   });
 });
