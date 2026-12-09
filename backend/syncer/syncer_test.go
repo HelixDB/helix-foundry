@@ -1611,6 +1611,49 @@ func TestSyncerChanges(t *testing.T) {
 			t.Fatalf("cursor = %s, orders = %+v", f.store.connectors["conn-1"].ChangeCursor, f.store.tables["orders"])
 		}
 	})
+	// A new table no change read follows needs no Start, so it is read in
+	// full inside the change read, and failing it alone leaves the rest
+	// following their changes on every later sync.
+	t.Run("reads a new table it doesn't follow inside the change read, over a limit or not", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "visits"})
+		kind.rows["visits"] = []string{`{"at":1}`, `{"at":2}`, `{"at":3}`}
+		f.syncer.MaxRows = 2
+		for _, id := range []string{"sync-2", "sync-3"} {
+			kind.synced = nil
+			res, err := f.syncer.Run(context.Background(), newSync(id))
+			if fl := failure(t, err); !fl.TablesFailed {
+				t.Fatalf("%s: failure = %+v", id, fl)
+			}
+			if res.Mode != model.ConnectorSyncChanges || !slices.Equal(kind.synced, []string{"visits"}) || kind.starts != 1 {
+				t.Fatalf("%s: mode = %s, synced = %v, starts = %d", id, res.Mode, kind.synced, kind.starts)
+			}
+		}
+	})
+	// A new followed table that fails alone would leave nothing saying the
+	// cursor covers it, and every later sync would read in full, so it
+	// fails the sync for good, as before tables failed alone.
+	t.Run("fails for good when a new table it follows goes over a limit", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "items", PrimaryKey: []string{"id"}})
+		kind.rows["items"] = []string{`{"id":1}`, `{"id":2}`, `{"id":3}`}
+		f.syncer.MaxRows = 2
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.Permanent || fl.TablesFailed || fl.Message != "table items has more than 2 rows, the most one table may hold" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if res.Mode != model.ConnectorSyncFull || f.store.tables["items"] != nil || f.store.tables["orders"] == nil {
+			t.Fatalf("mode = %s, tables = %v", res.Mode, f.store.tables)
+		}
+	})
 	// Only a table whose content moved makes the graphs that read it stale.
 	t.Run("owes refreshes for the tables it changed", func(t *testing.T) {
 		kind := ordersKind(`{"id":1}`)
@@ -1670,6 +1713,24 @@ func (k *pushedKind) Backlog(_ context.Context, _ connector.Source, cursor json.
 	return k.backlog, k.backlogErr
 }
 
+// startSourceKind is a pushedKind whose full read takes the Source its
+// Start returned, as an event source's does.
+type startSourceKind struct{ *pushedKind }
+
+func (k startSourceKind) Start(ctx context.Context, src connector.Source, tables []connector.Table) (connector.Start, error) {
+	start, err := k.pushedKind.Start(ctx, src, tables)
+	src.Secret = "started"
+	start.Source = &src
+	return start, err
+}
+
+func (k startSourceKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
+	if src.Secret != "started" {
+		return connector.Table{}, errors.New("a full read takes the Source its Start returned")
+	}
+	return k.pushedKind.Sync(ctx, src, table, w)
+}
+
 // newPushedKind follows one table, events, whose first read holds rows; its
 // change reads upsert a piece each, as many times as scripted.
 func newPushedKind(changes int, rows ...string) *pushedKind {
@@ -1719,9 +1780,20 @@ func TestSyncerPushed(t *testing.T) {
 		if res, err := f.syncer.Run(context.Background(), newSync("sync-2")); err != nil || res.Mode != model.ConnectorSyncChanges {
 			t.Fatalf("Run with a reconcile due = (%+v, %v)", res, err)
 		}
+	})
+	// A pushed table a sync kept while its cursor moved on (failTable) is
+	// owed a full read, which only a full sync can make: its full read takes
+	// the Source Start returns, as an event source's does.
+	t.Run("reads a pushed table owed a reconcile in full, from Start's Source", func(t *testing.T) {
+		kind := startSourceKind{newPushedKind(1, `{"id":"a"}`)}
+		f := newChangeFixture(t, kind, "max")
+		if res, err := f.syncer.Run(context.Background(), f.sync); err != nil || res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("first sync = (%+v, %v)", res, err)
+		}
 		f.store.tables["events"].ReconciledAt = nil
-		if res, err := f.syncer.Run(context.Background(), newSync("sync-3")); err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 1 {
-			t.Fatalf("Run never reconciled = (%+v, %v), starts = %d", res, err, kind.starts)
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 2 || f.store.tables["events"].ReconciledAt == nil {
+			t.Fatalf("Run = (%+v, %v), starts = %d", res, err, kind.starts)
 		}
 	})
 	// The reads that need the whole table still happen: a full sync asked

@@ -408,6 +408,7 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			reconcile[t.Name] = followed[t.Name] && s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed)
 		}
 	}
+	r.followed = followed
 	cursor := c.ChangeCursor
 	res.Mode = model.ConnectorSyncFull
 	var expired error
@@ -617,10 +618,13 @@ func (s *Syncer) ReleaserKinds() []string {
 
 // readMode decides between reading changes and reading in full. A sync reads
 // in full when asked to, when the connector has no cursor or no table can be
-// followed under the plan, when a table is new or predates digests, and when
-// a followed table's primary key changed (a merge matches rows by the stored
-// key). A followed table whose reconcile is due keeps the sync a change
-// read, which reads that table in full (reconcileDue).
+// followed under the plan, when a followed table is new or predates digests
+// (the cursor may not cover it: Start does), when a followed table's primary
+// key changed (a merge matches rows by the stored key), and when a pushed
+// kind's followed table was never read in full (its full read needs the
+// Source its Start returns). A followed table whose reconcile is due keeps
+// the sync a change read, which reads that table in full (reconcileDue),
+// as it reads every table it doesn't follow, new ones included.
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
 	previous map[string]*model.ConnectorTable, followed map[string]bool, pushed bool) model.ConnectorSyncMode {
 	if sync.Mode == model.ConnectorSyncFull || c.ChangeCursor == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
@@ -628,15 +632,16 @@ func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *f
 	}
 	anyFollowed := false
 	for _, t := range tables {
+		if !followed[t.Name] {
+			continue
+		}
+		anyFollowed = true
 		p := previous[t.Name]
-		if p == nil || p.ContentDigest == nil {
+		if p == nil || p.ContentDigest == nil || pushed && p.ReconciledAt == nil {
 			return model.ConnectorSyncFull
 		}
-		if followed[t.Name] {
-			anyFollowed = true
-			if len(t.PrimaryKey) > 0 && !slices.Equal(t.PrimaryKey, prevKey(p)) {
-				return model.ConnectorSyncFull
-			}
+		if len(t.PrimaryKey) > 0 && !slices.Equal(t.PrimaryKey, prevKey(p)) {
+			return model.ConnectorSyncFull
 		}
 	}
 	if !anyFollowed {
@@ -658,12 +663,16 @@ const logReconcileFactor = 7
 // table is due on its own, so a reconcile that outlasts an attempt
 // finishes across attempts and syncs: a table one published is no longer
 // due. A pushed kind's rows change nowhere a change read misses, so its
-// tables are reconciled only when never read in full.
+// tables never are: one never read in full makes the sync read in full
+// (readMode), since only Start gives its full read the Source it needs.
 func (s *Syncer) reconcileDue(connectorID string, p *model.ConnectorTable, capture connector.Capture, every time.Duration, pushed bool) bool {
+	if pushed {
+		return false
+	}
 	if p == nil || p.ReconciledAt == nil {
 		return true
 	}
-	if pushed || every <= 0 {
+	if every <= 0 {
 		return false
 	}
 	if capture == connector.CaptureLog {
@@ -726,6 +735,8 @@ type run struct {
 	earlier []string
 	// failed are the tables that failed this attempt alone (failTable).
 	failed []*tableFailure
+	// followed are the tables a change read follows; nil before they are known.
+	followed map[string]bool
 }
 
 // tableFailure is why one table fails a sync alone: it is over a limit, or
@@ -742,14 +753,22 @@ func (f *tableFailure) Unwrap() error { return f.err }
 // snapshot, if it has one, so it is neither dropped nor emptied. The
 // cursor the sync stores may be past what that snapshot holds, so it owes
 // the table a reconcile: the next sync reads it in full (reconcileDue).
+//
+// A followed table with no snapshot can't fail alone: nothing stored would
+// say the cursor covers it, so every later sync would read the whole
+// connector in full (readMode). It fails the sync for good, as every table
+// failing does, until the owner changes the connection.
 func (r *run) failTable(ctx context.Context, f *tableFailure) error {
 	if slices.ContainsFunc(r.failed, func(g *tableFailure) bool { return g.table == f.table }) {
 		return nil
 	}
-	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,
-		"sync", r.sync.ID, "table", f.table, "reason", f.message, "err", f.err)
 	r.failed = append(r.failed, f)
 	p := r.previous[f.table]
+	if p == nil && r.followed[f.table] {
+		return r.tablesFailure(true)
+	}
+	log.From(ctx).Warn("a table failed the sync alone; the other tables go on", "connector", r.sync.ConnectorID,
+		"sync", r.sync.ID, "table", f.table, "reason", f.message, "err", f.err)
 	if p == nil {
 		return nil
 	}
