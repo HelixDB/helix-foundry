@@ -430,7 +430,7 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 			if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, refused(rateLimitOf(res.Header), "this integration has used up its Notion rate limit; try again %s", when)
+			return 0, nil, refused(rateLimitOf(http.Header{"Retry-After": {retryAfter}}), "this integration has used up its Notion rate limit; try again %s", when)
 		case status >= 500:
 			return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "could not reach Notion; try again")
 		}
