@@ -10,6 +10,7 @@ import {
   canCreateSplit,
   canStage,
   cannotDivide,
+  draftStorageKey,
   editorProblems,
   fixAll,
   isSplitOff,
@@ -18,10 +19,12 @@ import {
   madeCurrentText,
   mergeFindings,
   named,
+  parsePlanDraft,
   planProblems,
   readLoadMove,
   reduce,
   startDraft,
+  storeDraft,
   toPartition,
   typeSources,
   wouldLoop,
@@ -1202,6 +1205,144 @@ describe("a split's flag", () => {
       ),
     ).toBe(false);
     expect(isSplitOff(new Error(off.message))).toBe(false);
+  });
+});
+
+describe("a draft kept in the tab", () => {
+  // Two subgraphs, a use, an export, a rule and a relation placed by hand.
+  const staged = run(
+    startDraft(whole),
+    { kind: "add" },
+    { kind: "rename", subgraph: S2, name: "billing" },
+    { kind: "describe", subgraph: S2, description: 'Invoices, "as billed".' },
+    { kind: "move", type: "Invoice", to: S2 },
+    { kind: "use", subgraph: S2, uses: S1, on: true },
+    { kind: "export", type: "Customer", on: true },
+    { kind: "place", item: "rules", name: "invoiced", to: S2 },
+    { kind: "place", item: "relations", name: "co_signed", to: S1 },
+  );
+  const stored = (change: (raw: any) => void) => {
+    const raw = JSON.parse(storeDraft(staged));
+    change(raw);
+    return parsePlanDraft(JSON.stringify(raw), whole);
+  };
+
+  it("is kept by workspace and version", () => {
+    expect(draftStorageKey("ws_1", "ver_3")).toBe(
+      "foundry.ontology.split.v1:ws_1:ver_3",
+    );
+  });
+
+  it("reads back as it was stored", () => {
+    for (const draft of [staged, startDraft(whole), startDraft(split)]) {
+      const bundle =
+        draft === staged || draft.subgraphs.length === 1 ? whole : split;
+      const back = parsePlanDraft(storeDraft(draft), bundle);
+      expect(back).toEqual(draft);
+      expect(isStaged(back!, bundle)).toBe(isStaged(draft, bundle));
+    }
+    // What it reads is a draft like any other: the next action applies.
+    const back = parsePlanDraft(storeDraft(staged), whole)!;
+    expect(shape(run(back, { kind: "add" }))).toHaveProperty("billing");
+    expect(run(back, { kind: "add" }).subgraphs.at(-1)!.id).toBe("s3");
+    expect(named(back)).not.toBeNull();
+  });
+
+  it("keeps a name still being typed, whatever it is", () => {
+    const typing = run(staged, {
+      kind: "rename",
+      subgraph: S2,
+      name: "Not a name yet!",
+    });
+    expect(parsePlanDraft(storeDraft(typing), whole)).toEqual(typing);
+  });
+
+  it("reads anything that isn't a draft as none", () => {
+    for (const raw of [
+      null,
+      "",
+      "not json",
+      "null",
+      "[]",
+      "3",
+      '"s1"',
+      "{}",
+      '{"subgraphs":[]}',
+      '{"subgraphs":"s1"}',
+      '{"subgraphs":[{"id":"s1"}]}',
+    ])
+      expect(parsePlanDraft(raw, whole)).toBeNull();
+    expect(stored(() => {})).toEqual(staged);
+  });
+
+  it("reads a draft of another version as none: a type it lacks, or one with no home", () => {
+    // Naming a type the version lacks.
+    expect(stored((d) => d.home.push(["Account", "s1"]))).toBeNull();
+    expect(stored((d) => (d.home[0][0] = "Account"))).toBeNull();
+    expect(stored((d) => d.exported.push("Account"))).toBeNull();
+    // Leaving a type of the version without a home.
+    expect(stored((d) => d.home.pop())).toBeNull();
+    // A type homed twice.
+    expect(stored((d) => d.home.push([...d.home[0]]))).toBeNull();
+    // A rule, constraint or relation the version lacks.
+    expect(
+      stored((d) => d.placed.rules.push(["renewal_due", "s1"])),
+    ).toBeNull();
+    expect(
+      stored((d) => d.placed.constraints.push(["co_signed", "s1"])),
+    ).toBeNull();
+    // The sample's own draft is no draft of the contracts version.
+    expect(parsePlanDraft(storeDraft(startDraft(sample)), whole)).toBeNull();
+  });
+
+  it("reads a dangling id as none: a home, a use or a placement no subgraph has", () => {
+    expect(stored((d) => (d.home[0][1] = "s9"))).toBeNull();
+    expect(stored((d) => d.subgraphs[1].uses.push("s9"))).toBeNull();
+    expect(stored((d) => (d.placed.rules[0][1] = "s9"))).toBeNull();
+    expect(stored((d) => (d.placed.relations[0][1] = "s9"))).toBeNull();
+    // The subgraph they named is gone.
+    expect(stored((d) => d.subgraphs.pop())).toBeNull();
+  });
+
+  it("reads what reduce would never leave as none", () => {
+    // Two subgraphs under one id, or an id that isn't one.
+    expect(stored((d) => (d.subgraphs[1].id = "s1"))).toBeNull();
+    expect(stored((d) => (d.subgraphs[0].id = "__proto__"))).toBeNull();
+    expect(stored((d) => (d.subgraphs[0].id = "s0"))).toBeNull();
+    // A use of itself, and a loop.
+    expect(stored((d) => d.subgraphs[0].uses.push("s1"))).toBeNull();
+    expect(stored((d) => d.subgraphs[0].uses.push("s2"))).toBeNull();
+    // More than 16 subgraphs.
+    expect(
+      stored((d) => {
+        for (let i = 3; i <= 17; i++)
+          d.subgraphs.push({
+            id: `s${i}`,
+            name: "",
+            description: "",
+            uses: [],
+          });
+      }),
+    ).toBeNull();
+    // Fields of the wrong kind.
+    expect(stored((d) => (d.subgraphs[0].name = 3))).toBeNull();
+    expect(stored((d) => (d.subgraphs[0].description = null))).toBeNull();
+    expect(stored((d) => (d.subgraphs[0].uses = "s2"))).toBeNull();
+    expect(stored((d) => (d.subgraphs[1].uses = [1]))).toBeNull();
+    expect(stored((d) => (d.home = { Invoice: "s2" }))).toBeNull();
+    expect(stored((d) => (d.home[0] = ["Invoice"]))).toBeNull();
+    expect(stored((d) => (d.exported = "Customer"))).toBeNull();
+    expect(stored((d) => (d.exported = [3]))).toBeNull();
+    expect(stored((d) => delete d.placed)).toBeNull();
+    expect(stored((d) => delete d.placed.constraints)).toBeNull();
+  });
+
+  it("reads nothing for a version whose ontology doesn't parse", () => {
+    const broken = readAgentBundle({
+      ...contracts,
+      ontology_toml: "[types.A",
+    });
+    expect(parsePlanDraft(storeDraft(staged), broken)).toBeNull();
   });
 });
 

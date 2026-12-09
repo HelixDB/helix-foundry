@@ -301,6 +301,142 @@ export const canStage = (
   canManage: boolean,
 ): boolean => version.splitAvailable === true && canManage;
 
+// ---------------------------------------------------------------- Kept in the tab
+
+/** Where this tab keeps a version's unsaved split (sessionStorage). */
+export const draftStorageKey = (workspaceId: string, versionId: string) =>
+  `foundry.ontology.split.v1:${workspaceId}:${versionId}`;
+
+/** A draft as text, for this tab's storage: parsePlanDraft reads it back. */
+export const storeDraft = (draft: PlanDraft): string =>
+  JSON.stringify({
+    subgraphs: draft.subgraphs.map((s) => ({ ...s, uses: [...s.uses] })),
+    home: [...draft.home],
+    exported: [...draft.exported],
+    placed: {
+      relations: [...draft.placed.relations],
+      rules: [...draft.placed.rules],
+      constraints: [...draft.placed.constraints],
+    },
+  });
+
+const DRAFT_ID = /^s[1-9]\d{0,5}$/;
+/** Pairs of a name of `known`, each once, and one of the draft's ids; else null. */
+function storedHomes(
+  raw: unknown,
+  known: ReadonlySet<string>,
+  ids: ReadonlySet<string>,
+): Map<string, DraftId> | null {
+  if (!Array.isArray(raw)) return null;
+  const homes = new Map<string, DraftId>();
+  for (const pair of raw) {
+    if (!Array.isArray(pair) || pair.length !== 2) return null;
+    const [name, id]: unknown[] = pair;
+    if (typeof name !== "string" || typeof id !== "string") return null;
+    if (!known.has(name) || !ids.has(id) || homes.has(name)) return null;
+    homes.set(name, id as DraftId);
+  }
+  return homes;
+}
+
+/**
+ * A stored draft of `bundle`'s version, read without trust: a draft exactly
+ * as reduce could have left it, or null. Anything else is none: text that
+ * isn't one, a subgraph count outside 1 to 16, an id two subgraphs share, a
+ * type, relation, rule or constraint the version lacks, a type with no home,
+ * a home, use or placement naming an id no subgraph of it has, or a use of
+ * itself or round a loop.
+ *
+ * @example
+ * parsePlanDraft(null, bundle); // null
+ * parsePlanDraft(storeDraft(startDraft(bundle)), bundle); // startDraft(bundle)
+ */
+export function parsePlanDraft(
+  raw: string | null,
+  bundle: AgentBundle,
+): PlanDraft | null {
+  if (!raw || !bundle.ontology.ok) return null;
+  let stored: unknown;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(stored) || !Array.isArray(stored.subgraphs)) return null;
+  const list: unknown[] = stored.subgraphs;
+  if (!list.length || list.length > subgraphs.MAX_SUBGRAPHS) return null;
+  const ids = new Set<string>();
+  const drafted: DraftSubgraph[] = [];
+  for (const s of list) {
+    if (
+      !isRecord(s) ||
+      typeof s.id !== "string" ||
+      !DRAFT_ID.test(s.id) ||
+      ids.has(s.id) ||
+      typeof s.name !== "string" ||
+      typeof s.description !== "string" ||
+      !Array.isArray(s.uses) ||
+      !s.uses.every((u): u is string => typeof u === "string")
+    )
+      return null;
+    ids.add(s.id);
+    drafted.push({
+      id: s.id as DraftId,
+      name: s.name,
+      description: s.description,
+      uses: new Set(s.uses as DraftId[]),
+    });
+  }
+  const names = (items: readonly { name: string }[]) =>
+    new Set(items.map((x) => x.name));
+  const ontology = bundle.ontology.value,
+    types = names(ontology.types);
+  const home = storedHomes(stored.home, types, ids),
+    placed = isRecord(stored.placed) && {
+      relations: storedHomes(
+        stored.placed.relations,
+        names(ontology.relations),
+        ids,
+      ),
+      rules: storedHomes(stored.placed.rules, names(ontology.rules), ids),
+      constraints: storedHomes(
+        stored.placed.constraints,
+        names(ontology.constraints),
+        ids,
+      ),
+    };
+  if (
+    !home ||
+    home.size !== types.size ||
+    !placed ||
+    !placed.relations ||
+    !placed.rules ||
+    !placed.constraints ||
+    !Array.isArray(stored.exported) ||
+    !stored.exported.every(
+      (t): t is string => typeof t === "string" && types.has(t),
+    )
+  )
+    return null;
+  const draft: PlanDraft = {
+    subgraphs: drafted,
+    home,
+    exported: new Set(stored.exported),
+    placed: {
+      relations: placed.relations,
+      rules: placed.rules,
+      constraints: placed.constraints,
+    },
+  };
+  // Every use names another subgraph of the draft, and none closes a loop:
+  // what a subgraph uses must not get back to it.
+  return drafted.every((s) =>
+    [...s.uses].every((u) => ids.has(u) && !wouldLoop(draft, s.id, u)),
+  )
+    ? draft
+    : null;
+}
+
 // ---------------------------------------------------------------- The partition
 
 /**

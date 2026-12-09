@@ -15,13 +15,15 @@ import { InOntology } from "@/web/areas/ontology/scope";
 import * as subgraphs from "@/web/areas/ontology/subgraphs";
 import { SplitEditor } from "@/web/areas/ontology/split-editor";
 import {
+  draftStorageKey,
   reduce,
   startDraft,
+  storeDraft,
   type DraftId,
   type PlanDraft,
 } from "@/web/areas/ontology/split-model";
 import { SubgraphFilter } from "@/web/areas/ontology/use-subgraph";
-import { read, tabsOf } from "@/web/areas/ontology/version";
+import { VersionPage, read, tabsOf } from "@/web/areas/ontology/version";
 import { AgentLinks, AgentTypes } from "@/web/areas/ontology/version-agent";
 import { AgentEdit } from "@/web/areas/ontology/version-edit";
 import { VersionSubgraphs } from "@/web/areas/ontology/version-subgraphs";
@@ -846,5 +848,65 @@ invoice_id = "string"
     expect(html).toContain("1 type · 0 links");
     expect(html).not.toContain("radiogroup");
     expect(html).not.toContain("subgraph");
+  });
+});
+
+describe("a split kept in the tab", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  // A second subgraph holding Invoice: a split staged on version 1.
+  const S2 = "s2" as DraftId;
+  const STAGED = storeDraft(
+    [
+      { kind: "add" } as const,
+      { kind: "rename", subgraph: S2, name: "billing" } as const,
+      { kind: "move", type: "Invoice", to: S2 } as const,
+    ].reduce(reduce, startDraft(whole)),
+  );
+  const HELD = "Finish or discard the split on the Subgraphs tab first.";
+  /** The version's page on `tab`, in a tab that keeps `kept` for it. */
+  const page = (
+    splitAvailable: boolean,
+    role: WorkspaceRole = "owner",
+    kept: string = STAGED,
+    tab = "edit",
+  ) => {
+    const removed: string[] = [];
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) =>
+        key === draftStorageKey("ws_1", "ver_1") ? kept : null,
+      setItem: () => {},
+      removeItem: (key: string) => void removed.push(key),
+    });
+    const client = new QueryClient();
+    client.setQueryData(
+      ontologyQueries.version("ws_1", "ont_1", "ver_1").queryKey,
+      { version: { ...WHOLE, splitAvailable } },
+    );
+    return render(
+      createElement(VersionPage, { versionId: "ver_1" }),
+      role,
+      undefined,
+      { url: `/ontology/ont_1/versions/ver_1?tab=${tab}`, client },
+    );
+  };
+
+  it("is staged again after a reload: the Edit tab waits for it", () => {
+    expect(page(true)).toContain(HELD);
+    // The editor opens on it, not on where a whole version starts.
+    const editor = page(true, "owner", STAGED, "subgraphs&split=edit");
+    expect(editor).toMatch(/<input id="on-split-name-s2"[^>]*value="billing"/);
+  });
+
+  it("is never read on a version that can't be split now, so nothing waits for it", () => {
+    // Splitting went off, or the viewer can't manage: no tab could discard it.
+    const off = page(false);
+    expect(off).not.toContain(HELD);
+    expect(off).toContain("Preview edits");
+    expect(page(true, "member")).not.toContain(HELD);
+  });
+
+  it("is none when what the tab keeps is no draft of the version", () => {
+    for (const kept of ["not json", "{}", STAGED.replace("Invoice", "Account")])
+      expect(page(true, "owner", kept)).not.toContain(HELD);
   });
 });

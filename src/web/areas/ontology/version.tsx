@@ -19,6 +19,7 @@ import {
   Tabs,
   Tag,
   formatRelative,
+  usePreview,
   useTabParam,
   type TabItem,
 } from "../../kit";
@@ -51,7 +52,10 @@ import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
 import {
   canStage,
+  draftStorageKey,
   isStaged,
+  parsePlanDraft,
+  storeDraft,
   type PlanDraft,
   type SplitRun,
 } from "./split-model";
@@ -364,7 +368,8 @@ function VersionTabs({
   subgraph: subgraphs.SubgraphName | null;
   setSubgraph: (name: subgraphs.SubgraphName | null) => void;
 }) {
-  const { role } = useWorkspace();
+  const { id: ws, role } = useWorkspace(),
+    preview = usePreview();
   // This owner stays mounted when a tab panel is hidden, so the staged
   // edits, a running revision and the base of a staged Enrich people try
   // outlive the Edit tab. The version key resets them when the user opens
@@ -375,9 +380,20 @@ function VersionTabs({
   // Likewise the split being edited on the Subgraphs tab and its Check or
   // Create. One revision carries edits or a split, so each tab holds its
   // Create back while the other has something staged.
-  const [draft, setDraft] = useState<PlanDraft | null>(null);
+  // The split also outlives a reload: this tab keeps it (sessionStorage)
+  // until it is created or discarded, read back without trust.
+  const stageable = r.format === "agent_bundle" && canStage(v, canManage(role)),
+    draftKey = draftStorageKey(ws, v.id);
+  const [draft, setDraft] = useState<PlanDraft | null>(() => {
+    if (!stageable || r.format !== "agent_bundle") return null;
+    try {
+      return parsePlanDraft(sessionStorage.getItem(draftKey), r.bundle);
+    } catch {
+      // No storage: the draft lasts as long as the page.
+      return null;
+    }
+  });
   const [splitRun, setSplitRun] = useState<SplitRun | null>(null);
-  const stageable = r.format === "agent_bundle" && canStage(v, canManage(role));
   // A split counts as staged only while this viewer can still make it: one
   // on a version that can no longer be split is dropped, so the Edit tab is
   // never blocked by a draft no tab can discard.
@@ -391,6 +407,17 @@ function VersionTabs({
     r.format === "agent_bundle" &&
     !!draft &&
     isStaged(draft, r.bundle);
+  // Kept while it is staged; cleared once it is created or discarded, and,
+  // unread, on a version this viewer can't split (splitting went off).
+  useEffect(() => {
+    if (preview) return;
+    try {
+      if (splitStaged) sessionStorage.setItem(draftKey, storeDraft(draft));
+      else sessionStorage.removeItem(draftKey);
+    } catch {
+      // Storage blocked or full: the page works without it.
+    }
+  }, [draft, splitStaged]);
   const items = tabsOf(r, shown, v.splitAvailable === true);
   const [tab, setTab] = useTabParam(items.map((t) => t.id));
   const graph = useMemo(() => (shown ? agentGraph(shown) : undefined), [shown]);
