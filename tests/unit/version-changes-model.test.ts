@@ -4,8 +4,10 @@ import type { OntologyVersion } from "@/shared/wfe";
 import {
   DEFINITION_KINDS,
   changeGroups,
-  changesText,
+  comparedWith,
   definitionChanges,
+  dropsDecisions,
+  itemsInWords,
   unchanged,
   type DefinitionChanges,
 } from "@/web/areas/ontology/version-changes-model";
@@ -112,23 +114,105 @@ describe("changeGroups", () => {
   });
 });
 
-describe("changesText and unchanged", () => {
+describe("unchanged", () => {
   const item = { kind: "type" as const, name: "A" };
-  it("says only the lists that hold some", () => {
-    expect(
-      changesText({ added: [item, item], changed: [item], removed: [item] }),
-    ).toBe("2 added, 1 changed, and 1 removed");
-    expect(changesText({ added: [], changed: [item], removed: [] })).toBe(
-      "1 changed",
-    );
-    expect(changesText({ added: [], changed: [], removed: [] })).toBe(
-      "No changes",
-    );
-  });
   it("is unchanged only with all three empty", () => {
     expect(unchanged({ added: [], changed: [], removed: [] })).toBe(true);
     expect(unchanged({ added: [], changed: [], removed: [item] })).toBe(false);
     expect(unchanged({ added: [item], changed: [], removed: [] })).toBe(false);
     expect(unchanged({ added: [], changed: [item], removed: [] })).toBe(false);
+  });
+});
+
+// As the backend's ontologyagent.ItemsInWords (TestItemsInWords).
+describe("itemsInWords", () => {
+  const items = [
+    { kind: "type" as const, name: "A" },
+    { kind: "prop" as const, name: "A.b" },
+    { kind: "rule" as const, name: "c" },
+  ];
+  it.each<[number, number, string]>([
+    [0, 3, ""],
+    [1, 3, "the type A"],
+    [2, 3, "the type A and the property A.b"],
+    [3, 3, "the type A, the property A.b and the rule c"],
+    [3, 2, "the type A, the property A.b and 1 more"],
+    [3, 1, "the type A and 2 more"],
+    [3, 0, "3 more"],
+  ])("names %i items at most %i", (n, most, want) =>
+    expect(itemsInWords(items.slice(0, n), most)).toBe(want),
+  );
+  it("names each kind as the backend does", () => {
+    expect(
+      itemsInWords(
+        DEFINITION_KINDS.map((k) => ({ kind: k.kind, name: "x" })),
+        DEFINITION_KINDS.length,
+      ),
+    ).toBe(
+      "the type x, the property x, the link x, the relation x, the table mapping x, the document route x, the People enrichment item x, the rule x and the constraint x",
+    );
+  });
+});
+
+// As the backend's ontologyagent.DropsDecisions (TestDropsDecisions).
+describe("dropsDecisions", () => {
+  it("is an agent draft that lacks a type or a property", () => {
+    expect(
+      dropsDecisions("agent_bundle", [
+        { kind: "rule", name: "late" },
+        { kind: "type", name: "Shipment" },
+      ]),
+    ).toBe(true);
+    expect(
+      dropsDecisions("agent_bundle", [
+        { kind: "prop", name: "Person.country" },
+      ]),
+    ).toBe(true);
+    expect(
+      dropsDecisions("agent_bundle", [
+        { kind: "link", name: "worked_at" },
+        { kind: "enrichment", name: "people" },
+        { kind: "rule", name: "late" },
+      ]),
+    ).toBe(false);
+    expect(dropsDecisions("agent_bundle", [])).toBe(false);
+    expect(
+      dropsDecisions("foundry_v1", [{ kind: "type", name: "Shipment" }]),
+    ).toBe(false);
+  });
+});
+
+describe("comparedWith", () => {
+  const revision = { parentVersionId: "v1", dryRun: false };
+  it("is the current version while the version isn't it", () => {
+    expect(comparedWith("v3", "v2", { baseVersionId: "v1" })).toEqual({
+      id: "v2",
+      how: "current",
+    });
+    expect(comparedWith("v3", "v2", undefined)).toEqual({
+      id: "v2",
+      how: "current",
+    });
+  });
+  it("is what it came from once current, or with nothing current", () => {
+    expect(comparedWith("v3", "v3", { revision })).toEqual({
+      id: "v1",
+      how: "edited",
+    });
+    expect(comparedWith("v3", "", { baseVersionId: "v2" })).toEqual({
+      id: "v2",
+      how: "base",
+    });
+    // A revision's parent before a base the generation may carry.
+    expect(comparedWith("v3", "v3", { revision, baseVersionId: "v2" })).toEqual(
+      { id: "v1", how: "edited" },
+    );
+  });
+  it("is nothing without either", () => {
+    expect(comparedWith("v3", "v3", undefined)).toBeUndefined();
+    expect(comparedWith("v3", "", {})).toBeUndefined();
+    expect(
+      comparedWith("v3", "v3", { revision: null, baseVersionId: "" }),
+    ).toBeUndefined();
   });
 });

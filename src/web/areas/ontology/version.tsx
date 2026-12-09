@@ -44,7 +44,8 @@ import { MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
-import { VersionChanges, type ComparedWith } from "./version-changes";
+import { VersionChanges } from "./version-changes";
+import { comparedWith, type ComparedWith } from "./version-changes-model";
 import {
   AgentLinks,
   AgentMappings,
@@ -188,17 +189,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
   // The WFE's current pointer, as loaded: set-current compares against it.
   const currentId = ontology.currentVersionId || "";
   const isCurrent = currentId === v.id;
-  // What its page compares it with: the current version it would replace,
-  // else (it is current) the version it came from.
-  const g = generation.data?.generation;
-  const against: ComparedWith | undefined =
-    currentId && !isCurrent
-      ? { id: currentId, how: "current" }
-      : g?.revision?.parentVersionId
-        ? { id: g.revision.parentVersionId, how: "edited" }
-        : g?.baseVersionId
-          ? { id: g.baseVersionId, how: "base" }
-          : undefined;
+  const against = comparedWith(v.id, currentId, generation.data?.generation);
   const title = `Version ${v.version ?? "?"}`;
   // Which sets of its scope an agent draft's routes read.
   const reads = scopeReads(
@@ -269,7 +260,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
         }
         actions={
           <>
-            <MakeCurrent version={{ ...v, isCurrent }} currentId={currentId} />
+            <MakeCurrent version={v} currentId={currentId} />
             <LoadButton
               key={v.id}
               version={{ ...v, isCurrent }}

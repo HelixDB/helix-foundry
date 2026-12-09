@@ -1,8 +1,12 @@
 import * as toml from "smol-toml";
-import type * as wfe from "../../../shared/wfe";
+import type {
+  DefinitionItem,
+  DefinitionKind,
+  OntologyGeneration,
+  OntologyVersion,
+} from "../../../shared/wfe";
 import { isRecord } from "../../../shared/json";
-import { formatNumber } from "../../kit/util";
-import { versionFormat } from "./format";
+import { versionFormat, type Format } from "./format";
 
 // How one version's definition differs from another's: what Make current's
 // confirmation lists as lost, and a version page's "Changes from vN". The
@@ -11,19 +15,7 @@ import { versionFormat } from "./format";
 // note); backend/ontologyagent/testdata/version_changes.json holds the cases
 // both check.
 
-/** A kind of what a version defines, in the order lists keep them. */
-export type DefinitionKind =
-  | "type"
-  | "prop"
-  | "link"
-  | "relation"
-  | "mapping"
-  | "route"
-  | "enrichment"
-  | "rule"
-  | "constraint";
-
-/** Each kind in list order, named one and many. */
+/** Each kind in list order (DefinitionKind in wfe.ts), named one and many. */
 export const DEFINITION_KINDS: readonly {
   kind: DefinitionKind;
   one: string;
@@ -35,14 +27,15 @@ export const DEFINITION_KINDS: readonly {
   { kind: "relation", one: "relation", many: "Relations" },
   { kind: "mapping", one: "table mapping", many: "Table mappings" },
   { kind: "route", one: "document route", many: "Document routes" },
-  { kind: "enrichment", one: "People enrichment", many: "People enrichment" },
+  {
+    kind: "enrichment",
+    one: "People enrichment item",
+    many: "People enrichment",
+  },
   { kind: "rule", one: "rule", many: "Rules" },
   { kind: "constraint", one: "constraint", many: "Constraints" },
 ];
 const ORDER = DEFINITION_KINDS.map((k) => k.kind);
-
-/** One thing a version defines, by name: a property's is "Type.prop". */
-export type DefinitionItem = { kind: DefinitionKind; name: string };
 
 /**
  * How `next` differs from `base`, each list in kind order, then by name. A
@@ -185,8 +178,8 @@ const byKindAndName = (a: DefinitionItem, b: DefinitionItem) =>
  * definitionChanges(v("[types.Order]"), { id: "w", format: "ONTOLOGY_FORMAT_FOUNDRY_V1", definition: { entities: [{ name: "Order" }] } }); // undefined
  */
 export function definitionChanges(
-  base: wfe.OntologyVersion,
-  next: wfe.OntologyVersion,
+  base: OntologyVersion,
+  next: OntologyVersion,
 ): DefinitionChanges | undefined {
   const format = versionFormat(base);
   if (format !== versionFormat(next)) return undefined;
@@ -244,20 +237,78 @@ export function changeGroups(
 }
 
 /**
- * The changes in a line: "3 added, 1 changed, and 2 removed", only the lists
- * that hold some, or "No changes".
+ * Items in a sentence, at most `most` of them named and the rest counted, as
+ * the backend's ontologyagent.ItemsInWords words them.
  *
  * @example
- * changesText({ added: [{ kind: "type", name: "A" }], changed: [], removed: [{ kind: "rule", name: "r" }] }); // "1 added and 1 removed"
- * changesText({ added: [], changed: [], removed: [] }); // "No changes"
+ * itemsInWords([{ kind: "type", name: "A" }, { kind: "rule", name: "late" }], 5); // "the type A and the rule late"
+ * itemsInWords([{ kind: "type", name: "A" }, { kind: "rule", name: "late" }], 1); // "the type A and 1 more"
  */
-export function changesText(c: DefinitionChanges): string {
-  const parts = [
-    c.added.length && `${formatNumber(c.added.length)} added`,
-    c.changed.length && `${formatNumber(c.changed.length)} changed`,
-    c.removed.length && `${formatNumber(c.removed.length)} removed`,
-  ].filter((p): p is string => !!p);
-  return parts.length
-    ? new Intl.ListFormat("en", { type: "conjunction" }).format(parts)
-    : "No changes";
+export function itemsInWords(
+  items: readonly DefinitionItem[],
+  most: number,
+): string {
+  const words = items
+    .slice(0, most)
+    .map(
+      (i) =>
+        `the ${DEFINITION_KINDS.find((k) => k.kind === i.kind)?.one ?? i.kind} ${i.name}`,
+    );
+  if (items.length > words.length)
+    words.push(`${items.length - words.length} more`);
+  return words.length < 2
+    ? words.join("")
+    : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
+/**
+ * Whether making a version of `format` current, in place of one that also
+ * defines `removed`, deletes review decisions for good: set-current prunes
+ * the decisions an agent draft no longer takes, those on a type or property
+ * it doesn't define, and switching back doesn't bring them back (the
+ * backend's ontologyagent.DropsDecisions). A Definition v1 prunes nothing.
+ *
+ * @example
+ * dropsDecisions("agent_bundle", [{ kind: "prop", name: "Person.country" }]); // true
+ * dropsDecisions("agent_bundle", [{ kind: "rule", name: "late" }]); // false
+ */
+export const dropsDecisions = (
+  format: Format,
+  removed: readonly DefinitionItem[],
+) =>
+  format === "agent_bundle" &&
+  removed.some((i) => i.kind === "type" || i.kind === "prop");
+
+/** What a version is compared with on its page, and why that one. */
+export type ComparedWith = {
+  id: string;
+  // current: the ontology's current version, which Make current replaces;
+  // base: the version current when its generation was requested;
+  // edited: the version its revision edited.
+  how: "current" | "base" | "edited";
+};
+
+/**
+ * What a version's page compares it with: the current version it would
+ * replace, else (it is current, or nothing is) the version it came from, its
+ * revision's parent before its generation's base; nothing without either.
+ *
+ * @example
+ * comparedWith("v1", "v2", undefined); // { id: "v2", how: "current" }
+ * comparedWith("v2", "v2", { baseVersionId: "v1" }); // { id: "v1", how: "base" }
+ */
+export function comparedWith(
+  versionId: string,
+  currentId: string,
+  generation:
+    | Pick<OntologyGeneration, "baseVersionId" | "revision">
+    | null
+    | undefined,
+): ComparedWith | undefined {
+  if (currentId && currentId !== versionId)
+    return { id: currentId, how: "current" };
+  const parent = generation?.revision?.parentVersionId;
+  if (parent) return { id: parent, how: "edited" };
+  const base = generation?.baseVersionId;
+  return base ? { id: base, how: "base" } : undefined;
 }

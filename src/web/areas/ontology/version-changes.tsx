@@ -2,18 +2,20 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Minus, PenLine, Plus } from "lucide-react";
-import type { OntologyVersion } from "../../../shared/wfe";
+import type { DefinitionItem, OntologyVersion } from "../../../shared/wfe";
 import { Button, Dialog, Panel, Tag, formatNumber, type Tone } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { versionFormat } from "./format";
 import { ontologyQueries } from "./queries";
 import { useOntology } from "./scope";
 import {
   changeGroups,
   definitionChanges,
+  dropsDecisions,
   unchanged,
+  type ComparedWith,
   type DefinitionChanges,
-  type DefinitionItem,
 } from "./version-changes-model";
 
 /**
@@ -51,9 +53,11 @@ export function useComparison(
   });
   const next = version.definition ? version : self.data?.version,
     against = other.data?.version;
+  // Parsed only while asked for: Make current's stays closed most renders.
   const changes = useMemo(
-    () => (next && against ? definitionChanges(against, next) : undefined),
-    [next, against],
+    () =>
+      on && next && against ? definitionChanges(against, next) : undefined,
+    [on, next, against],
   );
   if (!on) return { state: "none" };
   const failed = [other, ...(version.definition ? [] : [self])].find(
@@ -112,15 +116,6 @@ export function ChangeList({
   );
 }
 
-/** What a version is compared with on its page, and why that one. */
-export type ComparedWith = {
-  id: string;
-  // current: the ontology's current version, which Make current replaces;
-  // base: the version current when its generation was requested;
-  // edited: the version its revision edited.
-  how: "current" | "base" | "edited";
-};
-
 const HOW: Record<ComparedWith["how"], (v: string) => string> = {
   current: (v) =>
     `${v} is the current version. Making this one current replaces it.`,
@@ -169,8 +164,7 @@ export function VersionChanges({
     >
       {unchanged(changes) ? (
         <p className="on-muted">
-          Nothing changed: it defines the same types, properties, links,
-          mappings, document routes, rules and constraints as {name}.
+          It defines the same items as {name}, descriptions aside.
         </p>
       ) : (
         <>
@@ -206,7 +200,8 @@ export function VersionChanges({
  * Make current's confirmation when the version lacks what the current one
  * defines: it lists them by kind and offers both ways, keeping the current
  * version (focused, as Escape and the backdrop do) or making this one
- * current without them.
+ * current without them. Switching back is no undo when set-current deletes
+ * review decisions about them (dropsDecisions): it says so instead.
  */
 export function RemovedDialog({
   version,
@@ -226,10 +221,13 @@ export function RemovedDialog({
   const next = `v${version.version ?? "?"}`,
     now = `v${current.version ?? "?"}`,
     n = removed.length;
+  const back = dropsDecisions(versionFormat(version), removed)
+    ? `Review decisions about the types and properties it lacks are deleted, and making ${now} current again doesn’t bring them back.`
+    : "You can switch back at any time.";
   return (
     <Dialog
       title={`Make version ${version.version ?? "?"} current?`}
-      description={`${next} lacks ${n === 1 ? "one thing" : `${formatNumber(n)} things`} that ${now}, the current version, defines. Once ${next} is current, new loads stop writing ${n === 1 ? "it" : "them"}. You can switch back at any time.`}
+      description={`${next} lacks ${n === 1 ? "one thing" : `${formatNumber(n)} things`} that ${now}, the current version, defines. Once ${next} is current, new loads stop writing ${n === 1 ? "it" : "them"}. ${back}`}
       onClose={onCancel}
       size="md"
       className="on-removed-dialog"

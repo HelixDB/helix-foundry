@@ -351,7 +351,10 @@ export function LiveGeneration() {
   );
 }
 
-/** Points the ontology at `version`, from the current version the page saw. */
+/**
+ * Points the ontology at `version`, from the current version the page saw:
+ * nothing while it is that one.
+ */
 export function MakeCurrent({
   version,
   currentId,
@@ -374,7 +377,7 @@ export function MakeCurrent({
   // What it lacks of the current version, which the confirmation lists:
   // read once it is asked for.
   const comparison = useComparison(version, currentId, confirming);
-  if (!canManage(role) || version.isCurrent) return null;
+  if (!canManage(role) || version.id === currentId) return null;
   // Lists omit definitions. Open the immutable version to check its rules,
   // instead of fetching a potentially large definition for every list row.
   if (versionFormat(version) === "agent_bundle" && !version.definition)
@@ -444,7 +447,14 @@ export function MakeCurrent({
                 ? "The current version is replaced in this ontology. You can switch back at any time."
                 : "The ontology starts using this version."
             }
-            confirmLabel="Make current"
+            // Unchecked, it may drop what the current version defines: it
+            // says so, in the danger tone.
+            confirmLabel={
+              comparison.state === "failed"
+                ? "Make current without checking"
+                : "Make current"
+            }
+            tone={comparison.state === "failed" ? "danger" : "default"}
             // Until it is known whether it lacks what the current one has.
             pending={pending || comparison.state === "loading"}
             onConfirm={run}
@@ -458,7 +468,7 @@ export function MakeCurrent({
             {comparison.state === "failed" && (
               <p className="on-muted" role="status">
                 Couldn’t read the versions to check what this one lacks of the
-                current one.{" "}
+                current one, which new loads would stop writing.{" "}
                 <button
                   type="button"
                   className="on-link"
