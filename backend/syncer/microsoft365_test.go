@@ -64,6 +64,9 @@ func (m *m365TestTenant) item(id string) string {
 		id, d.name, len(d.text), id, d.version, id, d.modified)
 }
 
+// m365SyncMember is the Sales group's one member.
+const m365SyncMember = `{"@odata.type":"#microsoft.graph.user","id":"u1","mail":"ada@contoso.com"}`
+
 func (m *m365TestTenant) serve(t *testing.T) string {
 	t.Helper()
 	page := func(items []string, delta string) string {
@@ -91,7 +94,7 @@ func (m *m365TestTenant) serve(t *testing.T) string {
 		case path == "/groups":
 			body = `{"value":[{"id":"g1","displayName":"Sales"}]}`
 		case path == "/groups/g1/members":
-			body = `{"value":[{"@odata.type":"#microsoft.graph.user","id":"u1","mail":"ada@contoso.com"}]}`
+			body = `{"value":[` + m365SyncMember + `]}`
 		case path == "/sites/getAllSites":
 			body = `{"value":[{"id":"` + m365SyncSite + `","displayName":"Sales"}]}`
 		case path == "/sites/"+m365SyncSite+"/drives":
@@ -132,7 +135,7 @@ func (m *m365TestTenant) serve(t *testing.T) string {
 		case path == "/drives/b!d/items/root":
 			body = `{"id":"root","root":{}}`
 		case path == "/$batch":
-			kind, body = "batch", m.batch(t, r)
+			kind, body = m.batch(t, r)
 		case strings.HasSuffix(path, "/content"):
 			id := strings.Split(path, "/")[4]
 			kind, body = "content "+id, m.files[id].text
@@ -149,18 +152,26 @@ func (m *m365TestTenant) serve(t *testing.T) string {
 	return server.URL
 }
 
-// batch answers a batch of permission reads from each file's perms.
-func (m *m365TestTenant) batch(t *testing.T, r *http.Request) string {
+// batch answers a batch of permission reads from each file's perms, and
+// of a group's members as /groups/g1/members does: a "batch", or a "batch
+// members" when it reads members.
+func (m *m365TestTenant) batch(t *testing.T, r *http.Request) (kind, body string) {
 	var in struct{ Requests []struct{ ID, URL string } }
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		t.Errorf("batch: %v", err)
 	}
 	var out []string
+	kind = "batch"
 	for _, req := range in.Requests {
+		if path, _, _ := strings.Cut(req.URL, "?"); path == "/groups/g1/members" {
+			kind = "batch members"
+			out = append(out, fmt.Sprintf(`{"id":%q,"status":200,"body":{"value":[%s]}}`, req.ID, m365SyncMember))
+			continue
+		}
 		id := strings.Split(req.URL, "/")[4]
 		out = append(out, fmt.Sprintf(`{"id":%q,"status":200,"body":{"value":[%s]}}`, req.ID, m.files[id].perms))
 	}
-	return `{"responses":[` + strings.Join(out, ",") + `]}`
+	return kind, `{"responses":[` + strings.Join(out, ",") + `]}`
 }
 
 func m365SyncFixture(t *testing.T, tenant *m365TestTenant) fixture {
@@ -194,7 +205,7 @@ func TestMicrosoft365Syncs(t *testing.T) {
 		t.Fatalf("mode = %s, tables = %v", res.Mode, names)
 	}
 	if took := tenant.took(); took["delta latest"] != 1 || took["delta full"] != 2 || took["content i-pdf"] != 1 || took["content i-md"] != 1 ||
-		took["batch"] != 1 || took["content i-png"] != 0 {
+		took["batch"] != 1 || took["batch members"] != 1 || took["/groups/g1/members"] != 0 || took["content i-png"] != 0 {
 		t.Fatalf("requests = %v", took)
 	}
 	pdfs, texts := f.held(t, "files"), f.held(t, "files_text")
