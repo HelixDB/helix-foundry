@@ -468,7 +468,8 @@ function advance(s: StoredSync) {
     s.error = "the connector was deleted during the sync";
     return;
   }
-  const gone = c.slackApp && !c.slackApp.staged ? slackAppFailure(c) : "";
+  const gone = c.slackApp && !c.slackApp.staged ? slackAppFailure(c) : "",
+    held = tables.get(s.connectorId);
   const written = gone
     ? { error: gone, permanent: true }
     : c.kind === "events"
@@ -481,6 +482,15 @@ function advance(s: StoredSync) {
             knobs.rejectStoredKeys && !c.source.signIn
               ? { ...c.source, secret: `bad${c.source.secret}` }
               : c.source,
+            {
+              tables: new Set(held?.keys()),
+              // Pro adds cursor capture, and Max the database's log.
+              captures: isFoundryMax(c.workspaceId)
+                ? ["cursor", "log"]
+                : isFoundryPro(c.workspaceId)
+                  ? ["cursor"]
+                  : [],
+            },
           );
   if ("permanent" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
@@ -493,14 +503,12 @@ function advance(s: StoredSync) {
   // Tables over a limit fail alone: the sync fails naming them, keeps
   // their tables as they were, and neither retries nor pauses.
   const partial = "written" in written ? written : undefined,
-    synced = "written" in written ? written.written : written,
-    held = tables.get(s.connectorId);
+    synced = "written" in written ? written.written : written;
   delete c.paused;
   s.status = partial
     ? "CONNECTOR_SYNC_STATUS_FAILED"
     : "CONNECTOR_SYNC_STATUS_SUCCEEDED";
   if (partial) s.error = partial.error;
-  s.rowsSynced = synced.reduce((n, t) => n + t.rows, 0);
   // A sync drops the tables it did not write, but those that failed alone.
   const kept = (partial?.failed ?? []).flatMap((name) => held?.get(name) ?? []),
     fresh = synced.map(
@@ -518,6 +526,11 @@ function advance(s: StoredSync) {
         foreignKeys: t.foreignKeys || [],
       }),
     );
+  // The failed tables' kept rows count, as the syncer's keep counts them.
+  s.rowsSynced = [...kept, ...fresh].reduce(
+    (n, t) => n + Number(t.rowCount),
+    0,
+  );
   tables.set(
     s.connectorId,
     new Map(

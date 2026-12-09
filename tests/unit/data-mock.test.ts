@@ -3567,6 +3567,46 @@ describe("syncs", () => {
     ]);
   });
 
+  it("pauses on a new table over the row limit that a cursor column follows", () => {
+    const c = create(
+      pg({ database: "bigshop", cursorColumns: { orders: "updated_at" } }),
+      "Big shop",
+    );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const failed = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    const why =
+      "table orders has more than 2,000,000 rows, the most one table may hold";
+    expect(failed.lastSync).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_FAILED",
+      error: why,
+    });
+    expect(failed.schedule?.pausedReason).toBe(why);
+  });
+
+  it("counts a failed table's kept rows in a partial sync's rows", () => {
+    const c = create({ posthog: { apiKey: "phx_1" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    ok(
+      call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: { posthog: { apiKey: "phx_1", eventDays: 120 } },
+      }),
+    );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const connector = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(connector.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_FAILED");
+    expect(connector.tables!.map((t) => t.name)).toContain("events");
+    expect(connector.lastSync?.rowsSynced).toBe(
+      String(connector.tables!.reduce((n, t) => n + Number(t.rowCount), 0)),
+    );
+  });
+
   it("pauses a connector whose every table is over the row limit, until its settings change", () => {
     const c = create(
       pg({ database: "bigshop", tables: ["orders"] }),

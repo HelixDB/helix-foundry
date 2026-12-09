@@ -8441,10 +8441,17 @@ const rowLimit = (table: string) =>
  * What a sync of `src` writes, or why it fails. API tables gain their column
  * names from the rows; database tables keep their discovered columns; file
  * tables get the columns and key the sync measures. A table over the row
- * limit fails alone; with every table over it, the sync fails for good.
+ * limit fails alone; with every table over it, the sync fails for good, as
+ * it does once a table it follows that has no snapshot among `held.tables`
+ * is over it (the syncer's failTable: nothing would say the cursor covers
+ * it). `held.captures` are the plan's capture methods beside full.
  */
 export function syncTables(
   src: Source,
+  held: {
+    tables: ReadonlySet<string>;
+    captures: readonly ("cursor" | "log")[];
+  } = { tables: new Set(), captures: [] },
 ): SyncedSnapshot[] | SyncFailure | SyncPartial {
   const found = discover(src);
   if ("code" in found)
@@ -8580,8 +8587,18 @@ export function syncTables(
     (t) => t.rows > MAX_ROWS_PER_TABLE || (eventsOver && t.name === "events"),
   );
   if (!over.length) return written;
-  const why = over.map((t) => rowLimit(t.name)).join("; ");
-  return over.length === written.length
+  // A database's log or a cursor column follows a keyed table, on a plan
+  // with that capture method.
+  const follows = (t: SyncedSnapshot) =>
+    !!db &&
+    !!t.primaryKey?.length &&
+    ((!!db.cdc?.enabled && held.captures.includes("log")) ||
+      (!!db.cursorColumns?.[t.name] && held.captures.includes("cursor")));
+  const cut = over.findIndex((t) => !held.tables.has(t.name) && follows(t));
+  const why = (cut < 0 ? over : over.slice(0, cut + 1))
+    .map((t) => rowLimit(t.name))
+    .join("; ");
+  return cut >= 0 || over.length === written.length
     ? { error: why, permanent: true }
     : {
         written: written.filter((t) => !over.includes(t)),
