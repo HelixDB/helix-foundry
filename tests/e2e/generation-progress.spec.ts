@@ -1,4 +1,12 @@
-import { csrfToken, expect, mock, signIn, test } from "./support/mock";
+import {
+  createFirstOntology,
+  csrfToken,
+  expect,
+  mock,
+  signIn,
+  signInToNewWorkspace,
+  test,
+} from "./support/mock";
 
 // A draft's page (src/web/areas/ontology/generations.tsx) follows what its
 // agent says it is doing (progress.ts): its step, its stage in the feed,
@@ -72,6 +80,28 @@ test("follows the agent's progress, then continues a draft that stopped early", 
   await expect(
     page.getByRole("button", { name: "Continue", exact: true }),
   ).toHaveCount(0);
+});
+
+// A first draft (loadWhenReady) that stopped early isn't loaded (only a
+// finished draft is): continuing it asks for its load again, so the new
+// ontology still ends up current and loaded.
+test("continues a first draft that stopped early, then loads it", async ({
+  page,
+}) => {
+  await mock.configure({ ontologyStepMs: 300, ontologyStopsEarly: true });
+  await signInToNewWorkspace(page);
+  await createFirstOntology(page);
+  await expect(page.getByText("Stopped early", { exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByText(/It isn’t current yet\./)).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Continues an earlier draft" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/now current( and loaded)?$/).first(),
+  ).toBeVisible({ timeout: 30_000 });
 });
 
 test("refuses a continue of a draft that didn't stop early", async ({

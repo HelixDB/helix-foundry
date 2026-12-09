@@ -1297,8 +1297,6 @@ export const ontologyRoutes: MockRoute[] = [
       const unset = aiRefusal(m.workspaceId);
       if (unset) return unset;
       const body = (req.body || {}) as Partial<GenerateOntologyRequest>;
-      if (body.continueGenerationId)
-        return continueDraft(req.principal.user.id, m.workspaceId, o.id, body);
       const goal = (body.goal || "").trim(),
         wanted = body.connectorIds || [],
         none = body.noConnectors === true;
@@ -1323,6 +1321,10 @@ export const ontologyRoutes: MockRoute[] = [
           "FAILED_PRECONDITION",
           "load_when_ready drafts an ontology's first version: this one has a current version",
         );
+      // As the WFE: a continue's loadWhenReady is checked as a first
+      // draft's, before the continue itself.
+      if (body.continueGenerationId)
+        return continueDraft(req.principal.user.id, m.workspaceId, o.id, body);
       if (sample && sample !== "acme")
         return fail(
           "INVALID_ARGUMENT",

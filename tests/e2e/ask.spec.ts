@@ -629,6 +629,12 @@ test("adds the link or property a declined question lacked, for owners and admin
     "Relationship not defined",
   );
   await expect(question).toContainText("It lacks: A signed_by link");
+  // That it can't answer is graded as an answer is.
+  await question
+    .getByRole("group", { name: "Rate this answer" })
+    .getByRole("button", { name: "1 of 5: Poor" })
+    .click();
+  await expect(question).toContainText("You rated it poor");
   // The ending call shows as the callout, not its input.
   await expect(
     question.getByRole("status").filter({ hasText: /^Worked for/ }),

@@ -1369,43 +1369,47 @@ function Outcome({
       const gap = view.result.kind,
         // A property or link the ontology lacks: owners and admins add it.
         missing = gapDraft(q.question || "", view.result);
+      // Graded as an answer is: that it couldn't answer may be wrong.
       return (
-        <Callout
-          icon={FileQuestion}
-          tone="muted"
-          title="This ontology can’t answer that"
-          text={
-            <>
-              {gap && (
-                <Tag>
-                  {readsPart && gap === "uncovered"
-                    ? PART_UNCOVERED_LABEL
-                    : gap === "after_as_of" && questionValidAt(q)
-                      ? AFTER_AS_OF_DATE_LABEL
-                      : CANNOT_ANSWER_LABELS[gap]}
-                </Tag>
-              )}{" "}
-              {view.result.reason || "What it holds doesn’t say."}
-              {view.result.gap && <> It lacks: {view.result.gap}</>}
-              {!grantee && canManage(role) && (
-                <span className="ak-draft">
-                  {missing ? (
-                    <GapDraft draft={missing} />
-                  ) : (
-                    <ButtonLink
-                      size="sm"
-                      to={paths.generate(o, {
-                        goal: draftGoal(q.question || "", view.result),
-                      })}
-                    >
-                      Draft a new version with this
-                    </ButtonLink>
-                  )}
-                </span>
-              )}
-            </>
-          }
-        />
+        <>
+          <Callout
+            icon={FileQuestion}
+            tone="muted"
+            title="This ontology can’t answer that"
+            text={
+              <>
+                {gap && (
+                  <Tag>
+                    {readsPart && gap === "uncovered"
+                      ? PART_UNCOVERED_LABEL
+                      : gap === "after_as_of" && questionValidAt(q)
+                        ? AFTER_AS_OF_DATE_LABEL
+                        : CANNOT_ANSWER_LABELS[gap]}
+                  </Tag>
+                )}{" "}
+                {view.result.reason || "What it holds doesn’t say."}
+                {view.result.gap && <> It lacks: {view.result.gap}</>}
+                {!grantee && canManage(role) && (
+                  <span className="ak-draft">
+                    {missing ? (
+                      <GapDraft draft={missing} />
+                    ) : (
+                      <ButtonLink
+                        size="sm"
+                        to={paths.generate(o, {
+                          goal: draftGoal(q.question || "", view.result),
+                        })}
+                      >
+                        Draft a new version with this
+                      </ButtonLink>
+                    )}
+                  </span>
+                )}
+              </>
+            }
+          />
+          {!embedded && <AnswerRating ontologyId={ctx.ontologyId} q={q} />}
+        </>
       );
     }
     case "answered":

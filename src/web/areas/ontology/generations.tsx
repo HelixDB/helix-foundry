@@ -268,6 +268,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
         succeeded ||
         retrying ||
         asked ||
+        continued ||
         ((failed || cancelled) && !!g.startedAt),
       waiting,
     ),
@@ -323,7 +324,20 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     setContinuing(true);
     setContinueError(null);
     try {
-      const r = await generateOntology(id, o, { continueGenerationId: g.id });
+      // A first draft (loadWhenReady) that stopped early still owes its
+      // load: its continue asks for it while no version is current, and
+      // without it when the person may not write the database.
+      const continueWith = (loadWhenReady: boolean) =>
+        generateOntology(id, o, {
+          continueGenerationId: g.id,
+          ...(loadWhenReady && { loadWhenReady }),
+        });
+      const load = !!g.loadWhenReady && !ontology.currentVersionId;
+      const r = await continueWith(load).catch((e: unknown) => {
+        if (load && e instanceof ApiError && e.status === 403)
+          return continueWith(false);
+        throw e;
+      });
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       navigate(paths.generation(o, r.generation!.id));
     } catch (e) {
@@ -429,11 +443,13 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             title="Stopped early"
             text={[
               stopped,
-              `Version ${result.data?.version?.version ?? ""} is the last complete draft it made.`,
+              result.data?.version
+                ? `Version ${result.data.version.version} is the last complete draft it made.`
+                : "",
               unchecked.length
                 ? `It hadn’t checked ${andList(unchecked.length > 3 ? [...unchecked.slice(0, 3), `${unchecked.length - 3} more`] : unchecked)} yet.`
                 : "",
-              g.continuable
+              g.continuable && canManage(role)
                 ? "Continue picks up from that draft with a fresh budget; generating again starts over."
                 : "",
             ]
