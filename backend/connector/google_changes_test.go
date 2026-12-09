@@ -66,6 +66,10 @@ func googleKeyOf(table string, row map[string]any) string {
 		return fmt.Sprint(row["file_id"])
 	case "event_attendees":
 		return fmt.Sprint(row["event_id"], " ", row["email"])
+	case "messages":
+		return fmt.Sprint(row["message_id"])
+	case "channel_days":
+		return fmt.Sprint(row["channel_day_id"])
 	}
 	return fmt.Sprint(row["event_id"])
 }

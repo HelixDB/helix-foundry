@@ -20,11 +20,13 @@ import {
 // the load's competency questions its Questions, which fill it (while the
 // ontology has no question, they are one-click asks instead); a
 // message is a thread of Founder's, whose answers are the Analyst's, inline.
-// Its threads are the dock's, in the sidebar by recency (the page opens the
-// dock's thread, and the dock the page's), with the Analyst's threads from
-// before Founder under them, read only. The page has no dock. On a phone the
-// threads are the page until one is chosen. The Load picker's load goes
-// with each message, as does an entity's name from its page.
+// Founder in the nav (and /) always opens a new chat. Its threads are the
+// dock's, in the sidebar by recency (the dock goes on from the page's), one
+// line each, with a context menu, and with the Analyst's threads from before
+// Founder under them, read only. A thread opens to the side of the page's
+// own. The page has no dock. On a phone the threads are in the drawer. The
+// Load picker's load goes with each message, as does an entity's name from
+// its page.
 
 const dockOf = (page: Page) =>
   page.getByRole("complementary", { name: "Founder" });
@@ -122,9 +124,15 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
       .getByRole("article", { name: `Question: ${question}` })
       .getByRole("region", { name: "Answer" }),
   ).toBeVisible();
-  // The bar holds the thread's title; the sidebar lists it today, open.
+  // The bar holds the thread's title, written once its first turn ended
+  // (the mock's: the message's first 6 words); the sidebar lists it today,
+  // open.
   await expect(
-    page.getByRole("heading", { level: 1, name: question }),
+    page.getByRole("heading", {
+      level: 1,
+      name: "What is each customer under contract",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     threadsOf(page)
@@ -147,18 +155,21 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
   expect(foot.y + foot.height).toBeGreaterThan(900 - 120);
   expect(foot.y + foot.height).toBeLessThanOrEqual(900);
 
-  // Elsewhere, the dock holds the same thread.
+  // Elsewhere, the dock holds the same thread, by its written title.
+  const title = "What is each customer under contract";
   await page.goto("/dashboards");
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page),
     menu = dock.getByRole("button", { name: /^Threads:/ });
-  await expect(menu).toContainText(question);
+  await expect(menu).toHaveText(title);
   await expect(
     dock.getByRole("log", { name: "Conversation" }).getByText(ANSWERED),
   ).toBeVisible();
   await menu.click();
   await expect(
-    page.getByRole("menuitemradio", { name: question }),
+    page.getByRole("menuitemradio", { name: title }),
   ).toHaveAttribute("aria-checked", "true");
 });
 
@@ -193,7 +204,9 @@ test("opens a thread started in the dock, and shows no dock of its own", async (
   await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
   await signIn(page);
   await page.goto("/dashboards");
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page);
   await dock
     .getByRole("textbox", { name: "Message" })
@@ -209,28 +222,39 @@ test("opens a thread started in the dock, and shows no dock of its own", async (
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Founder's page opens the dock's thread, listed and open in the sidebar.
+  // Founder in the nav opens a new chat, never the dock's thread, which the
+  // sidebar lists and opens.
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("link", { name: "Founder", exact: true })
     .click();
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "New chat" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  const link = threadsOf(page).getByRole("link", {
+    name: /^What ontologies do I have/,
+  });
+  await expect(link).not.toHaveAttribute("aria-current");
+  await link.click();
   await expect(logOf(page).getByText(answer)).toBeVisible();
   await expect(
     page.getByRole("heading", {
       level: 1,
-      name: "What ontologies do I have?",
+      name: "What ontologies do I have",
+      exact: true,
     }),
   ).toBeVisible();
-  const link = threadsOf(page).getByRole("link", {
-    name: /^What ontologies do I have\?/,
-  });
   await expect(link).toHaveAttribute("aria-current", "page");
 
   // The page is Founder: no dock, nor a way to open one.
   await expect(dockOf(page)).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Founder", exact: true }),
+    page.getByRole("button", { name: "Founder side chat", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+j");
   await expect(dockOf(page)).toHaveCount(0);
@@ -269,11 +293,10 @@ test("opens an Analyst thread from before Founder read only, from the sidebar", 
     { question, clientToken: "e2e-analyst-thread" },
   );
   await page.goto("/ask/ont_acme_contracts");
-  // Under Founder's threads, marked Earlier question.
+  // Under Founder's threads, in Earlier questions.
   const link = threadsOf(page)
     .getByRole("list", { name: "Earlier questions" })
     .getByRole("link", { name: /^How are the invoices doing\?/ });
-  await expect(link.locator(".hf-tag")).toHaveText("Earlier question");
   await link.click();
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?thread=q_\w+$/);
   await expect(link).toHaveAttribute("aria-current", "page");
@@ -479,16 +502,20 @@ test("groups Founder's threads by when they last changed, the Analyst's under th
   ]);
   await expect(
     threads.getByRole("list", { name: "Today" }).getByRole("link"),
-  ).toHaveText(["Who signed the services agreement?just now"]);
+  ).toHaveText(["Who signed the services agreement?now"]);
   await expect(
     threads.getByRole("list", { name: "Previous 7 days" }).getByRole("link"),
-  ).toHaveText([/^Which invoices bill no customer under contract\?\dd ago$/]);
+  ).toHaveText([/^Which invoices bill no customer under contract\?\dd$/]);
+  // From four weeks, the day it last changed.
   await expect(
     threads.getByRole("list", { name: "Older" }).getByRole("link"),
-  ).toHaveText([/^What did Globex sign last year\?/, /^Untitled/]);
+  ).toHaveText([
+    /^What did Globex sign last year\?\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
+    /^Untitled\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
+  ]);
   await expect(
     threads.getByRole("list", { name: "Earlier questions" }).getByRole("link"),
-  ).toHaveText([/^Who renewed last quarter\?Earlier question/]);
+  ).toHaveText(["Who renewed last quarter?now"]);
   // Each opens on Founder's page: a chat, or the Analyst's thread.
   await expect(
     threads.getByRole("link", { name: /^Who signed the services/ }),
@@ -503,7 +530,7 @@ test("groups Founder's threads by when they last changed, the Analyst's under th
   );
 });
 
-test("on a phone, shows Founder's threads as the page until one is chosen, and in the drawer", async ({
+test("on a phone, opens a new chat, with Founder's threads in the drawer", async ({
   page,
 }) => {
   await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
@@ -511,40 +538,20 @@ test("on a phone, shows Founder's threads as the page until one is chosen, and i
   await startFounderThread(page, "What ontologies do I have?");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/ask/ont_acme_contracts");
-  // No sidebar beside the page, and no dock: the threads are the page.
+  // No sidebar beside the page, and no dock: a new chat, as on any screen.
   const main = page.getByRole("main");
   await expect(page.getByRole("region", { name: "Threads" })).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Founder", exact: true }),
+    page.getByRole("button", { name: "Founder side chat", exact: true }),
   ).toHaveCount(0);
-  await expect(main.getByRole("heading", { level: 1 })).toHaveText("Founder");
-  const list = main.getByRole("navigation", { name: "Threads" }),
-    thread = list.getByRole("link", { name: /^What ontologies do I have\?/ });
   await expect(
-    list.getByRole("list", { name: "Today" }).getByRole("link"),
-  ).toHaveText([/^What ontologies do I have\?/]);
-  await expect(
-    main.getByRole("link", { name: "New chat" }),
-  ).not.toHaveAttribute("aria-current");
-
-  // A thread opens where the list was, and Threads goes back.
-  await thread.click();
-  await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?chat=thr_\w+$/);
-  await expect(
-    logOf(page).getByText(/^This workspace has \d+ ontologies: /),
-  ).toBeVisible({ timeout: 20_000 });
-  await main.getByRole("button", { name: "Threads" }).click();
-  await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
-  await expect(thread).toBeVisible();
-  // So does New chat.
-  await main.getByRole("link", { name: "New chat" }).click();
-  await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?new=1$/);
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
   await expect(composerOf(page)).toBeVisible();
-  await main.getByRole("button", { name: "Threads" }).click();
-  await expect(thread).toBeVisible();
+  await expect(main.getByRole("button", { name: "Threads" })).toHaveCount(0);
 
   // The drawer holds the sidebar, the threads under its sections; choosing
-  // a thread closes it.
+  // a thread closes it and opens the thread.
   await page.getByRole("button", { name: "Open navigation" }).click();
   const drawer = page.getByRole("dialog", { name: "Navigation" });
   const sections = drawer.getByRole("navigation", { name: "Main navigation" });
@@ -553,15 +560,32 @@ test("on a phone, shows Founder's threads as the page until one is chosen, and i
     sections.getByRole("link", { name: "Founder", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   const threads = drawer.getByRole("region", { name: "Threads" });
-  await expect(threads.getByRole("link", { name: "New chat" })).toBeVisible();
+  await expect(threads.getByRole("link", { name: "New chat" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(
+    threads.getByRole("list", { name: "Today" }).getByRole("link"),
+  ).toHaveText([/^What ontologies do I have/]);
   await threads
-    .getByRole("link", { name: /^What ontologies do I have\?/ })
+    .getByRole("link", { name: /^What ontologies do I have/ })
     .click();
   await expect(drawer).toHaveCount(0);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?chat=thr_\w+$/);
+  await expect(
+    logOf(page).getByText(/^This workspace has \d+ ontologies: /),
+  ).toBeVisible({ timeout: 20_000 });
+  // With no way back but the drawer's: Founder there is a new chat again.
+  await expect(main.getByRole("button", { name: "Threads" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await sections.getByRole("link", { name: "Founder", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
 });
 
-test("on a phone, says why Founder's threads couldn't be read, where they would show", async ({
+test("on a phone, says why Founder's threads couldn't be read, in the drawer", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -578,24 +602,28 @@ test("on a phone, says why Founder's threads couldn't be read, where they would 
   );
   await signIn(page);
   await page.goto("/ask/ont_acme_contracts");
+  // The new chat doesn't wait on them.
+  await expect(
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
+  await expect(composerOf(page)).toBeVisible();
+  await page.getByRole("button", { name: "Open navigation" }).click();
   const threads = page
-    .getByRole("main")
+    .getByRole("dialog", { name: "Navigation" })
     .getByRole("navigation", { name: "Threads" });
   await expect(threads.getByRole("alert")).toContainText(
     "Couldn’t read the threads: the threads are unavailable",
     { timeout: 15_000 },
   );
-  // Read again, there are none to list: a new chat shows straight away.
+  // Read again, there are none to list.
   failing = false;
   await threads.getByRole("button", { name: "Retry" }).click();
-  await expect(
-    page.getByRole("heading", { level: 1, name: HELLO }),
-  ).toBeVisible();
-  await expect(composerOf(page)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Threads" })).toHaveCount(0);
+  await expect(threads).toContainText(
+    "Nothing asked yet. Your chats with Founder stay here.",
+  );
 });
 
-test("an answer on Founder's page: the question as its heading, Working with its steps, then its sources as cards and chips, Copy and its time", async ({
+test("an answer on Founder's page: the question as its heading in a bubble, Working with its steps, then its sources as cards and chips, Copy and its time", async ({
   page,
 }) => {
   await mock.configure({
@@ -618,9 +646,19 @@ test("an answer on Founder's page: the question as its heading, Working with its
   const text = "Which customers have unpaid or overdue invoices?";
   await send(page, text);
   const log = logOf(page);
-  await expect(
-    log.getByRole("heading", { level: 3, name: `You asked: ${text}` }),
-  ).toBeVisible();
+  // What was asked: a heading, as a bubble on the right of the log.
+  const asked = log.getByRole("heading", {
+    level: 3,
+    name: `You asked: ${text}`,
+  });
+  await expect(asked).toBeVisible();
+  const [bubble, room] = await Promise.all([
+    asked.boundingBox(),
+    log.boundingBox(),
+  ]);
+  expect(bubble!.x + bubble!.width).toBeGreaterThan(
+    room!.x + room!.width / 2 + bubble!.width / 2 - 1,
+  );
   // While it runs: Working, the time since it started, and its steps on a
   // rail in words from their inputs.
   const head = log.locator("p.ag-work-head");
@@ -637,7 +675,8 @@ test("an answer on Founder's page: the question as its heading, Working with its
   await expect(work.locator("summary").first()).toHaveText(
     /^Worked for \d+s · \d+ steps$/,
   );
-  // The answer: its sources as cards, "Answer", chips named by source.
+  // The answer: its sources as cards, chips named by source, and no
+  // heading of its own.
   const answer = log
     .getByRole("article", { name: `Question: ${text}` })
     .getByRole("region", { name: "Answer" });
@@ -645,7 +684,7 @@ test("an answer on Founder's page: the question as its heading, Working with its
   await expect(
     cards.getByRole("link", { name: "Source 3: Customer Globex Corporation" }),
   ).toBeVisible();
-  await expect(answer.getByText("Answer", { exact: true })).toBeVisible();
+  await expect(answer.getByText("Answer", { exact: true })).toHaveCount(0);
   const chip = answer.getByRole("button", {
     name: "Cited 3: Customer Globex Corporation",
   });
@@ -663,4 +702,303 @@ test("an answer on Founder's page: the question as its heading, Working with its
   await expect(
     log.getByText(/^Answered in \d+(\.\d)?s|^Answered in \d+m/),
   ).toBeVisible();
+});
+
+test("marks a live thread Working in place of its time", async ({ page }) => {
+  await listThreads(page, [
+    { ...chat("thr_live", "Who signed?", new Date()), live: true },
+    chat("thr_idle", "What did Globex sign?", new Date()),
+  ]);
+  await signIn(page);
+  await page.goto("/ask/ont_acme_contracts");
+  const today = threadsOf(page).getByRole("list", { name: "Today" });
+  await expect(today.getByRole("link")).toHaveText([
+    "Who signed?",
+    "What did Globex sign?now",
+  ]);
+  await expect(
+    today
+      .getByRole("link", { name: /^Who signed\?/ })
+      .getByRole("img", { name: "Working" }),
+  ).toBeVisible();
+  await expect(
+    today
+      .getByRole("link", { name: /^What did Globex/ })
+      .getByRole("img", { name: "Working" }),
+  ).toHaveCount(0);
+});
+
+test("a thread's context menu opens it, to the side, in a tab, copies its link and deletes it", async ({
+  page,
+  context,
+}) => {
+  await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
+  await signIn(page);
+  const first = await startFounderThread(page, "What ontologies do I have?");
+  const second = await startFounderThread(page, "Which loads are current?");
+  await page.goto(`/ask/ont_acme_contracts?chat=${first}`);
+  const today = threadsOf(page).getByRole("list", { name: "Today" }),
+    row = (name: RegExp) => today.getByRole("link", { name });
+  const menu = page.getByRole("menu", { name: /^Thread: / });
+  // The thread is read and its composer focused before the menu takes the
+  // focus.
+  await expect(
+    logOf(page).getByText("What ontologies do I have?", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    composerOf(page).getByRole("textbox", { name: "Message" }),
+  ).toBeFocused();
+
+  // A right-click opens it, its first item focused; Escape closes it and
+  // gives the focus back to the row.
+  await row(/^Which loads are current/).click({ button: "right" });
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Open",
+    "Open to the side",
+    "Open in new browser tab",
+    "Copy link",
+    "Delete",
+  ]);
+  await expect(
+    menu.getByRole("menuitem", { name: "Open", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    menu.getByRole("menuitem", { name: "Open to the side" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(row(/^Which loads are current/)).toBeFocused();
+
+  // Shift+F10 opens it from the keyboard too. Its own thread opens to no
+  // side; a new tab and its link name the thread alone.
+  await row(/^What ontologies do I have/).focus();
+  await page.keyboard.press("Shift+F10");
+  await expect(
+    menu.getByRole("menuitem", { name: "Open to the side" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await expect(
+    menu.getByRole("menuitem", { name: "Open in new browser tab" }),
+  ).toHaveAttribute("href", `/ask/ont_acme_contracts?chat=${first}`);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await menu.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect(page.getByText("Copied the link.")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    `${new URL(page.url()).origin}/ask/ont_acme_contracts?chat=${first}`,
+  );
+
+  // Open to the side: two chats side by side, each with its composer, the
+  // side one under its title with Close; both marked in the sidebar.
+  await row(/^Which loads are current/).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Open to the side" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/ask/ont_acme_contracts\\?chat=${first}&side=${second}$`),
+  );
+  const side = page.getByRole("region", { name: "Side chat" });
+  await expect(
+    side.getByRole("heading", { level: 2, name: /^Which loads are current/ }),
+  ).toBeVisible();
+  await expect(page.getByRole("form", { name: "Message Founder" })).toHaveCount(
+    2,
+  );
+  await expect(
+    side
+      .getByRole("log", { name: "Conversation" })
+      .getByText("Which loads are current?", { exact: true }),
+  ).toBeVisible();
+  await expect(row(/^What ontologies do I have/)).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(row(/^Which loads are current/)).toHaveClass(/is-side/);
+  await expect(row(/^Which loads are current/)).toHaveAccessibleName(
+    /, open to the side/,
+  );
+
+  // Under 1100px the main pane alone.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect(side).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(side).toBeVisible();
+
+  // Opening a thread replaces the main pane and keeps the side; a new chat
+  // too.
+  await row(/^What ontologies do I have/).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Open", exact: true }).click();
+  await expect(side).toBeVisible();
+  await page.getByRole("link", { name: "New chat" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/ask/ont_acme_contracts\\?side=${second}&new=1$`),
+  );
+  await expect(
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
+  await expect(side).toBeVisible();
+  // Opening the side's own thread moves it to the main pane.
+  await row(/^Which loads are current/).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/ask/ont_acme_contracts\\?chat=${second}$`),
+  );
+  await expect(side).toHaveCount(0);
+
+  // Close drops the side pane.
+  await page.goto(`/ask/ont_acme_contracts?chat=${first}&side=${second}`);
+  await side.getByRole("button", { name: "Close the side chat" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/ask/ont_acme_contracts\\?chat=${first}$`),
+  );
+
+  // Delete asks first; the thread goes, and the page open on it starts a
+  // new chat.
+  await row(/^What ontologies do I have/).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Delete" }).click();
+  const confirm = page.getByRole("dialog", { name: "Delete this thread?" });
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(row(/^What ontologies do I have/)).toBeVisible();
+  await row(/^What ontologies do I have/).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Delete" }).click();
+  await confirm.getByRole("button", { name: "Delete" }).click();
+  await expect(row(/^What ontologies do I have/)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?new=1$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
+});
+
+test("queues messages while Founder works: edits and removes them in place, runs the next once the live turn ends, and keeps a sixth in the box", async ({
+  page,
+}) => {
+  // A slow turn to queue behind; what is queued runs fast.
+  await mock.configure({ agentStepMs: 5000, agentDeltaMs: 10 });
+  await signIn(page);
+  await page.goto("/ask/ont_acme_contracts");
+  await send(page, "What ontologies do I have?");
+  await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
+  const composer = composerOf(page),
+    box = composer.getByRole("textbox", { name: "Message" }),
+    queue = composer.getByRole("list", { name: "Queued messages" }),
+    rows = queue.getByRole("listitem");
+  // Stop and Send side by side: Send queues.
+  await expect(composer.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(box).toHaveAttribute("placeholder", "Queue a message…");
+  for (const text of ["First", "Second", "Third", "Fourth", "Fifth"]) {
+    await box.fill(text);
+    await box.press("Enter");
+    // In the queue at once, the box free again.
+    await expect(box).toHaveValue("");
+    await expect(queue).toContainText(text);
+  }
+  await expect(rows).toHaveText([
+    "Queued · 1 First",
+    "Queued · 2 Second",
+    "Queued · 3 Third",
+    "Queued · 4 Fourth",
+    "Queued · 5 Fifth",
+  ]);
+  // Held, they aren't in the conversation.
+  await expect(logOf(page).getByText("First", { exact: true })).toHaveCount(0);
+  // A sixth can't wait: it stays in the box, saying why.
+  await box.fill("Sixth");
+  await box.press("Enter");
+  await expect(
+    composer.getByText(
+      "Up to 5 messages can wait; remove one or wait for Founder.",
+    ),
+  ).toBeVisible();
+  await expect(box).toHaveValue("Sixth");
+  await expect(rows).toHaveCount(5);
+  // Remove takes one out.
+  for (const text of ["Second", "Third", "Fourth", "Fifth"])
+    await rows
+      .filter({ hasText: text })
+      .getByRole("button", { name: "Remove queued message" })
+      .click();
+  await expect(rows).toHaveText(["Queued · 1 First"]);
+  // Edit in place: Escape keeps the text, Enter saves.
+  await rows.getByRole("button", { name: "Edit queued message" }).click();
+  const field = queue.getByRole("textbox", { name: "Queued message" });
+  await expect(field).toBeFocused();
+  await field.fill("Not this");
+  await field.press("Escape");
+  await expect(rows).toHaveText(["Queued · 1 First"]);
+  await rows.getByRole("button", { name: "Edit queued message" }).click();
+  await field.fill("Which one was loaded last?");
+  await field.press("Enter");
+  await expect(rows).toHaveText(["Queued · 1 Which one was loaded last?"]);
+  // The live turn stops; the queued message runs after it, in the
+  // conversation, and the removed ones never show.
+  await composer.getByRole("button", { name: "Stop" }).click();
+  await expect(logOf(page).getByText("Stopped.")).toBeVisible();
+  await expect(queue).toHaveCount(0);
+  await expect(
+    logOf(page).getByText("Which one was loaded last?", { exact: true }),
+  ).toBeVisible();
+  await expect(logOf(page).getByText("Second", { exact: true })).toHaveCount(0);
+  await expect(composer.getByRole("button", { name: "Stop" })).toHaveCount(0, {
+    timeout: 15_000,
+  });
+  await expect(box).not.toHaveAttribute("placeholder", "Queue a message…");
+});
+
+test("says a queued message already started when it starts while it is edited", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 5000, agentDeltaMs: 10 });
+  await signIn(page);
+  await page.goto("/ask/ont_acme_contracts");
+  await send(page, "What ontologies do I have?");
+  await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
+  const composer = composerOf(page),
+    box = composer.getByRole("textbox", { name: "Message" }),
+    rows = composer
+      .getByRole("list", { name: "Queued messages" })
+      .getByRole("listitem"),
+    field = composer.getByRole("textbox", { name: "Queued message" }),
+    toast = page.getByRole("status").filter({ hasText: "already started" });
+  for (const text of ["And Globex?", "And Initech?"]) {
+    await box.fill(text);
+    await box.press("Enter");
+    await expect(rows.filter({ hasText: text })).toHaveCount(1);
+  }
+  // The WFE refuses the edit of one that no longer waits.
+  await page.route("**/papi/**/turns/*:edit", (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 9,
+        message: "the message is queued, no longer waiting: it can't be edited",
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            reason: "FOUNDRY_AGENT_TURN_NOT_HELD",
+          },
+        ],
+      }),
+    }),
+  );
+  await rows
+    .filter({ hasText: "And Initech?" })
+    .getByRole("button", { name: "Edit queued message" })
+    .click();
+  await field.fill("And Umbrella?");
+  await field.press("Enter");
+  await expect(toast).toHaveText("That message already started");
+  await expect(field).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await toast.getByRole("button", { name: "Dismiss" }).click();
+  // One the WFE takes while its text is open leaves the queue for the
+  // conversation, saying so.
+  await rows
+    .filter({ hasText: "And Globex?" })
+    .getByRole("button", { name: "Edit queued message" })
+    .click();
+  await expect(field).toBeFocused();
+  await composer.getByRole("button", { name: "Stop" }).click();
+  await expect(toast).toHaveText("That message already started");
+  await expect(field).toHaveCount(0);
+  await expect(
+    logOf(page).getByText("And Globex?", { exact: true }),
+  ).toBeVisible();
+  await expect(rows).toHaveText(["Queued · 1 And Initech?"]);
 });

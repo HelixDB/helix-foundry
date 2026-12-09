@@ -636,9 +636,14 @@ FROM `+db+`.INFORMATION_SCHEMA.COLUMNS WHERE `+scope+` ORDER BY TABLE_SCHEMA, TA
 				full = append(full, t.Name)
 			}
 		}
-		if len(full) > 0 {
-			d.Warnings = append(d.Warnings, fmt.Sprintf("%d tables have no cursor column, so every sync reads them in full on the warehouse, at most every %s: "+
-				"give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes", len(full), snowflakeMinInterval))
+		switch len(full) {
+		case 0:
+		case 1:
+			d.Warnings = append(d.Warnings, fmt.Sprintf("table %s has no cursor column, so every sync reads it in full on the warehouse, at most every %d hours: "+
+				"give it a cursor column (a timestamp the application sets on every write) to read only its changes", full[0], snowflakeMinInterval/time.Hour))
+		default:
+			d.Warnings = append(d.Warnings, fmt.Sprintf("%d tables have no cursor column, so every sync reads them in full on the warehouse, at most every %d hours: "+
+				"give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes", len(full), snowflakeMinInterval/time.Hour))
 		}
 	}
 	return d, nil

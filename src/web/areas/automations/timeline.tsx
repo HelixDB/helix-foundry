@@ -40,7 +40,7 @@ import {
 // the left and, on one time axis from the run's start to its end (now while
 // live), a bar where and as long as it ran, with how long on the right. A
 // condition's branches follow it as groups, indented, a branch the run
-// didn't take muted, "Not taken". To the workflow's owner, a Founder step's
+// didn't take muted, "Not taken". To the agent's owner, a Founder step's
 // tool calls follow it, each on the same axis. Under it, what its Founder
 // steps spent of the run. A row selects its step, as the canvas does.
 

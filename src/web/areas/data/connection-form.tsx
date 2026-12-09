@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { LOCAL } from "../../../shared/deployment";
@@ -12,13 +13,15 @@ import { sentence } from "../../api";
 import { Button, Segmented, Select, Tag, connectorLabel } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { planQuery } from "../workspace/plan";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
 import {
   installFailed,
   installFailure,
   startSlackInstall,
 } from "../workspace/slack-api";
-import { ConnectionGuide, SignInGuide } from "./connection-guides";
+import { ConnectionGuide, SignInGuide, TeamsGuide } from "./connection-guides";
+import { RedshiftFields } from "./connection-redshift";
 import { FileTableDetails, S3Fields, fileSummary } from "./connection-s3";
 import {
   createConnector,
@@ -28,13 +31,22 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  ORACLE_PORT,
+  DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
+  cdcMethod,
+  detectProvider,
   emptyForm,
   formFromConfig,
   formatBytes,
+  credentialName,
   hasCredential,
   hasTableChoice,
   isDatabase,
+  noTlsLabel,
+  isHanaCloudHost,
+  SAP_HANA_PORT,
+  providerHints,
   tlsHint,
   keySummary,
   relatedTables,
@@ -48,6 +60,7 @@ import {
   type ConnectionForm as Form,
   type CredentialKind,
   type DatabaseKind,
+  type DatabaseProvider,
   type SlackCredential,
 } from "./model";
 import { useSignInStart } from "./sign-in";
@@ -67,7 +80,7 @@ import {
 //
 // Slack, where the kind carries its setup (`slack`, hosted with
 // foundry.slack.feed on), opens on a choice: Helix's Slack app, through the
-// workspace's install of it (Settings › Slack), or the customer's own app's
+// workspace's install of it (Connectors › Slack), or the customer's own app's
 // token, which reads its full history at once. The app side has no test:
 // it adds the app (or adds it again for what it lacks), or names the
 // connection that reads the Slack workspace already, else binds once an
@@ -78,9 +91,17 @@ import {
 // Editing (`connector` set) starts from the stored settings with the
 // credential blank; left blank, the WFE keeps the stored one.
 //
+// PostgreSQL and MySQL on a hosted service (Supabase, Neon, RDS and Aurora,
+// Cloud SQL, Azure) show that service's guide and placeholders: the one the
+// host names (detectProvider), else the picker card's (`provider`). Under
+// the fields, providerHints says what the host's service would refuse in
+// words a failed test can't (Supabase's pooler username, a pooled Neon
+// host, a missing CA). Editing one, its guide sits in a disclosure.
+//
 // S3 offers an IAM role only where the kind carries its setup (the
 // principal and external ID to trust); otherwise a new connection reads with
-// a key, and a stored role can be renamed but not tested.
+// a key, and a stored role can be renamed but not tested. Redshift offers
+// its IAM role the same way, beside a database user's password.
 //
 // Granola writes each note as a document, and its transcript too when
 // Transcripts is on: a choice of what to sync, not of what the key reads,
@@ -93,7 +114,7 @@ import {
 //
 // A kind that connects by signing in at its provider (`signIn`, hosted:
 // GitHub, Linear, Slack, Notion, PostHog US Cloud, Cal.com, Stripe, Google
-// Workspace and Attio) offers Connect with <provider> in place of its credential,
+// Workspace, Attio and HubSpot) offers Connect with <provider> in place of its credential,
 // with the settings the sign-in can't stand for above it (signInConfig:
 // GitHub's repositories and review history, Slack's history, PostHog's
 // project and event history, Google's event history), sent
@@ -106,7 +127,7 @@ import {
 
 // Kinds whose credential is one API key: its field's label and placeholder.
 const keyFields: Record<
-  "stripe" | "workos" | "linear" | "calcom" | "granola" | "attio",
+  "stripe" | "workos" | "linear" | "calcom" | "granola" | "attio" | "hubspot",
   [label: string, placeholder: string]
 > = {
   stripe: ["Restricted API key", "rk_live_…"],
@@ -115,6 +136,7 @@ const keyFields: Record<
   calcom: ["API key", "cal_live_…"],
   granola: ["API key", "grn_…"],
   attio: ["Access token", "64 characters"],
+  hubspot: ["Service key or access token", "pat-na1-…"],
 };
 
 type Field = { key: string; label: string; placeholder?: string };
@@ -135,6 +157,15 @@ const databaseFields = (kind: DatabaseKind): Field[] => [
     : []),
 ];
 
+// What change data capture follows, and what the server needs for it.
+const CDC_HINT = {
+  vstream:
+    "Syncs follow PlanetScale’s change stream and read only the rows that changed. Nothing to set up.",
+  binlog:
+    "Syncs follow the binary log and read only the rows that changed. It needs binlog_format ROW, binlog_row_image FULL, a day of retention, and REPLICATION SLAVE and REPLICATION CLIENT for this user; the test checks them.",
+  wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
+} as const;
+
 export function ConnectionForm({
   kind,
   connector,
@@ -144,14 +175,22 @@ export function ConnectionForm({
   installUrl,
   returnPath,
   focusCredential = false,
+  teams = false,
+  provider,
   onDone,
 }: {
   kind: CredentialKind;
   // Editing this connector rather than creating one.
   connector?: Connector;
   // Opened to enter another key: the credential field takes the focus as
-  // the dialog opens (the Data area's Modal focuses data-autofocus).
+  // the dialog opens (the kit's Dialog focuses data-autofocus).
   focusCredential?: boolean;
+  // A new Microsoft 365 connection starts with Teams on (the picker's
+  // Microsoft Teams card, /data?add=teams).
+  teams?: boolean;
+  // The hosted service whose picker card opened the form: its guide and
+  // placeholders until the host names another.
+  provider?: DatabaseProvider;
   // The kind's S3 role setup, where role access is configured.
   setup?: S3ConnectorSetup | null;
   // Slack's setup, where a connection may read through Helix's Slack app.
@@ -168,21 +207,16 @@ export function ConnectionForm({
   const { id, notify, user } = useWorkspace();
   const editing = !!connector,
     stored = connector?.config,
+    // The tables a stored connection syncs, for a kind whose test lists
+    // tables to choose from: its config's (one member of the oneof) own.
     storedTables =
-      (stored &&
-        ("postgres" in stored
-          ? stored.postgres.tables
-          : "mysql" in stored
-            ? stored.mysql.tables
-            : "sqlserver" in stored
-              ? stored.sqlserver.tables
-              : "snowflake" in stored
-                ? stored.snowflake.tables
-                : "s3" in stored
-                  ? stored.s3.tables
-                  : undefined)) ||
-      [],
-    storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
+      (stored && connector && hasTableChoice(connector.kind)
+        ? (Object.values(stored)[0] as { tables?: string[] } | undefined)
+            ?.tables
+        : undefined) || [],
+    storedKey = !!stored && "s3" in stored && "keys" in stored.s3,
+    storedPassword =
+      !!stored && "redshift" in stored && "password" in stored.redshift;
   const roleOff = !setup?.principalArn;
   const [form, setForm] = useState<Form>(() => {
       // An edit keeps the stored access, so a stored role stays one.
@@ -190,6 +224,10 @@ export function ConnectionForm({
       const f = emptyForm(kind);
       if (f.kind === "slack" && slack && !LOCAL)
         return { ...f, credential: "app", historyDays: "90" };
+      if (f.kind === "microsoft365" && teams) return { ...f, teams: true };
+      // A Supabase project's database is always postgres.
+      if (f.kind === "postgres" && provider === "supabase")
+        return { ...f, database: "postgres" };
       return f.kind === "s3" && roleOff ? { ...f, access: "keys" } : f;
     }),
     [name, setName] = useState(connector?.name || ""),
@@ -234,7 +272,7 @@ export function ConnectionForm({
   const [installing, setInstalling] = useState(false),
     [installError, setInstallError] = useState("");
   // Adding the app (again) leaves for Slack, which comes back here: the
-  // form (Add data's Slack) or the connection's page.
+  // form (Slack's form page) or the connection's page.
   const addToSlack = async () => {
     setInstalling(true);
     setInstallError("");
@@ -267,10 +305,26 @@ export function ConnectionForm({
   useEffect(() => void renew(), [name, renew]);
   const keyFocus = focusCredential ? { "data-autofocus": "" } : {};
   const label = connectorLabel(kind),
-    database = isDatabase(kind),
+    // A database with Connection options: encryption and its certificate.
+    database = isDatabase(kind) || kind === "oracle" || kind === "clickhouse",
+    // The hosted service the guide is for: the host's, else the card's.
+    service =
+      form.kind === "postgres" ||
+      form.kind === "mysql" ||
+      form.kind === "sqlserver"
+        ? (detectProvider(form.host) ?? (editing ? undefined : provider))
+        : undefined,
+    hints = providerHints(form, service),
     choice = hasTableChoice(kind),
     secretHint = connector?.secretHint;
   const value = (key: string) => String((form as Record<string, unknown>)[key]);
+  // Change data capture is Max's (the WFE refuses it on other plans); a
+  // local build has no plans. A stored CDC setting can always be turned off.
+  // A plan that can't be read leaves it to the WFE, whose refusal shows the gate.
+  const method = cdcMethod(form),
+    plan = useQuery({ ...planQuery(id), enabled: !LOCAL && !!method }),
+    cdcAllowed =
+      LOCAL || plan.isError || plan.data?.tier === "FOUNDRY_TIER_MAX";
   // Counts changes to the settings, so a test can tell they changed while
   // it ran (an S3 test can take most of a minute).
   const edits = useRef(0);
@@ -387,7 +441,7 @@ export function ConnectionForm({
         return;
       }
       const created = await createConnector(id, {
-        name: name.trim() || suggestedName(form),
+        name: name.trim() || suggestedName(form, service),
         config,
       });
       trackEvent("connector_created", { kind: form.kind });
@@ -419,7 +473,7 @@ export function ConnectionForm({
   const connectWithProvider = () =>
     void start.go({
       kind: form.kind,
-      name: name.trim() || suggestedName(form),
+      name: name.trim() || suggestedName(form, service),
       // The settings alone: the provider's sign-in is the credential.
       config: settings,
       clientToken: start.clientToken,
@@ -443,9 +497,24 @@ export function ConnectionForm({
         : !!discovered);
   // Leaving the app for a token takes a token: a blank one would keep the
   // app.
-  const credentialRequired = !editing || (form.kind === "slack" && storedApp),
+  // A Databricks secret signs in one way, as one principal: signing in
+  // another way, or as another service principal, takes its own.
+  const storedDatabricks =
+      stored && "databricks" in stored ? stored.databricks : undefined,
+    databricksMoved =
+      form.kind === "databricks" &&
+      !!storedDatabricks &&
+      (form.auth === "oauth"
+        ? !("oauth" in storedDatabricks) ||
+          storedDatabricks.oauth.clientId !== form.clientId.trim()
+        : !("token" in storedDatabricks));
+  const credentialRequired =
+      !editing || (form.kind === "slack" && storedApp) || databricksMoved,
     // A role can't be tested where role access is off.
-    untestable = form.kind === "s3" && form.access === "role" && roleOff,
+    untestable =
+      (form.kind === "s3" || form.kind === "redshift") &&
+      form.access === "role" &&
+      roleOff,
     testable =
       !signingIn &&
       !slackApp &&
@@ -472,8 +541,16 @@ export function ConnectionForm({
         {signingIn && signInKind ? (
           <SignInGuide kind={signInKind} installUrl={installUrl} />
         ) : (
-          !editing && <ConnectionGuide form={form} />
+          !editing && <ConnectionGuide form={form} provider={service} />
         )}
+        {editing &&
+          form.kind === "microsoft365" &&
+          form.teams &&
+          !(
+            stored &&
+            "microsoft365" in stored &&
+            stored.microsoft365.teams
+          ) && <TeamsGuide clientId={form.clientId} />}
         {account && (
           <p className="span2 muted small">
             {accountLine(connector!)}. Sign it in again from its page to change
@@ -496,7 +573,8 @@ export function ConnectionForm({
           form.kind === "linear" ||
           form.kind === "calcom" ||
           form.kind === "granola" ||
-          form.kind === "attio") &&
+          form.kind === "attio" ||
+          form.kind === "hubspot") &&
           !noKey && (
             <label className="span2">
               {keyFields[form.kind][0]}
@@ -616,7 +694,7 @@ export function ConnectionForm({
                     ) : (
                       <p className="muted small">
                         An owner or admin of this workspace adds it from
-                        Settings › Slack.
+                        Connectors › Slack.
                       </p>
                     )}
                     {installError && (
@@ -631,7 +709,7 @@ export function ConnectionForm({
             {slackApp && step?.kind === "ready" && (
               <p className="span2 small">
                 Reads <strong>{step.team}</strong> through Helix Foundry, the
-                app added in Settings › Slack.
+                app added in Connectors › Slack.
                 {editing &&
                   !storedApp &&
                   " Your token keeps syncing until Helix Foundry has read the history."}
@@ -906,6 +984,84 @@ export function ConnectionForm({
                 </span>
               </label>
             </div>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.teams}
+                  onChange={(e) => {
+                    const teams = e.target.checked;
+                    setForm((f) => ({ ...f, teams }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Microsoft Teams
+                  <small>
+                    The channels of each team the app’s Teams package is added
+                    to: their messages and replies, and each channel’s day as a
+                    document in Teams conversations. Changing it syncs again in
+                    full.
+                  </small>
+                </span>
+              </label>
+            </div>
+          </>
+        )}
+        {form.kind === "powerbi" && (
+          <>
+            <label>
+              Directory (tenant) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="contoso.onmicrosoft.com"
+                value={form.tenantId}
+                onChange={(e) => update("tenantId", e.target.value)}
+              />
+            </label>
+            <label>
+              Application (client) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Client secret value
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep ${secretHint}`
+                    : "The secret’s Value, not its ID"
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Workspaces (optional)
+              <textarea
+                spellCheck={false}
+                placeholder="https://app.powerbi.com/groups/00000000-0000-0000-0000-000000000000/list"
+                value={form.workspaces}
+                onChange={(e) => update("workspaces", e.target.value)}
+              />
+              <small className="muted">
+                One workspace address or ID per line. Leave blank to sync every
+                workspace the app was added to.
+              </small>
+            </label>
           </>
         )}
         {form.kind === "github" && (
@@ -1031,6 +1187,56 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "bigquery" && (
+          <>
+            <label className="span2">
+              Service account JSON key
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep ${secretHint}`
+                    : '{"type": "service_account", …}'
+                }
+                {...keyFocus}
+                value={form.serviceAccountKey}
+                onChange={(e) => update("serviceAccountKey", e.target.value)}
+              />
+            </label>
+            <label>
+              Project ID (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="The key’s project"
+                value={form.project}
+                onChange={(e) => update("project", e.target.value)}
+              />
+            </label>
+            <label>
+              Datasets (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every dataset it can read"
+                value={form.datasets}
+                onChange={(e) => update("datasets", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Cursor columns (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="sales.orders updated_at"
+                value={form.cursorColumns}
+                onChange={(e) => update("cursorColumns", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "snowflake" && (
           <>
             <label className="span2">
@@ -1121,6 +1327,378 @@ export function ConnectionForm({
                 placeholder="SALES.ORDERS UPDATED_AT"
                 value={form.cursorColumns}
                 onChange={(e) => update("cursorColumns", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "oracle" && (
+          <>
+            <label>
+              Host
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="db.example.com"
+                value={form.host}
+                onChange={(e) => update("host", e.target.value)}
+              />
+            </label>
+            <label>
+              Port
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                autoComplete="off"
+                placeholder={ORACLE_PORT}
+                value={form.port}
+                onChange={(e) => update("port", e.target.value)}
+              />
+            </label>
+            <label>
+              Service name
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FREEPDB1"
+                value={form.serviceName}
+                onChange={(e) => update("serviceName", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                required={credentialRequired}
+                placeholder={
+                  editing ? "Leave blank to keep the stored password" : ""
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema the user can read"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "redshift" && (
+          <RedshiftFields
+            form={form}
+            setup={setup}
+            editing={editing}
+            storedPassword={storedPassword}
+            keyFocus={keyFocus}
+            onChange={change}
+          />
+        )}
+        {form.kind === "databricks" && (
+          <>
+            <label className="span2">
+              Workspace URL
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://dbc-a1b2c3d4-e5f6.cloud.databricks.com"
+                value={form.workspaceUrl}
+                onChange={(e) => update("workspaceUrl", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              SQL warehouse ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="a1b2c3d4e5f67890, or its HTTP path"
+                value={form.warehouseId}
+                onChange={(e) => update("warehouseId", e.target.value)}
+              />
+            </label>
+            <div className="span2">
+              <Segmented
+                label="Sign in with"
+                value={form.auth}
+                onChange={(v) => update("auth", v)}
+                options={[
+                  { value: "oauth", label: "Service principal (OAuth)" },
+                  { value: "token", label: "Personal access token" },
+                ]}
+              />
+            </div>
+            {form.auth === "oauth" ? (
+              <>
+                <label>
+                  Client ID
+                  <input
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="6f1c2b0e-8d3a-4c5e-9f00-…"
+                    value={form.clientId}
+                    onChange={(e) => update("clientId", e.target.value)}
+                  />
+                </label>
+                <label>
+                  OAuth secret
+                  <input
+                    {...keyFocus}
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={credentialRequired}
+                    placeholder={
+                      secretHint && !databricksMoved
+                        ? `Leave blank to keep ${secretHint}`
+                        : "dose…"
+                    }
+                    value={form.clientSecret}
+                    onChange={(e) => update("clientSecret", e.target.value)}
+                  />
+                </label>
+              </>
+            ) : (
+              <label className="span2">
+                Personal access token
+                <input
+                  {...keyFocus}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  required={credentialRequired}
+                  placeholder={
+                    secretHint && !databricksMoved
+                      ? `Leave blank to keep ${secretHint}`
+                      : "dapi…"
+                  }
+                  value={form.token}
+                  onChange={(e) => update("token", e.target.value)}
+                />
+              </label>
+            )}
+            <label className="span2">
+              Catalogs
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="main"
+                value={form.catalogs}
+                onChange={(e) => update("catalogs", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema of the catalogs"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Cursor columns (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="main.sales.orders updated_at"
+                value={form.cursorColumns}
+                onChange={(e) => update("cursorColumns", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "sap_hana" && (
+          <>
+            <label>
+              Host
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="…hanacloud.ondemand.com"
+                value={form.host}
+                onChange={(e) => update("host", e.target.value)}
+              />
+            </label>
+            <label>
+              Port
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                autoComplete="off"
+                placeholder={SAP_HANA_PORT}
+                value={form.port}
+                onChange={(e) => update("port", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  editing ? "Leave blank to keep the stored password" : ""
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema the user can read"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "clickhouse" && (
+          <>
+            <label className="span2">
+              Host
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="abc123.eu-west-1.aws.clickhouse.cloud"
+                value={form.host}
+                onChange={(e) => update("host", e.target.value)}
+              />
+              <small className="muted">
+                Its host name, or the HTTPS URL ClickHouse Cloud’s Connect
+                shows.
+              </small>
+            </label>
+            <label>
+              Port
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                autoComplete="off"
+                placeholder={form.tls === "disable" ? "8123" : "8443"}
+                value={form.port}
+                onChange={(e) => update("port", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="foundry_reader"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                required={credentialRequired}
+                placeholder={
+                  editing ? "Leave blank to keep the stored password" : ""
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Databases (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every database the user can read"
+                value={form.databases}
+                onChange={(e) => update("databases", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "mongodb" && (
+          <>
+            <label className="span2">
+              Connection string
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="mongodb+srv://foundry@cluster0.abcde.mongodb.net/"
+                value={form.connectionString}
+                onChange={(e) => update("connectionString", e.target.value)}
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={
+                  editing
+                    ? "Leave blank to keep the stored password"
+                    : "Or in the connection string"
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label>
+              Databases (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every database the user can read"
+                value={form.databases}
+                onChange={(e) => update("databases", e.target.value)}
               />
             </label>
           </>
@@ -1265,7 +1843,11 @@ export function ConnectionForm({
                 placeholder={
                   key === "password" && editing
                     ? "Leave blank to keep the stored password"
-                    : placeholder
+                    : (service &&
+                        DATABASE_PROVIDERS[service].placeholders[
+                          key as "host" | "database" | "user"
+                        ]) ||
+                      placeholder
                 }
                 {...(key === "password" ? keyFocus : {})}
                 value={value(key)}
@@ -1273,7 +1855,25 @@ export function ConnectionForm({
               />
             </label>
           ))}
-        {(!editing || database) && (
+        {!!hints.length && (
+          <ul className="span2 small dc-warnings" aria-label="About this host">
+            {hints.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        )}
+        {editing && service && (
+          <details className="span2 disclosure">
+            <summary>
+              How to connect {DATABASE_PROVIDERS[service].title}
+            </summary>
+            <ConnectionGuide form={form} provider={service} />
+          </details>
+        )}
+        {(!editing ||
+          database ||
+          form.kind === "sap_hana" ||
+          form.kind === "mongodb") && (
           <details className="span2 disclosure">
             <summary>Connection options</summary>
             <div className="form-grid">
@@ -1283,14 +1883,15 @@ export function ConnectionForm({
                   <input
                     maxLength={120}
                     value={name}
-                    placeholder={suggestedName(form)}
+                    placeholder={suggestedName(form, service)}
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
               )}
               {(form.kind === "postgres" ||
                 form.kind === "mysql" ||
-                form.kind === "sqlserver") && (
+                form.kind === "sqlserver" ||
+                form.kind === "clickhouse") && (
                 <>
                   <label className="span2">
                     Encryption
@@ -1305,10 +1906,7 @@ export function ConnectionForm({
                         },
                         {
                           value: "disable",
-                          label:
-                            form.kind === "sqlserver"
-                              ? "No TLS but the login’s, unverified"
-                              : "No TLS",
+                          label: noTlsLabel(form.kind),
                         },
                       ]}
                     />
@@ -1322,6 +1920,45 @@ export function ConnectionForm({
                         onChange={(e) => update("ca", e.target.value)}
                       />
                     </label>
+                  )}
+                  {form.kind === "clickhouse" && (
+                    <>
+                      <label className="span2">
+                        Key columns (optional)
+                        <textarea
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="analytics.events event_id"
+                          value={form.keyColumns}
+                          onChange={(e) => update("keyColumns", e.target.value)}
+                        />
+                        <small className="muted">
+                          One table and the columns that tell its rows apart per
+                          line. ClickHouse keeps no key unique: a
+                          ReplacingMergeTree or other merging table is read with{" "}
+                          <code>FINAL</code> and keyed by its sorting key; name
+                          one for any other table to follow its changes.
+                        </small>
+                      </label>
+                      <label className="span2">
+                        Cursor columns (optional)
+                        <textarea
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="analytics.events updated_at"
+                          value={form.cursorColumns}
+                          onChange={(e) =>
+                            update("cursorColumns", e.target.value)
+                          }
+                        />
+                        <small className="muted">
+                          One keyed table and the <code>DateTime</code>,{" "}
+                          <code>Date</code> or integer column its application
+                          sets on every write per line: syncs read only the rows
+                          changed since the last.
+                        </small>
+                      </label>
+                    </>
                   )}
                   {form.kind === "sqlserver" && (
                     <label className="span2">
@@ -1341,6 +1978,204 @@ export function ConnectionForm({
                       </small>
                     </label>
                   )}
+                  {method && form.kind !== "clickhouse" && (
+                    <div className="span2 selection-row">
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={form.cdc}
+                          disabled={!cdcAllowed && !form.cdc}
+                          onChange={(e) => change({ cdc: e.target.checked })}
+                        />
+                        <span>
+                          Change data capture
+                          <small>{CDC_HINT[method]}</small>
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                  {form.kind === "postgres" && form.cdc && (
+                    <label className="span2">
+                      Publication (optional)
+                      <input
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="helix_foundry"
+                        value={form.publication}
+                        onChange={(e) => update("publication", e.target.value)}
+                      />
+                    </label>
+                  )}
+                  {method && !cdcAllowed && plan.isSuccess && (
+                    <ProGate
+                      compact
+                      tier="max"
+                      className="span2"
+                      feature="Change data capture"
+                      title="Change data capture needs Foundry Max"
+                    />
+                  )}
+                </>
+              )}
+              {form.kind === "oracle" && (
+                <>
+                  <label className="span2">
+                    Encryption
+                    <Select
+                      label="Encryption"
+                      value={form.tls}
+                      onChange={(v) => update("tls", v)}
+                      options={[
+                        {
+                          value: "verify",
+                          label: "TCPS (TLS) with certificate verification",
+                        },
+                        { value: "disable", label: noTlsLabel("oracle") },
+                      ]}
+                    />
+                  </label>
+                  {form.tls === "verify" && (
+                    <>
+                      <label className="span2">
+                        CA certificate (optional)
+                        <textarea
+                          placeholder="-----BEGIN CERTIFICATE-----"
+                          value={form.ca}
+                          onChange={(e) => update("ca", e.target.value)}
+                        />
+                      </label>
+                      <label className="span2">
+                        Server certificate DN (optional)
+                        <input
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="CN=db.example.com,O=Acme,C=US"
+                          value={form.serverCertDn}
+                          onChange={(e) =>
+                            update("serverCertDn", e.target.value)
+                          }
+                        />
+                        <small className="muted">
+                          Checked in place of the host name, for a certificate
+                          that names no host, as <code>orapki</code> makes them.
+                        </small>
+                      </label>
+                    </>
+                  )}
+                  <label className="span2">
+                    Cursor columns (optional)
+                    <textarea
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="SALES.ORDERS UPDATED_AT"
+                      value={form.cursorColumns}
+                      onChange={(e) => update("cursorColumns", e.target.value)}
+                    />
+                    <small className="muted">
+                      One <code>SCHEMA.TABLE</code> and its <code>DATE</code>,{" "}
+                      <code>TIMESTAMP</code> or <code>NUMBER</code> column per
+                      line, set on every write: syncs read only the rows changed
+                      since the last.
+                    </small>
+                  </label>
+                </>
+              )}
+              {form.kind === "sap_hana" && (
+                <>
+                  <label className="span2">
+                    Encryption
+                    <Select
+                      label="Encryption"
+                      value={form.tls}
+                      onChange={(v) => update("tls", v)}
+                      options={[
+                        {
+                          value: "verify",
+                          label: "Require TLS with certificate verification",
+                        },
+                        // SAP HANA Cloud takes TLS only.
+                        isHanaCloudHost(form.host)
+                          ? {
+                              value: "disable",
+                              label: "No TLS",
+                              hint: "SAP HANA Cloud takes TLS only",
+                              disabled: true,
+                            }
+                          : { value: "disable", label: "No TLS" },
+                      ]}
+                    />
+                  </label>
+                  {form.tls === "verify" && (
+                    <label className="span2">
+                      CA certificate (optional)
+                      <textarea
+                        placeholder="-----BEGIN CERTIFICATE-----"
+                        value={form.ca}
+                        onChange={(e) => update("ca", e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <label className="span2">
+                    Cursor columns (optional)
+                    <textarea
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="SALES.ORDERS UPDATED_AT"
+                      value={form.cursorColumns}
+                      onChange={(e) => update("cursorColumns", e.target.value)}
+                    />
+                    <small className="muted">
+                      One <code>SCHEMA.TABLE</code> and its timestamp, date or
+                      integer column per line, set on every write: syncs read
+                      only the rows changed since the last.
+                    </small>
+                  </label>
+                </>
+              )}
+              {form.kind === "mongodb" && (
+                <>
+                  <label className="span2">
+                    CA certificate (optional)
+                    <textarea
+                      placeholder="-----BEGIN CERTIFICATE-----"
+                      value={form.ca}
+                      onChange={(e) => update("ca", e.target.value)}
+                    />
+                    <small className="muted">
+                      For a server whose certificate isn’t signed by a public
+                      authority; the connection string needs{" "}
+                      <code>tls=true</code>.
+                    </small>
+                  </label>
+                  <label className="span2">
+                    Cursor fields (optional)
+                    <textarea
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="shop.orders updatedAt"
+                      value={form.cursorFields}
+                      onChange={(e) => update("cursorFields", e.target.value)}
+                    />
+                    <small className="muted">
+                      One collection and the date or number field its
+                      application sets on every write, per line: where change
+                      streams don’t follow it, syncs read only what changed.
+                    </small>
+                  </label>
+                  <label>
+                    Sample size
+                    <input
+                      type="number"
+                      min={100}
+                      max={10000}
+                      placeholder="1000"
+                      value={form.sampleSize}
+                      onChange={(e) => update("sampleSize", e.target.value)}
+                    />
+                    <small className="muted">
+                      Documents per collection its columns are read from.
+                    </small>
+                  </label>
                 </>
               )}
             </div>
@@ -1352,13 +2187,17 @@ export function ConnectionForm({
               ? `Syncs ${storedTables.join(", ")}.`
               : "Syncs every table."}{" "}
             To change which tables sync,{" "}
-            {form.kind === "s3"
-              ? form.access === "keys"
-                ? "enter the secret access key and test the connection."
-                : untestable
-                  ? "use an access key and test the connection."
+            {form.kind === "s3" && form.access === "role"
+              ? untestable
+                ? "use an access key and test the connection."
+                : "test the connection."
+              : form.kind === "redshift" && form.access === "role"
+                ? untestable
+                  ? "use a database user and test the connection."
                   : "test the connection."
-              : "enter the password and test the connection."}
+                : form.kind === "mongodb"
+                  ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
+                  : `enter ${credentialName(form)} and test the connection.`}
           </p>
         )}
         {signingIn && (
@@ -1501,7 +2340,10 @@ export function ConnectionForm({
                         )}
                       </span>
                     </label>
-                    {t.format && <FileTableDetails table={t} />}
+                    {/* A file's table, or a collection's sampled columns. */}
+                    {(t.format || !!t.preview?.length) && (
+                      <FileTableDetails table={t} />
+                    )}
                   </div>
                 );
               })}
@@ -1521,7 +2363,9 @@ export function ConnectionForm({
             <p className="muted small">
               {names.length
                 ? "Only selected tables are synced. Selecting every table also syncs tables added later."
-                : "No tables found. Check the schema and the user’s read permissions."}
+                : form.kind === "mongodb"
+                  ? "No collections found. Check the databases and the user’s read role."
+                  : "No tables found. Check the schema and the user’s read permissions."}
             </p>
             {!!unavailable.length && cantRead}
           </fieldset>
@@ -1595,16 +2439,30 @@ export function ConnectionForm({
           becomes the gate, with its way to upgrade. */}
       {error &&
         (isProRequired(error) ? (
-          <ProGate feature={`${label} connections`} />
+          // Change data capture is refused below Max, the kind below Pro.
+          /change data capture/i.test(error.message) ? (
+            <ProGate
+              tier="max"
+              feature="Change data capture"
+              title="Change data capture needs Foundry Max"
+              pitch="Max follows PostgreSQL’s and MySQL’s logs, so syncs read only the rows that changed. Or turn change data capture off under Connection options."
+            />
+          ) : (
+            <ProGate feature={`${label} connections`} />
+          )
         ) : (
           <p role="alert" className="error-box">
             {error.message}
-            {database && tlsHint(error.message) && (
-              <>
-                <br />
-                {tlsHint(error.message)}
-              </>
-            )}
+            {(isDatabase(kind) ||
+              kind === "oracle" ||
+              kind === "sap_hana" ||
+              kind === "clickhouse") &&
+              tlsHint(error.message, kind) && (
+                <>
+                  <br />
+                  {tlsHint(error.message, kind)}
+                </>
+              )}
           </p>
         ))}
     </div>

@@ -7,8 +7,8 @@ import { ontologyQueries } from "./queries";
 import { SampleBanner } from "./sample-banner";
 
 // The Ontologies and Explorer panels, Ask's threads and command palette
-// groups for the Ontology area. Each panel sits beside the sidebar, loaded
-// with its section: the workspace's ontologies, the open one's pages under
+// groups for the Ontology area. Each panel is its section's sidebar, beside
+// the rail of section icons, loaded with its section: the workspace's ontologies, the open one's pages under
 // its row (its Explorer among them); the Explorer's pages, which have no
 // sidebar link (../../shell/nav.ts), fill theirs. Ask's threads sit in the
 // sidebar itself, under the sections: Founder's (with the Analyst's older
@@ -20,6 +20,9 @@ import { SampleBanner } from "./sample-banner";
 
 const OntologiesPanel = lazy(() =>
   import("./ontologies-panel").then((m) => ({ default: m.OntologiesPanel })),
+);
+const NewOntologyAction = lazy(() =>
+  import("./ontologies-panel").then((m) => ({ default: m.NewOntologyAction })),
 );
 const AskSidebar = lazy(() =>
   import("./founder-threads").then((m) => ({ default: m.AskSidebar })),
@@ -35,7 +38,9 @@ export const ontologyShell: AreaShell = {
     ontology: {
       kind: "component",
       label: "Ontologies",
+      title: "Ontologies",
       component: OntologiesPanel,
+      actions: NewOntologyAction,
       // The sample's tour runs by itself: the panel arriving beside it as
       // the workspace stops onboarding (its load) would move the tour.
       shows: (pathname) => pathname !== paths.sampleTour(),
@@ -43,6 +48,7 @@ export const ontologyShell: AreaShell = {
     explore: {
       kind: "page",
       label: "Explorer panel",
+      title: "Explorer",
       fallback: ExplorerContext,
     },
   },

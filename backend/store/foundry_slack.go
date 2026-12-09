@@ -417,7 +417,7 @@ WHERE install_id IN (` + installs + `) AND status IN ('queued', 'leased')`,
 
 // CreateFoundrySlackInstallState records an install the member userID
 // started for workspaceID: its state's SHA-256 (hex), live for ttl, and
-// where the site goes once Slack hands it back ("" for Settings › Slack;
+// where the site goes once Slack hands it back ("" for Connectors › Slack;
 // the caller checks it against its allowlist). ErrConflict when the hash is
 // taken.
 func (s *mysqlDB) CreateFoundrySlackInstallState(ctx context.Context, workspaceID, userID, stateHash, returnPath string, ttl time.Duration) error {
@@ -882,9 +882,8 @@ func (s *mysqlDB) purgeFoundrySlackThreadsOf(ctx context.Context, agentThreadID 
 // caller holds the Founder thread's lock and the mapping's.
 func (s *mysqlDB) purgeFoundrySlackThread(ctx context.Context, mappingID, agentThreadID string) error {
 	for _, stmt := range []string{
-		`UPDATE foundry_agent_turns
-SET status='cancelled', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0, finished_at=NOW(6)
-WHERE thread_id=? AND status IN ('queued', 'running')`,
+		`UPDATE foundry_agent_turns SET status='cancelled', ` + endedFoundryAgentTurn + `
+WHERE thread_id=? AND status IN ('held', 'queued', 'running')`,
 		`DELETE e FROM foundry_agent_events e JOIN foundry_agent_turns t ON t.id=e.turn_id WHERE t.thread_id=?`,
 		`DELETE FROM foundry_agent_messages WHERE thread_id=?`,
 		`DELETE FROM foundry_agent_actions WHERE thread_id=?`,

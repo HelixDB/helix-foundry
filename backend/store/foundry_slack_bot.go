@@ -81,7 +81,7 @@ WHERE workspace_id=? AND user_id=? AND principal_kind='service_credential' AND d
 			{`UPDATE foundry_agent_turns
 SET status='cancelled', error='bot mode was turned off', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros,
     reserved_micros=0, finished_at=NOW(6)
-WHERE workspace_id=? AND user_id=? AND principal_kind='service_credential' AND status IN ('queued', 'running')`,
+WHERE workspace_id=? AND user_id=? AND principal_kind='service_credential' AND status IN ('held', 'queued', 'running')`,
 				[]any{workspaceID, bot.CredentialID}},
 			{`UPDATE foundry_slack_threads SET last_at=? WHERE install_id=? AND slack_user_id=''`, []any{foundrySlackRetired, installID}},
 		} {

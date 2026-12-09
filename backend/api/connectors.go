@@ -651,6 +651,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.DatabuddySettings{WebsiteIDs: d.GetWebsiteIds(), HistoryDays: int(d.GetHistoryDays())}
 	case *foundryv1.ConnectorConfig_Attio:
 		name, settings, secret = "attio", struct{}{}, strings.TrimSpace(k.Attio.GetApiKey())
+	case *foundryv1.ConnectorConfig_Hubspot:
+		name, settings, secret = "hubspot", struct{}{}, strings.TrimSpace(k.Hubspot.GetApiKey())
 	case *foundryv1.ConnectorConfig_Postgres:
 		name, settings, secret = "postgres", databaseSettings(k.Postgres), k.Postgres.GetPassword()
 	case *foundryv1.ConnectorConfig_Mysql:
@@ -662,6 +664,45 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "snowflake", strings.TrimSpace(sf.GetPrivateKey())
 		settings = connector.SnowflakeSettings{Account: sf.GetAccount(), User: sf.GetUser(), Role: sf.GetRole(), Warehouse: sf.GetWarehouse(),
 			Database: sf.GetDatabase(), Schemas: sf.GetSchemas(), Tables: sf.GetTables(), CursorColumns: sf.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_Oracle:
+		o := k.Oracle
+		name, secret = "oracle", o.GetPassword()
+		settings = connector.OracleSettings{Host: o.GetHost(), Port: int(o.GetPort()), ServiceName: o.GetServiceName(), User: o.GetUser(),
+			Schemas: o.GetSchemas(), Tables: o.GetTables(), DisableTLS: o.GetDisableTls(), CA: o.GetCa(), ServerCertDN: o.GetServerCertDn(),
+			CursorColumns: o.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_SapHana:
+		h := k.SapHana
+		name, secret = "sap_hana", h.GetPassword()
+		settings = connector.SAPHanaSettings{Host: h.GetHost(), Port: int(h.GetPort()), User: h.GetUser(), Schemas: h.GetSchemas(),
+			Tables: h.GetTables(), DisableTLS: h.GetDisableTls(), CA: h.GetCa(), CursorColumns: h.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_Bigquery:
+		bq := k.Bigquery
+		name, secret = "bigquery", strings.TrimSpace(bq.GetServiceAccountKey())
+		settings = connector.BigQuerySettings{Project: bq.GetProject(), Datasets: bq.GetDatasets(), Tables: bq.GetTables(),
+			CursorColumns: bq.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_Clickhouse:
+		ch := k.Clickhouse
+		keys := map[string][]string{}
+		for table, key := range ch.GetKeyColumns() {
+			keys[table] = key.GetColumns()
+		}
+		// A password is kept byte for byte, as a database's.
+		name, secret = "clickhouse", ch.GetPassword()
+		settings = connector.ClickHouseSettings{Host: ch.GetHost(), Port: int(ch.GetPort()), User: ch.GetUser(), Databases: ch.GetDatabases(),
+			Tables: ch.GetTables(), DisableTLS: ch.GetDisableTls(), CA: ch.GetCa(), CursorColumns: ch.GetCursorColumns(), KeyColumns: keys}
+	case *foundryv1.ConnectorConfig_Mongodb:
+		m := k.Mongodb
+		uri, password, err := connector.MongoDBPassword(m.GetConnectionString())
+		if err != nil {
+			return nil, connector.Source{}, false, connectorError(context.Background(), err)
+		}
+		// A password is kept byte for byte, as a database's.
+		name, secret = "mongodb", m.GetPassword()
+		if secret == "" {
+			secret = password
+		}
+		settings = connector.MongoDBSettings{URI: uri, Databases: m.GetDatabases(), Tables: m.GetTables(), CursorFields: m.GetCursorFields(),
+			SampleSize: int(m.GetSampleSize()), CA: m.GetCa()}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -700,7 +741,37 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Microsoft365:
 		m := k.Microsoft365
 		name, secret = "microsoft365", strings.TrimSpace(m.GetClientSecret())
-		settings = connector.Microsoft365Settings{TenantID: m.GetTenantId(), ClientID: m.GetClientId(), Sites: m.GetSites(), OneDrive: m.GetOneDrive()}
+		settings = connector.Microsoft365Settings{TenantID: m.GetTenantId(), ClientID: m.GetClientId(), Sites: m.GetSites(), OneDrive: m.GetOneDrive(),
+			Teams: m.GetTeams()}
+	case *foundryv1.ConnectorConfig_Redshift:
+		r := k.Redshift
+		rs := connector.RedshiftSettings{Host: r.GetHost(), Port: int(r.GetPort()), Database: r.GetDatabase(), Schema: r.GetSchema(),
+			Tables: r.GetTables(), CursorColumns: r.GetCursorColumns()}
+		switch auth := r.GetAuth().(type) {
+		case *foundryv1.RedshiftConnectorConfig_Password:
+			// Kept byte for byte, as every database password.
+			rs.Password, secret = &connector.RedshiftPassword{User: auth.Password.GetUser()}, auth.Password.GetPassword()
+		case *foundryv1.RedshiftConnectorConfig_Role:
+			rs.Role, secretless = &connector.RedshiftRole{ARN: auth.Role.GetRoleArn()}, true
+		}
+		name, settings = "redshift", rs
+	case *foundryv1.ConnectorConfig_Databricks:
+		d := k.Databricks
+		db := connector.DatabricksSettings{Host: d.GetWorkspaceUrl(), WarehouseID: d.GetWarehouseId(), Catalogs: d.GetCatalogs(),
+			Schemas: d.GetSchemas(), Tables: d.GetTables(), CursorColumns: d.GetCursorColumns()}
+		switch auth := d.GetAuth().(type) {
+		case *foundryv1.DatabricksConnectorConfig_Oauth:
+			db.ClientID, secret = auth.Oauth.GetClientId(), strings.TrimSpace(auth.Oauth.GetClientSecret())
+		case *foundryv1.DatabricksConnectorConfig_Token:
+			secret = strings.TrimSpace(auth.Token.GetToken())
+		default:
+			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "choose how Helix signs in to Databricks: oauth or token")
+		}
+		name, settings = "databricks", db
+	case *foundryv1.ConnectorConfig_Powerbi:
+		p := k.Powerbi
+		name, secret = "powerbi", strings.TrimSpace(p.GetClientSecret())
+		settings = connector.PowerBISettings{TenantID: p.GetTenantId(), ClientID: p.GetClientId(), Workspaces: p.GetWorkspaces(), Tables: p.GetTables()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -801,6 +872,8 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}}}, nil
 	case "attio":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Attio{Attio: &foundryv1.AttioConnectorConfig{}}}, nil
+	case "hubspot":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Hubspot{Hubspot: &foundryv1.HubSpotConnectorConfig{}}}, nil
 	case "postgres", "mysql", "sqlserver":
 		var d connector.DatabaseSettings
 		if err := json.Unmarshal(settings, &d); err != nil {
@@ -828,6 +901,70 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Snowflake{Snowflake: &foundryv1.SnowflakeConnectorConfig{
 			Account: s.Account, User: s.User, Role: s.Role, Warehouse: s.Warehouse, Database: s.Database,
 			Schemas: s.Schemas, Tables: s.Tables, CursorColumns: s.CursorColumns,
+		}}}, nil
+	case "oracle":
+		var o connector.OracleSettings
+		if err := json.Unmarshal(settings, &o); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Oracle{Oracle: &foundryv1.OracleConnectorConfig{
+			Host: o.Host, Port: int32(o.Port), ServiceName: o.ServiceName, User: o.User, Schemas: o.Schemas, Tables: o.Tables,
+			DisableTls: o.DisableTLS, Ca: o.CA, ServerCertDn: o.ServerCertDN, CursorColumns: o.CursorColumns,
+		}}}, nil
+	case "databricks":
+		var d connector.DatabricksSettings
+		if err := json.Unmarshal(settings, &d); err != nil {
+			return nil, err
+		}
+		c := &foundryv1.DatabricksConnectorConfig{WorkspaceUrl: "https://" + d.Host, WarehouseId: d.WarehouseID, Catalogs: d.Catalogs,
+			Schemas: d.Schemas, Tables: d.Tables, CursorColumns: d.CursorColumns}
+		if d.ClientID != "" {
+			c.Auth = &foundryv1.DatabricksConnectorConfig_Oauth{Oauth: &foundryv1.DatabricksOAuth{ClientId: d.ClientID}}
+		} else {
+			c.Auth = &foundryv1.DatabricksConnectorConfig_Token{Token: &foundryv1.DatabricksTokenAuth{}}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: c}}, nil
+	case "sap_hana":
+		var h connector.SAPHanaSettings
+		if err := json.Unmarshal(settings, &h); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SapHana{SapHana: &foundryv1.SapHanaConnectorConfig{
+			Host: h.Host, Port: int32(h.Port), User: h.User, Schemas: h.Schemas, Tables: h.Tables, DisableTls: h.DisableTLS, Ca: h.CA,
+			CursorColumns: h.CursorColumns,
+		}}}, nil
+	case "bigquery":
+		var s connector.BigQuerySettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Bigquery{Bigquery: &foundryv1.BigQueryConnectorConfig{
+			Project: s.Project, Datasets: s.Datasets, Tables: s.Tables, CursorColumns: s.CursorColumns,
+		}}}, nil
+	case "clickhouse":
+		var s connector.ClickHouseSettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		var keys map[string]*foundryv1.ClickHouseKeyColumns
+		for table, columns := range s.KeyColumns {
+			if keys == nil {
+				keys = map[string]*foundryv1.ClickHouseKeyColumns{}
+			}
+			keys[table] = &foundryv1.ClickHouseKeyColumns{Columns: columns}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Clickhouse{Clickhouse: &foundryv1.ClickHouseConnectorConfig{
+			Host: s.Host, Port: int32(s.Port), User: s.User, Databases: s.Databases, Tables: s.Tables,
+			DisableTls: s.DisableTLS, Ca: s.CA, CursorColumns: s.CursorColumns, KeyColumns: keys,
+		}}}, nil
+	case "mongodb":
+		var m connector.MongoDBSettings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mongodb{Mongodb: &foundryv1.MongoDBConnectorConfig{
+			ConnectionString: m.URI, Databases: m.Databases, Tables: m.Tables, CursorFields: m.CursorFields,
+			SampleSize: int32(m.SampleSize), Ca: m.CA, ChangeStreams: m.ChangeStreams,
 		}}}, nil
 	case "s3":
 		var s connector.S3Settings
@@ -871,7 +1008,29 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			return nil, err
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{Microsoft365: &foundryv1.Microsoft365ConnectorConfig{
-			TenantId: m.TenantID, ClientId: m.ClientID, Sites: m.Sites, OneDrive: m.OneDrive,
+			TenantId: m.TenantID, ClientId: m.ClientID, Sites: m.Sites, OneDrive: m.OneDrive, Teams: m.Teams,
+		}}}, nil
+	case "redshift":
+		var r connector.RedshiftSettings
+		if err := json.Unmarshal(settings, &r); err != nil {
+			return nil, err
+		}
+		c := &foundryv1.RedshiftConnectorConfig{Host: r.Host, Port: int32(r.Port), Database: r.Database, Schema: r.Schema,
+			Tables: r.Tables, CursorColumns: r.CursorColumns}
+		switch {
+		case r.Password != nil:
+			c.Auth = &foundryv1.RedshiftConnectorConfig_Password{Password: &foundryv1.RedshiftPasswordAuth{User: r.Password.User}}
+		case r.Role != nil:
+			c.Auth = &foundryv1.RedshiftConnectorConfig_Role{Role: &foundryv1.RedshiftRoleAuth{RoleArn: r.Role.ARN}}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: c}}, nil
+	case "powerbi":
+		var p connector.PowerBISettings
+		if err := json.Unmarshal(settings, &p); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Powerbi{Powerbi: &foundryv1.PowerBIConnectorConfig{
+			TenantId: p.TenantID, ClientId: p.ClientID, Workspaces: p.Workspaces, Tables: p.Tables,
 		}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings

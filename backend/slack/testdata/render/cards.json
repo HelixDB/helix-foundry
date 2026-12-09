@@ -93,13 +93,13 @@
   ],
   "a long title": [
     {
-      "text": "Set up the workflow “Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name ”",
+      "text": "Set up the agent “Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name ”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Set up the workflow “Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very lon…",
+            "text": "Set up the agent “Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long name Very long n…",
             "emoji": true
           }
         },
@@ -117,7 +117,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "Saves this workflow and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
+            "text": "Saves this agent and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
             "verbatim": true
           }
         },
@@ -126,7 +126,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Its Founder steps spend the workspace’s workflows budget.",
+              "text": "Its Founder steps spend the workspace’s agents budget.",
               "verbatim": true
             },
             {
@@ -1289,13 +1289,13 @@
   ],
   "create_workflow 0": [
     {
-      "text": "Set up the workflow “Weekly renewals”",
+      "text": "Set up the agent “Weekly renewals”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Set up the workflow “Weekly renewals”",
+            "text": "Set up the agent “Weekly renewals”",
             "emoji": true
           }
         },
@@ -1313,7 +1313,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "Saves this workflow and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
+            "text": "Saves this agent and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
             "verbatim": true
           }
         },
@@ -1322,7 +1322,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Its Founder steps spend the workspace’s workflows budget.",
+              "text": "Its Founder steps spend the workspace’s agents budget.",
               "verbatim": true
             },
             {
@@ -1465,13 +1465,13 @@
   ],
   "delete_workflow 0": [
     {
-      "text": "Delete the workflow “Renewals”",
+      "text": "Delete the agent “Renewals”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Delete the workflow “Renewals”",
+            "text": "Delete the agent “Renewals”",
             "emoji": true
           }
         },
@@ -1480,7 +1480,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nRenewals · on",
+              "text": "*Agent*\nRenewals · on",
               "verbatim": true
             }
           ]
@@ -1489,7 +1489,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "Deletes the workflow and its runs. Nothing it already did is undone.",
+            "text": "Deletes the agent and its runs. Nothing it already did is undone.",
             "verbatim": true
           }
         },
@@ -1514,7 +1514,7 @@
                 },
                 "text": {
                   "type": "mrkdwn",
-                  "text": "Delete the workflow “Renewals”? Deletes the workflow and its runs. Nothing it already did is undone.",
+                  "text": "Delete the agent “Renewals”? Deletes the agent and its runs. Nothing it already did is undone.",
                   "verbatim": true
                 },
                 "confirm": {
@@ -2234,13 +2234,13 @@
   ],
   "pause_workflow 0": [
     {
-      "text": "Pause the workflow “Renewals”",
+      "text": "Pause the agent “Renewals”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Pause the workflow “Renewals”",
+            "text": "Pause the agent “Renewals”",
             "emoji": true
           }
         },
@@ -2249,7 +2249,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nRenewals · on",
+              "text": "*Agent*\nRenewals · on",
               "verbatim": true
             }
           ]
@@ -2777,13 +2777,13 @@
   ],
   "resume_workflow 0": [
     {
-      "text": "Turn the workflow “Renewals” back on",
+      "text": "Turn the agent “Renewals” back on",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Turn the workflow “Renewals” back on",
+            "text": "Turn the agent “Renewals” back on",
             "emoji": true
           }
         },
@@ -2792,7 +2792,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nRenewals · paused",
+              "text": "*Agent*\nRenewals · paused",
               "verbatim": true
             }
           ]
@@ -3162,13 +3162,13 @@
   ],
   "run_workflow 0": [
     {
-      "text": "Run the workflow “Renewals” now",
+      "text": "Run the agent “Renewals” now",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Run the workflow “Renewals” now",
+            "text": "Run the agent “Renewals” now",
             "emoji": true
           }
         },
@@ -3177,7 +3177,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nRenewals · on",
+              "text": "*Agent*\nRenewals · on",
               "verbatim": true
             }
           ]
@@ -5394,13 +5394,13 @@
   ],
   "update_workflow 0": [
     {
-      "text": "Change the workflow “Renewals”",
+      "text": "Change the agent “Renewals”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Change the workflow “Renewals”",
+            "text": "Change the agent “Renewals”",
             "emoji": true
           }
         },
@@ -5409,7 +5409,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nRenewals · on",
+              "text": "*Agent*\nRenewals · on",
               "verbatim": true
             },
             {
@@ -5423,7 +5423,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "Saves these changes to the workflow, and the click that runs it approves its steps.",
+            "text": "Saves these changes to the agent, and the click that runs it approves its steps.",
             "verbatim": true
           }
         },
@@ -5478,13 +5478,13 @@
   ],
   "update_workflow 1": [
     {
-      "text": "Change the workflow wf_2",
+      "text": "Change the agent wf_2",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Change the workflow wf_2",
+            "text": "Change the agent wf_2",
             "emoji": true
           }
         },
@@ -5493,7 +5493,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nwf_2 · waits for approval",
+              "text": "*Agent*\nwf_2 · waits for approval",
               "verbatim": true
             }
           ]
@@ -5502,7 +5502,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "Saves these changes to the workflow. Its steps don’t change, so this approves nothing.",
+            "text": "Saves these changes to the agent. Its steps don’t change, so this approves nothing.",
             "verbatim": true
           }
         },

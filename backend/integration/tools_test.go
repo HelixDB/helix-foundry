@@ -66,7 +66,7 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 	}
 	assert.Contains(t, local, `"enum":["create_ontology","add_sample_data","sync_connector",`)
 	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample}")
-	assert.Contains(t, local, "s3, sqlserver or snowflake.")
+	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks or sap_hana.")
 	hosted := listed(&Service{FoundryURL: "https://foundry.example", Events: true})
 	for _, word := range words {
 		assert.Contains(t, hosted, word)

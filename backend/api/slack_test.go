@@ -475,7 +475,7 @@ func finishCode(code string) *foundryv1.FinishFoundrySlackInstallRequest_Code {
 // cancelled.
 var finishCancelled = &foundryv1.FinishFoundrySlackInstallRequest_Error{Error: "access_denied"}
 
-// returnToOf is the Settings › Slack a finish's refusal sends the browser
+// returnToOf is the Connectors › Slack a finish's refusal sends the browser
 // back to: a linked standalone install's, "" for none.
 func returnToOf(t *testing.T, err error) string {
 	t.Helper()
@@ -1066,7 +1066,7 @@ func TestFinishFoundrySlackInstall(t *testing.T) {
 		_, err := f.s.FinishFoundrySlackInstall(as("user-1"), &foundryv1.FinishFoundrySlackInstallRequest{Answer: finishCancelled, State: state})
 		reason, metadata := slackReason(t, err)
 		assert.Equal(t, "FOUNDRY_SLACK_CANCELLED", reason)
-		assert.Equal(t, map[string]string{"workspace_id": slackWS}, metadata, "no way back but Helix's own Settings › Slack")
+		assert.Equal(t, map[string]string{"workspace_id": slackWS}, metadata, "no way back but Helix's own Connectors › Slack")
 		assert.True(t, f.db.states[hashToken(state)].used, "spent")
 		assert.Empty(t, f.slack.called(), "Slack isn't asked")
 		_, err = finish(f, "user-1", state)

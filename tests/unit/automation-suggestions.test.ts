@@ -16,9 +16,9 @@ import {
 import { ontologyVersion } from "../../mock/routes/ontology";
 import { config, db, resetState } from "../../mock/state";
 
-// The new workflow page's suggestions: which ontology they are for, what
+// The new agent page's suggestions: which ontology they are for, what
 // shows while they come, a response read without trust, and the mock's
-// route's workflows, which it answers as the backend's does (Founder's other
+// route's agents, which it answers as the backend's does (Founder's other
 // kinds: founder-suggestions.test.ts).
 
 const WATCH = "FOUNDRY_AUTOMATION_SUGGESTION_ICON_WATCH";
@@ -257,7 +257,7 @@ describe("the mock's route", () => {
       `/v1/workspaces/${ws}/foundry/automation-suggestions?ontologyId=${ontologyId}`,
     );
   const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
-  /** The workflows' titles: the route's last kind. */
+  /** The agents' titles: the route's last kind. */
   const titles = (r: { body: any }) =>
     (r.body.suggestions || [])
       .filter(
@@ -444,7 +444,7 @@ describe("the mock's route", () => {
     expect(titles(await get("ont_acme_contracts"))).toContain("Invoice watch");
   });
 
-  it("refuses what the backend refuses, and leaves workflows out while they are off", async () => {
+  it("refuses what the backend refuses, and leaves agents out while they are off", async () => {
     expect((await get("")).status).toBe(400);
     expect((await get("ont_nope")).status).toBe(404);
     Object.assign(config, { automationsDisabled: true });

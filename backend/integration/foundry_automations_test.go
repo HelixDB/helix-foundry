@@ -128,7 +128,7 @@ func TestAutomationReadTools(t *testing.T) {
 	assert.Equal(t, "Weekly sync", listed["name"])
 	assert.Equal(t, "needs_approval", listed["status"])
 	assert.NotContains(t, listed, "spec", "a list leaves specs out")
-	assert.Equal(t, "https://foundry.example/workflows/"+autoID+"?workspace="+autoWorkspace, listed["url"], "where its owner approves it")
+	assert.Equal(t, "https://foundry.example/agents/"+autoID+"?workspace="+autoWorkspace, listed["url"], "where its owner approves it")
 	assert.Equal(t, "failed", listed["last_run"].(map[string]any)["status"])
 
 	got := called(t, s, toolFoundryGetWorkflow, map[string]any{"workspace_id": autoWorkspace, "workflow_id": autoID})
@@ -145,7 +145,7 @@ func TestAutomationReadTools(t *testing.T) {
 	steps := run["steps"].([]any)
 	require.Len(t, steps, 2)
 	assert.Equal(t, "the connector is gone", steps[1].(map[string]any)["error"])
-	assert.Equal(t, "https://foundry.example/workflows/"+autoID+"/runs/"+autoRunID+"?workspace="+autoWorkspace, run["url"])
+	assert.Equal(t, "https://foundry.example/agents/"+autoID+"/runs/"+autoRunID+"?workspace="+autoWorkspace, run["url"])
 
 	// The ontologies its runs use, and how much each helped.
 	useCases := workflow["use_cases"].([]any)
@@ -265,7 +265,7 @@ func TestAutomationOperations(t *testing.T) {
 
 	t.Run("a backend refusal keeps its words", func(t *testing.T) {
 		s, b := autoService()
-		b.refuse = status.Error(codes.FailedPrecondition, "the workspace has 50 workflows, as many as it may")
+		b.refuse = status.Error(codes.FailedPrecondition, "the workspace has 50 agents, as many as it may")
 		op, err := prepare(s, "create_workflow", "workspace:"+autoWorkspace, map[string]any{"name": "x", "spec": spec})
 		require.NoError(t, err)
 		_, err = op.Execute(context.Background(), s, reader(), "conf-1")

@@ -31,7 +31,7 @@ const DOCK_PAGE = "/ontology/ont_acme_contracts";
 async function shortcut(page: Page) {
   await expect(
     page
-      .getByRole("button", { name: "Founder", exact: true })
+      .getByRole("button", { name: "Founder side chat", exact: true })
       .filter({ visible: true })
       .first(),
   ).toBeVisible();
@@ -78,7 +78,7 @@ test("answers a question about the page it is opened on", async ({ page }) => {
   ).toBeVisible();
   await expect(
     dockOf(page).getByRole("button", { name: "Threads" }),
-  ).toContainText("What is this?");
+  ).toContainText("What is this");
 
   // Taken off, the page isn't sent; the palette closes the dock.
   await dockOf(page)
@@ -96,7 +96,9 @@ test("loads an ontology from a card the person runs, and reports it", async ({
   await mock.configure({ agentStepMs: 100, loadStepMs: 100 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   await say(page, "Load Customer contracts");
   const dock = dockOf(page);
   const card = dock.getByRole("region", {
@@ -133,7 +135,9 @@ test("stays where its reader scrolled up to, until they send again", async ({
   await page.setViewportSize({ width: 1440, height: 560 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page);
   const log = dock.getByRole("log", { name: "Conversation" });
   await say(page, "Load Customer contracts");
@@ -227,7 +231,10 @@ test("sends with Enter, never past what Send refuses, and gives the focus back",
   await mock.configure({ agentStepMs: 300 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
-  const opener = page.getByRole("button", { name: "Founder", exact: true });
+  const opener = page.getByRole("button", {
+    name: "Founder side chat",
+    exact: true,
+  });
   await opener.click();
   const dock = dockOf(page),
     box = dock.getByRole("textbox", { name: "Message" });
@@ -243,13 +250,28 @@ test("sends with Enter, never past what Send refuses, and gives the focus back",
       .getByRole("log", { name: "Conversation" })
       .getByText("What ontologies do I have?", { exact: true }),
   ).toBeVisible();
-  // While it answers, Stop stands in for Send, and Enter sends nothing.
+  // While it answers, Enter queues the next message over the box, and Stop
+  // beside Send ends the live turn: the queued one runs after it.
+  await expect(box).toHaveAttribute("placeholder", "Queue a message…");
   await box.fill("And another?");
   await box.press("Enter");
   await expect(dock.getByRole("alert")).toHaveCount(0);
-  await expect(box).toHaveValue("And another?");
+  await expect(box).toHaveValue("");
+  const queue = dock.getByRole("list", { name: "Queued messages" });
+  await expect(queue.getByRole("listitem")).toHaveText(
+    /^Queued · 1 And another\?$/,
+  );
+  await expect(
+    dock.getByRole("button", { name: "Send", exact: true }),
+  ).toBeVisible();
   await dock.getByRole("button", { name: "Stop" }).click();
   await expect(dock.getByText("Stopped.")).toBeVisible();
+  await expect(queue).toHaveCount(0);
+  await expect(
+    dock
+      .getByRole("log", { name: "Conversation" })
+      .getByText("And another?", { exact: true }),
+  ).toBeVisible();
   // Closing the column gives the focus back to what opened it.
   await dock.getByRole("button", { name: "Close Founder" }).click();
   await expect(dockOf(page)).toHaveCount(0);
@@ -261,8 +283,10 @@ test("is a drawer beside a section's panel on a laptop, and on a phone", async (
 }) => {
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);
+  // Under 1212px the rail (60), Connectors' sidebar (288), the dock (400)
+  // and the page's least (464) don't fit side by side.
   for (const size of [
-    { width: 1280, height: 800 },
+    { width: 1200, height: 800 },
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(size);
@@ -623,7 +647,7 @@ test("settles a review from a card", async ({ page }) => {
   await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts\/documents\//);
 });
 
-test("opens the Add data form from a connect link", async ({ page }) => {
+test("opens a connector's form from a connect link", async ({ page }) => {
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
@@ -635,8 +659,10 @@ test("opens the Add data form from a connect link", async ({ page }) => {
   ).toBeVisible();
   // The tool's link, as a link into this app: never the address it named.
   await dock.getByRole("link", { name: "Connect Slack" }).click();
-  await expect(page).toHaveURL(/\/data\?add=slack$/);
-  await expect(page.getByRole("dialog", { name: "Slack" })).toBeVisible();
+  await expect(page).toHaveURL(/\/data\/new\/slack$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Slack" }),
+  ).toBeVisible();
 });
 
 test("a member gets no card for any operation", async ({ page }) => {

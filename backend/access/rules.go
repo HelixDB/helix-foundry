@@ -38,6 +38,7 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_DeleteFoundryAgentThread_FullMethodName:   Workspace,
 	foundryv1.FoundryService_ListFoundryAgentTurnEvents_FullMethodName: Workspace,
 	foundryv1.FoundryService_CancelFoundryAgentTurn_FullMethodName:     Workspace,
+	foundryv1.FoundryService_EditFoundryAgentTurn_FullMethodName:       Workspace,
 	foundryv1.FoundryService_ExecuteFoundryAgentAction_FullMethodName:  Deny,
 	foundryv1.FoundryService_RefreshFoundryAgentAction_FullMethodName:  Deny,
 	foundryv1.FoundryService_DismissFoundryAgentAction_FullMethodName:  Deny,

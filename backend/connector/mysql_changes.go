@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,7 +24,8 @@ func (k *mysqlKind) Capture(src Source, table string) Capture {
 	return CaptureFull
 }
 
-// logsChanges reports whether changes come from the binlog: CDC is on and the plan allows it.
+// logsChanges reports whether changes come from the server's log, its binlog
+// or a Vitess VStream: CDC is on and the plan allows it.
 func logsChanges(s DatabaseSettings, src Source) bool {
 	return s.CDC != nil && src.Allows(CaptureLog)
 }
@@ -34,6 +36,9 @@ func (k *mysqlKind) Start(ctx context.Context, src Source, tables []Table) (Star
 		return Start{}, invalid("database settings are malformed")
 	}
 	if logsChanges(s, src) {
+		if gate := k.gate(s); gate != nil {
+			return k.startVStream(ctx, gate, s, src)
+		}
 		return k.startBinlog(ctx, s, src)
 	}
 	cursor, err := k.cursorChanges(ctx, s, src, tables, mysqlCursors{}, nil)
@@ -46,6 +51,9 @@ func (k *mysqlKind) Changes(ctx context.Context, src Source, tables []Table, cur
 		return nil, invalid("database settings are malformed")
 	}
 	if logsChanges(s, src) {
+		if gate := k.gate(s); gate != nil {
+			return k.vstreamChanges(ctx, gate, s, src, tables, cursor, w)
+		}
 		return k.binlogChanges(ctx, s, src, tables, cursor, w)
 	}
 	var prev mysqlCursors
@@ -84,10 +92,7 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 		return nil, connectFailure(err)
 	}
 	defer conn.Close()
-	names := make([]string, len(tables))
-	for i, t := range tables {
-		names[i] = t.Name
-	}
+	names := mysqlTableNames(tables)
 	columns, err := mysqlColumnsOf(ctx, conn, s.Database, names)
 	if err != nil {
 		return nil, connectFailure(err)
@@ -142,7 +147,7 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 		case !seen || old.Column != column:
 			w.Reset(t.Name, "cursor column changed")
 		default:
-			if err := mysqlReadPastCursor(ctx, conn, t.Name, columns[t.Name], column, kind, old.After, w); err != nil {
+			if err := mysqlReadPastCursor(ctx, conn, s.Database, t.Name, columns[t.Name], col, kind, old.After, w); err != nil {
 				return nil, err
 			}
 		}
@@ -150,20 +155,24 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 	return json.Marshal(next)
 }
 
-func mysqlReadPastCursor(ctx context.Context, conn *sql.Conn, table string, columns []mysqlColumn, column, kind, after string, w ChangeWriter) error {
-	names := make([]string, len(columns))
-	for i, c := range columns {
-		names[i] = c.Name
-	}
-	query := mysqlRowSelect(table, names) + " WHERE " + mysqlIdentifier(column)
+// mysqlReadPastCursor reads the rows whose cursor column moved past after, in
+// one streaming read as a MySQL server sends them. Vitess (PlanetScale) sends
+// a transaction's result whole and refuses one over 64 MiB: the read is then
+// done again a page at a time, in the order of the column and then the
+// table's unique key. Pages are only for that case, since each page scans
+// for its rows, which without an index on the column is the whole table.
+// Rows the refused read handed on are upserted again: the last change wins.
+func mysqlReadPastCursor(ctx context.Context, q queryer, database, table string, columns []mysqlColumn,
+	cursor mysqlColumn, kind, after string, w ChangeWriter) error {
+	where := mysqlIdentifier(cursor.Name)
 	var args []any
 	switch {
 	case kind == mysqlCursorDate:
-		query, args = query+" >= DATE(?)", []any{after}
+		where, args = where+" >= DATE(?)", []any{after}
 	case kind == mysqlCursorTime:
-		query, args = query+" > ?", []any{after}
+		where, args = where+" > ?", []any{after}
 	case after == "":
-		query += " IS NOT NULL"
+		where += " IS NOT NULL"
 	default:
 		// Integers bind as integers: MySQL compares an integer with a string as doubles, which lose large ids.
 		if v, err := strconv.ParseInt(after, 10, 64); err == nil {
@@ -174,15 +183,27 @@ func mysqlReadPastCursor(ctx context.Context, conn *sql.Conn, table string, colu
 			w.Reset(table, "cursor unreadable")
 			return nil
 		}
-		query += " > ?"
+		where += " > ?"
 	}
-	if err := sqlRows(ctx, conn, query, args, func(r *sql.Rows) error {
+	upsert := func(row []byte) error { return w.UpsertJSON(table, row) }
+	err := sqlRows(ctx, q, mysqlRowSelect(table, mysqlColumnNames(columns))+" WHERE "+where, args, func(r *sql.Rows) error {
 		var row []byte
 		if err := r.Scan(&row); err != nil {
 			return err
 		}
-		return w.UpsertJSON(table, row)
-	}); err != nil {
+		return upsert(row)
+	})
+	if mysqlTooLarge(err) {
+		key, keyErr := mysqlPageKey(ctx, q, database, table, columns)
+		switch {
+		case keyErr != nil:
+			return connectFailure(keyErr)
+		case key != nil:
+			by := append([]mysqlColumn{cursor}, slices.DeleteFunc(key, func(c mysqlColumn) bool { return c.Name == cursor.Name })...)
+			err = mysqlPages(ctx, q, table, mysqlColumnNames(columns), by, where, args, upsert)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("read changed rows of %s: %w", table, err)
 	}
 	return nil

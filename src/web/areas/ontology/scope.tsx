@@ -22,6 +22,7 @@ import {
   Page,
   SkeletonText,
   cx,
+  usePreview,
 } from "../../kit";
 import { readStorage, writeStorage } from "../../kit/util";
 import { paths } from "../../paths";
@@ -188,10 +189,12 @@ export function OntologyScope() {
         },
     );
   }, [fresh, ws]);
-  const found = !!query.data;
+  // A page preview opens nothing: the ontology last opened stays.
+  const found = !!query.data,
+    preview = usePreview();
   useEffect(() => {
-    if (found) writeStorage(lastKey(ws), ontologyId);
-  }, [found, ws, ontologyId]);
+    if (found && !preview) writeStorage(lastKey(ws), ontologyId);
+  }, [found, ws, ontologyId, preview]);
   if (query.isPending)
     return (
       <Page>

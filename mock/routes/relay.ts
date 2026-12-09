@@ -32,19 +32,19 @@ import { relayUnlinked, startRelayedSlackInstall } from "./slack";
 // Hosted (no MOCK_LOCAL_TOKEN): an owner or admin authorizes a local
 // install's link on the site's /relay/link (POST .../relay-links:authorize:
 // a one-time code bound to the install's PKCE challenge and its loopback
-// Settings › Slack, ten minutes), lists the workspace's linked installs and
+// Connectors › Slack, ten minutes), lists the workspace's linked installs and
 // revokes them. The install's redeem through Foundry's door is POST
 // /__mock/relay/redeem { code, codeVerifier, teams? }: the code and its
 // verifier make a link, serving a Slack team per name in `teams`; and its
 // Add to Slack is POST /__mock/relay/slack-install { linkId }: the mock
 // Slack page, which the site's /slack/installed finishes, sending the
-// browser back to the install's Settings › Slack. A local
+// browser back to the install's Connectors › Slack. A local
 // API refuses these with FOUNDRY_RELAY_DISABLED, as does `relayAvailable:
 // false` (Helix's relay off) or `slackAvailable: false`.
 //
 // Local (MOCK_LOCAL_TOKEN): the install's one link to Helix, for its owner.
 // Start answers the mock's stand-in for Helix's /relay/link,
-// /mock/relay/link, which Link sends back to the install's Settings › Slack
+// /mock/relay/link, which Link sends back to the install's Connectors › Slack
 // with a code for the state, and Cancel with error=access_denied; Complete
 // spends them. Unlinking forgets the link and its Slack installs
 // (./slack.ts). Hosted refuses these with FOUNDRY_RELAY_LOCAL_ONLY.
@@ -86,7 +86,7 @@ type Link = {
   name: string;
   createdByUserId: string;
   createdAt: string;
-  // The install's Settings › Slack's origin.
+  // The install's Connectors › Slack's origin.
   redirectOrigin: string;
   lastSeenAt: string | null;
   teams: { teamId: string; teamName: string; createdAt: string }[];
@@ -126,7 +126,7 @@ const sha256url = (s: string) =>
   createHash("sha256").update(s).digest("base64url");
 
 /**
- * The origin of a local install's Settings › Slack, as Helix accepts it
+ * The origin of a local install's Connectors › Slack, as Helix accepts it
  * (backend model.ParseRelayRedirect), or null.
  */
 function redirectOrigin(uri: unknown): string | null {
@@ -461,7 +461,7 @@ export function redeemRelayCode(body: {
  * A linked install adding the app through Foundry's door (POST
  * /__mock/relay/slack-install { linkId }): Slack's page, as its link's
  * creator, which the site's /slack/installed finishes, adding the Slack
- * team to the link and going back to the install's Settings › Slack.
+ * team to the link and going back to the install's Connectors › Slack.
  */
 export function relaySlackInstall(body: { linkId?: string }): MockReply {
   const link = state.links.get(body.linkId || "");
@@ -481,9 +481,9 @@ export function relaySlackInstall(body: { linkId?: string }): MockReply {
 
 /**
  * Helix's /relay/link as a local install meets it (/mock/relay/link): Link
- * sends the browser back to the install's Settings › Slack with a code for
+ * sends the browser back to the install's Connectors › Slack with a code for
  * its state, Cancel with error=access_denied. It goes back only to a
- * loopback Settings › Slack, as Helix's page does.
+ * loopback Connectors › Slack, as Helix's page does.
  */
 export function handleRelayPage(
   req: IncomingMessage,

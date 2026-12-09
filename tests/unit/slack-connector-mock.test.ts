@@ -121,7 +121,7 @@ describe("the Slack kind's setup", () => {
     expect(i.missingScopes).toEqual(["channels:history", "groups:history"]);
     expect(installerAdmin).toBe(false);
     expect(Date.parse(i.eventsLimitedAt)).toBe(Date.now() - 3_600_000);
-    // Settings › Slack shows the same install.
+    // Connectors › Slack shows the same install.
     expect((await call("GET", W)).body.slack.install).toMatchObject({
       missingScopes: ["channels:history", "groups:history"],
       installerAdmin: false,
@@ -355,7 +355,7 @@ describe("a connection through the app", () => {
     later(5_000);
     const failed = await connector(c.id);
     expect(failed.lastSync.error).toMatch(
-      /^Helix Foundry was removed from Acme Slack: add it again in Settings › Slack/,
+      /^Helix Foundry was removed from Acme Slack: add it again in Connectors › Slack/,
     );
     // For good: its schedule pauses until the app is added again.
     expect(failed.schedule.pausedReason).toBe(failed.lastSync.error);

@@ -332,7 +332,7 @@ func TestAWorkflowCardNamesTheWorkflow(t *testing.T) {
 	_, result = prepared(t, h, "Pause it", "pause_workflow", "workflow:ws1/nowhere", `{}`)
 	assert.Len(t, h.db.actions, 1, "the refused one isn't stored")
 	assert.True(t, result.IsError)
-	assert.Contains(t, result.Content, "this workspace holds no workflow nowhere: read its workflows again")
+	assert.Contains(t, result.Content, "this workspace holds no agent nowhere: read its agents again")
 }
 
 // A generation names the API sources it reads and how, as the payload says

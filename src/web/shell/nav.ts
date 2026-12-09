@@ -30,6 +30,8 @@ export type NavItem = {
   to: string;
   label: string;
   icon: LucideIcon;
+  // What opening it does, in a few words: its page preview's line.
+  hint: string;
   // Path prefixes that belong to this section (nested routes stay active).
   match: string[];
   // The section's sub-pages while `pathname` is open.
@@ -52,37 +54,65 @@ const item = (
   to: string,
   label: string,
   icon: LucideIcon,
+  hint: string,
   match: string[],
-): NavItem => ({ id, to, label, icon, match, children: childrenOf(id) });
+): NavItem => ({
+  id,
+  to,
+  label,
+  icon,
+  hint,
+  match,
+  children: childrenOf(id),
+});
 
 // Questions about an ontology's database, the main page (/ opens it): with
 // Founder in the build, Founder's page, whose answers are the Analyst's;
 // else the Analyst's. Each opens the ontology last opened, and picks another
 // in its header. Founder wears the agent's icon, as its dock button does.
-const ask = (label: string, icon: LucideIcon) =>
-  item("ask", "/ask", label, icon, ["/ask"]);
+const ask = (label: string, icon: LucideIcon, hint: string) =>
+  item("ask", "/ask", label, icon, hint, ["/ask"]);
 export const primaryNav: NavItem[] = [
-  FOUNDER ? ask("Founder", Bot) : ask("Analyst", Sparkles),
+  FOUNDER
+    ? ask("Founder", Bot, "Opens a new chat")
+    : ask("Analyst", Sparkles, "Opens a new thread"),
   // Tiles of queries over ontologies' loads, pinned ones first.
-  item("dashboards", "/dashboards", "Dashboards", LayoutDashboard, [
+  item(
+    "dashboards",
     "/dashboards",
+    "Dashboards",
+    LayoutDashboard,
+    "Opens your dashboards",
+    ["/dashboards"],
+  ),
+  // Agents: steps Foundry runs for a person when a schedule or an event
+  // fires.
+  item("automations", "/agents", "Agents", Zap, "Opens your agents", [
+    "/agents",
   ]),
-  // Steps Foundry runs for a person when a schedule or an event fires.
-  item("automations", "/workflows", "Workflows", Zap, ["/workflows"]),
-  item("ontology", "/ontology", "Ontologies", Shapes, ["/ontology"]),
+  item("ontology", "/ontology", "Ontologies", Shapes, "Opens your ontologies", [
+    "/ontology",
+  ]),
 ];
 // The sections at the sidebar's foot, above Feedback: where the data comes
 // from, set up once and then mostly left (a grantee and an onboarding
 // workspace have none).
 export const footNav: NavItem[] = [
-  item("data", "/data", "Connectors", Cable, ["/data"]),
+  item("data", "/data", "Connectors", Cable, "Opens your connectors", [
+    "/data",
+  ]),
 ];
 // The Explorer has no link of its own: an ontology's row in the Ontologies
 // panel opens it. Its pages keep their own section (their own panel, the
 // graph's labels or Records' types) and show in the sidebar as Ontologies'.
-const explorer = item("explore", "/explore", "Explorer", Waypoints, [
+const explorer = item(
+  "explore",
   "/explore",
-]);
+  "Explorer",
+  Waypoints,
+  "Opens the graph",
+  ["/explore"],
+);
 const shownAs: Partial<Record<SectionId, SectionId>> = { explore: "ontology" };
 /** The sidebar's link for a section: its own, or the one it sits under. */
 export const navSection = (id: SectionId | undefined) =>
@@ -91,17 +121,26 @@ export const navSection = (id: SectionId | undefined) =>
 // Ask (Founder, read-only, with Founder in the build; else the Analyst), the
 // pinned dashboards and the ontologies its grants cover (with their
 // Explorer, whose Records read their shared loads; there is no graph for
-// it). Workflows are people's: a grantee has none.
+// it). Agents are people's: a grantee has none.
 export const granteeNav: NavItem[] = primaryNav.filter(
   (n) => n.id === "ask" || n.id === "dashboards" || n.id === "ontology",
 );
 // While the workspace is onboarding, its one section: the wizard, so Settings
 // (where an AI provider is chosen) has a way back.
 export const onboardingNav: NavItem[] = [
-  item("ontology", "/ontology/new", "Get started", Rocket, ["/ontology"]),
+  item("ontology", "/ontology/new", "Get started", Rocket, "Opens the setup", [
+    "/ontology",
+  ]),
 ];
 export const secondaryNav: NavItem[] = [
-  item("settings", "/settings", "Settings", Settings, ["/settings"]),
+  item(
+    "settings",
+    "/settings",
+    "Settings",
+    Settings,
+    "Opens workspace settings",
+    ["/settings"],
+  ),
 ];
 // Every linked section, in the sidebar's order.
 export const linkedSections: NavItem[] = [

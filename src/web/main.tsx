@@ -4,7 +4,6 @@ import {
   lazy,
   useEffect,
   useState,
-  type ComponentType,
   type ReactNode,
 } from "react";
 import {
@@ -12,7 +11,6 @@ import {
   Navigate,
   Route,
   Routes,
-  matchPath,
   useLocation,
   useNavigate,
 } from "react-router-dom";
@@ -23,7 +21,6 @@ import {
 } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { LOCAL } from "../shared/deployment";
-import { partnerApps } from "./areas/workspace/partner-apps";
 import type { WhoamiResponse } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
 import {
@@ -35,20 +32,16 @@ import {
 } from "./analytics";
 import { ApiError } from "./api";
 import { Button, SkeletonText } from "./kit";
-import { paths } from "./paths";
 import { Shell } from "./shell/Shell";
-import {
-  ChromeBoundary,
-  NotFound,
-  RouteErrorBoundary,
-} from "./shell/ErrorBoundary";
+import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
 import { StarPrompt } from "./shell/star-prompt";
+import { WorkspaceRoutes } from "./routes";
 import { applyTheme, readTheme } from "./shell/theme";
+import { currentFont } from "./shell/font";
 import { SignInPage, SignedInAs, VerifyEmailPage } from "./sign-in";
 import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
 import { WorkspacePicker } from "./areas/workspace/picker";
 import { myAccessQuery } from "./areas/workspace/access-api";
-import { granteeRedirect } from "./areas/workspace/access-model";
 import { ontologyQueries } from "./areas/ontology/queries";
 import { captureCallback, tabStorage } from "./areas/data/sign-ins";
 import {
@@ -79,143 +72,21 @@ import {
 // (./areas/workspace/slack-return.ts, SLACK_RETURN_BOOT).
 if (typeof window !== "undefined") {
   applyTheme(readTheme());
+  // Starts the font's watcher, so every page follows a choice made in
+  // another tab, not only those that offer or draw the font.
+  currentFont();
   captureCallback(window.location, tabStorage(), (path) =>
     window.history.replaceState(window.history.state, "", path),
   );
 }
 
-// Each area's index.tsx exports its route components; main.tsx owns the table.
-function area<M>(load: () => Promise<M>, name: keyof M) {
-  return lazy(() =>
-    load().then((m) => ({ default: m[name] as ComponentType<any> })),
-  );
-}
-const data = () => import("./areas/data"),
-  ontology = () => import("./areas/ontology"),
-  dashboards = () => import("./areas/dashboards"),
-  automations = () => import("./areas/automations"),
-  workspace = () => import("./areas/workspace");
-const SettingsRoutes = area(workspace, "SettingsRoutes"),
-  // Slack's return from adding Helix Foundry, and its link to a person.
-  SlackRoutes = area(workspace, "SlackRoutes"),
-  // Helix's page that links a local install to a workspace (hosted).
-  RelayRoutes = area(workspace, "RelayRoutes"),
-  // A partner app's request to read a workspace (hosted, where offered).
-  OAuthRoutes = area(workspace, "OAuthRoutes");
-// Data, Ontology, Dashboards and Automations (Workflows, at /workflows) own
-// their whole URL prefix, and the
-// Ontology area also the Explorer's and Ask's: each *Routes component holds
-// its nested route table.
-const DataRoutes = area(data, "DataRoutes"),
-  OntologyRoutes = area(ontology, "OntologyRoutes"),
-  ExploreRoutes = area(ontology, "ExploreRoutes"),
-  AskRoutes = area(ontology, "AskRoutes"),
-  DashboardsRoutes = area(dashboards, "DashboardsRoutes"),
-  AutomationsRoutes = area(automations, "AutomationsRoutes");
-// Where a provider returns from connecting a source by signing in, where
-// GitHub returns once Helix Foundry's GitHub App is installed, and the
-// shell's notice of connectors that need signing in again: the Data area's.
-const ConnectCallback = area(data, "ConnectCallback"),
-  ConnectGitHub = area(data, "ConnectGitHub"),
-  AccountBreaks = lazy(() =>
-    import("./areas/data/account-breaks").then((m) => ({
-      default: m.AccountBreaks,
-    })),
-  );
-
-// The onboarding's wizard, in place of a page it doesn't offer. The Helix
-// MCP's connector links (/data?add=<kind>, with the sign-in an agent
-// started: &sign_in=<id>) open their form on it, and its API source token
-// links (/data/connections/<id>?token=new) the source's send panel
-// (?event_source=<id>&token=new); a link's workspace is kept.
-function ToOnboarding() {
-  const { pathname, search } = useLocation(),
-    params = new URLSearchParams(search),
-    add = pathname === "/data" && params.get("add"),
-    signIn = add && params.get("sign_in"),
-    source =
-      params.get("token") === "new" &&
-      matchPath("/data/connections/:connectorId", pathname)?.params.connectorId;
-  const q = new URLSearchParams();
-  if (add) q.set("add", add);
-  if (signIn) q.set("sign_in", signIn);
-  if (source) {
-    q.set("event_source", source);
-    q.set("token", "new");
-  }
-  const workspace = params.get("workspace");
-  if (workspace) q.set("workspace", workspace);
-  return (
-    <Navigate to={paths.newOntology() + (q.size ? "?" + q : "")} replace />
-  );
-}
-// /automations/*, before automations became workflows: old links (notify
-// emails, agents', the backend's before the rename) keep their query and
-// hash.
-function ToWorkflows() {
-  const { pathname, search, hash } = useLocation();
-  return (
-    <Navigate
-      to={{
-        pathname: pathname.replace(/^\/automations(?=\/|$)/, "/workflows"),
-        search,
-        hash,
-      }}
-      replace
-    />
-  );
-}
-// / is Ask, on the ontology last opened (else the newest); a link's query
-// goes with it. While the workspace has no ontology (`onboarding`), it
-// offers only the new-ontology wizard, which connects data and uploads
-// documents in place, the pages of the ontology it creates (they open
-// before the list has it), Settings, for the plan a database connection
-// needs, the callback of a sign-in started from the wizard, and Slack's
-// return and link pages (hosted), and a partner app's request to read the
-// workspace (/oauth/authorize, where offered). One table either way, so a page open as
-// the first ontology arrives stays mounted. A grantee (restricted to what
-// source grants give) is never onboarding, and stays on Ask, its
-// ontologies' overviews, Slack's link page and Settings › Slack
-// (granteeRedirect).
-function WorkspaceRoutes({
-  onboarding,
-  grantee,
-  workflows,
-}: {
-  onboarding: boolean;
-  grantee: boolean;
-  workflows: boolean;
-}) {
-  const { pathname, search } = useLocation();
-  const offered = (page: ReactNode) => (onboarding ? <ToOnboarding /> : page);
-  const away = grantee ? granteeRedirect(pathname, workflows) : undefined;
-  if (away) return <Navigate to={away} replace />;
-  return (
-    <Routes>
-      <Route
-        path="/"
-        element={offered(
-          <Navigate to={{ pathname: "/ask", search }} replace />,
-        )}
-      />
-      <Route path="/data/*" element={offered(<DataRoutes />)} />
-      {onboarding && <Route path="/ontology" element={<ToOnboarding />} />}
-      <Route path="/ontology/*" element={<OntologyRoutes />} />
-      <Route path="/explore/*" element={offered(<ExploreRoutes />)} />
-      <Route path="/ask/*" element={offered(<AskRoutes />)} />
-      <Route path="/dashboards/*" element={offered(<DashboardsRoutes />)} />
-      <Route path="/workflows/*" element={offered(<AutomationsRoutes />)} />
-      <Route path="/automations/*" element={<ToWorkflows />} />
-      <Route path="/settings/*" element={<SettingsRoutes />} />
-      <Route path="/slack/*" element={<SlackRoutes />} />
-      {!LOCAL && <Route path="/relay/*" element={<RelayRoutes />} />}
-      {partnerApps && <Route path="/oauth/*" element={<OAuthRoutes />} />}
-      <Route path="/connect/callback" element={<ConnectCallback />} />
-      <Route path="/connect/github" element={<ConnectGitHub />} />
-      <Route path="*" element={offered(<NotFound />)} />
-    </Routes>
-  );
-}
+// The shell's notice of connectors that need signing in again: the Data
+// area's.
+const AccountBreaks = lazy(() =>
+  import("./areas/data/account-breaks").then((m) => ({
+    default: m.AccountBreaks,
+  })),
+);
 function RouteFallback() {
   return (
     <div className="hf-page hf-page--default" aria-busy="true">

@@ -534,6 +534,57 @@ describe("jobs", () => {
     ]);
   });
 
+  it("starts a queued message's turn once Founder takes it, and forgets one removed from the queue", async () => {
+    const a = await load();
+    const held = {
+      job: "agent_turn",
+      section: "ask",
+      runtime: "api",
+      held: true,
+    } as const;
+    a.jobStarted(held, "turn_h1", false);
+    a.jobStarted(held, "turn_h2", false);
+    a.jobStarted(held, "turn_h3", false);
+    a.jobSeen("agent_turn", [
+      { id: "turn_h1", status: "held" },
+      { id: "turn_h2", status: "held" },
+      { id: "turn_h3", status: "held" },
+    ]);
+    expect(sent()).toEqual([]);
+    a.jobSeen("agent_turn", [
+      { id: "turn_h1", status: "running" },
+      // Removed before it started: neither a start nor an end.
+      { id: "turn_h2", status: "cancelled", startedAt: null },
+      // Taken and ended between two reads.
+      {
+        id: "turn_h3",
+        status: "done",
+        steps: 1,
+        startedAt: "2026-12-07T10:00:00Z",
+      },
+    ]);
+    a.jobSeen("agent_turn", [
+      { id: "turn_h1", status: "cancelled", startedAt: "2026-12-07T10:00:00Z" },
+    ]);
+    expect(sent()).toEqual([
+      ["agent_turn_started", { section: "ask" }],
+      ["agent_turn_started", { section: "ask" }],
+      [
+        "agent_turn_ended",
+        { runtime: "api", section: "ask", status: "done", steps: 1 },
+      ],
+      [
+        "agent_turn_ended",
+        { runtime: "api", section: "ask", status: "cancelled", steps: 0 },
+      ],
+    ]);
+    // The removed one is forgotten; the others are kept as ended turns.
+    expect(Object.keys(JSON.parse(local.values.get(PENDING)!)).sort()).toEqual([
+      "turn_h1",
+      "turn_h3",
+    ]);
+  });
+
   it("follows the questions Founder asks in a turn this browser started, and no other", async () => {
     vi.useFakeTimers({ now: NOW });
     const a = await load();
@@ -1087,7 +1138,7 @@ describe("jobs", () => {
 
   it("reports a sync's start, and its end with the connector's kind", async () => {
     const a = await load();
-    a.jobStarted({ job: "sync", from: "tree" }, "sync_1");
+    a.jobStarted({ job: "sync", from: "connection" }, "sync_1");
     a.jobStarted({ job: "sync", from: "created" }, "sync_2");
     a.jobSeen("sync", [
       { id: "sync_1", status: "CONNECTOR_SYNC_STATUS_RUNNING", kind: "stripe" },
@@ -1102,7 +1153,7 @@ describe("jobs", () => {
       },
     ]);
     expect(sent()).toEqual([
-      ["connector_sync_started", { from: "tree" }],
+      ["connector_sync_started", { from: "connection" }],
       ["connector_sync_started", { from: "created" }],
       ["connector_sync_failed", { kind: "other" }],
       ["connector_synced", { kind: "stripe" }],

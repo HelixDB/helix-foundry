@@ -200,11 +200,11 @@ type SlackInstallState struct {
 	WorkspaceID string
 	UserID      string
 	// ReturnPath is where the site goes once Slack hands the install back;
-	// "" is Settings › Slack.
+	// "" is Connectors › Slack.
 	ReturnPath string
 	// Destination is whom the install will serve: SlackServesRelay for one
 	// a local install started through its link, whose ReturnTo is that
-	// link's Settings › Slack (RelayLink.ReturnTo).
+	// link's Connectors › Slack (RelayLink.ReturnTo).
 	Destination SlackDestination
 	ReturnTo    string
 	ExpiresAt   time.Time

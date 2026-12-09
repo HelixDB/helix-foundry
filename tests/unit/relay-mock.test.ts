@@ -391,7 +391,7 @@ describe("a local install", () => {
       (await m.call("GET", `${W}/relay`, undefined, "usr_alan")).status,
     ).toBe(403);
   });
-  it("adds Slack only once linked, through Helix, back to Settings › Slack", async () => {
+  it("adds Slack only once linked, through Helix, back to Connectors › Slack", async () => {
     const m = await load(true);
     expect(reason(await m.call("POST", `${W}/slack:start-install`, {}))).toBe(
       "FOUNDRY_RELAY_NOT_LINKED",

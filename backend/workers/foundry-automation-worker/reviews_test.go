@@ -187,7 +187,7 @@ func TestReviewsWaitingSkipsALoadItsOwnRunStarted(t *testing.T) {
 	r.count("own-load", 60)
 	fire := r.poll(t)
 	require.NotNil(t, fire.Run, "recorded, so its owner sees why it didn't run")
-	assert.Equal(t, "Skipped: the load was started by this workflow itself; running on it would loop.", fire.Skip)
+	assert.Equal(t, "Skipped: the load was started by this agent itself; running on it would loop.", fire.Skip)
 	assert.Equal(t, "own-load", r.a.Cursor.ID)
 	assert.Nil(t, r.poll(t), "recorded once")
 }

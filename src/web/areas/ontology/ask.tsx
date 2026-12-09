@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -132,7 +133,8 @@ import {
   questionEvents,
   questionQueries,
 } from "./queries";
-import { PromptInput } from "../agent/dock";
+import { PromptInput } from "../agent/prompt-input";
+import { useTurnTrace } from "../agent/turn-trace";
 import {
   AnswerFoot,
   CiteChip,
@@ -468,6 +470,9 @@ export function ThreadView({
       ? `As of ${validAt}`
       : undefined;
   useTitle(first?.question);
+  // A narrow screen's way back to the threads; Founder's page has none (its
+  // threads are in the sidebar's drawer).
+  const back = readOnly ? undefined : onBack;
   // The conversation follows its end until the reader scrolls up, and
   // again once they are back at it: content growing under a scroll the
   // page made is not the reader leaving.
@@ -504,7 +509,7 @@ export function ThreadView({
         <ChatBar
           title={list.isPending ? title : undefined}
           tag={tag}
-          onBack={onBack}
+          onBack={back}
         >
           {picker}
         </ChatBar>
@@ -534,7 +539,7 @@ export function ThreadView({
     );
   return (
     <div className="ak-chat">
-      <ChatBar title={first.question || "Thread"} tag={tag} onBack={onBack}>
+      <ChatBar title={first.question || "Thread"} tag={tag} onBack={back}>
         {picker}
       </ChatBar>
       <div
@@ -837,7 +842,9 @@ export function QuestionCard({
 }) {
   const { id: ws, notify } = useWorkspace(),
     { id: o } = useOntology(),
-    qc = useQueryClient();
+    qc = useQueryClient(),
+    // The Founder turn it is shown in, whose rail shows its steps.
+    turnTrace = useTurnTrace();
   const card = useRef<HTMLElement>(null);
   const seen = useSeen(card);
   const [opened, setOpened] = useState(false);
@@ -896,11 +903,13 @@ export function QuestionCard({
   const showStep = (evidence: string) => {
     setLit("");
     setOpened(true);
-    setTraceOpen(true);
+    if (turnTrace) turnTrace.reveal();
+    else setTraceOpen(true);
     requestAnimationFrame(() => {
       setLit(evidence);
       const id = stepId(evidence);
-      [...(card.current?.querySelectorAll<HTMLElement>("[id]") ?? [])]
+      const steps = turnTrace?.slot(q.id) ?? card.current;
+      [...(steps?.querySelectorAll<HTMLElement>("[id]") ?? [])]
         .find((el) => el.id === id)
         ?.scrollIntoView({ block: "center", behavior: "smooth" });
     });
@@ -921,6 +930,14 @@ export function QuestionCard({
   const live = isLiveQuestion(q);
   const steps = stream.steps;
   const trace = traceOf(view, steps.length, budget);
+  // Under a Founder turn, its work line counts these steps in the ask's
+  // place, once they are read.
+  const count = turnTrace?.count,
+    stepsRead = stream !== EMPTY_STREAM;
+  useEffect(() => {
+    count?.(q.id, stepsRead ? steps.length : undefined);
+  }, [count, q.id, stepsRead, steps.length]);
+  useEffect(() => () => count?.(listed.id, undefined), [count, listed.id]);
   // The queries as the agent ran them, and their outputs, by the evidence
   // they were recorded as.
   const records = new Map(
@@ -932,9 +949,10 @@ export function QuestionCard({
   const ran = new Map([...records].map(([e, r]) => [e, r.query]));
   const known = knownOf(steps, citations, named);
   // Closed, the trace says how long the question worked once it ended, and
-  // the step it is on while it runs. Under a Founder turn (`asked` false),
-  // whose own steps say how long it worked, it says what it did and in how
-  // many steps instead, so one line tells the time.
+  // the step it is on while it runs. Shown inline without what was asked
+  // (`asked` false: a one-click ask on Founder's new chat), it says what it
+  // did and in how many steps instead. Under a Founder turn there is no
+  // closed line: the turn's own counts these steps.
   const worked = live ? "" : workedFor(q.startedAt, q.finishedAt),
     workedLine = asked
       ? `Worked for ${worked}`
@@ -947,6 +965,249 @@ export function QuestionCard({
   };
   // An entity a visual shows opens its page, reading the question's load.
   const entityHref = (entity: EntityRef) => citationHref({ entity }, ctx);
+  const stepList = steps.length > 0 && (
+    <ol className="ak-steps ak-calls" id={`${q.id}-steps`} aria-label="Steps">
+      {steps.map((s, i) => {
+        const evidence =
+          s.result?.kind === "recorded" ? s.result.evidenceId : undefined;
+        const record =
+          s.tool === "query" && evidence ? records.get(evidence) : undefined;
+        const query = record?.query || s.query;
+        const t = query && queryText(query);
+        const graph = graphQuery(s);
+        const failed = s.result?.kind === "failed";
+        const result = s.result ? resultText(s) : live && "Working…";
+        const said = t ? undefined : stepInput(s, known);
+        // A refused answer: why, for a person; the engine's words
+        // to the model stay behind a disclosure.
+        const refusal =
+          s.tool === "answer" && s.result?.kind === "failed"
+            ? s.result.error
+            : undefined;
+        const ended = s.result?.kind === "ended" && isEnding(s.tool);
+        // Its arguments, unless they show as a query or graph
+        // code already, or hold nothing (the load's overview).
+        const raw = query ?? s.input;
+        const args =
+          !ended &&
+          !t &&
+          graph === undefined &&
+          raw !== null &&
+          JSON.stringify(raw) !== "{}"
+            ? JSON.stringify(raw, null, 2)
+            : undefined;
+        const input = !!t || graph !== undefined || !!args;
+        const opens = input || !!record || refusal !== undefined;
+        const open =
+          opens && (shown.has(i) || (!!evidence && evidence === lit));
+        const body = `${q.id}-step-${i}`;
+        const toggle = () => {
+          if (open && evidence === lit) setLit("");
+          if (!open && record) setOpened(true);
+          setShown((was) => {
+            const next = new Set(was);
+            if (open) next.delete(i);
+            else next.add(i);
+            return next;
+          });
+        };
+        // The call that ended the question closes the list in
+        // words: how it ended, no call to open.
+        if (ended)
+          return (
+            <li key={i} className="ak-call is-done is-end">
+              <div className="ak-call-head">
+                <StepMark step={s} live={live} />
+                <span className="ak-call-what">
+                  <strong>{stepHeading(s)}</strong>
+                </span>
+              </div>
+            </li>
+          );
+        const head = (
+          <>
+            <StepMark step={s} live={live} />
+            <code className="ak-call-tool">{s.tool || "result"}</code>
+            <span className="ak-call-what" title={stepHeading(s)}>
+              {t?.path ??
+                said ??
+                (graph !== undefined
+                  ? "A graph query"
+                  : s.tool === "answer"
+                    ? "Drafted an answer"
+                    : stepHeading(s))}
+            </span>
+            {result && <span className="ak-call-result">{result}</span>}
+            {opens && (
+              <ChevronRight size={14} className="ak-call-chevron" aria-hidden />
+            )}
+          </>
+        );
+        return (
+          <li
+            key={i}
+            id={evidence && stepId(evidence)}
+            aria-label={`Step ${i + 1}: ${stepHeading(s)}`}
+            className={cx(
+              "ak-call",
+              s.result
+                ? failed
+                  ? "is-error"
+                  : "is-done"
+                : live
+                  ? "is-running"
+                  : "is-stopped",
+              open && "is-open",
+              !!evidence && evidence === lit && "is-lit",
+            )}
+          >
+            {opens ? (
+              <button
+                type="button"
+                className="ak-call-head"
+                aria-expanded={open}
+                aria-controls={body}
+                onClick={toggle}
+              >
+                {head}
+              </button>
+            ) : (
+              <div className="ak-call-head">{head}</div>
+            )}
+            {refusal !== undefined && (
+              <p className="ak-call-note">
+                {refusalText(
+                  refusal,
+                  steps
+                    .slice(i + 1)
+                    .some(
+                      (x) => isEnding(x.tool) && x.result?.kind === "ended",
+                    ),
+                )}
+              </p>
+            )}
+            {open && (
+              <div className="ak-call-body" id={body}>
+                {input && (
+                  <section className="ak-call-part" aria-label="Input">
+                    <h4>Input</h4>
+                    {t ? (
+                      <div className="ak-query" aria-label="Query">
+                        <code>{t.path}</code>
+                        {t.filters.map((f) => (
+                          <span key={f}>{f}</span>
+                        ))}
+                        <span>{t.returns}</span>
+                      </div>
+                    ) : (
+                      <pre
+                        className="on-code"
+                        aria-label={
+                          graph !== undefined ? "Graph query" : "Arguments"
+                        }
+                      >
+                        <code>{graph ?? args}</code>
+                      </pre>
+                    )}
+                  </section>
+                )}
+                {refusal !== undefined && (
+                  <section
+                    className="ak-call-part"
+                    aria-label="What the agent was told"
+                  >
+                    <h4>What the agent was told</h4>
+                    <pre className="on-code ak-told">
+                      <code>{refusal}</code>
+                    </pre>
+                  </section>
+                )}
+                {record && (
+                  <section
+                    className="ak-call-part ak-step-result"
+                    aria-label="Output"
+                  >
+                    <h4>Output</h4>
+                    {record.output ? (
+                      <AskVisual
+                        output={record.output}
+                        query={record.query}
+                        href={entityHref}
+                        naming={naming}
+                        untitled
+                      />
+                    ) : reading ? (
+                      <Skeleton width="100%" height={120} />
+                    ) : (
+                      <p className="ak-call-note">
+                        {full.isError
+                          ? "Its result couldn’t be read."
+                          : "Its result wasn’t kept with the answer."}
+                      </p>
+                    )}
+                  </section>
+                )}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+  const unreadable = stream.unreadable > 0 && (
+    <p className="ak-trace-note">
+      {stream.unreadable === 1
+        ? "1 step couldn’t be read."
+        : `${stream.unreadable} steps couldn’t be read.`}
+    </p>
+  );
+  // Under a Founder turn, the steps show on its rail in this question's
+  // place, while the rail shows.
+  const slot = turnTrace?.open ? turnTrace.slot(q.id) : null;
+  const status = (
+    <span className="ak-trace-status" role="status">
+      {current ? (
+        <>
+          <span className="ak-trace-dot" aria-hidden />
+          <code className="ak-call-tool">{current.tool}</code>
+          <span className="ak-trace-now">
+            {(current.query && queryText(current.query).path) ??
+              stepInput(current, known) ??
+              stepHeading(current)}
+          </span>
+        </>
+      ) : worked ? (
+        trace.phase === "answered" ? (
+          workedLine
+        ) : (
+          `${workedLine} · ${trace.headline}`
+        )
+      ) : (
+        <>
+          <span className="ak-trace-dot" aria-hidden />
+          {trace.headline}
+        </>
+      )}
+    </span>
+  );
+  const tools = (
+    <span className="ak-trace-tools">
+      {live && !current && trace.detail && (
+        <span className="ak-trace-time">{trace.detail}</span>
+      )}
+      {live && (
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={CircleStop}
+          pending={cancelling}
+          onClick={() => void cancel()}
+        >
+          Cancel
+        </Button>
+      )}
+    </span>
+  );
   return (
     <article
       className="ak-turn"
@@ -969,285 +1230,54 @@ export function QuestionCard({
       <div className={avatar ? "ak-reply" : undefined}>
         {avatar && <Avatar />}
         <div className="ak-reply-body">
-          <section className={cx("ak-trace", `is-${trace.phase}`)}>
-            <div className="ak-trace-head">
-              <button
-                type="button"
-                className="ak-trace-toggle"
-                aria-expanded={traceOpen}
-                aria-controls={`${q.id}-steps`}
-                aria-label={traceOpen ? "Hide the steps" : "Show the steps"}
-                disabled={!steps.length}
-                onClick={() => setTraceOpen((open) => !open)}
-              >
-                <span className="ak-trace-status" role="status">
-                  {current ? (
-                    <>
-                      <span className="ak-trace-dot" aria-hidden />
-                      <code className="ak-call-tool">{current.tool}</code>
-                      <span className="ak-trace-now">
-                        {(current.query && queryText(current.query).path) ??
-                          stepInput(current, known) ??
-                          stepHeading(current)}
-                      </span>
-                    </>
-                  ) : worked ? (
-                    trace.phase === "answered" ? (
-                      workedLine
-                    ) : (
-                      `${workedLine} · ${trace.headline}`
-                    )
-                  ) : (
-                    <>
-                      <span className="ak-trace-dot" aria-hidden />
-                      {trace.headline}
-                    </>
+          {turnTrace ? (
+            // Its steps are on the turn's rail: while it runs, only what it
+            // is doing, and Cancel.
+            live && (
+              <section className={cx("ak-trace", `is-${trace.phase}`)}>
+                <div className="ak-trace-head">
+                  {status}
+                  {tools}
+                </div>
+                {trace.note && <p className="ak-trace-note">{trace.note}</p>}
+              </section>
+            )
+          ) : (
+            <section className={cx("ak-trace", `is-${trace.phase}`)}>
+              <div className="ak-trace-head">
+                <button
+                  type="button"
+                  className="ak-trace-toggle"
+                  aria-expanded={traceOpen}
+                  aria-controls={`${q.id}-steps`}
+                  aria-label={traceOpen ? "Hide the steps" : "Show the steps"}
+                  disabled={!steps.length}
+                  onClick={() => setTraceOpen((open) => !open)}
+                >
+                  {status}
+                  {steps.length > 0 && (
+                    <ChevronRight
+                      size={15}
+                      className="ak-trace-chevron"
+                      aria-hidden
+                    />
                   )}
-                </span>
-                {steps.length > 0 && (
-                  <ChevronRight
-                    size={15}
-                    className="ak-trace-chevron"
-                    aria-hidden
-                  />
-                )}
-              </button>
-              <span className="ak-trace-tools">
-                {live && !current && trace.detail && (
-                  <span className="ak-trace-time">{trace.detail}</span>
-                )}
-                {live && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon={CircleStop}
-                    pending={cancelling}
-                    onClick={() => void cancel()}
-                  >
-                    Cancel
-                  </Button>
-                )}
-              </span>
-            </div>
-            {traceOpen && steps.length > 0 && (
-              <ol
-                className="ak-steps ak-calls"
-                id={`${q.id}-steps`}
-                aria-label="Steps"
-              >
-                {steps.map((s, i) => {
-                  const evidence =
-                    s.result?.kind === "recorded"
-                      ? s.result.evidenceId
-                      : undefined;
-                  const record =
-                    s.tool === "query" && evidence
-                      ? records.get(evidence)
-                      : undefined;
-                  const query = record?.query || s.query;
-                  const t = query && queryText(query);
-                  const graph = graphQuery(s);
-                  const failed = s.result?.kind === "failed";
-                  const result = s.result ? resultText(s) : live && "Working…";
-                  const said = t ? undefined : stepInput(s, known);
-                  // A refused answer: why, for a person; the engine's words
-                  // to the model stay behind a disclosure.
-                  const refusal =
-                    s.tool === "answer" && s.result?.kind === "failed"
-                      ? s.result.error
-                      : undefined;
-                  const ended = s.result?.kind === "ended" && isEnding(s.tool);
-                  // Its arguments, unless they show as a query or graph
-                  // code already, or hold nothing (the load's overview).
-                  const raw = query ?? s.input;
-                  const args =
-                    !ended &&
-                    !t &&
-                    graph === undefined &&
-                    raw !== null &&
-                    JSON.stringify(raw) !== "{}"
-                      ? JSON.stringify(raw, null, 2)
-                      : undefined;
-                  const input = !!t || graph !== undefined || !!args;
-                  const opens = input || !!record || refusal !== undefined;
-                  const open =
-                    opens && (shown.has(i) || (!!evidence && evidence === lit));
-                  const body = `${q.id}-step-${i}`;
-                  const toggle = () => {
-                    if (open && evidence === lit) setLit("");
-                    if (!open && record) setOpened(true);
-                    setShown((was) => {
-                      const next = new Set(was);
-                      if (open) next.delete(i);
-                      else next.add(i);
-                      return next;
-                    });
-                  };
-                  // The call that ended the question closes the list in
-                  // words: how it ended, no call to open.
-                  if (ended)
-                    return (
-                      <li key={i} className="ak-call is-done is-end">
-                        <div className="ak-call-head">
-                          <StepMark step={s} live={live} />
-                          <span className="ak-call-what">
-                            <strong>{stepHeading(s)}</strong>
-                          </span>
-                        </div>
-                      </li>
-                    );
-                  const head = (
-                    <>
-                      <StepMark step={s} live={live} />
-                      <code className="ak-call-tool">{s.tool || "result"}</code>
-                      <span className="ak-call-what" title={stepHeading(s)}>
-                        {t?.path ??
-                          said ??
-                          (graph !== undefined
-                            ? "A graph query"
-                            : s.tool === "answer"
-                              ? "Drafted an answer"
-                              : stepHeading(s))}
-                      </span>
-                      {result && (
-                        <span className="ak-call-result">{result}</span>
-                      )}
-                      {opens && (
-                        <ChevronRight
-                          size={14}
-                          className="ak-call-chevron"
-                          aria-hidden
-                        />
-                      )}
-                    </>
-                  );
-                  return (
-                    <li
-                      key={i}
-                      id={evidence && stepId(evidence)}
-                      aria-label={`Step ${i + 1}: ${stepHeading(s)}`}
-                      className={cx(
-                        "ak-call",
-                        s.result
-                          ? failed
-                            ? "is-error"
-                            : "is-done"
-                          : live
-                            ? "is-running"
-                            : "is-stopped",
-                        open && "is-open",
-                        !!evidence && evidence === lit && "is-lit",
-                      )}
-                    >
-                      {opens ? (
-                        <button
-                          type="button"
-                          className="ak-call-head"
-                          aria-expanded={open}
-                          aria-controls={body}
-                          onClick={toggle}
-                        >
-                          {head}
-                        </button>
-                      ) : (
-                        <div className="ak-call-head">{head}</div>
-                      )}
-                      {refusal !== undefined && (
-                        <p className="ak-call-note">
-                          {refusalText(
-                            refusal,
-                            steps
-                              .slice(i + 1)
-                              .some(
-                                (x) =>
-                                  isEnding(x.tool) &&
-                                  x.result?.kind === "ended",
-                              ),
-                          )}
-                        </p>
-                      )}
-                      {open && (
-                        <div className="ak-call-body" id={body}>
-                          {input && (
-                            <section
-                              className="ak-call-part"
-                              aria-label="Input"
-                            >
-                              <h4>Input</h4>
-                              {t ? (
-                                <div className="ak-query" aria-label="Query">
-                                  <code>{t.path}</code>
-                                  {t.filters.map((f) => (
-                                    <span key={f}>{f}</span>
-                                  ))}
-                                  <span>{t.returns}</span>
-                                </div>
-                              ) : (
-                                <pre
-                                  className="on-code"
-                                  aria-label={
-                                    graph !== undefined
-                                      ? "Graph query"
-                                      : "Arguments"
-                                  }
-                                >
-                                  <code>{graph ?? args}</code>
-                                </pre>
-                              )}
-                            </section>
-                          )}
-                          {refusal !== undefined && (
-                            <section
-                              className="ak-call-part"
-                              aria-label="What the agent was told"
-                            >
-                              <h4>What the agent was told</h4>
-                              <pre className="on-code ak-told">
-                                <code>{refusal}</code>
-                              </pre>
-                            </section>
-                          )}
-                          {record && (
-                            <section
-                              className="ak-call-part ak-step-result"
-                              aria-label="Output"
-                            >
-                              <h4>Output</h4>
-                              {record.output ? (
-                                <AskVisual
-                                  output={record.output}
-                                  query={record.query}
-                                  href={entityHref}
-                                  naming={naming}
-                                  untitled
-                                />
-                              ) : reading ? (
-                                <Skeleton width="100%" height={120} />
-                              ) : (
-                                <p className="ak-call-note">
-                                  {full.isError
-                                    ? "Its result couldn’t be read."
-                                    : "Its result wasn’t kept with the answer."}
-                                </p>
-                              )}
-                            </section>
-                          )}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
+                </button>
+                {tools}
+              </div>
+              {traceOpen && stepList}
+              {traceOpen && unreadable}
+              {trace.note && <p className="ak-trace-note">{trace.note}</p>}
+            </section>
+          )}
+          {slot &&
+            createPortal(
+              <>
+                {stepList}
+                {unreadable}
+              </>,
+              slot,
             )}
-            {traceOpen && stream.unreadable > 0 && (
-              <p className="ak-trace-note">
-                {stream.unreadable === 1
-                  ? "1 step couldn’t be read."
-                  : `${stream.unreadable} steps couldn’t be read.`}
-              </p>
-            )}
-            {trace.note && <p className="ak-trace-note">{trace.note}</p>}
-          </section>
           <Outcome
             q={q}
             view={view}
@@ -1396,7 +1426,7 @@ function Outcome({
 
 /**
  * An answer: its sources as cards (left out where it is `compact`, the
- * dock's width), then "Answer" and its plain text with a chip per run of
+ * dock's width), then the day it is as of, if any, and its plain text with a chip per run of
  * side-by-side citations, each visual right after the block it follows
  * (outside the text's measure), then Copy and how long it took (left out
  * where it is `embedded` in Founder's turn: InlineQuestion copies it, and
@@ -1481,11 +1511,7 @@ function Answer({
       {!compact && cited.length > 0 && (
         <SourceCards sources={cited} onShowStep={showStep} />
       )}
-      <p className="ak-answer-label">
-        <Sparkles size={14} aria-hidden />
-        Answer
-        {validAt && <span className="ak-answer-asof">as of {validAt}</span>}
-      </p>
+      {validAt && <p className="ak-answer-asof">As of {validAt}</p>}
       {placed.map((after, i) => (
         <Fragment key={i}>
           {shown.has(i) && block(shown.get(i)!)}

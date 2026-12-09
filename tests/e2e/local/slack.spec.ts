@@ -1,10 +1,10 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { e2eLocalPorts } from "../../../mock/env";
 
-// A local build's Settings › Slack against its own mock (mock/routes/relay.ts,
+// A local build's Connectors › Slack against its own mock (mock/routes/relay.ts,
 // mock/routes/slack.ts as a local API): Slack reaches it only through
 // Helix's relay. The owner links it to Helix (the mock's /relay/link, which
-// hands a code back to Settings › Slack), adds Helix Foundry to Slack
+// hands a code back to its /settings/slack, which opens Connectors › Slack), adds Helix Foundry to Slack
 // through Helix, links their own Slack account as the owner, turns
 // approving changes from Slack off, allows someone who asked to read and
 // ask, removes them, and unlinks; a cancelled or expired link says why in
@@ -43,7 +43,7 @@ const panel = (page: Page, title: string) =>
 
 /** Links the install to Helix through the mock's /relay/link. */
 async function linkToHelix(page: Page) {
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await panel(page, "Helix")
     .getByRole("button", { name: "Link to Helix" })
     .click();
@@ -52,20 +52,20 @@ async function linkToHelix(page: Page) {
     page.getByText("Link the Foundry on Ada’s laptop to Acme"),
   ).toBeVisible();
   await page.getByRole("button", { name: "Link" }).click();
-  // Back on Settings › Slack, the code already out of the address.
-  await expect(page).toHaveURL(/\/settings\/slack$/);
+  // Back on Connectors › Slack, the code already out of the address.
+  await expect(page).toHaveURL(/\/data\/slack$/);
 }
 
 test("links to Helix, adds Slack through it, and lets the owner choose who uses it", async ({
   page,
 }) => {
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   const helix = panel(page, "Helix");
   await expect(helix).toContainText(
     "Nothing leaves this computer until you link it.",
   );
   // No Slack before Helix.
-  const slack = panel(page, "Slack");
+  const slack = panel(page, "Slack app");
   await expect(slack).toContainText("Link this Foundry to Helix first");
   await expect(
     slack.getByRole("button", { name: "Add to Slack" }),
@@ -82,7 +82,7 @@ test("links to Helix, adds Slack through it, and lets the owner choose who uses 
   await page.waitForURL(/\/mock\/slack\/authorize\?/);
   await page.getByRole("button", { name: "Allow" }).click();
   // Helix finishes it and sends the browser back here.
-  await expect(page).toHaveURL(/\/settings\/slack$/);
+  await expect(page).toHaveURL(/\/data\/slack$/);
   await expect(slack).toContainText("Acme Slack");
   // No shared bot on a local install.
   await expect(panel(page, "Who it answers as")).toHaveCount(0);
@@ -112,7 +112,7 @@ test("links to Helix, adds Slack through it, and lets the owner choose who uses 
   await expect(
     page.getByRole("heading", { name: "Your Slack account is linked" }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Open Settings › Slack" }).click();
+  await page.getByRole("link", { name: "Open Connectors › Slack" }).click();
   await expect(mine).toContainText("as this Foundry’s owner");
 
   // Approving changes from Slack, off.
@@ -162,13 +162,13 @@ test("links to Helix, adds Slack through it, and lets the owner choose who uses 
 });
 
 test("says why linking to Helix didn't finish", async ({ page }) => {
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await panel(page, "Helix")
     .getByRole("button", { name: "Link to Helix" })
     .click();
   await page.waitForURL(/\/mock\/relay\/link\?/);
   await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(/\/settings\/slack$/);
+  await expect(page).toHaveURL(/\/data\/slack$/);
   await expect(panel(page, "Helix").getByRole("alert")).toHaveText(
     "Linking to Helix was cancelled.",
   );
@@ -185,12 +185,12 @@ test("says why linking to Helix didn't finish", async ({ page }) => {
 
 test("says when Helix stopped answering", async ({ page }) => {
   await configure({ relayLinked: true, relayOnline: false });
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   const helix = panel(page, "Helix");
   await expect(helix).toContainText("Not answering");
   await expect(helix).toContainText("Helix hasn’t answered this Foundry since");
   // Linked, Slack can be added.
   await expect(
-    panel(page, "Slack").getByRole("button", { name: "Add to Slack" }),
+    panel(page, "Slack app").getByRole("button", { name: "Add to Slack" }),
   ).toBeEnabled();
 });

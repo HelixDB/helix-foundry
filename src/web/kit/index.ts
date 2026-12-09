@@ -34,6 +34,8 @@ export {
 } from "./Toolbar";
 export { Dialog, ConfirmDialog } from "./Dialog";
 export {
+  ContextMenu,
+  contextMenuTrigger,
   DropdownMenu,
   MenuItem,
   MenuSeparator,
@@ -41,7 +43,7 @@ export {
   MenuHeader,
   Select,
 } from "./Menu";
-export type { SelectOption } from "./Menu";
+export type { ContextMenuAt, SelectOption } from "./Menu";
 export {
   cx,
   columnKind,
@@ -62,6 +64,8 @@ export {
   useTitle,
   useNow,
   useMedia,
+  usePreview,
   PageVisitContext,
+  PreviewContext,
 } from "./hooks";
 export type { ColumnKind } from "./util";

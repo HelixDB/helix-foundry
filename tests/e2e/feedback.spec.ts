@@ -8,7 +8,7 @@ import {
 
 // Feedback (src/web/shell/feedback.tsx) at the sidebar's foot on every page,
 // and Request a connector (src/web/areas/data/request-connector.tsx) on the
-// Connectors page and under the picker's kinds: both go to the WFE's POST
+// Connectors page and under the new-connector page's kinds: both go to the WFE's POST
 // /v1/feedback, which the mock keeps (GET /__mock/feedback).
 
 test("sends feedback from the sidebar with its kind and the page it was on", async ({
@@ -107,16 +107,16 @@ test("requests a connector from the Connectors page and from the picker", async 
     page.getByText("Thanks. We’ve passed on your request for HubSpot"),
   ).toBeVisible();
 
-  // Under the picker's kinds, it takes the picker's place, then gives it back.
-  await page.getByRole("button", { name: "Add data" }).first().click();
-  const picker = page.getByRole("dialog", { name: "Where is your data?" });
-  await picker.getByRole("button", { name: "Request a connector" }).click();
+  // Under the new-connector page's kinds too.
+  await page.getByRole("link", { name: "New connector" }).click();
+  await page
+    .locator(".dc-picker")
+    .getByRole("button", { name: "Request a connector" })
+    .click();
   const request = page.getByRole("dialog", { name: "Request a connector" });
   await request.getByLabel("Tool or database").fill("Snowflake");
   await request.getByRole("button", { name: "Send request" }).click();
-  await expect(
-    page.getByRole("dialog", { name: "Where is your data?" }),
-  ).toBeVisible();
+  await expect(request).toHaveCount(0);
 
   expect(
     (await mock.feedback()).map(({ category, message, page: at }) => ({
@@ -133,7 +133,7 @@ test("requests a connector from the Connectors page and from the picker", async 
     {
       category: "FEEDBACK_CATEGORY_CONNECTOR_REQUEST",
       message: "Connector: Snowflake",
-      at: "/data",
+      at: "/data/new",
     },
   ]);
 });
@@ -143,7 +143,9 @@ test("lets a member request a connector, though only owners and admins add data"
 }) => {
   await signIn(page, "alan@example.com");
   await page.goto("/data");
-  await expect(page.getByRole("button", { name: "Add data" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "New connector" })).toHaveCount(
+    0,
+  );
   await page.getByRole("button", { name: "Request a connector" }).click();
   const dialog = page.getByRole("dialog", { name: "Request a connector" });
   await dialog.getByLabel("Tool or database").fill("Salesforce");

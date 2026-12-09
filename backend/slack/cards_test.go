@@ -344,6 +344,11 @@ func TestProposals(t *testing.T) {
 		require.NotContains(t, fmt.Sprint(m.Blocks), "isn't", "nor why a run failed")
 		cases["proposal "+name] = []slack.Message{m}
 	}
+	// An agent's proposal says agent, as its review card does.
+	agentRun, err := s.Proposal(slack.Proposal{ActionID: cardAction, Operation: "run_workflow", PayloadHash: strings.Repeat("c", 64)}, ada, slack.CardOpen{})
+	require.NoError(t, err)
+	require.Equal(t, "Run an agent now", agentRun.Text.String())
+	cases["proposal of an agent's run"] = []slack.Message{agentRun}
 	review := func(operation string, display any, state slack.CardReview) slack.Message {
 		m, err := s.Card(actionCard(t, operation, display), chat, ada, state)
 		require.NoError(t, err)

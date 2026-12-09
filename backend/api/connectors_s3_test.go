@@ -41,13 +41,27 @@ func (k s3Stub) Setup(workspaceID string) (string, string, bool) {
 	return k.roleARN, connector.S3ExternalID(workspaceID), k.roleARN != ""
 }
 
+// roleSetupStub is a kind whose role setup is another's.
+type roleSetupStub struct {
+	connector.Kind
+	setup connector.RoleSetup
+}
+
+func (r roleSetupStub) Setup(workspaceID string) (string, string, bool) {
+	return r.setup.Setup(workspaceID)
+}
+
 func s3Service(t *testing.T, roleARN string) (*Service, *connectorStore) {
 	t.Helper()
 	s, store, keyring := connectorService(t, "http://unused", proPlan)
 	var kinds []connector.Kind
 	for _, k := range s.deps.ConnectorCatalog.Kinds() {
-		if k.Name() == "s3" {
+		switch k.Name() {
+		case "s3":
 			k = s3Stub{roleARN: roleARN}
+		case "redshift":
+			// Redshift's roles trust the s3 kind's role: its setup is the s3 kind's.
+			k = roleSetupStub{Kind: k, setup: s3Stub{roleARN: roleARN}}
 		}
 		kinds = append(kinds, k)
 	}
@@ -79,16 +93,23 @@ func TestS3ConnectorKinds(t *testing.T) {
 			t.Fatal(err)
 		}
 		var names []string
-		var s3 *foundryv1.ConnectorKind
+		var s3, redshift *foundryv1.ConnectorKind
 		for _, k := range resp.GetKinds() {
 			names = append(names, k.GetKind())
-			if k.GetKind() == "s3" {
+			switch {
+			case k.GetKind() == "s3":
 				s3 = k
-			} else if k.GetSetup() != nil {
+			case k.GetKind() == "redshift":
+				// Its role connections trust the same role, with the same ID.
+				redshift = k
+			case k.GetSetup() != nil:
 				t.Fatalf("%s has a setup", k.GetKind())
 			}
 		}
-		if strings.Join(names, ",") != "stripe,workos,posthog,github,linear,calcom,granola,slack,notion,google,databuddy,attio,postgres,mysql,s3,sqlserver,snowflake,salesforce,atlassian,microsoft365,events,sharepoint_server" || !s3.GetAvailable() || !s3.GetRequiresPro() ||
+		if !proto.Equal(redshift.GetS3(), s3.GetS3()) || !redshift.GetRequiresPro() {
+			t.Fatalf("redshift = %+v", redshift)
+		}
+		if strings.Join(names, ",") != "stripe,workos,posthog,github,linear,calcom,granola,slack,notion,google,databuddy,attio,postgres,mysql,s3,sqlserver,snowflake,bigquery,clickhouse,mongodb,oracle,redshift,databricks,sap_hana,salesforce,atlassian,microsoft365,powerbi,hubspot,events,sharepoint_server" || !s3.GetAvailable() || !s3.GetRequiresPro() ||
 			s3.GetS3().GetPrincipalArn() != "arn:aws:iam::111122223333:role/example-foundry-connector" ||
 			s3.GetS3().GetExternalId() != "helix-foundry-ws-1" {
 			t.Fatalf("kinds = %v, s3 = %+v", names, s3)

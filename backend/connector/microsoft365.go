@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -17,13 +18,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
 	"golang.org/x/time/rate"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -35,8 +33,9 @@ import (
 // client-credentials grant, under the application permissions its admin
 // granted with admin consent. It reads the SharePoint sites the app may
 // read (all of them, or the ones the settings name), their document
-// libraries and lists, every user's OneDrive when the settings ask, and the
-// directory's users and groups.
+// libraries and lists, every user's OneDrive when the settings ask, the
+// directory's users and groups, and, with Teams on, the teams the
+// customer's Teams package was added to (microsoft365_teams.go).
 var (
 	_ PassKind     = (*m365Kind)(nil)
 	_ ChangeReader = (*m365Kind)(nil)
@@ -56,9 +55,6 @@ const (
 const (
 	// m365Scope asks for every application permission the app was granted.
 	m365Scope = "https://graph.microsoft.com/.default"
-	// m365TokenMargin is how much of a token's life must be left for a
-	// request to use it: Entra's app tokens live 60 to 90 minutes.
-	m365TokenMargin = 5 * time.Minute
 	// m365MaxPages bounds one listing; past it the read fails rather than
 	// publish a part.
 	m365MaxPages = 100_000
@@ -99,9 +95,6 @@ var m365DocsSkipped = promauto.NewCounter(prometheus.CounterOpts{
 })
 
 var (
-	// m365TenantRE is a directory (tenant) ID or one of its domains.
-	m365TenantRE = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)$`)
-	m365GUIDRE   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// m365SiteIDRE is a site's Graph id: its host, site collection id and web id.
 	m365SiteIDRE = regexp.MustCompile(`^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$`)
 )
@@ -120,6 +113,13 @@ var m365ForeignKeys = map[string][]ForeignKey{
 	"drives":        {foreignKey("site_id", "sites", "site_id")},
 	"files":         {foreignKey("drive_id", "drives", "drive_id"), foreignKey("site_id", "sites", "site_id")},
 	"group_members": {foreignKey("group_id", "groups", "group_id")},
+}
+
+// m365CompositeKeys are the keys of the tables keyed by two columns.
+var m365CompositeKeys = map[string][]string{
+	"group_members":   {"group_id", "member_id"},
+	"team_members":    {"team_id", "user_id"},
+	"channel_members": {"channel_id", "user_id"},
 }
 
 // The document streams: each site's document libraries' files, and each
@@ -173,34 +173,35 @@ func (k *m365Kind) DisplayName() string { return "Microsoft 365" }
 // Microsoft365Settings are a Microsoft 365 connector's settings: the
 // customer's Entra app registration (its tenant and client IDs; the client
 // secret is the credential), the sites it reads (site URLs or Graph site
-// ids; none reads every site the app may), and whether it reads every
-// user's OneDrive.
+// ids; none reads every site the app may), whether it reads every user's
+// OneDrive, and whether it reads Microsoft Teams. Teams is left out when
+// off, so a connection stored before it keeps its settings byte for byte.
 type Microsoft365Settings struct {
 	TenantID string   `json:"tenant_id"`
 	ClientID string   `json:"client_id"`
 	Sites    []string `json:"sites"`
 	OneDrive bool     `json:"one_drive"`
+	Teams    bool     `json:"teams,omitempty"`
 }
 
 // Prepare checks the IDs, the client secret's shape and each site, without
 // touching the network. Sites are stored as https://<host><path>, lower
 // case, or as a Graph site id, each once.
 func (k *m365Kind) Prepare(src Source) (json.RawMessage, error) {
-	secret := strings.TrimSpace(src.Secret)
-	if len(secret) < 16 || len(secret) > 256 || strings.ContainsFunc(secret, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return nil, invalid("paste the client secret's value (not its ID) from the app registration's Certificates & secrets")
+	if err := entraSecretShape(src.Secret); err != nil {
+		return nil, err
 	}
 	var s Microsoft365Settings
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes only its tenant ID, client ID, client secret, sites and whether it reads OneDrive")
+		return nil, invalid("this connector takes only its tenant ID, client ID, client secret, sites, and whether it reads OneDrive and Teams")
 	}
 	s.TenantID, s.ClientID = strings.ToLower(strings.TrimSpace(s.TenantID)), strings.ToLower(strings.TrimSpace(s.ClientID))
-	if !m365TenantRE.MatchString(s.TenantID) {
+	if !entraTenantRE.MatchString(s.TenantID) {
 		return nil, invalid("enter the directory (tenant) ID from the app registration's Overview")
 	}
-	if !m365GUIDRE.MatchString(s.ClientID) {
+	if !entraGUIDRE.MatchString(s.ClientID) {
 		return nil, invalid("enter the application (client) ID from the app registration's Overview")
 	}
 	sites := []string{}
@@ -262,35 +263,32 @@ func (k *m365Kind) Target(settings json.RawMessage) (string, error) {
 
 // Hint is the client secret's first three characters, as the Entra admin
 // center shows a secret's value.
-func (k *m365Kind) Hint(secret string) string {
-	secret = strings.TrimSpace(secret)
-	if len(secret) < 16 {
-		return "…"
-	}
-	return secret[:3] + "…"
-}
+func (k *m365Kind) Hint(secret string) string { return entraSecretHint(secret) }
 
-// Streams are the sites' files, and the OneDrives' when the settings read them.
+// Streams are the sites' files, the OneDrives' when the settings read them,
+// and Teams' conversations when they read Teams.
 func (k *m365Kind) Streams(src Source) []Stream {
 	streams := []Stream{m365FilesStream, m365FileTextsStream}
 	var s Microsoft365Settings
-	if json.Unmarshal(src.Settings, &s) == nil && s.OneDrive {
+	if json.Unmarshal(src.Settings, &s) != nil {
+		return streams
+	}
+	if s.OneDrive {
 		streams = append(streams, m365OneDriveStream, m365OneDriveTextsStream)
+	}
+	if s.Teams {
+		streams = append(streams, m365TeamsStream)
 	}
 	return streams
 }
 
 // m365Client is one read's requests as the app, paced together, under one
-// token it takes when first used and again near its expiry or when Graph
-// refuses it.
+// sign-in (entraApp).
 type m365Client struct {
 	k        *m365Kind
 	settings Microsoft365Settings
-	exchange *clientcredentials.Config
+	app      *entraApp
 	pace     *rate.Limiter
-
-	mu    sync.Mutex
-	token *oauth2.Token
 }
 
 func (k *m365Kind) client(src Source) (*m365Client, error) {
@@ -298,70 +296,13 @@ func (k *m365Kind) client(src Source) (*m365Client, error) {
 	if err := json.Unmarshal(src.Settings, &s); err != nil || s.TenantID == "" || s.ClientID == "" {
 		return nil, invalid("Microsoft 365 settings are malformed")
 	}
-	return &m365Client{k: k, settings: s, pace: rate.NewLimiter(rate.Every(m365Interval), 1), exchange: &clientcredentials.Config{
-		ClientID: s.ClientID, ClientSecret: strings.TrimSpace(src.Secret), Scopes: []string{m365Scope},
-		TokenURL: k.login + "/" + m365Escape(s.TenantID) + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
-	}}, nil
+	return &m365Client{k: k, settings: s, pace: rate.NewLimiter(rate.Every(m365Interval), 1),
+		app: newEntraApp("Microsoft 365", k.login, k.http, s.TenantID, s.ClientID, src.Secret, m365Scope)}, nil
 }
 
-// tokenFor is the app's access token, a new one in place of rejected, the
-// token Graph refused, if that is the one held. The exchange is retried on
-// no answer, a 429 or a 5xx.
+// tokenFor is the app's access token (entraApp.tokenFor).
 func (c *m365Client) tokenFor(ctx context.Context, rejected string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != nil && c.token.AccessToken != rejected && (c.token.Expiry.IsZero() || time.Until(c.token.Expiry) > m365TokenMargin) {
-		return c.token.AccessToken, nil
-	}
-	exchange := context.WithValue(ctx, oauth2.HTTPClient, c.k.http)
-	for attempt := 0; ; attempt++ {
-		token, err := c.exchange.Token(exchange)
-		if err == nil {
-			c.token = token
-			return token.AccessToken, nil
-		}
-		var answer *oauth2.RetrieveError
-		answered := errors.As(err, &answer)
-		switch {
-		case ctx.Err() != nil:
-			return "", ctx.Err()
-		case answered && answer.Response.StatusCode != http.StatusTooManyRequests && answer.Response.StatusCode < 500:
-			return "", c.tokenRefusal(answer)
-		case attempt == maxRetries:
-			return "", refused(err, "could not reach Microsoft's sign-in service; try again")
-		}
-		retryAfter := ""
-		if answered {
-			retryAfter = answer.Response.Header.Get("Retry-After")
-		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(retryBackoff(attempt, retryAfter)):
-		}
-	}
-}
-
-// tokenRefusal says why Entra refused the app a token, by the AADSTS code
-// its error_description starts with. A wrong or expired client secret is the
-// credential rejected; a tenant or app Entra doesn't know is the settings'.
-func (c *m365Client) tokenRefusal(answer *oauth2.RetrieveError) error {
-	code, _, _ := strings.Cut(answer.ErrorDescription, ":")
-	switch code {
-	case "AADSTS90002", "AADSTS900023", "AADSTS90023":
-		return refused(nil, "Microsoft has no tenant %s; check the directory (tenant) ID", c.settings.TenantID)
-	case "AADSTS700016":
-		return refused(nil, "tenant %s has no app with client ID %s; check the application (client) ID", c.settings.TenantID, c.settings.ClientID)
-	case "AADSTS7000222":
-		return rejectedCredential("Microsoft 365", nil, "this client secret has expired; add a new one to the app registration and paste its value")
-	case "AADSTS7000215", "AADSTS7000216":
-		return rejectedCredential("Microsoft 365", nil, "Microsoft rejected this client secret; paste the secret's value, not its ID")
-	}
-	if answer.ErrorCode == "invalid_client" {
-		return rejectedCredential("Microsoft 365", nil, "Microsoft rejected this client secret; check it and paste it again")
-	}
-	return refused(answer, "Microsoft refused the app a token (%s); check its tenant ID, client ID and client secret",
-		cmp.Or(code, answer.ErrorCode, answer.Response.Status))
+	return c.app.tokenFor(ctx, rejected)
 }
 
 // do sends one request to Graph, paced, with the token each attempt holds:
@@ -372,6 +313,11 @@ func (c *m365Client) tokenRefusal(answer *oauth2.RetrieveError) error {
 // retries is refused with when to try again; no answer is
 // errM365Unreachable.
 func (c *m365Client) do(ctx context.Context, method, target string, payload []byte) (int, http.Header, []byte, error) {
+	return c.send(ctx, method, target, payload, nil)
+}
+
+// send is do with extra headers on every attempt, such as Teams' Prefer.
+func (c *m365Client) send(ctx context.Context, method, target string, payload []byte, extra http.Header) (int, http.Header, []byte, error) {
 	switch {
 	case strings.HasPrefix(target, "/"):
 		target = c.k.graph + target
@@ -391,7 +337,12 @@ func (c *m365Client) do(ctx context.Context, method, target string, payload []by
 		if err != nil {
 			return 0, nil, nil, err
 		}
-		req.Header = http.Header{"Authorization": {"Bearer " + token}, "Accept": {"application/json"}}
+		req.Header = extra.Clone()
+		if req.Header == nil {
+			req.Header = http.Header{}
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "application/json")
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -486,11 +437,16 @@ func (c *m365Client) get(ctx context.Context, target, what, need string, out any
 // list, a null item, or a nextLink that is the page asked for, fails the
 // read: ending early would publish a partial table.
 func (c *m365Client) pages(ctx context.Context, target, what, need string, each func(item json.RawMessage) error) (string, error) {
+	return c.pagesWith(ctx, target, what, need, nil, each)
+}
+
+// pagesWith is pages with extra headers on every page's request.
+func (c *m365Client) pagesWith(ctx context.Context, target, what, need string, extra http.Header, each func(item json.RawMessage) error) (string, error) {
 	for page := 0; ; page++ {
 		if page == m365MaxPages {
 			return "", fmt.Errorf("microsoft365 %s: more than %d pages", what, m365MaxPages)
 		}
-		status, _, body, err := c.do(ctx, http.MethodGet, target, nil)
+		status, _, body, err := c.send(ctx, http.MethodGet, target, nil, extra)
 		if err != nil {
 			return "", err
 		}
@@ -1015,6 +971,9 @@ func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error)
 // (GroupMember.Read.All). A permission the app lacks makes its tables
 // unavailable, saying which to grant. With OneDrive on, the app must read
 // the users, whose OneDrives it lists, and their files (Files.Read.All).
+// With Teams on, it must list the teams (Team.ReadBasic.All), and the
+// teams and channels its Teams package is missing from are warnings
+// (discoverTeams).
 func (k *m365Kind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -1060,14 +1019,25 @@ func (k *m365Kind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	if !c.settings.OneDrive {
 		why["drives"], why["files"] = l.sitesWhy, l.sitesWhy
 	}
-	d := saasDiscovery(m365Objects, func(name string) bool { return why[name] == "" }, m365ForeignKeys)
+	objects, foreignKeys := m365Objects, m365ForeignKeys
+	var warnings []string
+	if c.settings.Teams {
+		if warnings, err = c.discoverTeams(ctx); err != nil {
+			return Discovery{}, err
+		}
+		objects, foreignKeys = slices.Concat(m365Objects, m365TeamsObjects), maps.Clone(m365ForeignKeys)
+		maps.Copy(foreignKeys, m365TeamsForeignKeys)
+	}
+	d := saasDiscovery(objects, func(name string) bool { return why[name] == "" }, foreignKeys)
+	d.Warnings = warnings
 	for i, u := range d.Unavailable {
 		d.Unavailable[i].Reason = why[u.Name]
 	}
 	for i, t := range d.Tables {
-		if t.Name == "group_members" {
-			d.Tables[i].PrimaryKey = []string{"group_id", "member_id"}
+		if key, ok := m365CompositeKeys[t.Name]; ok {
+			d.Tables[i].PrimaryKey = key
 		}
+		d.Tables[i].Windowed = WindowedTable("microsoft365", t.Name)
 	}
 	for _, li := range l.lists {
 		d.Tables = append(d.Tables, li.table)
@@ -1122,7 +1092,7 @@ func (k *m365Kind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		return written, err
 	}
 	fixed := map[string]bool{}
-	for _, o := range m365Objects {
+	for _, o := range slices.Concat(m365Objects, m365TeamsObjects) {
 		fixed[o.name] = true
 	}
 	withLists := slices.ContainsFunc(tables, func(t Table) bool { return !fixed[t.Name] })
@@ -1194,6 +1164,11 @@ func (k *m365Kind) SyncPass(ctx context.Context, src Source, tables []Table, row
 			if err := c.listItems(ctx, li, rows[t.Name]); err != nil {
 				return written, err
 			}
+		}
+	}
+	if slices.ContainsFunc(m365TeamsObjects, func(o saasTable) bool { return rows[o.name] != nil }) {
+		if err := c.syncTeams(ctx, rows, docs); err != nil {
+			return written, err
 		}
 	}
 	return written, nil

@@ -176,7 +176,7 @@ test("an owner connects an app through signing in, and it reads only what was ch
   await expect(row).toContainText("Northwind Labs · Read · Reads");
   await expect(row).toContainText("Approved by Ada Lovelace");
   await expect(row).toContainText("Never used");
-  // Its key is the install's: Access › Agents leaves it to Connected apps.
+  // Its key is the install's: Access › Agent keys leaves it to Connected apps.
   await page.goto("/settings/access?tab=agents");
   const keys = page.getByRole("list", { name: "Agent keys" });
   await expect(keys).toContainText("Support agent");

@@ -2,13 +2,15 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "./Button";
+import { usePreview } from "./hooks";
 import { cx } from "./util";
 
 // Native modal <dialog>: focus trap, Escape and backdrop close, focus restore.
 // Opening focuses the first [data-autofocus] element, else the first control.
 // Rendered into <body>, so it inherits no text styles from where it is opened
 // (a grid cell's nowrap, a muted color). React events still bubble to the
-// component that renders it.
+// component that renders it. A page preview (usePreview) shows none: it
+// would leave the preview for the top layer and take the focus.
 export function Dialog({
   title,
   description,
@@ -33,13 +35,15 @@ export function Dialog({
   hideTitle?: boolean;
   children?: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null),
+  const preview = usePreview(),
+    ref = useRef<HTMLDialogElement>(null),
     close = useRef(onClose),
     // Where the last press began: a text selection that starts in a field
     // and ends over the backdrop keeps the dialog (and what was typed).
     pressed = useRef<EventTarget | null>(null);
   close.current = onClose;
   useEffect(() => {
+    if (preview) return;
     const el = ref.current!,
       previous = document.activeElement as HTMLElement | null;
     el.showModal();
@@ -54,7 +58,8 @@ export function Dialog({
       el.close();
       previous?.focus();
     };
-  }, []);
+  }, [preview]);
+  if (preview) return null;
   return createPortal(
     <dialog
       ref={ref}

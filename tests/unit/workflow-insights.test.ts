@@ -670,11 +670,15 @@ describe("an automation's runs among who started them", () => {
     const s = segmentStarter(seg);
     expect(s).toEqual({ automation: digest, workflowId: "wf-auto" });
     expect(starterKey(s)).toBe("automation:a1");
-    expect(starterText(s, new Map(), "u1")).toBe("Workflow: Weekly digest");
-    expect(automationLabel({ ...digest, deleted: true })).toBe(
-      "Workflow: Weekly digest (deleted)",
+    expect(starterText(s, new Map(), "u1")).toBe(
+      "Foundry agent: Weekly digest",
     );
-    expect(automationLabel({ automationId: "a2" })).toBe("Workflow: unnamed");
+    expect(automationLabel({ ...digest, deleted: true })).toBe(
+      "Foundry agent: Weekly digest (deleted)",
+    );
+    expect(automationLabel({ automationId: "a2" })).toBe(
+      "Foundry agent: unnamed",
+    );
     const person = segmentStarter({
       principal: { kind: "KIND_USER", id: "u1" },
     });

@@ -54,7 +54,7 @@ func ExampleParseSlackLinkAccess() {
 	// Output: model.SlackFullAccess model.SlackReadAccess unknown Slack link access "admin"
 }
 
-// Every redirect that isn't a local install's own Settings › Slack is
+// Every redirect that isn't a local install's own Connectors › Slack is
 // refused.
 func TestParseRelayRedirect(t *testing.T) {
 	for uri, want := range map[string]string{

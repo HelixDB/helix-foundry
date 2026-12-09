@@ -367,7 +367,7 @@ export function ConnectorPicker({
                   ? `${plural(c.tables!.length, "table")}${at ? `, synced ${formatRelative(at)}` : ""}`
                   : live
                     ? rows
-                      ? `first sync, ${formatNumber(rows)} rows so far`
+                      ? `first sync, ${plural(rows, "row")} so far`
                       : "first sync under way"
                     : c.lastSync?.status === "CONNECTOR_SYNC_STATUS_FAILED"
                       ? c.lastSync.error || "its sync failed"
@@ -418,7 +418,7 @@ export function ConnectorPicker({
                   </span>
                 )}
                 <span className="on-table-rows">
-                  {formatNumber(t.rowCount)} rows
+                  {plural(Number(t.rowCount || 0), "row")}
                 </span>
               </li>
             ))}

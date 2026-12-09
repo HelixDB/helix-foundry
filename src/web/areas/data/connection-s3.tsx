@@ -19,7 +19,7 @@ import {
 
 type S3Form = Extract<ConnectionForm, { kind: "s3" }>;
 
-function useCopy() {
+export function useCopy() {
   const { notify } = useWorkspace();
   return (text: string, what: string) =>
     navigator.clipboard
@@ -29,7 +29,7 @@ function useCopy() {
 }
 
 // A JSON policy the customer pastes into AWS, with its copy button.
-function Policy({ name, json }: { name: string; json: string }) {
+export function Policy({ name, json }: { name: string; json: string }) {
   const copy = useCopy();
   return (
     <figure className="dc-policy" aria-label={name}>

@@ -442,9 +442,9 @@ const DISPLAYS: [string, string, unknown][] = [
     "unpublish_dashboard",
     { dashboard: { id: "dash1", published: true } },
   ],
-  ["a workflow set up", "create_workflow", { name: "Weekly summary" }],
+  ["an agent set up", "create_workflow", { name: "Weekly summary" }],
   [
-    "a workflow's steps changed",
+    "an agent's steps changed",
     "update_workflow",
     {
       automation: { id: "aut1", name: "Weekly", status: "active" },
@@ -452,7 +452,7 @@ const DISPLAYS: [string, string, unknown][] = [
     },
   ],
   [
-    "a workflow renamed",
+    "an agent renamed",
     "update_workflow",
     {
       automation: { id: "aut1", name: "Weekly", status: "needs_approval" },
@@ -461,22 +461,22 @@ const DISPLAYS: [string, string, unknown][] = [
     },
   ],
   [
-    "a workflow paused",
+    "an agent paused",
     "pause_workflow",
     { automation: { id: "aut1", name: "Weekly", status: "active" } },
   ],
   [
-    "a workflow turned back on",
+    "an agent turned back on",
     "resume_workflow",
     { automation: { id: "aut1", name: "Weekly", status: "paused" } },
   ],
   [
-    "a workflow deleted",
+    "an agent deleted",
     "delete_workflow",
     { automation: { id: "aut1", name: "Weekly" } },
   ],
   [
-    "a workflow run now",
+    "an agent run now",
     "run_workflow",
     { automation: { id: "aut1", name: "Weekly", status: "active" } },
   ],
@@ -1006,61 +1006,51 @@ describe("cardView", () => {
         "dash1",
       ],
       [
-        "a workflow set up",
-        "Set up the workflow “Weekly summary”",
+        "an agent set up",
+        "Set up the agent “Weekly summary”",
         "Create and turn on",
         "Weekly summary",
       ],
       [
-        "a workflow's steps changed",
-        "Change the workflow “Weekly”",
+        "an agent's steps changed",
+        "Change the agent “Weekly”",
         "Save",
         "Weekly",
       ],
-      ["a workflow renamed", "Change the workflow “Weekly”", "Save", "Weekly"],
-      ["a workflow paused", "Pause the workflow “Weekly”", "Pause", "Weekly"],
+      ["an agent renamed", "Change the agent “Weekly”", "Save", "Weekly"],
+      ["an agent paused", "Pause the agent “Weekly”", "Pause", "Weekly"],
       [
-        "a workflow turned back on",
-        "Turn the workflow “Weekly” back on",
+        "an agent turned back on",
+        "Turn the agent “Weekly” back on",
         "Turn on",
         "Weekly",
       ],
-      [
-        "a workflow deleted",
-        "Delete the workflow “Weekly”",
-        "Delete",
-        "Weekly",
-      ],
-      [
-        "a workflow run now",
-        "Run the workflow “Weekly” now",
-        "Run now",
-        "Weekly",
-      ],
+      ["an agent deleted", "Delete the agent “Weekly”", "Delete", "Weekly"],
+      ["an agent run now", "Run the agent “Weekly” now", "Run now", "Weekly"],
     ]);
   });
 
-  it("names a workflow's state, and whether an edit approves its steps", () => {
+  it("names an agent's state, and whether an edit approves its steps", () => {
     const value = (name: string, label: string) =>
       of(name).facts.find((f) => f.label === label);
-    expect(value("a workflow paused", "Workflow")).toEqual({
-      label: "Workflow",
+    expect(value("an agent paused", "Agent")).toEqual({
+      label: "Agent",
       value: "Weekly · on",
     });
-    expect(value("a workflow renamed", "Workflow")).toEqual({
-      label: "Workflow",
+    expect(value("an agent renamed", "Agent")).toEqual({
+      label: "Agent",
       value: "Weekly · waits for approval",
     });
-    expect(value("a workflow renamed", "New name")).toEqual({
+    expect(value("an agent renamed", "New name")).toEqual({
       label: "New name",
       value: "“Mondays”",
     });
-    expect(of("a workflow renamed").does).toContain("approves nothing");
-    expect(of("a workflow's steps changed").does).toContain(
+    expect(of("an agent renamed").does).toContain("approves nothing");
+    expect(of("an agent's steps changed").does).toContain(
       "your click approves its steps",
     );
-    expect(of("a workflow set up").cost).toBe(
-      "Its Founder steps spend the workspace’s workflows budget.",
+    expect(of("an agent set up").cost).toBe(
+      "Its Founder steps spend the workspace’s agents budget.",
     );
     // A status this page doesn't know is left out.
     expect(
@@ -1473,12 +1463,12 @@ describe("resultLink", () => {
     [
       "a set",
       ran("create_document_set", d("a set"), { id: "set9" }),
-      { to: "/data", label: "Open Data" },
+      { to: "/data/documents", label: "Open Documents" },
     ],
     [
       "a set changed",
       ran("update_document_set", d("a set renamed"), { id: "set1" }),
-      { to: "/data", label: "Open Data" },
+      { to: "/data/documents", label: "Open Documents" },
     ],
     [
       "a moved document",
@@ -1553,41 +1543,41 @@ describe("resultLink", () => {
       { to: "/dashboards/dash1", label: "Open the dashboard" },
     ]),
     [
-      "a workflow set up",
+      "an agent set up",
       ran(
         "create_workflow",
-        d("a workflow set up"),
+        d("an agent set up"),
         { id: "aut9" },
         "workspace:ws1",
       ),
-      { to: "/workflows/aut9", label: "Open the workflow" },
+      { to: "/agents/aut9", label: "Open the agent" },
     ],
     ...(
       [
-        ["update_workflow", "a workflow's steps changed"],
-        ["pause_workflow", "a workflow paused"],
-        ["resume_workflow", "a workflow turned back on"],
+        ["update_workflow", "an agent's steps changed"],
+        ["pause_workflow", "an agent paused"],
+        ["resume_workflow", "an agent turned back on"],
       ] as const
     ).map(([op, name]): [string, FoundryAgentAction, unknown] => [
       name,
       ran(op, d(name), { id: "aut1" }, "workflow:ws1/aut1"),
-      { to: "/workflows/aut1", label: "Open the workflow" },
+      { to: "/agents/aut1", label: "Open the agent" },
     ]),
     [
-      "a workflow run now",
+      "an agent run now",
       ran(
         "run_workflow",
-        d("a workflow run now"),
+        d("an agent run now"),
         { id: "run3", workflow_id: "aut1" },
         "workflow:ws1/aut1",
       ),
-      { to: "/workflows/aut1/runs/run3", label: "Open the run" },
+      { to: "/agents/aut1/runs/run3", label: "Open the run" },
     ],
     [
-      "a deleted workflow",
+      "a deleted agent",
       ran(
         "delete_workflow",
-        d("a workflow deleted"),
+        d("an agent deleted"),
         { deleted: true, workflow_id: "aut1" },
         "workflow:ws1/aut1",
       ),
@@ -1633,10 +1623,10 @@ describe("connectLink", () => {
           display_name: "Slack",
         }),
       ),
-    ).toEqual({ to: "/data?add=slack", name: "Slack" });
+    ).toEqual({ to: "/data/new/slack", name: "Slack" });
     expect(
       connectLink(step({ url: "http://localhost:3000/data?add=postgres" })),
-    ).toEqual({ to: "/data?add=postgres", name: "PostgreSQL" });
+    ).toEqual({ to: "/data/new/postgres", name: "PostgreSQL" });
   });
 
   it.each<[string, AgentStep]>([

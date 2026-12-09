@@ -718,7 +718,7 @@ export const automationSuggestionRoutes: MockRoute[] = [
                 fallbackSuggestions(o.name, questions).map((x) => ({
                   ...x,
                   kind: KIND("workflow"),
-                  topic: "Workflow",
+                  topic: "Agent",
                   source: SOURCE("QUESTIONS"),
                 })),
                 f,
