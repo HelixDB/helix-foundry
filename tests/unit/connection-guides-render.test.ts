@@ -404,6 +404,58 @@ describe("database guides", () => {
     expect(out).toContain("max_slot_wal_keep_size");
   });
 
+  it("quotes a name that isn't a plain lowercase identifier, as each engine does", async () => {
+    const t = await load();
+    const pg = text(
+      t.guide(
+        t.form("postgres", {
+          database: "my-app",
+          schema: "Sales",
+          cdc: true,
+          publication: "HelixPub",
+        }),
+      ),
+    );
+    expect(pg).toContain('GRANT CONNECT ON DATABASE "my-app" TO foundry_readonly;');
+    expect(pg).toContain('GRANT USAGE ON SCHEMA "Sales" TO foundry_readonly;');
+    expect(pg).toContain(
+      'CREATE PUBLICATION "HelixPub" FOR TABLE "Sales".orders, "Sales".customers;',
+    );
+    expect(
+      text(t.guide(t.form("postgres", { database: 'a"b' }))),
+    ).toContain('GRANT CONNECT ON DATABASE "a""b" TO foundry_readonly;');
+    expect(
+      text(t.guide(t.form("postgres", { database: "my-app" }), "supabase")),
+    ).toContain('GRANT CONNECT ON DATABASE "my-app" TO foundry_readonly;');
+    expect(text(t.guide(t.form("mysql", { database: "my-app" })))).toContain(
+      "GRANT SELECT ON `my-app`.* TO 'foundry'@'%';",
+    );
+    const ms = text(
+      t.guide(
+        t.form("sqlserver", {
+          host: "sql.example.com",
+          database: "my-app",
+          schema: "sales]ops",
+        }),
+      ),
+    );
+    expect(ms).toContain("USE [my-app];");
+    expect(ms).toContain("GRANT SELECT ON SCHEMA::[sales]]ops] TO foundry_readonly;");
+    expect(
+      text(
+        t.guide(
+          t.form("sqlserver", {
+            host: "acme.database.windows.net",
+            schema: "Sales Ops",
+          }),
+        ),
+      ),
+    ).toContain("GRANT SELECT ON SCHEMA::[Sales Ops] TO foundry_readonly;");
+    expect(
+      text(t.guide(t.form("redshift", { schema: "my-schema" }))),
+    ).toContain('GRANT USAGE ON SCHEMA "my-schema" TO foundry_reader;');
+  });
+
   it("MySQL's change data capture grants the binary log", async () => {
     const t = await load();
     expect(text(t.guide(t.form("mysql")))).not.toContain("REPLICATION");

@@ -1131,7 +1131,10 @@ END;
     </>
   ),
   redshift: (form) => {
-    const schema = (form.kind === "redshift" && form.schema.trim()) || "public",
+    const schema = sqlIdent(
+        "postgres",
+        (form.kind === "redshift" && form.schema.trim()) || "public",
+      ),
       region =
         form.kind === "redshift" ? redshiftEndpoint(form.host)?.region : "";
     return (
@@ -1946,9 +1949,22 @@ export function TeamsGuide({ clientId }: { clientId: string }) {
   );
 }
 
-// What a database guide's SQL reads of the form: its engine, host, database
-// and schema as typed (placeholders while blank), and whether change data
-// capture is on, with PostgreSQL's publication.
+// A name as an identifier in the engine's SQL: as typed when it is a plain
+// lowercase one (or blank), else quoted, so a hyphen or space can't break the
+// SQL and PostgreSQL keeps its case (the backend looks a publication up by its
+// name as typed).
+const sqlIdent = (kind: SqlForm["kind"], name: string) =>
+  /^([a-z_][a-z0-9_]*)?$/.test(name)
+    ? name
+    : kind === "mysql"
+      ? `\`${name.replaceAll("`", "``")}\``
+      : kind === "sqlserver"
+        ? `[${name.replaceAll("]", "]]")}]`
+        : `"${name.replaceAll('"', '""')}"`;
+
+// What a database guide's SQL reads of the form: its engine, host, database,
+// schema and PostgreSQL's publication as typed (placeholders while blank) and
+// quoted as the engine's identifiers, and whether change data capture is on.
 type SqlForm = {
   kind: "postgres" | "mysql" | "sqlserver";
   host: string;
@@ -1962,10 +1978,16 @@ const sqlForm = (form: ConnectionForm, database = "app"): SqlForm =>
     ? {
         kind: form.kind,
         host: form.host,
-        database: form.database.trim() || database,
-        schema: form.schema.trim() || DATABASE_DEFAULTS[form.kind].schema || "",
+        database: sqlIdent(form.kind, form.database.trim() || database),
+        schema: sqlIdent(
+          form.kind,
+          form.schema.trim() || DATABASE_DEFAULTS[form.kind].schema || "",
+        ),
         cdc: form.cdc,
-        publication: form.publication.trim() || "helix_foundry",
+        publication: sqlIdent(
+          form.kind,
+          form.publication.trim() || "helix_foundry",
+        ),
       }
     : {
         kind: "postgres",
