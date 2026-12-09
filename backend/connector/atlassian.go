@@ -53,9 +53,11 @@ const (
 	// takes no unbounded query, so every one names its projects.
 	jiraProjectChunk = 100
 	// confluencePageSize is the most a Confluence v2 list returns per page,
-	// and confluenceSpaceChunk the most space ids its pages filter takes.
+	// confluenceSpaceChunk the most space ids its pages filter takes, and
+	// confluenceIDChunk the most page ids.
 	confluencePageSize   = 250
 	confluenceSpaceChunk = 100
+	confluenceIDChunk    = 250
 )
 
 // atlassianInterval spaces one read's requests: Atlassian's Cloud limits

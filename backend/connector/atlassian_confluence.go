@@ -3,6 +3,8 @@ package connector
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,7 +74,10 @@ func (c *atlassianClient) syncConfluence(ctx context.Context, conf AtlassianConf
 		return nil
 	}
 	var offers []*confluencePage
-	err = c.confluencePages(ctx, conf, spaces, func(p *confluencePage) error {
+	// Every current page the account can view when the settings name no
+	// space, else those of the spaces read, newest edit first within each
+	// chunk of them.
+	err = c.confluencePages(ctx, confluencePageLists(conf, spaces, "current"), func(p *confluencePage) error {
 		offers = append(offers, p)
 		return pagesW.Write(p.row(c.site))
 	})
@@ -83,23 +88,23 @@ func (c *atlassianClient) syncConfluence(ctx context.Context, conf AtlassianConf
 }
 
 // confluenceChanges deletes the pages newly in the trash or deleted, then
-// writes the pages edited from prev's Since, newest first, and offers
-// their documents. A deleted row takes its document with it. Trashing a
-// page makes no new version, so the whole trash is listed each time, and
-// a page is deleted only when prev's Trashed doesn't name it: an unchanged
-// trash changes nothing. trashed is the trash listed, for the next
-// cursor; a page restored since drops out of it, and is written again by
-// the list after it. A page archived or moved out of the spaces read
-// isn't seen; the reconcile's full read drops it.
-func (c *atlassianClient) confluenceChanges(ctx context.Context, conf AtlassianConfluence, prev atlassianCursor, w ChangeWriter) (trashed []string, err error) {
+// writes the pages edited from prev's Since, newest first, and those
+// restored from the trash since, and offers their documents. A deleted row
+// takes its document with it. Trashing or restoring a page makes no new
+// version, so the whole trash is listed each time, and a trash whose
+// digest is prev's changes nothing, however large. Otherwise a page is
+// deleted unless prev's Trashed names it, and a page Trashed names that
+// the trash no longer holds is read again by id: written when it is
+// current in the spaces read, and passed over when it was purged. A page
+// archived or moved out of the spaces read isn't seen; the reconcile's
+// full read drops it. trash is the trash listed, for the next cursor.
+func (c *atlassianClient) confluenceChanges(ctx context.Context, conf AtlassianConfluence, prev atlassianCursor,
+	w ChangeWriter) (trash confluenceTrash, err error) {
 	spaces, _, err := c.confluenceSpaces(ctx, conf)
 	if err != nil {
-		return nil, err
+		return trash, err
 	}
-	deleted := make(map[string]bool, len(prev.Trashed))
-	for _, id := range prev.Trashed {
-		deleted[id] = true
-	}
+	var listed []string
 	for _, query := range confluencePageLists(conf, spaces, "trashed,deleted") {
 		err := c.confluenceList(ctx, "/wiki/api/v2/pages", query, func(raw json.RawMessage) error {
 			var p struct {
@@ -108,30 +113,83 @@ func (c *atlassianClient) confluenceChanges(ctx context.Context, conf AtlassianC
 			if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" {
 				return fmt.Errorf("atlassian /wiki/api/v2/pages: a trashed page without its id")
 			}
-			if len(trashed) < atlassianTrashedKept {
-				trashed = append(trashed, p.ID)
-			}
-			if deleted[p.ID] {
-				return nil
-			}
-			return w.Delete("pages", map[string]any{"page_id": p.ID})
+			listed = append(listed, p.ID)
+			return nil
 		})
 		if err != nil {
-			return nil, err
+			return trash, err
+		}
+	}
+	trash = confluenceTrash{kept: listed[:min(len(listed), atlassianTrashedKept)], digest: confluenceTrashDigest(listed)}
+	var restored []string
+	if trash.digest != prev.TrashDigest {
+		inTrash := make(map[string]bool, len(listed))
+		for _, id := range listed {
+			inTrash[id] = true
+		}
+		deleted := make(map[string]bool, len(prev.Trashed))
+		for _, id := range prev.Trashed {
+			deleted[id] = true
+			if !inTrash[id] {
+				restored = append(restored, id)
+			}
+		}
+		for _, id := range listed {
+			if deleted[id] {
+				continue
+			}
+			deleted[id] = true
+			if err := w.Delete("pages", map[string]any{"page_id": id}); err != nil {
+				return trash, err
+			}
 		}
 	}
 	var offers []*confluencePage
-	err = c.confluencePages(ctx, conf, spaces, func(p *confluencePage) error {
+	written := map[string]bool{}
+	err = c.confluencePages(ctx, confluencePageLists(conf, spaces, "current"), func(p *confluencePage) error {
 		if p.modified.Before(prev.Since) {
 			return errAtlassianEnough
+		}
+		offers = append(offers, p)
+		written[p.ID] = true
+		return w.Upsert("pages", p.row(c.site))
+	})
+	if err != nil {
+		return trash, err
+	}
+	// A page restored and edited since was written above.
+	restored = slices.DeleteFunc(restored, func(id string) bool { return written[id] })
+	var lists []url.Values
+	for ids := range slices.Chunk(restored, confluenceIDChunk) {
+		query := url.Values{"limit": {strconv.Itoa(confluencePageSize)}, "status": {"current"}, "id": {strings.Join(ids, ",")}}
+		lists = append(lists, query)
+	}
+	err = c.confluencePages(ctx, lists, func(p *confluencePage) error {
+		if len(conf.Spaces) > 0 && !slices.ContainsFunc(spaces, func(s confluenceSpace) bool { return s.id == p.SpaceID }) {
+			return nil
 		}
 		offers = append(offers, p)
 		return w.Upsert("pages", p.row(c.site))
 	})
 	if err != nil {
-		return nil, err
+		return trash, err
 	}
-	return trashed, c.offerPages(ctx, offers, w)
+	return trash, c.offerPages(ctx, offers, w)
+}
+
+// confluenceTrash is the trash a change read listed, for the next one's
+// cursor: kept, the pages it holds (at most atlassianTrashedKept, in the
+// order listed), and digest, the whole of it (confluenceTrashDigest).
+type confluenceTrash struct {
+	kept   []string
+	digest string
+}
+
+// confluenceTrashDigest is a trash's pages as one value, whatever order
+// they were listed in: the hex SHA-256 of their sorted ids, one a line.
+func confluenceTrashDigest(ids []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(slices.Sorted(slices.Values(ids))), "\n")))
+	return hex.EncodeToString(sum[:])
 }
 
 // confluenceSpace is a space the account can view, and its row.
@@ -196,13 +254,10 @@ type confluencePage struct {
 	modified time.Time
 }
 
-// confluencePages passes each current page to each, newest edit first
-// within each chunk of the spaces read: every page the account can view
-// when the settings name no space, else those of the spaces read. each
-// may end a chunk's list with errAtlassianEnough.
-func (c *atlassianClient) confluencePages(ctx context.Context, conf AtlassianConfluence, spaces []confluenceSpace,
-	each func(*confluencePage) error) error {
-	for _, query := range confluencePageLists(conf, spaces, "current") {
+// confluencePages passes each page the lists of queries read to each, in
+// the order listed. each may end a list with errAtlassianEnough.
+func (c *atlassianClient) confluencePages(ctx context.Context, queries []url.Values, each func(*confluencePage) error) error {
+	for _, query := range queries {
 		err := c.confluenceList(ctx, "/wiki/api/v2/pages", query, func(raw json.RawMessage) error {
 			p := &confluencePage{}
 			if err := json.Unmarshal(raw, p); err != nil {

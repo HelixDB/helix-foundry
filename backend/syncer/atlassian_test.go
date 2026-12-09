@@ -103,6 +103,9 @@ func (s *atlassianSite) serve(t *testing.T) string {
 			body = `{"results":[` + strings.Join(pages, ",") + `],"_links":{}}`
 		case path == "/wiki/api/v2/pages":
 			ids := slices.SortedFunc(maps.Keys(s.pages), func(a, b string) int { return strings.Compare(s.pages[b].modified, s.pages[a].modified) })
+			if named := r.URL.Query().Get("id"); named != "" {
+				ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(strings.Split(named, ","), id) })
+			}
 			var pages []string
 			for _, id := range ids {
 				p := s.pages[id]
@@ -145,9 +148,9 @@ func (s *atlassianSite) edit(change func()) {
 // read: the first sync writes every table and a document per page with a
 // body; an unchanged sync reads no page body and changes nothing; an
 // edited issue, a comment gone and an edited page change their rows and
-// the page's document, and a page trashed goes with its document; and a
-// full read, as the reconcile runs, drops an issue and a page deleted at
-// the source.
+// the page's document, and a page trashed goes with its document and
+// comes back with it once restored; and a full read, as the reconcile
+// runs, drops an issue and a page deleted at the source.
 func TestAtlassianSyncs(t *testing.T) {
 	site := &atlassianSite{bodies: map[string]int{},
 		issues: map[string]atlassianTestIssue{
@@ -237,17 +240,31 @@ func TestAtlassianSyncs(t *testing.T) {
 		t.Fatalf("issues = %s", issues)
 	}
 
+	// The trashed page restored, as it was: its row and document come
+	// back, though its last edit is older than the cursor.
+	site.edit(func() {
+		site.pages["p3"] = atlassianTestPage{"Old plan", "2026-09-01T10:00:00Z", `<p>Ship it in May.</p>`, 1}
+		site.trash = nil
+	})
+	if res = f.run(t, "sync-4"); res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, "pages") {
+		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
+	}
+	if got := f.held(t, "pages")["p3"]; got != "# Old plan\n\nShip it in May.\n" ||
+		!strings.Contains(strings.Join(f.snapshotRows(t, "pages"), "\n"), `"page_id":"p3"`) {
+		t.Fatalf("p3 = %q, rows = %v", got, f.snapshotRows(t, "pages"))
+	}
+
 	// A full read, as the reconcile, drops what the source deleted.
 	site.edit(func() {
 		delete(site.issues, "2")
 		delete(site.pages, "p1")
 	})
-	full := newSync("sync-4")
+	full := newSync("sync-5")
 	full.Mode = model.ConnectorSyncFull
 	if _, err := f.syncer.Run(context.Background(), full); err != nil {
 		t.Fatal(err)
 	}
-	if pages := f.held(t, "pages"); len(pages) != 0 {
+	if pages := f.held(t, "pages"); len(pages) != 1 || pages["p3"] == "" {
 		t.Fatalf("pages = %q", pages)
 	}
 	if issues := f.snapshotRows(t, "issues"); len(issues) != 1 {

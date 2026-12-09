@@ -154,6 +154,18 @@ func (f *atlassianFake) serve(t *testing.T) string {
 				default:
 					t.Errorf("pages listed with status %q", status)
 				}
+				if ids := q.Get("id"); ids != "" {
+					var named []string
+					for _, item := range items {
+						var p struct {
+							ID string `json:"id"`
+						}
+						if json.Unmarshal([]byte(item), &p) == nil && slices.Contains(strings.Split(ids, ","), p.ID) {
+							named = append(named, item)
+						}
+					}
+					items = named
+				}
 				f.lists = append(f.lists, q.Encode())
 			}
 			page, last := pageOf(items, cursor)
@@ -1016,9 +1028,9 @@ func TestAtlassianChanges(t *testing.T) {
 			t.Fatalf("requests = %v", took)
 		}
 	})
-	// Trashing a page makes no new version: the change read lists the
-	// whole trash, deleting each page in it before the edits are written,
-	// so a page restored since is written again.
+	// Trashing or restoring a page makes no new version: the change read
+	// lists the whole trash, deleting each page newly in it before the edits
+	// are written, and reads again by id the pages that left it.
 	t.Run("deletes the pages in the trash", func(t *testing.T) {
 		fake := newAtlassianFake()
 		trashed := strings.Replace(fakePage("p0", "1", "Old", 3, "2026-01-01T10:00:00.000Z"), `"status":"current"`, `"status":"trashed"`, 1)
@@ -1048,13 +1060,25 @@ func TestAtlassianChanges(t *testing.T) {
 		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || len(w.log) != 0 {
 			t.Fatalf("log = %q, err = %v", w.log, err)
 		}
-		// p0 is restored and p7 trashed: only p7 is deleted.
+		// p0 is restored, as it was, and p7 trashed: p7 is deleted, and p0,
+		// whose version is older than the cursor, is written again with its
+		// document.
 		fake.trash = []string{`{"id":"p9","status":"deleted"}`, `{"id":"p3","status":"trashed"}`, `{"id":"p7","status":"trashed"}`}
+		fake.pages = append(fake.pages, fakePage("p0", "1", "Old", 3, "2026-01-01T10:00:00.000Z"))
+		fake.bodies["p0"] = `<p>Back from the trash</p>`
 		w = &atlassianChanges{}
-		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || fmt.Sprint(w.log) != "[delete pages map[page_id:p7]]" {
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil ||
+			fmt.Sprint(w.log) != "[delete pages map[page_id:p7] upsert pages p0]" {
 			t.Fatalf("log = %q, err = %v", w.log, err)
 		}
+		if len(w.puts) != 1 || w.puts[0].ExternalID != "p0" || !strings.Contains(string(w.puts[0].Text), "Back from the trash") {
+			t.Fatalf("puts = %+v", w.puts)
+		}
+		if last := fake.lists[len(fake.lists)-1]; !strings.Contains(last, "id=p0&") || !strings.Contains(last, "status=current") {
+			t.Fatalf("lists = %q", fake.lists)
+		}
 		// p0 is trashed again, so it is deleted again.
+		fake.pages = fake.pages[:3]
 		fake.trash = append(fake.trash, trashed)
 		w = &atlassianChanges{}
 		if _, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || fmt.Sprint(w.log) != "[delete pages map[page_id:p0]]" {
@@ -1067,7 +1091,34 @@ func TestAtlassianChanges(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
-	t.Run("deletes the pages past what the cursor keeps every time", func(t *testing.T) {
+	// A page restored is written again only when it is current in the
+	// spaces read, once, and a page purged from the trash isn't written.
+	t.Run("writes the pages restored from the trash", func(t *testing.T) {
+		fake := newAtlassianFake()
+		fake.trash = []string{`{"id":"p6","status":"trashed"}`}
+		fake.pages = append(fake.pages, fakePage("p0", "1", "Old", 3, "2026-01-01T10:00:00.000Z"))
+		fake.bodies["p0"] = `<p>Back from the trash</p>`
+		k, src := atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com","confluence":{"spaces":["DOCS"]}}`)
+		// p0 is restored, p1 too but in a space not read, p2 restored and
+		// edited since, p5 purged, and p6 still in the trash.
+		cursor, _ := atlassianCursorWith(time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC), tables[5:],
+			confluenceTrash{kept: []string{"p0", "p1", "p2", "p5", "p6"}, digest: "before"})
+		w := &atlassianChanges{}
+		next, err := k.Changes(context.Background(), src, tables[5:], cursor, w)
+		if err != nil || fmt.Sprint(w.log) != "[upsert pages p3 upsert pages p2 upsert pages p0]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		if last := fake.lists[len(fake.lists)-1]; !strings.Contains(last, "id=p0%2Cp1%2Cp5&") {
+			t.Fatalf("lists = %q", fake.lists)
+		}
+		var moved atlassianCursor
+		if json.Unmarshal(next, &moved) != nil || fmt.Sprint(moved.Trashed) != "[p6]" || moved.TrashDigest != confluenceTrashDigest([]string{"p6"}) {
+			t.Fatalf("next = %s", next)
+		}
+	})
+	// A trash larger than the cursor keeps is deleted again only once it
+	// changes: the same pages listed in any order change nothing.
+	t.Run("deletes the pages past what the cursor keeps once the trash changes", func(t *testing.T) {
 		kept := atlassianTrashedKept
 		atlassianTrashedKept = 2
 		t.Cleanup(func() { atlassianTrashedKept = kept })
@@ -1080,8 +1131,20 @@ func TestAtlassianChanges(t *testing.T) {
 		if err != nil || len(w.log) != 3 {
 			t.Fatalf("log = %q, err = %v", w.log, err)
 		}
+		slices.Reverse(fake.trash)
 		w = &atlassianChanges{}
-		if _, err := k.Changes(context.Background(), src, tables[5:], next, w); err != nil || fmt.Sprint(w.log) != "[delete pages map[page_id:p9]]" {
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || len(w.log) != 0 {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		// The cursor keeps p9 and p8 now: p7, past them, is deleted again.
+		fake.trash = append(fake.trash, `{"id":"p6","status":"trashed"}`)
+		w = &atlassianChanges{}
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil ||
+			fmt.Sprint(w.log) != "[delete pages map[page_id:p7] delete pages map[page_id:p6]]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		w = &atlassianChanges{}
+		if _, err := k.Changes(context.Background(), src, tables[5:], next, w); err != nil || len(w.log) != 0 {
 			t.Fatalf("log = %q, err = %v", w.log, err)
 		}
 	})
