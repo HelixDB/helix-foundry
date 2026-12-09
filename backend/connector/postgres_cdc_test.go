@@ -471,6 +471,50 @@ func TestPostgresCDCChecks(t *testing.T) {
 			t.Fatalf("problem with a two-day timeout = %v", err)
 		}
 	})
+	// A publication without publish_via_partition_root lists a partitioned
+	// table's partitions, whose changes name them, not the table: Test
+	// names the setting, and once it is on the log follows the table.
+	t.Run("names publish_via_partition_root for a partitioned table", func(t *testing.T) {
+		schema, publication, connectorID := postgresCDCFixture(t, "")
+		seedPostgres(t, schema, fmt.Sprintf(`DROP TABLE orders, customers, notes;
+CREATE TABLE events (id INT PRIMARY KEY, body TEXT) PARTITION BY RANGE (id);
+CREATE TABLE events_low PARTITION OF events FOR VALUES FROM (0) TO (100);
+CREATE TABLE events_high PARTITION OF events FOR VALUES FROM (100) TO (1000);
+CREATE PUBLICATION %s FOR TABLE events;`, publication))
+		settings := postgresCDCSettings(schema, publication)
+		if msg := refusal(t, settings, "helix"); !strings.Contains(msg, "carries events only through their partitions") ||
+			!strings.Contains(msg, "SET (publish_via_partition_root = true)") {
+			t.Fatalf("refusal = %q", msg)
+		}
+		// Beside a published table, the partitioned one falls back and Test says why.
+		seedPostgres(t, schema, fmt.Sprintf("CREATE TABLE plain (id INT PRIMARY KEY); ALTER PUBLICATION %s ADD TABLE plain", publication))
+		d, err := discoverDatabase(t, postgresTestKind(), settings, "helix")
+		if err != nil || len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "carries events only through their partitions") {
+			t.Fatalf("Discover = (%v, %v)", d.Warnings, err)
+		}
+		seedPostgres(t, schema, fmt.Sprintf("ALTER PUBLICATION %s SET (publish_via_partition_root = true)", publication))
+		src, discovered := postgresTestSource(t, settings, "helix", connectorID)
+		tables := postgresFollowed(src, discovered, CaptureLog)
+		if names := tableNames(Discovery{Tables: tables}); !slices.Equal(names, []string{"events", "plain"}) {
+			t.Fatalf("logged tables = %v", names)
+		}
+		k := postgresTestKind()
+		start, err := k.Start(context.Background(), src, tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if start.Close != nil {
+			start.Close()
+		}
+		seedPostgres(t, schema, "INSERT INTO events VALUES (5, 'low'), (500, 'high')")
+		log := newPostgresChangeLog()
+		if _, err := k.Changes(context.Background(), src, tables, start.Cursor, log); err != nil {
+			t.Fatal(err)
+		}
+		if want := postgresFullRead(t, src, "events"); len(want) != 2 || !slices.Equal(slices.Sorted(slices.Values(log.upserts["events"])), slices.Sorted(slices.Values(want))) {
+			t.Fatalf("events upserts = %v, want %v", log.upserts["events"], want)
+		}
+	})
 	// A chosen table the publication leaves out keeps Pro's method instead of
 	// failing the connector; a keyless one is always read in full.
 	t.Run("follows only published tables with a key through the log", func(t *testing.T) {
