@@ -410,9 +410,11 @@ func TestSlackSyncChanges(t *testing.T) {
 		t.Fatalf("messages = %q", rows)
 	}
 
-	// A day after the full read, the reconcile reads in full and finds the edit.
+	// A day after the full read, the reconcile reads its tables in full,
+	// after a change read of today, and finds the edit.
 	f.syncer.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
-	if res, read := f.run(t, "sync-7"), account.read(); res.Mode != model.ConnectorSyncFull || !slices.Equal(read, []string{"C1@" + day(at(7, 0))}) {
+	if res, read := f.run(t, "sync-7"), account.read(); res.Mode != model.ConnectorSyncChanges ||
+		!slices.Equal(read, []string{"C1@" + day(at(7, 0)), "C1@" + day(today)}) {
 		t.Fatalf("mode = %s, history read from %q", res.Mode, read)
 	}
 	if got := f.held(t, "conversations")["C1:"+day(kickoff)]; !strings.Contains(got, "Kickoff, edited") {
