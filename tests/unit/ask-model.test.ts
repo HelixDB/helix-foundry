@@ -2339,25 +2339,35 @@ describe("questions and threads", () => {
       maxSteps: 12,
       maxWallSecs: 180,
     };
+    // The engine stops at spend once what is left can't pay for another
+    // step, so it never says the whole cap was spent.
     expect(budgetStop("spend", budget)).toEqual({
       headline: "Stopped at its spending limit",
-      text: "It spent the $0.75 a question may before it could answer. Ask something narrower.",
+      text: "What was left of the $0.75 a question may spend couldn’t pay for another step before it could answer. Ask something narrower.",
+      brief: "It stopped before it could answer. Ask something narrower.",
     });
     expect(budgetStop("steps", budget)).toEqual({
       headline: "Stopped at its step limit",
       text: "It took the 12 steps a question may before it could answer. Ask something narrower.",
+      brief: "It stopped before it could answer. Ask something narrower.",
     });
+    // A slow model or database may have run the clock out, so it says to
+    // ask again too.
     expect(budgetStop("wall_time", budget)).toEqual({
       headline: "Stopped at its time limit",
-      text: "It ran past the 3 minutes a question may take before it could answer. Ask something narrower.",
+      text: "It ran past the 3 minutes a question may take before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
+      brief:
+        "It stopped before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
     });
     expect(budgetStop("context", budget)).toEqual({
       headline: "Stopped at the model’s context window",
       text: "Its work grew past what the model can read at once before it could answer. Ask something narrower.",
+      brief: "It stopped before it could answer. Ask something narrower.",
     });
     expect(budgetStop(undefined, budget)).toEqual({
       headline: "Stopped at its limit",
       text: "It used what a question may ($0.75, 12 steps or 3 minutes) before it could answer. Ask something narrower.",
+      brief: "It stopped before it could answer. Ask something narrower.",
     });
     // Until the budget is read, the WFE's defaults; a wall time that isn't
     // whole minutes is said in seconds, one step or minute in the singular.

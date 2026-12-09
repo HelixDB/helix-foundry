@@ -834,7 +834,13 @@ export const FAILURE_TEXT: Record<AskFailure, string> = {
  * What a question stopped at one of its caps says: the cap its result names
  * (contract 4.39.0), with that cap's value from the questions budget (the
  * WFE's defaults until it is read), and what to do; a result stored before
- * then names none, so it lists every cap.
+ * then names none, so it lists every cap. `brief` says the same without the
+ * cap's value, for a view that has no budget (the MCP answer card).
+ *
+ * The engine stops at spend once what is left can't pay for another step,
+ * so a question may stop there having spent less than the cap. A question
+ * that ran out of time may have waited on a slow model or database rather
+ * than asked too much, so that one says to ask again too.
  *
  * @example
  * budgetStop("steps", { maxSteps: 20 }).headline; // "Stopped at its step limit"
@@ -842,41 +848,47 @@ export const FAILURE_TEXT: Record<AskFailure, string> = {
 export function budgetStop(
   limit: AskLimit | undefined,
   budget?: QuestionBudget | null,
-): { headline: string; text: string } {
+): { headline: string; text: string; brief: string } {
   const usd = formatUsd(budget?.questionUsdMicros || 500_000),
     steps = budget?.maxSteps ?? 20,
     secs = budget?.maxWallSecs ?? 240,
     wall =
       secs % 60 === 0 ? plural(secs / 60, "minute") : plural(secs, "second"),
-    narrower = "before it could answer. Ask something narrower.";
+    narrower = "Ask something narrower.",
+    stop = (headline: string, stopped: string, advice = narrower) => ({
+      headline,
+      text: `${stopped} ${advice}`,
+      brief: `It stopped before it could answer. ${advice}`,
+    });
   switch (limit) {
     case "spend":
-      return {
-        headline: "Stopped at its spending limit",
-        text: `It spent the ${usd} a question may ${narrower}`,
-      };
+      return stop(
+        "Stopped at its spending limit",
+        `What was left of the ${usd} a question may spend couldn’t pay for another step before it could answer.`,
+      );
     case "steps":
-      return {
-        headline: "Stopped at its step limit",
-        text: `It took the ${plural(steps, "step")} a question may ${narrower}`,
-      };
+      return stop(
+        "Stopped at its step limit",
+        `It took the ${plural(steps, "step")} a question may before it could answer.`,
+      );
     case "wall_time":
-      return {
-        headline: "Stopped at its time limit",
-        text: `It ran past the ${wall} a question may take ${narrower}`,
-      };
+      return stop(
+        "Stopped at its time limit",
+        `It ran past the ${wall} a question may take before it could answer.`,
+        "The model or the database may have been slow: ask again, or ask something narrower.",
+      );
     case "context":
-      return {
-        headline: "Stopped at the model’s context window",
-        text: `Its work grew past what the model can read at once ${narrower}`,
-      };
+      return stop(
+        "Stopped at the model’s context window",
+        "Its work grew past what the model can read at once before it could answer.",
+      );
     case undefined:
-      return {
-        headline: "Stopped at its limit",
-        // A result from before the engine named its cap: every cap that
-        // applies, no dollars on a model priced free.
-        text: `It used what a question may (${budget?.unmetered ? "" : `${usd}, `}${plural(steps, "step")} or ${wall}${budget?.unmetered ? ", or the model’s context window" : ""}) ${narrower}`,
-      };
+      // A result from before the engine named its cap: every cap that
+      // applies, no dollars on a model priced free.
+      return stop(
+        "Stopped at its limit",
+        `It used what a question may (${budget?.unmetered ? "" : `${usd}, `}${plural(steps, "step")} or ${wall}${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer.`,
+      );
   }
 }
 

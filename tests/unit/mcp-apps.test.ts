@@ -211,6 +211,32 @@ describe("the answer view's model", () => {
     expect(draftLink({ ...card, askUrl: undefined })).toBeUndefined();
   });
 
+  it("reads a question a cap stopped, naming the cap when its result does", () => {
+    const stopped = (limit?: string) =>
+      question({
+        structuredContent: {
+          id: "q_1",
+          question: "Q",
+          status: "failed",
+          error: "the question ran past its 240-second limit",
+          result: {
+            status: "budget_exhausted",
+            ...(limit ? { limit } : {}),
+            queries: [],
+            usage: USAGE,
+          },
+        },
+      }).view;
+    expect(stopped("wall_time")).toMatchObject({
+      kind: "budget_exhausted",
+      result: { limit: "wall_time" },
+    });
+    // A result stored before contract 4.39.0 names none.
+    const old = stopped();
+    expect(old.kind).toBe("budget_exhausted");
+    expect(old.kind === "budget_exhausted" && old.result.limit).toBe(undefined);
+  });
+
   it("says why the tool refused", () => {
     expect(
       answerCard({
@@ -292,6 +318,38 @@ describe("the answer view", () => {
     expect(html).toContain("Open in Analyst");
     // Untrusted text never becomes markup.
     expect(html).not.toContain("<img");
+  });
+
+  it("says which cap stopped a question, without its value, and that it stopped when none is named", () => {
+    const stopped = (limit?: string) =>
+      render(
+        answerCard({
+          structuredContent: {
+            id: "q_1",
+            question: "Q",
+            status: "failed",
+            result: {
+              status: "budget_exhausted",
+              ...(limit ? { limit } : {}),
+              queries: [],
+              usage: USAGE,
+            },
+          },
+        }),
+      );
+    const wall = stopped("wall_time");
+    expect(wall).toContain("Stopped at its time limit");
+    expect(wall).toContain(
+      "It stopped before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
+    );
+    const spend = stopped("spend");
+    expect(spend).toContain("Stopped at its spending limit");
+    expect(spend).toContain(
+      "It stopped before it could answer. Ask something narrower.",
+    );
+    // The card has no budget, so it never states a cap's value.
+    expect(spend).not.toContain("$");
+    expect(stopped()).toContain("Stopped at its limit");
   });
 
   it("shows a refusal, and an answer without the website has no link", () => {

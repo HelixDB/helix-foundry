@@ -620,7 +620,7 @@ test("says which cap stopped a question, and every cap when its result names non
   const question = await ask(page, "Which contracts renew this quarter?");
   await expect(
     question.getByText(
-      "It ran past the 4 minutes a question may take before it could answer. Ask something narrower.",
+      "It ran past the 4 minutes a question may take before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
     ),
   ).toBeVisible({ timeout: 10_000 });
   await expect(
