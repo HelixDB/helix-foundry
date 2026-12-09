@@ -22,7 +22,9 @@ const posthogExportMode = "export"
 
 // posthogModels is the export model each table is read from. The website asks
 // for batch exports with the key prefix <prefix>{table}/{year}-{month}-{day}/,
-// so PostHog writes <prefix>events/... and <prefix>persons/....
+// so PostHog writes <prefix>events/<day>/... and <prefix>persons/<day>/....
+// Events are listed from the window's days only; persons, which a person
+// keeps until a newer version, from every day.
 var posthogModels = map[string]string{
 	"events":              "events",
 	"daily_event_counts":  "events",
@@ -87,18 +89,26 @@ func (k *posthogKind) discoverExports(ctx context.Context, src Source, s PostHog
 	for _, model := range []string{"events", "persons"} {
 		sub := *sess
 		sub.settings.Prefix += model + "/"
+		if model == "events" {
+			sub.startAfter = sub.settings.Prefix + posthogFirstFolder(time.Now(), s.EventDays)
+		}
 		listed, err := sub.list(listCtx)
 		if err != nil {
 			return Discovery{}, err
 		}
 		sess.region, sess.client = sub.region, sub.client
 		var size int64
-		var unreadable int
-		files[model], unreadable = exportObjects(listed)
+		var unreadable, archived int
+		files[model], unreadable, archived = exportObjects(listed)
 		for _, o := range files[model] {
 			size += o.Size
 		}
 		switch {
+		// Read without its archived files, a model's tables would lose their rows.
+		case archived == 1:
+			reasons[model] = "1 file of PostHog's " + model + " export is archived in Glacier; restore it"
+		case archived > 1:
+			reasons[model] = fmt.Sprintf("%d files of PostHog's %s export are archived in Glacier; restore them", archived, model)
 		case len(files[model]) == 0 && unreadable > 0:
 			reasons[model] = "PostHog's " + model + " export is in a format Helix can't read; export Parquet, or JSON Lines plain or gzipped"
 		case len(files[model]) == 0:
@@ -134,7 +144,7 @@ func (k *posthogKind) discoverExports(ctx context.Context, src Source, s PostHog
 		}
 	}
 	if src.ForSync && stored > k.files.opts.MaxConnectorBytes {
-		return Discovery{}, invalid("the PostHog exports hold %s, over the %s limit for one connection; lower event_days or expire old export files",
+		return Discovery{}, invalid("the PostHog exports hold %s, over the %s limit for one connection; lower event_days or expire old persons export files",
 			FormatBytes(stored), FormatBytes(k.files.opts.MaxConnectorBytes))
 	}
 	bucket.Region = sess.region
@@ -143,17 +153,28 @@ func (k *posthogKind) discoverExports(ctx context.Context, src Source, s PostHog
 	return d, err
 }
 
+// posthogFirstFolder is the first day folder of the events export that may
+// hold an event of the window: the day before it starts, as an event can
+// land in a folder a little before its own time.
+func posthogFirstFolder(now time.Time, days int) string {
+	from, _ := posthogWindow(now, days)
+	return from.AddDate(0, 0, -1).Format(time.DateOnly)
+}
+
 // exportObjects keeps an export's data files in key order, and counts those
-// in a format Helix can't read. PostHog names them <interval>.<jsonl|parquet>
-// with a codec suffix, and writes a manifest.json that holds no rows; a
-// Parquet file's codec is inside it.
-func exportObjects(listed []filesource.Listed) ([]Object, int) {
+// in a format Helix can't read and those archived. PostHog names them
+// <interval>.<jsonl|parquet> with a codec suffix, and writes a manifest.json
+// that holds no rows; a Parquet file's codec is inside it.
+func exportObjects(listed []filesource.Listed) (_ []Object, unreadable, archived int) {
 	var out []Object
-	unreadable := 0
 	for _, o := range listed {
 		base := strings.ToLower(path.Base(o.Key))
-		if o.Size == 0 || strings.HasSuffix(o.Key, "/") || o.Archived || strings.HasSuffix(base, "manifest.json") ||
+		if o.Size == 0 || strings.HasSuffix(o.Key, "/") || strings.HasSuffix(base, "manifest.json") ||
 			strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") {
+			continue
+		}
+		if o.Archived {
+			archived++
 			continue
 		}
 		format, ok := filesource.FormatOf(base)
@@ -167,7 +188,7 @@ func exportObjects(listed []filesource.Listed) ([]Object, int) {
 		out = append(out, Object{Key: o.Key, Size: o.Size, ETag: o.ETag, Format: format})
 	}
 	slices.SortFunc(out, func(a, b Object) int { return strings.Compare(a.Key, b.Key) })
-	return out, unreadable
+	return out, unreadable, archived
 }
 
 // syncExport writes one table's rows from the export files Discover listed.
@@ -244,7 +265,9 @@ func (k *posthogKind) Changes(ctx context.Context, src Source, tables []Table, c
 			w.Reset(t.Name, "no file list yet")
 			continue
 		}
-		files, reason := list.appended(t.Files)
+		// Events are listed from the window's days, so the day that leaves
+		// the window leaves the list; its events stay until the next full read.
+		files, reason := list.appended(t.Files, posthogModels[t.Name] == "events")
 		switch {
 		case reason != "":
 			w.Reset(t.Name, reason)

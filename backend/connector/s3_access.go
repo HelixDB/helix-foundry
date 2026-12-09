@@ -162,6 +162,8 @@ type s3Session struct {
 	creds    aws.CredentialsProvider
 	region   string
 	client   *s3.Client
+	// startAfter, when set, lists only the keys after it.
+	startAfter string
 }
 
 // open builds the session's credentials, finds the bucket's region and
@@ -325,6 +327,9 @@ func (sess *s3Session) listOnce(ctx context.Context) ([]filesource.Listed, error
 	var objs []filesource.Listed
 	seen := map[string]bool{}
 	in := &s3.ListObjectsV2Input{Bucket: aws.String(sess.settings.Bucket), Prefix: aws.String(sess.settings.Prefix)}
+	if sess.startAfter != "" {
+		in.StartAfter = aws.String(sess.startAfter)
+	}
 	// AWS says which archived objects are restored, and so readable; an
 	// S3-compatible store or a directory bucket may refuse the header.
 	if (sess.settings.Keys == nil || sess.settings.Keys.Endpoint == "") && !strings.HasSuffix(sess.settings.Bucket, "--x-s3") {

@@ -200,8 +200,9 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 	start, _ := strconv.Atoi(r.URL.Query().Get("continuation-token"))
 	f.mu.Lock()
 	var keys []string
+	startAfter := r.URL.Query().Get("start-after")
 	for k := range f.objects {
-		if strings.HasPrefix(k, prefix) {
+		if strings.HasPrefix(k, prefix) && k > startAfter {
 			keys = append(keys, k)
 		}
 	}
