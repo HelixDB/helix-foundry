@@ -502,9 +502,7 @@ function advance(s: StoredSync) {
   if (partial) s.error = partial.error;
   s.rowsSynced = synced.reduce((n, t) => n + t.rows, 0);
   // A sync drops the tables it did not write, but those that failed alone.
-  const kept = (partial?.failed ?? []).flatMap(
-      (name) => held?.get(name) ?? [],
-    ),
+  const kept = (partial?.failed ?? []).flatMap((name) => held?.get(name) ?? []),
     fresh = synced.map(
       (t): SyncedTable => ({
         name: t.name,

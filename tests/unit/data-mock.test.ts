@@ -3558,7 +3558,13 @@ describe("syncs", () => {
         "table orders has more than 2,000,000 rows, the most one table may hold; the other tables synced",
     });
     expect(failed.schedule?.pausedReason).toBeFalsy();
-    expect(failed.tables!.map((t) => t.name)).toEqual(["accounts", "users"]);
+    expect(failed.tables!.map((t) => t.name)).toEqual([
+      "accounts",
+      "order_items",
+      "people",
+      "products",
+      "users",
+    ]);
   });
 
   it("pauses a connector whose every table is over the row limit, until its settings change", () => {
