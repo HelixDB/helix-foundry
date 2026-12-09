@@ -18,6 +18,8 @@ import (
 var (
 	posthogKeyRE     = regexp.MustCompile(`^phx_[A-Za-z0-9_]+$`)
 	posthogProjectRE = regexp.MustCompile(`^\d+$`)
+	// posthogCodeRE is an error code PostHog sends, such as query_timeout.
+	posthogCodeRE = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 )
 
 var posthogObjects = []saasTable{
@@ -167,8 +169,9 @@ func (k *posthogKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	if s.Mode == "export" {
 		tables = []string{"groups"}
 	}
+	hasGroups := false
 	readable, err := probeAll(ctx, tables, func(ctx context.Context, table string) (bool, error) {
-		status, _, err := postJSON(ctx, k.http, queryURL, header, map[string]any{
+		status, body, err := postJSON(ctx, k.http, queryURL, header, map[string]any{
 			"query": map[string]string{"kind": "HogQLQuery", "query": "SELECT 1 FROM " + table + " LIMIT 1"},
 			"name":  "helix foundry probe",
 		})
@@ -183,16 +186,39 @@ func (k *posthogKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			// Not an answer about the table: a sync must retry, not call it unreadable.
 			return false, refused(nil, "PostHog returned HTTP %d; try again", status)
 		}
+		if table == "groups" && status < 300 {
+			var out struct {
+				Results []json.RawMessage `json:"results"`
+			}
+			hasGroups = json.Unmarshal(body, &out) != nil || len(out.Results) > 0
+		}
 		// A 403 is a missing scope; a query error means the table is not there. Neither fails the test.
 		return status < 300, nil
 	})
 	if err != nil {
 		return Discovery{}, err
 	}
+	// Groups are keyed by their type's name, so a project with groups needs
+	// the key to read the names; one without needs nothing more.
+	groupsReason := ""
+	if readable["groups"] && hasGroups {
+		_, denied, err := k.groupTypes(ctx, host, s.ProjectID, header)
+		switch {
+		case err != nil:
+			return Discovery{}, err
+		case denied:
+			readable["groups"], groupsReason = false, msgPostHogGroupRead
+		}
+	}
 	if s.Mode == "export" {
-		return k.discoverExports(ctx, src, s, readable["groups"])
+		return k.discoverExports(ctx, src, s, readable["groups"], groupsReason)
 	}
 	d := saasDiscovery(posthogObjects, func(name string) bool { return readable[posthogSourceTables[name]] }, posthogForeignKeys)
+	for i := range d.Unavailable {
+		if d.Unavailable[i].Name == "groups" {
+			d.Unavailable[i].Reason = groupsReason
+		}
+	}
 	if len(d.Tables) == 0 {
 		return Discovery{}, refused(nil, "this key cannot query PostHog data; grant Query Read and test again")
 	}
@@ -417,10 +443,9 @@ func (k *posthogKind) copyRows(ctx context.Context, src Source, table string, w 
 		}
 		s.ProjectID = id
 	}
-	groupTypes := map[int]string{}
-	if table == "groups" {
-		groupTypes = k.groupTypes(ctx, host, s.ProjectID, header)
-	}
+	// Group types are read once a page holds groups: a project without any
+	// needs no Group Read.
+	var groupTypes map[int]string
 	windows := []string{"1 = 1"}
 	if q.daily {
 		windows = posthogDays(time.Now().UTC(), s.EventDays)
@@ -439,6 +464,16 @@ func (k *posthogKind) copyRows(ctx context.Context, src Source, table string, w 
 			results, err := k.query(ctx, queryURL, header, sql)
 			if err != nil {
 				return err
+			}
+			if table == "groups" && groupTypes == nil && len(results) > 0 {
+				types, denied, err := k.groupTypes(ctx, host, s.ProjectID, header)
+				switch {
+				case err != nil:
+					return err
+				case denied:
+					return refused(nil, msgPostHogGroupRead)
+				}
+				groupTypes = types
 			}
 			for _, r := range results {
 				if err := w.Write(q.row(r, groupTypes)); err != nil {
@@ -482,6 +517,17 @@ func (k *posthogKind) query(ctx context.Context, queryURL string, header http.He
 	case status == http.StatusForbidden:
 		return nil, refused(nil, "this key is missing a permission; grant Query Read and Project Read")
 	case status >= 300:
+		// PostHog's error code says what ran out; its detail may quote the query.
+		var e struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(body, &e) // a body without a code is said by its status alone
+		switch {
+		case e.Code == "api_queries_budget_exceeded":
+			return nil, refused(nil, "this PostHog project has used up its hourly query budget; Helix will retry")
+		case posthogCodeRE.MatchString(e.Code):
+			return nil, refused(nil, "PostHog returned HTTP %d (%s)", status, e.Code)
+		}
 		return nil, refused(nil, "PostHog returned HTTP %d", status)
 	}
 	var out struct {
@@ -493,12 +539,26 @@ func (k *posthogKind) query(ctx context.Context, queryURL string, header http.He
 	return out.Results, nil
 }
 
-// groupTypes names each group type index; without them groups fall back to group_<index>.
-func (k *posthogKind) groupTypes(ctx context.Context, host, projectID string, header http.Header) map[int]string {
-	types := map[int]string{}
-	status, body, err := get(ctx, k.http, host+"/api/projects/"+projectID+"/groups_types/", header)
-	if err != nil || status >= 300 {
-		return types
+// msgPostHogGroupRead asks for the scope groups_types needs.
+const msgPostHogGroupRead = "this key cannot read PostHog's group types; grant Group Read and test again"
+
+// groupTypes names each group type index; denied is a key without Group
+// Read. Groups are keyed by their type's name, so a failed read fails rather
+// than name them group_<index>, which would key every group anew; an index
+// the list lacks falls back to that name, the same at every read.
+func (k *posthogKind) groupTypes(ctx context.Context, host, projectID string, header http.Header) (_ map[int]string, denied bool, _ error) {
+	status, body, err := fetchGet(ctx, k.http, host+"/api/projects/"+projectID+"/groups_types/", nil, header)
+	switch {
+	case errors.Is(err, ErrPrivateAddress):
+		return nil, false, invalid("that PostHog host is not on the public internet")
+	case err != nil:
+		return nil, false, refused(err, "could not reach PostHog; the sync will retry")
+	case status == http.StatusUnauthorized:
+		return nil, false, rejectedCredential("PostHog", nil, "PostHog rejected this key; check it and the region, then test again")
+	case status == http.StatusForbidden:
+		return nil, true, nil
+	case status >= 300:
+		return nil, false, refused(nil, "PostHog returned HTTP %d for its group types; Helix will retry", status)
 	}
 	var list []struct {
 		Index json.Number `json:"group_type_index"`
@@ -509,15 +569,16 @@ func (k *posthogKind) groupTypes(ctx context.Context, host, projectID string, he
 			Results json.RawMessage `json:"results"`
 		}
 		if json.Unmarshal(body, &wrapped) != nil || json.Unmarshal(wrapped.Results, &list) != nil {
-			return types
+			return nil, false, refused(nil, "PostHog returned an unexpected list of group types; Helix will retry")
 		}
 	}
+	types := make(map[int]string, len(list))
 	for _, t := range list {
 		if i, err := t.Index.Int64(); err == nil {
 			types[int(i)] = t.Name
 		}
 	}
-	return types
+	return types, false, nil
 }
 
 // posthogDays splits the last days days into UTC-day windows, oldest first.

@@ -3145,7 +3145,7 @@ test("previews S3 tables, warns of a problem and holds Connect over the size lim
   await expect(orders).toContainText("placed_attimestamptz");
   await expect(orders).toContainText("Preview after the first sync.");
   await expect(form).toContainText(
-    "archive/old.csv: archived in Glacier; restore it first",
+    "archive: 1 file is archived in Glacier; restore it or choose a narrower folder",
   );
 
   // Over the limit, Connect waits for fewer tables.

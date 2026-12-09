@@ -53,14 +53,19 @@ var githubProbes = map[string]string{
 	"pull_request_reviews": "/pulls",
 }
 
-var githubForeignKeys = referencedBy(githubObjects, map[string][]string{
-	"labels":               {"repository_id"},
-	"milestones":           {"repository_id"},
-	"issues":               {"repository_id", "milestone_id", "user_id"},
-	"pull_requests":        {"issue_key", "repository_id", "milestone_id", "user_id"},
-	"issue_comments":       {"issue_key", "repository_id", "user_id"},
-	"pull_request_reviews": {"issue_key", "repository_id", "user_id"},
-})
+var githubForeignKeys = func() map[string][]ForeignKey {
+	fks := referencedBy(githubObjects, map[string][]string{
+		"labels":               {"repository_id"},
+		"milestones":           {"repository_id"},
+		"issues":               {"repository_id", "milestone_id", "user_id"},
+		"pull_requests":        {"issue_key", "repository_id", "milestone_id", "user_id"},
+		"issue_comments":       {"issue_key", "repository_id", "user_id"},
+		"pull_request_reviews": {"issue_key", "repository_id", "user_id"},
+	})
+	// A sub-issue names its parent issue.
+	fks["issues"] = append(fks["issues"], foreignKey("parent_issue_key", "issues", "issue_key"))
+	return fks
+}()
 
 // GitHubSettings choose what a GitHub connector reads.
 type GitHubSettings struct {
@@ -125,7 +130,9 @@ func (k *githubKind) Prepare(src Source) (json.RawMessage, error) {
 }
 
 // Discover checks the token, resolves the repositories and probes the first
-// one for each object's permission. Signed in, a token that reaches no
+// one for each object's permission. A 410 is a feature that repository
+// turned off, such as issues, which says nothing of the token's permission
+// for the others: Sync reads it as an empty list. Signed in, a token that reaches no
 // installation of Helix Foundry's GitHub App reads nothing until it is
 // installed.
 func (k *githubKind) Discover(ctx context.Context, src Source) (Discovery, error) {
@@ -156,7 +163,9 @@ func (k *githubKind) Discover(ctx context.Context, src Source) (Discovery, error
 		switch {
 		case err != nil:
 			return false, err
-		case status == http.StatusForbidden || status == http.StatusNotFound || status == http.StatusGone:
+		case status == http.StatusGone:
+			return true, nil
+		case status == http.StatusForbidden || status == http.StatusNotFound:
 			return false, nil
 		}
 		return true, githubStatus(status, path)
@@ -597,6 +606,7 @@ func normalizeGitHub(table string, repo githubRepo, row map[string]any) map[stri
 	case "issues":
 		out["is_pull_request"] = row["pull_request"] != nil
 		out["issue_key"] = githubIssueKey(repo.ID, int64Of(row["number"]))
+		out["parent_issue_key"] = githubParentKey(repo, row["parent_issue_url"])
 	case "pull_requests":
 		out["issue_key"] = githubIssueKey(repo.ID, int64Of(row["number"]))
 	case "issue_comments":
@@ -604,6 +614,23 @@ func normalizeGitHub(table string, repo githubRepo, row map[string]any) map[stri
 		out["issue_key"] = githubIssueKey(repo.ID, number)
 	}
 	return out
+}
+
+// githubParentKey is the issue_key of the parent a sub-issue's
+// parent_issue_url names, when the parent is in the same repository; a
+// parent in another repository has an id this row doesn't know, so it is
+// null, as is an issue with no parent.
+func githubParentKey(repo githubRepo, parentURL any) any {
+	u, ok := parentURL.(string)
+	if !ok {
+		return nil
+	}
+	rest, ok := strings.CutSuffix(u, "/"+lastSegment(u))
+	number, err := strconv.ParseInt(lastSegment(u), 10, 64)
+	if !ok || err != nil || !strings.HasSuffix(strings.ToLower(rest), "/repos/"+strings.ToLower(repo.FullName)+"/issues") {
+		return nil
+	}
+	return githubIssueKey(repo.ID, number)
 }
 
 // githubIDColumn is the column each table's GitHub id lands in; issues and
