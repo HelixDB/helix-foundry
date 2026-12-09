@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ontologygen"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store"
@@ -85,6 +87,14 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	if rev == nil {
 		return out, permanent("revision input is missing", nil)
 	}
+	// A partition measures nothing: no columns, no evaluation, so no proxy
+	// or boost, and a split works while the database's queries are paused.
+	edits, _ := rev.Change.(model.OntologyEdits)
+	partition, split := rev.Change.(model.OntologyPartition)
+	if len(edits) == 0 && len(partition.Subgraphs) == 0 {
+		// A list's row, which no claim returns: nothing to run.
+		return out, permanent("revision input is missing", nil)
+	}
 	parent, err := r.db.GetOntologyVersion(ctx, gen.OntologyID, rev.ParentVersionID)
 	if errors.Is(err, store.ErrNotFound) {
 		return out, permanent("the parent version is unavailable", err)
@@ -96,10 +106,10 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	if err := json.Unmarshal(parent.Definition, &def); err != nil || parent.Format != model.OntologyFormatAgentBundle || def.Status != ontologyagent.StatusDone || !json.Valid(def.Draft) || !json.Valid(def.Questions) {
 		return out, permanent("the parent is not a finished agent draft", err)
 	}
-	request := ontologyagent.ReviseRequest{Definition: ontologyagent.ReviseDefinition{OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML, DraftJSON: string(def.Draft), QuestionsJSON: string(def.Questions)}, Edits: rev.Edits}
+	request := ontologyagent.ReviseRequest{Definition: ontologyagent.ReviseDefinition{OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML, DraftJSON: string(def.Draft), QuestionsJSON: string(def.Questions)}, Change: rev.Change}
 	// A mapping put's new column is checked against the columns a load of
 	// its table will read; only a revision that puts a mapping needs them.
-	if slices.ContainsFunc(rev.Edits, func(e model.OntologyEdit) bool {
+	if slices.ContainsFunc(edits, func(e model.OntologyEdit) bool {
 		_, put := e.(model.OntologyPut)
 		return put && strings.HasPrefix(e.Item(), "mapping.")
 	}) {
@@ -107,7 +117,7 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 			return out, err
 		}
 	}
-	if o.CurrentLoadID != nil {
+	if !split && o.CurrentLoadID != nil {
 		load, err := r.db.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return out, err
@@ -169,22 +179,61 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	if len(raw) > 3<<20 {
 		return out, permanent("the revision result exceeds 3 MiB", nil)
 	}
-	result, err := ontologyagent.DecodeReviseResult(raw, ontologyagent.ReviseEdits)
+	kind := ontologyagent.ReviseEdits
+	if split {
+		kind = ontologyagent.RevisePartition
+	}
+	result, err := ontologyagent.DecodeReviseResult(raw, kind)
 	if err != nil {
 		return out, permanent("the ontology agent returned an invalid revision", err)
 	}
 	// Definition is stored only with a new version, never with a preview.
 	revised := result.Definition
+	if split && result.Status == ontologyagent.ReviseRevised {
+		// The engine asserts a split changes membership alone; Foundry checks
+		// it too, for a preview as for a version, so a check that passes is
+		// a version that can be made. A failure is Helix's bug: nothing is
+		// stored, not even the report, which would read as a clean check.
+		declared, err := model.OntologySubgraphs(revised.OntologyTOML)
+		names := make([]string, 0, len(declared))
+		for _, s := range declared {
+			names = append(names, s.Name)
+		}
+		what := ""
+		var change ontologyagent.MembershipChange
+		switch {
+		case errors.As(ontologyagent.MembershipOnly(request.Definition, *revised), &change):
+			what = string(change)
+		case err != nil || !slices.Equal(names, slices.Sorted(maps.Keys(partition.Subgraphs))):
+			what = "subgraphs"
+		}
+		if what != "" {
+			log.From(ctx).Error("ontology revision: the split changed more than subgraphs",
+				"generation", gen.ID, "ontology", gen.OntologyID, "parent", parent.ID, "what", what)
+			splits.WithLabelValues("changed_more").Inc()
+			return out, permanent("the split changed more than subgraphs; nothing was stored", nil)
+		}
+	}
 	result.Definition = nil
 	out.report, err = json.Marshal(result)
 	if err != nil {
 		return out, permanent("could not encode revision findings", err)
 	}
 	if result.Status == ontologyagent.ReviseRefused {
+		if split {
+			splits.WithLabelValues("refused").Inc()
+			return out, permanent("the ontology agent refused this split; see findings", nil)
+		}
 		return out, permanent("the ontology agent refused these edits; see findings", nil)
 	}
 	if rev.DryRun {
+		if split {
+			splits.WithLabelValues("checked").Inc()
+		}
 		return out, nil
+	}
+	if split {
+		splits.WithLabelValues("created").Inc()
 	}
 	def.Rules = result.Rules
 	def.ParentVersionID = parent.ID

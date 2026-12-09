@@ -3,12 +3,15 @@ package ontologyagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/automation/suggest"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
 	"github.com/helixdb/helix-foundry/backend/sample"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -207,4 +210,130 @@ func TestReadersIgnoreSubgraphs(t *testing.T) {
 			t.Fatalf("split: %v, %v", got, err)
 		}
 	})
+}
+
+// A split differs from its parent in membership alone, both ways; any other
+// change to either file is not membership.
+func TestMembershipOnly(t *testing.T) {
+	before, after := splitSample(t)
+	whole := ReviseDefinition{OntologyTOML: before.OntologyTOML, MappingsTOML: before.MappingsTOML}
+	split := ReviseDefinition{OntologyTOML: after.OntologyTOML, MappingsTOML: after.MappingsTOML}
+	if err := MembershipOnly(whole, split); err != nil {
+		t.Fatal(err)
+	}
+	if err := MembershipOnly(split, whole); err != nil {
+		t.Fatal(err)
+	}
+	changed := func(of ReviseDefinition, old, new string, mappings bool) ReviseDefinition {
+		t.Helper()
+		text := &of.OntologyTOML
+		if mappings {
+			text = &of.MappingsTOML
+		}
+		if !strings.Contains(*text, old) {
+			t.Fatalf("no %q to change", old)
+		}
+		*text = strings.Replace(*text, old, new, 1)
+		return of
+	}
+	for name, tc := range map[string]struct {
+		revised ReviseDefinition
+		want    MembershipChange
+	}{
+		"a changed prop":   {changed(split, `segment = "string"`, `segment = "integer"`, false), MembershipOntology},
+		"a changed key":    {changed(split, `key = ["account_id"]`, `key = ["account_name"]`, false), MembershipOntology},
+		"a mapping byte":   {changed(split, "\n", "\n\n", true), MembershipMappings},
+		"a link's home":    {changed(split, "[links.on_plan]\n", "[links.on_plan]\nsubgraph = \"billing\"\n", false), MembershipOntology},
+		"a new top table":  {changed(split, "[subgraphs.billing]", "[layout]\nx = 1\n\n[subgraphs.billing]", false), MembershipOntology},
+		"a file not TOML":  {ReviseDefinition{OntologyTOML: "[types.Plan", MappingsTOML: split.MappingsTOML}, MembershipOntology},
+		"a type taken out": {changed(split, "[types.Plan]\n", "[types.Plan2]\n", false), MembershipOntology},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got MembershipChange
+			if err := MembershipOnly(whole, tc.revised); !errors.As(err, &got) || got != tc.want {
+				t.Fatalf("MembershipOnly = %v, want %s", err, tc.want)
+			}
+		})
+	}
+	// A parent that doesn't read proves nothing either.
+	if err := MembershipOnly(ReviseDefinition{OntologyTOML: "=", MappingsTOML: split.MappingsTOML}, split); !errors.Is(err, MembershipOntology) {
+		t.Fatalf("unreadable parent: %v", err)
+	}
+}
+
+func ExampleMembershipOnly() {
+	parent := ReviseDefinition{OntologyTOML: "[types.Plan]\nkey = [\"id\"]\n", MappingsTOML: "ontology = \"draft\"\n"}
+	split := ReviseDefinition{
+		OntologyTOML: "[subgraphs.billing]\ndescription = \"Plans.\"\n\n[types.Plan]\nsubgraph = \"billing\"\nkey = [\"id\"]\n",
+		MappingsTOML: parent.MappingsTOML,
+	}
+	fmt.Println(MembershipOnly(parent, split))
+	split.OntologyTOML = strings.Replace(split.OntologyTOML, `["id"]`, `["name"]`, 1)
+	fmt.Println(MembershipOnly(parent, split))
+	// Output:
+	// <nil>
+	// the revision changed ontology beyond subgraph membership
+}
+
+// A partition goes to the engine as the request's second arm: the definition
+// and the plan, and nothing a measurement needs.
+func TestRevisePartitionRequest(t *testing.T) {
+	_, after := splitSample(t)
+	partition := model.OntologyPartition{
+		Subgraphs: map[string]model.OntologySubgraphPlan{
+			"core":    {Description: "Accounts, their contacts and tickets, and what was said and promised to them.", Exports: []string{"Account"}},
+			"billing": {Description: "Plans, subscriptions and invoices.", Uses: []string{"core"}},
+			"usage":   {Description: "Each account's monthly product usage.", Uses: []string{"core"}},
+		},
+		Homes: model.OntologyHomes{Types: map[string]string{"Account": "core", "Plan": "billing"}, Rules: map[string]string{"renewal_due": "billing"}},
+	}
+	request := ReviseRequest{Definition: ReviseDefinition{OntologyTOML: after.OntologyTOML, MappingsTOML: after.MappingsTOML,
+		DraftJSON: string(after.Draft), QuestionsJSON: string(after.Questions)}, Change: partition}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contracttest.Validate(t, contracttest.Schema(t, "revise_request.json"), raw); err != nil {
+		t.Fatal(err)
+	}
+	var sent map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &sent)
+	if len(sent) != 2 || sent["definition"] == nil || sent["partition"] == nil {
+		t.Fatalf("sent %s", raw)
+	}
+	var back ReviseRequest
+	if err := json.Unmarshal(raw, &back); err != nil || !reflect.DeepEqual(back.Change, request.Change) || back.Definition != request.Definition {
+		t.Fatalf("read back %+v, %v", back, err)
+	}
+	// A partition measures nothing: an evaluation or columns beside it is refused.
+	for _, bad := range []ReviseRequest{
+		{Definition: request.Definition, Change: partition, Eval: &ReviseEval{Load: "load"}},
+		{Definition: request.Definition, Change: partition, Columns: map[string][]string{}},
+		{Definition: request.Definition},
+	} {
+		if raw, err := json.Marshal(bad); err == nil {
+			t.Fatalf("sent %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		`{"definition":{},"edits":[],"partition":{"subgraphs":{},"homes":{"types":{}}}}`,
+		`{"definition":{}}`,
+		`{"definition":{},"partition":{"subgraphs":{},"homes":{"types":{}}},"eval":{"load":"x"}}`,
+		`{"definition":{},"partition":{"subgraphs":{},"homes":{"types":{}}},"columns":{}}`,
+		`{"definition":{},"partition":{"subgraphs":{},"homes":{"types":{}},"origin":"user"}}`,
+	} {
+		var r ReviseRequest
+		if err := json.Unmarshal([]byte(raw), &r); err == nil {
+			t.Fatalf("read %s as %+v", raw, r)
+		}
+	}
+	// The schema refuses what the request type refuses to send.
+	for _, raw := range []string{
+		`{"definition":{"ontology_toml":"","mappings_toml":"","draft_json":"{}","questions_json":"[]"},"partition":{"subgraphs":{},"homes":{"types":{}}},"origin":"user"}`,
+		`{"definition":{"ontology_toml":"","mappings_toml":"","draft_json":"{}","questions_json":"[]"},"edits":[],"partition":{"subgraphs":{},"homes":{"types":{}}}}`,
+	} {
+		if err := contracttest.Validate(t, contracttest.Schema(t, "revise_request.json"), []byte(raw)); err == nil {
+			t.Fatalf("the schema accepted %s", raw)
+		}
+	}
 }

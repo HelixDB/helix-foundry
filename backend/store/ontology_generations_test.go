@@ -151,7 +151,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 			gen := newGeneration(suffix)
 			gen.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-"+suffix).ID
 			if revise {
-				gen.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+				gen.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 			}
 			return gen
 		}
@@ -314,7 +314,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.DeleteFoundryOntology(ctx, workspaceID, ontologyID, id26("GEN-DEL")))
 		revision := newGeneration("R")
-		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+		revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 		for _, gen := range []*model.OntologyGeneration{newGeneration("A"), revision} {
 			assert.ErrorIs(t, db.EnqueueOntologyGeneration(ctx, gen, perHour), store.ErrNotFound)
 			_, err := db.GetOntologyGeneration(ctx, ontologyID, gen.ID)

@@ -556,7 +556,8 @@ var generationStopToProto = map[foundrymodel.OntologyGenerationStop]foundryv1.On
 }
 
 // ontologyGenerationToProto answers gen; without evidence (see loadEvidence),
-// a revision's result is withheld, as it measures the ontology's load. Its
+// a revision's result is withheld, as it measures the ontology's load, but
+// never a split's, which measures nothing. Its
 // questions carry their answers once given; one waiting for them is
 // answered with defaults answerWait after they were asked. The agent's
 // session state never leaves.
@@ -577,10 +578,11 @@ func ontologyGenerationToProto(gen *foundrymodel.OntologyGeneration, evidence bo
 		out.Documents = append(out.Documents, &foundryv1.OntologyGenerationDocument{Id: d.ID, SetId: d.SetID})
 	}
 	if rev := gen.Input.Revise; rev != nil {
-		out.Revision = &foundryv1.OntologyRevision{ParentVersionId: rev.ParentVersionID, DryRun: rev.DryRun}
+		out.Revision = &foundryv1.OntologyRevision{ParentVersionId: rev.ParentVersionID, DryRun: rev.DryRun, Split: rev.Split()}
 		switch {
 		case len(gen.ReviseResult) == 0:
-		case evidence:
+		// A split's result measures no load: its findings are the plan's.
+		case evidence || rev.Split():
 			out.Revision.Result = &foundryv1.OntologyRevision_ResultJson{ResultJson: string(gen.ReviseResult)}
 		default:
 			out.Revision.Result = &foundryv1.OntologyRevision_ResultWithheld{ResultWithheld: true}

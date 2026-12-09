@@ -543,7 +543,7 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 	if len(req.GetEdits()) == 0 || len(req.GetEdits()) > 100 {
 		return nil, status.Error(codes.InvalidArgument, "provide 1 to 100 edits")
 	}
-	revision := &foundrymodel.OntologyRevision{ParentVersionID: parent.ID, DryRun: req.GetDryRun()}
+	var edits foundrymodel.OntologyEdits
 	seen := map[string]bool{}
 	bytes := 0
 	for _, e := range req.GetEdits() {
@@ -570,8 +570,9 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 		if bytes > 1<<20 {
 			return nil, status.Error(codes.InvalidArgument, "edit TOML exceeds 1 MiB")
 		}
-		revision.Edits = append(revision.Edits, edit)
+		edits = append(edits, edit)
 	}
+	revision := &foundrymodel.OntologyRevision{ParentVersionID: parent.ID, DryRun: req.GetDryRun(), Change: edits}
 	inputs, err := s.deps.DB.GetOntologyGeneration(ctx, o.ID, *parent.GenerationID)
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return nil, status.Error(codes.FailedPrecondition, "the parent generation is unavailable")

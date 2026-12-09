@@ -189,11 +189,14 @@ WHERE ((status='running' AND id <> ?)
 }
 
 // ontologyGenerationListColumns are ontologyGenerationColumns without what
-// can run to megabytes: a revision's edits (up to 1 MiB of TOML) and its
-// result (up to 3 MiB of cards), and without the tables a held turn read
-// (progress' $.resume). Lists poll, a hundred generations at a time,
-// so they stay small; GetOntologyGeneration has both.
-const ontologyGenerationListColumns = `id, workspace_id, ontology_id, status, goal, title, JSON_REMOVE(input, '$.revise.edits'), lease_owner,
+// can run to megabytes: a revision's edits (up to 1 MiB of TOML) or its
+// partition's plan (up to 256 KiB), and its result (up to 3 MiB of cards),
+// and without the tables a held turn read (progress' $.resume). A partition
+// keeps its key, so a listed revision still says it is a split. Lists poll,
+// a hundred generations at a time, so they stay small; GetOntologyGeneration
+// has both.
+const ontologyGenerationListColumns = `id, workspace_id, ontology_id, status, goal, title,
+       JSON_REMOVE(input, '$.revise.edits', '$.revise.partition.subgraphs', '$.revise.partition.homes'), lease_owner,
        lease_until, attempts, next_attempt_at, error, result_version_id, model, input_tokens, output_tokens, requested_by_user_id,
        created_at, started_at, finished_at, NULL, rounds, draft_rev, questions, asked_at, answers, JSON_REMOVE(progress, '$.resume'), ` +
 	generationContinuable + `, NULL`

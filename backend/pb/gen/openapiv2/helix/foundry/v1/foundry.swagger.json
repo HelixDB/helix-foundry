@@ -19331,7 +19331,11 @@
         },
         "resultWithheld": {
           "type": "boolean",
-          "description": "True in place of result_json for a caller who can't query the\nontology's database (database.query.read on its project): the result\nmeasures its load, so its cards, counts and findings are withheld."
+          "description": "True in place of result_json for a caller who can't query the\nontology's database (database.query.read on its project): the result\nmeasures its load, so its cards, counts and findings are withheld. A\nsplit's result measures no load and is never withheld."
+        },
+        "split": {
+          "type": "boolean",
+          "description": "True for a partition into subgraphs, false for edits; lists say it too."
         }
       },
       "description": "What a revision generation revises, and what came of it."

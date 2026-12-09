@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/BurntSushi/toml"
@@ -46,17 +47,136 @@ type ReviseEval struct {
 	Helix           HelixTarget     `json:"helix"`
 }
 
-// ReviseRequest is Revise's unary request. The agent owns edit
-// policy (including identifiers-only type edits), compilation and evaluation.
+// ReviseRequest is Revise's unary request: edits of the definition, or a
+// partition of it into subgraphs (contract 4.40.0, a oneOf of the two). The
+// agent owns edit policy (including identifiers-only type edits), the
+// partition's checks, compilation and evaluation. Its JSON is
+// {definition, edits, eval?, columns?} or {definition, partition}: a
+// partition measures nothing, so it takes no Eval or Columns.
 type ReviseRequest struct {
-	Definition ReviseDefinition    `json:"definition"`
-	Edits      model.OntologyEdits `json:"edits"`
-	Eval       *ReviseEval         `json:"eval,omitempty"`
+	Definition ReviseDefinition
+	// Change is model.OntologyEdits or a model.OntologyPartition.
+	Change model.OntologyChange
+	Eval   *ReviseEval
 	// Columns are the columns of each table the definition's mappings read,
 	// by source id (MappedColumns): the engine has no catalog, and refuses a
 	// mapping put that binds a column its table lacks, or one of a table
 	// whose columns aren't given, since a load would refuse that mapping.
-	Columns map[string][]string `json:"columns,omitempty"`
+	Columns map[string][]string
+}
+
+// reviseEditsRequest is the request's first arm on the wire.
+type reviseEditsRequest struct {
+	Definition ReviseDefinition    `json:"definition"`
+	Edits      model.OntologyEdits `json:"edits"`
+	Eval       *ReviseEval         `json:"eval,omitempty"`
+	Columns    map[string][]string `json:"columns,omitempty"`
+}
+
+// MarshalJSON writes the arm the change asks for; a partition with an
+// evaluation or columns, or a request with no change, is an error.
+func (r ReviseRequest) MarshalJSON() ([]byte, error) {
+	switch c := r.Change.(type) {
+	case model.OntologyEdits:
+		return json.Marshal(reviseEditsRequest{Definition: r.Definition, Edits: c, Eval: r.Eval, Columns: r.Columns})
+	case model.OntologyPartition:
+		if r.Eval != nil || r.Columns != nil {
+			return nil, fmt.Errorf("a partition is measured on nothing: it takes no eval or columns")
+		}
+		return json.Marshal(struct {
+			Definition ReviseDefinition        `json:"definition"`
+			Partition  model.OntologyPartition `json:"partition"`
+		}{r.Definition, c})
+	default:
+		return nil, fmt.Errorf("a revise request holds edits or a partition")
+	}
+}
+
+// UnmarshalJSON reads either arm, refusing both changes or neither, and a
+// partition beside eval or columns.
+func (r *ReviseRequest) UnmarshalJSON(raw []byte) error {
+	var fields struct {
+		reviseEditsRequest
+		Edits     json.RawMessage `json:"edits"`
+		Partition json.RawMessage `json:"partition"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	*r = ReviseRequest{Definition: fields.Definition, Eval: fields.Eval, Columns: fields.Columns}
+	switch {
+	case (fields.Edits == nil) == (fields.Partition == nil):
+		return fmt.Errorf("a revise request holds edits or a partition")
+	case fields.Partition != nil:
+		if r.Eval != nil || r.Columns != nil {
+			return fmt.Errorf("a partition is measured on nothing: it takes no eval or columns")
+		}
+		var p model.OntologyPartition
+		if err := json.Unmarshal(fields.Partition, &p); err != nil {
+			return err
+		}
+		r.Change = p
+	default:
+		var edits model.OntologyEdits
+		if err := json.Unmarshal(fields.Edits, &edits); err != nil {
+			return err
+		}
+		r.Change = edits
+	}
+	return nil
+}
+
+// MembershipChange is what a revised definition changed beyond subgraph
+// membership: MembershipMappings or MembershipOntology.
+type MembershipChange string
+
+const (
+	// MembershipMappings is mappings.toml, which a partition never changes.
+	MembershipMappings MembershipChange = "mappings"
+	// MembershipOntology is ontology.toml beyond its subgraphs and their
+	// members, or a file that doesn't read.
+	MembershipOntology MembershipChange = "ontology"
+)
+
+func (c MembershipChange) Error() string {
+	return "the revision changed " + string(c) + " beyond subgraph membership"
+}
+
+// MembershipOnly reports whether revised differs from parent in subgraph
+// membership alone, as a partition must: nil, or the MembershipChange that
+// says what else changed. mappings_toml must be byte-equal, and the two
+// ontology_toml files equal as TOML once the top-level subgraphs table and
+// the subgraph key of every types, relations, rules and constraints table are
+// removed. A file that doesn't read as TOML is a MembershipOntology change.
+func MembershipOnly(parent, revised ReviseDefinition) error {
+	if parent.MappingsTOML != revised.MappingsTOML {
+		return MembershipMappings
+	}
+	withoutMembership := func(text string) (map[string]any, error) {
+		var file map[string]any
+		if _, err := toml.Decode(text, &file); err != nil {
+			return nil, err
+		}
+		delete(file, "subgraphs")
+		for _, section := range []string{"types", "relations", "rules", "constraints"} {
+			tables, _ := file[section].(map[string]any)
+			for _, table := range tables {
+				if table, ok := table.(map[string]any); ok {
+					delete(table, "subgraph")
+				}
+			}
+		}
+		return file, nil
+	}
+	before, err := withoutMembership(parent.OntologyTOML)
+	if err != nil {
+		return MembershipOntology
+	}
+	after, err := withoutMembership(revised.OntologyTOML)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		return MembershipOntology
+	}
+	return nil
 }
 
 // MappedColumns are the columns of each connector table the mappings in
