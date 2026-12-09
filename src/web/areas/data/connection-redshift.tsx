@@ -2,6 +2,7 @@ import { useId } from "react";
 import { Copy, KeyRound, ShieldCheck } from "lucide-react";
 import type { S3ConnectorSetup } from "../../../shared/wfe";
 import { Button, cx } from "../../kit";
+import { External } from "./connection-guides";
 import { Policy, useCopy } from "./connection-s3";
 import {
   redshiftEndpoint,
@@ -223,13 +224,20 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO ${user};`
           )}
           <ol className="span2 dc-steps">
             <li>
-              In the IAM console, <strong>Create role</strong>, choose{" "}
-              <strong>Custom trust policy</strong> and paste this:
+              In the{" "}
+              <External href="https://console.aws.amazon.com/iam/">
+                IAM console
+              </External>
+              , open <strong>Roles</strong> › <strong>Create role</strong>,
+              choose <strong>Custom trust policy</strong>, paste this, and
+              create the role with no permissions:
               <Policy name="trust policy" json={s3TrustPolicy(setup)} />
             </li>
             <li>
-              <strong>Add permissions</strong>: give the role this inline
-              policy, which lets it get temporary credentials for{" "}
+              On the role’s <strong>Permissions</strong> tab, click{" "}
+              <strong>Add permissions</strong> ›{" "}
+              <strong>Create inline policy</strong> › <strong>JSON</strong> and
+              paste this policy, which lets it get temporary credentials for{" "}
               {endpoint?.serverless
                 ? "the workgroup"
                 : endpoint
