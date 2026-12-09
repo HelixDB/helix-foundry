@@ -259,10 +259,7 @@ describe("POST /remind", () => {
 
   it("names the visitor by a key of their address, for the backend's cap", async () => {
     const fetch = door(200, { next_send_at: "2026-11-11T09:00:00Z" });
-    await handleRemind(
-      form(GOOD, SITE, { "x-real-ip": "203.0.113.9" }),
-      HUMAN,
-    );
+    await handleRemind(form(GOOD, SITE, { "x-real-ip": "203.0.113.9" }), HUMAN);
     const [, init] = fetch.mock.calls[0] as unknown as [URL, RequestInit];
     const { client } = JSON.parse(String(init.body));
     expect(client).toMatch(/^[A-Za-z0-9_-]{22}$/);

@@ -1,10 +1,6 @@
 import { checkBotId } from "botid/server";
 import type { NextRequest } from "next/server";
-import {
-  formConfig,
-  handleRemind,
-  remindersConfig,
-} from "@/server/reminders";
+import { formConfig, handleRemind, remindersConfig } from "@/server/reminders";
 import type { RemindOffer } from "@/shared/reminders";
 
 export const dynamic = "force-dynamic";
