@@ -59,9 +59,11 @@ type pbiModel struct {
 	// DirectQuery source that is down does.
 	noCounts bool
 	// definition answers getDefinition: 0 is the operation's way, another
-	// status that status; definitionFails fails the operation.
+	// status that status; definitionFails fails the operation, and
+	// definitionRuns never ends it.
 	definition      int
 	definitionFails bool
+	definitionRuns  bool
 	tables          []*pbiTable
 	relationships   []pbiRelationship
 	measures        []map[string]any
@@ -91,6 +93,8 @@ type powerbiFake struct {
 	onQuery func(n int)
 	tokens  int
 	queries []string
+	// lists counts the listings of workspaces and of their models.
+	lists int
 }
 
 func newPowerBIFake(t *testing.T) (*powerbiFake, *powerbiKind) {
@@ -181,12 +185,14 @@ func (f *powerbiFake) serve(r *http.Request) (int, string, map[string]string) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
 	case r.Method == http.MethodGet && path == "/groups":
+		f.lists++
 		top, _ := strconv.Atoi(r.URL.Query().Get("$top"))
 		skip, _ := strconv.Atoi(r.URL.Query().Get("$skip"))
 		page := f.workspaces[min(skip, len(f.workspaces)):min(skip+top, len(f.workspaces))]
 		b, _ := json.Marshal(map[string]any{"value": append([]powerbiWorkspace{}, page...)})
 		return 200, string(b), nil
 	case r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "groups" && parts[2] == "datasets":
+		f.lists++
 		var list []map[string]any
 		for _, m := range f.models[parts[1]] {
 			list = append(list, map[string]any{"id": strings.ToUpper(m.id), "name": m.name, "createdDate": m.created, "isRefreshable": true,
@@ -243,6 +249,8 @@ func (f *powerbiFake) fabric(r *http.Request, path string) (int, string, map[str
 		switch {
 		case m == nil:
 			return 404, `{"errorCode":"ItemNotFound"}`, nil
+		case m.definition == http.StatusBadRequest:
+			return m.definition, `{"requestId":"r1","errorCode":"OperationNotSupportedForItem","message":"Operation not supported for requested item"}`, nil
 		case m.definition != 0:
 			return m.definition, `{"errorCode":"InsufficientPrivileges","message":"The caller does not have sufficient permissions"}`, nil
 		}
@@ -259,6 +267,9 @@ func (f *powerbiFake) fabric(r *http.Request, path string) (int, string, map[str
 		if len(parts) == 2 {
 			if m.definitionFails {
 				return 200, `{"status":"Failed","error":{"errorCode":"OperationFailed","message":"the model can't be exported"}}`, nil
+			}
+			if m.definitionRuns {
+				return 200, `{"status":"Running","percentComplete":50}`, nil
 			}
 			return 200, `{"status":"Succeeded","percentComplete":100}`, nil
 		}
@@ -756,6 +767,79 @@ func TestPowerBIRefusals(t *testing.T) {
 	})
 }
 
+// A sync discovers, then reads each table with Sync: they share the
+// discovery's sign-in and its listing of the workspaces and their models,
+// rather than each signing in and listing every workspace again.
+func TestPowerBIReadListsOnce(t *testing.T) {
+	f, k := newPowerBIFake(t)
+	f.workspaces = append(f.workspaces, powerbiWorkspace{ID: "aaaaaaaa-0000-0000-0000-000000000002", Name: "Ops"})
+	src := powerbiSource()
+	src.ForSync, src.ConnectorID = true, "conn_1"
+	d, err := k.Discover(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range d.Tables {
+		if _, err := k.Sync(context.Background(), src, table, &pbiRows{}); err != nil {
+			t.Fatalf("Sync %s = %v", table.Name, err)
+		}
+	}
+	// One workspaces listing and one models listing per workspace; one
+	// Power BI token and one Fabric token, for the measures' definition.
+	if len(d.Tables) != 4 || f.lists != 3 || f.tokens != 2 {
+		t.Fatalf("%d tables read with %d listings and %d tokens", len(d.Tables), f.lists, f.tokens)
+	}
+	// The next sync's Discover lists again, and so does another connector's read.
+	if _, err := k.Discover(context.Background(), src); err != nil || f.lists != 6 {
+		t.Fatalf("Discover = %v after %d listings", err, f.lists)
+	}
+	other := src
+	other.ConnectorID = "conn_2"
+	if _, err := k.Sync(context.Background(), other, Table{Name: powerbiModelsTable}, &pbiRows{}); err != nil || f.lists != 9 {
+		t.Fatalf("Sync = %v after %d listings", err, f.lists)
+	}
+}
+
+// A run holds the app's client and so its secret: a test of the connection
+// (a Discover not ForSync) keeps none, since no Sync reads after it, and a
+// sync's is dropped once its TTL is up, though nothing reads again.
+func TestPowerBIRunsAreNotKept(t *testing.T) {
+	f, k := newPowerBIFake(t)
+	src := powerbiSource()
+	src.ConnectorID = "conn_1"
+	held := func() int {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return len(k.runs)
+	}
+	if _, err := k.Discover(context.Background(), src); err != nil || held() != 0 {
+		t.Fatalf("a test's Discover = %v, keeping %d runs", err, held())
+	}
+	// A Sync after a test lists again, as a sync's own.
+	lists := f.lists
+	if _, err := k.Sync(context.Background(), src, Table{Name: powerbiModelsTable}, &pbiRows{}); err != nil || f.lists == lists {
+		t.Fatalf("Sync = %v after %d listings", err, f.lists)
+	}
+	k.mu.Lock()
+	k.runs = nil
+	k.mu.Unlock()
+	k.runTTL = 50 * time.Millisecond
+	src.ForSync = true
+	if _, err := k.Discover(context.Background(), src); err != nil || held() != 1 {
+		t.Fatalf("a sync's Discover = %v, keeping %d runs", err, held())
+	}
+	for deadline := time.Now().Add(5 * time.Second); held() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a sync's run outlived its TTL")
+		}
+	}
+	// Past it, a Sync lists again.
+	lists = f.lists
+	if _, err := k.Sync(context.Background(), src, Table{Name: powerbiModelsTable}, &pbiRows{}); err != nil || f.lists == lists {
+		t.Fatalf("Sync = %v after %d listings", err, f.lists)
+	}
+}
+
 func powerbiDiscovered(t *testing.T, k *powerbiKind, name string) Table {
 	t.Helper()
 	d, err := k.Discover(context.Background(), powerbiSource())
@@ -843,12 +927,45 @@ func TestPowerBISync(t *testing.T) {
 			t.Fatalf("Sync = %v, rows %v", err, measures.rows)
 		}
 	})
-	t.Run("fails the measures when Fabric fails the definition", func(t *testing.T) {
+	// One model whose definition Fabric refuses (a 400), fails or never
+	// finishes can't hold back the measures, or the tables read after them:
+	// its DAX is null, and every other model's is read.
+	t.Run("leaves a measure's DAX out of a model whose definition Fabric won't give", func(t *testing.T) {
+		for name, broken := range map[string]func(m *pbiModel){
+			"refused":      func(m *pbiModel) { m.definition = http.StatusBadRequest },
+			"failed":       func(m *pbiModel) { m.definitionFails = true },
+			"never ending": func(m *pbiModel) { m.definitionRuns = true },
+		} {
+			f, k := newPowerBIFake(t)
+			second := salesModel()
+			second.id = "99999999-2222-3333-4444-999999999999"
+			f.models[powerbiTestWS] = append(f.models[powerbiTestWS], second)
+			broken(f.models[powerbiTestWS][0])
+			measures := &pbiRows{}
+			if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, measures); err != nil || len(measures.rows) != 4 ||
+				!strings.Contains(measures.rows[0], `"expression":null`) || !strings.Contains(measures.rows[0], `"model_id":"11111111-2222-3333-4444-555555555555"`) ||
+				!strings.Contains(measures.rows[2], `"expression":"SUM(\n  Orders[Amount]\n)"`) {
+				t.Fatalf("%s: Sync = %v, rows %v", name, err, measures.rows)
+			}
+		}
+	})
+	t.Run("fails the measures when Fabric fails the read itself", func(t *testing.T) {
 		f, k := newPowerBIFake(t)
-		f.models[powerbiTestWS][0].definitionFails = true
+		f.models[powerbiTestWS][0].definition = http.StatusServiceUnavailable
 		if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, &pbiRows{}); err == nil ||
-			!strings.Contains(err.Error(), "the model can't be exported") {
+			errors.Is(err, errPowerBIDefinition) {
 			t.Fatalf("Sync = %v", err)
+		}
+	})
+	t.Run("says what Fabric's refusal says", func(t *testing.T) {
+		_, k := newPowerBIFake(t)
+		c, _ := k.client(powerbiSource())
+		err := c.status(http.StatusBadRequest, []byte(`{"requestId":"r1","errorCode":"OperationNotSupportedForItem","message":"Operation not supported for requested item"}`), "x")
+		if !strings.Contains(err.Error(), "Operation not supported for requested item") {
+			t.Fatalf("status = %v", err)
+		}
+		if err := c.status(http.StatusBadRequest, []byte(`{"errorCode":"OperationNotSupportedForItem"}`), "x"); !strings.Contains(err.Error(), "OperationNotSupportedForItem") {
+			t.Fatalf("status = %v", err)
 		}
 	})
 	t.Run("reads no definition when INFO.VIEW gives the DAX", func(t *testing.T) {

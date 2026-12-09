@@ -174,6 +174,36 @@ func TestStripeConnector(t *testing.T) {
 			}
 		}
 	})
+	// Discover sends every probe at once: one rate limited, or one 5xx, is
+	// retried, not a failed test or sync.
+	t.Run("retries a rate-limited probe", func(t *testing.T) {
+		noBackoff(t)
+		var mu sync.Mutex
+		answered := map[string]int{}
+		routes := map[string]func(*http.Request) (int, string){}
+		for _, path := range append(uniqueValues(stripeListPaths), stripeEventsPath) {
+			path, _, _ = strings.Cut(path, "?")
+			routes[path] = func(*http.Request) (int, string) {
+				mu.Lock()
+				defer mu.Unlock()
+				answered[path]++
+				switch {
+				case path == "/v1/customers" && answered[path] == 1:
+					return http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error"}}`
+				case path == "/v1/payouts" && answered[path] == 1:
+					return http.StatusServiceUnavailable, `{}`
+				}
+				return http.StatusOK, `{"data":[],"has_more":false}`
+			}
+		}
+		d, err := kindOf(t, catalogFor(routeServer(t, routes)), "stripe").Discover(context.Background(), Source{Secret: "sk_test_abc"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Tables) != len(stripeObjects) || answered["/v1/customers"] != 2 || answered["/v1/payouts"] != 2 {
+			t.Fatalf("tables = %v, answered = %v", tableNames(d), answered)
+		}
+	})
 	t.Run("a rejected key fails the test", func(t *testing.T) {
 		api := newAPIServer(t, map[string]int{"/v1/customers": http.StatusUnauthorized}, nil)
 		_, err := kindOf(t, catalogFor(api.url), "stripe").Discover(context.Background(), Source{Secret: "sk_test_abc"})

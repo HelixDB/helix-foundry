@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -573,6 +574,22 @@ func (d *documents) Held(name, externalID string) (string, bool) {
 	}
 	held, ok := s.held[externalID]
 	return held.Version, ok
+}
+
+// keep has a full read of table keep what its streams hold of a stored row
+// the read kept (connector.RowKeeper), by the row's key: as offered at the
+// held version, counted against no cap, so finish removes none of it.
+func (d *documents) keep(table string, fields map[string]json.RawMessage) {
+	for _, s := range d.tables[table] {
+		var externalID string
+		if s.reading != readingFull || json.Unmarshal(fields[s.key], &externalID) != nil {
+			continue
+		}
+		if _, ok := s.held[externalID]; ok && !s.seen[externalID] {
+			s.seen[externalID] = true
+			d.count("kept", 1)
+		}
+	}
 }
 
 func (d *documents) Paused(name string) bool {

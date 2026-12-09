@@ -392,6 +392,7 @@ func (h *slackHeldRows) Write(row map[string]any) error {
 	channel, _ := row["channel_id"].(string)
 	day, _ := row["day"].(string)
 	text, _ := row["text"].(string)
+	attached, _ := row["attached_text"].(string)
 	switch {
 	case day < h.from:
 		return nil
@@ -402,7 +403,7 @@ func (h *slackHeldRows) Write(row map[string]any) error {
 		h.rows[channel] = map[string][]map[string]any{}
 	}
 	h.rows[channel][day] = append(h.rows[channel][day], row)
-	if h.bytes += len(text) + slackMessageOverhead; h.bytes <= slackHeldBytes {
+	if h.bytes += len(text) + len(attached) + slackMessageOverhead; h.bytes <= slackHeldBytes {
 		return nil
 	}
 	h.through = true

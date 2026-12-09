@@ -1022,7 +1022,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 			if i := slices.IndexFunc(written, func(t connector.Table) bool { return t.Name == table.Name }); i >= 0 {
 				got = written[i]
 			}
-			if err := r.publishFull(ctx, table, got, writers[table.Name].Writer); err != nil {
+			if err := r.publishFull(ctx, table, got, writers[table.Name]); err != nil {
 				return err
 			}
 		}
@@ -1031,11 +1031,18 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 	return nil
 }
 
-// passWriter is a table's snapshot in a pass, keeping the error that
-// stopped it, so a limit names its table.
+// passWriter is a table's snapshot in a full read, keeping the error that
+// stopped it, so a limit names its table, and what of its stored rows the
+// kind keeps (connector.RowKeeper), which publishFull copies in.
 type passWriter struct {
 	*snapshot.Writer
-	err error
+	err  error
+	kept []snapshot.Where
+}
+
+func (w *passWriter) KeepWhere(column string, value any) error {
+	w.kept = append(w.kept, snapshot.Where{Column: column, Value: value})
+	return nil
 }
 
 func (w *passWriter) Write(row map[string]any) error { return w.keep(w.Writer.Write(row)) }
@@ -1160,11 +1167,12 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 		return err
 	}
+	pw := &passWriter{Writer: w}
 	var written connector.Table
 	if kind, ok := r.kind.(connector.DocumentKind); ok && r.docs.carries(table.Name) {
-		written, err = kind.SyncDocuments(ctx, src, table, w, r.docs)
+		written, err = kind.SyncDocuments(ctx, src, table, pw, r.docs)
 	} else {
-		written, err = r.kind.Sync(ctx, src, table, w)
+		written, err = r.kind.Sync(ctx, src, table, pw)
 	}
 	if limit := r.limitFailure(table.Name, err, tableOverInFull); limit != nil && r.docs.err == nil {
 		return r.failTable(ctx, limit)
@@ -1172,14 +1180,24 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if err := r.readFailure(err); err != nil {
 		return err
 	}
-	return r.publishFull(ctx, table, written, w)
+	return r.publishFull(ctx, table, written, pw)
 }
 
-// publishFull hashes a table read in full, finishes its streams' documents
-// against the hashes, and compares it with its snapshot: a table that did
-// not change keeps it, one that did publishes a new one.
-func (r *run) publishFull(ctx context.Context, table, written connector.Table, w *snapshot.Writer) error {
+// publishFull copies in the stored rows the read kept (keepRows), hashes a
+// table read in full, finishes its streams' documents against the hashes,
+// and compares it with its snapshot: a table that did not change keeps it,
+// one that did publishes a new one.
+func (r *run) publishFull(ctx context.Context, table, written connector.Table, pw *passWriter) error {
 	s := r.s
+	if err := r.keepRows(ctx, table.Name, pw); err != nil {
+		// Kept rows that take the table over a limit fail it alone: its
+		// snapshot stays and nothing is published.
+		if limit := (*tableFailure)(nil); errors.As(err, &limit) {
+			return r.failTable(ctx, limit)
+		}
+		return err
+	}
+	w := pw.Writer
 	pairs, err := w.Hash(written.PrimaryKey)
 	if err != nil {
 		return retryable(fmt.Errorf("hash table %s: %w", table.Name, err))
@@ -1236,6 +1254,29 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, w
 		}
 	}
 	return r.publish(ctx, row, w, batch, file)
+}
+
+// keepRows copies into pw the rows of table's last snapshot that its read
+// kept (connector.RowKeeper), byte for byte, and keeps the documents those
+// rows carry (documents.keep). A table with no snapshot keeps none.
+func (r *run) keepRows(ctx context.Context, table string, pw *passWriter) error {
+	prev := r.previous[table]
+	if len(pw.kept) == 0 || prev == nil || prev.S3Key == "" {
+		return nil
+	}
+	prevPath, err := snapshot.Download(ctx, r.s.Snapshots, prev.S3Key, r.s.TempDir)
+	if err != nil {
+		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))
+	}
+	defer func() { _ = os.Remove(prevPath) }() // best-effort: scratch file
+	err = snapshot.Keep(prevPath, pw.kept, pw.Writer, func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) })
+	if limit := r.limitFailure(table, err, tableOverInFull); limit != nil {
+		return limit
+	}
+	if err != nil {
+		return retryable(fmt.Errorf("keep the stored rows of %s: %w", table, err))
+	}
+	return nil
 }
 
 func (r *run) batch(table string, kind model.ConnectorChangeKind) *model.ConnectorChangeBatch {

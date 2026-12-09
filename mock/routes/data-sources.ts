@@ -1199,6 +1199,7 @@ const slackObjects = [
       "bot_id",
       "subtype",
       "text",
+      "attached_text",
       "sent_at",
       "edited_at",
       "reply_count",

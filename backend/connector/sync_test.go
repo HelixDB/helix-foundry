@@ -115,6 +115,48 @@ func TestStripeSync(t *testing.T) {
 	})
 }
 
+// Every top-level time an invoice or product carries reads as ISO 8601, as
+// created does, and an invoice's status transitions get columns of their own.
+func TestStripeTimestamps(t *testing.T) {
+	const at, iso = 1700000000, "2023-11-14T22:13:20.000Z"
+	invoices, _ := stripeObject("invoices")
+	invoice := normalizeStripe(invoices, map[string]any{
+		"id": "in_1", "object": "invoice", "created": float64(at), "effective_at": float64(at),
+		"next_payment_attempt": float64(at), "automatically_finalizes_at": float64(at), "due_date": nil,
+		"status_transitions": map[string]any{"finalized_at": float64(at), "paid_at": float64(at),
+			"marked_uncollectible_at": nil, "voided_at": nil},
+	})
+	for _, field := range []string{"created", "effective_at", "next_payment_attempt", "automatically_finalizes_at", "finalized_at", "paid_at"} {
+		if invoice[field] != iso {
+			t.Errorf("invoice %s = %v, want %s", field, invoice[field], iso)
+		}
+	}
+	for _, field := range []string{"due_date", "marked_uncollectible_at", "voided_at"} {
+		if v, set := invoice[field]; !set || v != nil {
+			t.Errorf("invoice %s = %v (set %v), want null", field, v, set)
+		}
+	}
+	if _, kept := invoice["status_transitions"].(map[string]any); !kept {
+		t.Errorf("status_transitions = %v, want it kept", invoice["status_transitions"])
+	}
+	// An invoice whose transitions are missing still has every column, null.
+	bare := normalizeStripe(invoices, map[string]any{"id": "in_2"})
+	for _, field := range stripeInvoiceTransitions {
+		if v, set := bare[field]; !set || v != nil {
+			t.Errorf("bare invoice %s = %v (set %v), want null", field, v, set)
+		}
+	}
+	products, _ := stripeObject("products")
+	product := normalizeStripe(products, map[string]any{"id": "prod_1", "created": float64(at), "updated": float64(at)})
+	if product["updated"] != iso || product["created"] != iso {
+		t.Errorf("product = %v, want created and updated as %s", product, iso)
+	}
+	// Only an invoice gets transition columns.
+	if _, set := product["paid_at"]; set {
+		t.Errorf("product = %v, want no paid_at", product)
+	}
+}
+
 func TestWorkOSSync(t *testing.T) {
 	t.Run("pages with the after cursor", func(t *testing.T) {
 		url := routeServer(t, map[string]func(*http.Request) (int, string){

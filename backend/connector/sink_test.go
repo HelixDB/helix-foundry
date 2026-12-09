@@ -2,10 +2,19 @@ package connector
 
 import (
 	"encoding/json"
+	"fmt"
 )
 
 // rowSink collects synced rows as decoded maps.
-type rowSink struct{ rows []map[string]any }
+type rowSink struct {
+	rows []map[string]any
+	kept []string // what KeepWhere kept, as column=value
+}
+
+func (s *rowSink) KeepWhere(column string, value any) error {
+	s.kept = append(s.kept, fmt.Sprint(column, "=", value))
+	return nil
+}
 
 func (s *rowSink) Write(row map[string]any) error {
 	// Round-trip through JSON so assertions see what lands in the snapshot.

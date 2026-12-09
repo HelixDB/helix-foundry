@@ -279,6 +279,42 @@ func TestStripeChanges(t *testing.T) {
 		}
 	})
 
+	// customer.discount.* events name a discount, and Stripe sends none for
+	// what it is applied to: its customer, and its subscription when it has
+	// one, are read again, and a deleted discount deletes neither.
+	t.Run("reads a discount's customer and subscription again", func(t *testing.T) {
+		var mu sync.Mutex
+		fetched := map[string]int{}
+		object := func(kind string) func(*http.Request) (int, string) {
+			return func(r *http.Request) (int, string) {
+				mu.Lock()
+				defer mu.Unlock()
+				fetched[r.URL.Path]++
+				id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+				return http.StatusOK, fmt.Sprintf(`{"id":%q,"object":%q,"discount":null}`, id, kind)
+			}
+		}
+		url := routeServer(t, map[string]func(*http.Request) (int, string){
+			"/v1/events": func(*http.Request) (int, string) {
+				return http.StatusOK, `{"data":[` +
+					event("evt_2", "customer.discount.deleted", "discount", "di_2", 102, `,"customer":"cus_2","subscription":null`) + `,` +
+					event("evt_1", "customer.discount.created", "discount", "di_1", 101, `,"customer":"cus_1","subscription":"sub_1"`) +
+					`],"has_more":false}`
+			},
+			"/v1/customers/cus_1":     object("customer"),
+			"/v1/customers/cus_2":     object("customer"),
+			"/v1/subscriptions/sub_1": object("subscription"),
+		})
+		changes := &eventChanges{}
+		if _, err := reader(t, url).Changes(ctx, source, tables("customers", "subscriptions"), cursorAt("evt_0", recent), changes); err != nil {
+			t.Fatal(err)
+		}
+		assertCalls(t, changes, "upsert customers cus_1", "upsert customers cus_2", "upsert subscriptions sub_1")
+		if len(fetched) != 3 {
+			t.Fatalf("fetches = %v, want each customer and the subscription once", fetched)
+		}
+	})
+
 	// Line items have no events: an invoice's change, or its invoice items',
 	// lists its lines again, from their own endpoint when the embedded list is truncated.
 	t.Run("replaces a changed invoice's lines", func(t *testing.T) {

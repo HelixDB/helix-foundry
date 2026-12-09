@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"golang.org/x/time/rate"
@@ -94,6 +95,11 @@ var m365DocsSkipped = promauto.NewCounter(prometheus.CounterOpts{
 	Help: "Microsoft 365 files a sync left as their sets hold them because Graph failed to give them; the next sync tries again.",
 })
 
+var m365DrivesSkipped = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "foundry_connector_microsoft365_drives_skipped_total",
+	Help: "Microsoft 365 sites, OneDrives and document libraries a read left out because Graph refused (403) or locked (423) them.",
+})
+
 var (
 	// m365SiteIDRE is a site's Graph id: its host, site collection id and web id.
 	m365SiteIDRE = regexp.MustCompile(`^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$`)
@@ -149,6 +155,8 @@ var (
 	errM365Denied = errors.New("microsoft365: denied")
 	// errM365Gone is a 404: the object is gone, or never was.
 	errM365Gone = errors.New("microsoft365: not found")
+	// errM365Locked is a 423: an admin locked the site or OneDrive.
+	errM365Locked = errors.New("microsoft365: locked")
 	// errM365Unreachable is a request Graph gave no answer to, or a server
 	// error after the retries.
 	errM365Unreachable = errors.New("microsoft365: no answer")
@@ -390,8 +398,8 @@ func m365Throttled(retryAfter string) error {
 
 // status says what an answer other than a success means for what, an
 // object the app reads under the permission need: a 403 is errM365Denied,
-// worded as the permission to grant; a 404 errM365Gone; a 410
-// errM365DeltaGone.
+// worded as the permission to grant; a 404 errM365Gone; a 423
+// errM365Locked; a 410 errM365DeltaGone.
 func (c *m365Client) status(status int, body []byte, what, need string) error {
 	if status < 300 {
 		return nil
@@ -401,12 +409,20 @@ func (c *m365Client) status(status int, body []byte, what, need string) error {
 	}
 	_ = json.Unmarshal(body, &answer) // an answer without one is judged by its status
 	switch {
+	case status == http.StatusUnauthorized && strings.Contains(answer.Error.Message, "roles claim"):
+		// Entra issues a token without roles to an app whose permissions
+		// were added but never consented to, and Graph refuses it: "Either
+		// scp or roles claim need to be present in the token."
+		return refused(nil, "the app has no Microsoft Graph application permission with admin consent; in Microsoft Entra, open the app's "+
+			"API permissions, click Grant admin consent for your organization, then test again")
 	case status == http.StatusUnauthorized:
 		return refused(nil, "Microsoft Graph refused the app's access token for %s; try again", what)
 	case status == http.StatusForbidden:
 		return refused(errM365Denied, "the app may not read %s; grant it the %s application permission with admin consent, then test again", what, need)
 	case status == http.StatusNotFound:
 		return refused(errM365Gone, "Microsoft Graph has no %s", what)
+	case status == http.StatusLocked:
+		return refused(errM365Locked, "an admin locked %s in Microsoft 365, so it can't be read", what)
 	case status == http.StatusGone:
 		return refused(errM365DeltaGone, "Microsoft Graph no longer holds the changes of %s; try again", what)
 	case status >= 500:
@@ -452,7 +468,7 @@ func (c *m365Client) pagesWith(ctx context.Context, target, what, need string, e
 			return "", err
 		}
 		if err := c.status(status, body, what, need); err != nil {
-			if page > 0 && (errors.Is(err, errM365Denied) || errors.Is(err, errM365Gone)) {
+			if page > 0 && (m365Unreadable(err) || errors.Is(err, errM365Gone)) {
 				return "", refused(nil, "Microsoft Graph stopped listing %s part way through; try again", what)
 			}
 			return "", err
@@ -855,8 +871,8 @@ func (c *m365Client) sites(ctx context.Context) ([]m365Site, string, error) {
 // neither document libraries nor hidden nor SharePoint's own, with their
 // columns, as tables named list_<name>__<digest of site and list id>, which
 // no other list's takes. Lists past m365MaxLists, in site then name order,
-// are left without columns, in overLists. A site whose lists are refused,
-// or gone since it was listed, has none.
+// are left without columns, in overLists. A site whose lists are refused
+// or locked, or gone since it was listed, has none.
 func (c *m365Client) listing(ctx context.Context, withLists bool) (m365Listing, error) {
 	var l m365Listing
 	var err error
@@ -890,7 +906,7 @@ func (c *m365Client) listing(ctx context.Context, withLists bool) (m365Listing, 
 				return nil
 			})
 		switch {
-		case errors.Is(err, errM365Denied), errors.Is(err, errM365Gone):
+		case m365Unreadable(err), errors.Is(err, errM365Gone):
 			continue
 		case err != nil:
 			return m365Listing{}, err
@@ -961,7 +977,7 @@ func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error)
 			return nil
 		})
 	switch {
-	case errors.Is(err, errM365Denied), errors.Is(err, errM365Gone):
+	case m365Unreadable(err), errors.Is(err, errM365Gone):
 		return li, nil // its items are refused too; a sync says so
 	}
 	return li, err
@@ -1139,9 +1155,19 @@ func (k *m365Kind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		}
 	}
 	if rows["drives"] != nil || rows["files"] != nil {
-		drives, err := c.drives(ctx, l.sites, users)
+		drives, unreadable, err := c.drives(ctx, l.sites, users)
 		if err != nil {
 			return written, err
+		}
+		// A site unreadable this time keeps its libraries' rows and documents.
+		for _, site := range unreadable {
+			for _, name := range []string{"drives", "files"} {
+				if w := rows[name]; w != nil {
+					if err := keepWhere(w, "site_id", site); err != nil {
+						return written, err
+					}
+				}
+			}
 		}
 		if w := rows["drives"]; w != nil {
 			for _, d := range drives {
@@ -1219,9 +1245,13 @@ func (c *m365Client) users(ctx context.Context) ([]m365User, error) {
 
 // drives are each site's document libraries, then each enabled member's
 // OneDrive when on (a user without one, never signed in or unlicensed, has
-// none), each once, read in batches.
-func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365User) ([]m365Drive, error) {
-	var drives []m365Drive
+// none), each once, read in batches. A site or OneDrive Graph refuses or
+// an admin locked is left out (m365Skipping), unless every one is; unreadable
+// are the sites left out so, whose rows a full read keeps.
+//
+// A OneDrive left out so keeps nothing: Graph gives no id of a drive it
+// refuses, so its files can't be told apart.
+func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365User) (drives []m365Drive, unreadable []string, _ error) {
 	seen := map[string]bool{}
 	add := func(d m365Drive) {
 		if !seen[d.ID] {
@@ -1229,6 +1259,7 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 			drives = append(drives, d)
 		}
 	}
+	skipping := m365Skipping{what: "sites"}
 	for _, s := range sites {
 		_, err := c.pages(ctx, "/sites/"+s.ID+"/drives?$select="+m365DriveFields, "the document libraries of site "+s.ID, m365SitesPermission,
 			func(raw json.RawMessage) error {
@@ -1240,12 +1271,19 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 				add(d)
 				return nil
 			})
-		if err != nil && !errors.Is(err, errM365Gone) {
-			return nil, err
+		switch {
+		case err == nil:
+		case !skipping.skip(err):
+			return nil, nil, err
+		case m365Unreadable(err):
+			unreadable = append(unreadable, s.ID)
 		}
 	}
+	if err := skipping.done(ctx, len(sites)); err != nil {
+		return nil, nil, err
+	}
 	if !c.settings.OneDrive {
-		return drives, nil
+		return drives, unreadable, nil
 	}
 	var targets []string
 	for _, u := range users {
@@ -1254,9 +1292,10 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 		}
 	}
 	found := make([]*m365Drive, len(targets))
+	oneDrives := m365Skipping{what: "OneDrives"}
 	err := c.batch(ctx, targets, func(i, status int, body json.RawMessage) error {
 		switch err := c.status(status, body, "a user's OneDrive", m365FilesPermission); {
-		case errors.Is(err, errM365Gone):
+		case oneDrives.skip(err):
 			return nil
 		case err != nil:
 			return err
@@ -1273,7 +1312,58 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 			add(*d)
 		}
 	}
-	return drives, err
+	if err == nil {
+		err = oneDrives.done(ctx, len(targets))
+	}
+	return drives, unreadable, err
+}
+
+// m365Unreadable is a site, drive or OneDrive Graph refused (403: one
+// whose access an admin restricted to a group) or that an admin locked (423).
+func m365Unreadable(err error) bool {
+	return errors.Is(err, errM365Denied) || errors.Is(err, errM365Locked)
+}
+
+// m365Skipping counts the sites or drives a read leaves out: gone since
+// they were listed (404), with nothing to read, or unreadable, so that one
+// can't fail the read of every other. When every one that isn't gone is
+// unreadable, the app itself lacks the permission, and the first refusal
+// fails the read.
+type m365Skipping struct {
+	what          string
+	skipped, gone int
+	first         error
+}
+
+// skip reports whether err leaves its site or drive out, gone or
+// unreadable, and counts it.
+func (s *m365Skipping) skip(err error) bool {
+	switch {
+	case errors.Is(err, errM365Gone):
+		s.gone++
+		return true
+	case !m365Unreadable(err):
+		return false
+	}
+	if s.skipped++; s.first == nil {
+		s.first = err
+	}
+	return true
+}
+
+// done is the first refusal when every one of the read's total that isn't
+// gone was refused, else nil, logging those left out.
+func (s *m365Skipping) done(ctx context.Context, total int) error {
+	switch {
+	case s.skipped == 0:
+		return nil
+	case s.skipped == total-s.gone:
+		return s.first
+	}
+	m365DrivesSkipped.Add(float64(s.skipped))
+	log.From(ctx).Warn("microsoft365: left out what Graph refused or an admin locked", "what", s.what, "skipped", s.skipped, "of", total,
+		"err", s.first)
+	return nil
 }
 
 // driveItems lists every item of drive with a delta query from its start,
@@ -1357,6 +1447,7 @@ func (p m365Paths) folder(id string, depth int) any {
 // keeps the first it is offered up to its cap.
 func (c *m365Client) files(ctx context.Context, drives []m365Drive, w RowWriter, docs DocumentWriter) error {
 	var listed []m365Doc
+	skipping := m365Skipping{what: "drives"}
 	for _, drive := range drives {
 		_, err := c.driveItems(ctx, drive, func(it m365Item, path any) error {
 			row, doc := m365File(drive, it, path)
@@ -1365,12 +1456,19 @@ func (c *m365Client) files(ctx context.Context, drives []m365Drive, w RowWriter,
 			}
 			return w.Write(row)
 		})
-		if errors.Is(err, errM365Gone) {
-			continue // deleted since the drives were listed
-		}
-		if err != nil {
+		switch {
+		case err == nil:
+		case !skipping.skip(err):
 			return err
+		case m365Unreadable(err):
+			// Unreadable this time, not deleted: its rows and documents stay.
+			if err := keepWhere(w, "drive_id", drive.ID); err != nil {
+				return err
+			}
 		}
+	}
+	if err := skipping.done(ctx, len(drives)); err != nil {
+		return err
 	}
 	slices.SortStableFunc(listed, func(a, b m365Doc) int { return b.modified.Compare(a.modified) })
 	fetcher := m365Fetcher{c: c, docs: docs}
@@ -1521,25 +1619,55 @@ func (c *m365Client) groups(ctx context.Context, groups, members RowWriter) erro
 	if err != nil || members == nil {
 		return err
 	}
-	for _, id := range ids {
-		_, err := c.pages(ctx, "/groups/"+m365Escape(id)+"/members?$top=999&$select=id,displayName,mail,userPrincipalName",
-			"the members of group "+id, m365GroupsPermission, func(raw json.RawMessage) error {
-				var m struct {
-					Type                                 string `json:"@odata.type"`
-					ID, DisplayName, Mail, PrincipalName string
-				}
-				if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
-					return fmt.Errorf("microsoft365 group %s: a listed member has no id", id)
-				}
-				return members.Write(map[string]any{"group_id": id, "member_id": m.ID,
-					"member_type":  nilIfEmpty(strings.TrimPrefix(m.Type, "#microsoft.graph.")),
-					"display_name": nilIfEmpty(m.DisplayName), "email": googleEmail(cmp.Or(m.Mail, m.PrincipalName))})
-			})
-		if err != nil && !errors.Is(err, errM365Gone) {
+	// Each group's first page of members comes in a JSON batch of
+	// m365BatchSize groups, not a request of its own; a group with more
+	// members pages on from its next link.
+	targets := make([]string, len(ids))
+	for i, id := range ids {
+		targets[i] = "/groups/" + m365Escape(id) + "/members?$top=999&$select=id,displayName,mail,userPrincipalName"
+	}
+	return c.batch(ctx, targets, func(i, status int, body json.RawMessage) error {
+		id, what := ids[i], "the members of group "+ids[i]
+		write := func(raw json.RawMessage) error {
+			var m struct {
+				Type                                 string `json:"@odata.type"`
+				ID, DisplayName, Mail, PrincipalName string
+			}
+			if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
+				return fmt.Errorf("microsoft365 group %s: a listed member has no id", id)
+			}
+			return members.Write(map[string]any{"group_id": id, "member_id": m.ID,
+				"member_type":  nilIfEmpty(strings.TrimPrefix(m.Type, "#microsoft.graph.")),
+				"display_name": nilIfEmpty(m.DisplayName), "email": googleEmail(cmp.Or(m.Mail, m.PrincipalName))})
+		}
+		switch err := c.status(status, body, what, m365GroupsPermission); {
+		case errors.Is(err, errM365Gone):
+			return nil // deleted since the groups were listed
+		case err != nil:
 			return err
 		}
-	}
-	return nil
+		var page struct {
+			Value []json.RawMessage `json:"value"`
+			Next  string            `json:"@odata.nextLink"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil || page.Value == nil {
+			return fmt.Errorf("microsoft365 %s: the answer is not a page of items", what)
+		}
+		for _, raw := range page.Value {
+			if string(raw) == "null" {
+				return fmt.Errorf("microsoft365 %s: a page lists a null item", what)
+			}
+			if err := write(raw); err != nil {
+				return err
+			}
+		}
+		if page.Next == "" {
+			return nil
+		}
+		// A later page that fails fails the read: the group's members would be partial.
+		_, err := c.pages(ctx, page.Next, what, m365GroupsPermission, write)
+		return err
+	})
 }
 
 // listItems lists li's items with their fields into w, every column of its
