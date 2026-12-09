@@ -2312,10 +2312,9 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     }),
   ).toHaveCount(0);
 
-  // Sync again from its menu; while it runs, a second sync and deleting are
-  // refused.
-  await page.getByRole("button", { name: "Connection actions" }).click();
-  await page.getByRole("menuitem", { name: "Sync now" }).click();
+  // Not paused, Sync now stays in the header; while it runs, a second sync
+  // and deleting are refused.
+  await header(page).getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByRole("button", { name: "Syncing…" })).toBeDisabled();
   const id = new URL(page.url()).pathname.split("/").pop()!;
   const again = await page.request.post(
