@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeClickHouse is a ClickHouse server's HTTP interface as the kind uses
@@ -423,6 +424,53 @@ func TestClickHouseDiscover(t *testing.T) {
 			}
 		})
 	}
+	// A refusal that may pass, a busy server or a limit, says nothing of
+	// the view: the discovery fails as the read would, and is retried.
+	for _, tc := range []struct{ name, code, body string }{
+		{"a busy server", "202", "Code: 202. DB::Exception: Too many simultaneous queries. Maximum: 100. (TOO_MANY_SIMULTANEOUS_QUERIES)"},
+		{"a limit", "159", "Code: 159. DB::Exception: Timeout exceeded: elapsed 30.1 seconds, maximum: 30. (TIMEOUT_EXCEEDED)"},
+	} {
+		t.Run("a view's probe meets "+tc.name, func(t *testing.T) {
+			f := viewsClickHouse()
+			f.fail = func(statement string) (int, string, string) {
+				if strings.Contains(statement, "FROM `shop`.`recent` LIMIT 0") {
+					return http.StatusInternalServerError, tc.code, tc.body
+				}
+				return 0, "", ""
+			}
+			k, settings := f.serve(t)
+			src := chSource(t, k, settings, nil)
+			src.ForSync = true
+			d, err := k.Discover(ctx, src)
+			var refusal *RefusedError
+			if !errors.As(err, &refusal) {
+				t.Fatalf("Discover = %+v, %v; want a refusal", d, err)
+			}
+		})
+	}
+	// A sync's view probes share a budget: a view slow to plan is left to
+	// its read, and the discovery still lists it.
+	t.Run("a sync's view probes run out of time", func(t *testing.T) {
+		defer func(was time.Duration) { clickhouseSyncProbeTime = was }(clickhouseSyncProbeTime)
+		clickhouseSyncProbeTime = 50 * time.Millisecond
+		f := viewsClickHouse()
+		f.fail = func(statement string) (int, string, string) {
+			if strings.Contains(statement, "FROM `shop`.`recent` LIMIT 0") {
+				time.Sleep(300 * time.Millisecond)
+			}
+			return 0, "", ""
+		}
+		k, settings := f.serve(t)
+		src := chSource(t, k, settings, nil)
+		src.ForSync = true
+		d, err := k.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if names := tableNames(d); !slices.Equal(names, []string{"shop.daily", "shop.events", "shop.orders", "shop.recent"}) {
+			t.Fatalf("tables = %v, unavailable = %+v", names, d.Unavailable)
+		}
+	})
 	t.Run("a sync's discovery reads no table", func(t *testing.T) {
 		f := shopClickHouse()
 		f.denied["shop.events"] = true

@@ -606,6 +606,20 @@ func (s ClickHouseSettings) clickhouseScope(column string) (string, map[string]s
 // clickhouseProbes is the most tables a test checks the user may SELECT.
 const clickhouseProbes = 100
 
+// clickhouseSyncProbeTime bounds the view probes of a sync's discovery,
+// inside Discover's minute: once it is spent the views left are not probed,
+// and their own reads say whether they read. Tests lower it.
+var clickhouseSyncProbeTime = 20 * time.Second
+
+// clickhouseViewBroken are the codes of a view whose definition can't run:
+// what it reads is gone or renamed (UNKNOWN_TABLE, UNKNOWN_DATABASE,
+// UNKNOWN_IDENTIFIER, NO_SUCH_COLUMN_IN_TABLE, THERE_IS_NO_COLUMN,
+// NOT_FOUND_COLUMN_IN_BLOCK, UNKNOWN_FUNCTION), its types no longer agree
+// (ILLEGAL_TYPE_OF_ARGUMENT, TYPE_MISMATCH), or it takes parameters
+// (UNKNOWN_QUERY_PARAMETER). Every other refusal, a busy server or a limit
+// among them, may pass, so it fails the discovery and is retried.
+var clickhouseViewBroken = []string{"60", "81", "47", "16", "8", "10", "46", "43", "53", "456"}
+
 func (k *clickhouseKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -753,7 +767,17 @@ WHERE `+scope+` ORDER BY database, table, position FORMAT JSONEachRow`, params, 
 	// arguments Helix doesn't send. Such a view is unavailable, never a
 	// failed test or sync, so a sync's discovery reads no row of its views
 	// too.
+	// A sync's view probes share clickhouseSyncProbeTime, so views slow to
+	// plan never fail its discovery: the ones left unprobed are read as
+	// chosen. A test probes within Discover's minute, and says so if not.
+	probeCtx := ctx
+	if src.ForSync {
+		var cancelProbes context.CancelFunc
+		probeCtx, cancelProbes = context.WithTimeout(ctx, clickhouseSyncProbeTime)
+		defer cancelProbes()
+	}
 	probed := 0
+probes:
 	for _, name := range slices.Sorted(maps.Keys(tables.byName)) {
 		lt := listed[name]
 		view := lt.Engine == "View"
@@ -761,16 +785,17 @@ WHERE `+scope+` ORDER BY database, table, position FORMAT JSONEachRow`, params, 
 			continue
 		}
 		probed++
-		err := c.query(ctx, clickhouseSelect(lt, tables.byName[name].Columns)+" LIMIT 0 FORMAT JSONEachRow", nil, func([]byte) error { return nil })
+		err := c.query(probeCtx, clickhouseSelect(lt, tables.byName[name].Columns)+" LIMIT 0 FORMAT JSONEachRow", nil, func([]byte) error { return nil })
 		var refusal *RefusedError
 		var server *clickhouseError
-		var auth *AuthError
 		switch {
 		case err == nil:
+		case src.ForSync && probeCtx.Err() != nil && ctx.Err() == nil:
+			break probes
 		case errors.As(err, &refusal) && strings.HasPrefix(refusal.Message, "ClickHouse refused the read"):
 			delete(tables.byName, name)
 			unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it"})
-		case view && errors.As(err, &server) && server.Code != "" && !errors.As(err, &auth):
+		case view && errors.As(err, &server) && slices.Contains(clickhouseViewBroken, server.Code):
 			delete(tables.byName, name)
 			unavailable = append(unavailable, Unavailable{Name: name, Reason: "a view ClickHouse can't read: " + server.Says})
 		default:

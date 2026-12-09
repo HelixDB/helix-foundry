@@ -16,7 +16,8 @@ import (
 // (HELIX_TEST_CLICKHOUSE): a view and a materialized view without a TO
 // table are listed and read, the latter as its inner table with FINAL, in
 // an Atomic database (.inner_id.<uuid>) and an Ordinary one (.inner.<view>);
-// a materialized view with a TO table is left to that table.
+// a materialized view with a TO table is left to that table, and one
+// without is keyed by its inner table's sorting key.
 func TestClickHouseServerViews(t *testing.T) {
 	addr := os.Getenv("HELIX_TEST_CLICKHOUSE")
 	if addr == "" {
@@ -75,8 +76,15 @@ func TestClickHouseServerViews(t *testing.T) {
 	if !slices.Equal(tableNames(d), want) {
 		t.Fatalf("tables %v, want %v", tableNames(d), want)
 	}
-	if u := (Unavailable{Name: name + ".to_totals", Reason: "a materialized view with a TO table; Helix reads the table it writes to"}); !slices.Contains(d.Unavailable, u) {
+	if u := (Unavailable{Name: name + ".to_totals", Reason: "a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see"}); !slices.Contains(d.Unavailable, u) {
 		t.Fatalf("unavailable %+v lacks %+v", d.Unavailable, u)
+	}
+	// A materialized view is keyed by its inner table's sorting key, in an
+	// Atomic database and an Ordinary one.
+	for _, table := range []string{name + ".daily", old + ".counts"} {
+		if key := tableOf(t, d, table).PrimaryKey; !slices.Equal(key, []string{"kind"}) {
+			t.Errorf("%s's key = %v, want [kind]", table, key)
+		}
 	}
 	read := func(table string) []map[string]any {
 		t.Helper()
