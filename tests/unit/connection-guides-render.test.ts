@@ -292,6 +292,33 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("112233445566778899");
   });
 
+  it("Salesforce opens the org's permission sets once its My Domain is filled in", async () => {
+    const t = await load();
+    for (const [myDomain, org] of [
+      ["https://acme.my.salesforce.com", "https://acme.my.salesforce.com"],
+      [
+        "https://acme--dev.sandbox.my.salesforce.com/",
+        "https://acme--dev.sandbox.my.salesforce.com",
+      ],
+      ["acme.my.salesforce.com", "https://acme.my.salesforce.com"],
+    ] as const)
+      expect(
+        hrefs(t.guide(t.form("salesforce", { myDomain }))),
+        myDomain,
+      ).toContain(`${org}/lightning/setup/PermSets/home`);
+    // With no My Domain, or another address, the step names the page only.
+    for (const myDomain of ["", "https://acme.lightning.force.com"]) {
+      const markup = t.guide(t.form("salesforce", { myDomain }));
+      expect(hrefs(markup).some((h) => h.includes("/lightning/setup/"))).toBe(
+        false,
+      );
+      expect(text(markup)).toContain("Give the user a permission set with");
+      expect(hrefs(markup)).toContain(
+        "https://help.salesforce.com/s/articleView?id=xcloud.configure_client_credentials_flow_for_external_client_apps.htm&type=5",
+      );
+    }
+  });
+
   it("Atlassian links the global permissions and token policy docs", async () => {
     const t = await load();
     expect(hrefs(t.guide(t.form("atlassian")))).toEqual(

@@ -1720,59 +1720,86 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
       </ul>
     </>
   ),
-  salesforce: () => (
-    <ol>
-      <li>
-        Make a user for Foundry to read as: in Setup, <strong>Users</strong> →{" "}
-        <strong>New User</strong> with the{" "}
-        <strong>Salesforce Integration</strong> licence and the{" "}
-        <strong>Minimum Access - API Only Integrations</strong> profile. On the
-        user’s page, under <strong>Permission Set License Assignments</strong>,
-        click <strong>Edit Assignments</strong> and assign{" "}
-        <strong>Salesforce API Integration</strong>: without it the user can’t
-        be given access to accounts, contacts or other objects.
-      </li>
-      <li>
-        Give the user a permission set with <strong>API Enabled</strong>, and in
-        its <strong>Object Settings</strong>, for each object to sync,{" "}
-        <strong>Read</strong>, <strong>View All</strong> where offered, and{" "}
-        <strong>Read Access</strong> on its fields: a field the user can’t read
-        isn’t synced. Foundry reads exactly what this user can.
-      </li>
-      <li>
-        In Setup, open <strong>External Client App Manager</strong> →{" "}
-        <strong>New External Client App</strong>, named “Helix Foundry”, with a
-        contact email. Open <strong>API (Enable OAuth Settings)</strong>, check{" "}
-        <strong>Enable OAuth</strong>, enter any callback URL (such as{" "}
-        <code>https://login.salesforce.com/services/oauth2/success</code>; this
-        flow doesn’t use it), add the{" "}
-        <strong>Manage user data via APIs (api)</strong> scope (Full access
-        alone isn’t enough), check{" "}
-        <strong>Enable Client Credentials Flow</strong> and confirm, then{" "}
-        <strong>Create</strong> (
-        <External href="https://help.salesforce.com/s/articleView?id=xcloud.configure_client_credentials_flow_for_external_client_apps.htm&type=5">
-          Salesforce’s guide
-        </External>
-        ).
-      </li>
-      <li>
-        On the app’s <strong>Policies</strong> tab, click <strong>Edit</strong>,
-        and under <strong>OAuth Policies</strong> check{" "}
-        <strong>Enable Client Credentials Flow</strong> and set{" "}
-        <strong>Run As (Username)</strong> to the user above; save. Then, on the{" "}
-        <strong>Settings</strong> tab under <strong>OAuth Settings</strong>,
-        click <strong>Consumer Key and Secret</strong> (Salesforce emails you a
-        code first, and shows them in a new tab) and paste both below.
-      </li>
-      <li>
-        The My Domain URL is under <strong>Setup → My Domain</strong>, ending in{" "}
-        <code>.my.salesforce.com</code>. Foundry only reads: accounts, contacts,
-        leads, opportunities, cases, tasks, events, products, quotes and other
-        standard objects, and every custom object. It leaves at least 10% of the
-        org’s daily API requests to your other integrations.
-      </li>
-    </ol>
-  ),
+  salesforce: (form) => {
+    // The org's My Domain origin, once the form holds one (a sandbox's too;
+    // the WFE takes a bare host as https), for the step that opens its
+    // permission sets.
+    const host =
+        form.kind === "salesforce"
+          ? form.myDomain.trim().replace(/^https:\/\//i, "")
+          : "",
+      org = /^([a-z0-9-]+\.)+my\.salesforce\.com\/?$/i.test(host)
+        ? `https://${host.replace(/\/$/, "")}`
+        : "";
+    return (
+      <ol>
+        <li>
+          First fill in the org’s <strong>My Domain URL</strong> below, under{" "}
+          <strong>Setup → My Domain</strong> and ending in{" "}
+          <code>.my.salesforce.com</code>: step 3 then opens your org’s
+          permission sets.
+        </li>
+        <li>
+          Make a user for Foundry to read as: in Setup, <strong>Users</strong> →{" "}
+          <strong>New User</strong> with the{" "}
+          <strong>Salesforce Integration</strong> licence and the{" "}
+          <strong>Minimum Access - API Only Integrations</strong> profile. On
+          the user’s page, under{" "}
+          <strong>Permission Set License Assignments</strong>, click{" "}
+          <strong>Edit Assignments</strong> and assign{" "}
+          <strong>Salesforce API Integration</strong>: without it the user can’t
+          be given access to accounts, contacts or other objects.
+        </li>
+        <li>
+          Give the user a{" "}
+          {org ? (
+            <External href={`${org}/lightning/setup/PermSets/home`}>
+              permission set
+            </External>
+          ) : (
+            "permission set"
+          )}{" "}
+          with <strong>API Enabled</strong>, and in its{" "}
+          <strong>Object Settings</strong>, for each object to sync,{" "}
+          <strong>Read</strong>, <strong>View All</strong> where offered, and{" "}
+          <strong>Read Access</strong> on its fields: a field the user can’t
+          read isn’t synced. Foundry reads exactly what this user can.
+        </li>
+        <li>
+          In Setup, open <strong>External Client App Manager</strong> →{" "}
+          <strong>New External Client App</strong>, named “Helix Foundry”, with
+          a contact email. Open <strong>API (Enable OAuth Settings)</strong>,
+          check <strong>Enable OAuth</strong>, enter any callback URL (such as{" "}
+          <code>https://login.salesforce.com/services/oauth2/success</code>;
+          this flow doesn’t use it), add the{" "}
+          <strong>Manage user data via APIs (api)</strong> scope (Full access
+          alone isn’t enough), check{" "}
+          <strong>Enable Client Credentials Flow</strong> and confirm, then{" "}
+          <strong>Create</strong> (
+          <External href="https://help.salesforce.com/s/articleView?id=xcloud.configure_client_credentials_flow_for_external_client_apps.htm&type=5">
+            Salesforce’s guide
+          </External>
+          ).
+        </li>
+        <li>
+          On the app’s <strong>Policies</strong> tab, click{" "}
+          <strong>Edit</strong>, and under <strong>OAuth Policies</strong> check{" "}
+          <strong>Enable Client Credentials Flow</strong> and set{" "}
+          <strong>Run As (Username)</strong> to the user above; save. Then, on
+          the <strong>Settings</strong> tab under{" "}
+          <strong>OAuth Settings</strong>, click{" "}
+          <strong>Consumer Key and Secret</strong> (Salesforce emails you a code
+          first, and shows them in a new tab) and paste both below.
+        </li>
+        <li>
+          Foundry only reads: accounts, contacts, leads, opportunities, cases,
+          tasks, events, products, quotes and other standard objects, and every
+          custom object. It leaves at least 10% of the org’s daily API requests
+          to your other integrations.
+        </li>
+      </ol>
+    );
+  },
   atlassian: () => (
     <ol>
       <li>
