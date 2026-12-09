@@ -79,6 +79,8 @@ test.describe("on a phone", () => {
     await form.getByRole("button", { name: "Remind me" }).click();
     await expect(form.getByRole("status")).toHaveText(SENT);
     await expect(email).toBeHidden();
+    // The field and its button are gone: focus is on what replaced them.
+    await expect(form.getByRole("status")).toBeFocused();
     expect(await mock.reminders()).toEqual([
       expect.objectContaining({
         email: "ada.l@example.com",
@@ -90,6 +92,7 @@ test.describe("on a phone", () => {
     const { nextSendAt } = (await mock.reminders())[0]!;
     // Asking again keeps the schedule it has.
     await form.getByRole("button", { name: "Use another address" }).click();
+    await expect(email).toBeFocused();
     await email.fill("ada.l@example.com");
     await form.getByRole("button", { name: "Remind me" }).click();
     await expect(form.getByRole("status")).toHaveText(SENT);

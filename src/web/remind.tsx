@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   CONSENT,
@@ -60,6 +61,10 @@ export function Remind({ inApp }: { inApp: InApp | "none" }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
   const sending = state.kind === "sending";
+  // The field and its button go once it's sent, and "Use another address"
+  // goes once clicked: focus moves on to what replaced them, not the page.
+  const field = useRef<HTMLInputElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
   useEffect(startBotId, []);
   if (offer.data?.available === false) return null;
 
@@ -91,10 +96,13 @@ export function Remind({ inApp }: { inApp: InApp | "none" }) {
           again: answer.again === true,
           in_app: inApp,
         });
-        setState({
-          kind: "sent",
-          text: `We’ll email you ${whenText(at, timeZone, new Date())}. Open it on your computer to start.`,
-        });
+        flushSync(() =>
+          setState({
+            kind: "sent",
+            text: `We’ll email you ${whenText(at, timeZone, new Date())}. Open it on your computer to start.`,
+          }),
+        );
+        status.current?.focus();
         return;
       }
       if (answer.error === "invalid" || answer.error === "rate_limit")
@@ -135,6 +143,7 @@ export function Remind({ inApp }: { inApp: InApp | "none" }) {
             </label>
             <div className="hf-remind-row">
               <input
+                ref={field}
                 id={`${id}-email`}
                 type="email"
                 name="email"
@@ -173,8 +182,10 @@ export function Remind({ inApp }: { inApp: InApp | "none" }) {
           </>
         )}
         <p
+          ref={status}
           className="hf-remind-status"
           role="status"
+          tabIndex={-1}
           data-failed={state.kind === "failed" || undefined}
         >
           {state.kind === "sent" || state.kind === "failed" ? state.text : ""}
@@ -184,8 +195,11 @@ export function Remind({ inApp }: { inApp: InApp | "none" }) {
             type="button"
             className="hf-gate-link"
             onClick={() => {
-              setEmail("");
-              setState({ kind: "idle" });
+              flushSync(() => {
+                setEmail("");
+                setState({ kind: "idle" });
+              });
+              field.current?.focus();
             }}
           >
             Use another address
