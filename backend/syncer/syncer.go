@@ -831,11 +831,11 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 type passWriter struct {
 	*snapshot.Writer
 	err  error
-	keep []snapshot.Where
+	kept []snapshot.Where
 }
 
 func (w *passWriter) KeepWhere(column string, value any) error {
-	w.keep = append(w.keep, snapshot.Where{Column: column, Value: value})
+	w.kept = append(w.kept, snapshot.Where{Column: column, Value: value})
 	return nil
 }
 
@@ -1044,7 +1044,7 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 // rows carry (documents.keep). A table with no snapshot keeps none.
 func (r *run) keepRows(ctx context.Context, table string, pw *passWriter) error {
 	prev := r.previous[table]
-	if len(pw.keep) == 0 || prev == nil || prev.S3Key == "" {
+	if len(pw.kept) == 0 || prev == nil || prev.S3Key == "" {
 		return nil
 	}
 	prevPath, err := snapshot.Download(ctx, r.s.Snapshots, prev.S3Key, r.s.TempDir)
@@ -1052,7 +1052,7 @@ func (r *run) keepRows(ctx context.Context, table string, pw *passWriter) error 
 		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))
 	}
 	defer func() { _ = os.Remove(prevPath) }() // best-effort: scratch file
-	err = snapshot.Keep(prevPath, pw.keep, pw.Writer, func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) })
+	err = snapshot.Keep(prevPath, pw.kept, pw.Writer, func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) })
 	if limit := r.limitFailure(table, err); limit != nil {
 		return limit
 	}
