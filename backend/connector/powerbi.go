@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -111,6 +113,62 @@ type powerbiKind struct {
 	// measures' DAX; login is Entra's.
 	api, fabric, login string
 	http               *http.Client
+
+	// runs are the reads under way, by powerbiRunKey: a sync's Discover
+	// lists the models, and each table's Sync reads with its client and
+	// models instead of signing in and listing every workspace again.
+	mu   sync.Mutex
+	runs map[[sha256.Size]byte]*powerbiRun
+}
+
+// powerbiRunTTL is how long a read's client and models serve its tables'
+// Syncs; past it a Sync lists them again.
+const powerbiRunTTL = 15 * time.Minute
+
+// powerbiRun is one read's client, signed in, and the models it listed.
+type powerbiRun struct {
+	client  *powerbiClient
+	models  []powerbiModel
+	expires time.Time
+}
+
+// run is src's client and models: listed now when fresh, else those its
+// read listed within powerbiRunTTL, or listed now when there are none.
+func (k *powerbiKind) run(ctx context.Context, src Source, fresh bool) (*powerbiClient, []powerbiModel, error) {
+	key := sha256.Sum256([]byte(src.ConnectorID + "\x00" + string(src.Settings) + "\x00" + src.Secret))
+	now := time.Now()
+	k.mu.Lock()
+	for other, r := range k.runs {
+		if now.After(r.expires) {
+			delete(k.runs, other)
+		}
+	}
+	r := k.runs[key]
+	k.mu.Unlock()
+	if r != nil && !fresh {
+		return r.client, r.models, nil
+	}
+	c, err := k.client(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fresh {
+		// Discover proves the secret with a token before it lists.
+		if _, err := c.app.tokenFor(ctx, ""); err != nil {
+			return nil, nil, err
+		}
+	}
+	models, err := c.models(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	k.mu.Lock()
+	if k.runs == nil {
+		k.runs = map[[sha256.Size]byte]*powerbiRun{}
+	}
+	k.runs[key] = &powerbiRun{client: c, models: models, expires: now.Add(powerbiRunTTL)}
+	k.mu.Unlock()
+	return c, models, nil
 }
 
 func (k *powerbiKind) Name() string        { return "powerbi" }
@@ -778,14 +836,7 @@ func (c *powerbiClient) counts(ctx context.Context, m powerbiModel, tables []*Ta
 // BI won't let the app query, is unavailable, saying why; none readable at
 // all refuses the test with the first one's reason.
 func (k *powerbiKind) Discover(ctx context.Context, src Source) (Discovery, error) {
-	c, err := k.client(src)
-	if err != nil {
-		return Discovery{}, err
-	}
-	if _, err := c.app.tokenFor(ctx, ""); err != nil {
-		return Discovery{}, err
-	}
-	models, err := c.models(ctx)
+	c, models, err := k.run(ctx, src, true)
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -885,13 +936,10 @@ var powerbiMeasureColumns = []Column{
 }
 
 // Sync reads one table in full: the models, their measures, or a model
-// table, page by page.
+// table, page by page, with the client and models its read's Discover
+// listed (run).
 func (k *powerbiKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
-	c, err := k.client(src)
-	if err != nil {
-		return table, err
-	}
-	models, err := c.models(ctx)
+	c, models, err := k.run(ctx, src, false)
 	if err != nil {
 		return table, err
 	}

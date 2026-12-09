@@ -93,6 +93,8 @@ type powerbiFake struct {
 	onQuery func(n int)
 	tokens  int
 	queries []string
+	// lists counts the listings of workspaces and of their models.
+	lists int
 }
 
 func newPowerBIFake(t *testing.T) (*powerbiFake, *powerbiKind) {
@@ -183,12 +185,14 @@ func (f *powerbiFake) serve(r *http.Request) (int, string, map[string]string) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
 	case r.Method == http.MethodGet && path == "/groups":
+		f.lists++
 		top, _ := strconv.Atoi(r.URL.Query().Get("$top"))
 		skip, _ := strconv.Atoi(r.URL.Query().Get("$skip"))
 		page := f.workspaces[min(skip, len(f.workspaces)):min(skip+top, len(f.workspaces))]
 		b, _ := json.Marshal(map[string]any{"value": append([]powerbiWorkspace{}, page...)})
 		return 200, string(b), nil
 	case r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "groups" && parts[2] == "datasets":
+		f.lists++
 		var list []map[string]any
 		for _, m := range f.models[parts[1]] {
 			list = append(list, map[string]any{"id": strings.ToUpper(m.id), "name": m.name, "createdDate": m.created, "isRefreshable": true,
@@ -759,6 +763,39 @@ func TestPowerBIRefusals(t *testing.T) {
 			t.Fatalf("Sync = %v", err)
 		}
 	})
+}
+
+// A sync discovers, then reads each table with Sync: they share the
+// discovery's sign-in and its listing of the workspaces and their models,
+// rather than each signing in and listing every workspace again.
+func TestPowerBIReadListsOnce(t *testing.T) {
+	f, k := newPowerBIFake(t)
+	f.workspaces = append(f.workspaces, powerbiWorkspace{ID: "aaaaaaaa-0000-0000-0000-000000000002", Name: "Ops"})
+	src := powerbiSource()
+	src.ForSync, src.ConnectorID = true, "conn_1"
+	d, err := k.Discover(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range d.Tables {
+		if _, err := k.Sync(context.Background(), src, table, &pbiRows{}); err != nil {
+			t.Fatalf("Sync %s = %v", table.Name, err)
+		}
+	}
+	// One workspaces listing and one models listing per workspace; one
+	// Power BI token and one Fabric token, for the measures' definition.
+	if len(d.Tables) != 4 || f.lists != 3 || f.tokens != 2 {
+		t.Fatalf("%d tables read with %d listings and %d tokens", len(d.Tables), f.lists, f.tokens)
+	}
+	// The next sync's Discover lists again, and so does another connector's read.
+	if _, err := k.Discover(context.Background(), src); err != nil || f.lists != 6 {
+		t.Fatalf("Discover = %v after %d listings", err, f.lists)
+	}
+	other := src
+	other.ConnectorID = "conn_2"
+	if _, err := k.Sync(context.Background(), other, Table{Name: powerbiModelsTable}, &pbiRows{}); err != nil || f.lists != 9 {
+		t.Fatalf("Sync = %v after %d listings", err, f.lists)
+	}
 }
 
 func powerbiDiscovered(t *testing.T, k *powerbiKind, name string) Table {
