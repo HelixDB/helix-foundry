@@ -152,10 +152,11 @@ services:
       # A question's caps (local/README.md, Questions on large data), each
       # foundry.yaml's while FOUNDRY_ASK_* is unset: the reads it makes
       # before it answers with what it has (12) and the agent's steps (20).
-      # The matches one read may hold are FOUNDRY_ASK_READ_SCAN_ENTITIES,
-      # below.
-      HELIX_FOUNDRY__ASK__MAX_READS: ${FOUNDRY_ASK_MAX_READS:-}
-      HELIX_FOUNDRY__ASK__MAX_STEPS: ${FOUNDRY_ASK_MAX_STEPS:-}
+      # Never empty: an older foundry image reads an empty cap as 0 and
+      # won't start. The matches one read may hold are
+      # FOUNDRY_ASK_READ_SCAN_ENTITIES, below.
+      HELIX_FOUNDRY__ASK__MAX_READS: ${FOUNDRY_ASK_MAX_READS:-12}
+      HELIX_FOUNDRY__ASK__MAX_STEPS: ${FOUNDRY_ASK_MAX_STEPS:-20}
       # Review advice: the install's verify model suggests a choice for the
       # review cards the rules leave undecided, on its own monthly budget in
       # US dollars, spent on the install's model and key (never on Ollama,
@@ -175,19 +176,22 @@ services:
       HELIX_FOUNDRY__AGENT__MONTHLY_USD: ${FOUNDRY_ASSISTANT_MONTHLY_USD:-30}
       HELIX_FOUNDRY__AUTOMATIONS__MONTHLY_USD: ${FOUNDRY_WORKFLOWS_MONTHLY_USD:-20}
       # How much runs at once, and how large: loads (each of another
-      # ontology) and the documents each reads at once; the tables loads and
-      # drafts unpack into the work volume; syncs, all of them of the one
-      # workspace if need be, and one table's rows and bytes (at most 4 GiB);
-      # each read of a question: its time, its matches, each Helix request's
-      # time, and the question's lease, at least twice that.
+      # ontology), the documents each reads at once and how long one attempt
+      # of a load may run; the tables loads and drafts unpack into the work
+      # volume; syncs, all of them of the one workspace if need be, how long
+      # one attempt of a sync may run, and one table's rows and bytes (at
+      # most 4 GiB); each read of a question: its time, its matches, each
+      # Helix request's time, and the question's lease, at least twice that.
       HELIX_FOUNDRY__GRAPH__CONCURRENCY: ${FOUNDRY_LOADS_AT_ONCE:-3}
       HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT: ${FOUNDRY_LOAD_DOCUMENTS_AT_ONCE:-12}
+      HELIX_FOUNDRY__GRAPH__TIMEOUT: ${FOUNDRY_LOAD_TIMEOUT:-6h}
       HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES: ${FOUNDRY_WORK_MAX_BYTES:-107374182400}
       HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES: ${FOUNDRY_WORK_MAX_BYTES:-107374182400}
       HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES: ${FOUNDRY_WORK_KEEP_BYTES:-4294967296}
       HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES: ${FOUNDRY_WORK_KEEP_BYTES:-4294967296}
       HELIX_FOUNDRY__SYNC__CONCURRENCY: ${FOUNDRY_SYNCS_AT_ONCE:-3}
       HELIX_FOUNDRY__SYNC__MAX_RUNNING_PER_WORKSPACE: ${FOUNDRY_SYNCS_AT_ONCE:-3}
+      HELIX_FOUNDRY__SYNC__TIMEOUT: ${FOUNDRY_SYNC_TIMEOUT:-6h}
       HELIX_FOUNDRY__SYNC__MAX_ROWS_PER_TABLE: ${FOUNDRY_SYNC_MAX_ROWS:-100000000}
       HELIX_FOUNDRY__SYNC__MAX_TABLE_BYTES: ${FOUNDRY_SYNC_MAX_TABLE_BYTES:-4294967296}
       HELIX_FOUNDRY__ASK__READ_WALL_MS: ${FOUNDRY_ASK_READ_WALL_MS:-150000}
@@ -241,6 +245,13 @@ services:
       - "4"
       - --max-concurrent-probes
       - "1"
+      # Calls in flight to one model (endpoint and key), shared by every
+      # load, draft and question: at least loads at once times the documents
+      # each reads at once (3 x 12), or loads beside each other read fewer.
+      # A provider's own rate limit (Azure's tokens a minute) is the real
+      # ceiling: lower it to stay under that.
+      - --max-model-calls
+      - "${FOUNDRY_MODEL_CALLS:-36}"
     # No keys: foundry sends each call's key with it, over loopback.
     volumes: ["work:/work:ro"]
     stop_grace_period: 2m

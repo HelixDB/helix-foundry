@@ -88,6 +88,10 @@ foundry:
   sync:
     http: { listen: "127.0.0.1:8097" }
     data_bucket: "foundry-data"
+    # A full read of a large table restarts from the start when its
+    # connection drops (a PostgreSQL read isn't paged), so an attempt may
+    # run six hours, not the cloud's two.
+    timeout: "6h"
     concurrency: 3
     max_running_per_workspace: 3
     max_rows_per_table: 100000000
@@ -121,6 +125,9 @@ foundry:
   # fills with them. The spend caps are on the owner's own model keys.
   graph:
     http: { listen: "127.0.0.1:8099" }
+    # Loads at once share one HelixDB, which writes one at a time, so an
+    # attempt may run six hours, not the cloud's two, before it is retried.
+    timeout: "6h"
     concurrency: 3
     documents_in_flight: 12
     agent:

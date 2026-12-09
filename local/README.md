@@ -111,6 +111,9 @@ What an install spends and how much it runs at once are set in `local/.env` (`lo
 | `FOUNDRY_LOAD_DOCUMENTS_AT_ONCE` | 12      | Documents one load reads at once. On a model server taking one call at a time (Ollama), lower it and loads.                                              |
 | `FOUNDRY_AGENT_TURNS`            | 8       | The ontology agent's drafting turns and load calls at once: at least loads at once plus 4, for two drafts at once, a revision and an enrichment measure. |
 | `FOUNDRY_SYNCS_AT_ONCE`          | 3       | Syncs at once, all of them of the one workspace if need be.                                                                                              |
+| `FOUNDRY_MODEL_CALLS`            | 36      | Calls in flight to one model (its endpoint and key), shared by every load, draft and question: at least loads at once times documents at once, or loads beside each other read fewer. Your provider's rate limit (Azure's tokens a minute) is the real ceiling. |
+| `FOUNDRY_LOAD_TIMEOUT`           | 6h      | How long one attempt of a load may run before it is retried. Loads at once share one HelixDB, which writes one at a time.                                |
+| `FOUNDRY_SYNC_TIMEOUT`           | 6h      | How long one attempt of a sync may run. A PostgreSQL table is read in one query, so a dropped connection (a Neon database suspending, say) restarts its read. |
 
 A call the agent is too busy for is tried again about 10 s later, without counting against the load's attempts.
 

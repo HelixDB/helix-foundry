@@ -279,10 +279,10 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     expect(aiDefault(example())).toEqual(NONE);
   });
 
-  // The reads and steps empty while local/.env leaves them out, which
-  // foundry reads as unset (foundry.yaml's cap holds), the matches a read
-  // holds the install's own; set, as it is.
-  it("passes the question caps from FOUNDRY_ASK_*, empty when unset", () => {
+  // The reads and steps foundry.yaml's while local/.env leaves them out,
+  // never empty (an older foundry reads an empty cap as 0 and won't start),
+  // the matches a read holds the install's own; set, as it is.
+  it("passes the question caps from FOUNDRY_ASK_*, foundry.yaml's when unset", () => {
     const caps = (env: Record<string, string>) =>
       Object.fromEntries(
         Object.entries(
@@ -296,8 +296,8 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
         ),
       );
     expect(caps({})).toEqual({
-      HELIX_FOUNDRY__ASK__MAX_READS: "",
-      HELIX_FOUNDRY__ASK__MAX_STEPS: "",
+      HELIX_FOUNDRY__ASK__MAX_READS: "12",
+      HELIX_FOUNDRY__ASK__MAX_STEPS: "20",
       HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: "1000000",
     });
     expect(
@@ -573,6 +573,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       "HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT",
       "HELIX_FOUNDRY__GRAPH__MAX_JOB_USD",
       "HELIX_FOUNDRY__GRAPH__MONTHLY_USD",
+      "HELIX_FOUNDRY__GRAPH__TIMEOUT",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD",
       "HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES",
@@ -580,6 +581,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       "HELIX_FOUNDRY__SYNC__MAX_ROWS_PER_TABLE",
       "HELIX_FOUNDRY__SYNC__MAX_RUNNING_PER_WORKSPACE",
       "HELIX_FOUNDRY__SYNC__MAX_TABLE_BYTES",
+      "HELIX_FOUNDRY__SYNC__TIMEOUT",
       "HELIX_LOCAL__MCP_PORT",
       "HELIX_LOCAL__SECRETS_DIR",
       "HELIX_LOCAL__SITE_ORIGIN",
