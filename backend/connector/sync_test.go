@@ -319,6 +319,25 @@ func TestPostHogSync(t *testing.T) {
 			})
 		}
 	})
+	// PostHog's error code says what ran out, and the query its detail may
+	// quote stays out of the message.
+	t.Run("says PostHog's error code", func(t *testing.T) {
+		noBackoff(t)
+		for body, want := range map[string]string{
+			`{"type":"throttled_error","code":"api_queries_budget_exceeded","detail":"SELECT secret"}`: "this PostHog project has used up its hourly query budget; Helix will retry",
+			`{"type":"server_error","code":"query_timeout","detail":"SELECT secret"}`:                  "PostHog returned HTTP 429 (query_timeout)",
+			`{"code":"Not A Code","detail":"SELECT secret"}`:                                           "PostHog returned HTTP 429",
+		} {
+			url := routeServer(t, map[string]func(*http.Request) (int, string){
+				"/api/projects/7/query/": func(*http.Request) (int, string) { return http.StatusTooManyRequests, body },
+			})
+			_, err := kindOf(t, catalogFor(url), "posthog").Sync(context.Background(), Source{Secret: "phx_abc", Settings: settings(30)}, Table{Name: "persons"}, &rowSink{})
+			var refusedErr *RefusedError
+			if !errors.As(err, &refusedErr) || refusedErr.Message != want {
+				t.Fatalf("%s: Sync error = %v, want %q", body, err, want)
+			}
+		}
+	})
 	// A project without groups reads none, so a key without Group Read
 	// syncs it.
 	t.Run("reads no group types without groups", func(t *testing.T) {

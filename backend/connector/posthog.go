@@ -18,6 +18,8 @@ import (
 var (
 	posthogKeyRE     = regexp.MustCompile(`^phx_[A-Za-z0-9_]+$`)
 	posthogProjectRE = regexp.MustCompile(`^\d+$`)
+	// posthogCodeRE is an error code PostHog sends, such as query_timeout.
+	posthogCodeRE = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 )
 
 var posthogObjects = []saasTable{
@@ -514,6 +516,17 @@ func (k *posthogKind) query(ctx context.Context, queryURL string, header http.He
 	case status == http.StatusForbidden:
 		return nil, refused(nil, "this key is missing a permission; grant Query Read and Project Read")
 	case status >= 300:
+		// PostHog's error code says what ran out; its detail may quote the query.
+		var e struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(body, &e) // a body without a code is said by its status alone
+		switch {
+		case e.Code == "api_queries_budget_exceeded":
+			return nil, refused(nil, "this PostHog project has used up its hourly query budget; Helix will retry")
+		case posthogCodeRE.MatchString(e.Code):
+			return nil, refused(nil, "PostHog returned HTTP %d (%s)", status, e.Code)
+		}
 		return nil, refused(nil, "PostHog returned HTTP %d", status)
 	}
 	var out struct {
