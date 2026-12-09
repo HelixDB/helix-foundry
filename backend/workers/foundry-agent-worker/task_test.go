@@ -13,6 +13,9 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent"
 	"github.com/helixdb/helix-foundry/backend/config"
+	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/slackuser"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -228,4 +231,52 @@ func TestWakeHeldSweepsPastAClicksRun(t *testing.T) {
 	task.wakeHeld(context.Background())
 	require.Len(t, w.before, 1)
 	assert.Equal(t, now.Add(-model.FoundryAgentExecutingFor), w.before[0])
+}
+
+// noSessions opens no session: New only keeps it.
+type noSessions struct{}
+
+func (noSessions) Session(context.Context, ports.Actor, integration.ConfirmMode) (integration.Session, error) {
+	return integration.Session{}, errors.New("no sessions")
+}
+
+// people says no one is a member: New only keeps it.
+type people struct{}
+
+func (people) Member(context.Context, string, string) (ports.Member, error) {
+	return ports.Member{}, nil
+}
+func (people) MayManageAI(context.Context, string, string) bool    { return false }
+func (people) DisplayName(context.Context, string) (string, error) { return "", nil }
+
+// With foundry.slack.user_search on, Founder searches Slack as its people,
+// which needs the host's people and the connectors' keyring; off, it
+// searches nothing.
+func TestNewSearchesSlackOnlyWhenOn(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Foundry.Agent.Enabled = true
+	cfg.Foundry.AI.Default = config.AIDefault{Provider: "anthropic", APIKey: "sk-ant-helix-0123456789", Models: config.AIModels{
+		Draft: "claude-opus-5-5", Ask: "claude-sonnet-5-5", Extract: "claude-haiku-5-5", Verify: "claude-sonnet-5-5"}}
+	d := Deps{Cfg: &cfg, DB: foundrystore.Unimplemented{}, Sessions: noSessions{}, People: people{}}
+	task, err := New(d)
+	require.NoError(t, err)
+	assert.Nil(t, task.runner.(*agent.Runner).SlackSearch, "off")
+
+	cfg.Foundry.Slack.Enabled, cfg.Foundry.Slack.UserSearch = true, true
+	_, err = New(d)
+	assert.ErrorContains(t, err, "keyring", "a token is opened with the connectors' keyring")
+	cfg.Foundry.Connectors.CurrentKeyID = "k1"
+	cfg.Foundry.Connectors.CurrentKey = "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
+	d.People = nil
+	_, err = New(d)
+	assert.ErrorContains(t, err, "people", "membership is asked at every search")
+	d.People = people{}
+	task, err = New(d)
+	require.NoError(t, err)
+	assert.IsType(t, slackuser.Search{}, task.runner.(*agent.Runner).SlackSearch)
+
+	cfg.Foundry.Slack.Enabled = false
+	task, err = New(d)
+	require.NoError(t, err)
+	assert.Nil(t, task.runner.(*agent.Runner).SlackSearch, "the Slack bot off, its search is too")
 }

@@ -4236,7 +4236,8 @@ export type AgentStopReason =
  * Why a call the model wrote never ran (agent.NotRunReason): a reply's
  * calls past its first 8, a turn's asks past its 3, a call after the turn's
  * time ran out, one the reply was writing at its length limit, one whose
- * input isn't JSON, or one after the turn asked its person.
+ * input isn't JSON, one after the turn asked its person, a turn's Slack
+ * searches past its 5, or a prepare after the turn searched Slack.
  */
 export type AgentNotRunReason =
   | "calls"
@@ -4244,7 +4245,9 @@ export type AgentNotRunReason =
   | "time"
   | "length"
   | "input"
-  | "asked";
+  | "asked"
+  | "searches"
+  | "searched";
 /**
  * A turn's events (FoundryAgentEvent.eventJson), each with its `type`: a
  * closed set the page parses without trust. Text is the model's, shown as

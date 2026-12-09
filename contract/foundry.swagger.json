@@ -8307,6 +8307,13 @@
         "readOnly": {
           "type": "boolean",
           "description": "The turn only reads and asks, whatever its person may do: a standalone\ninstall's Slack users the owner allowed read-only, and the owner's own\nwhile approving from Slack is off. It only narrows the turn, so any\ncaller may set it."
+        },
+        "slackUserId": {
+          "type": "string",
+          "description": "Who in Slack wrote a Slack turn's message (surface SLACK only; a Slack\nuser id), and whether only they read the turn: a direct message with the\napp, never a channel thread. Founder searches Slack in such a turn only\nwith that Slack user's own token, and only while their full link names\nthe caller, so it reaches nothing but the caller's own and any caller may\nset it."
+        },
+        "slackPrivate": {
+          "type": "boolean"
         }
       },
       "description": "SendFoundryAgentMessageRequest queues a person's message in their thread,\nor in a new one when thread_id is empty, or their answers to the\nquestions their thread's newest turn asked them. The same client_token\nreturns the turn it queued. A message on Foundry's site (surface\nUNSPECIFIED) sent while the thread has a live turn, an action running or\nmessages waiting is held: it waits, editable (EditFoundryAgentTurn) and\ncancellable, and the oldest held turn is queued once the thread is free;\nat most 5 wait in a thread (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUEUE_FULL). Answers, and a Slack message, sent to such a\nthread are FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY). The\nuser's hourly messages and answers are RESOURCE_EXHAUSTED; the month's\nbudget FAILED_PRECONDITION, held messages included."

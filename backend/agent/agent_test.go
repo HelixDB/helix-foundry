@@ -163,6 +163,18 @@ func (s *memStore) GetFoundryQuestion(_ context.Context, ontologyID, id string) 
 	return q, nil
 }
 
+// MarkFoundryAgentThreadSlackSearched marks a thread searched, as the store
+// does, for good.
+func (s *memStore) MarkFoundryAgentThreadSlackSearched(_ context.Context, _, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lost {
+		return foundrystore.ErrNotFound
+	}
+	s.thread(id).SlackSearched = true
+	return nil
+}
+
 func (s *memStore) FoundryTeamsOf(_ context.Context, _, userID string) ([]string, error) {
 	return s.teams[userID], nil
 }
@@ -973,9 +985,10 @@ func TestToolsAreAClosedList(t *testing.T) {
 		assert.NotContains(t, offered, name)
 	}
 	// Every name the list allows is a tool a full session offers, so none is
-	// misspelled; the report is an automation's turn's alone.
+	// misspelled; the report is an automation's turn's alone, and Slack's
+	// search a person's who connected Slack (slacksearch_test.go).
 	for name := range Tools {
-		if name == toolReport {
+		if name == toolReport || name == toolSlackSearch {
 			assert.NotContains(t, offered, name)
 			continue
 		}

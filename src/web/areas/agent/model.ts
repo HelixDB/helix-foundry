@@ -607,6 +607,10 @@ export const NOT_RUN_TEXT: Record<AgentNotRunReason, string> = {
   length: "The reply reached its length limit while writing it.",
   input: "The model wrote its input in a form Foundry can’t read.",
   asked: "It came after the turn’s questions, which end the turn.",
+  searches:
+    "One message searches Slack at most 5 times, and this was past them.",
+  searched:
+    "It came after a Slack search, and nothing may keep what Slack returned, so Founder prepares nothing in that message.",
 };
 const NOT_RUN = Object.keys(NOT_RUN_TEXT) as AgentNotRunReason[];
 

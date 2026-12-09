@@ -110,6 +110,11 @@ const (
 	NotRunInput NotRunReason = "input"
 	// NotRunAsked is a call after the turn asked its person: it ends there.
 	NotRunAsked NotRunReason = "asked"
+	// NotRunSearches is a Slack search past a turn's maxSlackSearchesPerTurn.
+	NotRunSearches NotRunReason = "searches"
+	// NotRunSearched is a prepare after the turn searched Slack, whose
+	// results nothing may keep, as an action keeps its payload.
+	NotRunSearched NotRunReason = "searched"
 )
 
 // ActionCard is an action the agent prepared, for its person to run or

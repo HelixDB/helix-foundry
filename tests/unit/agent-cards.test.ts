@@ -1823,7 +1823,16 @@ describe("calls a limit kept from running", () => {
 
   it("words each reason for the person, never as the model was told", () => {
     expect(Object.keys(NOT_RUN_TEXT).sort()).toEqual(
-      ["asked", "asks", "calls", "input", "length", "time"].sort(),
+      [
+        "asked",
+        "asks",
+        "calls",
+        "input",
+        "length",
+        "searched",
+        "searches",
+        "time",
+      ].sort(),
     );
     for (const text of Object.values(NOT_RUN_TEXT)) {
       expect(text).toMatch(/\.$/);

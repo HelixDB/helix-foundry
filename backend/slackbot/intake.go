@@ -404,6 +404,11 @@ func (b *Bot) message(ctx context.Context, c claim, m said) (model.SlackIntakeOu
 		ClientToken: hex.EncodeToString(sum[:]), Surface: foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK,
 		PageContext: &foundryv1.FoundryAgentPageContext{TimeZone: u.TZ}, ReadOnly: readOnly,
 	}
+	if person != "" {
+		// Only they read a direct message with the app (a shortcut's
+		// answer included); a channel thread's answer posts to the channel.
+		req.SlackUserId, req.SlackPrivate = person, inDM(m.at.ChannelID)
+	}
 	if thread != nil {
 		req.ThreadId = thread.AgentThreadID
 	}

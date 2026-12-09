@@ -184,6 +184,18 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	}
 	// A turn that only reads and asks only narrows it too.
 	t.ReadOnly = req.GetReadOnly()
+	// Who in Slack asked reaches only the caller's own Slack token, which
+	// Founder's search opens only while that Slack user's full link names
+	// the turn's person (agent.offeredSlackSearch).
+	switch slackUser := req.GetSlackUserId(); {
+	case slackUser == "" && req.GetSlackPrivate():
+		return nil, status.Error(codes.InvalidArgument, "slack_private comes with slack_user_id")
+	case slackUser == "":
+	case t.Surface != foundrymodel.FoundryAgentSurfaceSlack || !foundrymodel.ValidSlackID(slackUser):
+		return nil, status.Error(codes.InvalidArgument, "slack_user_id is a Slack user's id, on a Slack turn only")
+	default:
+		t.Slack = &foundrymodel.FoundryAgentTurnSlack{UserID: slackUser, Private: req.GetSlackPrivate()}
+	}
 	var first json.RawMessage
 	// answered is the turn the answers answer.
 	var answered *foundrymodel.FoundryAgentTurn
@@ -228,8 +240,8 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	// The same client token is the same turn: its kind, where it is read,
 	// whether it only reads, and what it says.
 	same := func(other *foundrymodel.FoundryAgentTurn) bool {
-		return other.Kind == t.Kind && other.Surface == t.Surface && other.ReadOnly == t.ReadOnly && other.Input == t.Input &&
-			reflect.DeepEqual(other.Answers, t.Answers)
+		return other.Kind == t.Kind && other.Surface == t.Surface && other.ReadOnly == t.ReadOnly && reflect.DeepEqual(other.Slack, t.Slack) &&
+			other.Input == t.Input && reflect.DeepEqual(other.Answers, t.Answers)
 	}
 	existing, err := s.deps.DB.GetFoundryAgentTurnByClientToken(ctx, ws, principal, token)
 	switch {

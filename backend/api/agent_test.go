@@ -569,6 +569,37 @@ func TestSendFoundryAgentMessage(t *testing.T) {
 		})
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), "a surface the API doesn't know")
 	})
+	t.Run("who in Slack asked", func(t *testing.T) {
+		f := newAgentFixture(t)
+		asker := func(token, slackUser string, private bool) func(*foundryv1.SendFoundryAgentMessageRequest) {
+			return func(r *foundryv1.SendFoundryAgentMessageRequest) {
+				r.ClientToken, r.Surface = token, foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
+				r.SlackUserId, r.SlackPrivate = slackUser, private
+			}
+		}
+		resp, err := send(f, asker("c1", "U0ADA0001", true))
+		require.NoError(t, err)
+		assert.Equal(t, &foundrymodel.FoundryAgentTurnSlack{UserID: "U0ADA0001", Private: true}, f.store.turns[resp.GetTurn().GetId()].Slack)
+		again, err := send(f, asker("c1", "U0ADA0001", true))
+		require.NoError(t, err)
+		assert.Equal(t, resp.GetTurn().GetId(), again.GetTurn().GetId())
+		_, err = send(f, asker("c1", "U0ADA0001", false))
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "the same token from a channel is another message")
+		inChannel, err := send(f, asker("c2", "U0ADA0001", false))
+		require.NoError(t, err)
+		assert.Equal(t, &foundrymodel.FoundryAgentTurnSlack{UserID: "U0ADA0001"}, f.store.turns[inChannel.GetTurn().GetId()].Slack)
+		for name, mutate := range map[string]func(*foundryv1.SendFoundryAgentMessageRequest){
+			"on the site": func(r *foundryv1.SendFoundryAgentMessageRequest) {
+				asker("c3", "U0ADA0001", true)(r)
+				r.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_UNSPECIFIED
+			},
+			"not a Slack id":     asker("c3", "ada; drop", true),
+			"private, but whose": asker("c3", "", true),
+		} {
+			_, err := send(f, mutate)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
+		}
+	})
 	t.Run("read-only", func(t *testing.T) {
 		f := newAgentFixture(t)
 		readOnly := func(r *foundryv1.SendFoundryAgentMessageRequest) { r.ReadOnly = true }

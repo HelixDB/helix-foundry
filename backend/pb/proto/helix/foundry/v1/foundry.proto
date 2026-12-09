@@ -2832,6 +2832,14 @@ message SendFoundryAgentMessageRequest {
   // while approving from Slack is off. It only narrows the turn, so any
   // caller may set it.
   bool read_only = 8;
+  // Who in Slack wrote a Slack turn's message (surface SLACK only; a Slack
+  // user id), and whether only they read the turn: a direct message with the
+  // app, never a channel thread. Founder searches Slack in such a turn only
+  // with that Slack user's own token, and only while their full link names
+  // the caller, so it reaches nothing but the caller's own and any caller may
+  // set it.
+  string slack_user_id = 9;
+  bool slack_private = 10;
 }
 message FoundryAgentTurnResponse {
   FoundryAgentTurn turn = 1;
