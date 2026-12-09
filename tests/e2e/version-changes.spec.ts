@@ -67,6 +67,12 @@ test("Make current lists what a version drops, and asks before it replaces the c
   await expect(dialog).toContainText(
     "v1 lacks 6 things that v2, the current version, defines. Once v1 is current, new loads stop writing them.",
   );
+  // It lacks properties: set-current deletes their review decisions, which
+  // switching back doesn't bring back.
+  await expect(dialog).toContainText(
+    "Review decisions about the types and properties it lacks are deleted, and making v2 current again doesn’t bring them back.",
+  );
+  await expect(dialog).not.toContainText("switch back");
   await expect(dialog.getByRole("listitem")).toHaveCount(6);
   const keep = dialog.getByRole("button", { name: "Keep v2 current" });
   await expect(keep).toBeFocused();
@@ -134,4 +140,66 @@ test("versions of two formats aren't compared, and Make current asks as it alway
   ).toBeEnabled();
   await expect(page.locator(".on-changes")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("a comparison that can't be read says so, and Make current warns until it is checked again", async ({
+  page,
+}) => {
+  await signIn(page);
+  // The current version can't be read (a client error, so no retry).
+  const current =
+    "**/papi/v1/workspaces/*/foundry/ontologies/ont_acme_sales/versions/ver_sales_2";
+  await page.route(current, (route) =>
+    route.fulfill({ status: 400, json: { code: 3, message: "nope" } }),
+  );
+  await page.goto(`${SALES}/versions/ver_sales_1`);
+  await expect(
+    page.getByText(
+      "Couldn’t read the version to compare with to show what changed.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Make current", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Make version 1 current?" });
+  await expect(dialog).toContainText(
+    "Couldn’t read the versions to check what this one lacks of the current one",
+  );
+  // Unchecked, it says so on its button.
+  await expect(
+    dialog.getByRole("button", { name: "Make current without checking" }),
+  ).toBeEnabled();
+
+  // Read again, it lists what it drops.
+  await page.unroute(current);
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(6);
+  await expect(
+    dialog.getByRole("button", { name: "Keep v2 current" }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep v2 current" }).click();
+  expect(await setCurrents()).toEqual([]);
+});
+
+test("Founder's card lists what a version made current drops", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100 });
+  await signIn(page);
+  await page.goto(SALES);
+  await expect(
+    page
+      .getByRole("button", { name: "Founder side chat", exact: true })
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+j");
+  const dock = page.getByRole("complementary", { name: "Founder" });
+  await dock.getByRole("textbox", { name: "Message" }).fill("Make v1 current");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  const card = dock.getByRole("region", {
+    name: "Action: Make v1 current for “Sales graph”",
+  });
+  await expect(card).toContainText(
+    "It lacks 6 things v2 defines, and new loads stop writing them: the property Person.country, the property Person.current_title, the property Person.location, the property Person.profile_url, the link worked_at and the People enrichment item people.",
+    { timeout: 15_000 },
+  );
 });
