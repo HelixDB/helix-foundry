@@ -671,6 +671,7 @@ describe("database guides", () => {
         "https://console.cloud.google.com/iam-admin/serviceaccounts/create?project=acme-data",
         "https://console.cloud.google.com/bigquery?project=acme-data",
         "https://console.cloud.google.com/iam-admin/serviceaccounts?project=acme-data",
+        "https://console.cloud.google.com/iam-admin/orgpolicies?project=acme-data",
         "https://console.cloud.google.com/apis/library/bigquery.googleapis.com?project=acme-data",
       ]),
     );

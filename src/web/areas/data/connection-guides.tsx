@@ -1541,7 +1541,11 @@ DROP TABLE #PRIVILEGES;`}</pre>
             <code>iam.managed.disableServiceAccountKeyCreation</code> policy,
             enforced by default in organizations made since May 3, 2024), an
             organization policy admin must allow it for this project in{" "}
-            <External href="https://console.cloud.google.com/iam-admin/orgpolicies">
+            <External
+              href={inProject(
+                "https://console.cloud.google.com/iam-admin/orgpolicies",
+              )}
+            >
               Organization policies
             </External>
             .
