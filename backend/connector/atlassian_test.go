@@ -1026,7 +1026,8 @@ func TestAtlassianChanges(t *testing.T) {
 		k, src := atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com","confluence":{"spaces":["DOCS"]}}`)
 		cursor, _ := atlassianCursorAt(time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC), tables[5:])
 		w := &atlassianChanges{}
-		if _, err := k.Changes(context.Background(), src, tables[5:], cursor, w); err != nil {
+		next, err := k.Changes(context.Background(), src, tables[5:], cursor, w)
+		if err != nil {
 			t.Fatal(err)
 		}
 		want := []string{"delete pages map[page_id:p0]", "delete pages map[page_id:p9]", "delete pages map[page_id:p3]", "upsert pages p3"}
@@ -1036,11 +1037,52 @@ func TestAtlassianChanges(t *testing.T) {
 		if len(fake.lists) != 3 || !strings.Contains(fake.lists[0], "space-id=1") || !strings.Contains(fake.lists[0], "status=trashed%2Cdeleted") {
 			t.Fatalf("lists = %q", fake.lists)
 		}
+		var moved atlassianCursor
+		if json.Unmarshal(next, &moved) != nil || fmt.Sprint(moved.Trashed) != "[p0 p9 p3]" {
+			t.Fatalf("next = %s", next)
+		}
+
+		// The same trash again changes nothing: the pages table's change
+		// set stays empty, so the syncer keeps its snapshot.
+		w = &atlassianChanges{}
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || len(w.log) != 0 {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		// p0 is restored and p7 trashed: only p7 is deleted.
+		fake.trash = []string{`{"id":"p9","status":"deleted"}`, `{"id":"p3","status":"trashed"}`, `{"id":"p7","status":"trashed"}`}
+		w = &atlassianChanges{}
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || fmt.Sprint(w.log) != "[delete pages map[page_id:p7]]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		// p0 is trashed again, so it is deleted again.
+		fake.trash = append(fake.trash, trashed)
+		w = &atlassianChanges{}
+		if _, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || fmt.Sprint(w.log) != "[delete pages map[page_id:p0]]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
 
 		fake.trash = []string{`{"status":"trashed"}`}
 		if _, err := k.Changes(context.Background(), src, tables[5:], cursor, &atlassianChanges{}); err == nil ||
 			!strings.Contains(err.Error(), "a trashed page without its id") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("deletes the pages past what the cursor keeps every time", func(t *testing.T) {
+		kept := atlassianTrashedKept
+		atlassianTrashedKept = 2
+		t.Cleanup(func() { atlassianTrashedKept = kept })
+		fake := newAtlassianFake()
+		fake.trash = []string{`{"id":"p7","status":"trashed"}`, `{"id":"p8","status":"trashed"}`, `{"id":"p9","status":"deleted"}`}
+		k, src := atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com","confluence":{}}`)
+		cursor, _ := atlassianCursorAt(time.Now(), tables[5:])
+		w := &atlassianChanges{}
+		next, err := k.Changes(context.Background(), src, tables[5:], cursor, w)
+		if err != nil || len(w.log) != 3 {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		w = &atlassianChanges{}
+		if _, err := k.Changes(context.Background(), src, tables[5:], next, w); err != nil || fmt.Sprint(w.log) != "[delete pages map[page_id:p9]]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
 		}
 	})
 	t.Run("refuses a rejected token before it reads a change", func(t *testing.T) {

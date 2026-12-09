@@ -82,17 +82,23 @@ func (c *atlassianClient) syncConfluence(ctx context.Context, conf AtlassianConf
 	return c.offerPages(ctx, offers, docs)
 }
 
-// confluenceChanges deletes the pages in the trash or deleted, then writes
-// the pages edited from since, newest first, and offers their documents. A
-// deleted row takes its document with it. Trashing a page makes no new
-// version, so the whole trash is read each time, not only what changed
-// since; it is usually small, and a page restored since is written again
-// by the list after it. A page archived or moved out of the spaces read
+// confluenceChanges deletes the pages newly in the trash or deleted, then
+// writes the pages edited from prev's Since, newest first, and offers
+// their documents. A deleted row takes its document with it. Trashing a
+// page makes no new version, so the whole trash is listed each time, and
+// a page is deleted only when prev's Trashed doesn't name it: an unchanged
+// trash changes nothing. trashed is the trash listed, for the next
+// cursor; a page restored since drops out of it, and is written again by
+// the list after it. A page archived or moved out of the spaces read
 // isn't seen; the reconcile's full read drops it.
-func (c *atlassianClient) confluenceChanges(ctx context.Context, conf AtlassianConfluence, since time.Time, w ChangeWriter) error {
+func (c *atlassianClient) confluenceChanges(ctx context.Context, conf AtlassianConfluence, prev atlassianCursor, w ChangeWriter) (trashed []string, err error) {
 	spaces, _, err := c.confluenceSpaces(ctx, conf)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	deleted := make(map[string]bool, len(prev.Trashed))
+	for _, id := range prev.Trashed {
+		deleted[id] = true
 	}
 	for _, query := range confluencePageLists(conf, spaces, "trashed,deleted") {
 		err := c.confluenceList(ctx, "/wiki/api/v2/pages", query, func(raw json.RawMessage) error {
@@ -102,24 +108,30 @@ func (c *atlassianClient) confluenceChanges(ctx context.Context, conf AtlassianC
 			if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" {
 				return fmt.Errorf("atlassian /wiki/api/v2/pages: a trashed page without its id")
 			}
+			if len(trashed) < atlassianTrashedKept {
+				trashed = append(trashed, p.ID)
+			}
+			if deleted[p.ID] {
+				return nil
+			}
 			return w.Delete("pages", map[string]any{"page_id": p.ID})
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	var offers []*confluencePage
 	err = c.confluencePages(ctx, conf, spaces, func(p *confluencePage) error {
-		if p.modified.Before(since) {
+		if p.modified.Before(prev.Since) {
 			return errAtlassianEnough
 		}
 		offers = append(offers, p)
 		return w.Upsert("pages", p.row(c.site))
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return c.offerPages(ctx, offers, w)
+	return trashed, c.offerPages(ctx, offers, w)
 }
 
 // confluenceSpace is a space the account can view, and its row.
