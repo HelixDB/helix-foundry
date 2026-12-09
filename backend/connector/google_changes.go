@@ -45,10 +45,11 @@ type googleCursor struct {
 // corpora=user) and each shared drive's (corpora=drive), by drive id; ""
 // for a shared drive whose token Drive refused, one the user can't read.
 //
-// Under a folder scope, Kept are the folders it kept when the tokens were
-// taken, sorted: the settings' and every folder under them. A change read
-// tells by them which files are in the scope, and which folders moved into
-// or out of it, without listing the folders again.
+// Under a folder scope, Kept are the folders it keeps, sorted: the
+// settings' the user can read and every folder under them, as listed after
+// the tokens were taken, and those a change read found joining since. A
+// change read tells by them which files are in the scope, and which
+// folders moved into or out of it, without listing the folders again.
 type googleFilesCursor struct {
 	User   string            `json:"user"`
 	Drives map[string]string `json:"drives"`
@@ -157,9 +158,9 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 // filesStart is the start page token of the user's feed and of each of
 // drives' feeds; "" for a drive whose token is refused, as one the user left
 // since the drives were listed, or can't read. Under a folder scope, the
-// folders are listed after the tokens, as the full read that follows lists
-// them, for the folders the scope keeps: a folder moved since is the next
-// change read's.
+// folders under the settings' are listed after the tokens (scope, folders
+// alone), as the full read that follows lists them: a folder moved since is
+// the next change read's.
 func (c *googleClient) filesStart(ctx context.Context, drives []string) (*googleFilesCursor, error) {
 	user, err := c.startPageToken(ctx, "")
 	if err != nil {
@@ -174,11 +175,11 @@ func (c *googleClient) filesStart(ctx context.Context, drives []string) (*google
 		cursor.Drives[drive] = token
 	}
 	if c.settings.Folders != nil {
-		scope, err := c.scope(ctx, drives)
+		kept, err := c.scope(ctx, true, func(string, map[string]any) error { return nil })
 		if err != nil {
 			return nil, err
 		}
-		cursor.Kept = slices.Sorted(maps.Keys(scope.kept))
+		cursor.Kept = slices.Sorted(maps.Keys(kept))
 	}
 	return cursor, nil
 }
@@ -209,10 +210,14 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // folders the cursor keeps: one outside it, as one moved out of the folders
 // or new in a folder not read, loses its row, which the table may never
 // have held, and so its document. Drive reports a folder moved, and not the
-// files under it, so a folder that moved into or out of the scope, is new
-// in it, or left it (moved to the trash, or no longer the user's to read)
-// resets the files table; a kept folder renamed in place keeps its row,
-// and a folder changed outside the scope stays out of it.
+// files under it. A folder new in the scope, or moved into it (a chosen
+// one back from the trash too), is kept from then on, and what it holds
+// listed then (walk: nothing for a new one), each file as a change; one
+// whose listing is refused resets the files table. A folder that left it
+// (moved out, to the trash, or no longer the user's to read) resets the
+// files table, whose rows under it are not known here. A kept folder
+// renamed or moved within the scope keeps its row, and a folder changed
+// outside the scope stays out of it.
 //
 // The files table is reset, and read in full, when there is no cursor; when
 // the shared drives the user can read changed (one joined has no token; one
@@ -232,18 +237,16 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		return nil, err
 	}
 	reset := ""
-	// scope keeps the folders the cursor kept; nil without a folder scope.
-	var scope *googleScope
+	// kept are the folders the scope keeps; nil without a folder scope.
+	var kept map[string]bool
 	switch {
 	case prev == nil || prev.User == "":
 		reset = "the table has no change cursor yet"
-	case c.settings.Folders != nil && len(prev.Kept) == 0:
-		reset = "the change cursor keeps no Drive folders"
 	default:
 		if c.settings.Folders != nil {
-			scope = &googleScope{kept: map[string]bool{}}
+			kept = map[string]bool{}
 			for _, id := range prev.Kept {
-				scope.kept[id] = true
+				kept[id] = true
 			}
 		}
 		for _, drive := range drives {
@@ -260,37 +263,9 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	// pending are the documents to offer, by id, as last shown: a file's
 	// own, and the removal of what another stream holds of it.
 	pending := map[string][]googleDoc{}
-	each := func(change googleFeedChange) error {
-		if change.ChangeType == "drive" {
-			if !slices.Contains(drives, change.DriveID) {
-				return nil
-			}
-			reset = "the settings of shared drive " + change.DriveID + " changed"
-			return errFilesReset
-		}
-		f, id := change.File, change.FileID
-		folder, kept := f["mimeType"] == googleFolderType, f != nil && f["trashed"] != true
-		switch {
-		case scope == nil && folder && !kept:
-			reset = "folder " + id + " moved to the trash"
-			return errFilesReset
-		case scope != nil:
-			was := scope.kept[id] // a folder's, never a file's
-			parent, _ := firstOf(f["parents"]).(string)
-			kept = kept && (scope.kept[parent] || folder && slices.Contains(c.settings.Folders.IDs, id))
-			switch {
-			case was && !kept:
-				reset = "folder " + id + " left the Drive folders read"
-				return errFilesReset
-			case folder && !was && kept:
-				reset = "folder " + id + " joined the Drive folders read"
-				return errFilesReset
-			}
-		}
+	// upsert writes the row of file id, f as Drive shows it, not in the trash.
+	upsert := func(id string, f map[string]any) error {
 		delete(pending, id)
-		if !kept {
-			return w.Delete("files", map[string]any{"file_id": id})
-		}
 		row, doc, err := googleFile(id, f)
 		if err != nil {
 			return err
@@ -309,10 +284,48 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		}
 		return w.Upsert("files", row)
 	}
-	next := &googleFilesCursor{Drives: map[string]string{}}
-	if scope != nil {
-		next.Kept = prev.Kept
+	each := func(change googleFeedChange) error {
+		if change.ChangeType == "drive" {
+			if !slices.Contains(drives, change.DriveID) {
+				return nil
+			}
+			reset = "the settings of shared drive " + change.DriveID + " changed"
+			return errFilesReset
+		}
+		f, id := change.File, change.FileID
+		folder, in := f["mimeType"] == googleFolderType, f != nil && f["trashed"] != true
+		switch {
+		case kept == nil && folder && !in:
+			reset = "folder " + id + " moved to the trash"
+			return errFilesReset
+		case kept != nil:
+			was := kept[id] // a folder's, never a file's
+			parent, _ := firstOf(f["parents"]).(string)
+			in = in && (kept[parent] || folder && slices.Contains(c.settings.Folders.IDs, id))
+			switch {
+			case was && !in:
+				reset = "folder " + id + " left the Drive folders read"
+				return errFilesReset
+			case folder && !was && in:
+				kept[id] = true
+				drive, _ := f["driveId"].(string)
+				err := c.walk(ctx, drive, []string{id}, kept, false, upsert)
+				switch {
+				case errors.Is(err, errNoAccess):
+					reset = "folder " + id + " joined the Drive folders read"
+					return errFilesReset
+				case err != nil:
+					return err
+				}
+			}
+		}
+		if !in {
+			delete(pending, id)
+			return w.Delete("files", map[string]any{"file_id": id})
+		}
+		return upsert(id, f)
 	}
+	next := &googleFilesCursor{Drives: map[string]string{}}
 	for _, drive := range slices.Concat([]string{""}, drives) {
 		if reset != "" {
 			break
@@ -352,6 +365,9 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	if reset != "" {
 		w.Reset("files", reset)
 		return c.filesStart(ctx, drives)
+	}
+	if kept != nil {
+		next.Kept = slices.Sorted(maps.Keys(kept))
 	}
 	docs := slices.SortedFunc(slices.Values(slices.Concat(slices.Collect(maps.Values(pending))...)), func(a, b googleDoc) int {
 		return cmp.Or(b.modified.Compare(a.modified), strings.Compare(a.id, b.id), strings.Compare(a.stream, b.stream))

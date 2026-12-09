@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -992,8 +994,9 @@ func TestGoogleChanges(t *testing.T) {
 }
 
 // Under a folder scope, the cursor keeps the folders it read (googleTree's
-// Top, Sub and Deep for Top): a file is in it by its parent, and a folder
-// moving into or out of it reads the files in full.
+// Top, Sub and Deep for Top): a file is in it by its parent, a folder
+// joining it has what it holds listed, and one leaving it reads the files
+// in full.
 func TestGoogleFolderChanges(t *testing.T) {
 	ctx := context.Background()
 	src := googleScoped("top")
@@ -1003,14 +1006,17 @@ func TestGoogleFolderChanges(t *testing.T) {
 	files := []Table{{Name: "files"}}
 	// routes serve googleTree and the feeds' pages: the user's from 100 and drv1's from 200.
 	routes := func(t *testing.T, user, drv1 string) map[string]func(*http.Request) (int, string) {
-		return map[string]func(*http.Request) (int, string){
+		routes := googleTreeRoutes(t)
+		maps.Copy(routes, map[string]func(*http.Request) (int, string){
 			"/drive/v3/drives":                 googleDrivesRoute(t, map[string]string{"": `{"drives":[{"id":"drv1"}]}`}),
 			"/drive/v3/changes/startPageToken": googleStartRoute(t, map[string]string{"": "500", "drv1": "600"}),
 			"/drive/v3/changes": googleFeedRoute(t, map[string]map[string]string{
 				"": {"100": `{"changes":[` + user + `],"newStartPageToken":"101"}`}, "drv1": {"200": `{"changes":[` + drv1 + `],"newStartPageToken":"201"}`}}),
-			"/drive/v3/files":               googleTreeRoute(t, googleTree),
-			"/drive/v3/files/docTop/export": func(*http.Request) (int, string) { return http.StatusOK, "Plan." },
-		}
+			"/drive/v3/files/docTop/export":   func(*http.Request) (int, string) { return http.StatusOK, "Plan." },
+			"/drive/v3/files/docOther/export": func(*http.Request) (int, string) { return http.StatusOK, "Diary." },
+			"/drive/v3/files/pdfDeep":         func(*http.Request) (int, string) { return http.StatusOK, "%PDF-1.7" },
+		})
+		return routes
 	}
 	// change is a change to file id of type mimeType in parent; "" for none, extra added.
 	change := func(id, mimeType, parent, extra string) string {
@@ -1028,6 +1034,15 @@ func TestGoogleFolderChanges(t *testing.T) {
 		}
 		return got, string(next)
 	}
+	// listed are the files listings w was asked.
+	listed := func(w *googleWorkspace) []string {
+		var qs []string
+		for _, a := range w.requested("/drive/v3/files?") {
+			u, _ := url.Parse(a)
+			qs = append(qs, u.Query().Get("q"))
+		}
+		return qs
+	}
 
 	t.Run("starts with the folders it keeps, listed after the tokens", func(t *testing.T) {
 		w := &googleWorkspace{routes: routes(t, "", "")}
@@ -1036,12 +1051,17 @@ func TestGoogleFolderChanges(t *testing.T) {
 			t.Fatalf("Start = (%s, %v), want %s", start.Cursor, err, fresh)
 		}
 		asked := w.requested("/drive/")
-		if i := slices.IndexFunc(asked, func(a string) bool { return strings.HasPrefix(a, "/drive/v3/files?") }); i < 0 ||
+		if i := slices.IndexFunc(asked, func(a string) bool { return strings.HasPrefix(a, "/drive/v3/files") }); i < 0 ||
 			slices.ContainsFunc(asked[:i], func(a string) bool {
 				return !strings.HasPrefix(a, "/drive/v3/drives") && !strings.HasPrefix(a, "/drive/v3/changes/")
 			}) ||
-			slices.ContainsFunc(asked[i:], func(a string) bool { return !strings.Contains(a, "q=mimeType") }) {
+			!slices.Equal(asked[i:i+1], []string{"/drive/v3/files/top?fields=" + url.QueryEscape(googleFileFieldList+",trashed") + "&supportsAllDrives=true"}) {
 			t.Fatalf("asked %v", asked)
+		}
+		// The folders under the chosen one alone, nothing else.
+		only := "mimeType='" + googleFolderType + "' and trashed=false and "
+		if got := listed(w); !slices.Equal(got, []string{only + "('top' in parents)", only + "('sub' in parents)", only + "('deep' in parents)"}) {
+			t.Fatalf("listed %q", got)
 		}
 		// Without folders, the cursor is as before folder scopes.
 		w = &googleWorkspace{routes: routes(t, "", "")}
@@ -1076,8 +1096,8 @@ func TestGoogleFolderChanges(t *testing.T) {
 			t.Fatalf("next = %s", next)
 		}
 		// The folders are not listed again.
-		if listed := w.requested("/drive/v3/files?"); len(listed) != 0 {
-			t.Fatalf("listed %v", listed)
+		if got := listed(w); len(got) != 0 {
+			t.Fatalf("listed %v", got)
 		}
 	})
 	t.Run("keeps a folder renamed in it, and leaves out one changed outside it", func(t *testing.T) {
@@ -1095,27 +1115,62 @@ func TestGoogleFolderChanges(t *testing.T) {
 		}
 	})
 	// Drive reports the folder, not the files under it.
-	t.Run("reads files in full when a folder moves into or out of the folders", func(t *testing.T) {
+	t.Run("lists what a folder joining the folders holds, never Drive in full", func(t *testing.T) {
+		user := strings.Join([]string{
+			// New in Top: it holds nothing yet.
+			change("fresh", googleFolderType, "top", ""),
+			// Other, with its Doc, moved into Deep.
+			change("other", googleFolderType, "deep", ""),
+			// A Sheet new in Other, kept from then on.
+			change("sheetOther", "application/vnd.google-apps.spreadsheet", "other", ""),
+		}, ",")
+		w := &googleWorkspace{routes: routes(t, user, "")}
+		got, next := read(t, w, cursor, nil)
+		if fmt.Sprint(got.log) != "[upsert files fresh upsert files docOther upsert files other upsert files sheetOther]" || len(got.resets) != 0 {
+			t.Fatalf("log = %v, resets = %v", got.log, got.resets)
+		}
+		if got := listed(w); !slices.Equal(got, []string{"trashed=false and ('fresh' in parents)", "trashed=false and ('other' in parents)"}) {
+			t.Fatalf("listed %q", got)
+		}
+		if len(got.offers) != 1 || !strings.HasPrefix(got.offers[0], "docs docOther ") {
+			t.Fatalf("offers = %v", got.offers)
+		}
+		if next != head+`"files":{"user":"101","drives":{"drv1":"201"},"kept":["deep","fresh","other","sub","top"]},"events":null}` {
+			t.Fatalf("next = %s", next)
+		}
+	})
+	// A sync leaves out a chosen folder it can't read, so the cursor may keep none.
+	t.Run("reads a cursor that keeps no folders, listing a chosen one back in Drive", func(t *testing.T) {
+		bare := json.RawMessage(head + `"files":{"user":"100","drives":{"drv1":"200"}},"events":null}`)
+		user := change("docTop", googleDocType, "top", "") + "," + change("top", googleFolderType, "0Amy", "")
+		got, next := read(t, &googleWorkspace{routes: routes(t, user, "")}, bare, nil)
+		want := "[delete files docTop upsert files sub upsert files docTop upsert files deep upsert files pdfDeep upsert files top]"
+		if fmt.Sprint(got.log) != want || len(got.resets) != 0 {
+			t.Fatalf("log = %v, resets = %v", got.log, got.resets)
+		}
+		if next != head+`"files":{"user":"101","drives":{"drv1":"201"},"kept":["deep","sub","top"]},"events":null}` {
+			t.Fatalf("next = %s", next)
+		}
+		// Still none: every file is outside the folders.
+		got, next = read(t, &googleWorkspace{routes: routes(t, change("docTop", googleDocType, "top", ""), "")}, bare, nil)
+		if fmt.Sprint(got.log) != "[delete files docTop]" || next != head+`"files":{"user":"101","drives":{"drv1":"201"}},"events":null}` {
+			t.Fatalf("log = %v, next = %s", got.log, next)
+		}
+	})
+	t.Run("reads files in full when a folder leaves the folders", func(t *testing.T) {
 		for name, tc := range map[string]struct{ change, reset string }{
 			"moved out":            {change("sub", googleFolderType, "other", ""), "folder sub left the Drive folders read"},
 			"moved to the trash":   {change("deep", googleFolderType, "sub", `,"trashed":true`), "folder deep left the Drive folders read"},
 			"no longer readable":   {`{"fileId":"sub","removed":true}`, "folder sub left the Drive folders read"},
 			"chosen, in the trash": {change("top", googleFolderType, "0Amy", `,"trashed":true`), "folder top left the Drive folders read"},
-			"moved in":             {change("other", googleFolderType, "deep", ""), "folder other joined the Drive folders read"},
-			"new in it":            {change("fresh", googleFolderType, "top", ""), "folder fresh joined the Drive folders read"},
+			// Joined from a shared drive the user is not in: its listing is refused.
+			"joined, unlisted": {change("far", googleFolderType, "deep", `,"driveId":"drv2"`), "folder far joined the Drive folders read"},
 		} {
 			got, next := read(t, &googleWorkspace{routes: routes(t, change("docTop", googleDocType, "top", "")+","+tc.change, "")}, cursor, nil)
 			// The Doc before it is left to the full read, from new tokens and the folders as they are now.
 			if got.resets["files"] != tc.reset || len(got.offers) != 0 || next != fresh {
 				t.Errorf("%s: resets = %v, offers = %v, next = %s", name, got.resets, got.offers, next)
 			}
-		}
-	})
-	t.Run("reads files in full when the cursor keeps no folders", func(t *testing.T) {
-		bare := json.RawMessage(head + `"files":{"user":"100","drives":{"drv1":"200"}},"events":null}`)
-		got, next := read(t, &googleWorkspace{routes: routes(t, "", "")}, bare, nil)
-		if got.resets["files"] != "the change cursor keeps no Drive folders" || next != fresh {
-			t.Fatalf("resets = %v, next = %s", got.resets, next)
 		}
 	})
 	// A settings change can race a sync queued before it: the files of
@@ -1141,12 +1196,19 @@ func TestGoogleFolderChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	t.Run("fails a reset whose folder listing Drive refuses", func(t *testing.T) {
-		r := routes(t, change("fresh", googleFolderType, "top", ""), "")
-		r["/drive/v3/files"] = googleFailure(http.StatusBadRequest, "Invalid Value", "invalid")
-		if _, err := googleAt(t, &googleWorkspace{routes: r}).Changes(ctx, src, files, cursor, &googleChanges{}); err == nil {
-			t.Fatal("Changes took a refused folder listing")
+	t.Run("fails a listing Drive refuses", func(t *testing.T) {
+		for name, user := range map[string]string{
+			"a joining folder's": change("fresh", googleFolderType, "top", ""),
+			"a reset's start's":  change("sub", googleFolderType, "other", ""),
+		} {
+			r := routes(t, user, "")
+			r["/drive/v3/files"] = googleFailure(http.StatusBadRequest, "Invalid Value", "invalid")
+			if _, err := googleAt(t, &googleWorkspace{routes: r}).Changes(ctx, src, files, cursor, &googleChanges{}); err == nil || errors.Is(err, errFilesReset) {
+				t.Errorf("%s: Changes error = %v", name, err)
+			}
 		}
+		r := routes(t, "", "")
+		r["/drive/v3/files"] = googleFailure(http.StatusBadRequest, "Invalid Value", "invalid")
 		if _, err := googleAt(t, &googleWorkspace{routes: r}).Start(ctx, src, files); err == nil {
 			t.Fatal("Start took a refused folder listing")
 		}
