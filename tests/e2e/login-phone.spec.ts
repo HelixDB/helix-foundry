@@ -138,6 +138,20 @@ test.describe("on a phone", () => {
       .toMatchObject({ status: "stopped", stopReason: "signed_in" });
   });
 
+  test("goes where the site takes no reminders", async ({ page }) => {
+    await page.route("**/remind", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: { available: false } })
+        : route.continue(),
+    );
+    await page.goto("/login");
+    await expect(
+      page.getByRole("button", { name: "Continue with Google" }),
+    ).toBeVisible();
+    await expect(remind(page)).toHaveCount(0);
+    await expect(page.getByText("or sign in on this phone")).toHaveCount(0);
+  });
+
   test("stays over a failed sign-in's reason", async ({ page }) => {
     await page.goto("/login?error=missing_flow_cookie");
     await expect(page.getByRole("alert")).toBeVisible();

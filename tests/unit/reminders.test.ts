@@ -350,6 +350,46 @@ describe("POST /remind", () => {
     if (status === 429) expect(res.headers.get("Retry-After")).toBe("60");
   });
 
+  it.each([
+    ["no next_send_at", { again: false }],
+    ["a next_send_at not a string", { next_send_at: 1_700_000_000 }],
+    ["no body", null],
+  ])("fails on the door's 200 with %s", async (_, body) => {
+    door(200, body);
+    const res = await handleRemind(form(GOOD), HUMAN);
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "error" });
+  });
+
+  it("fails on the door's 200 that isn't JSON", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html>", { status: 200 })),
+    );
+    expect((await handleRemind(form(GOOD), HUMAN)).status).toBe(502);
+  });
+
+  it.each([
+    "",
+    "soon",
+    "-1",
+    "1.5",
+    "1234567",
+    "Wed, 21 Oct 2026 07:28:00 GMT",
+  ])("drops a 429's Retry-After %j", async (wait) => {
+    door(429, {}, wait ? { "Retry-After": wait } : {});
+    const res = await handleRemind(form(GOOD), HUMAN);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: "rate_limit" });
+    expect(res.headers.get("Retry-After")).toBeNull();
+  });
+
+  it("passes on a 429's Retry-After of up to 6 digits", async () => {
+    door(429, {}, { "Retry-After": "999999" });
+    const res = await handleRemind(form(GOOD), HUMAN);
+    expect(res.headers.get("Retry-After")).toBe("999999");
+  });
+
   it.each([400, 429])("lets the door's %i body go unread", async (status) => {
     const cancel = vi.fn();
     vi.stubGlobal(
