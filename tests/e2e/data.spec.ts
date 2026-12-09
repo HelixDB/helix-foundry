@@ -937,16 +937,23 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
     name: "Set up your Helix Gateway",
   });
   // The steps are on the page, with what the sync needs beyond the
-  // gateway's own setup: no link to a guide customers can't open.
+  // gateway's own setup: no link to a guide customers can't open, only to
+  // Microsoft's pages for the steps in Entra and Central Administration.
   const steps = setup.getByRole("list", { name: "Gateway setup steps" });
   await expect(steps.getByRole("listitem")).toHaveCount(6);
   await expect(steps).toContainText(
-    "application permissions User.Read.All and GroupMember.Read.All, and grant admin consent",
+    "application permissions User.Read.All and GroupMember.Read.All (Microsoft’s reference), and click Grant admin consent",
   );
   await expect(steps).toContainText("a Full Read user policy");
+  // Graph's token comes from login.microsoftonline.com, so an egress list
+  // without it breaks the sync.
   await expect(steps).toContainText(
-    "Allow outbound HTTPS from the gateway to ingest.dev.helix-db.com and graph.microsoft.com",
+    "Allow outbound HTTPS from the gateway to ingest.dev.helix-db.com, login.microsoftonline.com (for Graph’s token) and graph.microsoft.com.",
   );
+  for (const link of await steps.getByRole("link").all()) {
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  }
   await expect(steps).toContainText("choose Turn on sync");
   await expect(setup).toContainText(
     "Sync now on this page syncs what the gateway has already sent; it doesn’t make the gateway push.",
@@ -1225,7 +1232,7 @@ test("connects Oracle over TCPS checked by its certificate's DN, with a cursor c
   const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText(
-    "GRANT SELECT ANY TABLE ON SCHEMA app TO foundry;",
+    "GRANT READ ANY TABLE ON SCHEMA app TO foundry;",
   );
   await expect(guide).toContainText("Require mutual TLS (mTLS) authentication");
   await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(

@@ -7,6 +7,7 @@ import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
+import { External } from "./connection-guides";
 import { createConnector, updateConnector } from "./data-api";
 import { EventSourceTokens } from "./event-source-tokens";
 import { gatewaySettings, sharepointConfig } from "./model";
@@ -180,18 +181,31 @@ export function GatewaySetup({ source }: { source: Connector }) {
             with its <code>doctor</code> command.
           </li>
           <li>
-            In the gateway’s Entra app registration, add the Microsoft Graph
-            application permissions <code>User.Read.All</code> and{" "}
-            <code>GroupMember.Read.All</code>, and grant admin consent. The sync
-            uses them to match SharePoint’s users to people and to expand AD
-            groups.
+            In the gateway’s Entra app registration (
+            <External href="https://go.microsoft.com/fwlink/?linkid=2083908">
+              App registrations
+            </External>{" "}
+            › the app › <strong>API permissions</strong>), add the Microsoft
+            Graph application permissions <code>User.Read.All</code> and{" "}
+            <code>GroupMember.Read.All</code> (
+            <External href="https://learn.microsoft.com/en-us/graph/permissions-reference">
+              Microsoft’s reference
+            </External>
+            ), and click <strong>Grant admin consent</strong>. The sync uses
+            them to match SharePoint’s users to people and to expand AD groups.
           </li>
           <li>
             Give the gateway’s SharePoint service account read access to every
             site it syncs, with Enumerate Permissions, so it can read who may
             open each document: a Full Read user policy on the web application
-            gives both. A SharePoint group whose membership only its members can
-            see needs the account as a member or owner.
+            gives both (Central Administration › Manage web applications › the
+            web application › <strong>User Policy</strong> ›{" "}
+            <strong>Add Users</strong>;{" "}
+            <External href="https://learn.microsoft.com/en-us/sharepoint/administration/manage-permission-policies-for-a-web-application">
+              Microsoft’s guide
+            </External>
+            ). A SharePoint group whose membership only its members can see
+            needs the account as a member or owner.
           </li>
           <li>
             Allow outbound HTTPS from the gateway to{" "}
@@ -199,8 +213,18 @@ export function GatewaySetup({ source }: { source: Connector }) {
               <code>{settings.host}</code>
             ) : (
               "Foundry’s ingest host"
-            )}{" "}
-            and <code>graph.microsoft.com</code>.
+            )}
+            , <code>login.microsoftonline.com</code> (for Graph’s token) and{" "}
+            <code>graph.microsoft.com</code>. In a national cloud, allow its
+            hosts instead (
+            <External href="https://learn.microsoft.com/en-us/graph/deployments">
+              Microsoft’s list
+            </External>
+            ): <code>login.microsoftonline.us</code> and{" "}
+            <code>graph.microsoft.us</code> (or{" "}
+            <code>dod-graph.microsoft.us</code>) for US Government,{" "}
+            <code>login.chinacloudapi.cn</code> and{" "}
+            <code>microsoftgraph.chinacloudapi.cn</code> for 21Vianet.
           </li>
           <li>
             Create a send token below. Add the <code>foundry</code> key below

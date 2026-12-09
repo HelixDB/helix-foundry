@@ -196,12 +196,11 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   ).toBeVisible();
   await chooseKeyForm(addData(page));
   const guide = addData(page).locator(".connection-guide");
+  // Notion's developer portal, where internal connections are made now.
   await expect(
-    guide.getByRole("link", { name: "Integrations in Notion" }),
-  ).toHaveAttribute("href", "https://www.notion.so/profile/integrations");
-  await expect(guide).toContainText(
-    "Read user information including email addresses",
-  );
+    guide.getByRole("link", { name: "Developer connections in Notion" }),
+  ).toHaveAttribute("href", "https://app.notion.com/developers/connections");
+  await expect(guide).toContainText("User information with email addresses");
   const secretField = addData(page).getByLabel("Integration secret");
   await expect(secretField).toHaveAttribute("placeholder", "ntn_…");
   await secretField.fill("ntn-not-a-secret");
