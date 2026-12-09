@@ -1590,25 +1590,55 @@ func (c *m365Client) groups(ctx context.Context, groups, members RowWriter) erro
 	if err != nil || members == nil {
 		return err
 	}
-	for _, id := range ids {
-		_, err := c.pages(ctx, "/groups/"+m365Escape(id)+"/members?$top=999&$select=id,displayName,mail,userPrincipalName",
-			"the members of group "+id, m365GroupsPermission, func(raw json.RawMessage) error {
-				var m struct {
-					Type                                 string `json:"@odata.type"`
-					ID, DisplayName, Mail, PrincipalName string
-				}
-				if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
-					return fmt.Errorf("microsoft365 group %s: a listed member has no id", id)
-				}
-				return members.Write(map[string]any{"group_id": id, "member_id": m.ID,
-					"member_type":  nilIfEmpty(strings.TrimPrefix(m.Type, "#microsoft.graph.")),
-					"display_name": nilIfEmpty(m.DisplayName), "email": googleEmail(cmp.Or(m.Mail, m.PrincipalName))})
-			})
-		if err != nil && !errors.Is(err, errM365Gone) {
+	// Each group's first page of members comes in a JSON batch of
+	// m365BatchSize groups, not a request of its own; a group with more
+	// members pages on from its next link.
+	targets := make([]string, len(ids))
+	for i, id := range ids {
+		targets[i] = "/groups/" + m365Escape(id) + "/members?$top=999&$select=id,displayName,mail,userPrincipalName"
+	}
+	return c.batch(ctx, targets, func(i, status int, body json.RawMessage) error {
+		id, what := ids[i], "the members of group "+ids[i]
+		write := func(raw json.RawMessage) error {
+			var m struct {
+				Type                                 string `json:"@odata.type"`
+				ID, DisplayName, Mail, PrincipalName string
+			}
+			if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
+				return fmt.Errorf("microsoft365 group %s: a listed member has no id", id)
+			}
+			return members.Write(map[string]any{"group_id": id, "member_id": m.ID,
+				"member_type":  nilIfEmpty(strings.TrimPrefix(m.Type, "#microsoft.graph.")),
+				"display_name": nilIfEmpty(m.DisplayName), "email": googleEmail(cmp.Or(m.Mail, m.PrincipalName))})
+		}
+		switch err := c.status(status, body, what, m365GroupsPermission); {
+		case errors.Is(err, errM365Gone):
+			return nil // deleted since the groups were listed
+		case err != nil:
 			return err
 		}
-	}
-	return nil
+		var page struct {
+			Value []json.RawMessage `json:"value"`
+			Next  string            `json:"@odata.nextLink"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil || page.Value == nil {
+			return fmt.Errorf("microsoft365 %s: the answer is not a page of items", what)
+		}
+		for _, raw := range page.Value {
+			if string(raw) == "null" {
+				return fmt.Errorf("microsoft365 %s: a page lists a null item", what)
+			}
+			if err := write(raw); err != nil {
+				return err
+			}
+		}
+		if page.Next == "" {
+			return nil
+		}
+		// A later page that fails fails the read: the group's members would be partial.
+		_, err := c.pages(ctx, page.Next, what, m365GroupsPermission, write)
+		return err
+	})
 }
 
 // listItems lists li's items with their fields into w, every column of its

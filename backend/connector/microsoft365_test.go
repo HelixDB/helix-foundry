@@ -78,6 +78,8 @@ type m365Fake struct {
 	tokens int
 	asked  []string
 	url    string
+	// batches counts the JSON batches posted.
+	batches int
 }
 
 func (f *m365Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +145,9 @@ func (f *m365Fake) exchange(r *http.Request) m365Reply {
 }
 
 func (f *m365Fake) batch(r *http.Request) m365Reply {
+	f.mu.Lock()
+	f.batches++
+	f.mu.Unlock()
 	var in struct {
 		Requests []struct{ ID, Method, URL string }
 	}
@@ -864,6 +869,50 @@ func TestMicrosoft365Sync(t *testing.T) {
 			t.Fatalf("drops = %v, %v", docs.drops, err)
 		}
 	})
+}
+
+// Each group's members are asked for in JSON batches, not a request per
+// group, and a group with more members than a page pages on.
+func TestMicrosoft365GroupMembers(t *testing.T) {
+	f := &m365Fake{}
+	k := m365At(t, f)
+	m365Tenant(f)
+	var groups []string
+	for i := range 25 {
+		id := fmt.Sprintf("g%02d", i)
+		groups = append(groups, fmt.Sprintf(`{"id":%q,"displayName":"Group %d"}`, id, i))
+		f.routes["/groups/"+id+"/members"] = m365OK(fmt.Sprintf(`{"value":[{"@odata.type":"#microsoft.graph.user","id":"u-%s"}]}`, id))
+	}
+	f.routes["/groups"] = m365OK(`{"value":[` + strings.Join(groups, ",") + `]}`)
+	// g03 has a second page; g07 was deleted since the groups were listed.
+	f.routes["/groups/g03/members"] = func(r *http.Request) m365Reply {
+		if r.URL.Query().Get("page") == "2" {
+			return m365OK(`{"value":[{"@odata.type":"#microsoft.graph.group","id":"g-nested"}]}`)(r)
+		}
+		return m365Reply{status: 200, body: m365Page(f.url+"/v1.0", []string{`{"@odata.type":"#microsoft.graph.user","id":"u-g03"}`}, "/groups/g03/members?page=2", "")}
+	}
+	f.routes["/groups/g07/members"] = m365Fail(http.StatusNotFound, "Request_ResourceNotFound")
+	sinks, err := m365Sync(t, k, m365Source(false), &googleDocs{}, "groups", "group_members")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, row := range sinks["group_members"].rows {
+		got = append(got, fmt.Sprint(row["group_id"], "/", row["member_id"]))
+	}
+	slices.Sort(got)
+	if len(got) != 25 || !slices.Contains(got, "g03/g-nested") || slices.Contains(got, "g07/u-g07") || len(sinks["groups"].rows) != 25 {
+		t.Fatalf("members = %v", got)
+	}
+	// Two batches of members, and only the second page asked on its own.
+	if f.batches != 2 || len(f.requested("/groups/g03/members?page=2")) != 1 {
+		t.Fatalf("batches = %d, asked %v", f.batches, f.requested("/groups/g"))
+	}
+	// A group whose members are refused fails the read.
+	f.routes["/groups/g11/members"] = m365Fail(http.StatusForbidden, "Authorization_RequestDenied")
+	if _, err := m365Sync(t, k, m365Source(false), &googleDocs{}, "group_members"); !errors.Is(err, errM365Denied) {
+		t.Fatalf("err = %v", err)
+	}
 }
 
 // A OneDrive restricted to a group (403), or a site or library an admin
