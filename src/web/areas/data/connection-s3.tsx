@@ -237,9 +237,8 @@ export function S3Fields({
                 IAM console
               </External>
               , open <strong>Users</strong> › <strong>Create user</strong> and
-              create it with no permissions. On its{" "}
-              <strong>Permissions</strong> tab, click{" "}
-              <strong>Add permissions</strong> ›{" "}
+              create it with no permissions. On its <strong>Permissions</strong>{" "}
+              tab, click <strong>Add permissions</strong> ›{" "}
               <strong>Create inline policy</strong> › <strong>JSON</strong> and
               paste this policy. Then on its{" "}
               <strong>Security credentials</strong> tab, click{" "}

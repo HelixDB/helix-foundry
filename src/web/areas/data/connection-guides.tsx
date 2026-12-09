@@ -129,9 +129,9 @@ const SlackTokenGuide = () => (
       from Foundry’s manifest: pick your workspace, check it and click{" "}
       <strong>Create</strong>. It is named “Helix Foundry”, with the Bot Token
       Scopes <code>channels:read</code> and <code>channels:history</code> for
-      public channels, <code>groups:read</code> and{" "}
-      <code>groups:history</code> for private ones, and <code>users:read</code>{" "}
-      and <code>users:read.email</code> to name people. (To make it by hand, in{" "}
+      public channels, <code>groups:read</code> and <code>groups:history</code>{" "}
+      for private ones, and <code>users:read</code> and{" "}
+      <code>users:read.email</code> to name people. (To make it by hand, in{" "}
       <External href="https://api.slack.com/apps">your apps in Slack</External>{" "}
       click <strong>Create New App</strong> › <strong>From scratch</strong> and
       add those scopes under <strong>OAuth &amp; Permissions</strong>.)
@@ -380,8 +380,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         >
           a new fine-grained token in GitHub
         </External>
-        , filled in with its name, read access to issues and pull requests,
-        and the longest expiry, 366 days (GitHub’s default is 30, and syncs stop
+        , filled in with its name, read access to issues and pull requests, and
+        the longest expiry, 366 days (GitHub’s default is 30, and syncs stop
         when it expires; your organization may allow less). For an
         organization’s repositories, choose the organization as the resource
         owner; an owner may need to{" "}
@@ -421,9 +421,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
           Security &amp; access in Linear
         </External>{" "}
         and create a personal API key named “Helix Foundry” with{" "}
-        <strong>Read</strong> access and <strong>All teams</strong> (or only
-        the teams to sync: Foundry then reads only those). No option to create
-        one? An admin allows <strong>Member API keys</strong> under Settings ›
+        <strong>Read</strong> access and <strong>All teams</strong> (or only the
+        teams to sync: Foundry then reads only those). No option to create one?
+        An admin allows <strong>Member API keys</strong> under Settings ›
         Administration › API (
         <External href="https://linear.app/docs/api-and-webhooks">
           Linear’s guide
@@ -552,10 +552,10 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
           Settings → Connectors → Workspace API keys
         </External>
         , click <strong>Create new key</strong>, keep{" "}
-        <strong>All spaces</strong> and click{" "}
-        <strong>Generate API Key</strong>. A workspace key reads every space
-        with API access, and is the only kind that sees deleted notes, so they
-        leave Foundry at the next sync. API keys come with{" "}
+        <strong>All spaces</strong> and click <strong>Generate API Key</strong>.
+        A workspace key reads every space with API access, and is the only kind
+        that sees deleted notes, so they leave Foundry at the next sync. API
+        keys come with{" "}
         <External href="https://docs.granola.ai/help-center/sharing/integrations/granola-api">
           Granola Business and Enterprise
         </External>
@@ -616,8 +616,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         Give it each page or database to sync: on its{" "}
-        <strong>Content access</strong> tab, click <strong>Edit access</strong>
-        , or from the page’s <strong>•••</strong> menu ›{" "}
+        <strong>Content access</strong> tab, click <strong>Edit access</strong>,
+        or from the page’s <strong>•••</strong> menu ›{" "}
         <strong>Connections</strong> › <strong>+ Add connection</strong>.
         Sharing a page shares the pages under it.
       </li>
@@ -631,8 +631,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
           create a service account
         </External>
         , then on its <strong>Keys</strong> tab click <strong>Add key</strong> ›{" "}
-        <strong>Create new key</strong> › <strong>JSON</strong>. In its
-        project, enable the{" "}
+        <strong>Create new key</strong> › <strong>JSON</strong>. In its project,
+        enable the{" "}
         <External href="https://console.cloud.google.com/flows/enableapi?apiid=drive.googleapis.com">
           Google Drive API
         </External>
@@ -720,8 +720,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         ) : (
           <>
             To read only some sites, list them below: the guide then asks for{" "}
-            <code>Sites.Selected</code> in place of <code>Sites.Read.All</code>
-            .
+            <code>Sites.Selected</code> in place of <code>Sites.Read.All</code>.
           </>
         )}
       </li>
@@ -864,9 +863,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
           <p>
             Change data capture also needs the binary log on, with{" "}
             <code>binlog_format = ROW</code>,{" "}
-            <code>binlog_row_image = FULL</code> and at least a day of
-            retention (<code>binlog_expire_logs_seconds</code> of 86400 or
-            more).
+            <code>binlog_row_image = FULL</code> and at least a day of retention
+            (<code>binlog_expire_logs_seconds</code> of 86400 or more).
           </p>
         )}
         <p>
@@ -899,8 +897,8 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
             <External href="https://learn.microsoft.com/en-us/azure/azure-sql/database/firewall-configure">
               Microsoft’s guide
             </External>
-            ). Azure SQL’s certificates come from public CAs Helix trusts:
-            leave the CA certificate empty.
+            ). Azure SQL’s certificates come from public CAs Helix trusts: leave
+            the CA certificate empty.
           </p>
         </>
       ) : (
@@ -980,8 +978,8 @@ db.createUser({
         apart. Each collection becomes a table keyed by <code>_id</code>, its
         columns the top-level fields of 1,000 of its documents (nested documents
         and arrays are JSON). The user is made in <code>admin</code>, which
-        Atlas’s string names (<code>authSource=admin</code>). On Foundry Max,
-        on a replica set or sharded cluster, as Atlas always is, syncs read only
+        Atlas’s string names (<code>authSource=admin</code>). On Foundry Max, on
+        a replica set or sharded cluster, as Atlas always is, syncs read only
         what changed through change streams, which the <code>read</code> role
         allows. On Pro, or on a standalone server, which has none, name a field
         the application sets on every write under Connection options › Cursor
@@ -1047,21 +1045,21 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
         there too. Helix reads tables, not views.
       </p>
       <p>
-        The account identifier is under the account selector at the bottom
-        left › <strong>View account details</strong> (
+        The account identifier is under the account selector at the bottom left
+        › <strong>View account details</strong> (
         <External href="https://docs.snowflake.com/en/user-guide/admin-account-identifier">
           Snowflake’s guide
         </External>
-        ): enter it as <code>orgname-account_name</code>, with a hyphen, not
-        the dot Data Sharing shows. Paste the private key (
-        <code>foundry_key.p8</code>) here. Every read
-        runs on the warehouse and spends its credits: a table without a cursor
-        column is read in full, so such a connection syncs at most every six
-        hours. Give large tables a cursor column, a timestamp or number the
-        application sets on every write, to read only their changes. A cursor
-        column needs the table’s primary key declared (
-        <code>ALTER TABLE … ADD PRIMARY KEY (ID)</code>), and rows deleted since
-        are found when Helix next reads the table in full.
+        ): enter it as <code>orgname-account_name</code>, with a hyphen, not the
+        dot Data Sharing shows. Paste the private key (
+        <code>foundry_key.p8</code>) here. Every read runs on the warehouse and
+        spends its credits: a table without a cursor column is read in full, so
+        such a connection syncs at most every six hours. Give large tables a
+        cursor column, a timestamp or number the application sets on every
+        write, to read only their changes. A cursor column needs the table’s
+        primary key declared (<code>ALTER TABLE … ADD PRIMARY KEY (ID)</code>),
+        and rows deleted since are found when Helix next reads the table in
+        full.
       </p>
       {!LOCAL && EGRESS_IPS.length > 0 && (
         <p>
@@ -1103,8 +1101,9 @@ END;
         <External href="https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/support-tls-mtls-authentication.html">
           Mutual TLS (mTLS) authentication
         </External>
-        , click Edit and clear “Require mutual TLS (mTLS) authentication”. Under Database connection, choose TLS for TLS
-        authentication: a connection string there names the host (
+        , click Edit and clear “Require mutual TLS (mTLS) authentication”. Under
+        Database connection, choose TLS for TLS authentication: a connection
+        string there names the host (
         <code>adb.&lt;region&gt;.oraclecloud.com</code>), the port,{" "}
         <code>1522</code>, and the service, such as{" "}
         <code>app_low.adb.oraclecloud.com</code>.
@@ -1160,10 +1159,9 @@ END;
               ) : (
                 "Query editor v2"
               )}{" "}
-              or any SQL client,
-              make a user that reads the schema (a password needs 8 to 64
-              characters, with an upper-case letter, a lower-case letter and a
-              digit):
+              or any SQL client, make a user that reads the schema (a password
+              needs 8 to 64 characters, with an upper-case letter, a lower-case
+              letter and a digit):
             </p>
             <pre>{`CREATE USER foundry_reader PASSWORD 'Choose-a-passw0rd';
 GRANT USAGE ON SCHEMA ${schema} TO foundry_reader;
@@ -1290,16 +1288,16 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           <External href="https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/">
             Databricks’ guide
           </External>
-          ).
-          Every read runs on the warehouse and spends its DBUs: a table without
-          a cursor column is read in full, so such a connection syncs at most
-          every six hours, and a stopped warehouse starts for it (a serverless
-          one in seconds, a classic one in minutes). Give large tables a cursor
-          column, a timestamp or number the application sets on every write, to
-          read only their changes. A cursor column needs the table’s primary key
-          declared (<code>ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY (id)</code>
-          , on NOT NULL columns), and rows deleted since are found when Helix
-          next reads the table in full.
+          ). Every read runs on the warehouse and spends its DBUs: a table
+          without a cursor column is read in full, so such a connection syncs at
+          most every six hours, and a stopped warehouse starts for it (a
+          serverless one in seconds, a classic one in minutes). Give large
+          tables a cursor column, a timestamp or number the application sets on
+          every write, to read only their changes. A cursor column needs the
+          table’s primary key declared (
+          <code>ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY (id)</code>, on NOT
+          NULL columns), and rows deleted since are found when Helix next reads
+          the table in full.
         </p>
         {!LOCAL && EGRESS_IPS.length > 0 && (
           <p>
@@ -1341,9 +1339,10 @@ DROP TABLE #PRIVILEGES;`}</pre>
         Grant each schema to read, or leave Schemas blank to read every schema
         the user can (never SAP’s own). Helix reads tables, not views. To read a
         table’s changes instead of all of it on every sync, name a timestamp or
-        integer column its application sets on every write (in the server’s
-        time or UTC) under Connection options › Cursor columns; the table needs a primary key, and rows
-        deleted since are found when Helix next reads it in full.
+        integer column its application sets on every write (in the server’s time
+        or UTC) under Connection options › Cursor columns; the table needs a
+        primary key, and rows deleted since are found when Helix next reads it
+        in full.
       </p>
       {LOCAL ? (
         <DatabaseReach />
@@ -1378,83 +1377,86 @@ DROP TABLE #PRIVILEGES;`}</pre>
     const inProject = (url: string) =>
       project ? `${url}?project=${encodeURIComponent(project)}` : url;
     return (
-    <>
-      <p>
-        Helix runs read-only queries in the project, billed to it by the bytes
-        of the columns they read, and reads tables, not views. A table without a
-        cursor column is read in full, so such a connection syncs at most every
-        six hours, and a test says how much a full read scans. Give large tables
-        a cursor column, a <code>TIMESTAMP</code>, <code>DATETIME</code>,{" "}
-        <code>DATE</code> or <code>INT64</code> the application sets on every
-        write, to read only their changes: it needs the table’s primary key
-        declared (
-        <code>ALTER TABLE sales.orders ADD PRIMARY KEY (id) NOT ENFORCED</code>
-        ), and a table partitioned by that column is read only from its recent
-        partitions. Rows deleted since are found when Helix next reads the table
-        in full.
-      </p>
-      <ol>
-        <li>
-          In the{" "}
-          <External
-            href={inProject(
-              "https://console.cloud.google.com/iam-admin/serviceaccounts/create",
-            )}
-          >
-            Google Cloud console
-          </External>
-          , {project ? "in the project" : "pick the project"} that holds the
-          datasets and create a service
-          account (“foundry-reader”). Click <strong>Create and continue</strong>
-          , grant it <strong>BigQuery Job User</strong> on the project, then
-          click <strong>Done</strong>.
-        </li>
-        <li>
-          In{" "}
-          <External href={inProject("https://console.cloud.google.com/bigquery")}>
-            BigQuery
-          </External>
-          ’s Explorer, click <strong>Datasets</strong>, open each dataset to
-          read, click <strong>Sharing</strong>{" "}
-          › <strong>Permissions</strong> › <strong>Add principal</strong>, enter
-          the service account’s email and grant it{" "}
-          <strong>BigQuery Data Viewer</strong>. Granted on the project instead,
-          it reads every dataset there.
-        </li>
-        <li>
-          Back in{" "}
-          <External
-            href={inProject(
-              "https://console.cloud.google.com/iam-admin/serviceaccounts",
-            )}
-          >
-            Service accounts
-          </External>
-          , click the account’s email ›{" "}
-          <strong>Keys</strong> › <strong>Add key</strong> ›{" "}
-          <strong>Create new key</strong> › <strong>JSON</strong>, and paste the
-          file it downloads here. If key creation is off (the{" "}
-          <code>iam.managed.disableServiceAccountKeyCreation</code> policy,
-          enforced by default in organizations made since May 3, 2024), an
-          organization policy admin must allow it for this project in{" "}
-          <External href="https://console.cloud.google.com/iam-admin/orgpolicies">
-            Organization policies
-          </External>
-          .
-        </li>
-        <li>
-          If a test says BigQuery’s API is off, turn on the{" "}
-          <External
-            href={inProject(
-              "https://console.cloud.google.com/apis/library/bigquery.googleapis.com",
-            )}
-          >
-            BigQuery API
-          </External>{" "}
-          for the project.
-        </li>
-      </ol>
-    </>
+      <>
+        <p>
+          Helix runs read-only queries in the project, billed to it by the bytes
+          of the columns they read, and reads tables, not views. A table without
+          a cursor column is read in full, so such a connection syncs at most
+          every six hours, and a test says how much a full read scans. Give
+          large tables a cursor column, a <code>TIMESTAMP</code>,{" "}
+          <code>DATETIME</code>, <code>DATE</code> or <code>INT64</code> the
+          application sets on every write, to read only their changes: it needs
+          the table’s primary key declared (
+          <code>
+            ALTER TABLE sales.orders ADD PRIMARY KEY (id) NOT ENFORCED
+          </code>
+          ), and a table partitioned by that column is read only from its recent
+          partitions. Rows deleted since are found when Helix next reads the
+          table in full.
+        </p>
+        <ol>
+          <li>
+            In the{" "}
+            <External
+              href={inProject(
+                "https://console.cloud.google.com/iam-admin/serviceaccounts/create",
+              )}
+            >
+              Google Cloud console
+            </External>
+            , {project ? "in the project" : "pick the project"} that holds the
+            datasets and create a service account (“foundry-reader”). Click{" "}
+            <strong>Create and continue</strong>, grant it{" "}
+            <strong>BigQuery Job User</strong> on the project, then click{" "}
+            <strong>Done</strong>.
+          </li>
+          <li>
+            In{" "}
+            <External
+              href={inProject("https://console.cloud.google.com/bigquery")}
+            >
+              BigQuery
+            </External>
+            ’s Explorer, click <strong>Datasets</strong>, open each dataset to
+            read, click <strong>Sharing</strong> › <strong>Permissions</strong>{" "}
+            › <strong>Add principal</strong>, enter the service account’s email
+            and grant it <strong>BigQuery Data Viewer</strong>. Granted on the
+            project instead, it reads every dataset there.
+          </li>
+          <li>
+            Back in{" "}
+            <External
+              href={inProject(
+                "https://console.cloud.google.com/iam-admin/serviceaccounts",
+              )}
+            >
+              Service accounts
+            </External>
+            , click the account’s email › <strong>Keys</strong> ›{" "}
+            <strong>Add key</strong> › <strong>Create new key</strong> ›{" "}
+            <strong>JSON</strong>, and paste the file it downloads here. If key
+            creation is off (the{" "}
+            <code>iam.managed.disableServiceAccountKeyCreation</code> policy,
+            enforced by default in organizations made since May 3, 2024), an
+            organization policy admin must allow it for this project in{" "}
+            <External href="https://console.cloud.google.com/iam-admin/orgpolicies">
+              Organization policies
+            </External>
+            .
+          </li>
+          <li>
+            If a test says BigQuery’s API is off, turn on the{" "}
+            <External
+              href={inProject(
+                "https://console.cloud.google.com/apis/library/bigquery.googleapis.com",
+              )}
+            >
+              BigQuery API
+            </External>{" "}
+            for the project.
+          </li>
+        </ol>
+      </>
     );
   },
   clickhouse: () => (
@@ -1465,9 +1467,9 @@ DROP TABLE #PRIVILEGES;`}</pre>
         <External href="https://console.clickhouse.cloud">
           ClickHouse Cloud
         </External>
-        , select your service, click{" "}
-        <strong>Connect</strong> and choose <strong>HTTPS</strong>: paste the
-        URL its <code>curl</code> example shows as the host (
+        , select your service, click <strong>Connect</strong> and choose{" "}
+        <strong>HTTPS</strong>: paste the URL its <code>curl</code> example
+        shows as the host (
         <External href="https://clickhouse.com/docs/cloud/guides/sql-console/gather-connection-details">
           ClickHouse’s guide
         </External>
@@ -1547,8 +1549,9 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
       <p>
         If the bucket uses a customer-managed key in{" "}
         <External href="https://console.aws.amazon.com/kms">AWS KMS</External>,
-        also allow <code>kms:Decrypt</code> on that key. AWS bills your account for the
-        requests and for data transferred out of the bucket’s region. For{" "}
+        also allow <code>kms:Decrypt</code> on that key. AWS bills your account
+        for the requests and for data transferred out of the bucket’s region.
+        For{" "}
         <External href="https://dash.cloudflare.com/?to=/:account/r2/overview">
           Cloudflare R2
         </External>
@@ -1617,8 +1620,8 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         access to Jira, Confluence or both on the site: best a user of its own
         that can only browse what Foundry should read, not an Atlassian service
         account, whose tokens are scoped. Jira users need the{" "}
-        <strong>Browse users and groups</strong> global permission, which a
-        Jira admin grants under Settings › System ›{" "}
+        <strong>Browse users and groups</strong> global permission, which a Jira
+        admin grants under Settings › System ›{" "}
         <External href="https://support.atlassian.com/jira-cloud-administration/docs/view-grant-revoke-global-permissions-in-jira/">
           Global permissions
         </External>
@@ -1892,9 +1895,9 @@ function TeamsSteps({ clientId }: { clientId: string }) {
       </li>
       <li>
         Adding it grants its permissions only where your organization lets team
-        owners consent for apps: if the test says the app isn’t in a team it
-        was added to, a Global Administrator allows group owner consent for it
-        in the Microsoft Entra admin center (Enterprise apps › Consent and
+        owners consent for apps: if the test says the app isn’t in a team it was
+        added to, a Global Administrator allows group owner consent for it in
+        the Microsoft Entra admin center (Enterprise apps › Consent and
         permissions › User consent settings;{" "}
         <External href="https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/rsc/resource-specific-consent">
           Microsoft’s guide
@@ -1942,8 +1945,7 @@ const sqlForm = (form: ConnectionForm, database = "app"): SqlForm =>
         kind: form.kind,
         host: form.host,
         database: form.database.trim() || database,
-        schema:
-          form.schema.trim() || DATABASE_DEFAULTS[form.kind].schema || "",
+        schema: form.schema.trim() || DATABASE_DEFAULTS[form.kind].schema || "",
         cdc: form.cdc,
         publication: form.publication.trim() || "helix_foundry",
       }
@@ -2031,8 +2033,8 @@ const PlanetScaleSteps = () => (
   <ol>
     <li>
       PlanetScale makes no users in SQL. On the database’s page at{" "}
-      <External href="https://app.planetscale.com">PlanetScale</External>,
-      click <strong>Connect</strong>, choose the branch, the{" "}
+      <External href="https://app.planetscale.com">PlanetScale</External>, click{" "}
+      <strong>Connect</strong>, choose the branch, the{" "}
       <strong>Read-only</strong> password role and a name such as “Helix
       Foundry”, and click <strong>Create password</strong> (
       <External href="https://planetscale.com/docs/vitess/connecting/connection-strings">
@@ -2042,8 +2044,8 @@ const PlanetScaleSteps = () => (
     </li>
     <li>
       Copy the host, username and password it shows (the password only once).
-      PlanetScale requires TLS with a certificate from a public CA: leave the
-      CA certificate empty.
+      PlanetScale requires TLS with a certificate from a public CA: leave the CA
+      certificate empty.
     </li>
     <li>
       Change data capture follows PlanetScale’s change stream, which needs
@@ -2056,347 +2058,339 @@ const PlanetScaleSteps = () => (
 // read): the read-only user, where the host and port are, letting Helix's
 // addresses in, what its TLS needs of the form and, with change data
 // capture on, how the service turns on its log.
-const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> =
-  {
-    supabase: (form) => (
-      <ol>
+const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
+  supabase: (form) => (
+    <ol>
+      <li>
+        In the project’s <strong>SQL Editor</strong>, make a read-only role:
+        <pre>{readOnlyUser(form)}</pre>
+      </li>
+      {form.cdc ? (
+        <>
+          <li>
+            Change data capture needs a direct connection: Supabase’s poolers
+            can’t replicate (
+            <External href="https://supabase.com/docs/guides/database/postgres/setup-replication-external">
+              Supabase’s guide
+            </External>
+            ). Click <strong>Connect</strong> at the top of the project and copy
+            the <strong>Direct connection</strong> host (
+            <code>db.&lt;project-ref&gt;.supabase.co</code>) and port{" "}
+            <code>5432</code>; the database is <code>postgres</code> and the
+            username the role alone. It answers over IPv6 only unless the
+            project has the IPv4 add-on.
+          </li>
+          <li>
+            <PostgresLog
+              form={form}
+              wal={<>Supabase has logical decoding on.</>}
+            />
+          </li>
+        </>
+      ) : (
+        <>
+          <li>
+            Click <strong>Connect</strong> at the top of the project and choose{" "}
+            <strong>Session pooler</strong>. Copy its host (
+            <code>aws-….pooler.supabase.com</code>) and port <code>5432</code>;
+            the database is <code>postgres</code>. On the pooler the username is
+            the role, a dot and the project ref (the dialog shows{" "}
+            <code>postgres.&lt;project-ref&gt;</code>): enter{" "}
+            <code>foundry_readonly.&lt;project-ref&gt;</code>.
+          </li>
+          <li>
+            The session pooler suits Helix, which connects for each sync and
+            reads each table in one long transaction. Not the transaction pooler
+            (port <code>6543</code>): it doesn’t keep the prepared statements a
+            sync reads with. The direct host (
+            <code>db.&lt;project-ref&gt;.supabase.co</code>, the role alone as
+            the username) works where the project has the IPv4 add-on; without
+            it, it answers over IPv6 only.
+          </li>
+        </>
+      )}
+      <li>
+        Supabase signs its certificates with its own CA. In{" "}
+        <strong>Database Settings › SSL Configuration</strong>, click{" "}
+        <strong>Download certificate</strong> and paste it under Connection
+        options › CA certificate. You can turn on{" "}
+        <strong>Enforce SSL on incoming connections</strong> there too (
+        <External href="https://supabase.com/docs/guides/platform/ssl-enforcement">
+          Supabase’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        If the project has <strong>Network Restrictions</strong> (Database
+        Settings), allow <HelixAddresses cidr />
+      </li>
+    </ol>
+  ),
+  neon: (form) => (
+    <ol>
+      <li>
+        In the <strong>SQL Editor</strong>, on the branch and database to
+        import, make a read-only role. Neon refuses a password of under 60 bits
+        of entropy: use 12 or more mixed characters.
+        <pre>{readOnlyUser(form, "Choose-a-l0ng-Passw0rd")}</pre>
+      </li>
+      <li>
+        Click <strong>Connect</strong> on the project’s dashboard, choose the
+        branch, database and role, and turn <strong>Connection pooling</strong>{" "}
+        off. Copy the host (<code>ep-….neon.tech</code>, without{" "}
+        <code>-pooler</code>): a sync reads each table in one long transaction,
+        which Neon advises a direct connection for
+        {form.cdc ? ", and the pooler can’t replicate" : ""}.
+      </li>
+      {form.cdc && (
         <li>
-          In the project’s <strong>SQL Editor</strong>, make a read-only role:
-          <pre>{readOnlyUser(form)}</pre>
+          <PostgresLog
+            form={form}
+            wal={
+              <>
+                In the project’s <strong>Settings</strong> ›{" "}
+                <strong>Postgres</strong> › <strong>Logical replication</strong>
+                , click <strong>Enable</strong>; roles made in SQL lack
+                REPLICATION until granted it (
+                <External href="https://neon.com/docs/guides/logical-replication-neon">
+                  Neon’s guide
+                </External>
+                ).
+              </>
+            }
+          />
         </li>
-        {form.cdc ? (
-          <>
-            <li>
-              Change data capture needs a direct connection: Supabase’s poolers
-              can’t replicate (
-              <External href="https://supabase.com/docs/guides/database/postgres/setup-replication-external">
-                Supabase’s guide
-              </External>
-              ). Click <strong>Connect</strong> at the top of the project and
-              copy the <strong>Direct connection</strong> host (
-              <code>db.&lt;project-ref&gt;.supabase.co</code>) and port{" "}
-              <code>5432</code>; the database is <code>postgres</code> and the
-              username the role alone. It answers over IPv6 only unless the
-              project has the IPv4 add-on.
-            </li>
-            <li>
-              <PostgresLog
-                form={form}
-                wal={<>Supabase has logical decoding on.</>}
-              />
-            </li>
-          </>
-        ) : (
-          <>
-            <li>
-              Click <strong>Connect</strong> at the top of the project and
-              choose <strong>Session pooler</strong>. Copy its host (
-              <code>aws-….pooler.supabase.com</code>) and port{" "}
-              <code>5432</code>; the database is <code>postgres</code>. On the
-              pooler the username is the role, a dot and the project ref (the
-              dialog shows <code>postgres.&lt;project-ref&gt;</code>): enter{" "}
-              <code>foundry_readonly.&lt;project-ref&gt;</code>.
-            </li>
-            <li>
-              The session pooler suits Helix, which connects for each sync and
-              reads each table in one long transaction. Not the transaction
-              pooler (port <code>6543</code>): it doesn’t keep the prepared
-              statements a sync reads with. The direct host (
-              <code>db.&lt;project-ref&gt;.supabase.co</code>, the role alone
-              as the username) works where the project has the IPv4 add-on;
-              without it, it answers over IPv6 only.
-            </li>
-          </>
-        )}
+      )}
+      <li>
+        Neon requires TLS, with a certificate from a public CA Helix trusts:
+        leave Encryption as it is, with no CA certificate.
+      </li>
+      <li>
+        If the project allows only listed addresses (
+        <strong>Settings › Networking › Public internet access</strong>, then{" "}
+        <strong>Save changes</strong>;{" "}
+        <External href="https://neon.com/docs/introduction/ip-allow">
+          Neon’s guide
+        </External>
+        ), add <HelixAddresses />
+      </li>
+    </ol>
+  ),
+  rds: (form) => (
+    <ol>
+      <li>
+        Connect as the master user and make a read-only user:
+        <pre>{readOnlyUser(form)}</pre>
+      </li>
+      <li>
+        In the{" "}
+        <External href="https://console.aws.amazon.com/rds/">
+          RDS console
+        </External>
+        , open the database’s <strong>Connectivity &amp; security</strong> tab
+        and copy its <strong>Endpoint</strong> and <strong>Port</strong>. An
+        Aurora cluster has a writer endpoint (<code>….cluster-…</code>) and a
+        reader endpoint (<code>….cluster-ro-…</code>);{" "}
+        {form.cdc
+          ? "change data capture needs the writer’s, as only the writer keeps the log."
+          : "either reads the same data."}
+      </li>
+      {form.cdc && form.kind === "postgres" && (
         <li>
-          Supabase signs its certificates with its own CA. In{" "}
-          <strong>Database Settings › SSL Configuration</strong>, click{" "}
-          <strong>Download certificate</strong> and paste it under Connection
-          options › CA certificate. You can turn on{" "}
-          <strong>Enforce SSL on incoming connections</strong> there too (
-          <External href="https://supabase.com/docs/guides/platform/ssl-enforcement">
-            Supabase’s guide
+          <PostgresLog
+            form={form}
+            wal={
+              <>
+                In the DB parameter group (DB cluster parameter group on
+                Aurora), set <code>rds.logical_replication</code> to{" "}
+                <code>1</code> and reboot (
+                <External href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.FeatureSupport.LogicalReplication.html">
+                  Amazon’s guide
+                </External>
+                ).
+              </>
+            }
+            replication="GRANT rds_replication TO foundry_readonly;"
+          />
+        </li>
+      )}
+      {form.cdc && form.kind === "mysql" && (
+        <li>
+          Change data capture reads the binary log. On RDS for MySQL, automated
+          backups turn it on; on Aurora, set <code>binlog_format</code> to{" "}
+          <code>ROW</code> in the DB cluster parameter group and reboot the
+          writer (
+          <External href="https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_LogAccess.MySQL.BinaryFormat.html">
+            Amazon’s guide
+          </External>
+          ). Keep <code>binlog_format</code> <code>ROW</code> and{" "}
+          <code>binlog_row_image</code> <code>FULL</code>, and keep the log a
+          day:
+          <pre>{`CALL mysql.rds_set_configuration('binlog retention hours', 24);`}</pre>
+        </li>
+      )}
+      <li>
+        It must be reachable from the internet: <strong>Public access</strong>{" "}
+        on (Modify › Connectivity › Additional configuration), in subnets with
+        an internet gateway.
+      </li>
+      <li>
+        Under <strong>VPC security groups</strong>, open its group in the{" "}
+        <External href="https://console.aws.amazon.com/ec2/">
+          EC2 console
+        </External>
+        , then <strong>Inbound rules › Edit inbound rules › Add rule</strong>,
+        with Type{" "}
+        <strong>
+          {form.kind === "postgres" ? "PostgreSQL" : "MYSQL/Aurora"}
+        </strong>{" "}
+        and Source <strong>Custom</strong>, then <strong>Save rules</strong>
+        . Allow <HelixAddresses cidr />
+      </li>
+      <li>
+        RDS signs its certificates with Amazon’s RDS CA. Download{" "}
+        <External href={rdsBundleUrl(form.host)}>
+          {rdsBundleUrl(form.host).includes("/global/")
+            ? "the RDS CA bundle"
+            : "your region’s RDS CA bundle"}
+        </External>{" "}
+        and paste it under Connection options › CA certificate. An RDS Proxy
+        endpoint has a public certificate and needs none.
+      </li>
+    </ol>
+  ),
+  cloudsql: (form) => (
+    <ol>
+      <li>
+        Connect as the{" "}
+        <code>{form.kind === "postgres" ? "postgres" : "root"}</code> user and
+        make a read-only user:
+        <pre>{readOnlyUser(form)}</pre>
+      </li>
+      {form.cdc && form.kind === "postgres" && (
+        <li>
+          <PostgresLog
+            form={form}
+            wal={
+              <>
+                Set the instance’s <code>cloudsql.logical_decoding</code> flag
+                to <code>on</code> (
+                <External href="https://docs.cloud.google.com/sql/docs/postgres/replication/configure-logical-replication">
+                  Google’s guide
+                </External>
+                ).
+              </>
+            }
+          />
+        </li>
+      )}
+      {form.cdc && form.kind === "mysql" && (
+        <li>
+          Change data capture reads the binary log, which Cloud SQL keeps with
+          point-in-time recovery: edit the instance, and under{" "}
+          <strong>Data Protection</strong> check{" "}
+          <strong>point-in-time recovery</strong> (
+          <External href="https://docs.cloud.google.com/sql/docs/mysql/backup-recovery/configure-pitr">
+            Google’s guide
           </External>
           ).
         </li>
+      )}
+      <li>
+        The host is the instance’s public IP address, on its Overview page in{" "}
+        <External href="https://console.cloud.google.com/sql">
+          Cloud SQL
+        </External>
+        . In its <strong>Connections › Networking</strong>, check{" "}
+        <strong>Public IP</strong>, click <strong>Add network</strong> and name
+        it “Helix Foundry”, then click <strong>Done</strong> and{" "}
+        <strong>Save</strong>. Its <strong>Network</strong>:{" "}
+        <HelixAddresses cidr />
+      </li>
+      <li>
+        Encryption: Helix verifies that the server’s certificate names the host
+        it connects to. A Cloud SQL certificate names the instance, not its IP
+        address, so a connection by IP can’t be verified. To verify it, put the
+        instance on a{" "}
+        <External
+          href={`https://docs.cloud.google.com/sql/docs/${form.kind === "postgres" ? "postgres" : "mysql"}/customer-managed-ca`}
+        >
+          customer-managed CA
+        </External>{" "}
+        with a{" "}
+        <External
+          href={`https://docs.cloud.google.com/sql/docs/${form.kind === "postgres" ? "postgres" : "mysql"}/custom-dns-name`}
+        >
+          custom DNS name
+        </External>{" "}
+        of yours that resolves to its public IP
+        {form.kind === "mysql" ? " (MySQL 8.0.30 or later)" : ""}, enter that
+        name as the host and paste your CA under Connection options. Otherwise
+        the only way in is No TLS under Connection options, with the instance’s
+        SSL mode (<strong>Connections › Security</strong>) allowing unencrypted
+        traffic, and the data then crosses the internet unencrypted.
+      </li>
+    </ol>
+  ),
+  azure: (form) => (
+    <ol>
+      <li>
+        Connect as the server’s administrator and make a read-only user:
+        <pre>{readOnlyUser(form)}</pre>
+      </li>
+      {form.cdc && form.kind === "postgres" && (
         <li>
-          If the project has <strong>Network Restrictions</strong> (Database
-          Settings), allow <HelixAddresses cidr />
+          <PostgresLog
+            form={form}
+            wal={
+              <>
+                Under the server’s <strong>Settings</strong> ›{" "}
+                <strong>Server parameters</strong>, set <code>wal_level</code>{" "}
+                to <code>logical</code>, save and restart it (
+                <External href="https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/concepts-logical">
+                  Microsoft’s guide
+                </External>
+                ).
+              </>
+            }
+          />
         </li>
-      </ol>
-    ),
-    neon: (form) => (
-      <ol>
+      )}
+      {form.cdc && form.kind === "mysql" && (
         <li>
-          In the <strong>SQL Editor</strong>, on the branch and database to
-          import, make a read-only role. Neon refuses a password of under 60
-          bits of entropy: use 12 or more mixed characters.
-          <pre>
-            {readOnlyUser(form, "Choose-a-l0ng-Passw0rd")}
-          </pre>
-        </li>
-        <li>
-          Click <strong>Connect</strong> on the project’s dashboard, choose the
-          branch, database and role, and turn{" "}
-          <strong>Connection pooling</strong> off. Copy the host (
-          <code>ep-….neon.tech</code>, without <code>-pooler</code>): a sync
-          reads each table in one long transaction, which Neon advises a direct
-          connection for{form.cdc ? ", and the pooler can’t replicate" : ""}.
-        </li>
-        {form.cdc && (
-          <li>
-            <PostgresLog
-              form={form}
-              wal={
-                <>
-                  In the project’s <strong>Settings</strong> ›{" "}
-                  <strong>Postgres</strong> ›{" "}
-                  <strong>Logical replication</strong>, click{" "}
-                  <strong>Enable</strong>; roles made in SQL lack REPLICATION
-                  until granted it (
-                  <External href="https://neon.com/docs/guides/logical-replication-neon">
-                    Neon’s guide
-                  </External>
-                  ).
-                </>
-              }
-            />
-          </li>
-        )}
-        <li>
-          Neon requires TLS, with a certificate from a public CA Helix trusts:
-          leave Encryption as it is, with no CA certificate.
-        </li>
-        <li>
-          If the project allows only listed addresses (
-          <strong>Settings › Networking › Public internet access</strong>, then{" "}
-          <strong>Save changes</strong>;{" "}
-          <External href="https://neon.com/docs/introduction/ip-allow">
-            Neon’s guide
+          Change data capture reads the binary log: under the server’s{" "}
+          <strong>Settings</strong> › <strong>Server parameters</strong>, set{" "}
+          <code>binlog_expire_logs_seconds</code> to <code>86400</code> or more,
+          and keep <code>binlog_row_image</code> <code>FULL</code> (
+          <External href="https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-server-parameters">
+            Microsoft’s guide
           </External>
-          ), add <HelixAddresses />
+          ).
         </li>
-      </ol>
-    ),
-    rds: (form) => (
-      <ol>
-        <li>
-          Connect as the master user and make a read-only user:
-          <pre>{readOnlyUser(form)}</pre>
-        </li>
-        <li>
-          In the{" "}
-          <External href="https://console.aws.amazon.com/rds/">
-            RDS console
-          </External>
-          , open the database’s <strong>Connectivity &amp; security</strong>{" "}
-          tab and copy its <strong>Endpoint</strong> and <strong>Port</strong>.
-          An Aurora cluster has a writer endpoint (<code>….cluster-…</code>)
-          and a reader endpoint (<code>….cluster-ro-…</code>);{" "}
-          {form.cdc
-            ? "change data capture needs the writer’s, as only the writer keeps the log."
-            : "either reads the same data."}
-        </li>
-        {form.cdc && form.kind === "postgres" && (
-          <li>
-            <PostgresLog
-              form={form}
-              wal={
-                <>
-                  In the DB parameter group (DB cluster parameter group on
-                  Aurora), set <code>rds.logical_replication</code> to{" "}
-                  <code>1</code> and reboot (
-                  <External href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.FeatureSupport.LogicalReplication.html">
-                    Amazon’s guide
-                  </External>
-                  ).
-                </>
-              }
-              replication="GRANT rds_replication TO foundry_readonly;"
-            />
-          </li>
-        )}
-        {form.cdc && form.kind === "mysql" && (
-          <li>
-            Change data capture reads the binary log. On RDS for MySQL,
-            automated backups turn it on; on Aurora, set{" "}
-            <code>binlog_format</code> to <code>ROW</code> in the DB cluster
-            parameter group and reboot the writer (
-            <External href="https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/USER_LogAccess.MySQL.BinaryFormat.html">
-              Amazon’s guide
-            </External>
-            ). Keep <code>binlog_format</code> <code>ROW</code> and{" "}
-            <code>binlog_row_image</code> <code>FULL</code>, and keep the log a
-            day:
-            <pre>{`CALL mysql.rds_set_configuration('binlog retention hours', 24);`}</pre>
-          </li>
-        )}
-        <li>
-          It must be reachable from the internet:{" "}
-          <strong>Public access</strong> on (Modify › Connectivity › Additional
-          configuration), in subnets with an internet gateway.
-        </li>
-        <li>
-          Under <strong>VPC security groups</strong>, open its group in the{" "}
-          <External href="https://console.aws.amazon.com/ec2/">
-            EC2 console
-          </External>
-          , then{" "}
-          <strong>Inbound rules › Edit inbound rules › Add rule</strong>, with
-          Type{" "}
-          <strong>
-            {form.kind === "postgres" ? "PostgreSQL" : "MYSQL/Aurora"}
-          </strong>{" "}
-          and Source <strong>Custom</strong>, then <strong>Save rules</strong>
-          . Allow <HelixAddresses cidr />
-        </li>
-        <li>
-          RDS signs its certificates with Amazon’s RDS CA. Download{" "}
-          <External href={rdsBundleUrl(form.host)}>
-            {rdsBundleUrl(form.host).includes("/global/")
-              ? "the RDS CA bundle"
-              : "your region’s RDS CA bundle"}
-          </External>{" "}
-          and paste it under Connection options › CA certificate. An RDS Proxy
-          endpoint has a public certificate and needs none.
-        </li>
-      </ol>
-    ),
-    cloudsql: (form) => (
-      <ol>
-        <li>
-          Connect as the{" "}
-          <code>{form.kind === "postgres" ? "postgres" : "root"}</code> user and
-          make a read-only user:
-          <pre>{readOnlyUser(form)}</pre>
-        </li>
-        {form.cdc && form.kind === "postgres" && (
-          <li>
-            <PostgresLog
-              form={form}
-              wal={
-                <>
-                  Set the instance’s <code>cloudsql.logical_decoding</code> flag
-                  to <code>on</code> (
-                  <External href="https://docs.cloud.google.com/sql/docs/postgres/replication/configure-logical-replication">
-                    Google’s guide
-                  </External>
-                  ).
-                </>
-              }
-            />
-          </li>
-        )}
-        {form.cdc && form.kind === "mysql" && (
-          <li>
-            Change data capture reads the binary log, which Cloud SQL keeps with
-            point-in-time recovery: edit the instance, and under{" "}
-            <strong>Data Protection</strong> check{" "}
-            <strong>point-in-time recovery</strong> (
-            <External href="https://docs.cloud.google.com/sql/docs/mysql/backup-recovery/configure-pitr">
-              Google’s guide
-            </External>
-            ).
-          </li>
-        )}
-        <li>
-          The host is the instance’s public IP address, on its Overview page in{" "}
-          <External href="https://console.cloud.google.com/sql">
-            Cloud SQL
-          </External>
-          . In its <strong>Connections › Networking</strong>, check{" "}
-          <strong>Public IP</strong>, click <strong>Add network</strong> and
-          name it “Helix Foundry”, then click <strong>Done</strong> and{" "}
-          <strong>Save</strong>. Its <strong>Network</strong>:{" "}
-          <HelixAddresses cidr />
-        </li>
-        <li>
-          Encryption: Helix verifies that the server’s certificate names the
-          host it connects to. A Cloud SQL certificate names the instance, not
-          its IP address, so a connection by IP can’t be verified. To verify
-          it, put the instance on a{" "}
-          <External
-            href={`https://docs.cloud.google.com/sql/docs/${form.kind === "postgres" ? "postgres" : "mysql"}/customer-managed-ca`}
-          >
-            customer-managed CA
-          </External>{" "}
-          with a{" "}
-          <External
-            href={`https://docs.cloud.google.com/sql/docs/${form.kind === "postgres" ? "postgres" : "mysql"}/custom-dns-name`}
-          >
-            custom DNS name
-          </External>{" "}
-          of yours that resolves to its public IP
-          {form.kind === "mysql" ? " (MySQL 8.0.30 or later)" : ""}, enter that
-          name as the host and paste your CA under Connection options.
-          Otherwise the only way in is No TLS under Connection options, with the
-          instance’s SSL mode (<strong>Connections › Security</strong>)
-          allowing unencrypted traffic, and the data then crosses the internet
-          unencrypted.
-        </li>
-      </ol>
-    ),
-    azure: (form) => (
-      <ol>
-        <li>
-          Connect as the server’s administrator and make a read-only user:
-          <pre>{readOnlyUser(form)}</pre>
-        </li>
-        {form.cdc && form.kind === "postgres" && (
-          <li>
-            <PostgresLog
-              form={form}
-              wal={
-                <>
-                  Under the server’s <strong>Settings</strong> ›{" "}
-                  <strong>Server parameters</strong>, set{" "}
-                  <code>wal_level</code> to <code>logical</code>, save and
-                  restart it (
-                  <External href="https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/concepts-logical">
-                    Microsoft’s guide
-                  </External>
-                  ).
-                </>
-              }
-            />
-          </li>
-        )}
-        {form.cdc && form.kind === "mysql" && (
-          <li>
-            Change data capture reads the binary log: under the server’s{" "}
-            <strong>Settings</strong> › <strong>Server parameters</strong>, set{" "}
-            <code>binlog_expire_logs_seconds</code> to <code>86400</code> or
-            more, and keep <code>binlog_row_image</code> <code>FULL</code> (
-            <External href="https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-server-parameters">
-              Microsoft’s guide
-            </External>
-            ).
-          </li>
-        )}
-        <li>
-          The host is the <strong>Server name</strong> on the server’s Overview
-          (
-          <code>
-            ….{form.kind === "postgres" ? "postgres" : "mysql"}
-            .database.azure.com
-          </code>
-          ), and the username the user alone.
-        </li>
-        <li>
-          Under <strong>Settings › Networking</strong>, with public access
-          (allowed IP addresses), add a firewall rule per address, the address
-          both its <strong>Start IP address</strong> and{" "}
-          <strong>End IP address</strong>, then click <strong>Save</strong>.
-          The addresses: <HelixAddresses />
-        </li>
-        <li>
-          Azure requires TLS, with certificates from public roots (DigiCert
-          Global Root G2, Microsoft RSA Root CA 2017) that Helix trusts: leave
-          Encryption as it is, with no CA certificate.
-        </li>
-      </ol>
-    ),
-  };
+      )}
+      <li>
+        The host is the <strong>Server name</strong> on the server’s Overview (
+        <code>
+          ….{form.kind === "postgres" ? "postgres" : "mysql"}
+          .database.azure.com
+        </code>
+        ), and the username the user alone.
+      </li>
+      <li>
+        Under <strong>Settings › Networking</strong>, with public access
+        (allowed IP addresses), add a firewall rule per address, the address
+        both its <strong>Start IP address</strong> and{" "}
+        <strong>End IP address</strong>, then click <strong>Save</strong>. The
+        addresses: <HelixAddresses />
+      </li>
+      <li>
+        Azure requires TLS, with certificates from public roots (DigiCert Global
+        Root G2, Microsoft RSA Root CA 2017) that Helix trusts: leave Encryption
+        as it is, with no CA certificate.
+      </li>
+    </ol>
+  ),
+};
 
 /**
  * A form's steps: for PostgreSQL and MySQL on a hosted service
