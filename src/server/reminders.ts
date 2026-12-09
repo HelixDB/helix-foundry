@@ -10,6 +10,7 @@
 // the reminders through Foundry's mail (SES).
 
 import { createHmac } from "node:crypto";
+import { isIPv4, isIPv6 } from "node:net";
 import { isTrustedUrl } from "@/server/config";
 import { sameOrigin } from "@/server/csrf";
 import { LOCAL } from "@/shared/deployment";
@@ -129,17 +130,48 @@ export async function readCapped(
  * an hour: a key of the visitor's address (Vercel's `x-real-ip`, else the
  * first `x-forwarded-for`, which Vercel sets and never passes on from the
  * client) under the site's secret, so the backend, which never holds the
- * secret, can't tell the address from it. "" when the request names none,
- * as off Vercel.
+ * secret, can't tell the address from it. An IPv4 address (an IPv4-mapped
+ * IPv6 one too) is keyed whole, an IPv6 one by its /64, which one visitor
+ * holds whole and can walk to dodge the cap. "" when the request names no
+ * address, as off Vercel.
+ *
+ * helix-website's landing form derives its key the same way, so one visitor
+ * is one key on both: change them together.
  */
 export function clientKey(request: Request, secret: string): string {
-  const ip =
+  const ip = (
     request.headers.get("x-real-ip")?.trim() ||
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    "";
-  if (!ip || ip.length > 64) return "";
+    ""
+  ).split("%")[0];
+  let client = ip;
+  if (isIPv6(ip)) {
+    // The eight groups: a dotted tail (::ffff:1.2.3.4) as its two, and
+    // `::` as the zero groups it stands for.
+    const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip);
+    const [a, b, c, d] = dotted ? dotted.slice(1).map(Number) : [];
+    const text = dotted
+      ? `${ip.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`
+      : ip;
+    const [head, tail] = text.split("::").map((h) => (h ? h.split(":") : []));
+    const groups = (
+      tail
+        ? [
+            ...head,
+            ...Array<string>(8 - head.length - tail.length).fill("0"),
+            ...tail,
+          ]
+        : head
+    ).map((group) => parseInt(group, 16));
+    const [g6, g7] = [groups[6], groups[7]];
+    const prefix = groups.slice(0, 4).map((group) => group.toString(16));
+    client =
+      groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff
+        ? `${g6 >> 8}.${g6 & 255}.${g7 >> 8}.${g7 & 255}`
+        : `${prefix.join(":")}::/64`;
+  } else if (!isIPv4(ip)) return "";
   return createHmac("sha256", secret)
-    .update(`foundry-reminders-client\0${ip}`)
+    .update(`foundry-reminders-client\0${client}`)
     .digest("base64url")
     .slice(0, 22);
 }

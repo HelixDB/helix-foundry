@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { failureText, whenText } from "@/web/remind-text";
 import {
@@ -363,8 +364,60 @@ describe("clientKey", () => {
     ).not.toBe(key);
   });
 
-  it("is none for a request that names no address", () =>
-    expect(clientKey(visitor({}), SECRET)).toBe(""));
+  it("is none for a request that names no address", () => {
+    expect(clientKey(visitor({}), SECRET)).toBe("");
+    expect(clientKey(visitor({ "x-real-ip": "not-an-ip" }), SECRET)).toBe("");
+    expect(clientKey(visitor({ "x-real-ip": "1.2.3.4.5" }), SECRET)).toBe("");
+  });
+
+  const key = (ip: string) => clientKey(visitor({ "x-real-ip": ip }), SECRET);
+
+  // One visitor holds a whole IPv6 /64 and could walk it to dodge the cap.
+  it("keys an IPv6 address by its /64", () => {
+    const k = key("2001:db8:1:2::1");
+    expect(k).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    for (const same of [
+      "2001:db8:1:2:ffff:ffff:ffff:ffff",
+      "2001:0db8:0001:0002:0000:0000:0000:0abc",
+      "2001:DB8:1:2::9",
+      "2001:db8:1:2:3:4:5:6",
+      "2001:db8:1:2::1%eth0",
+      "2001:db8:1:2::",
+      "2001:db8:1:2:0:0:10.0.0.1",
+    ])
+      expect(key(same), same).toBe(k);
+    for (const other of [
+      "2001:db8:1:3::1",
+      "2001:db8::1",
+      "2001:db9:1:2::1",
+      "::1",
+      "::",
+    ])
+      expect(key(other), other).not.toBe(k);
+    expect(key("::")).toBe(key("::1"));
+  });
+
+  it("keys an IPv4-mapped IPv6 address as its IPv4 one, whole", () => {
+    const k = key("203.0.113.9");
+    expect(key("::ffff:203.0.113.9")).toBe(k);
+    expect(key("::FFFF:cb00:7109")).toBe(k);
+    expect(key("0:0:0:0:0:ffff:cb00:7109")).toBe(k);
+    expect(key("::ffff:203.0.113.10")).not.toBe(k);
+    expect(key("::ffff:203.0.113.10")).toBe(key("203.0.113.10"));
+  });
+
+  // helix-website's landing form keys a visitor the same way: one visitor
+  // is one key on both. These pin the derivation.
+  it("hashes the address, or the /64's prefix, under the secret", () => {
+    const hmac = (text: string) =>
+      createHmac("sha256", SECRET)
+        .update(`foundry-reminders-client\0${text}`)
+        .digest("base64url")
+        .slice(0, 22);
+    expect(key("203.0.113.9")).toBe(hmac("203.0.113.9"));
+    expect(key("::ffff:203.0.113.9")).toBe(hmac("203.0.113.9"));
+    expect(key("2001:0DB8:0:a::1")).toBe(hmac("2001:db8:0:a::/64"));
+  });
 });
 
 describe("readCapped", () => {
