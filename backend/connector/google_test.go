@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -292,7 +293,7 @@ func TestGoogleConnector(t *testing.T) {
 			_, err := kind.Prepare(Source{Secret: key, Settings: json.RawMessage(raw)})
 			var invalidErr *InvalidError
 			if !errors.As(err, &invalidErr) ||
-				invalidErr.Message != "this connector takes only its key, the user it acts as and how many days of past events to keep" {
+				invalidErr.Message != "this connector takes only its key, the user it acts as, how many days of past events to keep and which Drive folders to read" {
 				t.Errorf("Prepare(%s) error = %v, want InvalidError", raw, err)
 			}
 		}
@@ -1765,4 +1766,282 @@ func TestGooglePDFs(t *testing.T) {
 			t.Fatalf("SyncPass error = %v, want the listing refused", err)
 		}
 	})
+}
+
+// googleTree is a Drive by corpus: in the user's, My Drive (0Amy) holds Top,
+// with Sub and Deep under it, and Other; a folder shared with the user
+// whose parent they can't read (Lone); a Doc in Top, a PDF in Deep, a Doc
+// in Other and a Sheet in Lone. Shared drive drv1 holds Legal, with
+// Contracts under it, a Sheet in Contracts and a deck at its top.
+var googleTree = map[string][]string{
+	"user": {
+		`{"id":"top","name":"Top","mimeType":"` + googleFolderType + `","parents":["0Amy"]}`,
+		`{"id":"sub","name":"Sub","mimeType":"` + googleFolderType + `","parents":["top"]}`,
+		`{"id":"deep","name":"Deep","mimeType":"` + googleFolderType + `","parents":["sub"]}`,
+		`{"id":"other","name":"Other","mimeType":"` + googleFolderType + `","parents":["0Amy"]}`,
+		`{"id":"lone","name":"Lone","mimeType":"` + googleFolderType + `"}`,
+		`{"id":"docTop","name":"Plan","mimeType":"` + googleDocType + `","parents":["top"],"modifiedTime":"2026-10-20T10:00:00Z","version":"4"}`,
+		`{"id":"pdfDeep","name":"terms.pdf","mimeType":"application/pdf","parents":["deep"],"modifiedTime":"2026-10-21T10:00:00Z","size":"9","version":"2"}`,
+		`{"id":"docOther","name":"Diary","mimeType":"` + googleDocType + `","parents":["other"],"modifiedTime":"2026-10-22T10:00:00Z","version":"8"}`,
+		`{"id":"sheetLone","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet","parents":["lone"]}`,
+	},
+	"drv1": {
+		`{"id":"legal","name":"Legal","mimeType":"` + googleFolderType + `","driveId":"drv1","parents":["drv1"]}`,
+		`{"id":"contracts","name":"Contracts","mimeType":"` + googleFolderType + `","driveId":"drv1","parents":["legal"]}`,
+		`{"id":"sheetC","name":"Renewals","mimeType":"application/vnd.google-apps.spreadsheet","driveId":"drv1","parents":["contracts"]}`,
+		`{"id":"deckD","name":"Pitch","mimeType":"application/vnd.google-apps.presentation","driveId":"drv1","parents":["drv1"]}`,
+	},
+}
+
+// googleTreeRoute serves files's listings by corpus: its folders alone,
+// each with its id and parents, when asked for folders, as Drive filters
+// by q, and every file otherwise.
+func googleTreeRoute(t *testing.T, files map[string][]string) func(*http.Request) (int, string) {
+	return func(r *http.Request) (int, string) {
+		q := r.URL.Query()
+		corpus := q.Get("corpora")
+		if corpus == "drive" {
+			corpus = q.Get("driveId")
+		}
+		folders := q.Get("q") == googleFolderQuery
+		if !folders && q.Get("q") != "trashed=false" || folders && q.Get("fields") != "nextPageToken,incompleteSearch,files(id,parents)" ||
+			q.Get("includeItemsFromAllDrives") != "true" || q.Get("supportsAllDrives") != "true" {
+			t.Errorf("files query = %s", r.URL.RawQuery)
+		}
+		var listed []string
+		for _, f := range files[corpus] {
+			if !folders || strings.Contains(f, `"mimeType":"`+googleFolderType+`"`) {
+				listed = append(listed, f)
+			}
+		}
+		return http.StatusOK, `{"files":[` + strings.Join(listed, ",") + `]}`
+	}
+}
+
+// googleScoped is googleSource reading only folders.
+func googleScoped(folders ...string) Source {
+	src := googleSource()
+	ids, _ := json.Marshal(folders)
+	src.Settings = json.RawMessage(`{"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":` + string(ids) + `}}`)
+	return src
+}
+
+// googleFolderRoute answers a folder's metadata: a folder the user can read.
+func googleFolderRoute(t *testing.T, extra string) func(*http.Request) (int, string) {
+	return func(r *http.Request) (int, string) {
+		if q := r.URL.Query(); q.Get("supportsAllDrives") != "true" || q.Get("fields") != "id,mimeType,trashed" {
+			t.Errorf("folder query = %s", r.URL.RawQuery)
+		}
+		return http.StatusOK, `{"id":"` + path.Base(r.URL.Path) + `","mimeType":"` + googleFolderType + `"` + extra + `}`
+	}
+}
+
+func TestGoogleFolders(t *testing.T) {
+	ctx := context.Background()
+	key, _ := googleTestKey()
+	kind := kindOf(t, catalogFor("http://unused"), "google")
+	prepare := func(folders string) (string, error) {
+		settings, err := kind.Prepare(Source{Secret: key, Settings: json.RawMessage(`{"subject":"ada@acme.com","drive_folders":` + folders + `}`)})
+		return string(settings), err
+	}
+
+	t.Run("stores the folders trimmed, each once, in the order given", func(t *testing.T) {
+		got, err := prepare(`{"folder_ids":[" 1AbC_d-9 ","0ADrv1","1AbC_d-9"]}`)
+		if want := `{"subject":"ada@acme.com","event_days":90,"drive_folders":{"folder_ids":["1AbC_d-9","0ADrv1"]}}`; err != nil || got != want {
+			t.Fatalf("Prepare = (%s, %v), want %s", got, err, want)
+		}
+		// Without folders it reads every file, and stores none.
+		if got, err := kind.Prepare(Source{Secret: key, Settings: googleSettings}); err != nil || strings.Contains(string(got), "drive_folders") {
+			t.Fatalf("Prepare = (%s, %v)", got, err)
+		}
+	})
+	t.Run("refuses an empty scope, never reading it as every folder", func(t *testing.T) {
+		for _, folders := range []string{`{}`, `{"folder_ids":[]}`, `{"folder_ids":null}`} {
+			var invalidErr *InvalidError
+			if _, err := prepare(folders); !errors.As(err, &invalidErr) ||
+				invalidErr.Message != "choose at least one Drive folder, or leave the folders out to read every file the user can open" {
+				t.Errorf("Prepare(%s) error = %v", folders, err)
+			}
+		}
+	})
+	t.Run("refuses what is no Drive id, and more than 50 folders", func(t *testing.T) {
+		for folders, message := range map[string]string{
+			`{"folder_ids":["https://drive.google.com/drive/folders/1AbC"]}`: `a Drive folder is named by its id, the part of its link after /folders/: "https://drive.google.com/drive/folders/1AbC" is not one`,
+			`{"folder_ids":["1AbC"," "]}`:                                    `a Drive folder is named by its id, the part of its link after /folders/: "" is not one`,
+			`{"folder_ids":["` + strings.Repeat("a", 129) + `"]}`:            `a Drive folder is named by its id, the part of its link after /folders/: "` + strings.Repeat("a", 129) + `" is not one`,
+			`{"folder_ids":["f1"],"tables":[]}`:                              "this connector takes only its key, the user it acts as, how many days of past events to keep and which Drive folders to read",
+			`{"folder_ids":"f1"}`:                                            "this connector takes only its key, the user it acts as, how many days of past events to keep and which Drive folders to read",
+		} {
+			var invalidErr *InvalidError
+			if _, err := prepare(folders); !errors.As(err, &invalidErr) || invalidErr.Message != message {
+				t.Errorf("Prepare(%s) error = %v, want %q", folders, err, message)
+			}
+		}
+		ids := make([]string, 51)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("f%d", i)
+		}
+		raw, _ := json.Marshal(ids)
+		var invalidErr *InvalidError
+		if _, err := prepare(`{"folder_ids":` + string(raw) + `}`); !errors.As(err, &invalidErr) || invalidErr.Message != "choose at most 50 Drive folders" {
+			t.Fatalf("Prepare(51 folders) error = %v", err)
+		}
+		// 50, a repeat among them, are fine.
+		raw, _ = json.Marshal(append(ids[:50], "f0"))
+		if _, err := prepare(`{"folder_ids":` + string(raw) + `}`); err != nil {
+			t.Fatalf("Prepare(50 folders) = %v", err)
+		}
+	})
+
+	t.Run("tests that the user can read each folder, a shared drive's included", func(t *testing.T) {
+		routes := googleProbed(t)
+		routes["/drive/v3/files/top"] = googleFolderRoute(t, `,"trashed":false`)
+		routes["/drive/v3/files/drv1"] = googleFolderRoute(t, "")
+		w := &googleWorkspace{routes: routes}
+		if _, err := googleAt(t, w).Discover(ctx, googleScoped("top", "drv1")); err != nil {
+			t.Fatal(err)
+		}
+		if asked := w.requested("/drive/v3/files/"); len(asked) != 2 {
+			t.Fatalf("asked %v", asked)
+		}
+		// Without folders, none is asked.
+		w = &googleWorkspace{routes: googleProbed(t)}
+		if _, err := googleAt(t, w).Discover(ctx, googleSource()); err != nil || len(w.requested("/drive/v3/files/")) != 0 {
+			t.Fatalf("Discover = %v after %v", err, w.requested("/drive/v3/files/"))
+		}
+	})
+	t.Run("refuses a folder the user can't read, saying which", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			route   func(*http.Request) (int, string)
+			message string
+		}{
+			"not found": {googleFailure(http.StatusNotFound, "File not found: gone.", "notFound"),
+				"this service account cannot read Drive folder gone as ada@acme.com; check its id and that it is shared with them"},
+			"forbidden": {googleFailure(http.StatusForbidden, "The user does not have sufficient permissions", "insufficientFilePermissions"),
+				"this service account cannot read Drive folder gone as ada@acme.com; check its id and that it is shared with them"},
+			"a file": {func(*http.Request) (int, string) { return http.StatusOK, `{"id":"gone","mimeType":"application/pdf"}` },
+				"Drive file gone is not a folder; name a folder by the part of its link after /folders/"},
+			"in the trash": {googleFolderRoute(t, `,"trashed":true`),
+				"Drive folder gone is in the trash; restore it, or leave it out of the folders"},
+		} {
+			routes := googleProbed(t)
+			routes["/drive/v3/files/top"] = googleFolderRoute(t, "")
+			routes["/drive/v3/files/gone"] = tc.route
+			if _, err := googleAt(t, &googleWorkspace{routes: routes}).Discover(ctx, googleScoped("top", "gone")); refusalOf(err) != tc.message {
+				t.Errorf("%s: Discover error = %v, want %q", name, err, tc.message)
+			}
+		}
+		// Drive's other failures are said as Google says them.
+		routes := googleProbed(t)
+		routes["/drive/v3/files/top"] = func(*http.Request) (int, string) { return http.StatusOK, `not json` }
+		if _, err := googleAt(t, &googleWorkspace{routes: routes}).Discover(ctx, googleScoped("top")); err == nil {
+			t.Fatal("Discover took a folder Drive answered with no JSON")
+		}
+	})
+	// A Drive the user can't read has no files table: nothing to scope.
+	t.Run("asks for no folder when Drive is unreadable", func(t *testing.T) {
+		w := &googleWorkspace{routes: googleProbed(t), tokens: map[string]func() (int, string){googleDrive.scope: func() (int, string) {
+			return http.StatusUnauthorized, `{"error":"unauthorized_client","error_description":"Client is unauthorized to retrieve access tokens using this method."}`
+		}}}
+		d, err := googleAt(t, w).Discover(ctx, googleScoped("top"))
+		if err != nil || slices.Contains(tableNames(d), "files") || len(w.requested("/drive/")) != 0 {
+			t.Fatalf("Discover = (%v, %v) after %v", tableNames(d), err, w.requested("/drive/"))
+		}
+	})
+
+	// read reads the files table and its documents under src from googleTree.
+	read := func(t *testing.T, src Source) ([]string, *googleDocs, *googleWorkspace) {
+		t.Helper()
+		routes := map[string]func(*http.Request) (int, string){
+			"/drive/v3/files":                 googleTreeRoute(t, googleTree),
+			"/drive/v3/drives":                googleDrivesRoute(t, map[string]string{"": `{"drives":[{"id":"drv1"}]}`}),
+			"/drive/v3/files/docTop/export":   func(*http.Request) (int, string) { return http.StatusOK, "Plan." },
+			"/drive/v3/files/docOther/export": func(*http.Request) (int, string) { return http.StatusOK, "Diary." },
+			"/drive/v3/files/pdfDeep":         func(*http.Request) (int, string) { return http.StatusOK, "%PDF-1.7" },
+		}
+		w := &googleWorkspace{routes: routes}
+		sink, docs := &rowSink{}, &googleDocs{}
+		if _, err := googleAt(t, w).SyncPass(ctx, src, []Table{{Name: "files"}}, map[string]RowWriter{"files": sink}, docs); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range sink.rows {
+			ids = append(ids, fmt.Sprint(row["file_id"]))
+		}
+		return ids, docs, w
+	}
+	putIDs := func(docs *googleDocs) []string {
+		var ids []string
+		for _, p := range docs.puts {
+			ids = append(ids, p.ExternalID)
+		}
+		return ids
+	}
+	t.Run("reads only the files of the folders and every folder under them", func(t *testing.T) {
+		rows, docs, w := read(t, googleScoped("top"))
+		if fmt.Sprint(rows) != "[top sub deep docTop pdfDeep]" || fmt.Sprint(putIDs(docs)) != "[pdfDeep docTop]" {
+			t.Fatalf("rows = %v, puts = %v", rows, putIDs(docs))
+		}
+		// The folders are listed first, from every corpus, then the files.
+		if asked := w.requested("/drive/v3/files?"); len(asked) != 4 || !strings.Contains(asked[0], "q=mimeType") ||
+			!strings.Contains(asked[1], "q=mimeType") || !strings.Contains(asked[2], "q=trashed") {
+			t.Fatalf("listed %v", asked)
+		}
+		if exported := w.requested("/drive/v3/files/docOther"); len(exported) != 0 {
+			t.Fatalf("exported %v", exported)
+		}
+	})
+	t.Run("reads a folder of a shared drive, and a whole shared drive by its id", func(t *testing.T) {
+		if rows, docs, _ := read(t, googleScoped("legal")); fmt.Sprint(rows) != "[legal contracts sheetC]" || len(docs.puts) != 0 {
+			t.Fatalf("legal: rows = %v, puts = %v", rows, putIDs(docs))
+		}
+		if rows, _, _ := read(t, googleScoped("drv1")); fmt.Sprint(rows) != "[legal contracts sheetC deckD]" {
+			t.Fatalf("drv1: rows = %v", rows)
+		}
+		if rows, _, _ := read(t, googleScoped("deep", "lone")); fmt.Sprint(rows) != "[deep lone pdfDeep sheetLone]" {
+			t.Fatalf("deep and lone: rows = %v", rows)
+		}
+	})
+	// A folder Discover would refuse, gone since, reads nothing.
+	t.Run("reads no file of a folder Drive doesn't list", func(t *testing.T) {
+		if rows, docs, _ := read(t, googleScoped("gone")); len(rows) != 0 || len(docs.puts) != 0 || len(docs.offers) != 0 {
+			t.Fatalf("rows = %v, offers = %v", rows, docs.offers)
+		}
+	})
+	t.Run("reads every file without folders", func(t *testing.T) {
+		rows, _, w := read(t, googleSource())
+		if len(rows) != len(googleTree["user"])+len(googleTree["drv1"]) ||
+			slices.ContainsFunc(w.requested("/drive/v3/files?"), func(a string) bool { return strings.Contains(a, "q=mimeType") }) {
+			t.Fatalf("rows = %v, listed %v", rows, w.requested("/drive/v3/files?"))
+		}
+	})
+	t.Run("fails a folder listing Drive refuses", func(t *testing.T) {
+		w := &googleWorkspace{routes: map[string]func(*http.Request) (int, string){
+			"/drive/v3/files":  googleFailure(http.StatusBadRequest, "Invalid Value", "invalid"),
+			"/drive/v3/drives": googleDrivesRoute(t, map[string]string{"": `{"drives":[]}`}),
+		}}
+		if _, err := googleAt(t, w).Sync(ctx, googleScoped("top"), Table{Name: "files"}, &rowSink{}); err == nil {
+			t.Fatal("Sync took a refused folder listing")
+		}
+		w.routes["/drive/v3/drives"] = googleFailure(http.StatusBadRequest, "Invalid Value", "invalid")
+		if _, err := googleAt(t, w).Sync(ctx, googleScoped("top"), Table{Name: "files"}, &rowSink{}); err == nil {
+			t.Fatal("Sync took a refused drive listing")
+		}
+	})
+}
+
+// A loop, which Drive never makes, keeps nothing that isn't chosen.
+func TestGoogleScopeOf(t *testing.T) {
+	scope := googleScopeOf([]string{"a"}, map[string]string{"b": "a", "c": "b", "x": "y", "y": "x", "z": "", "w": "z"})
+	if got := slices.Sorted(maps.Keys(scope.kept)); fmt.Sprint(got) != "[a b c]" {
+		t.Fatalf("kept = %v", got)
+	}
+	var none *googleScope
+	if !none.keeps("any", map[string]any{"parents": []any{"q"}}) {
+		t.Fatal("no scope kept no file")
+	}
+	if !scope.keeps("c", map[string]any{"mimeType": googleFolderType}) || scope.keeps("x", map[string]any{"mimeType": googleFolderType}) ||
+		!scope.keeps("f", map[string]any{"parents": []any{"c"}}) || scope.keeps("f", map[string]any{}) {
+		t.Fatal("keeps")
+	}
 }

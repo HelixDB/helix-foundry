@@ -188,10 +188,53 @@ func (k *googleKind) Name() string        { return "google" }
 func (k *googleKind) DisplayName() string { return "Google Workspace" }
 
 // GoogleSettings are a Google Workspace connector's settings: the user the
-// service account acts as, and how many days of past calendar events it keeps.
+// service account acts as, how many days of past calendar events it keeps,
+// and the Drive folders it reads the files of.
 type GoogleSettings struct {
 	Subject   string `json:"subject"`
 	EventDays int    `json:"event_days"`
+	// Folders, when set, keeps the files table, and the Docs, transcripts
+	// and PDFs made of it, to these folders and every folder under them;
+	// nil reads every file the user can open. Left out of the JSON when nil,
+	// so the settings of a connector without it read as before.
+	Folders *GoogleFolders `json:"drive_folders,omitempty"`
+}
+
+// GoogleFolders are the Drive folders a connector reads the files of, by
+// id: at least one, at most maxGoogleFolders, each once, as Prepare stores
+// them. Prepare refuses an empty list, which would otherwise read as
+// nothing or, worse, everything.
+type GoogleFolders struct {
+	IDs []string `json:"folder_ids"`
+}
+
+// maxGoogleFolders is how many Drive folders a connector may name.
+const maxGoogleFolders = 50
+
+// googleDriveID is a Drive file's id, a folder's or a shared drive's: what
+// a folder's link holds after /folders/.
+var googleDriveID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// googleFolderIDs are ids trimmed, each once, in the order given; invalid
+// unless there are 1 to maxGoogleFolders of them and each is a Drive id.
+func googleFolderIDs(ids []string) ([]string, error) {
+	var out []string
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		switch {
+		case !googleDriveID.MatchString(id):
+			return nil, invalid("a Drive folder is named by its id, the part of its link after /folders/: %q is not one", id)
+		case !slices.Contains(out, id):
+			out = append(out, id)
+		}
+	}
+	switch {
+	case len(out) == 0:
+		return nil, invalid("choose at least one Drive folder, or leave the folders out to read every file the user can open")
+	case len(out) > maxGoogleFolders:
+		return nil, invalid("choose at most %d Drive folders", maxGoogleFolders)
+	}
+	return out, nil
 }
 
 // googleKey is what a connector uses of a service account's JSON key.
@@ -235,7 +278,7 @@ func (k *googleKind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes only its key, the user it acts as and how many days of past events to keep")
+		return nil, invalid("this connector takes only its key, the user it acts as, how many days of past events to keep and which Drive folders to read")
 	}
 	s.Subject = strings.ToLower(strings.TrimSpace(s.Subject))
 	switch {
@@ -252,6 +295,13 @@ func (k *googleKind) Prepare(src Source) (json.RawMessage, error) {
 		s.EventDays = defaultGoogleEventDays
 	case s.EventDays < 1 || s.EventDays > 365:
 		return nil, invalid("keep 1 to 365 days of past events")
+	}
+	if s.Folders != nil {
+		ids, err := googleFolderIDs(s.Folders.IDs)
+		if err != nil {
+			return nil, err
+		}
+		s.Folders = &GoogleFolders{IDs: ids}
 	}
 	return json.Marshal(s)
 }
@@ -306,6 +356,11 @@ func (k *googleKind) Discover(ctx context.Context, src Source) (Discovery, error
 		return Discovery{}, refused(nil, "the service account cannot read Drive, Calendar or the Directory as %s; "+
 			"check its domain-wide delegation and test again", c.settings.Subject)
 	}
+	if readable[googleDrive.name] && c.settings.Folders != nil {
+		if err := c.checkFolders(ctx); err != nil {
+			return Discovery{}, err
+		}
+	}
 	for i, u := range d.Unavailable {
 		d.Unavailable[i].Reason = reasons[googleAPIOf[u.Name].name]
 	}
@@ -317,6 +372,43 @@ func (k *googleKind) Discover(ctx context.Context, src Source) (Discovery, error
 		d.Tables[i].Windowed = WindowedTable("google", t.Name)
 	}
 	return d, nil
+}
+
+// checkFolders refuses a folder scope that names a folder the user can't
+// read, saying which: one Drive doesn't show them, a file that is no
+// folder, or a folder in the trash. A shared drive's id is its top folder's,
+// which Drive shows as a folder. Discover checks it at every test and sync,
+// so a folder deleted since fails the sync, saying which, rather than
+// emptying the files table.
+func (c *googleClient) checkFolders(ctx context.Context) error {
+	for _, id := range c.settings.Folders.IDs {
+		target := "/drive/v3/files/" + url.PathEscape(id) + "?" +
+			url.Values{"supportsAllDrives": {"true"}, "fields": {"id,mimeType,trashed"}}.Encode()
+		status, body, err := c.get(ctx, c.k.http, googleDrive, target)
+		if err == nil {
+			err = c.status(status, body, googleDrive, target)
+		}
+		switch {
+		case errors.Is(err, errNoAccess):
+			return refused(nil, "%s cannot read Drive folder %s as %s; check its id and that it is shared with them", c.credential(), id, c.who())
+		case err != nil:
+			return err
+		}
+		var folder struct {
+			MimeType string `json:"mimeType"`
+			Trashed  bool   `json:"trashed"`
+		}
+		if err := json.Unmarshal(body, &folder); err != nil {
+			return fmt.Errorf("decode google drive folder %s: %w", id, err)
+		}
+		switch {
+		case folder.MimeType != googleFolderType:
+			return refused(nil, "Drive file %s is not a folder; name a folder by the part of its link after /folders/", id)
+		case folder.Trashed:
+			return refused(nil, "Drive folder %s is in the trash; restore it, or leave it out of the folders", id)
+		}
+	}
+	return nil
 }
 
 // Identity is the email of the user the credential reads as, from Drive's
@@ -877,11 +969,27 @@ func googleFile(id string, f map[string]any) (map[string]any, *googleDoc, error)
 // once by its id. Drive may search only part of corpora=allDrives for a
 // user in many shared drives, on every attempt, so each is listed alone. A
 // shared drive whose first page is refused, one the user left since the
-// drives were listed, is skipped. Once the listing is whole, it offers each
-// Doc's, transcript's and PDF's document, newest first (googleExporter). A
-// withheld one is not offered, so the read, always in full, removes what
+// drives were listed, is skipped. With a folder scope, the folders are
+// listed first (scope), and only the files the scope keeps are written:
+// rows are written as they are listed, so the tree must be known before.
+// Once the listing is whole, it offers each Doc's, transcript's and PDF's
+// document, newest first (googleExporter). A withheld one, or one the scope
+// leaves out, is not offered, so the read, always in full, removes what
 // its stream holds of it.
 func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWriter) error {
+	var (
+		scope  *googleScope // nil: every file
+		drives []string
+		err    error
+	)
+	if c.settings.Folders != nil {
+		if drives, err = c.drives(ctx); err != nil {
+			return err
+		}
+		if scope, err = c.scope(ctx, drives); err != nil {
+			return err
+		}
+	}
 	var listed []googleDoc
 	seen := map[string]bool{}
 	list := func(corpus url.Values) error {
@@ -889,7 +997,7 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 			"pageSize": {"1000"}, "fields": {googleFileFields}}
 		maps.Copy(query, corpus)
 		_, err := c.pages(ctx, googleDrive, "/drive/v3/files", query, "files", func(id string, f map[string]any) error {
-			if seen[id] {
+			if seen[id] || !scope.keeps(id, f) {
 				return nil
 			}
 			seen[id] = true
@@ -907,9 +1015,10 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 	if err := list(url.Values{"corpora": {"user"}}); err != nil {
 		return err
 	}
-	drives, err := c.drives(ctx)
-	if err != nil {
-		return err
+	if c.settings.Folders == nil {
+		if drives, err = c.drives(ctx); err != nil {
+			return err
+		}
 	}
 	for _, drive := range drives {
 		if err := list(url.Values{"corpora": {"drive"}, "driveId": {drive}}); err != nil && !errors.Is(err, errNoAccess) {
@@ -925,6 +1034,103 @@ func (c *googleClient) files(ctx context.Context, w RowWriter, docs DocumentWrit
 		}
 	}
 	return nil
+}
+
+// googleScope is the folders a read under a folder scope keeps the files
+// of: the settings' folders and every folder under them, by id. A nil
+// scope keeps every file.
+type googleScope struct {
+	kept map[string]bool
+}
+
+// keeps reports whether s keeps file id, f as Drive lists it: a folder it
+// holds, or a file whose parent it holds. Drive gives a file one parent (it
+// ended multiple parents in 2020), which its row keeps as parent_id; a
+// file shared with the user whose parent they can't read has none.
+func (s *googleScope) keeps(id string, f map[string]any) bool {
+	if s == nil {
+		return true
+	}
+	if f["mimeType"] == googleFolderType {
+		return s.kept[id]
+	}
+	parent, _ := firstOf(f["parents"]).(string)
+	return s.kept[parent]
+}
+
+// googleScopeOf is the scope of the chosen folders over folders, each
+// folder the user can read by id with its parent ("" for none they can
+// read): the chosen ones, and each whose parents lead up to one. A shared
+// drive's top folder is never listed, but its id is the parent of the
+// drive's top-level files and folders, so choosing a drive keeps all of
+// it. Drive keeps folders a tree; a loop, which it never makes, keeps
+// nothing.
+func googleScopeOf(chosen []string, folders map[string]string) *googleScope {
+	decided := map[string]bool{} // by folder: whether it is kept
+	for _, id := range chosen {
+		decided[id] = true
+	}
+	for id := range folders {
+		var path []string
+		at, keep := id, false
+		for {
+			if kept, ok := decided[at]; ok {
+				keep = kept
+				break
+			}
+			if slices.Contains(path, at) {
+				break
+			}
+			path = append(path, at)
+			parent, ok := folders[at]
+			if !ok || parent == "" {
+				break
+			}
+			at = parent
+		}
+		for _, p := range path {
+			decided[p] = keep
+		}
+	}
+	kept := map[string]bool{}
+	for id, keep := range decided {
+		if keep {
+			kept[id] = true
+		}
+	}
+	return &googleScope{kept: kept}
+}
+
+// googleFolderQuery lists the folders not in the trash, with their parents.
+const googleFolderQuery = "mimeType='" + googleFolderType + "' and trashed=false"
+
+// scope lists every folder the user can read that isn't in the trash, as
+// files lists files, in the user's corpus and each of drives, and returns
+// the scope of the settings' folders over them. It holds each folder's id
+// and parent only: some 100 bytes a folder, so a Drive of 100,000 folders
+// holds some 10 MB while it is read, and the scope the ids of the folders
+// it keeps. The settings must have a folder scope.
+func (c *googleClient) scope(ctx context.Context, drives []string) (*googleScope, error) {
+	folders := map[string]string{}
+	list := func(corpus url.Values) error {
+		query := url.Values{"q": {googleFolderQuery}, "includeItemsFromAllDrives": {"true"}, "supportsAllDrives": {"true"},
+			"pageSize": {"1000"}, "fields": {"nextPageToken,incompleteSearch,files(id,parents)"}}
+		maps.Copy(query, corpus)
+		_, err := c.pages(ctx, googleDrive, "/drive/v3/files", query, "files", func(id string, f map[string]any) error {
+			folders[id], _ = firstOf(f["parents"]).(string)
+			return nil
+		})
+		return err
+	}
+	if err := list(url.Values{"corpora": {"user"}}); err != nil {
+		return nil, err
+	}
+	for _, drive := range drives {
+		if err := list(url.Values{"corpora": {"drive"}, "driveId": {drive}}); err != nil && !errors.Is(err, errNoAccess) {
+			return nil, err
+		}
+	}
+	return googleScopeOf(c.settings.Folders.IDs, folders), nil
 }
 
 // drives are the ids of the shared drives the user is a member of.
