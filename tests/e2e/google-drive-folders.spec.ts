@@ -10,8 +10,9 @@ import {
 
 // Google Workspace's Only these Drive folders: links or ids pasted, a
 // folder the user can't read refused by name, the files of the folders
-// named and those under them read, and an edit that keeps them, or turns
-// them off, saying it reads Drive again in full. The mock's Drive holds
+// named and those under them read, and an edit that keeps them, or changes
+// or turns them off, saying it reads Drive again in full and what that
+// takes out or brings in. The mock's Drive holds
 // Sales (Deals under it) and Board, and a third of the Docs is in each.
 
 // A sync runs about 2.5 s in the mock, and the page polls every 1.5 s.
@@ -91,12 +92,19 @@ test("reads only the Drive folders named, and keeps them on an edit", async ({
   await expect(edit.getByText(/Saving reads Drive again in full/)).toHaveCount(
     0,
   );
+  // Another folder narrows what it reads; none widens it.
+  await edit
+    .getByRole("textbox", { name: /^Drive folders/ })
+    .fill(`${SALES}\n1mockFolderBoardaBcDeFgHiJkLmNoPq`);
+  await expect(edit.getByText(/Saving reads Drive again in full/)).toHaveText(
+    "Saving reads Drive again in full: files outside the folders, and their documents, leave this connection.",
+  );
   await edit
     .getByRole("checkbox", { name: /Only these Drive folders/ })
     .uncheck();
-  await expect(
-    edit.getByText(/Saving reads Drive again in full/),
-  ).toBeVisible();
+  await expect(edit.getByText(/Saving reads Drive again in full/)).toHaveText(
+    "Saving reads Drive again in full: every file that user can open, and its documents, join this connection.",
+  );
   await edit.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator(".hf-toast")).toContainText("Connection saved");
   await expect(detail(page, "Drive folders")).toHaveText("Every folder");

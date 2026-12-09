@@ -126,7 +126,8 @@ import {
 // self-hosted keep (Pipes' PostHog signs in to US Cloud only). One click starts the sign-in and leaves for the provider, which
 // returns to /connect/callback. A connector that signs in has no
 // credential to edit, and only the member whose access it reads with may
-// widen it (widensReach: GitHub's repositories, PostHog's project).
+// widen it (widensReach: GitHub's repositories, PostHog's project, Google's
+// Drive folders).
 
 // Kinds whose credential is one API key: its field's label and placeholder.
 const keyFields: Record<
@@ -466,7 +467,8 @@ export function ConnectionForm({
     });
   // Signed in, only the account's member widens what it reads, as the
   // WFE's widensReach decides: a GitHub repository it didn't name or
-  // clearing the list, PostHog's project.
+  // clearing the list, PostHog's project, a Drive folder it didn't name or
+  // turning Only these Drive folders off.
   const settings = signInConfig(form),
     widened =
       !!account &&
@@ -881,8 +883,9 @@ export function ConnectionForm({
             )}
             {refolders && (
               <p className="span2 muted small" role="status">
-                Saving reads Drive again in full: files outside the folders, and
-                their documents, leave this connection.
+                {form.folders === null
+                  ? `Saving reads Drive again in full: every file ${noKey ? "you" : "that user"} can open, and its documents, join this connection.`
+                  : "Saving reads Drive again in full: files outside the folders, and their documents, leave this connection."}
               </p>
             )}
           </>
