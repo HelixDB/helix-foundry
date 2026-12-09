@@ -929,8 +929,10 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
         Enter the host name alone: for a named instance, give its TCP port. To
         read a table’s changes instead of all of it on every sync, give it a{" "}
         <code>rowversion</code> column, which SQL Server updates on every write,
-        and name it under Connection options › Cursor columns. A database with
-        snapshot isolation allowed is read at one moment per table.
+        and name it under Connection options › Cursor columns. Rows deleted
+        since are found when Helix next reads the table in full, once a day. A
+        database with snapshot isolation allowed is read at one moment per
+        table.
       </p>
       <p>
         Helix verifies the server’s certificate, so give SQL Server one for its
@@ -986,7 +988,9 @@ db.createUser({
         what changed through change streams, which the <code>read</code> role
         allows. On Pro, or on a standalone server, which has none, name a field
         the application sets on every write under Connection options › Cursor
-        fields, or each sync reads every collection in full.
+        fields, or each sync reads every collection in full. A cursor field sees
+        no deletes: they are found when Helix next reads the collection in full,
+        once a day.
       </p>
       {LOCAL ? (
         <p>
@@ -1062,7 +1066,7 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
         write, to read only their changes. A cursor column needs the table’s
         primary key declared (<code>ALTER TABLE … ADD PRIMARY KEY (ID)</code>),
         and rows deleted since are found when Helix next reads the table in
-        full.
+        full, once a day.
       </p>
       {!LOCAL && EGRESS_IPS.length > 0 && (
         <p>
@@ -1125,7 +1129,7 @@ END;
         the application sets on every write (in the database server’s time or
         UTC) under Connection options › Cursor columns. The table needs a
         primary key, and rows deleted since are found when Helix next reads it
-        in full. Helix reads tables, not views.
+        in full, once a day. Helix reads tables, not views.
       </p>
       <DatabaseReach />
     </>
@@ -1198,7 +1202,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
           enforce keys, but Helix merges changed rows by the table’s primary
           key, so declare one (
           <code>ALTER TABLE orders ADD PRIMARY KEY (id)</code>). Rows deleted
-          since are found when Helix next reads the table in full.
+          since are found when Helix next reads the table in full, once a day.
         </p>
       </>
     );
@@ -1318,7 +1322,7 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           table’s primary key declared (
           <code>ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY (id)</code>, on NOT
           NULL columns), and rows deleted since are found when Helix next reads
-          the table in full.
+          the table in full, once a day.
         </p>
         {!LOCAL && EGRESS_IPS.length > 0 && (
           <p>
@@ -1363,7 +1367,7 @@ DROP TABLE #PRIVILEGES;`}</pre>
         integer column its application sets on every write (in the server’s time
         or UTC) under Connection options › Cursor columns; the table needs a
         primary key, and rows deleted since are found when Helix next reads it
-        in full.
+        in full, once a day.
       </p>
       {LOCAL ? (
         <DatabaseReach />
@@ -1413,7 +1417,7 @@ DROP TABLE #PRIVILEGES;`}</pre>
           </code>
           ), and a table partitioned by that column is read only from its recent
           partitions. Rows deleted since are found when Helix next reads the
-          table in full.
+          table in full, once a day.
         </p>
         <ol>
           <li>
@@ -1519,7 +1523,8 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         To read a large keyed table’s changes instead of all of it on every
         sync, name a cursor column, a <code>DateTime</code> or number its
         application sets on every write; rows deleted since are found when Helix
-        next reads the table in full. Every sync wakes an idle Cloud service.
+        next reads the table in full, once a day. Every sync wakes an idle Cloud
+        service.
       </p>
       {!LOCAL && (
         <p>

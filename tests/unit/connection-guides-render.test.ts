@@ -675,6 +675,24 @@ describe("database guides", () => {
       ).toHaveLength(steps);
   });
 
+  it("each cursor guide says deletes are found at the daily full read", async () => {
+    const t = await load();
+    for (const form of [
+      t.form("snowflake"),
+      t.form("oracle"),
+      t.form("redshift"),
+      t.form("databricks"),
+      t.form("sap_hana"),
+      t.form("bigquery"),
+      t.form("clickhouse"),
+      t.form("sqlserver", { host: "sql.example.com" }),
+      t.form("mongodb"),
+    ])
+      expect(text(t.guide(form)), form.kind).toMatch(
+        /found when Helix next reads (the table|it|the collection) in full, once a day/,
+      );
+  });
+
   it("S3 says which tables read only new files, its limits and archived files", async () => {
     const t = await load();
     const out = text(t.guide(t.form("s3")));
