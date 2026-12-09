@@ -846,7 +846,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
     <>
       <p>Run this as an administrator, replacing the database and password:</p>
       <pre>{readOnlyUser(sqlForm(form))}</pre>
-      {form.kind === "postgres" && form.cdc && <PostgresLog form={form} />}
+      {form.kind === "postgres" && form.cdc && (
+        <PostgresLog form={sqlForm(form)} />
+      )}
       <DatabaseReach />
     </>
   ),
