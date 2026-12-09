@@ -217,12 +217,12 @@ func TestOllamaDeployment(t *testing.T) {
 			want string
 		}{
 			"a small window": {config.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434", ContextTokens: 8192, Models: models("qwen3:8b")},
-				"provider.context_tokens"},
+				"FOUNDRY_AI_CONTEXT_TOKENS must be"},
 			"the OpenAI-compatible path": {config.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: models("qwen3:8b")},
-				"provider.base_url"},
-			"no server": {config.AIDefault{Provider: "ollama", Models: models("qwen3:8b")}, "provider.base_url"},
+				"FOUNDRY_AI_BASE_URL must be the Ollama server's address"},
+			"no server": {config.AIDefault{Provider: "ollama", Models: models("qwen3:8b")}, "FOUNDRY_AI_BASE_URL must be"},
 			"a window for Claude": {config.AIDefault{Provider: "anthropic", APIKey: "sk-ant-local", ContextTokens: 65536, Models: models("claude-opus-5-5")},
-				"context_tokens is not used by anthropic"},
+				"FOUNDRY_AI_CONTEXT_TOKENS is not used by anthropic"},
 		} {
 			cfg := hostedConfig("")
 			local(tc.def, true)(cfg)
