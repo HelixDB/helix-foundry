@@ -380,14 +380,16 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	// A Pushed kind's rows arrive only through Helix: a change read is the
 	// only way to see them, so the plan's capture methods don't apply.
 	pushed, isPushed := kind.(connector.Pushed)
+	_, keyless := kind.(connector.KeylessFollower)
 	followed := map[string]bool{}
 	// reconcile are the followed tables a change read reads in full (reconcileDue).
 	reconcile := map[string]bool{}
 	if follows {
 		for _, t := range tables {
 			capture := reader.Capture(*src, t.Name)
-			// Changes merge by key, so a keyless table is read in full on every sync.
-			keyed := len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
+			// Changes merge by key, so a keyless table is read in full on
+			// every sync, unless the kind Resets it whenever it changed.
+			keyed := keyless || len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
 			followed[t.Name] = keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
 			reconcile[t.Name] = followed[t.Name] && s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed)
 		}
@@ -940,6 +942,9 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 		case set == nil || set.Empty():
 			r.keep(r.previous[table.Name])
 			err = r.docs.finish(ctx, table.Name, nil, nil)
+		case len(prevKey(r.previous[table.Name])) == 0:
+			// A keyless table's rows can't merge by key (connector.KeylessFollower).
+			full = append(full, table)
 		default:
 			err = r.mergeTable(ctx, table, set, w.columns[table.Name])
 		}

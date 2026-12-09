@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -771,6 +772,12 @@ func TestSyncerWrittenTables(t *testing.T) {
 // s3Bucket serves a path-style bucket of objects: listings and reads.
 func s3Bucket(t *testing.T, objects map[string]string) string {
 	t.Helper()
+	return s3BucketCounting(t, objects, nil)
+}
+
+// s3BucketCounting is s3Bucket counting the objects it reads in gets, when set.
+func s3BucketCounting(t *testing.T, objects map[string]string, gets *atomic.Int64) string {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.URL.Path, "/acme-exports/")
 		if r.URL.Query().Get("list-type") == "2" {
@@ -786,6 +793,9 @@ func s3Bucket(t *testing.T, objects map[string]string) string {
 			}
 			_, _ = w.Write([]byte(`</ListBucketResult>`))
 			return
+		}
+		if gets != nil {
+			gets.Add(1)
 		}
 		body, ok := objects[key]
 		if !ok || r.Header.Get("If-Match") != fmt.Sprintf(`"%d"`, len(body)) {
@@ -855,6 +865,40 @@ func TestSyncerS3(t *testing.T) {
 		}
 		if f.store.tables["events"].S3Key != "events-key" || f.snapshots.objects["events-key"] == nil {
 			t.Fatalf("pruned: %v", f.store.tables)
+		}
+	})
+	// A table without a unique id can't merge rows, but an unchanged one
+	// needs no download: the kind Resets it whenever its files change. Its
+	// first full read takes its file list, so the second sync follows it.
+	t.Run("downloads a keyless table only when its files change", func(t *testing.T) {
+		notes := map[string]string{"e2e/notes/2026-10-01.jsonl": "{\"text\":\"a\"}\n"}
+		var gets atomic.Int64
+		f := s3Fixture(t, nil, fmt.Sprintf(settings, ""))
+		bucket := func(objects map[string]string) *connector.Catalog {
+			endpoints := connector.DefaultEndpoints()
+			endpoints.S3 = s3BucketCounting(t, objects, &gets)
+			return connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{
+				MaxSourceBytes: 1 << 20, MaxConnectorBytes: 1 << 20, MaxTableBytes: 1 << 20, TempDir: t.TempDir(),
+			}, connector.EventsOptions{})
+		}
+		f.syncer.Catalog = bucket(notes)
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		key := f.store.tables["notes"].S3Key
+		if string(f.store.tables["notes"].PrimaryKey) != `[]` || f.store.connectors["conn-1"].ChangeCursor == nil || gets.Load() != 1 {
+			t.Fatalf("notes = %+v, cursor = %s, gets = %d", f.store.tables["notes"], f.store.connectors["conn-1"].ChangeCursor, gets.Load())
+		}
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || gets.Load() != 1 || f.store.tables["notes"].S3Key != key {
+			t.Fatalf("unchanged: Run = (%+v, %v), gets = %d", res, err, gets.Load())
+		}
+		appended := maps.Clone(notes)
+		appended["e2e/notes/2026-10-02.jsonl"] = "{\"text\":\"b\"}\n"
+		f.syncer.Catalog = bucket(appended)
+		res, err = f.syncer.Run(context.Background(), newSync("sync-3"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || gets.Load() != 3 || f.store.tables["notes"].RowCount != 2 {
+			t.Fatalf("appended: Run = (%+v, %v), gets = %d, notes = %+v", res, err, gets.Load(), f.store.tables["notes"])
 		}
 	})
 	t.Run("fails for good on a malformed file", func(t *testing.T) {
@@ -943,6 +987,11 @@ func ordersKind(rows ...string) *changeKind {
 		rows:      map[string][]string{"orders": rows},
 	}}
 }
+
+// keylessKind is a changeKind that follows keyless tables too.
+type keylessKind struct{ *changeKind }
+
+func (keylessKind) FollowsKeyless() {}
 
 // twoTablesKind follows orders and items, each with one row.
 func twoTablesKind() *changeKind {
@@ -1427,6 +1476,27 @@ func TestSyncerChanges(t *testing.T) {
 		}
 		if kind.starts != 0 || len(kind.cursors) != 0 || len(kind.synced) != 2 {
 			t.Fatalf("starts = %d, cursors = %v, synced = %v", kind.starts, kind.cursors, kind.synced)
+		}
+	})
+	// A kind that follows keyless tables only Resets them; a row it writes
+	// anyway can't merge by key, so the table is read in full.
+	t.Run("reads a keyless table in full when a keyless follower writes it a row", func(t *testing.T) {
+		kind := ordersKind(`{"n":"a"}`)
+		kind.discovery.Tables[0].PrimaryKey = nil
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			return w.UpsertJSON("orders", []byte(`{"n":"b"}`))
+		}}
+		f := newChangeFixture(t, keylessKind{kind}, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if kind.starts != 1 {
+			t.Fatalf("starts = %d, want the keyless table followed", kind.starts)
+		}
+		kind.rows["orders"] = []string{`{"n":"c"}`}
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || len(kind.synced) != 2 || !slices.Equal(f.snapshotRows(t, "orders"), []string{`{"n":"c"}`}) {
+			t.Fatalf("Run = (%+v, %v), synced = %v", res, err, kind.synced)
 		}
 	})
 	// Only a table whose content moved makes the graphs that read it stale.
