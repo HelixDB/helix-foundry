@@ -136,6 +136,25 @@ describe("every guide's links", () => {
       t.guide(t.form("mysql", { cdc: true })),
       t.guide(t.form("mysql", { host: "aws.connect.psdb.cloud" })),
       t.guide(t.form("sqlserver", { host: "acme.database.windows.net" })),
+      // The steps a typed value fills in or picks.
+      t.guide(
+        t.form("salesforce", { myDomain: "https://acme.my.salesforce.com" }),
+      ),
+      t.guide(t.form("atlassian", { site: "acme" })),
+      t.guide(t.form("bigquery", { project: "acme-data" })),
+      ...[
+        "acme.c7tj4example.eu-west-2.rds.amazonaws.com",
+        "acme.proxy-c7tj4example.eu-west-2.rds.amazonaws.com",
+        "acme-mi.public.1a2b3c4d5e6f.database.windows.net",
+      ].map((host) => t.guide(t.form("sqlserver", { host }))),
+      ...(
+        [
+          ["postgres", "acme.postgres.database.azure.com"],
+          ["mysql", "acme.mysql.database.azure.com"],
+        ] as const
+      ).map(([kind, host]) =>
+        t.guide(t.form(kind, { host }), t.model.detectProvider(host)),
+      ),
     );
     const all = pages.flatMap(links);
     expect(all.length).toBeGreaterThan(100);
@@ -651,6 +670,21 @@ describe("database guides", () => {
         "https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options",
       ]),
     );
+  });
+
+  it("SQL Server on RDS or a Managed Instance says its own network steps, not the generic ones", async () => {
+    const t = await load();
+    const reach = "so the database must accept connections from the internet";
+    for (const host of [
+      "acme.c7tj4example.eu-west-2.rds.amazonaws.com",
+      "acme-mi.public.1a2b3c4d5e6f.database.windows.net",
+    ])
+      expect(text(t.guide(t.form("sqlserver", { host }))), host).not.toContain(
+        reach,
+      );
+    expect(
+      text(t.guide(t.form("sqlserver", { host: "sql.example.com" }))),
+    ).toContain(reach);
   });
 
   it("Supabase's change data capture uses the direct connection, not the pooler", async () => {
