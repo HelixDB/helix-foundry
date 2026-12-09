@@ -30,6 +30,7 @@ import {
   Skeleton,
   cx,
   formatNumber,
+  plural,
   type GridColumn,
 } from "../../kit";
 import { paths } from "../../paths";
@@ -70,6 +71,7 @@ import {
   filterOf,
   pageSpan,
   readView,
+  groupedTypes,
   recordTypes,
   shownColumns,
   viewParams,
@@ -400,39 +402,61 @@ export function RecordsPage() {
     r.entity
       ? update({ record: r.entity.id })
       : navigate(selection.link(paths.explore(o, r.dbId)));
-  const typeList = (
-    <ul className="og-legend" aria-label="Types">
-      {types.map((t) => (
-        <li key={t.name}>
-          <button
-            type="button"
-            aria-pressed={t.name === type.name}
-            className={cx("og-type", t.name === type.name && "is-current")}
-            onClick={() => {
-              slot?.onNavigate?.();
-              update({
-                type: t.name,
-                search: "",
-                filter: null,
-                sort: null,
-                page: 0,
-                record: "",
-              });
-            }}
-          >
-            <span
-              className="og-dot"
-              style={{ background: typeHue(hues, t.name) || undefined }}
-              aria-hidden
-            />
-            {t.name}
-            <span className="og-count">
-              {count(t) === null ? "—" : formatNumber(count(t)!)}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+  const typeRow = (t: TypeNaming) => (
+    <li key={t.name}>
+      <button
+        type="button"
+        aria-pressed={t.name === type.name}
+        className={cx("og-type", t.name === type.name && "is-current")}
+        onClick={() => {
+          slot?.onNavigate?.();
+          update({
+            type: t.name,
+            search: "",
+            filter: null,
+            sort: null,
+            page: 0,
+            record: "",
+          });
+        }}
+      >
+        <span
+          className="og-dot"
+          style={{ background: typeHue(hues, t.name) || undefined }}
+          aria-hidden
+        />
+        {t.name}
+        <span className="og-count">
+          {count(t) === null ? "—" : formatNumber(count(t)!)}
+        </span>
+      </button>
+    </li>
+  );
+  // One list, or, for a version split into subgraphs, a list under each
+  // subgraph's name. Every subgraph shows: one whose types the list stops
+  // short of (it holds the first by name) says how many of them it lists.
+  const typeList = groupedTypes(types, naming).map((g) =>
+    g.title === null ? (
+      <ul key="" className="og-legend" aria-label="Types">
+        {g.types.map(typeRow)}
+      </ul>
+    ) : (
+      <section key={g.title} className="rx-type-group">
+        <h3>
+          {g.title}
+          {g.types.length < g.of && (
+            <small>
+              {formatNumber(g.types.length)} of {plural(g.of, "type")}
+            </small>
+          )}
+        </h3>
+        {g.types.length > 0 && (
+          <ul className="og-legend" aria-label={`${g.title} types`}>
+            {g.types.map(typeRow)}
+          </ul>
+        )}
+      </section>
+    ),
   );
   return frame(
     <>

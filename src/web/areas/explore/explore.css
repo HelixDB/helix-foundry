@@ -1019,6 +1019,11 @@
   font-size: var(--hf-text-xs);
   font-weight: 500;
 }
+/* A heading the data's labels are listed under (a subgraph's name): read
+   as text, where Foundry's own heading is a quiet mark. */
+.ex-label-subhead.is-group {
+  color: var(--hf-muted);
+}
 .ex-label-row.is-internal {
   color: var(--hf-muted);
 }

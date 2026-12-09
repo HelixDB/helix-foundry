@@ -54,7 +54,7 @@ import {
   StartingState,
 } from "./ExplorerStates";
 import { Inspector, type InspectorSubject } from "./Inspector";
-import { LabelRail, type LabelFocus } from "./LabelRail";
+import { LabelRail, type LabelFocus, type LabelHeading } from "./LabelRail";
 import {
   containsTargetsFor,
   edgeToJson,
@@ -113,6 +113,8 @@ export interface DatabaseExplorerProps {
   scope: Scope;
   /** The load's version, for its rail and first view. */
   layout?: VersionLayout;
+  /** Headings the rail lists the data's labels under (a version's subgraphs). */
+  labelGroups?: readonly LabelHeading[];
   /** The database's limiter, shared with its other readers. */
   limiter?: RequestLimiter;
   /** Text search reads this many times its hits, filtering them to the scope. */
@@ -276,6 +278,7 @@ export function DatabaseExplorer({
   target,
   scope,
   layout,
+  labelGroups,
   limiter,
   textOverFetch,
   provenance,
@@ -1275,6 +1278,7 @@ export function DatabaseExplorer({
             }
           : undefined
       }
+      groups={labelGroups}
       onCollapse={onClose}
       collapseIcon={closeIcon}
       touch={coarse || viewport === "mobile"}

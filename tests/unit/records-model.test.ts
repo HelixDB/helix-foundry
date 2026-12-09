@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import shopBundle from "../../mock/fixtures/agent-bundle.json";
 import contractsBundle from "../../mock/fixtures/agent-bundle-contracts.json";
+import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import stripeRows from "../../mock/fixtures/stripe-rows.json";
 import { extractDocument, ingestChunk } from "../../mock/graph/extract";
 import { scopeOf } from "../../mock/graph/scope";
@@ -25,6 +26,7 @@ import {
   detailProps,
   fieldName,
   filterOf,
+  groupedTypes,
   pageRead,
   pageSpan,
   parsePage,
@@ -38,6 +40,7 @@ import {
   viewParams,
   type RecordsView,
 } from "@/web/areas/records/model";
+import { checkPlan, layoutOf } from "@/web/areas/ontology/subgraphs";
 
 // The Records queries, run through the mock's v3 interpreter over what a
 // load of the contracts draft writes: 64 Stripe customers, 65 invoices and
@@ -188,6 +191,109 @@ describe("types and counts", () => {
       ),
     }).map((x) => x.name);
     expect(types).toEqual(["Customer", "Document"]);
+  });
+
+  it("lists a whole version's types as one untitled group, the same list", () => {
+    const types = recordTypes(naming);
+    const groups = groupedTypes(types, naming);
+    expect(groups).toEqual([{ title: null, types, of: 3 }]);
+    expect(groups[0]!.types).toBe(types);
+    expect(groupedTypes([], NO_NAMING)).toEqual([
+      { title: null, types: [], of: 0 },
+    ]);
+  });
+
+  it("lists a split version's types under each subgraph, in name order", () => {
+    const cut = checkPlan(
+      {
+        ontologyToml: contractsBundle.ontology_toml,
+        mappingsToml: contractsBundle.mappings_toml,
+      },
+      CONTRACTS_SPLIT,
+    );
+    if (!("ontologyToml" in cut)) throw new Error("refused");
+    const split = namingOf({
+      id: "ver_4",
+      format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
+      definition: { ...contractsBundle, ontology_toml: cut.ontologyToml },
+    });
+    expect(
+      groupedTypes(recordTypes(split), split).map((g) => ({
+        ...g,
+        types: g.types.map((t) => t.name),
+      })),
+    ).toEqual([
+      { title: "billing", types: ["Invoice"], of: 1 },
+      { title: "core", types: ["Contract", "Customer"], of: 2 },
+    ]);
+  });
+
+  it("keeps every subgraph of a version with more types than it lists", () => {
+    // 200 types in 16 subgraphs: area_00 to area_14 hold 12 each, whose
+    // names sort by subgraph, and area_15 the 20 that sort last.
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const home = (i: number) => `area_${pad(Math.min(15, Math.floor(i / 12)))}`;
+    const names = Array.from(
+      { length: 200 },
+      (_, i) => `T${pad(i).padStart(3, "0")}`,
+    );
+    const toml = [
+      ...Array.from(
+        { length: 16 },
+        (_, s) => `[subgraphs.area_${pad(s)}]\ndescription = "Area ${s}."\n`,
+      ),
+      ...names.map(
+        (t, i) =>
+          `[types.${t}]\nsubgraph = "${home(i)}"\ndescription = "A type."\n`,
+      ),
+    ].join("\n");
+    const layout = layoutOf(toml, "");
+    if (layout.kind !== "split") throw new Error("a whole layout");
+    const big: typeof naming = {
+      ...NO_NAMING,
+      version: "ver_big",
+      types: new Map(
+        names.map((name) => [name, { name, props: [], key: [], names: [] }]),
+      ),
+      layout,
+    };
+    const types = recordTypes(big);
+    expect(types).toHaveLength(RECORDS_LIMITS.maxTypes);
+    const groups = groupedTypes(types, big);
+    expect(groups.map((g) => g.title)).toEqual(
+      Array.from({ length: 16 }, (_, s) => `area_${pad(s)}`),
+    );
+    // Together the 100 listed, each once.
+    expect(groups.flatMap((g) => g.types)).toEqual(types);
+    // Every subgraph says how many types it holds, listed or not.
+    expect(groups.map((g) => g.of)).toEqual([...Array(15).fill(12), 20]);
+    // The list stops inside area_08 (types 96 to 107) and never reaches the
+    // subgraphs after it, which still show.
+    expect(groups.map((g) => g.types.length)).toEqual([
+      ...Array(8).fill(12),
+      4,
+      ...Array(7).fill(0),
+    ]);
+    expect(groups.at(-1)).toEqual({ title: "area_15", types: [], of: 20 });
+  });
+
+  it("never drops a listed type the split gives no subgraph", () => {
+    // A file that breaks the grammar: Invoice names no subgraph.
+    const layout = layoutOf(
+      '[subgraphs.core]\ndescription = "Customers."\n\n[types.Customer]\nsubgraph = "core"\ndescription = "A customer."\n\n[types.Invoice]\ndescription = "An invoice."\n',
+      "",
+    );
+    if (layout.kind !== "split") throw new Error("a whole layout");
+    const types = recordTypes(naming);
+    expect(
+      groupedTypes(types, { ...naming, layout }).map((g) => ({
+        ...g,
+        types: g.types.map((t) => t.name),
+      })),
+    ).toEqual([
+      { title: "core", types: ["Customer"], of: 1 },
+      { title: "Not in a subgraph", types: ["Contract", "Invoice"], of: 2 },
+    ]);
   });
 
   it("reads an answer it can't trust as unknown counts", () => {
