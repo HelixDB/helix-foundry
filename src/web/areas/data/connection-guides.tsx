@@ -1561,9 +1561,10 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         again whenever its files change.
       </p>
       <p>
-        A connection reads up to 10,000 files and 200 tables. A table with a
-        file in Glacier, Deep Archive or an Intelligent-Tiering archive tier
-        isn’t read until that file is restored or removed.
+        A connection reads up to 10,000 files, 200 tables and 20 GiB, and a
+        table up to 2 GiB. A table with a file in Glacier, Deep Archive or an
+        Intelligent-Tiering archive tier isn’t read until that file is restored
+        or removed.
       </p>
       {!LOCAL && (
         <p>
@@ -1578,13 +1579,55 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         <External href="https://console.aws.amazon.com/kms">AWS KMS</External>,
         also allow <code>kms:Decrypt</code> on that key. AWS bills your account
         for the requests and for data transferred out of the bucket’s region.
-        For{" "}
-        <External href="https://dash.cloudflare.com/?to=/:account/r2/overview">
-          Cloudflare R2
-        </External>
-        , MinIO, Backblaze B2 or Wasabi, use an access key and set the endpoint
-        under Advanced.
       </p>
+      <p>
+        For another S3 store, use an access key and set its endpoint under
+        Advanced:
+      </p>
+      <ul>
+        <li>
+          <External href="https://dash.cloudflare.com/?to=/:account/r2/overview">
+            Cloudflare R2
+          </External>
+          : on the overview, under <strong>Account Details</strong>, click{" "}
+          <strong>Manage</strong> next to <strong>API Tokens</strong> and create
+          one with <strong>Object Read only</strong>. The endpoint is{" "}
+          <code>https://&lt;ACCOUNT_ID&gt;.r2.cloudflarestorage.com</code>, with{" "}
+          <code>.eu</code> before <code>.r2</code> for a bucket in the EU (
+          <External href="https://developers.cloudflare.com/r2/api/tokens/">
+            R2’s guide
+          </External>
+          ).
+        </li>
+        <li>
+          <External href="https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys">
+            Backblaze B2
+          </External>
+          : <strong>Application Keys</strong> ›{" "}
+          <strong>Add a New Application Key</strong>, read only, for this
+          bucket. The endpoint is{" "}
+          <code>https://s3.&lt;region&gt;.backblazeb2.com</code> (
+          <External href="https://www.backblaze.com/docs/cloud-storage-call-the-s3-compatible-api">
+            Backblaze’s guide
+          </External>
+          ).
+        </li>
+        <li>
+          <External href="https://docs.wasabi.com/docs/creating-a-new-access-key">
+            Wasabi
+          </External>
+          : <strong>Access Keys</strong> › <strong>Create Access Key</strong>,
+          for a sub-user. The endpoint is the{" "}
+          <External href="https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions">
+            service URL of the bucket’s region
+          </External>
+          .
+        </li>
+        <li>
+          MinIO: an access key from its console’s <strong>Access Keys</strong>.
+          The endpoint is the server’s S3 API address, not its console’s.
+        </li>
+      </ul>
     </>
   ),
   salesforce: () => (

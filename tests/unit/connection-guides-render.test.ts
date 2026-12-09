@@ -698,8 +698,30 @@ describe("database guides", () => {
     const out = text(t.guide(t.form("s3")));
     expect(out).not.toContain("every sync reads them all again");
     expect(out).toContain("reads only its new files");
-    expect(out).toContain("10,000 files and 200 tables");
+    expect(out).toContain(
+      "10,000 files, 200 tables and 20 GiB, and a table up to 2 GiB",
+    );
     expect(out).toContain("Glacier");
+  });
+
+  it("S3 says where each other store makes its key and what its endpoint is", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("s3"));
+    expect(hrefs(markup)).toEqual(
+      expect.arrayContaining([
+        "https://dash.cloudflare.com/?to=/:account/r2/overview",
+        "https://developers.cloudflare.com/r2/api/tokens/",
+        "https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys",
+        "https://www.backblaze.com/docs/cloud-storage-call-the-s3-compatible-api",
+        "https://docs.wasabi.com/docs/creating-a-new-access-key",
+        "https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions",
+      ]),
+    );
+    const out = text(markup);
+    expect(out).toContain("https://<ACCOUNT_ID>.r2.cloudflarestorage.com");
+    expect(out).toContain("Object Read only");
+    expect(out).toContain("https://s3.<region>.backblazeb2.com");
+    expect(out).toContain("not its console’s");
   });
 });
 
