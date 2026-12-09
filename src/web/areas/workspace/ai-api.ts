@@ -681,7 +681,7 @@ export const OLLAMA_FAILURE_COPY: Partial<
       bundled:
         "Foundry couldn’t reach the bundled Ollama or run the model on it. Start it with docker compose --profile ollama up -d. If it is running, the model may need more memory than Docker has: try a smaller model or window, or give Docker more memory.",
       host: `Foundry couldn’t reach Ollama on this computer or run the model on it. Check that it is running; ${OLLAMA_LINUX_HOST} If it is running, the model may need more memory than this computer has: try a smaller model or window.`,
-      other: `Foundry couldn’t reach the Ollama server at ${hostOf(url) || url} or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.`,
+      other: `Foundry couldn’t reach the Ollama server${url ? ` at ${hostOf(url) || url}` : ""} or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.`,
     })[ollamaServer(url)],
   timeout: () =>
     "The test ran out of time. On a CPU a model can take minutes to answer: try a smaller model, or a server with a GPU.",
@@ -772,13 +772,15 @@ export function testFailureText(c: FoundryAiConfig): string {
     whole !== "network_restricted"
       ? `${TEST_TASKS[role]}: `
       : "";
-  // An Ollama server's own lines, where it has them.
+  // An Ollama server's own lines, where it has them. A deployment's default
+  // names its kind and no provider.
+  const kind = providerKind(c.provider) ?? c.kind;
   const ollama =
-    providerKind(c.provider) === "FOUNDRY_AI_KIND_OLLAMA"
+    kind === "FOUNDRY_AI_KIND_OLLAMA"
       ? { model, url: c.provider?.ollama?.baseUrl || "" }
       : undefined;
   const azure =
-    providerKind(c.provider) === "FOUNDRY_AI_KIND_AZURE_OPENAI"
+    kind === "FOUNDRY_AI_KIND_AZURE_OPENAI"
       ? { host: hostOf(c.provider?.azureOpenai?.endpoint) || "the resource" }
       : undefined;
   // A check that says the whole of why: that, not its failure's line.

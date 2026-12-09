@@ -756,6 +756,28 @@ describe("Ollama", () => {
     expect(AI.testFailureText(failed("unsupported", "tools_rejected"))).toBe(
       "qwen3.5:4b can’t call tools on Ollama. Choose a model whose Ollama page lists tools, like qwen3.5:4b.",
     );
+    // A deployment's default names its kind, not a provider or its server.
+    const ollamaDefault: wfe.FoundryAiConfig = {
+      ...failed(""),
+      id: "default",
+      kind: OLLAMA,
+      provider: undefined,
+      probeRole: "draft",
+    };
+    expect(
+      AI.testFailureText({
+        ...ollamaDefault,
+        probeFailure: "unsupported",
+        probeDetail: "context_too_small",
+      }),
+    ).toBe(
+      "The context window is too small for Foundry’s tasks: drafting needs 65,536 tokens, questions 32,768 and the others 16,384. Choose a model that takes one that large, or raise the window.",
+    );
+    expect(
+      AI.testFailureText({ ...ollamaDefault, probeFailure: "unavailable" }),
+    ).toBe(
+      "Foundry couldn’t reach the Ollama server or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.",
+    );
     // Others read as for any provider.
     expect(AI.testFailureText(failed("malformed", "json_invalid"))).toBe(
       "Ollama’s answer couldn’t be read. Its answer didn’t fit the JSON schema.",
