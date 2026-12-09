@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 const notionTestSecret = "ntn_0123456789abcdefABCDEF"
@@ -27,9 +29,9 @@ type notionRoutes = map[string]func(*http.Request) (int, string)
 // reading from them, unpaced.
 func notionAt(t *testing.T, routes notionRoutes) *notionKind {
 	t.Helper()
-	savedInterval, savedNow := notionInterval, notionNow
-	notionInterval, notionNow = 0, func() time.Time { return notionTestNow }
-	t.Cleanup(func() { notionInterval, notionNow = savedInterval, savedNow })
+	savedInterval, savedFast, savedNow := notionInterval, notionFastInterval, notionNow
+	notionInterval, notionFastInterval, notionNow = 0, 0, func() time.Time { return notionTestNow }
+	t.Cleanup(func() { notionInterval, notionFastInterval, notionNow = savedInterval, savedFast, savedNow })
 	checked := notionRoutes{}
 	for path, handler := range routes {
 		checked[path] = func(r *http.Request) (int, string) {
@@ -1382,6 +1384,101 @@ func TestNotionSync(t *testing.T) {
 		}
 	})
 	// Notion allows an average of 3 requests a second; reads stay under it.
+	// Business and Enterprise allow 10 requests a second, other plans 3: a
+	// read steps up after a minute's worth at 3 without a rate limit, and
+	// back for good at the first one.
+	t.Run("steps up to 10 requests a second after a minute without a rate limit, and back at the first", func(t *testing.T) {
+		c := notionKindAt(t, "http://unused").client(notionTestSecret)
+		slow, fast := rate.Every(time.Second/3), rate.Every(time.Second/10)
+		for range notionStepUp - 1 {
+			c.paced(false)
+		}
+		if c.pace.Limit() != slow || c.queries.Limit() != slow {
+			t.Fatalf("limit = %v, queries %v before a minute's worth, want %v", c.pace.Limit(), c.queries.Limit(), slow)
+		}
+		c.paced(false)
+		if c.pace.Limit() != fast || c.queries.Limit() != slow {
+			t.Fatalf("limit = %v, queries %v after a minute's worth, want %v and %v", c.pace.Limit(), c.queries.Limit(), fast, slow)
+		}
+		c.paced(true)
+		for range 2 * notionStepUp {
+			c.paced(false)
+		}
+		if c.pace.Limit() != slow {
+			t.Fatalf("limit = %v after a rate limit, want %v", c.pace.Limit(), slow)
+		}
+	})
+	t.Run("holds the pace back once Notion answers a rate limit", func(t *testing.T) {
+		waits := notionWaits(t)
+		calls := 0
+		kind := notionAt(t, notionRoutes{"/v1/users": func(*http.Request) (int, string) {
+			if calls++; calls == 1 {
+				// No Retry-After header: the body's wait is waited.
+				return http.StatusTooManyRequests, `{"object":"error","status":429,"code":"rate_limited",
+					"additional_data":{"rate_limit_reason":"public_api_space_request_rate_limit","retry_after":"7"}}`
+			}
+			return http.StatusOK, notionResults(notionAdaJSON)
+		}})
+		c := kind.client(notionTestSecret)
+		if err := c.users(ctx, &rowSink{}); err != nil || !c.held || fmt.Sprint(*waits) != "[7]" {
+			t.Fatalf("users = %v, held = %t, waits = %v", err, c.held, *waits)
+		}
+	})
+	// Notion says retrying a blocked connection won't help.
+	t.Run("fails for good, without retrying, when Notion has blocked the connection", func(t *testing.T) {
+		waits := notionWaits(t)
+		calls := 0
+		kind := notionAt(t, notionRoutes{"/v1/users": func(*http.Request) (int, string) {
+			calls++
+			return http.StatusTooManyRequests, `{"object":"error","status":429,"code":"rate_limited",
+				"additional_data":{"rate_limit_reason":"public_api_request_blocked"}}`
+		}})
+		_, err := read(t, kind, "users")
+		notionInvalid(t, err, "Notion has blocked this integration's API access; contact Notion support, then test again")
+		if calls != 1 || len(*waits) != 0 {
+			t.Fatalf("%d calls, waits %v", calls, *waits)
+		}
+	})
+	// Data source queries have a limit of their own, about 3 a second, which
+	// holds when the read has stepped up.
+	t.Run("paces data source queries at 3 a second however fast the rest go", func(t *testing.T) {
+		var mu sync.Mutex
+		var queries, others []time.Time
+		at := func(list *[]time.Time) {
+			mu.Lock()
+			defer mu.Unlock()
+			*list = append(*list, time.Now())
+		}
+		kind := notionAt(t, notionRoutes{
+			"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) {
+				at(&queries)
+				return http.StatusOK, notionResults()
+			},
+			"/v1/users": func(*http.Request) (int, string) {
+				at(&others)
+				return http.StatusOK, notionResults()
+			},
+		})
+		notionInterval = 50 * time.Millisecond
+		c := kind.client(notionTestSecret)
+		c.pace.SetLimit(rate.Inf) // as stepped up
+		for range 3 {
+			if _, _, err := c.do(ctx, "/v1/data_sources/ds_1/query", nil, map[string]any{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := c.do(ctx, "/v1/users", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := 1; i < len(queries); i++ {
+			if gap := queries[i].Sub(queries[i-1]); gap < 40*time.Millisecond {
+				t.Fatalf("query %d came %s after the one before", i, gap)
+			}
+		}
+		if gap := others[1].Sub(queries[1]); gap > 30*time.Millisecond {
+			t.Fatalf("a request that isn't a query waited %s", gap)
+		}
+	})
 	t.Run("paces requests under Notion's rate limit", func(t *testing.T) {
 		if notionInterval < 333*time.Millisecond {
 			t.Fatalf("notionInterval = %s, more than 3 requests a second", notionInterval)

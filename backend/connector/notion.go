@@ -59,10 +59,19 @@ const (
 	maxNotionName = 63
 )
 
-// notionInterval spaces one read's requests. Notion allows an average of 3
-// requests a second per integration, and data source queries 3 a second
-// of their own; one read keeps to 3 in all. Tests set it to 0.
-var notionInterval = time.Second / 3
+// notionInterval spaces one read's requests to start with, and its data
+// source queries always: Notion allows a connection an average of 3
+// requests a second, Business and Enterprise workspaces' 10
+// (notionFastInterval), and data source queries about 3 a second of their
+// own. A read that has sent notionStepUp requests, a minute's worth at 3 a
+// second, without a rate limit steps up to 10; any rate limit steps it back
+// to 3 for the rest of the read. Tests set both intervals to 0.
+var (
+	notionInterval     = time.Second / 3
+	notionFastInterval = time.Second / 10
+)
+
+const notionStepUp = 180
 
 // maxNotionPages bounds one list, at 100 results a page. Tests lower it.
 var maxNotionPages = 20_000
@@ -358,20 +367,56 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 	return written, c.pages(ctx, pages, queried, docs)
 }
 
-// notionClient is one read's requests, paced together under Notion's rate limit.
+// notionClient is one read's requests, paced together under Notion's rate
+// limits (notionInterval): pace spaces every request and queries the data
+// source queries besides. calm counts the requests answered without a rate
+// limit while held is false; held is a rate limit met, under mu.
 type notionClient struct {
-	k      *notionKind
-	secret string
-	pace   *rate.Limiter
+	k       *notionKind
+	secret  string
+	pace    *rate.Limiter
+	queries *rate.Limiter
+	mu      sync.Mutex
+	calm    int
+	held    bool
 }
 
 func (k *notionKind) client(secret string) *notionClient {
-	return &notionClient{k: k, secret: strings.TrimSpace(secret), pace: rate.NewLimiter(rate.Every(notionInterval), 1)}
+	return &notionClient{k: k, secret: strings.TrimSpace(secret),
+		pace: rate.NewLimiter(rate.Every(notionInterval), 1), queries: rate.NewLimiter(rate.Every(notionInterval), 1)}
+}
+
+// paced steps the pace up once notionStepUp requests have had no rate
+// limit, and back for good at the first that has one.
+func (c *notionClient) paced(limited bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case limited:
+		c.held = true
+		c.pace.SetLimit(rate.Every(notionInterval))
+	case !c.held:
+		if c.calm++; c.calm == notionStepUp {
+			c.pace.SetLimit(rate.Every(notionFastInterval))
+		}
+	}
+}
+
+// notionRateLimit is what a 429's body says of it: which limit, and the
+// wait its Retry-After header gives, in whole seconds.
+type notionRateLimit struct {
+	AdditionalData struct {
+		Reason     string `json:"rate_limit_reason"`
+		RetryAfter string `json:"retry_after"`
+	} `json:"additional_data"`
 }
 
 // do sends one Notion request, paced: a GET of path with query, or with
 // body a POST of it as JSON. It retries a rate limit and an outage up to
-// maxRetries times, waiting notionWait. A request for more than
+// maxRetries times, waiting notionWait (its Retry-After, else the body's).
+// A connection whose API access Notion has blocked (rate_limit_reason
+// public_api_request_blocked) is not retried: Notion says retrying won't
+// help, only its support. A request for more than
 // notionMinPageSize results that Notion could not answer in time (503,
 // 504) is not retried here: Notion's remedy is a smaller page_size, which
 // list asks for (errNotionSlow). A rate limit that outlasts the retries is
@@ -390,7 +435,13 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 		payload, _ = json.Marshal(body) // strings, numbers and maps of them always encode
 		size, _ = body["page_size"].(int)
 	}
+	isQuery := strings.HasPrefix(path, "/v1/data_sources/") && strings.HasSuffix(path, "/query")
 	for attempt := 0; ; attempt++ {
+		if isQuery {
+			if err := c.queries.Wait(ctx); err != nil {
+				return 0, nil, refused(err, "could not reach Notion; try again")
+			}
+		}
 		if err := c.pace.Wait(ctx); err != nil {
 			return 0, nil, refused(err, "could not reach Notion; try again")
 		}
@@ -412,7 +463,14 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 			return 0, nil, refused(err, "could not reach Notion; try again")
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
+		c.paced(status == http.StatusTooManyRequests)
+		var limit notionRateLimit
+		if status == http.StatusTooManyRequests && json.Unmarshal(raw, &limit) == nil {
+			retryAfter = cmp.Or(retryAfter, limit.AdditionalData.RetryAfter)
+		}
 		switch {
+		case limit.AdditionalData.Reason == "public_api_request_blocked":
+			return 0, nil, invalid("Notion has blocked this integration's API access; contact Notion support, then test again")
 		case (status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout) && size > notionMinPageSize:
 			return 0, nil, refused(fmt.Errorf("HTTP %d for %s: %w", status, path, errNotionSlow), "could not reach Notion; try again")
 		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries:
