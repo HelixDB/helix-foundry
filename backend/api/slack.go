@@ -584,7 +584,7 @@ func (s *Service) FinishFoundrySlackInstall(ctx context.Context, req *foundryv1.
 	case code != "" && s.deps.ConnectorKeys == nil:
 		return nil, status.Error(codes.Unavailable, "Foundry can't keep a Slack token here: it has no connector keyring")
 	}
-	st, err := s.deps.DB.SpendFoundrySlackInstallState(ctx, hashToken(state), userID)
+	st, err := s.deps.DB.SpendFoundrySlackInstallState(ctx, hashToken(state), userID, model.SlackStateInstall)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, foundryPrecondition("", "FOUNDRY_SLACK_INSTALL_EXPIRED",

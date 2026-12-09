@@ -117,9 +117,14 @@ type FoundryAgentThread struct {
 	// Surface is where it was started: its first turn's surface; Live, that
 	// a turn of it is queued or running (held ones don't count). Both are
 	// read by GetFoundryAgentThread and ListFoundryAgentThreads only.
-	Surface   FoundryAgentSurface
-	Live      bool
-	CreatedAt time.Time
+	Surface FoundryAgentSurface
+	Live    bool
+	// SlackSearched is that a turn of it searched Slack as its person
+	// (MarkFoundryAgentThreadSlackSearched): what reads other people's
+	// threads leaves it out, since Slack's terms forbid copying what the
+	// search returned.
+	SlackSearched bool
+	CreatedAt     time.Time
 	// UpdatedAt is its last activity: a turn sent, or a turn ending.
 	UpdatedAt time.Time
 }
@@ -245,7 +250,11 @@ type FoundryAgentTurn struct {
 	// they keep approvals out of Slack). A continuation takes its action's
 	// turn's.
 	ReadOnly bool
-	Input    string
+	// Slack is who in Slack started it, set only on a Slack turn
+	// (FoundryAgentSurfaceSlack) and nil on one from before it was kept. A
+	// continuation takes its action's turn's.
+	Slack *FoundryAgentTurnSlack
+	Input string
 	// AutomationRunID and AutomationNodeID are set exactly on an automation's
 	// turn: the run and step it is.
 	AutomationRunID  *string
@@ -281,6 +290,17 @@ type FoundryAgentTurn struct {
 	CreatedAt  time.Time
 	StartedAt  *time.Time
 	FinishedAt *time.Time
+}
+
+// FoundryAgentTurnSlack is who in Slack started a turn, and whether only
+// they read it.
+type FoundryAgentTurnSlack struct {
+	// UserID is the Slack user who wrote the message or clicked.
+	UserID string
+	// Private is a turn read by UserID alone: in a direct message with the
+	// bot or its agent view. A channel thread's answer posts to the channel,
+	// so a turn there is never private.
+	Private bool
 }
 
 // MaxAgentQuestions is the most questions a turn asks its person at once.

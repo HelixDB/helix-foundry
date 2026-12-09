@@ -201,13 +201,13 @@ func (s *slackStore) UninstallFoundrySlackTeam(_ context.Context, team, intakeID
 
 func (s *slackStore) CreateFoundrySlackInstallState(_ context.Context, ws, userID, hash, returnPath string, ttl time.Duration) error {
 	s.states[hash] = &slackState{SlackInstallState: model.SlackInstallState{StateHash: hash, WorkspaceID: ws, UserID: userID,
-		ReturnPath: returnPath, ExpiresAt: time.Now().Add(ttl)}, ttl: ttl}
+		Purpose: model.SlackStateInstall, ReturnPath: returnPath, ExpiresAt: time.Now().Add(ttl)}, ttl: ttl}
 	return nil
 }
 
-func (s *slackStore) SpendFoundrySlackInstallState(_ context.Context, hash, userID string) (*model.SlackInstallState, error) {
+func (s *slackStore) SpendFoundrySlackInstallState(_ context.Context, hash, userID string, purpose model.SlackStatePurpose) (*model.SlackInstallState, error) {
 	st, ok := s.states[hash]
-	if !ok || st.used || st.UserID != userID || time.Now().After(st.ExpiresAt) {
+	if !ok || st.used || st.UserID != userID || st.Purpose != purpose || time.Now().After(st.ExpiresAt) {
 		return nil, foundrystore.ErrNotFound
 	}
 	st.used = true

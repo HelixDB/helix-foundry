@@ -11,9 +11,12 @@
 //     inline code, never a mass mention.
 //   - The Block Kit types marshal every mrkdwn text object with verbatim
 //     set, and Client sends every message with parse=none and no unfurls.
-//   - Client calls the Web API, through a Limiter per install and method and
-//     per channel; a rate limit, Slack's or the Limiter's, is a
-//     *RateLimitedError saying when to try again, so no caller sleeps.
+//   - Client calls the Web API, through a Limiter per install and method,
+//     per channel and per person; a rate limit, Slack's or the Limiter's, is
+//     a *RateLimitedError saying when to try again, so no caller sleeps.
+//   - SearchContext searches Slack live as a person, with their own user
+//     token (Person, OAuthUserAccess), for Founder; nothing here keeps what
+//     it returns.
 //   - ParseEvent also reads the channel events the Slack data connector
 //     keeps (FeedEvent), and Classify sorts a request for the door's gates
 //     (bot, reply, feed) before it is verified.
@@ -63,6 +66,19 @@ var ShortcutScopes = []string{"commands"}
 // (foundry.slack.feed) or unmentioned follow-ups (foundry.slack.follow) are
 // on. Direct and group messages are never read beyond the bot's own DMs.
 var HistoryScopes = []string{"channels:history", "groups:history"}
+
+// UserSearchScopes are the user scopes a person grants the app when they
+// connect their own Slack account (foundry.slack.user_search): Real-time
+// Search's, one per kind of conversation (ChannelTypesFor), and who a
+// result's author is. Never a bot scope, and never part of Required: an
+// install asks for none of them.
+var UserSearchScopes = []string{
+	"search:read.public",
+	"search:read.private",
+	"search:read.im",
+	"search:read.mpim",
+	"users:read",
+}
 
 // MessageSubscriptions are the events of every message in the channels the
 // bot is in, subscribed to with HistoryScopes.

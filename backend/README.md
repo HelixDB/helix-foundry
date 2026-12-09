@@ -130,6 +130,7 @@ Package `slack` is pure and holds Slack's side of all this: signature checks, ev
 | `backfill.max_attempts`, `retry_backoff`, `poll_interval` | 5, 1m (doubling), 5s | worker |
 | `bot.per_hour`, `bot.per_user_per_hour` | 120, 20 | API, worker: [bot mode](#bot-mode)'s turns an hour, in place of `foundry.agent.per_hour`, and one Slack user's messages to the bot an hour |
 | `bot.proposal_ttl` | 24h | agent worker: how long a bot's proposal waits for an owner or admin to run it, at most `retention.threads` |
+| `user_search` | false | API, agent worker: each member's own Slack sign-in (user scopes `slack.UserSearchScopes`), so Founder searches Slack as them in their own threads; needs `enabled`, hosted only (Slack's Real-time Search is for Marketplace apps) |
 | `relay.enabled` | false | API, worker, door: [Helix's Slack relay](#helixs-slack-relay), hosted only. Off: the door answers its routes 404 and the API refuses with `FOUNDRY_RELAY_DISABLED` |
 | `relay.claim_wait`, `claim_poll` | 20s, 2s | API: how long a claim waits for something to arrive (at most 20s), and how often it reads meanwhile |
 | `relay.delivery_ttl` | 10m | API, worker: how long a bot's request waits for its install before it expires undelivered |

@@ -152,7 +152,7 @@ func TestFoundryRelayLinks(t *testing.T) {
 	for _, table := range []string{"foundry_relay_feed", "foundry_relay_channels", "foundry_relay_users"} {
 		assert.True(t, dbTrue(t, `SELECT COUNT(*)=0 FROM `+table+` WHERE install_id=?`, i.ID), table)
 	}
-	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("state-r1"), agentUser)
+	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("state-r1"), agentUser, model.SlackStateInstall)
 	assert.ErrorIs(t, err, store.ErrNotFound, "an install the link started is forgotten")
 }
 
@@ -256,16 +256,16 @@ func TestFoundrySlackRelayInstallState(t *testing.T) {
 	require.NoError(t, f.db.CreateFoundrySlackRelayInstallState(ctx, link.ID, "local-1", sha("s1"), time.Minute))
 	assert.ErrorIs(t, f.db.CreateFoundrySlackRelayInstallState(ctx, link.ID, "local-1", sha("s1"), time.Minute), store.ErrConflict)
 
-	_, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), "user-grace")
+	_, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), "user-grace", model.SlackStateInstall)
 	assert.ErrorIs(t, err, store.ErrNotFound, "the link's creator spends it")
-	st, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), agentUser)
+	st, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), agentUser, model.SlackStateInstall)
 	require.NoError(t, err)
 	assert.Equal(t, f.workspaceID, st.WorkspaceID)
 	assert.Equal(t, model.SlackServesRelay{LinkID: link.ID, LocalWorkspaceID: "local-1"}, st.Destination)
 	assert.Equal(t, "http://localhost:3000/settings/slack", st.ReturnTo, "back to the link's own origin")
 
 	require.NoError(t, f.db.CreateFoundrySlackInstallState(ctx, f.workspaceID, agentUser, sha("s2"), "", time.Minute))
-	st, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s2"), agentUser)
+	st, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s2"), agentUser, model.SlackStateInstall)
 	require.NoError(t, err)
 	assert.Equal(t, model.SlackServesWorkspace{}, st.Destination)
 	assert.Empty(t, st.ReturnTo)

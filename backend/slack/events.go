@@ -73,10 +73,12 @@ type Uninstalled struct {
 }
 
 // TokensRevoked is tokens_revoked: some of TeamID's tokens were revoked; Bot
-// when the bot's token is among them (the only token the app holds).
+// when the bot's token is among them, and Users the Slack users whose own
+// user tokens are (the people who connected their Slack for search).
 type TokensRevoked struct {
 	TeamID    string    `json:"team_id"`
 	Bot       bool      `json:"bot"`
+	Users     []string  `json:"users,omitempty"`
 	EventTime time.Time `json:"event_time"`
 }
 
@@ -153,7 +155,8 @@ type inner struct {
 	// Edited is set on a message that was edited.
 	Edited json.RawMessage `json:"edited"`
 	Tokens struct {
-		Bot []string `json:"bot"`
+		Bot   []string `json:"bot"`
+		OAuth []string `json:"oauth"`
 	} `json:"tokens"`
 }
 
@@ -255,7 +258,13 @@ func readEvent(ev inner, raw json.RawMessage, team, enterprise string, extShared
 	case "app_uninstalled":
 		return Uninstalled{TeamID: team, EventTime: at}
 	case "tokens_revoked":
-		return TokensRevoked{TeamID: team, Bot: len(ev.Tokens.Bot) > 0, EventTime: at}
+		var users []string
+		for _, u := range ev.Tokens.OAuth {
+			if idRE.MatchString(u) && !slices.Contains(users, u) {
+				users = append(users, u)
+			}
+		}
+		return TokensRevoked{TeamID: team, Bot: len(ev.Tokens.Bot) > 0, Users: users, EventTime: at}
 	case "agent_session_stopped":
 		c, ok := conversation()
 		if !ok || !idRE.MatchString(ev.User) {

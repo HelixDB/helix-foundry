@@ -867,6 +867,14 @@ func TestSlackLocal(t *testing.T) {
 			}
 		})
 	}
+	// Nor search as each person, whatever the roles.
+	for _, r := range []Roles{{}, roles} {
+		c := local()
+		c.Foundry.Slack.UserSearch = true
+		if err := c.Validate(r); err == nil || !contains(err.Error(), "no Slack search as each person") {
+			t.Fatalf("user search on an install (%+v): %v", r, err)
+		}
+	}
 	// Its worker's own settings still bind it.
 	c := local()
 	c.Foundry.Slack.Concurrency = 0
@@ -1216,6 +1224,15 @@ func TestSlackFeedValidate(t *testing.T) {
 				t.Fatalf("%s without the app (%+v) = %v", name, roles, err)
 			}
 		}
+	}
+	// So does each person's search, which is off by default.
+	if c := Defaults(); c.Foundry.Slack.UserSearch {
+		t.Fatal("user search is on by default")
+	}
+	c := Defaults()
+	c.Foundry.Slack.UserSearch = true
+	if err := c.Validate(Roles{}); err == nil || err.Error() != "foundry.slack.user_search needs foundry.slack.enabled" {
+		t.Fatalf("user search without the app = %v", err)
 	}
 	type on struct{ feed, follow bool }
 	feed, follow, both := on{feed: true}, on{follow: true}, on{true, true}

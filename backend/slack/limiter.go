@@ -13,12 +13,16 @@ import (
 type Method struct {
 	name string
 	// perMinute is Slack's limit per app, workspace and method: Tier 1
-	// allows about 1 call a minute, Tier 3 50, Tier 4 100. 0 is a call not
-	// made for an install (oauth.v2.access), which no Limiter paces.
+	// allows about 1 call a minute, Tier 3 50, Tier 4 100. 0 is a call no
+	// install's bucket paces: not made for an install (oauth.v2.access), or
+	// paced per person alone (perUser).
 	perMinute int
 	// posts is a method that says something in a channel, which Slack also
 	// limits to about one message a second per channel.
 	posts bool
+	// perUser is Slack's limit per person on a method called with a user
+	// token, beside perMinute's per workspace; 0 is none.
+	perUser int
 	// form is a method that takes only a form body; the others take JSON.
 	form bool
 }
@@ -46,6 +50,14 @@ var (
 	AppsUninstall = Method{name: "apps.uninstall", perMinute: 1, form: true}
 	// OAuthV2Access is the app's, not an install's: no Limiter paces it.
 	OAuthV2Access = Method{name: "oauth.v2.access", form: true}
+	// AssistantSearchContext is Real-time Search, called with a person's
+	// user token: 10 a minute per person, which paces it. Its workspace
+	// limit (at least 10 a minute, hundreds for a large team) would leave a
+	// burst of one call a workspace at the Limiter's shares, so it is left to
+	// Slack's 429.
+	AssistantSearchContext = Method{name: "assistant.search.context", perUser: 10, form: true}
+	// AuthRevoke is Tier 3, called with the token it revokes.
+	AuthRevoke = Method{name: "auth.revoke", perMinute: 50, form: true}
 )
 
 // String is the method's name.
@@ -58,8 +70,10 @@ const channelPerSecond = 1.0
 const limiterIdle = 10 * time.Minute
 
 // Limiter paces the Web API calls one process makes: per (install, method)
-// at its share of the method's tier, and per (install, channel) at its share
-// of a message a second for methods that post. It never waits: Take says how
+// at its share of the method's tier, per (install, channel) at its share
+// of a message a second for methods that post, and per (install, method,
+// person) at a method's whole per-person limit for calls made with a
+// person's user token (TakePerson). It never waits: Take says how
 // long until a call may go, and the caller defers its work that long. Block
 // records Slack's own Retry-After. It is safe for concurrent use.
 type Limiter struct {
@@ -71,7 +85,7 @@ type Limiter struct {
 }
 
 type bucketKey struct {
-	install, method, channel string
+	install, method, channel, user string
 }
 
 type bucket struct {
@@ -151,6 +165,61 @@ func (l *Limiter) Block(install string, m Method, now time.Time, retryAfter time
 	defer l.mu.Unlock()
 	perMinute := float64(m.perMinute) * l.share
 	b := l.get(bucketKey{install: install, method: m.name}, perMinute/60, max(1, int(perMinute/6)), now)
+	if until := now.Add(retryAfter); until.After(b.blocked) {
+		b.blocked = until
+	}
+}
+
+// personBucket is the per-person bucket of m for install's Slack user user,
+// at m's whole per-person limit with a burst of half a minute's: a person's
+// calls run on one replica at a time but for overlapping turns, which
+// Slack's own 429 then holds back. l.mu is held.
+func (l *Limiter) personBucket(install, user string, m Method, now time.Time) *bucket {
+	return l.get(bucketKey{install: install, method: m.name, user: user}, float64(m.perUser)/60, max(1, m.perUser/2), now)
+}
+
+// TakePerson takes one call of m made with install's Slack user user's own
+// token at now: 0 when it may go now, else how long until it may (taking
+// nothing). It takes from m's install bucket, as Take does, and from the
+// person's own when m has a per-person limit.
+func (l *Limiter) TakePerson(install, user string, m Method, now time.Time) time.Duration {
+	if m.perUser == 0 {
+		return l.Take(install, m, "", now)
+	}
+	l.mu.Lock()
+	person := l.personBucket(install, user, m, now)
+	if now.Before(person.blocked) {
+		l.mu.Unlock()
+		return person.blocked.Sub(now)
+	}
+	r := person.limit.ReserveN(now, 1)
+	if wait := r.DelayFrom(now); wait > 0 {
+		r.CancelAt(now)
+		l.mu.Unlock()
+		return wait
+	}
+	l.mu.Unlock()
+	if wait := l.Take(install, m, "", now); wait > 0 {
+		l.mu.Lock()
+		r.CancelAt(now)
+		l.mu.Unlock()
+		return wait
+	}
+	return 0
+}
+
+// BlockPerson holds install's Slack user user's calls of m for retryAfter
+// from now: Slack answered a call with their token 429, which may be their
+// own limit or the workspace's, so only theirs is held, and the others'
+// calls learn the workspace's from their own answers.
+func (l *Limiter) BlockPerson(install, user string, m Method, now time.Time, retryAfter time.Duration) {
+	if m.perUser == 0 {
+		l.Block(install, m, now, retryAfter)
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.personBucket(install, user, m, now)
 	if until := now.Add(retryAfter); until.After(b.blocked) {
 		b.blocked = until
 	}

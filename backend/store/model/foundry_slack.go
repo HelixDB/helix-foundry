@@ -193,12 +193,37 @@ type SlackSealedToken struct {
 	KeyID  string
 }
 
-// SlackInstallState is an OAuth install in flight: its state's SHA-256,
-// bound to the member who started it and their workspace.
+// SlackStatePurpose is what an OAuth state starts: a closed set. Each
+// flow's finish spends only its own, so a person's sign-in never finishes as
+// an install, nor an install as a sign-in.
+type SlackStatePurpose string
+
+const (
+	// SlackStateInstall installs the app (bot scopes) for a workspace.
+	SlackStateInstall SlackStatePurpose = "install"
+	// SlackStateConnect signs a member in to the workspace's install with
+	// user scopes only, for Founder's search as them.
+	SlackStateConnect SlackStatePurpose = "connect"
+)
+
+// ParseSlackStatePurpose reads a purpose as its column keeps it, refusing
+// any other.
+func ParseSlackStatePurpose(s string) (SlackStatePurpose, error) {
+	switch p := SlackStatePurpose(s); p {
+	case SlackStateInstall, SlackStateConnect:
+		return p, nil
+	}
+	return "", fmt.Errorf("unknown Slack state purpose %q", s)
+}
+
+// SlackInstallState is an OAuth flow in flight, an install or a member's
+// sign-in (Purpose): its state's SHA-256, bound to the member who started it
+// and their workspace.
 type SlackInstallState struct {
 	StateHash   string
 	WorkspaceID string
 	UserID      string
+	Purpose     SlackStatePurpose
 	// ReturnPath is where the site goes once Slack hands the install back;
 	// "" is Connectors › Slack.
 	ReturnPath string
@@ -220,6 +245,48 @@ type SlackLink struct {
 	// for the people a local install's owner allowed (SlackReadAccess).
 	Access    SlackLinkAccess
 	CreatedAt time.Time
+}
+
+// SlackUserToken is a member's own Slack user token for an install, which
+// Founder searches Slack with as them: sealed under KeyID with
+// SlackUserTokenContext as its context, kept only while SlackUserID's full
+// link names UserID. Scopes are the user scopes Slack granted, which may be
+// fewer than asked: a person may decline some.
+type SlackUserToken struct {
+	InstallID   string
+	SlackUserID string
+	UserID      string
+	Token       SlackSealedToken
+	Scopes      []string
+	CreatedAt   time.Time
+	// UpdatedAt is the last sign-in, which replaced the token.
+	UpdatedAt time.Time
+}
+
+// Validate checks a user token before it is stored.
+func (t *SlackUserToken) Validate() error {
+	switch {
+	case t.InstallID == "" || t.UserID == "" || len(t.UserID) > 64 || !ValidSlackID(t.SlackUserID):
+		return fmt.Errorf("a Slack user token names its install, its Foundry user and its Slack user")
+	case len(t.Token.Sealed) == 0 || len(t.Token.Sealed) > 512 || t.Token.KeyID == "" || len(t.Token.KeyID) > 64:
+		return fmt.Errorf("a Slack user token is sealed, at most 512 bytes, under a key id")
+	case len(t.Scopes) == 0 || len(strings.Join(t.Scopes, ",")) > 1024:
+		return fmt.Errorf("a Slack user token has scopes, at most 1024 bytes of them")
+	}
+	for _, s := range t.Scopes {
+		if s == "" || strings.ContainsAny(s, ", \t\n") {
+			return fmt.Errorf("Slack scope %q is not a scope", s)
+		}
+	}
+	return nil
+}
+
+// SlackUserTokenContext is the context a Slack user's token is sealed under:
+// its install and Slack user, apart from the bare install id an install's bot
+// token is sealed under, so neither ever opens as the other, nor one
+// person's token as another's.
+func SlackUserTokenContext(installID, slackUserID string) string {
+	return "slack-user:" + installID + ":" + slackUserID
 }
 
 // SlackLinkToken is a one-time link the bot sent one Slack user: its
@@ -501,8 +568,8 @@ func validSlackPostKey(k string) bool {
 	return ok && (kind == "q" || kind == "a" || kind == "k" || kind == "m") && ValidSlackID(id)
 }
 
-// SlackRefusalReason is why an install was refused: a closed set the API
-// words for the person.
+// SlackRefusalReason is why an install, or a member's Slack sign-in, was
+// refused: a closed set the API words for the person.
 type SlackRefusalReason string
 
 const (
@@ -513,9 +580,15 @@ const (
 	SlackTeamTaken SlackRefusalReason = "team_taken"
 	// SlackInstalled: the workspace has a live install of another team.
 	SlackInstalled SlackRefusalReason = "installed"
+	// SlackLinkedElsewhere: a member's sign-in is of another Slack user than
+	// the one their Foundry account is linked to in the install.
+	SlackLinkedElsewhere SlackRefusalReason = "linked_elsewhere"
+	// SlackUserTaken: a member's sign-in is of a Slack user linked to
+	// another Foundry user in the install.
+	SlackUserTaken SlackRefusalReason = "user_taken"
 )
 
-// SlackRefusal is an install the rules refuse now.
+// SlackRefusal is an install, or a member's sign-in, the rules refuse now.
 type SlackRefusal struct {
 	Reason SlackRefusalReason
 	Detail string
