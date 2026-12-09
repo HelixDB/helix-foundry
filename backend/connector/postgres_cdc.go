@@ -218,6 +218,9 @@ FROM pg_replication_slots WHERE slot_name = $1 AND plugin = 'pgoutput' AND datab
 		return connectFailure(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }() // a no-op after Commit
+	if err := pgLongReads(ctx, tx); err != nil {
+		return err
+	}
 	if err := log.fetch(ctx, conn); err != nil {
 		return err
 	}

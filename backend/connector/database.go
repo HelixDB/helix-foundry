@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // DatabaseSettings are a Postgres or MySQL source's connection settings; the
@@ -150,14 +152,45 @@ var (
 
 // connectFailure turns a driver error into a message the customer can act on;
 // driver text can echo the host or user, so it stays in the wrapped error only.
+// A PostgreSQL server's answer is told by its SQLSTATE, never its text,
+// which names the host, user and whether the connection used TLS.
 func connectFailure(err error) error {
+	var pgErr *pgconn.PgError
 	switch {
 	case errors.Is(err, ErrPrivateAddress):
 		return invalid("that host is not on the public internet; Helix can only reach public database hosts")
+	case errors.As(err, &pgErr):
+		return pgFailure(err, pgErr)
 	case tlsFailureRE.MatchString(err.Error()):
 		return refused(err, "TLS verification failed; check the CA certificate and server name, then test again")
 	case authFailureRE.MatchString(err.Error()):
 		return refused(err, "authentication failed; check the username, password and read permissions, then test again")
+	}
+	return refused(err, "could not connect; check the host, port and connection settings, then test again")
+}
+
+// pgFailure words a PostgreSQL server's refusal by its SQLSTATE
+// (https://www.postgresql.org/docs/current/errcodes-appendix.html).
+func pgFailure(err error, pgErr *pgconn.PgError) error {
+	switch pgErr.Code {
+	case "28000":
+		// pg_hba.conf has no entry, or a reject one, for this address, user,
+		// database and encryption; "no encryption" (before 16: "SSL off")
+		// is a connection without TLS that a hostssl line would take.
+		if strings.HasSuffix(pgErr.Message, "no encryption") || strings.HasSuffix(pgErr.Message, "SSL off") {
+			return refused(err, "the server refused a connection without TLS; require TLS, then test again")
+		}
+		return refused(err, "the server refused this user from Helix's address (pg_hba.conf or a firewall); allow Helix's outbound addresses for this user and database, then test again")
+	case "28P01":
+		return refused(err, "authentication failed; check the username, password and read permissions, then test again")
+	case "3D000":
+		return refused(err, "the server has no such database; check the database name, then test again")
+	case "42501":
+		return refused(err, "the user lacks a privilege it needs: CONNECT on the database, USAGE on the schema and SELECT on its tables; grant them, then test again")
+	case "53300":
+		return refused(err, "the server has no connection free for this user (max_connections, or the role's CONNECTION LIMIT); free one, then test again")
+	case "57014":
+		return refused(err, "the server cancelled a read, as its statement_timeout does; raise the user's statement_timeout, then test again")
 	}
 	return refused(err, "could not connect; check the host, port and connection settings, then test again")
 }

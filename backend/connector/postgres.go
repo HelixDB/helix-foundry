@@ -104,8 +104,10 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	// no pages, so 0 over no pages is unknown too. A partitioned table counts
 	// nothing itself (autovacuum never analyzes one): its estimate is its leaf
 	// partitions' known ones summed, at any depth, unknown when none is known.
+	// A partition is listed only when chosen by name: its parent reads its
+	// rows already, so every table read would copy each row twice.
 	tables := newTableSet()
-	if err := pgRows(ctx, conn, `SELECT t.table_name, (CASE
+	if err := pgRows(ctx, conn, `SELECT t.table_name, COALESCE(c.relispartition, false), (CASE
   WHEN c.relkind = 'p' THEN (
     WITH RECURSIVE tree(relid) AS (
       SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid
@@ -119,9 +121,13 @@ LEFT JOIN pg_namespace n ON n.nspname::text=t.table_schema::text
 LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relname::text=t.table_name::text
 WHERE t.table_schema=$1 AND t.table_type='BASE TABLE'`, []any{s.Schema}, func(r pgx.Rows) error {
 		var name string
+		var partition bool
 		var estimate *int64
-		if err := r.Scan(&name, &estimate); err != nil {
+		if err := r.Scan(&name, &partition, &estimate); err != nil {
 			return err
+		}
+		if partition && !slices.Contains(s.Tables, name) {
+			return nil
 		}
 		tables.table(name).EstimatedRows = estimate
 		return nil
@@ -287,6 +293,8 @@ var _ SnapshotKind = (*postgresKind)(nil)
 // it, for the transaction alone (SET LOCAL), never for a pooler's server
 // connection after it. A source the replication slot bound (Start) keeps
 // the slot's snapshot, which the slot's position matches, and holds nothing.
+// A role's statement_timeout, which would cancel a large table's one read,
+// is lifted the same way (pgLongReads).
 //
 // What it costs the source: the row versions the snapshot sees, which
 // vacuum keeps until the full read ends.
@@ -313,13 +321,28 @@ func (k *postgresKind) SourceSnapshot(ctx context.Context, src Source) (SourceSn
 		end()
 		return SourceSnapshot{}, connectFailure(err)
 	}
-	if _, err := tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = 0"); err != nil {
+	if err := pgLongReads(ctx, tx); err != nil {
 		end()
-		return SourceSnapshot{}, fmt.Errorf("keep the snapshot's transaction open: %w", err)
+		return SourceSnapshot{}, err
 	}
 	read := src
 	read.held = tx
 	return SourceSnapshot{Source: read, Close: end}, nil
+}
+
+// pgLongReads lifts, for tx alone (SET LOCAL, so never for a pooler's
+// server connection after it), the server's timeouts that would end a long
+// read: statement_timeout, which a role or database often sets and which
+// would cancel one large table's read on every sync, and
+// idle_in_transaction_session_timeout, which would end a transaction held
+// while each table is published.
+func pgLongReads(ctx context.Context, tx pgx.Tx) error {
+	for _, setting := range []string{"statement_timeout", "idle_in_transaction_session_timeout"} {
+		if _, err := tx.Exec(ctx, "SET LOCAL "+setting+" = 0"); err != nil {
+			return fmt.Errorf("lift %s for the read: %w", setting, err)
+		}
+	}
+	return nil
 }
 
 // pgRowJSON is how every read encodes a row of the table aliased t, so a row
@@ -355,6 +378,9 @@ func (k *postgresKind) copyRows(ctx context.Context, src Source, table string, w
 		if _, err := tx.Exec(ctx, "SET TRANSACTION SNAPSHOT '"+s.Snapshot+"'"); err != nil {
 			return fmt.Errorf("import snapshot %s: %w", s.Snapshot, err)
 		}
+	}
+	if err := pgLongReads(ctx, tx); err != nil {
+		return err
 	}
 	if err := pgCopyRows(ctx, tx, s.Schema, table, w); err != nil {
 		return err
