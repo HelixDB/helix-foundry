@@ -798,6 +798,46 @@ func TestPowerBIReadListsOnce(t *testing.T) {
 	}
 }
 
+// A run holds the app's client and so its secret: a test of the connection
+// (a Discover not ForSync) keeps none, since no Sync reads after it, and a
+// sync's is dropped once its TTL is up, though nothing reads again.
+func TestPowerBIRunsAreNotKept(t *testing.T) {
+	f, k := newPowerBIFake(t)
+	src := powerbiSource()
+	src.ConnectorID = "conn_1"
+	held := func() int {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return len(k.runs)
+	}
+	if _, err := k.Discover(context.Background(), src); err != nil || held() != 0 {
+		t.Fatalf("a test's Discover = %v, keeping %d runs", err, held())
+	}
+	// A Sync after a test lists again, as a sync's own.
+	lists := f.lists
+	if _, err := k.Sync(context.Background(), src, Table{Name: powerbiModelsTable}, &pbiRows{}); err != nil || f.lists == lists {
+		t.Fatalf("Sync = %v after %d listings", err, f.lists)
+	}
+	k.mu.Lock()
+	k.runs = nil
+	k.mu.Unlock()
+	k.runTTL = 50 * time.Millisecond
+	src.ForSync = true
+	if _, err := k.Discover(context.Background(), src); err != nil || held() != 1 {
+		t.Fatalf("a sync's Discover = %v, keeping %d runs", err, held())
+	}
+	for deadline := time.Now().Add(5 * time.Second); held() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a sync's run outlived its TTL")
+		}
+	}
+	// Past it, a Sync lists again.
+	lists = f.lists
+	if _, err := k.Sync(context.Background(), src, Table{Name: powerbiModelsTable}, &pbiRows{}); err != nil || f.lists == lists {
+		t.Fatalf("Sync = %v after %d listings", err, f.lists)
+	}
+}
+
 func powerbiDiscovered(t *testing.T, k *powerbiKind, name string) Table {
 	t.Helper()
 	d, err := k.Discover(context.Background(), powerbiSource())

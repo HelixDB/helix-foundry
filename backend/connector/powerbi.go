@@ -114,11 +114,14 @@ type powerbiKind struct {
 	api, fabric, login string
 	http               *http.Client
 
-	// runs are the reads under way, by powerbiRunKey: a sync's Discover
-	// lists the models, and each table's Sync reads with its client and
-	// models instead of signing in and listing every workspace again.
-	mu   sync.Mutex
-	runs map[[sha256.Size]byte]*powerbiRun
+	// runs are the syncs under way, by their connector, settings and
+	// secret: a sync's Discover lists the models, and each table's Sync
+	// reads with its client and models instead of signing in and listing
+	// every workspace again. Each is dropped runTTL (powerbiRunTTL when
+	// zero) after it was listed, whether or not anything reads it again.
+	mu     sync.Mutex
+	runs   map[[sha256.Size]byte]*powerbiRun
+	runTTL time.Duration
 }
 
 // powerbiRunTTL is how long a read's client and models serve its tables'
@@ -133,19 +136,16 @@ type powerbiRun struct {
 }
 
 // run is src's client and models: listed now when fresh, else those its
-// read listed within powerbiRunTTL, or listed now when there are none.
+// sync listed within the TTL, or listed now when there are none. Only a
+// sync's listing is kept: a test's Discover (not ForSync) serves no Sync,
+// so its client, and the secret in it, go with it.
 func (k *powerbiKind) run(ctx context.Context, src Source, fresh bool) (*powerbiClient, []powerbiModel, error) {
 	key := sha256.Sum256([]byte(src.ConnectorID + "\x00" + string(src.Settings) + "\x00" + src.Secret))
 	now := time.Now()
 	k.mu.Lock()
-	for other, r := range k.runs {
-		if now.After(r.expires) {
-			delete(k.runs, other)
-		}
-	}
 	r := k.runs[key]
 	k.mu.Unlock()
-	if r != nil && !fresh {
+	if r != nil && !fresh && now.Before(r.expires) {
 		return r.client, r.models, nil
 	}
 	c, err := k.client(src)
@@ -162,12 +162,24 @@ func (k *powerbiKind) run(ctx context.Context, src Source, fresh bool) (*powerbi
 	if err != nil {
 		return nil, nil, err
 	}
+	if fresh && !src.ForSync {
+		return c, models, nil
+	}
+	ttl := cmp.Or(k.runTTL, powerbiRunTTL)
+	r = &powerbiRun{client: c, models: models, expires: now.Add(ttl)}
 	k.mu.Lock()
 	if k.runs == nil {
 		k.runs = map[[sha256.Size]byte]*powerbiRun{}
 	}
-	k.runs[key] = &powerbiRun{client: c, models: models, expires: now.Add(powerbiRunTTL)}
+	k.runs[key] = r
 	k.mu.Unlock()
+	time.AfterFunc(ttl, func() {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if k.runs[key] == r {
+			delete(k.runs, key)
+		}
+	})
 	return c, models, nil
 }
 
