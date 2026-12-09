@@ -1670,9 +1670,9 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
       </p>
       <p>
         A connection reads up to 10,000 files, 200 tables and 20 GiB, and a
-        table up to 2 GiB. A table with a file in Glacier, Deep Archive or an
-        Intelligent-Tiering archive tier isn’t read until that file is restored
-        or removed.
+        table up to 2 GiB as stored, 2 GiB uncompressed and 2,000,000 rows. A
+        table with a file in Glacier, Deep Archive or an Intelligent-Tiering
+        archive tier isn’t read until that file is restored or removed.
       </p>
       {!LOCAL && (
         <p>

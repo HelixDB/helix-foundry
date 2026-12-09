@@ -923,7 +923,7 @@ describe("database guides", () => {
     expect(out).not.toContain("every sync reads them all again");
     expect(out).toContain("reads only its new files");
     expect(out).toContain(
-      "10,000 files, 200 tables and 20 GiB, and a table up to 2 GiB",
+      "10,000 files, 200 tables and 20 GiB, and a table up to 2 GiB as stored, 2 GiB uncompressed and 2,000,000 rows.",
     );
     expect(out).toContain("Glacier");
   });
