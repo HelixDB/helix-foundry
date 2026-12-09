@@ -914,6 +914,19 @@ func (k *changeKind) Release(_ context.Context, src connector.Source, cursor jso
 
 func (k *changeKind) Name() string { return "fake" }
 
+// behindKind is a changeKind that reads one read behind: Behind records the
+// cursor each full read began from and the one stored before it, and
+// hands back "b".
+type behindKind struct {
+	*changeKind
+	behind []string
+}
+
+func (k *behindKind) Behind(next, prev json.RawMessage) json.RawMessage {
+	k.behind = append(k.behind, string(next)+" after "+string(prev))
+	return json.RawMessage(`"b"`)
+}
+
 // refreshes records the graph refreshes a sync owes, the sync that owed
 // each and the spacing each asked for; fail refuses them.
 type refreshes struct {
@@ -1166,6 +1179,30 @@ func TestSyncerChanges(t *testing.T) {
 		full.Mode = model.ConnectorSyncFull
 		if res, err := f.syncer.Run(context.Background(), full); err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 2 {
 			t.Fatalf("Run = (%+v, %v)", res, err)
+		}
+	})
+	// A kind that reads one read behind gives each full read's cursor the
+	// bound of the one stored before it, so the read after a reconcile isn't
+	// a second full scan; a change read's cursor is its own.
+	t.Run("gives a full read's cursor the cursor before it", func(t *testing.T) {
+		kind := &behindKind{changeKind: ordersKind(`{"id":1}`)}
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := f.syncer.Run(context.Background(), newSync("sync-2")); err != nil || res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("Run = (%+v, %v)", res, err)
+		}
+		full := newSync("sync-3")
+		full.Mode = model.ConnectorSyncFull
+		if res, err := f.syncer.Run(context.Background(), full); err != nil || res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("Run = (%+v, %v)", res, err)
+		}
+		if want := []string{`"c0" after `, `"c0" after "b"`}; !slices.Equal(kind.behind, want) {
+			t.Fatalf("Behind calls = %q, want %q", kind.behind, want)
+		}
+		if got := string(f.store.connectors["conn-1"].ChangeCursor); got != `"b"` {
+			t.Fatalf("cursor = %s", got)
 		}
 	})
 	// A source that no longer holds the changes after the cursor starts over from a full read.

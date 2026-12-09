@@ -1,9 +1,11 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/events"
@@ -130,6 +132,45 @@ type ChangeReader interface {
 	// Changes writes every change to tables after cursor and returns where the
 	// next read starts. ErrCursorExpired asks for a full read.
 	Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error)
+}
+
+// BehindReader is a ChangeReader whose change reads start one read behind,
+// so a row whose transaction commits after a read is read by the next. A
+// full read has no read before it: Start's cursor for a number column is
+// behind nothing, so the read after it reads every row again. Behind gives
+// that cursor the bound of the cursor stored before the full read where
+// that still holds, so a reconcile's next read is one read behind as any
+// other, and only a table new to the cursor reads every row twice.
+type BehindReader interface {
+	// Behind returns next, the cursor a full read began from, with the
+	// bounds it takes from prev, the cursor stored before that read (nil or
+	// another kind's when there is none to take).
+	Behind(next, prev json.RawMessage) json.RawMessage
+}
+
+// columnCursor is one table's place in a cursor-column read: its column,
+// where the next read starts (After), and the column's highest value in
+// the last read (Highest). mysqlColumnCursor and sapHanaColumnCursor
+// convert to it.
+type columnCursor struct{ Column, After, Highest string }
+
+// behind is next, a full read's cursor, started from prev's bound when next
+// is a number column's that starts past nothing (After empty, Highest set)
+// and prev followed the same column to a bound no higher than next's
+// highest. A higher bound means the column's values went down, as after a
+// TRUNCATE, so next keeps reading every row.
+func (next columnCursor) behind(prev columnCursor, seen bool) columnCursor {
+	bound := cmp.Or(prev.Highest, prev.After)
+	if next.After != "" || next.Highest == "" || !seen || prev.Column != next.Column || bound == "" {
+		return next
+	}
+	from, ok := new(big.Rat).SetString(bound)
+	highest, okHighest := new(big.Rat).SetString(next.Highest)
+	if !ok || !okHighest || from.Cmp(highest) > 0 {
+		return next
+	}
+	next.After = bound
+	return next
 }
 
 // Releaser is a kind that holds something on the source between change

@@ -130,6 +130,29 @@ func TestSAPHanaUnreadableCursor(t *testing.T) {
 // read's highest stamp, or stamped below it, that commits after that read
 // is read by the next one, and one that commits after a full read by the
 // read after it.
+// A full read's DECIMAL cursor starts from the cursor stored before it,
+// as the read after a followed one would; a time or integer cursor already
+// starts at its own bound.
+func TestSAPHanaBehind(t *testing.T) {
+	k := &sapHanaKind{}
+	next := `{"tables":{"S.N":{"column":"ID","after":"42"},"S.T":{"column":"STAMP","highest":"20261209101500.1234567"},"S.W":{"column":"AT","after":"2026-12-09 10:00:00"}}}`
+	prev := `{"tables":{"S.N":{"column":"ID","after":"40"},"S.T":{"column":"STAMP","after":"20261208101500","highest":"20261209091500.5"},"S.W":{"column":"AT","after":"2026-12-08 10:00:00"}}}`
+	want := `{"tables":{"S.N":{"column":"ID","after":"42"},"S.T":{"column":"STAMP","after":"20261209091500.5","highest":"20261209101500.1234567"},"S.W":{"column":"AT","after":"2026-12-09 10:00:00"}}}`
+	if got := k.Behind(json.RawMessage(next), json.RawMessage(prev)); string(got) != want {
+		t.Fatalf("Behind = %s, want %s", got, want)
+	}
+	// A stamp past the highest now, or no cursor before, reads every row.
+	for _, before := range []string{`{"tables":{"S.T":{"column":"STAMP","highest":"20261209101500.2"}}}`, ``} {
+		var p json.RawMessage
+		if before != "" {
+			p = json.RawMessage(before)
+		}
+		if got := k.Behind(json.RawMessage(next), p); string(got) != next {
+			t.Fatalf("Behind after %s = %s", before, got)
+		}
+	}
+}
+
 func TestSAPHanaDecimalCursorReadsLateCommits(t *testing.T) {
 	const typ = "DECIMAL(15,0)"
 	table := Table{Name: "S.T", PrimaryKey: []string{"ID"}, Columns: []Column{{Name: "ID", Type: "NVARCHAR(10)"}, {Name: "STAMP", Type: typ}}}

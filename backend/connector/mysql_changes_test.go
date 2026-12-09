@@ -197,6 +197,44 @@ func TestMySQLCapture(t *testing.T) {
 	})
 }
 
+// A full read's integer cursor starts from the cursor stored before it,
+// one read behind as a followed read is, so a reconcile's next read isn't a
+// second scan of every row; only what that bound can't hold reads them all.
+func TestMySQLBehind(t *testing.T) {
+	k := &mysqlKind{}
+	// next is Start's cursor: orders by an integer id (behind nothing),
+	// events by a time (the cutoff).
+	next := `{"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","highest":"900"}}}`
+	for _, tc := range []struct{ name, prev, want string }{
+		{"a reconcile starts past the highest of the read before it",
+			`{"tables":{"orders":{"column":"id","after":"700","highest":"800"}}}`,
+			`{"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","after":"800","highest":"900"}}}`},
+		{"a cursor whose table held no value keeps its bound",
+			`{"tables":{"orders":{"column":"id","after":"800"}}}`,
+			`{"tables":{"events":{"column":"at","after":"2026-12-09 10:00:00.000000"},"orders":{"column":"id","after":"800","highest":"900"}}}`},
+		{"a bound past the highest (a TRUNCATE) reads every row", `{"tables":{"orders":{"column":"id","highest":"18446744073709551615"}}}`, next},
+		{"a changed column reads every row", `{"tables":{"orders":{"column":"seq","highest":"800"}}}`, next},
+		{"a table new to the cursor reads every row", `{"tables":{"events":{"column":"at","after":"2026-12-08 10:00:00.000000"}}}`, next},
+		{"a first full read reads every row", ``, next},
+		{"a log cursor before it reads every row", `{"cdc":{"position":"p0"}}`, next},
+		{"an unreadable bound reads every row", `{"tables":{"orders":{"column":"id","highest":"2026-12-08"}}}`, next},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var prev json.RawMessage
+			if tc.prev != "" {
+				prev = json.RawMessage(tc.prev)
+			}
+			if got := k.Behind(json.RawMessage(next), prev); string(got) != tc.want {
+				t.Fatalf("Behind = %s, want %s", got, tc.want)
+			}
+		})
+	}
+	// A log cursor is not a cursor-column one: it is kept as it is.
+	if log := `{"cdc":{"position":"p1"}}`; string(k.Behind(json.RawMessage(log), json.RawMessage(next))) != log {
+		t.Fatal("Behind rewrote a log cursor")
+	}
+}
+
 func TestMySQLCursorColumns(t *testing.T) {
 	ctx := context.Background()
 	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql")

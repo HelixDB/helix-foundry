@@ -202,6 +202,30 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 	return json.Marshal(next)
 }
 
+// Behind starts a full read's DECIMAL cursors from prev's bounds
+// (columnCursor.behind); a time or integer cursor starts where it is.
+func (k *sapHanaKind) Behind(next, prev json.RawMessage) json.RawMessage {
+	var n, p sapHanaCursors
+	if json.Unmarshal(next, &n) != nil || n.Tables == nil || json.Unmarshal(prev, &p) != nil {
+		return next
+	}
+	changed := false
+	for name, c := range n.Tables {
+		old, seen := p.Tables[name]
+		if b := sapHanaColumnCursor(columnCursor(c).behind(columnCursor(old), seen)); b != c {
+			n.Tables[name], changed = b, true
+		}
+	}
+	if !changed {
+		return next
+	}
+	b, err := json.Marshal(n)
+	if err != nil {
+		return next
+	}
+	return b
+}
+
 // sapHanaDecimalCursor is where a DECIMAL cursor's next read starts. An
 // ABAP change stamp is a time to the second (DEC 15) or 100 ns (DEC 21,7):
 // many rows share one, and an update task commits seconds after it stamps
@@ -210,8 +234,10 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 // between the two, that commits after the last read is read by the next.
 // Rows read twice merge as no change. A full read is behind nothing: the
 // read after a table's full read reads every row once, so a row stamped
-// below its highest that commits after it is read then. One followed keeps
-// its bound while it holds none.
+// below its highest that commits after it is read then; a full read with a
+// cursor before it takes that cursor's bound instead (Behind), so only a
+// table new to the cursor is scanned twice. One followed keeps its bound
+// while it holds none.
 func sapHanaDecimalCursor(old sapHanaColumnCursor, followed bool, column, highest string) sapHanaColumnCursor {
 	if !followed {
 		return sapHanaColumnCursor{Column: column, Highest: highest}

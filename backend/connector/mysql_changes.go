@@ -82,6 +82,31 @@ type mysqlColumnCursor struct {
 	Highest string `json:"highest,omitempty"`
 }
 
+// Behind starts a full read's integer cursors from prev's bounds
+// (columnCursor.behind). A log cursor, or no table that changes, is next as
+// it is.
+func (k *mysqlKind) Behind(next, prev json.RawMessage) json.RawMessage {
+	var n, p mysqlCursors
+	if json.Unmarshal(next, &n) != nil || n.Tables == nil || json.Unmarshal(prev, &p) != nil {
+		return next
+	}
+	changed := false
+	for name, c := range n.Tables {
+		old, seen := p.Tables[name]
+		if b := mysqlColumnCursor(columnCursor(c).behind(columnCursor(old), seen)); b != c {
+			n.Tables[name], changed = b, true
+		}
+	}
+	if !changed {
+		return next
+	}
+	b, err := json.Marshal(n)
+	if err != nil {
+		return next
+	}
+	return b
+}
+
 // cursorChanges reads every row whose cursor column moved past prev, in one
 // read-only snapshot, and returns where the next read starts. With a nil w it
 // only takes the cursor a full read starts from.
@@ -91,7 +116,10 @@ type mysqlColumnCursor struct {
 //     last read's snapshot, one read behind, so a row whose transaction
 //     committed after a higher value's is read once it has; a time cursor
 //     to the cutoff. A full read is behind nothing: the read after it
-//     reads every row once, which catches a row its snapshot missed.
+//     reads every row once, which catches a row its snapshot missed. That
+//     is a second scan of the table, so a full read with a cursor before it
+//     (a reconcile) takes that cursor's bound instead (Behind), and only a
+//     table new to the cursor, or whose column changed, is scanned twice.
 //  3. A table that is new to the cursor, or whose column changed, is read in full.
 func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src Source, tables []Table,
 	prev mysqlCursors, w ChangeWriter) (json.RawMessage, error) {
