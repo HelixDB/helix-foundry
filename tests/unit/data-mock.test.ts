@@ -4124,7 +4124,7 @@ describe("S3", () => {
       ["products", "json", 1, "18944", ""],
     ]);
     expect(body.discovery.unavailable).toEqual([
-      "archive/old.csv: archived in Glacier; restore it first",
+      "archive: 1 file is archived in Glacier; restore it or choose a narrower folder",
       "notes.xlsx: unsupported file type",
     ]);
     expect(body.discovery.maxBytes).toBe(String(20 * 2 ** 30));
@@ -4434,8 +4434,30 @@ describe("the S3 layout port", () => {
     ).toEqual({
       datasets: [],
       skipped: [
+        {
+          name: "cold",
+          reason:
+            "1 file is archived in Glacier; restore it or choose a narrower folder",
+        },
         { name: "notes.xlsx", reason: "unsupported file type" },
-        { name: "cold.csv", reason: "archived in Glacier; restore it first" },
+      ],
+    });
+    // A table holding an archived file is skipped whole, so a sync never
+    // drops the archived files' rows.
+    expect(
+      tables(
+        "t/a.csv",
+        { key: "t/b.csv", size: 10, archived: true },
+        { key: "t/c.csv", size: 10, archived: true },
+      ),
+    ).toEqual({
+      datasets: [],
+      skipped: [
+        {
+          name: "t",
+          reason:
+            "2 files are archived in Glacier; restore them or choose a narrower folder",
+        },
       ],
     });
     const long = "t".repeat(256);

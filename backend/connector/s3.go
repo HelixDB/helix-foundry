@@ -85,6 +85,8 @@ const (
 	msgBusy        = "a test of this connection is already running; try again in a moment"
 	msgKeyID       = "enter the access key ID"
 	msgSampleDeny  = "access denied (s3:GetObject, kms:Decrypt)"
+	// msgArchivedObject names an object S3 keeps in an archive tier.
+	msgArchivedObject = "%s is archived (in Glacier or an Intelligent-Tiering archive tier); restore it or choose a narrower folder"
 )
 
 var (

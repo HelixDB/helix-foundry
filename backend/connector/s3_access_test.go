@@ -32,13 +32,24 @@ type fakeObject struct {
 	body         []byte
 	etag         string
 	storageClass string
-	modified     time.Time
+	// restore is "" (never restored), "ongoing" or "done", which AWS lists
+	// only when asked for the object's RestoreStatus.
+	restore string
+	// itArchive is an Intelligent-Tiering object in an archive access tier,
+	// listed as any other.
+	itArchive bool
+	modified  time.Time
+}
+
+// archivedNow is an object GetObject refuses with 403 InvalidObjectState.
+func (o fakeObject) archivedNow() bool {
+	return (o.storageClass == "GLACIER" || o.storageClass == "DEEP_ARCHIVE" || o.itArchive) && o.restore != "done"
 }
 
 // fakeRequest is what the fake bucket saw of one request.
 type fakeRequest struct {
-	method, key, accessKey, rangeHeader, ifMatch string
-	list                                         bool
+	method, key, accessKey, rangeHeader, ifMatch, optional string
+	list                                                   bool
 }
 
 // fakeS3 is a path-style S3 bucket over HTTP. Its hooks inject failures.
@@ -111,7 +122,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	list := r.URL.Query().Get("list-type") == "2"
 	f.mu.Lock()
 	f.requests = append(f.requests, fakeRequest{method: r.Method, key: key, accessKey: accessKey, list: list,
-		rangeHeader: r.Header.Get("Range"), ifMatch: r.Header.Get("If-Match")})
+		rangeHeader: r.Header.Get("Range"), ifMatch: r.Header.Get("If-Match"), optional: r.Header.Get("X-Amz-Optional-Object-Attributes")})
 	fail, stall := f.fail, f.stall
 	f.mu.Unlock()
 	if stall > 0 {
@@ -160,11 +171,17 @@ func writeS3Error(w http.ResponseWriter, r *http.Request, status int, code, mess
 }
 
 type listContents struct {
-	Key          string `xml:"Key"`
-	LastModified string `xml:"LastModified"`
-	ETag         string `xml:"ETag"`
-	Size         int    `xml:"Size"`
-	StorageClass string `xml:"StorageClass"`
+	Key           string             `xml:"Key"`
+	LastModified  string             `xml:"LastModified"`
+	ETag          string             `xml:"ETag"`
+	Size          int                `xml:"Size"`
+	StorageClass  string             `xml:"StorageClass"`
+	RestoreStatus *listRestoreStatus `xml:"RestoreStatus,omitempty"`
+}
+
+type listRestoreStatus struct {
+	IsRestoreInProgress bool   `xml:"IsRestoreInProgress"`
+	RestoreExpiryDate   string `xml:"RestoreExpiryDate,omitempty"`
 }
 
 type listResult struct {
@@ -179,6 +196,7 @@ type listResult struct {
 
 func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 	prefix := r.URL.Query().Get("prefix")
+	withRestore := r.Header.Get("X-Amz-Optional-Object-Attributes") == "RestoreStatus"
 	start, _ := strconv.Atoi(r.URL.Query().Get("continuation-token"))
 	f.mu.Lock()
 	var keys []string
@@ -196,7 +214,15 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 		if class == "" {
 			class = "STANDARD"
 		}
-		out.Contents = append(out.Contents, listContents{Key: k, LastModified: o.modified.Format(time.RFC3339), ETag: o.etag, Size: len(o.body), StorageClass: class})
+		c := listContents{Key: k, LastModified: o.modified.Format(time.RFC3339), ETag: o.etag, Size: len(o.body), StorageClass: class}
+		switch {
+		case !withRestore:
+		case o.restore == "ongoing":
+			c.RestoreStatus = &listRestoreStatus{IsRestoreInProgress: true}
+		case o.restore == "done":
+			c.RestoreStatus = &listRestoreStatus{RestoreExpiryDate: "2026-12-21T00:00:00.000Z"}
+		}
+		out.Contents = append(out.Contents, c)
 	}
 	if end < len(keys) || f.repeatToken {
 		out.IsTruncated, out.NextContinuationToken = true, strconv.Itoa(end)
@@ -232,6 +258,10 @@ func (f *fakeS3) get(w http.ResponseWriter, r *http.Request, key string) {
 	}
 	if match := r.Header.Get("If-Match"); match != "" && match != o.etag {
 		writeS3Error(w, r, http.StatusPreconditionFailed, "PreconditionFailed", "etag")
+		return
+	}
+	if o.archivedNow() {
+		writeS3Error(w, r, http.StatusForbidden, "InvalidObjectState", "The operation is not valid for the object's storage class")
 		return
 	}
 	body, status := o.body, http.StatusOK

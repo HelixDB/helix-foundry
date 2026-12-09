@@ -78,12 +78,24 @@ func TestLayoutDetails(t *testing.T) {
 		tables, _ := Layout("e2e/", "e2e", listed("t/_year=2026/a.csv"))
 		require.Equal(t, []string{"t"}, tableNames(tables))
 	})
+	// A table read without its archived files would lose their rows, so a
+	// table holding one is skipped whole, by name.
 	t.Run("archived", func(t *testing.T) {
-		objs := listed("archive/old.csv", "archive/new.csv")
-		objs[0].Archived = true
+		objs := listed("archive/2026-01.csv", "archive/2026-02.csv", "archive/2026-03.csv", "cold/a.csv", "warm/a.csv")
+		objs[0].Archived, objs[2].Archived, objs[3].Archived = true, true, true
 		tables, skipped := Layout("e2e/", "e2e", objs)
-		require.Equal(t, []string{"archive"}, tableNames(tables))
-		require.Equal(t, []Skipped{{"archive/old.csv", reasonArchived}}, skipped)
+		require.Equal(t, []string{"warm"}, tableNames(tables))
+		require.Equal(t, []Skipped{
+			{"archive", "2 files are archived in Glacier; restore them or choose a narrower folder"},
+			{"cold", "1 file is archived in Glacier; restore it or choose a narrower folder"},
+		}, skipped)
+	})
+	t.Run("an archived file of an unsupported type is skipped by key", func(t *testing.T) {
+		objs := listed("t/a.csv", "t/notes.xlsx")
+		objs[1].Archived = true
+		tables, skipped := Layout("e2e/", "e2e", objs)
+		require.Equal(t, []string{"t"}, tableNames(tables))
+		require.Equal(t, []Skipped{{"t/notes.xlsx", reasonUnsupported}}, skipped)
 	})
 	t.Run("hudi", func(t *testing.T) {
 		_, skipped := Layout("e2e/", "e2e", listed("h/.hoodie/hoodie.properties", "h/2026/a.parquet"))
