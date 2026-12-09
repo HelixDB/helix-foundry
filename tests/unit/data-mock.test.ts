@@ -4446,9 +4446,9 @@ describe("the S3 layout port", () => {
     // drops the archived files' rows.
     expect(
       tables(
-        "t/a.csv",
-        { key: "t/b.csv", size: 10, archived: true },
-        { key: "t/c.csv", size: 10, archived: true },
+        "t/2026-01.csv",
+        { key: "t/2026-02.csv", size: 10, archived: true },
+        { key: "t/2026-03.csv", size: 10, archived: true },
       ),
     ).toEqual({
       datasets: [],
