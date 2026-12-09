@@ -101,7 +101,7 @@ func (a *entraApp) tokenFor(ctx context.Context, rejected string) (string, error
 		if answered {
 			retryAfter = answer.Response.Header.Get("Retry-After")
 		}
-		if attempt == maxRetries || longWait(retryAfter) {
+		if attempt == maxRetries || longWait(ctx, retryAfter) {
 			return "", refused(err, "could not reach Microsoft's sign-in service; try again")
 		}
 		select {

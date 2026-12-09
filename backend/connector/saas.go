@@ -98,9 +98,38 @@ func asked(retryAfter string) time.Duration {
 	return 0
 }
 
-// longWait says a Retry-After asks for longer than maxRetryWait: a retry
-// loop hands its answer back rather than sleep through it.
-func longWait(retryAfter string) bool { return asked(retryAfter) > maxRetryWait }
+// interactiveRetryWait bounds the rate limit waits of a call a person waits
+// on (Interactive): none is slept that ends later than this after the call
+// began, well inside the 60s the site waits for an answer.
+const interactiveRetryWait = 20 * time.Second
+
+// interactiveKey holds, in an Interactive call's context, the time its
+// rate limit waits must end by.
+type interactiveKey struct{}
+
+// Interactive marks ctx as a call a person waits on, such as a connector's
+// Test, create, update or sign-in. A rate limit whose wait would end more
+// than interactiveRetryWait from now is handed back at once rather than
+// slept, so the kind refuses it saying when to try again (rateLimitOf)
+// before the site gives up on the answer; a sync, unmarked, waits up to
+// maxRetryWait. A context marked already keeps its earlier bound.
+func Interactive(ctx context.Context) context.Context {
+	if _, marked := ctx.Value(interactiveKey{}).(time.Time); marked {
+		return ctx
+	}
+	return context.WithValue(ctx, interactiveKey{}, time.Now().Add(interactiveRetryWait))
+}
+
+// longWait says a Retry-After asks for longer than a retry sleeps: past
+// maxRetryWait, or, in an Interactive call, past its bound. A retry loop
+// hands its answer back rather than sleep through it.
+func longWait(ctx context.Context, retryAfter string) bool {
+	wait := asked(retryAfter)
+	if by, marked := ctx.Value(interactiveKey{}).(time.Time); marked && wait > 0 && time.Now().Add(wait).After(by) {
+		return true
+	}
+	return wait > maxRetryWait
+}
 
 // rateLimitResets are headers that say when a rate limit lifts, each beside
 // the one that says what is left of it; a reset counts while that is 0 or
@@ -211,20 +240,25 @@ func fetchGet(ctx context.Context, client *http.Client, target string, query url
 
 // fetchWithHeader is fetch that also returns the final response's header.
 func fetchWithHeader(ctx context.Context, client *http.Client, build func() (*http.Request, error)) (int, http.Header, []byte, error) {
-	return fetchLimited(ctx, client, 0, build)
+	return fetchLimited(ctx, client, 0, nil, build)
 }
 
 // fetchLimited is fetchWithHeader for a kind whose rate limits may name no
-// time, which it waits at least least for: GitHub asks for a minute.
+// time, which it waits at least least for (GitHub asks for a minute), and
+// may be a 403 that says so only in its body, which forbidden reads (nil
+// for none).
 //
-// A rate limit is a 429, or a 403 that says it is one: with Retry-After
-// (GitHub's secondary limit) or a spent limit (its primary). It waits all
-// of the Retry-After, else until the spent limits reset (rateLimitResets),
-// else least, else retryBackoff's doubling; a wait past maxRetryWait isn't
-// slept, and the answer comes back as it is. A server error is retried only
-// for a request that may be sent again (replayable), since a POST that
-// writes or starts work could do it twice; 501 and 505 never change.
-func fetchLimited(ctx context.Context, client *http.Client, least time.Duration, build func() (*http.Request, error)) (int, http.Header, []byte, error) {
+// A rate limit is a 429, or a 403 that says it is one: with Retry-After or
+// a spent limit (GitHub's primary), or a body forbidden says is one
+// (GitHub's secondary limit, which may name no time). It waits all of the
+// Retry-After, else until the spent limits reset (rateLimitResets), else
+// least, else retryBackoff's doubling; a wait past maxRetryWait, or past an
+// Interactive call's bound, isn't slept, and the answer comes back as it is.
+// A server error is retried only for a request that may be sent again
+// (replayable), since a POST that writes or starts work could do it twice;
+// 501 and 505 never change.
+func fetchLimited(ctx context.Context, client *http.Client, least time.Duration, forbidden func(body []byte) bool,
+	build func() (*http.Request, error)) (int, http.Header, []byte, error) {
 	for attempt := 0; ; attempt++ {
 		req, err := build()
 		if err != nil {
@@ -241,7 +275,7 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
 		limited := status == http.StatusTooManyRequests ||
-			status == http.StatusForbidden && (retryAfter != "" || spent(res.Header))
+			status == http.StatusForbidden && (retryAfter != "" || spent(res.Header) || forbidden != nil && forbidden(body))
 		outage := status >= 500 && status != http.StatusNotImplemented && status != http.StatusHTTPVersionNotSupported &&
 			replayable(req)
 		if limited && asked(retryAfter) == 0 {
@@ -249,7 +283,7 @@ func fetchLimited(ctx context.Context, client *http.Client, least time.Duration,
 				retryAfter = strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10)
 			}
 		}
-		if !limited && !outage || attempt >= maxRetries || longWait(retryAfter) {
+		if !limited && !outage || attempt >= maxRetries || longWait(ctx, retryAfter) {
 			return status, res.Header, body, nil
 		}
 		select {

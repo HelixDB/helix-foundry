@@ -490,7 +490,7 @@ func (c *googleClient) token(ctx context.Context, api googleAPI, rejected string
 		if answered {
 			retryAfter = answer.Response.Header.Get("Retry-After")
 		}
-		if attempt == maxRetries || longWait(retryAfter) {
+		if attempt == maxRetries || longWait(ctx, retryAfter) {
 			return "", refused(err, "could not reach Google; try again")
 		}
 		select {
@@ -574,7 +574,7 @@ func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, 
 		case status == http.StatusUnauthorized && rejected == "" && attempt < maxRetries && !c.signIn:
 			rejected = token
 			continue
-		case (limited || status >= 500) && attempt < maxRetries && !longWait(header.Get("Retry-After")):
+		case (limited || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, ctx.Err()

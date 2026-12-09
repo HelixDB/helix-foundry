@@ -363,7 +363,7 @@ func (c *m365Client) send(ctx context.Context, method, target string, payload []
 		case status == http.StatusUnauthorized && rejected == "" && attempt < maxRetries:
 			rejected = token
 			continue
-		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(header.Get("Retry-After")):
+		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, nil, ctx.Err()
@@ -535,7 +535,7 @@ func (c *m365Client) batch(ctx context.Context, targets []string, each func(i, s
 				answered[i] = true
 				switch {
 				case (a.Status == http.StatusTooManyRequests || a.Status >= 500) && attempt < maxRetries &&
-					!longWait(cmp.Or(a.Headers["Retry-After"], a.Headers["retry-after"])):
+					!longWait(ctx, cmp.Or(a.Headers["Retry-After"], a.Headers["retry-after"])):
 					again = append(again, i)
 					retryAfter = cmp.Or(a.Headers["Retry-After"], a.Headers["retry-after"], retryAfter)
 					continue

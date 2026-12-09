@@ -874,7 +874,7 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 		case res.StatusCode == http.StatusTooManyRequests && hubspotDailyLimit(out):
 			return 0, nil, refused(nil, "this HubSpot account has used its daily API limit; Helix will sync again once it resets")
 		case (res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500) && attempt < maxRetries &&
-			!longWait(res.Header.Get("Retry-After")):
+			!longWait(ctx, res.Header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, ctx.Err()

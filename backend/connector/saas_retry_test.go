@@ -67,9 +67,9 @@ func limitedOnce(status int, header map[string]string) func(int, http.ResponseWr
 	}
 }
 
-func limitGet(t *testing.T, s *limitServer, least time.Duration) int {
+func limitGet(t *testing.T, ctx context.Context, s *limitServer, least time.Duration) int {
 	t.Helper()
-	status, _, _, err := fetchLimited(context.Background(), http.DefaultClient, least, func() (*http.Request, error) {
+	status, _, _, err := fetchLimited(ctx, http.DefaultClient, least, nil, func() (*http.Request, error) {
 		return http.NewRequest(http.MethodGet, s.url, nil)
 	})
 	if err != nil {
@@ -97,7 +97,7 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 			w.Header().Set("Retry-After", "600")
 			w.WriteHeader(http.StatusTooManyRequests)
 		})
-		if status := limitGet(t, s, 0); status != http.StatusTooManyRequests || s.calls != 1 || len(*waits) != 0 {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusTooManyRequests || s.calls != 1 || len(*waits) != 0 {
 			t.Fatalf("status %d after %d calls, waits %v; want the 429 at once", status, s.calls, *waits)
 		}
 	})
@@ -107,7 +107,7 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 			w.Header().Set("Retry-After", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
 			w.WriteHeader(http.StatusTooManyRequests)
 		})
-		if status := limitGet(t, s, 0); status != http.StatusTooManyRequests || s.calls != 1 {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusTooManyRequests || s.calls != 1 {
 			t.Fatalf("status %d after %d calls", status, s.calls)
 		}
 	})
@@ -116,7 +116,7 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 		waits := recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusForbidden, map[string]string{
 			"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(time.Now().Add(30*time.Second).Unix(), 10)}))
-		if status := limitGet(t, s, 0); status != http.StatusOK || s.calls != 2 || !secondsNear(*waits, 30) {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusOK || s.calls != 2 || !secondsNear(*waits, 30) {
 			t.Fatalf("status %d after %d calls, waits %v; want a retry after 30s", status, s.calls, *waits)
 		}
 	})
@@ -127,7 +127,7 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
 			w.WriteHeader(http.StatusForbidden)
 		})
-		if status := limitGet(t, s, 0); status != http.StatusForbidden || s.calls != 1 {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusForbidden || s.calls != 1 {
 			t.Fatalf("status %d after %d calls", status, s.calls)
 		}
 	})
@@ -138,7 +138,7 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 		s := newLimitServer(t, limitedOnce(http.StatusTooManyRequests, map[string]string{
 			"X-RateLimit-Requests-Remaining": "40", "X-RateLimit-Requests-Reset": strconv.FormatInt(now.Add(time.Hour).UnixMilli(), 10),
 			"X-RateLimit-Complexity-Remaining": "0", "X-RateLimit-Complexity-Reset": strconv.FormatInt(now.Add(45*time.Second).UnixMilli(), 10)}))
-		if status := limitGet(t, s, 0); status != http.StatusOK || s.calls != 2 || !secondsNear(*waits, 45) {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusOK || s.calls != 2 || !secondsNear(*waits, 45) {
 			t.Fatalf("status %d after %d calls, waits %v; want a retry after 45s", status, s.calls, *waits)
 		}
 	})
@@ -147,7 +147,7 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 		waits := recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusTooManyRequests, map[string]string{
 			"X-RateLimit-Remaining-Default": "0", "X-RateLimit-Reset-Default": "60"}))
-		if status := limitGet(t, s, 0); status != http.StatusOK || s.calls != 2 || !slices.Equal(*waits, []string{"60"}) {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusOK || s.calls != 2 || !slices.Equal(*waits, []string{"60"}) {
 			t.Fatalf("status %d after %d calls, waits %v; want a retry after 60s", status, s.calls, *waits)
 		}
 	})
@@ -155,21 +155,21 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 		waits := recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusTooManyRequests, map[string]string{
 			"Retry-After": "5", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10)}))
-		if status := limitGet(t, s, 0); status != http.StatusOK || !slices.Equal(*waits, []string{"5"}) {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusOK || !slices.Equal(*waits, []string{"5"}) {
 			t.Fatalf("status %d, waits %v", status, *waits)
 		}
 	})
 	t.Run("a limit that names no time waits least", func(t *testing.T) {
 		waits := recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusTooManyRequests, nil))
-		if status := limitGet(t, s, time.Minute); status != http.StatusOK || !slices.Equal(*waits, []string{"60"}) {
+		if status := limitGet(t, context.Background(), s, time.Minute); status != http.StatusOK || !slices.Equal(*waits, []string{"60"}) {
 			t.Fatalf("status %d, waits %v; want a minute", status, *waits)
 		}
 	})
 	t.Run("a limit that names no time, without least, doubles", func(t *testing.T) {
 		waits := recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusTooManyRequests, nil))
-		if status := limitGet(t, s, 0); status != http.StatusOK || !slices.Equal(*waits, []string{""}) {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusOK || !slices.Equal(*waits, []string{""}) {
 			t.Fatalf("status %d, waits %v", status, *waits)
 		}
 	})
@@ -178,7 +178,71 @@ func TestFetchWaitsRateLimits(t *testing.T) {
 		recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusForbidden, map[string]string{
 			"X-RateLimit-Remaining": "12", "X-RateLimit-Reset": strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10)}))
-		if status := limitGet(t, s, 0); status != http.StatusForbidden || s.calls != 1 {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusForbidden || s.calls != 1 {
+			t.Fatalf("status %d after %d calls", status, s.calls)
+		}
+	})
+}
+
+// TestInteractiveCallsWaitBriefly: a call a person waits on (a Test, a
+// create, a sign-in) sleeps no rate limit's wait that ends past its bound,
+// and hands the answer back for its kind to refuse saying when to try
+// again; a sync sleeps the same wait.
+func TestInteractiveCallsWaitBriefly(t *testing.T) {
+	retryAfter := func(seconds string) func(int, http.ResponseWriter) {
+		return limitedOnce(http.StatusTooManyRequests, map[string]string{"Retry-After": seconds})
+	}
+	// bound is an Interactive context whose waits must end within d.
+	bound := func(d time.Duration) context.Context {
+		return context.WithValue(context.Background(), interactiveKey{}, time.Now().Add(d))
+	}
+	t.Run("sleeps a short Retry-After", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, retryAfter("5"))
+		if status := limitGet(t, Interactive(context.Background()), s, 0); status != http.StatusOK || !slices.Equal(*waits, []string{"5"}) {
+			t.Fatalf("status %d, waits %v; want a retry after 5s", status, *waits)
+		}
+	})
+	t.Run("hands back a Retry-After past its bound", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, retryAfter("30"))
+		if status := limitGet(t, Interactive(context.Background()), s, 0); status != http.StatusTooManyRequests || s.calls != 1 || len(*waits) != 0 {
+			t.Fatalf("status %d after %d calls, waits %v; want the 429 at once", status, s.calls, *waits)
+		}
+	})
+	t.Run("a sync sleeps the same Retry-After", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, retryAfter("30"))
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusOK || !slices.Equal(*waits, []string{"30"}) {
+			t.Fatalf("status %d, waits %v; want a retry after 30s", status, *waits)
+		}
+	})
+	t.Run("hands back a least wait past its bound", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, limitedOnce(http.StatusTooManyRequests, nil))
+		if status := limitGet(t, Interactive(context.Background()), s, time.Minute); status != http.StatusTooManyRequests || len(*waits) != 0 {
+			t.Fatalf("status %d, waits %v; want the 429 at once", status, *waits)
+		}
+	})
+	// The bound runs from the call's start, so waits add up to it at most.
+	t.Run("the bound is what is left of the call's time", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, retryAfter("5"))
+		if status := limitGet(t, bound(3*time.Second), s, 0); status != http.StatusTooManyRequests || len(*waits) != 0 {
+			t.Fatalf("status %d, waits %v; want the 429 at once", status, *waits)
+		}
+	})
+	t.Run("a marked context keeps its earlier bound", func(t *testing.T) {
+		ctx := bound(time.Second)
+		if Interactive(ctx) != ctx {
+			t.Fatal("Interactive marked a marked context again")
+		}
+	})
+	// A wait that names no time is the doubling's, seconds at most.
+	t.Run("still retries an outage past its bound", func(t *testing.T) {
+		recordWaits(t)
+		s := newLimitServer(t, limitedOnce(http.StatusBadGateway, nil))
+		if status := limitGet(t, bound(-time.Second), s, 0); status != http.StatusOK || s.calls != 2 {
 			t.Fatalf("status %d after %d calls", status, s.calls)
 		}
 	})
@@ -207,7 +271,7 @@ func TestFetchRetriesServerErrorsSafely(t *testing.T) {
 	t.Run("a GET", func(t *testing.T) {
 		recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusBadGateway, nil))
-		if status := limitGet(t, s, 0); status != http.StatusOK || s.calls != 2 {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusOK || s.calls != 2 {
 			t.Fatalf("status %d after %d calls", status, s.calls)
 		}
 	})
@@ -237,7 +301,7 @@ func TestFetchRetriesServerErrorsSafely(t *testing.T) {
 	t.Run("not a 501", func(t *testing.T) {
 		recordWaits(t)
 		s := newLimitServer(t, limitedOnce(http.StatusNotImplemented, nil))
-		if status := limitGet(t, s, 0); status != http.StatusNotImplemented || s.calls != 1 {
+		if status := limitGet(t, context.Background(), s, 0); status != http.StatusNotImplemented || s.calls != 1 {
 			t.Fatalf("status %d after %d calls", status, s.calls)
 		}
 	})
@@ -317,6 +381,41 @@ func TestRefusedRateLimitsSayWhenTheyLift(t *testing.T) {
 			t.Fatalf("waits = %v, want a minute first", *waits)
 		}
 	})
+	// GitHub's secondary limit may be a 403 that says so only in its body.
+	t.Run("GitHub's secondary limit as a 403 waits a minute", func(t *testing.T) {
+		waits := recordWaits(t)
+		s := newLimitServer(t, func(call int, w http.ResponseWriter) {
+			if call == 1 {
+				w.Header().Set("X-RateLimit-Remaining", "4800")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":1,"full_name":"acme/api"}`))
+		})
+		_, _ = kindOf(t, catalogFor(s.url), "github").Discover(context.Background(), githubSource(t, `{"repos":["acme/api"]}`))
+		if len(*waits) == 0 || (*waits)[0] != "60" || s.calls < 2 {
+			t.Fatalf("waits = %v after %d calls, want a minute first, then the request again", *waits, s.calls)
+		}
+	})
+	// A Test hands a limit back at once rather than wait a minute.
+	for name, answer := range map[string]func(w http.ResponseWriter){
+		"a 429": func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+		"a secondary 403": func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit."}`))
+		},
+	} {
+		t.Run("a Test refuses GitHub's limit without a time, as "+name, func(t *testing.T) {
+			waits := recordWaits(t)
+			s := newLimitServer(t, func(_ int, w http.ResponseWriter) { answer(w) })
+			_, err := kindOf(t, catalogFor(s.url), "github").Discover(Interactive(context.Background()), githubSource(t, `{"repos":["acme/api"]}`))
+			lifts(t, err, time.Minute)
+			if s.calls != 1 || len(*waits) != 0 {
+				t.Fatalf("%d calls, waits %v; want one call and no wait", s.calls, *waits)
+			}
+		})
+	}
 	t.Run("Linear's limit", func(t *testing.T) {
 		s := newLimitServer(t, func(_ int, w http.ResponseWriter) {
 			w.Header().Set("Retry-After", "3600")

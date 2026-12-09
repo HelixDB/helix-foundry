@@ -539,9 +539,12 @@ func (s *Service) loadConnector(ctx context.Context, workspaceID, connectorID st
 // testSource gates kinds by plan, checks the settings and proves the credential.
 // It returns the settings to store, which discovery may have completed. A
 // signed-in connector's token the provider rejects asks for signing in again
-// (ACCOUNT_NEEDS_SIGN_IN).
+// (ACCOUNT_NEEDS_SIGN_IN). A person waits on it, so the provider's rate
+// limits are waited out only briefly (connector.Interactive): a longer one
+// is refused saying when to try again.
 func (s *Service) testSource(ctx context.Context, workspaceID string, kind connector.Kind, src connector.Source) (
 	json.RawMessage, connector.Discovery, error) {
+	ctx = connector.Interactive(ctx)
 	if err := s.requireKind(ctx, workspaceID, kind); err != nil {
 		return nil, connector.Discovery{}, err
 	}

@@ -279,7 +279,7 @@ func (c *bigqueryClient) accessToken(ctx context.Context, rejected string) (stri
 		if answered {
 			retryAfter = answer.Response.Header.Get("Retry-After")
 		}
-		if attempt == maxRetries || longWait(retryAfter) {
+		if attempt == maxRetries || longWait(ctx, retryAfter) {
 			return "", refused(err, "could not reach Google; try again")
 		}
 		select {
@@ -362,7 +362,7 @@ func (c *bigqueryClient) call(ctx context.Context, method, path string, query ur
 			continue
 		}
 		answer := bigqueryErrorOf(status, out)
-		if limited := status == http.StatusForbidden && slices.Contains(bigqueryLimits, answer.Reason); limited && attempt < maxRetries && !longWait(header.Get("Retry-After")) {
+		if limited := status == http.StatusForbidden && slices.Contains(bigqueryLimits, answer.Reason); limited && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")) {
 			select {
 			case <-ctx.Done():
 				return 0, nil, ctx.Err()

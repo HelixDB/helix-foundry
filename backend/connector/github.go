@@ -472,15 +472,23 @@ func (k *githubKind) list(ctx context.Context, token, path string, query url.Val
 	}
 }
 
+// githubLeastWait is the least wait GitHub asks for when a rate limit names
+// no time.
+const githubLeastWait = time.Minute
+
+// githubSecondary says a 403's body is GitHub's secondary rate limit, which
+// may come with no Retry-After and requests still left.
+func githubSecondary(body []byte) bool { return bytes.Contains(body, []byte("secondary rate limit")) }
+
 // get sends one GitHub request. A token whose rate limit is spent is refused
-// with the time it resets, so the sync retries rather than failing for good.
+// with the time it resets, so the sync retries rather than failing for good;
+// a limit that names no time is refused as lifting in githubLeastWait.
 func (k *githubKind) get(ctx context.Context, token, path string, query url.Values) (int, []byte, error) {
 	target := k.base + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	// GitHub asks for a minute's wait at least when a limit names no time.
-	status, header, body, err := fetchLimited(ctx, k.http, time.Minute, func() (*http.Request, error) {
+	status, header, body, err := fetchLimited(ctx, k.http, githubLeastWait, githubSecondary, func() (*http.Request, error) {
 		req, err := http.NewRequest(http.MethodGet, target, nil)
 		if err == nil {
 			req.Header = http.Header{
@@ -503,8 +511,12 @@ func (k *githubKind) get(ctx context.Context, token, path string, query url.Valu
 		}
 		return 0, nil, refused(rateLimitOf(header), "this token has used up its GitHub rate limit; it resets %s", resets)
 	// A secondary limit that outlasts fetch's retries must not read as a missing permission.
-	case status == http.StatusTooManyRequests || limited && (header.Get("Retry-After") != "" || bytes.Contains(body, []byte("secondary rate limit"))):
-		return 0, nil, refused(rateLimitOf(header), "GitHub is limiting how fast this token can make requests; try again in a few minutes")
+	case status == http.StatusTooManyRequests || limited && (header.Get("Retry-After") != "" || githubSecondary(body)):
+		lifts := rateLimitOf(header)
+		if lifts == nil {
+			lifts = &RateLimitError{Until: time.Now().Add(githubLeastWait)}
+		}
+		return 0, nil, refused(lifts, "GitHub is limiting how fast this token can make requests; try again in a few minutes")
 	}
 	return status, body, nil
 }
