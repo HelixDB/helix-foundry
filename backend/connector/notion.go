@@ -262,7 +262,7 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 		pages.ForeignKeys = []ForeignKey{foreignKey("created_by_id", "users", "user_id"), foreignKey("last_edited_by_id", "users", "user_id")}
 		if emailless {
 			d.Warnings = append(d.Warnings, "Notion shares no one's email with this integration, so the users table has no emails: "+
-				"give it User information with email addresses in its capabilities to sync them, then test again")
+				"choose User information with email addresses on the connection's Configuration tab to sync them, then test again")
 		}
 	} else {
 		d.Unavailable = append(d.Unavailable, Unavailable{Name: "users", Reason: "turn on Read user information in the integration's capabilities"})

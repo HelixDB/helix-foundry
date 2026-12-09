@@ -310,7 +310,7 @@ func TestNotionConnector(t *testing.T) {
 			"/v1/users": func(*http.Request) (int, string) { return http.StatusOK, notionResults(notionGraceJSON, notionBotJSON) },
 		})).Discover(ctx, Source{Secret: notionTestSecret})
 		want := []string{"Notion shares no one's email with this integration, so the users table has no emails: " +
-			"give it User information with email addresses in its capabilities to sync them, then test again"}
+			"choose User information with email addresses on the connection's Configuration tab to sync them, then test again"}
 		if err != nil || !slices.Equal(tableNames(d), []string{"users", "pages"}) || !slices.Equal(d.Warnings, want) {
 			t.Fatalf("Discover = (%v, %v), warnings = %q", tableNames(d), err, d.Warnings)
 		}
