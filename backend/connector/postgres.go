@@ -107,8 +107,9 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	// partitions' known ones summed, at any depth, unknown when none is known.
 	// A partition is listed only when the settings name it (a chosen table
 	// or a cursor column's): its parent reads its rows already, so every
-	// table read would copy each row twice. A test of every table names the
-	// ones left out, since a connection that read one before no longer does.
+	// table read would copy each row twice. A test of every table warns of
+	// the ones left out, and a sync's discovery names them unavailable, so a
+	// connection that read one before fails its sync saying why.
 	tables := newTableSet()
 	var partitions []string
 	if err := pgRows(ctx, conn, `SELECT t.table_name, COALESCE(c.relispartition, false), (CASE
@@ -199,16 +200,26 @@ ORDER BY c.relname, con.conname, k.ord`, []any{s.Schema}, func(r pgx.Rows) error
 	if err == nil && (s.CDC != nil || len(s.CursorColumns) > 0) {
 		d, err = k.discoverFollowing(ctx, conn, src, s, d)
 	}
-	if err == nil && !src.ForSync && len(s.Tables) == 0 && len(partitions) > 0 {
-		slices.Sort(partitions)
-		named := partitions
-		if len(named) > 5 {
-			named = append(slices.Clone(named[:5]), fmt.Sprintf("and %d more", len(partitions)-5))
-		}
-		d.Warnings = append(d.Warnings, "partitions aren't read as tables of their own, since their partitioned tables read their rows: "+
-			strings.Join(named, ", ")+". One a connection read before is read no longer; choose it by name to keep it")
+	if err != nil || len(s.Tables) > 0 || len(partitions) == 0 {
+		return d, err
 	}
-	return d, err
+	slices.Sort(partitions)
+	if src.ForSync {
+		// A sync names them unavailable, so one an earlier sync read fails
+		// it, saying why, rather than being dropped unsaid; one never read
+		// is nothing to the syncer.
+		for _, name := range partitions {
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: name, Reason: "a partition, whose rows its partitioned table reads; choose it by name to keep it"})
+		}
+		return d, nil
+	}
+	named := partitions
+	if len(named) > 5 {
+		named = append(slices.Clone(named[:5]), fmt.Sprintf("and %d more", len(partitions)-5))
+	}
+	d.Warnings = append(d.Warnings, "partitions aren't read as tables of their own, since their partitioned tables read their rows: "+
+		strings.Join(named, ", ")+". One a connection read before is read no longer; choose it by name to keep it")
+	return d, nil
 }
 
 // discoverFollowing checks what a change read needs and records, in the

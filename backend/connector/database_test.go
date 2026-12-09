@@ -279,6 +279,25 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 		if !slices.Equal(d.Warnings, []string{left}) {
 			t.Fatalf("warnings = %q", d.Warnings)
 		}
+		// A sync's discovery names them unavailable, so the syncer fails a
+		// sync of every table that read one before, saying why.
+		raw, _ := json.Marshal(base(schema))
+		prepared, err := kindOf(t, local, "postgres").Prepare(Source{Settings: raw, Secret: "helix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synced, err := kindOf(t, local, "postgres").Discover(context.Background(), Source{Settings: prepared, Secret: "helix", ForSync: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		partition := "a partition, whose rows its partitioned table reads; choose it by name to keep it"
+		var wantLeft []Unavailable
+		for _, name := range []string{"events_high", "events_high_a", "events_high_b", "events_later", "events_low", "fresh_all"} {
+			wantLeft = append(wantLeft, Unavailable{Name: name, Reason: partition})
+		}
+		if !slices.Equal(synced.Unavailable, wantLeft) || len(synced.Warnings) != 0 || !slices.Equal(tableNames(synced), tableNames(d)) {
+			t.Fatalf("a sync's discovery = %v, unavailable %+v, warnings %q", tableNames(synced), synced.Unavailable, synced.Warnings)
+		}
 		events, fresh, customers := findTable(t, d, "events"), findTable(t, d, "fresh"), findTable(t, d, "customers")
 		if events.EstimatedRows == nil || *events.EstimatedRows != 175 || fresh.EstimatedRows != nil || customers.EstimatedRows != nil {
 			t.Fatalf("estimates: events %v, fresh %v, customers %v", events.EstimatedRows, fresh.EstimatedRows, customers.EstimatedRows)
@@ -290,7 +309,8 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 			t.Fatal(err)
 		}
 		high, later := findTable(t, d, "events_high"), findTable(t, d, "events_later")
-		if high.EstimatedRows == nil || *high.EstimatedRows != 75 || later.EstimatedRows != nil || slices.Contains(tableNames(d), "events_low") || len(d.Warnings) != 0 {
+		if high.EstimatedRows == nil || *high.EstimatedRows != 75 || later.EstimatedRows != nil || slices.Contains(tableNames(d), "events_low") ||
+			len(d.Warnings) != 0 || len(d.Unavailable) != 0 {
 			t.Fatalf("chosen partitions: %v, events_high %v, events_later %v", tableNames(d), high.EstimatedRows, later.EstimatedRows)
 		}
 		// A partition a cursor column names is listed under every table, so
