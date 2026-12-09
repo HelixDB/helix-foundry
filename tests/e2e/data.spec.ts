@@ -347,8 +347,13 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   await expect(guide).toContainText("Organization settings → API keys");
   await expect(guide).toContainText("read:data");
   await expect(
-    guide.getByRole("link", { name: "your Databuddy dashboard" }),
-  ).toHaveAttribute("href", "https://app.databuddy.cc");
+    guide.getByRole("link", {
+      name: "Organization settings → API keys in Databuddy",
+    }),
+  ).toHaveAttribute(
+    "href",
+    "https://app.databuddy.cc/organizations/settings#api-keys",
+  );
   const keyField = addData(page).getByLabel("API key");
   await expect(keyField).toHaveAttribute("placeholder", "dbdy_…");
   await expect(addData(page).getByLabel("Days of history")).toHaveValue("90");
@@ -650,12 +655,13 @@ test("connects Microsoft 365 with an app registration and says which permission 
   const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("New registration");
   await expect(guide).toContainText("Grant admin consent for");
+  // Files.Read.All only with OneDrive on, which a new form leaves off.
   await expect(guide.locator("code")).toContainText([
     "Sites.Read.All",
-    "Files.Read.All",
     "User.Read.All",
     "GroupMember.Read.All",
   ]);
+  await expect(guide).not.toContainText("Files.Read.All");
   await addData(page)
     .getByLabel("Directory (tenant) ID")
     .fill("contoso.onmicrosoft.com");
@@ -938,7 +944,8 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   });
   // The steps are on the page, with what the sync needs beyond the
   // gateway's own setup: no link to a guide customers can't open, only to
-  // Microsoft's pages for the steps in Entra and Central Administration.
+  // Microsoft's pages for the steps in Entra, Graph and Central
+  // Administration.
   const steps = setup.getByRole("list", { name: "Gateway setup steps" });
   await expect(steps.getByRole("listitem")).toHaveCount(6);
   await expect(steps).toContainText(
@@ -950,7 +957,12 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   await expect(steps).toContainText(
     "Allow outbound HTTPS from the gateway to ingest.dev.helix-db.com, login.microsoftonline.com (for Graph’s token) and graph.microsoft.com.",
   );
+  await expect(steps.getByRole("link")).toHaveCount(4);
   for (const link of await steps.getByRole("link").all()) {
+    await expect(link).toHaveAttribute(
+      "href",
+      /^https:\/\/(learn|go)\.microsoft\.com\//,
+    );
     await expect(link).toHaveAttribute("target", "_blank");
     await expect(link).toHaveAttribute("rel", "noopener noreferrer");
   }
@@ -958,7 +970,7 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   await expect(setup).toContainText(
     "Sync now on this page syncs what the gateway has already sent; it doesn’t make the gateway push.",
   );
-  await expect(setup.getByRole("link")).toHaveCount(0);
+  await expect(setup.getByRole("link")).toHaveCount(4);
   await expect(
     setup.getByRole("figure", { name: "Gateway config.json" }),
   ).toContainText('"url": "https://ingest.dev.helix-db.com"');
@@ -1446,7 +1458,7 @@ test("connects Databricks as a service principal on a warehouse, warning of full
   // The guide follows the way in chosen: a service principal's secret, or
   // a personal access token.
   await expect(guide).toContainText("Generate secret");
-  await expect(guide).toContainText("GRANT USE CATALOG ON CATALOG main");
+  await expect(guide).toContainText("GRANT USE CATALOG ON CATALOG `main`");
   await form.getByRole("radio", { name: "Personal access token" }).click();
   await expect(guide).toContainText("Generate new token");
   await expect(form.getByLabel("Client ID", { exact: true })).toHaveCount(0);
@@ -1608,7 +1620,9 @@ test("connects BigQuery with a service account key and a cursor column, warning 
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("BigQuery Job User");
   await expect(guide).toContainText("BigQuery Data Viewer");
-  await expect(guide).toContainText("iam.disableServiceAccountKeyCreation");
+  await expect(guide).toContainText(
+    "iam.managed.disableServiceAccountKeyCreation",
+  );
   const keyField = form.getByRole("textbox", {
     name: "Service account JSON key",
     exact: true,

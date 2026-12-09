@@ -300,8 +300,11 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await openPicker(page, "Google Workspace");
   const guide = addData(page).locator(".connection-guide");
   await expect(
-    guide.getByRole("link", { name: "Admin console" }),
-  ).toHaveAttribute("href", "https://admin.google.com");
+    guide.getByRole("link", { name: "Manage Domain Wide Delegation" }),
+  ).toHaveAttribute(
+    "href",
+    "https://admin.google.com/ac/owl/domainwidedelegation",
+  );
   await expect(guide.locator("pre")).toHaveText(
     "https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/admin.directory.user.readonly",
   );
