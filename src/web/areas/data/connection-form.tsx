@@ -2127,9 +2127,9 @@ export function ConnectionForm({
                     <small className="muted">
                       One <code>SCHEMA.TABLE</code> and its timestamp, date,
                       integer or <code>DECIMAL</code> column (an ABAP time
-                      stamp), or <code>NVARCHAR(8)</code> date, per line, set
-                      on every write: syncs read only the rows changed since
-                      the last.
+                      stamp), or <code>NVARCHAR(8)</code> date, per line, set on
+                      every write: syncs read only the rows changed since the
+                      last.
                     </small>
                   </label>
                 </>
