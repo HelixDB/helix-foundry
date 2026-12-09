@@ -84,6 +84,9 @@ const (
 	// salesforceMaxField bounds a consumer key and secret, which Salesforce
 	// makes far shorter.
 	salesforceMaxField = 255
+	// salesforceTimeout is how long a request may take: a query runs for up
+	// to 120 seconds before Salesforce answers, and its page then arrives.
+	salesforceTimeout = 150 * time.Second
 )
 
 // salesforceDomainSuffixes are the hosts a My Domain may end in, as

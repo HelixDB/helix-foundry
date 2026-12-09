@@ -423,7 +423,9 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
 		newDatabricksKind(endpoints.Databricks, guard),
 		&sapHanaKind{guard: guard},
-		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
+		// Salesforce runs a query for up to 120 seconds before it answers.
+		&salesforceKind{org: endpoints.Salesforce,
+			http: &http.Client{Transport: guard.Transport(), Timeout: salesforceTimeout, CheckRedirect: noRedirects}},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
 		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},

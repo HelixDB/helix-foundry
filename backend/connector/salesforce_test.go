@@ -804,6 +804,15 @@ func TestSalesforceSync(t *testing.T) {
 	})
 }
 
+// A query may run 120 seconds before Salesforce answers: a client that
+// gave up sooner would fail the sync and start it again from scratch.
+func TestSalesforceTimeout(t *testing.T) {
+	k := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "salesforce").(*salesforceKind)
+	if k.http.Timeout <= 120*time.Second || k.http.CheckRedirect == nil {
+		t.Fatalf("timeout = %s, redirects followed = %t", k.http.Timeout, k.http.CheckRedirect == nil)
+	}
+}
+
 func TestSalesforceChunks(t *testing.T) {
 	if got := salesforceChunks([]Column{{Name: "Name"}, {Name: "Id"}}); fmt.Sprint(got) != "[[Id Name]]" {
 		t.Fatalf("chunks = %v", got)
