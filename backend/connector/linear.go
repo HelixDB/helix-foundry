@@ -221,10 +221,11 @@ func (k *linearKind) query(ctx context.Context, src Source, query string, variab
 	if err != nil {
 		return err
 	}
-	status, body, err := fetch(ctx, k.http, func() (*http.Request, error) {
+	status, header, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
 		req, err := http.NewRequest(http.MethodPost, k.base+"/graphql", bytes.NewReader(payload))
 		if err == nil {
 			req.Header = http.Header{"Authorization": {linearAuthorization(src)}, "Content-Type": {"application/json"}}
+			readOnly(req) // every request here is a GraphQL query
 		}
 		return req, err
 	})
@@ -252,7 +253,7 @@ func (k *linearKind) query(ctx context.Context, src Source, query string, variab
 		case "AUTHENTICATION_ERROR":
 			return rejected
 		case "RATELIMITED":
-			return refused(nil, "this %s has used up its Linear rate limit; try again later", credential)
+			return refused(rateLimitOf(header), "this %s has used up its Linear rate limit; try again later", credential)
 		}
 	}
 	switch {

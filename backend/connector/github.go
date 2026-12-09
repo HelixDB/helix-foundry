@@ -479,7 +479,8 @@ func (k *githubKind) get(ctx context.Context, token, path string, query url.Valu
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	status, header, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
+	// GitHub asks for a minute's wait at least when a limit names no time.
+	status, header, body, err := fetchLimited(ctx, k.http, time.Minute, func() (*http.Request, error) {
 		req, err := http.NewRequest(http.MethodGet, target, nil)
 		if err == nil {
 			req.Header = http.Header{
@@ -500,10 +501,10 @@ func (k *githubKind) get(ctx context.Context, token, path string, query url.Valu
 		if epoch, err := strconv.ParseInt(header.Get("X-Ratelimit-Reset"), 10, 64); err == nil {
 			resets = "at " + time.Unix(epoch, 0).UTC().Format("15:04 UTC")
 		}
-		return 0, nil, refused(nil, "this token has used up its GitHub rate limit; it resets %s", resets)
+		return 0, nil, refused(rateLimitOf(header), "this token has used up its GitHub rate limit; it resets %s", resets)
 	// A secondary limit that outlasts fetch's retries must not read as a missing permission.
 	case status == http.StatusTooManyRequests || limited && (header.Get("Retry-After") != "" || bytes.Contains(body, []byte("secondary rate limit"))):
-		return 0, nil, refused(nil, "GitHub is limiting how fast this token can make requests; try again in a few minutes")
+		return 0, nil, refused(rateLimitOf(header), "GitHub is limiting how fast this token can make requests; try again in a few minutes")
 	}
 	return status, body, nil
 }

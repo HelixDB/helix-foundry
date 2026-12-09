@@ -88,8 +88,9 @@ func findTable(t *testing.T, d Discovery, name string) Table {
 	return Table{}
 }
 
-// TestRetryBackoff waits a Retry-After in seconds or until an HTTP date (at
-// least the doubling), up to 30 seconds, and doubles from 250ms without one.
+// TestRetryBackoff waits all of a Retry-After in seconds or until an HTTP
+// date (at least the doubling), and a random part of the doubling from
+// 250ms without one.
 func TestRetryBackoff(t *testing.T) {
 	date := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(http.TimeFormat) }
 	for _, c := range []struct {
@@ -99,20 +100,21 @@ func TestRetryBackoff(t *testing.T) {
 		least, most time.Duration
 	}{
 		{"seconds", 0, "3", 3 * time.Second, 3 * time.Second},
-		{"seconds past the cap", 0, "120", 30 * time.Second, 30 * time.Second},
-		{"zero seconds doubles", 2, "0", time.Second, time.Second},
-		{"none doubles", 0, "", 250 * time.Millisecond, 250 * time.Millisecond},
-		{"none doubles again", 3, "", 2 * time.Second, 2 * time.Second},
-		{"garbage doubles", 1, "soon", 500 * time.Millisecond, 500 * time.Millisecond},
+		// GitHub asks for a minute or more; waiting less is asking while limited.
+		{"seconds past half a minute, in full", 0, "120", 2 * time.Minute, 2 * time.Minute},
+		{"zero seconds doubles", 2, "0", 0, time.Second},
+		{"none doubles", 0, "", 0, 250 * time.Millisecond},
+		{"none doubles again", 3, "", 0, 2 * time.Second},
+		{"garbage doubles", 1, "soon", 0, 500 * time.Millisecond},
 		// An HTTP date has whole seconds: ten seconds from now is nine to ten away.
 		{"a date", 0, date(10 * time.Second), 8 * time.Second, 10 * time.Second},
-		{"a date past the cap", 0, date(time.Hour), 30 * time.Second, 30 * time.Second},
+		{"a date an hour away, in full", 0, date(time.Hour), 59 * time.Minute, time.Hour},
 		// A date sooner than the doubling, or passed (the clocks differ),
 		// waits the doubling.
 		{"a date passed", 4, date(-time.Minute), 4 * time.Second, 4 * time.Second},
 		{"a date sooner than the doubling", 5, date(time.Second), 8 * time.Second, 8 * time.Second},
 		{"a date later than the doubling", 1, date(5 * time.Second), 3 * time.Second, 5 * time.Second},
-		{"an RFC 850 date", 0, time.Now().Add(time.Hour).UTC().Format(time.RFC850), 30 * time.Second, 30 * time.Second},
+		{"an RFC 850 date", 0, time.Now().Add(time.Hour).UTC().Format(time.RFC850), 59 * time.Minute, time.Hour},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := retryBackoff(c.attempt, c.retryAfter); got < c.least || got > c.most {
@@ -120,6 +122,16 @@ func TestRetryBackoff(t *testing.T) {
 			}
 		})
 	}
+	// Connectors refused together must not retry together.
+	t.Run("the doubling is jittered", func(t *testing.T) {
+		seen := map[time.Duration]bool{}
+		for range 20 {
+			seen[retryBackoff(6, "")] = true
+		}
+		if len(seen) < 2 {
+			t.Fatalf("20 waits of attempt 6 were all %v", seen)
+		}
+	})
 }
 
 func TestStripeConnector(t *testing.T) {

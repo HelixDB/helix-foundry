@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -56,24 +59,135 @@ const maxPageBytes = 64 << 20
 // maxRetries is how many times fetch retries a rate limit or server error.
 const maxRetries = 6
 
-// retryBackoff waits Retry-After when the API gives it (capped at 30s), else
-// doubles from 250ms. Retry-After is seconds, or an HTTP date to wait until
-// (Attio's): a date has whole seconds, and the clocks differ, so it waits
-// at least the doubling, which spreads the retries over 15s, longer than a
-// window of Attio's limits (10s), however soon the date. Tests replace it.
+// maxRetryWait is the longest one retry sleeps. A rate limit that asks for
+// longer is not slept through, which would hold the sync's attempt and its
+// worker idle: fetch hands the answer back at once, the kind refuses it
+// with when the limit lifts (rateLimitOf), and the sync worker tries again
+// then. Kinds with retry loops of their own stop at longWait.
+const maxRetryWait = 2 * time.Minute
+
+// retryBackoff is the wait before retry attempt+1 of an answer that asked
+// for retryAfter: all of it, in seconds or until an HTTP date (Attio's). A
+// date has whole seconds, and the clocks differ, so it waits at least the
+// doubling from 250ms, which spreads the retries over 15s, longer than a
+// window of Attio's limits (10s), however soon the date. An answer that asks
+// for no time waits a random part of the doubling (full jitter), so
+// connectors refused together don't retry together. Tests replace it.
 var retryBackoff = func(attempt int, retryAfter string) time.Duration {
 	doubling := 250 * time.Millisecond << attempt
 	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
-		return min(time.Duration(seconds)*time.Second, 30*time.Second)
+		return time.Duration(seconds) * time.Second
 	}
 	if at, err := http.ParseTime(retryAfter); err == nil {
-		return min(max(time.Until(at), doubling), 30*time.Second)
+		return max(time.Until(at), doubling)
 	}
-	return doubling
+	return rand.N(doubling)
 }
 
-// fetch sends the request build makes, retrying 429 and 5xx answers. It
-// returns the final status and body.
+// asked is the wait a Retry-After asks for, in seconds or until an HTTP
+// date; zero for none, a date passed, or one that can't be read.
+func asked(retryAfter string) time.Duration {
+	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(retryAfter); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 0
+}
+
+// longWait says a Retry-After asks for longer than maxRetryWait: a retry
+// loop hands its answer back rather than sleep through it.
+func longWait(retryAfter string) bool { return asked(retryAfter) > maxRetryWait }
+
+// rateLimitResets are headers that say when a rate limit lifts, each beside
+// the one that says what is left of it; a reset counts while that is 0 or
+// unsaid. GitHub's is epoch seconds, Linear's epoch milliseconds and
+// Cal.com's seconds from now, told apart by size.
+var rateLimitResets = [...]struct{ reset, remaining string }{
+	{"X-Ratelimit-Reset", "X-Ratelimit-Remaining"},                                     // GitHub
+	{"X-Ratelimit-Requests-Reset", "X-Ratelimit-Requests-Remaining"},                   // Linear
+	{"X-Ratelimit-Complexity-Reset", "X-Ratelimit-Complexity-Remaining"},               // Linear
+	{"X-Ratelimit-Endpoint-Requests-Reset", "X-Ratelimit-Endpoint-Requests-Remaining"}, // Linear
+	{"X-Ratelimit-Reset-Default", "X-Ratelimit-Remaining-Default"},                     // Cal.com
+}
+
+// spent says header names a rate limit with nothing left.
+func spent(header http.Header) bool {
+	return slices.ContainsFunc(rateLimitResets[:], func(r struct{ reset, remaining string }) bool {
+		return header.Get(r.remaining) == "0"
+	})
+}
+
+// resetWait is how long from now until the last spent rate limit header
+// names lifts; zero for none, or one already lifted.
+func resetWait(header http.Header, now time.Time) time.Duration {
+	var wait time.Duration
+	for _, r := range rateLimitResets {
+		if left := header.Get(r.remaining); left != "" && left != "0" {
+			continue
+		}
+		v, err := strconv.ParseInt(strings.TrimSpace(header.Get(r.reset)), 10, 64)
+		if err != nil || v <= 0 {
+			continue
+		}
+		at := now.Add(time.Duration(v) * time.Second)
+		switch {
+		case v >= 1e12:
+			at = time.UnixMilli(v)
+		case v >= 1e9:
+			at = time.Unix(v, 0)
+		}
+		wait = max(wait, at.Sub(now))
+	}
+	return wait
+}
+
+// RateLimitError is a provider's rate limit that lifts at Until. It rides in
+// the RefusedError that words the limit, so the sync worker tries again once
+// it has lifted rather than while it holds.
+type RateLimitError struct{ Until time.Time }
+
+func (e *RateLimitError) Error() string {
+	return "rate limited until " + e.Until.UTC().Format(time.RFC3339)
+}
+
+// rateLimitOf is when the rate limit an answer's header names lifts, from
+// its Retry-After or its spent limits' resets, as a *RateLimitError for a
+// refusal to carry; nil when it names no time.
+func rateLimitOf(header http.Header) error {
+	now := time.Now()
+	wait := max(asked(header.Get("Retry-After")), resetWait(header, now))
+	if wait <= 0 {
+		return nil
+	}
+	return &RateLimitError{Until: now.Add(wait)}
+}
+
+// replayable says req is safe to send again after a server error, as
+// net/http's Transport judges a request it may resend: a GET, HEAD,
+// OPTIONS or TRACE (and a PUT or DELETE, idempotent too), or one with an
+// Idempotency-Key header, such as readOnly sets.
+func replayable(req *http.Request) bool {
+	switch req.Method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
+		return true
+	}
+	_, keyed := req.Header["Idempotency-Key"]
+	_, xKeyed := req.Header["X-Idempotency-Key"]
+	return keyed || xKeyed
+}
+
+// readOnly marks req, a POST that only reads (a query, a search, a token
+// exchange), as safe for fetch to send again after a server error: an
+// Idempotency-Key with no value, which net/http reads the same way and never
+// sends. Call it once req's header is set.
+func readOnly(req *http.Request) {
+	req.Header["Idempotency-Key"] = nil
+}
+
+// fetch sends the request build makes, retrying rate limits and server
+// errors (fetchLimited). It returns the final status and body.
 func fetch(ctx context.Context, client *http.Client, build func() (*http.Request, error)) (int, []byte, error) {
 	status, _, body, err := fetchWithHeader(ctx, client, build)
 	return status, body, err
@@ -93,9 +207,22 @@ func fetchGet(ctx context.Context, client *http.Client, target string, query url
 	})
 }
 
-// fetchWithHeader is fetch that also returns the final response's header. A
-// 403 carrying Retry-After is a rate limit too: GitHub's secondary limit.
+// fetchWithHeader is fetch that also returns the final response's header.
 func fetchWithHeader(ctx context.Context, client *http.Client, build func() (*http.Request, error)) (int, http.Header, []byte, error) {
+	return fetchLimited(ctx, client, 0, build)
+}
+
+// fetchLimited is fetchWithHeader for a kind whose rate limits may name no
+// time, which it waits at least least for: GitHub asks for a minute.
+//
+// A rate limit is a 429, or a 403 that says it is one: with Retry-After
+// (GitHub's secondary limit) or a spent limit (its primary). It waits all
+// of the Retry-After, else until the spent limits reset (rateLimitResets),
+// else least, else retryBackoff's doubling; a wait past maxRetryWait isn't
+// slept, and the answer comes back as it is. A server error is retried only
+// for a request that may be sent again (replayable), since a POST that
+// writes or starts work could do it twice; 501 and 505 never change.
+func fetchLimited(ctx context.Context, client *http.Client, least time.Duration, build func() (*http.Request, error)) (int, http.Header, []byte, error) {
 	for attempt := 0; ; attempt++ {
 		req, err := build()
 		if err != nil {
@@ -110,18 +237,24 @@ func fetchWithHeader(ctx context.Context, client *http.Client, build func() (*ht
 		if err != nil {
 			return 0, nil, nil, err
 		}
-		retryAfter := res.Header.Get("Retry-After")
-		limited := res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 ||
-			res.StatusCode == http.StatusForbidden && retryAfter != ""
-		if limited && attempt < maxRetries {
-			select {
-			case <-ctx.Done():
-				return 0, nil, nil, ctx.Err()
-			case <-time.After(retryBackoff(attempt, retryAfter)):
+		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
+		limited := status == http.StatusTooManyRequests ||
+			status == http.StatusForbidden && (retryAfter != "" || spent(res.Header))
+		outage := status >= 500 && status != http.StatusNotImplemented && status != http.StatusHTTPVersionNotSupported &&
+			replayable(req)
+		if limited && asked(retryAfter) == 0 {
+			if wait := max(resetWait(res.Header, time.Now()), least); wait > 0 {
+				retryAfter = strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10)
 			}
-			continue
 		}
-		return res.StatusCode, res.Header, body, nil
+		if !limited && !outage || attempt >= maxRetries || longWait(retryAfter) {
+			return status, res.Header, body, nil
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, nil, ctx.Err()
+		case <-time.After(retryBackoff(attempt, retryAfter)):
+		}
 	}
 }
 

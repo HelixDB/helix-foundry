@@ -593,6 +593,7 @@ func (k *databuddyKind) do(ctx context.Context, key, method, path string, query 
 			req.Header = http.Header{"X-Api-Key": {strings.TrimSpace(key)}}
 			if body != nil {
 				req.Header.Set("Content-Type", "application/json")
+				readOnly(req) // every POST here is a query
 			}
 		}
 		return req, err

@@ -476,6 +476,7 @@ func (c *attioClient) do(ctx context.Context, method, path string, query url.Val
 			req.Header = http.Header{"Authorization": {"Bearer " + c.token}, "Accept": {"application/json"}}
 			if body != nil {
 				req.Header.Set("Content-Type", "application/json")
+				readOnly(req) // every POST here is a query
 			}
 		}
 		return req, err

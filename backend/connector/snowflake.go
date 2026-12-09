@@ -316,7 +316,8 @@ func (c *snowflakeClient) jwt() (string, error) {
 
 // call sends one SQL API request with a fresh token, retrying 429 and 5xx
 // answers (fetch); every attempt after the first of a POST says it retries
-// (retry=true), so Snowflake runs the statement its requestId names once.
+// (retry=true), so Snowflake runs the statement its requestId names once,
+// which makes it safe to resend (readOnly).
 func (c *snowflakeClient) call(ctx context.Context, method, path string, query url.Values, body []byte) (int, []byte, error) {
 	attempt := 0
 	status, out, err := fetch(ctx, c.kind.http, func() (*http.Request, error) {
@@ -345,6 +346,7 @@ func (c *snowflakeClient) call(ctx context.Context, method, path string, query u
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		readOnly(req) // a resent statement says retry=true, and Snowflake runs it once
 		return req, nil
 	})
 	if err != nil {

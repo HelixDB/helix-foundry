@@ -468,6 +468,7 @@ func (k *posthogKind) query(ctx context.Context, queryURL string, header http.He
 		if err == nil {
 			req.Header = header.Clone()
 			req.Header.Set("Content-Type", "application/json")
+			readOnly(req) // a HogQL query reads
 		}
 		return req, err
 	})

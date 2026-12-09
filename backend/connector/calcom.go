@@ -442,7 +442,7 @@ func (k *calcomKind) get(ctx context.Context, key, path, version string, query u
 		if seconds, err := strconv.Atoi(header.Get("X-RateLimit-Reset-Default")); err == nil && seconds > 0 {
 			resets = "at " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04:05 UTC")
 		}
-		return 0, nil, refused(nil, "this key has used up its Cal.com rate limit; it resets %s", resets)
+		return 0, nil, refused(rateLimitOf(header), "this key has used up its Cal.com rate limit; it resets %s", resets)
 	}
 	return status, body, nil
 }
