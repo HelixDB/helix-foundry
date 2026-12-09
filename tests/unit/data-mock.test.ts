@@ -3595,7 +3595,7 @@ describe("syncs", () => {
         config: { posthog: { apiKey: "phx_1", eventDays: 120 } },
       }),
     );
-    syncOf(c.id);
+    // Moving the settings queues the sync.
     vi.advanceTimersByTime(3000);
     const connector = ok<{ connector: Connector }>(
       call("GET", `${base()}/connectors/${c.id}`),
