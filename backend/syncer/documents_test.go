@@ -703,6 +703,22 @@ func TestSyncerDocuments(t *testing.T) {
 			t.Fatalf("transcripts = %v", got)
 		}
 	})
+	// A table that turns unavailable fails alone and keeps its snapshot, so
+	// its stream's set keeps its documents too.
+	t.Run("keeps the set of a stream whose table turned unavailable", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, n2, n1)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		kind.discovery.Tables = kind.discovery.Tables[1:]
+		kind.discovery.Unavailable = []connector.Unavailable{{Name: "notes", Reason: "the token lost its scope"}}
+		_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.TablesFailed || fl.Message != "table notes can't be synced: the token lost its scope; the other tables synced" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if got := f.held(t, "notes"); len(got) != 2 || f.store.tables["notes"] == nil {
+			t.Fatalf("notes = %v, tables = %v", got, f.store.tables)
+		}
+	})
 	t.Run("renames the set when the stream's title changes", func(t *testing.T) {
 		kind := newNoteKind(connector.CaptureFull, n1)
 		f := newNoteFixture(t, kind)
