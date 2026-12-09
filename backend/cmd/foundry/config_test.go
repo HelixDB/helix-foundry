@@ -336,6 +336,20 @@ func TestAskCapsFromEnvironment(t *testing.T) {
 	}
 }
 
+// Splitting an ontology into subgraphs is off unless the install turns it
+// on with its variable.
+func TestSplitSubgraphsFromEnvironment(t *testing.T) {
+	secrets(t)
+	cfg, err := load("foundry.yaml")
+	if err != nil || cfg.Foundry.Ontology.SplitSubgraphs {
+		t.Fatalf("foundry.ontology.split_subgraphs %v, %v", cfg.Foundry.Ontology.SplitSubgraphs, err)
+	}
+	t.Setenv("HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS", "true")
+	if cfg, err = load("foundry.yaml"); err != nil || !cfg.Foundry.Ontology.SplitSubgraphs {
+		t.Fatalf("foundry.ontology.split_subgraphs %v, %v", cfg.Foundry.Ontology.SplitSubgraphs, err)
+	}
+}
+
 // An install's own default model provider comes from the compose file's
 // FOUNDRY_AI_* variables, any of them empty when unset; the ai package
 // checks it as the process starts.

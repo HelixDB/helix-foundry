@@ -11,6 +11,7 @@ import (
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
+	"github.com/helixdb/helix-foundry/backend/config"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
@@ -177,7 +178,7 @@ func ontologyService(t *testing.T) (*Service, *ontologyStore) {
 		"ont-1": {ID: "ont-1", WorkspaceID: "ws-1", Name: "Billing", ProjectID: "proj-1", TenantID: "tenant-1"},
 		"ont-2": {ID: "ont-2", WorkspaceID: "ws-2", Name: "Other", ProjectID: "proj-2", TenantID: "tenant-2"},
 	}}
-	return &Service{deps: &runtimeDeps{DB: store, AI: hostedAI(t)}}, store
+	return &Service{deps: &runtimeDeps{DB: store, AI: hostedAI(t), Cfg: &config.Config{}}}, store
 }
 
 func definition(t *testing.T, table string) *structpb.Struct {

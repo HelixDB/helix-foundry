@@ -2055,6 +2055,10 @@ message ReviseOntologyVersionRequest {
   string version_id = 3;
   repeated OntologyEdit edits = 4;
   bool dry_run = 5;
+  // In place of edits: the version's subgraphs and the home of every type,
+  // which split it into subgraphs and change nothing else. Taken only where
+  // the version reads split_available.
+  OntologyPartition partition = 6;
 }
 
 message GenerateOntologyRequest {
