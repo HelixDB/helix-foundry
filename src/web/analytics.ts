@@ -76,14 +76,13 @@ export type GenerationSource = "ai" | "sample";
 export type RevisionMode = "preview" | "save";
 
 /**
- * Where a sync was queued: a connection's page, the Data explorer, the
- * ontology's source picker, an API source's page, the first sync a new
+ * Where a sync was queued: a connection's page, the ontology's source
+ * picker, an API source's page, the first sync a new
  * connection starts with, the sample's database, or GitHub's return once
  * Helix Foundry's GitHub App is installed.
  */
 export type SyncFrom =
   | "connection"
-  | "tree"
   | "setup"
   | "api_source"
   | "created"
@@ -108,7 +107,7 @@ export type DashboardAction =
   | "publish"
   | "unpublish";
 
-/** A workflow (automation) call that may be refused (src/web/areas/automations/queries.ts). */
+/** An agent (automation) call that may be refused (src/web/areas/automations/queries.ts). */
 export type AutomationCall =
   | "create"
   | "edit"
@@ -345,6 +344,12 @@ export type AnalyticsEvents = {
     steps: number;
   };
   agent_turn_refused: { reason: Refusal };
+  // A message sent while its thread was busy, which waits held in the
+  // composer's queue; then the person editing or removing one, and how
+  // that went (`started`: it no longer waited).
+  agent_message_queued: { section: AgentSection };
+  agent_queued_message_edited: { outcome: "saved" | "started" | "error" };
+  agent_queued_message_removed: { outcome: "removed" | "started" | "error" };
   agent_action_prepared: {
     operation: AgentOperationName;
     target_named_by_user: boolean;
@@ -401,8 +406,8 @@ export type AnalyticsEvents = {
   dashboard_public_links_set: { on: boolean };
   dashboard_refused: { action: DashboardAction; reason: Refusal };
 
-  // Workflows (src/web/areas/automations; the events keep their automation_
-  // names): made (from which template, or
+  // Agents (src/web/areas/automations, once Automations, then Workflows;
+  // the events keep their automation_ names): made (from which template, or
   // the Assistant's card, which agent_action_executed reports), edited (its
   // steps, or only its name or description), approved by its owner,
   // paused, resumed, run by hand, deleted, a run cancelled, or why a call
@@ -417,7 +422,7 @@ export type AnalyticsEvents = {
   automation_run_cancelled: undefined;
   automation_refused: { action: AutomationCall; reason: Refusal };
   // How much an ontology helped it: its use case opened from the
-  // workflow's page, or a run's use case run from the run's.
+  // agent's page, or a run's use case run from the run's.
   automation_ontology_opened: { from: "automation" | "run" };
 
   // An ontology's versions, loads and reviews.
@@ -466,7 +471,7 @@ export type AnalyticsEvents = {
   slack_linked: undefined;
   slack_link_refused: { reason: SlackLinkFailure };
   slack_disconnected: undefined;
-  // Settings › Slack's mode: each linked person as themselves, or the
+  // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };
   // What the shared bot reads: the whole workspace, or the sources chosen.
@@ -856,8 +861,15 @@ export type Started =
   | { job: "load"; sample?: SampleJob }
   | { job: "question"; sample?: SampleJob; via?: "founder" }
   // A message to the Assistant, from the section it was sent in, and where
-  // its thread runs.
-  | { job: "agent_turn"; section: AgentSection; runtime: AgentRuntime }
+  // its thread runs. One sent to a busy thread waits `held`: its start is
+  // reported once a read sees it queued or running, and one removed from
+  // the queue before it started is forgotten unreported.
+  | {
+      job: "agent_turn";
+      section: AgentSection;
+      runtime: AgentRuntime;
+      held?: true;
+    }
   // The turn the agent goes on in after a card this browser ran: no
   // message, so neither its start nor its end is a message's turn's event,
   // but the questions it asks are this browser's (founderAsked).
@@ -913,7 +925,12 @@ type Seen = {
     createdAt?: string | null;
     finishedAt?: string | null;
   };
-  agent_turn: { id?: string; status?: FoundryAgentTurnStatus; steps?: number };
+  agent_turn: {
+    id?: string;
+    status?: FoundryAgentTurnStatus;
+    steps?: number;
+    startedAt?: string | null;
+  };
 };
 type Status = { [J in Job]: NonNullable<Seen[J]["status"]> };
 
@@ -1260,6 +1277,34 @@ export function jobSeen<J extends Job>(
       if (!load?.id || pending[load.id]) continue;
       pending[load.id] = { job: "load", at: Date.now() };
       reportStart({ job: "load" });
+    }
+  if (job === "agent_turn")
+    for (const t of seen as readonly (
+      | Seen["agent_turn"]
+      | null
+      | undefined
+    )[]) {
+      const entry = t?.id ? pending[t.id] : undefined;
+      // Read back from storage: only a held message's entry says held.
+      if (
+        !t?.id ||
+        entry?.job !== "agent_turn" ||
+        !("held" in entry) ||
+        entry.held !== true ||
+        !t.status ||
+        t.status === "held"
+      )
+        continue;
+      const { held: _, ...started } = entry;
+      changed = true;
+      if (t.status === "queued" || t.status === "running" || t.startedAt) {
+        pending[t.id] = started;
+        reportStart({
+          job: "agent_turn",
+          section: sectionOf(entry),
+          runtime: runtimeOf(entry),
+        });
+      } else delete pending[t.id];
     }
   const ends = ENDS[job] as Partial<Record<Status[J], End<J> | null>>;
   const ended = seen.filter(

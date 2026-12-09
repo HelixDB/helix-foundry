@@ -569,11 +569,20 @@ export type ConnectorKindName =
   | "s3"
   | "sqlserver"
   | "snowflake"
+  | "bigquery"
+  | "clickhouse"
+  | "mongodb"
   | "events"
   | "salesforce"
   | "atlassian"
   | "microsoft365"
-  | "sharepoint_server";
+  | "powerbi"
+  | "hubspot"
+  | "sharepoint_server"
+  | "oracle"
+  | "redshift"
+  | "databricks"
+  | "sap_hana";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -625,7 +634,7 @@ export type ConnectorKind = {
   // True when the caller can connect the kind by signing in at its
   // provider (StartConnectorSignIn) instead of entering a key: hosted, the
   // kinds Pipes signs in to that the stamp lists (GitHub, Linear, Slack,
-  // Notion, PostHog, Cal.com, Stripe, Google Workspace, Attio), for a member
+  // Notion, PostHog, Cal.com, Stripe, Google Workspace, Attio, HubSpot), for a member
   // of the workspace's WorkOS organization.
   signIn?: boolean;
 };
@@ -668,7 +677,7 @@ export type GranolaConnectorConfig = {
 };
 /**
  * v1SlackAppCredential: read through the workspace's install of Helix's
- * Slack app (Settings › Slack). noticeVersion is the storage notice the
+ * Slack app (Connectors › Slack). noticeVersion is the storage notice the
  * owner or admin binding it accepted (SlackConnectorSetup.noticeVersion),
  * required to bind; a response carries the one accepted. now, on an update
  * of a connection switching from its token (slackStatus.switching): read
@@ -733,6 +742,14 @@ export type DatabuddyConnectorConfig = {
  * connector reads everything its scopes allow.
  */
 export type AttioConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+};
+/**
+ * v1HubSpotConnectorConfig: a HubSpot service key or private app access
+ * token (pat-<region>-…); the connector reads everything its scopes allow.
+ */
+export type HubSpotConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
@@ -808,6 +825,17 @@ export type DatabaseConnectorConfig = {
   // sync reads only rows past the column's last value. The site sets it for
   // SQL Server only.
   cursorColumns?: Record<string, string>;
+  // Change data capture (PostgreSQL and MySQL): syncs read the database's
+  // log, or a PlanetScale database's VStream, on plans with log capture (Max).
+  cdc?: DatabaseCDCConfig | null;
+};
+/** v1DatabaseCDCConfig: change data capture from a database's log. */
+export type DatabaseCDCConfig = {
+  enabled?: boolean;
+  // PostgreSQL: the publication the customer created; empty means helix_foundry.
+  publication?: string;
+  // MySQL: the replica server id; 0 derives one from the connector.
+  serverId?: number;
 };
 /**
  * v1SnowflakeConnectorConfig: one database's tables through the SQL API, as
@@ -829,6 +857,158 @@ export type SnowflakeConnectorConfig = {
   tables?: string[];
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
+};
+/**
+ * v1OracleConnectorConfig: an Oracle Database's tables over Oracle Net, as a
+ * user signing in with a password, TCPS unless disableTls.
+ */
+export type OracleConnectorConfig = {
+  host?: string;
+  // 0 means 1521.
+  port?: number;
+  // FREEPDB1, ORCLPDB1, or an Autonomous Database's <name>_low.adb.oraclecloud.com.
+  serviceName?: string;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every schema the user can read tables of, but Oracle's own.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // The certificate's subject, checked in place of the host name.
+  serverCertDn?: string;
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+};
+/** v1DatabricksOAuth: a service principal, OAuth machine-to-machine. */
+export type DatabricksOAuth = {
+  // The service principal's client ID (its application ID), a UUID.
+  clientId?: string;
+  // Write-only: an OAuth secret with the sql scope.
+  clientSecret?: string;
+};
+/** v1DatabricksTokenAuth: a personal access token. */
+export type DatabricksTokenAuth = {
+  // Write-only.
+  token?: string;
+};
+/**
+ * v1DatabricksConnectorConfig: Unity Catalog tables through a SQL
+ * warehouse's Statement Execution API, on the warehouse named. Names are
+ * folded to lower case. `oauth` and `token` are a proto oneof (auth), so
+ * exactly one is set.
+ */
+export type DatabricksConnectorConfig = {
+  // https://<workspace>.cloud.databricks.com, adb-….azuredatabricks.net or
+  // ….gcp.databricks.com; comes back as https:// and its host.
+  workspaceUrl?: string;
+  // The warehouse's ID; its HTTP path is taken too.
+  warehouseId?: string;
+  // At least one, at most 10.
+  catalogs?: string[];
+  // CATALOG.SCHEMA (SCHEMA alone with one catalog); a catalog none is named
+  // in is read whole.
+  schemas?: string[];
+  // CATALOG.SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // CATALOG.SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+} & ({ oauth: DatabricksOAuth } | { token: DatabricksTokenAuth });
+/**
+ * v1SapHanaConnectorConfig: SAP HANA or SAP HANA Cloud tables over SQL, as a
+ * database user with a password.
+ */
+export type SapHanaConnectorConfig = {
+  // The SQL endpoint's host; SAP HANA Cloud Central's host:443 is taken too.
+  host?: string;
+  // 0 or unset means 443, SAP HANA Cloud's.
+  port?: number;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every schema with a table the user can read, but SAP's own.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // Refused for SAP HANA Cloud, which requires TLS.
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+};
+/**
+ * v1BigQueryConnectorConfig: tables of one Google Cloud project's BigQuery
+ * datasets, read as a service account with query jobs billed to the project.
+ */
+export type BigQueryConnectorConfig = {
+  // Write-only: the service account's JSON key.
+  serviceAccountKey?: string;
+  // Empty takes the key's project_id.
+  project?: string;
+  // Dataset IDs; empty reads every dataset the account can see.
+  datasets?: string[];
+  // DATASET.TABLE; empty means every table.
+  tables?: string[];
+  // DATASET.TABLE to the column its application sets on every write.
+  cursorColumns?: Record<string, string>;
+};
+/**
+ * v1ClickHouseConnectorConfig: tables of a ClickHouse server (self-hosted or
+ * ClickHouse Cloud) over its HTTP interface. A table whose engine merges
+ * rows by key (ReplacingMergeTree, …) is read with FINAL and keyed by its
+ * sorting and partition key columns; any other has a key only when
+ * `keyColumns` names one.
+ */
+export type ClickHouseConnectorConfig = {
+  // Host name, or its URL (https://<service>.clickhouse.cloud:8443).
+  host?: string;
+  // 0: 8443 with TLS, 8123 without.
+  port?: number;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every database the user can see but ClickHouse's own.
+  databases?: string[];
+  // DATABASE.TABLE; empty means every table.
+  tables?: string[];
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // DATABASE.TABLE to the column its application sets on every write.
+  cursorColumns?: Record<string, string>;
+  // DATABASE.TABLE to the columns that tell its rows apart.
+  keyColumns?: Record<string, { columns?: string[] }>;
+};
+/**
+ * v1MongoDBConnectorConfig: a MongoDB deployment's collections (self-hosted
+ * or Atlas), each DATABASE.COLLECTION a table keyed by _id whose columns
+ * are the top-level fields of a sample of its documents.
+ */
+export type MongoDBConnectorConfig = {
+  // mongodb:// or mongodb+srv://. A password in it is taken out and kept as
+  // the password: it comes back without one.
+  connectionString?: string;
+  // Write-only. Empty takes the connection string's, or keeps the stored one.
+  password?: string;
+  // Empty reads the string's database when it names one, else every
+  // database the user may read.
+  databases?: string[];
+  // DATABASE.COLLECTION; empty means every collection.
+  tables?: string[];
+  // DATABASE.COLLECTION to a top-level field its application sets on every
+  // write (dates, timestamps or integers).
+  cursorFields?: Record<string, string>;
+  // Documents a collection's columns are inferred from; 0 means 1,000.
+  sampleSize?: number;
+  // PEM bundle trusted besides the system roots; needs TLS.
+  ca?: string;
+  // Output only: change streams follow the collections on plans with log
+  // capture.
+  changeStreams?: boolean;
 };
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
@@ -853,6 +1033,32 @@ export type S3ConnectorConfig = {
   // Tables to sync; empty means every table.
   tables?: string[];
 } & ({ role: S3RoleAuth } | { keys: S3KeyAuth });
+/** v1RedshiftPasswordAuth: a database user; the password is write-only. */
+export type RedshiftPasswordAuth = { user?: string; password?: string };
+/**
+ * v1RedshiftRoleAuth: an IAM role Helix assumes with the workspace's
+ * external ID (the kind's `s3` setup), signing in as IAMR:<role name>.
+ */
+export type RedshiftRoleAuth = { roleArn?: string };
+/**
+ * v1RedshiftConnectorConfig: one schema of an Amazon Redshift database, a
+ * cluster's or a Serverless workgroup's, over TLS verified against Amazon's
+ * CAs. `password` and `role` are a proto oneof (auth), so exactly one is set.
+ */
+export type RedshiftConnectorConfig = {
+  // The endpoint, without its port or database; a role needs Amazon's own
+  // (….redshift.amazonaws.com or ….redshift-serverless.amazonaws.com).
+  host?: string;
+  // 0 means 5439.
+  port?: number;
+  database?: string;
+  // Empty means public.
+  schema?: string;
+  // Tables to sync; empty means every table.
+  tables?: string[];
+  // Table to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+} & ({ password: RedshiftPasswordAuth } | { role: RedshiftRoleAuth });
 /** v1EventSourceField: one top-level field of an API source's pieces. */
 export type EventSourceField = {
   name: string;
@@ -881,6 +1087,24 @@ export type EventsConnectorConfig = {
   // Changing it queues one full sync, which re-renders the newest pieces,
   // and is FAILED_PRECONDITION while a sync of the source is live.
   textField?: string;
+};
+/**
+ * v1PowerBIConnectorConfig: Power BI semantic models, read as the customer's
+ * own Entra app registration (a service principal) from the workspaces it
+ * was added to.
+ */
+export type PowerBIConnectorConfig = {
+  // The directory (tenant) ID, or one of the tenant's domains.
+  tenantId?: string;
+  // The application (client) ID.
+  clientId?: string;
+  // A client secret's value. Write-only.
+  clientSecret?: string;
+  // Workspace IDs (or addresses); empty reads every workspace the app is in.
+  workspaces?: string[];
+  // Tables to sync (<model>__<id>.<table>, semantic_models, measures); empty
+  // means every table.
+  tables?: string[];
 };
 /**
  * v1SharePointServerConnectorConfig: on-premises SharePoint (2016, 2019,
@@ -925,11 +1149,20 @@ export type ConnectorConfig =
   | { s3: S3ConnectorConfig }
   | { sqlserver: DatabaseConnectorConfig }
   | { snowflake: SnowflakeConnectorConfig }
+  | { bigquery: BigQueryConnectorConfig }
+  | { clickhouse: ClickHouseConnectorConfig }
+  | { mongodb: MongoDBConnectorConfig }
   | { events: EventsConnectorConfig }
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
-  | { sharepointServer: SharePointServerConnectorConfig };
+  | { powerbi: PowerBIConnectorConfig }
+  | { hubspot: HubSpotConnectorConfig }
+  | { sharepointServer: SharePointServerConnectorConfig }
+  | { oracle: OracleConnectorConfig }
+  | { redshift: RedshiftConnectorConfig }
+  | { databricks: DatabricksConnectorConfig }
+  | { sapHana: SapHanaConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
@@ -1005,6 +1238,8 @@ export type ConnectorSync = {
   attempts?: number;
   // Why the last attempt failed, written for the customer.
   error?: string;
+  // The rows the connector's tables held once the sync ended (the sum of
+  // their snapshots), not the rows it changed.
   rowsSynced?: string;
   createdAt?: string | null;
   startedAt?: string | null;
@@ -1074,6 +1309,20 @@ export type Connector = {
   account?: ConnectorAccount | null;
   // Set for a Slack connection through Helix's Slack app, or switching to it.
   slackStatus?: ConnectorSlackStatus | null;
+  // Where change data capture reads from; set once a CDC sync has run.
+  cdcStatus?: ConnectorCDCStatus | null;
+};
+
+/** v1ConnectorCDCStatus: a CDC connector's place in its database's log. */
+export type ConnectorCDCStatus = {
+  // The PostgreSQL slot, the MySQL binlog position, or a PlanetScale
+  // VStream's position per shard.
+  position?: string;
+  // Bytes of WAL the slot holds on the customer's database; PostgreSQL only. int64.
+  retainedBytes?: string;
+  lastResetAt?: string | null;
+  // Why the last sync read a table, or every table, in full.
+  lastReset?: string;
 };
 
 /** v1SlackFeedState: whether a Slack connection through Helix's Slack app can read. */
@@ -2421,30 +2670,6 @@ export type DocumentSetResponse = { set: FoundryDocumentSet };
 /** helixwfev1DeleteFoundryDocumentSetResponse: empty. */
 export type DeleteDocumentSetResponse = Record<string, never>;
 
-// ---------------------------------------------------------------- Data: layout
-// GET and PUT /v1/workspaces/{workspaceId}/foundry/data-layout: how the
-// workspace's Data tree is arranged, one JSON object per workspace. The
-// backend stores it as it is, beyond requiring an object of at most 64 KiB
-// as protojson writes it; the site owns its shape
-// (src/web/areas/data/layout.ts). `revision` counts writes: a PUT names the
-// revision it read, and FAILED_PRECONDITION means another write came first,
-// a first write at "0" included. Reading needs workspace.read, writing
-// workspace.connectors.manage.
-
-/** helixwfev1FoundryDataLayoutResponse: GET and PUT. {} and "0" before the first write. */
-export type DataLayoutResponse = {
-  layout?: Record<string, unknown> | null;
-  // int64: how many writes it has had.
-  revision?: string;
-};
-
-/** v1WfeServicePutFoundryDataLayoutBody: PUT .../data-layout. */
-export type PutDataLayoutRequest = {
-  layout: Record<string, unknown>;
-  // int64: the revision read.
-  expectedRevision: string;
-};
-
 // ---------------------------------------------------------------- Ontology: company research
 // POST /v1/workspaces/{workspaceId}/foundry/company-research reads a
 // company's public site (its homepage and up to 3 pages of it about the
@@ -3183,8 +3408,14 @@ export type AskResultStatus = AskResult["status"];
 // in is PERMISSION_DENIED. Refusals carry an ErrorInfo reason
 // (AGENT_REFUSALS); the user's hourly messages are RESOURCE_EXHAUSTED.
 
-/** v1FoundryAgentTurn.status. */
+/**
+ * v1FoundryAgentTurn.status. held: a message sent while the thread had a
+ * live turn (or a running action), waiting its turn; the oldest becomes
+ * queued once the thread is free. A held turn can be edited (:edit) or
+ * removed (:cancel); at most 5 wait in a thread (FOUNDRY_AGENT_QUEUE_FULL).
+ */
 export type FoundryAgentTurnStatus =
+  | "held"
   | "queued"
   | "running"
   | "done"
@@ -3238,11 +3469,15 @@ export type FoundryAgentSurface =
 /** v1FoundryAgentThread */
 export type FoundryAgentThread = {
   id: string;
-  // The first message's start.
+  // A short title a small model writes once the first turn ends; until
+  // then (or when no model can), the first message's start.
   title?: string;
   runtime?: AgentRuntime;
   createdAt?: string | null;
+  // Its last activity: a turn sent, or a turn ending.
   updatedAt?: string | null;
+  // A turn of it is queued or running (held ones don't count).
+  live?: boolean;
   // Where it was started: its first turn's surface.
   surface?: FoundryAgentSurface;
 };
@@ -3659,7 +3894,13 @@ export type SendAgentMessageRequest = {
     }
   | { threadId: string; answers: FoundryAgentAnswers; text?: never }
 );
-/** v1FoundryAgentTurnResponse: POST turns and turns/{id}:cancel. */
+/**
+ * POST .../agent/turns/{turnId}:edit: a held turn's new text (at most
+ * 4,000 characters). A turn that isn't held is FAILED_PRECONDITION,
+ * reason FOUNDRY_AGENT_TURN_NOT_HELD.
+ */
+export type EditAgentTurnRequest = { text: string };
+/** v1FoundryAgentTurnResponse: POST turns, turns/{id}:cancel and turns/{id}:edit. */
 export type AgentTurnResponse = {
   turn: FoundryAgentTurn;
   thread: FoundryAgentThread;
@@ -3725,6 +3966,10 @@ export const AGENT_REFUSALS = [
   // Answers to questions no longer open: answered already, or the
   // conversation went on.
   "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+  // 5 messages already wait (held) in the thread.
+  "FOUNDRY_AGENT_QUEUE_FULL",
+  // An edit of a turn that is no longer held.
+  "FOUNDRY_AGENT_TURN_NOT_HELD",
 ] as const;
 export type AgentRefusalReason = (typeof AGENT_REFUSALS)[number];
 
@@ -6390,10 +6635,10 @@ export type FoundrySlack = {
 export type FoundrySlackResponse = {
   slack?: FoundrySlack;
   // :finish-install's: the site path the install was started from
-  // (StartFoundrySlackInstallRequest.returnPath); empty for Settings › Slack.
+  // (StartFoundrySlackInstallRequest.returnPath); empty for Connectors › Slack.
   returnPath?: string;
   // :finish-install's, for an install a linked local install started: its
-  // own Settings › Slack, an http://localhost or 127.0.0.1 URL, where the
+  // own Connectors › Slack, an http://localhost or 127.0.0.1 URL, where the
   // site sends the browser instead.
   returnTo?: string;
 };
@@ -6429,7 +6674,7 @@ export type StartFoundrySlackInstallResponse = { authorizeUrl?: string };
  * FOUNDRY_SLACK_SCOPES, FOUNDRY_SLACK_REFUSED, FOUNDRY_SLACK_TEAM_TAKEN,
  * FOUNDRY_SLACK_DISCONNECTING, FOUNDRY_SLACK_INSTALLED. Every refusal past
  * the state of an install a linked local install started carries that
- * install's Settings › Slack as its ErrorInfo's metadata `return_to` (one
+ * install's Connectors › Slack as its ErrorInfo's metadata `return_to` (one
  * of no reason of its own: FOUNDRY_SLACK_INSTALL_FAILED). The same Slack
  * workspace again is a reinstall, which keeps its links.
  */
@@ -6532,7 +6777,7 @@ export type FoundrySlackLinkResponse = { link?: FoundrySlackLink };
  * FoundryServiceAuthorizeFoundryRelayLinkBody: POST
  * .../foundry/relay-links:authorize, from Helix's /relay/link page. state is
  * the install's own (16 to 256 URL-safe characters), codeChallenge its PKCE
- * S256 challenge, redirectUri its Settings › Slack
+ * S256 challenge, redirectUri its Connectors › Slack
  * (http://localhost[:port]/settings/slack or http://127.0.0.1[:port]/...),
  * name its name (1 to 128 bytes). FAILED_PRECONDITION
  * FOUNDRY_SLACK_NOT_OFFERED off the install list.
@@ -6606,7 +6851,7 @@ export type StartFoundryRelayLinkResponse = { authorizeUrl?: string };
 
 /**
  * FoundryServiceCompleteFoundryRelayLinkBody: what Helix handed back to
- * Settings › Slack. FAILED_PRECONDITION FOUNDRY_RELAY_LINK_EXPIRED for a
+ * Connectors › Slack. FAILED_PRECONDITION FOUNDRY_RELAY_LINK_EXPIRED for a
  * state unknown, spent or expired.
  */
 export type CompleteFoundryRelayLinkRequest = { code: string; state: string };

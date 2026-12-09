@@ -491,8 +491,20 @@ func TestSnowflakeDiscover(t *testing.T) {
 			body["timeout"] != float64(7200) || fmt.Sprint(body["parameters"]) != "map[binary_output_format:HEX query_tag:helix-foundry]" {
 			t.Fatalf("statement body = %v", body)
 		}
-		if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "3 tables have no cursor column") {
+		if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "3 tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6 hours:") {
 			t.Fatalf("warnings = %v", d.Warnings)
+		}
+	})
+
+	t.Run("names the one table read in full", func(t *testing.T) {
+		f := newSnowflakeFake(t)
+		snowflakeShop(f)
+		kind := snowflakeKindFor(t, f.serve(), Guard{AllowPrivate: true})
+		d, err := kind.Discover(ctx, snowflakeSource(t, kind, snowflakeSettings+`,"tables":["SALES.CUSTOMERS"]}`))
+		want := "table SALES.CUSTOMERS has no cursor column, so every sync reads it in full on the warehouse, at most every 6 hours: " +
+			"give it a cursor column (a timestamp the application sets on every write) to read only its changes"
+		if err != nil || len(d.Warnings) != 1 || d.Warnings[0] != want {
+			t.Fatalf("Discover = (%v, %v)", d.Warnings, err)
 		}
 	})
 

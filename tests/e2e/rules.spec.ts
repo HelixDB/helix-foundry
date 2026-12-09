@@ -133,6 +133,8 @@ test("follows a stored rule break from Ask to its record and its entity's Needs 
   // An answer cites the load's first stored break of invoice_under_contract.
   const question = await askAnalyst(page, "Which invoices break a rule?");
   const answer = question.getByRole("region", { name: "Answer" });
+  // The break's card is past the first three: "+N more" shows it.
+  await answer.getByRole("button", { name: /^Show \d+ more sources$/ }).click();
   await answer
     .getByRole("link", {
       name: /^Source \d+: A break of invoice_under_contract$/,

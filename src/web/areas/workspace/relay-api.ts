@@ -18,12 +18,12 @@ import { relayRedirect, slackKey, slackReason } from "./slack-api";
 import type { SlackReturn } from "./slack-return";
 
 // Helix's Slack relay, both ends of it. A local install's owner links it to
-// a Helix workspace from its Settings › Slack (start, then complete with the
+// a Helix workspace from its Connectors › Slack (start, then complete with the
 // code Helix hands back), chooses whether their Slack account may approve
 // changes through Slack, unlinks it, and allows Slack users who asked to
 // read and ask as them. On the hosted site, an owner or admin authorizes a
 // link on /relay/link, and lists and revokes a workspace's linked installs
-// in Settings › Slack.
+// in Connectors › Slack.
 
 const relayPath = (ws: string) =>
   `/v1/workspaces/${encodeURIComponent(ws)}/foundry/relay`;
@@ -53,14 +53,14 @@ export type RelayLinkRequest = {
   state: string;
   codeChallenge: string;
   redirectUri: string;
-  // Its Settings › Slack's origin, which the page names.
+  // Its Connectors › Slack's origin, which the page names.
   origin: string;
   name: string;
 };
 
 /**
  * A kept /relay/link request (slack-return.ts) the page may act on: null
- * when its Settings › Slack isn't one on this computer, or its name isn't
+ * when its Connectors › Slack isn't one on this computer, or its name isn't
  * one Helix keeps.
  *
  * @example
@@ -76,7 +76,7 @@ export function relayLinkRequest(
 }
 
 /**
- * Where Cancel sends the browser: the install's Settings › Slack, saying it
+ * Where Cancel sends the browser: the install's Connectors › Slack, saying it
  * was cancelled, with its state.
  *
  * @example
@@ -173,7 +173,7 @@ export async function revokeRelayLink(ws: string, linkId: string) {
 }
 
 /**
- * A local install's link to Helix as its Settings › Slack shows it:
+ * A local install's link to Helix as its Connectors › Slack shows it:
  * unlinked, or linked to the Helix account `accountEmail`, with when Helix
  * last answered (null until it has) and whether the owner's Slack account
  * may approve changes through Slack.

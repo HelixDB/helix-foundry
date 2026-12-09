@@ -77,7 +77,9 @@ test("makes the dashboard its person asks Founder for at once, with Undo", async
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);
   await loadContracts(page);
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page);
   await dock
     .getByRole("textbox", { name: "Message" })
@@ -633,7 +635,9 @@ test("on a dashboard's page, Founder's renames, pins and deletes show at once", 
   await expect(
     page.getByRole("heading", { level: 1, name: "Revenue" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page);
   const run = async (text: string, card: string, button: string) => {
     await dock.getByRole("textbox", { name: "Message" }).fill(text);

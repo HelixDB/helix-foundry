@@ -1,15 +1,18 @@
 import {
   Suspense,
   lazy,
+  useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
+  type FocusEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Bot, Search, Settings, X } from "lucide-react";
-import { SkeletonText, cx, useStoredState } from "../kit";
-import { paths } from "../paths";
+import { PanelRight, Search, X } from "lucide-react";
+import { SkeletonText, cx, useMedia, useStoredState } from "../kit";
 import {
   canManage,
   useWorkspace,
@@ -28,9 +31,18 @@ import {
   navSection,
   onboardingNav,
   primaryNav,
+  secondaryNav,
   sectionSidebars,
   type NavItem,
 } from "./nav";
+import {
+  intentDelay,
+  previewIntent,
+  shownPreview,
+  type PreviewCue,
+  type PreviewIntent,
+} from "./page-preview-model";
+import { usePreviewsSetting } from "./page-preview-setting";
 import { useShell } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
 import {
@@ -57,47 +69,182 @@ const JobDock = lazy(() =>
 const ReviewNudge = lazy(() =>
   import("../areas/reviews/nudge").then((m) => ({ default: m.ReviewNudge })),
 );
+// A section's page preview (page-preview.tsx), loaded once a pointer or the
+// focus rests on a section's link.
+const loadPreview = () => import("./page-preview"),
+  PagePreview = lazy(loadPreview);
 
-// Settings sits beside the user in the footer rather than in the section list.
-export function SettingsLink() {
-  const { pathname } = useLocation(),
-    active = activeSection(pathname) === "settings";
+/** What a section's link does for its page preview. */
+type PreviewBindings = {
+  onPointerEnter: (e: PointerEvent<HTMLElement>) => void;
+  onPointerLeave: () => void;
+  onPointerDown: () => void;
+  onClick: () => void;
+  onFocus: (e: FocusEvent<HTMLElement>) => void;
+  onBlur: (e: FocusEvent<HTMLElement>) => void;
+};
+
+/**
+ * The sidebar's page previews: resting on a section's link, the pointer
+ * (a mouse's or a pen's) or the keyboard's focus opens its preview after a
+ * moment, beside the link; once one is open, another link switches after a
+ * shorter one, so the rows the pointer crosses on its way to the card don't.
+ * Leaving the link and the card closes it, after a moment for the pointer
+ * to reach the card; so do Escape, a press or click on a link and a
+ * navigation. Only
+ * where a pointer hovers finely (`enabled`: not on a touch screen, in the
+ * phone's drawer or while onboarding), unless this browser turned them off
+ * in Settings › Appearance (usePreviewsSetting); without them the rail's
+ * links have their titles back. Every section previews, the one open
+ * too: its link may open another page of it (a new chat, the overview).
+ */
+function usePagePreviews(enabled: boolean) {
+  const [intent, cue] = useReducer(
+      (s: PreviewIntent<NavItem>, c: PreviewCue<NavItem>) =>
+        previewIntent(s, c),
+      { at: "idle" },
+    ),
+    [anchor, setAnchor] = useState<HTMLElement | null>(null),
+    { pathname } = useLocation(),
+    shown = enabled ? shownPreview(intent) : null,
+    live = enabled && intent.at !== "idle";
+  useEffect(() => {
+    const ms = intentDelay(intent);
+    if (ms === null) return;
+    const timer = setTimeout(() => cue({ type: "elapsed" }), ms);
+    return () => clearTimeout(timer);
+  }, [intent]);
+  // Its code loads while the pointer rests, so it opens drawn.
+  useEffect(() => {
+    if (intent.at === "waiting") void loadPreview();
+  }, [intent.at]);
+  useEffect(() => cue({ type: "close" }), [pathname, enabled]);
+  // Escape closes it, or stops it opening, and is the page's no more.
+  useEffect(() => {
+    if (!live) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      cue({ type: "close" });
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [live]);
+  const enter = (n: NavItem, el: HTMLElement) => {
+    setAnchor(el);
+    cue({ type: "enter", key: n });
+  };
+  const bind = (n: NavItem): PreviewBindings | undefined =>
+    enabled
+      ? {
+          onPointerEnter: (e) => {
+            if (e.pointerType !== "touch") enter(n, e.currentTarget);
+          },
+          onPointerLeave: () => cue({ type: "leave" }),
+          onPointerDown: () => cue({ type: "close" }),
+          // Enter on the page already open moves no address.
+          onClick: () => cue({ type: "close" }),
+          onFocus: (e) => {
+            if (e.currentTarget.matches(":focus-visible"))
+              enter(n, e.currentTarget);
+          },
+          // A press on the card takes the focus: the pointer holds it there.
+          onBlur: (e) => {
+            if (
+              !(
+                e.relatedTarget instanceof Element &&
+                e.relatedTarget.closest(".hf-preview")
+              )
+            )
+              cue({ type: "leave" });
+          },
+        }
+      : undefined;
+  const card = shown && anchor && (
+    <ChromeBoundary name="Page preview" fallback={null}>
+      <Suspense fallback={null}>
+        <PagePreview
+          item={shown}
+          anchor={anchor}
+          onHold={() => cue({ type: "hold" })}
+          onLeave={() => cue({ type: "leave" })}
+          onOpen={() => cue({ type: "close" })}
+        />
+      </Suspense>
+    </ChromeBoundary>
+  );
+  return { bind, card };
+}
+
+/**
+ * The jobs this browser follows, then the nudge to the load with the most
+ * cards to decide: at the labelled sidebar's foot, and at a section
+ * sidebar's (Shell.tsx), so they show beside the rail too.
+ */
+export function SidebarCards() {
+  const { id, onboarding, grantee, role } = useWorkspace(),
+    watching = useWatchedJobs(id).length > 0;
   return (
-    <Link
-      to={paths.settings()}
-      className={cx(
-        "hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-settings-link",
-        active && "is-active",
+    <>
+      {watching && (
+        <ChromeBoundary name="Jobs in progress" fallback={null}>
+          <Suspense fallback={null}>
+            <JobDock />
+          </Suspense>
+        </ChromeBoundary>
       )}
-      aria-label="Settings"
-      title="Settings"
-      aria-current={active ? "page" : undefined}
-    >
-      <Settings size={17} aria-hidden />
-    </Link>
+      {!onboarding && !grantee && canManage(role) && (
+        <ChromeBoundary name="Cards to review" fallback={null}>
+          <Suspense fallback={null}>
+            <ReviewNudge />
+          </Suspense>
+        </ChromeBoundary>
+      )}
+    </>
   );
 }
+
+/** Helix's mark (helix-website's favicon), in the text's color. */
+function HelixMark() {
+  return (
+    <svg viewBox="0 0 428 428" aria-hidden>
+      <path d="M0 293L67 248V428H0V293Z" />
+      <path d="M428 135.75L361 181V0H428V135.75Z" />
+      <path d="M67 181H361V248H67V181Z" />
+      <path d="M0 135.75L67 181V157H277V146H338.5V135H67V111H216V100H277.5V89H67V65H153V54H214.5V43H67V22H110V11H171.5V0L67 0H0V135.75Z" />
+      <path d="M428 293L361 248V272H152.387V283H91V294H361V318H212.84V329H151V340H361V363H276.5V374H215V385H361V406H318.794V417H257V428H361H428V293Z" />
+    </svg>
+  );
+}
+
+// A section's link. In the rail its name is hidden but still names it, and
+// its page preview (else its title) shows the name.
 function NavLink({
   n,
   active,
-  pathname,
+  current,
+  rail,
   onNavigate,
+  preview,
 }: {
   n: NavItem;
   active: boolean;
-  pathname: string;
+  current: boolean;
+  rail: boolean;
   onNavigate?: () => void;
+  preview?: PreviewBindings;
 }) {
   return (
     <Link
       to={n.to}
-      onClick={onNavigate}
       className={cx("hf-nav-link", active && "is-active")}
-      aria-current={
-        active && (pathname === n.to || !n.children(pathname).length)
-          ? "page"
-          : undefined
-      }
+      title={rail && !preview ? n.label : undefined}
+      aria-current={current ? "page" : undefined}
+      {...preview}
+      onClick={() => {
+        preview?.onClick();
+        onNavigate?.();
+      }}
     >
       <n.icon size={17} aria-hidden />
       <span className="hf-nav-text">{n.label}</span>
@@ -108,12 +255,16 @@ function NavLink({
 function NavLinks({
   items,
   label,
+  rail,
   onNavigate,
+  preview,
 }: {
   items: NavItem[];
   label: string;
+  rail: boolean;
   // Closes the mobile drawer, also when a link opens the page already shown.
   onNavigate?: () => void;
+  preview: (n: NavItem) => PreviewBindings | undefined;
 }) {
   const { pathname } = useLocation(),
     section = navSection(activeSection(pathname));
@@ -121,14 +272,16 @@ function NavLinks({
     <ul className="hf-nav-list" aria-label={label}>
       {items.map((n) => {
         const active = section === n.id,
-          children = n.children(pathname);
+          children = rail ? [] : n.children(pathname);
         return (
           <li key={n.id}>
             <NavLink
               n={n}
               active={active}
-              pathname={pathname}
+              current={active && (pathname === n.to || !children.length)}
+              rail={rail}
               onNavigate={onNavigate}
+              preview={preview(n)}
             />
             {active && !!children.length && (
               <ul className="hf-subnav">
@@ -233,74 +386,105 @@ function SectionSplit({
   );
 }
 
-// The sidebar, on every page beside the page (and in a phone's drawer where
-// the open section has no panel: Rail.tsx): the mark and search, the
-// workspace, the sections with their names, what the open section shows
-// under them (Ask's threads), then the jobs this browser follows, the foot's
-// sections (Connectors), Feedback, the account and settings. While the
-// workspace is onboarding it holds only the mark, the workspace, the way
-// back to the onboarding and the account; for a grantee, no search,
-// Connectors or settings, and only Analyst, Dashboards, Ontologies and the
-// Explorer.
+/**
+ * The sidebar: labelled while the open section has no panel, else the rail
+ * of icons beside the section's own sidebar (Shell.tsx), on a desk and in a
+ * phone's drawer. They are one column of rows, each an icon in a 36px slot
+ * on the rail's centre line and its name after it, so going between them
+ * eases the width and fades the names while every icon stays put; in the
+ * rail the names are hidden but still name each row (and show in its page
+ * preview, else its tooltip, its title). A section's link previews its
+ * page (usePagePreviews). Top to bottom: the mark, the drawer's close
+ * button, the workspace, search, the sections, what the open section shows
+ * under them
+ * (Ask's threads, labelled only), then the jobs this browser follows
+ * (labelled only: the section's sidebar has them beside the rail), then the
+ * foot, held to the bottom: Founder's dock (a column's icon, as Founder's
+ * link wears the agent's; first, as Founder's page has none, so the rows
+ * under it stay put), the foot's sections (Connectors), Feedback, settings
+ * and the account. While the
+ * workspace is onboarding it holds only the mark, the workspace, the way
+ * back to the onboarding, Feedback and the account; for a grantee, no
+ * search, Connectors or settings, and only Analyst, Dashboards, Ontologies
+ * and the Explorer.
+ */
 export function Sidebar({
   workspaces,
   current,
   user,
+  rail = false,
   onClose,
   onSwitch,
 }: {
   workspaces: ShellWorkspace[];
   current: ShellWorkspace;
   user: ShellUser;
-  // A visible close control.
+  rail?: boolean;
+  // In a drawer: its close button, pressed by every link too.
   onClose?: () => void;
   onSwitch: (id: string) => void;
 }) {
   const shell = useShell(),
-    { id, onboarding, grantee, role } = useWorkspace(),
-    watching = useWatchedJobs(id).length > 0,
+    { onboarding, grantee } = useWorkspace(),
     { pathname } = useLocation(),
     section = activeSection(pathname),
-    open = onboarding ? undefined : section && sectionSidebars[section],
-    extra = open && (!open.shows || open.shows(pathname)) ? open : undefined;
+    shown = navSection(section),
+    full = !onboarding && !grantee,
+    open = onboarding || rail ? undefined : section && sectionSidebars[section],
+    extra = open && (!open.shows || open.shows(pathname)) ? open : undefined,
+    hovers = useMedia("(hover: hover) and (pointer: fine)"),
+    [previewsOn] = usePreviewsSetting(),
+    previews = usePagePreviews(previewsOn && hovers && !onClose && !onboarding);
+  const close = onClose && (
+    <button
+      type="button"
+      className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-side-close"
+      aria-label="Close navigation"
+      title="Close navigation"
+      data-autofocus
+      onClick={onClose}
+    >
+      <X size={18} aria-hidden />
+    </button>
+  );
   return (
-    <div className="hf-sidebar-inner">
+    <div className={cx("hf-sidebar-inner", rail && "is-rail")}>
       <div className="hf-brand-row">
-        <Link to="/" className="hf-brand" aria-label="Helix Foundry home">
-          <span className="hf-brand-name">
+        <Link
+          to="/"
+          className="hf-nav-link hf-brand-link"
+          aria-label="Helix Foundry home"
+          onClick={onClose}
+        >
+          <HelixMark />
+          <span className="hf-brand-name hf-nav-text">
             helix<span>foundry</span>
           </span>
         </Link>
-        {!onboarding && !grantee && (
-          <button
-            type="button"
-            className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon hf-search-button"
-            aria-label="Search"
-            aria-keyshortcuts={ariaShortcut}
-            title={`Search (${shortcut})`}
-            onClick={() => shell.openPalette()}
-          >
-            <Search size={16} aria-hidden />
-          </button>
-        )}
-        {onClose && (
-          <button
-            type="button"
-            className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon"
-            aria-label="Close navigation"
-            title="Close navigation"
-            data-autofocus
-            onClick={onClose}
-          >
-            <X size={18} aria-hidden />
-          </button>
-        )}
+        {!rail && close}
       </div>
+      {rail && close}
       <WorkspaceSwitcher
         workspaces={workspaces}
         current={current}
         onSwitch={onSwitch}
       />
+      {full && (
+        <button
+          type="button"
+          className="hf-nav-link hf-search-button"
+          aria-label="Search"
+          aria-keyshortcuts={ariaShortcut}
+          title={rail ? `Search (${shortcut})` : undefined}
+          onClick={() => shell.openPalette()}
+        >
+          <Search size={17} aria-hidden />
+          <span className="hf-nav-text">Search</span>
+          <kbd className="hf-nav-kbd" aria-hidden>
+            {shortcut}
+          </kbd>
+        </button>
+      )}
       <nav
         aria-label="Main navigation"
         className={cx("hf-nav", extra && "has-section")}
@@ -308,7 +492,9 @@ export function Sidebar({
         <NavLinks
           items={onboarding ? onboardingNav : grantee ? granteeNav : primaryNav}
           label="Workspace"
+          rail={rail}
           onNavigate={onClose}
+          preview={previews.bind}
         />
         {!extra && <div className="hf-nav-spacer" />}
       </nav>
@@ -334,66 +520,73 @@ export function Sidebar({
           </ChromeBoundary>
         </SectionSplit>
       )}
-      {watching && (
-        <ChromeBoundary name="Jobs in progress" fallback={null}>
-          <Suspense fallback={null}>
-            <JobDock />
-          </Suspense>
-        </ChromeBoundary>
+      {!rail && (
+        <div className="hf-sidebar-cards">
+          <SidebarCards />
+        </div>
       )}
-      {!onboarding && !grantee && canManage(role) && (
-        <ChromeBoundary name="Cards to review" fallback={null}>
-          <Suspense fallback={null}>
-            <ReviewNudge />
-          </Suspense>
-        </ChromeBoundary>
-      )}
-      {!onboarding && !grantee && (
-        <nav aria-label="Data" className="hf-foot-nav">
-          {footNav.map((n) => {
-            const active = navSection(section) === n.id;
-            return (
-              <Link
-                key={n.id}
-                to={n.to}
-                onClick={onClose}
-                className={cx(
-                  "hf-btn hf-btn--ghost hf-btn--sm hf-foot-link",
-                  active && "is-active",
-                )}
-                aria-current={active ? "page" : undefined}
-              >
-                <n.icon size={15} aria-hidden />
-                {n.label}
-              </Link>
-            );
-          })}
-        </nav>
-      )}
-      <FeedbackButton />
       <div className="hf-sidebar-foot">
-        <AccountMenu user={user} current={current} collapsed={false} />
         {shell.assistant.available && (
           <button
             type="button"
             className={cx(
-              "hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-settings-link",
+              "hf-nav-link hf-dock-toggle",
               shell.assistant.open && "is-active",
             )}
-            aria-label="Founder"
+            aria-label="Founder side chat"
             aria-pressed={shell.assistant.open}
             aria-keyshortcuts={ariaAssistantShortcut}
-            title={`Founder (${assistantShortcut})`}
+            title={
+              rail ? `Founder side chat (${assistantShortcut})` : undefined
+            }
             onClick={() => {
               onClose?.();
               shell.assistant.toggle("button");
             }}
           >
-            <Bot size={17} aria-hidden />
+            <PanelRight size={17} aria-hidden />
+            <span className="hf-nav-text">Side chat</span>
+            <kbd className="hf-nav-kbd" aria-hidden>
+              {assistantShortcut}
+            </kbd>
           </button>
         )}
-        {!onboarding && !grantee && <SettingsLink />}
+        {full && (
+          <nav aria-label="Data" className="hf-foot-nav">
+            {footNav.map((n) => {
+              const active = shown === n.id;
+              return (
+                <NavLink
+                  key={n.id}
+                  n={n}
+                  active={active}
+                  current={active}
+                  rail={rail}
+                  onNavigate={onClose}
+                  preview={previews.bind(n)}
+                />
+              );
+            })}
+          </nav>
+        )}
+        <FeedbackButton rail={rail} />
+        {full &&
+          secondaryNav.map((n) => (
+            <NavLink
+              key={n.id}
+              n={n}
+              active={shown === n.id}
+              current={shown === n.id}
+              rail={rail}
+              onNavigate={onClose}
+              preview={previews.bind(n)}
+            />
+          ))}
+        <div className="hf-account-row">
+          <AccountMenu user={user} current={current} />
+        </div>
       </div>
+      {previews.card}
     </div>
   );
 }

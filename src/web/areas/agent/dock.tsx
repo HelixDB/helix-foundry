@@ -2,6 +2,7 @@ import "./agent.css";
 import {
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -10,7 +11,6 @@ import {
   useState,
   type ReactNode,
   type RefObject,
-  type TextareaHTMLAttributes,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -55,6 +55,7 @@ import {
   readStorage,
   useNow,
   writeStorage,
+  usePreview,
 } from "../../kit";
 import type { DockSeed } from "../../shell/context";
 import { activeSection } from "../../shell/nav";
@@ -89,7 +90,7 @@ import {
   HELPER_COMMANDS,
   RUNTIMES,
   MAX_MESSAGE,
-  promptHeight,
+  MAX_QUEUED,
   NOT_RUN_TEXT,
   STARTS_WORK,
   STOP_TEXT,
@@ -99,17 +100,23 @@ import {
   agentRefusal,
   answerBlocks,
   connectLink,
+  conversationTurns,
   isLiveTurn,
+  messageQueue,
   pageContext,
   pretty,
   questionOf,
+  railCount,
+  railItems,
   textParts,
   threadKey,
   threadRuntime,
+  unseenSent,
   type RuntimeState,
+  type SentMessage,
   type ThreadRuntime,
   type AgentBlock,
-  type AgentStep,
+  type RailItem,
   type TurnStream,
 } from "./model";
 import {
@@ -122,6 +129,9 @@ import {
   threadBusy,
   turnEvents,
 } from "./queries";
+import { TurnTraceContext, type TurnTrace } from "./turn-trace";
+import { PromptInput } from "./prompt-input";
+import { MessageQueue } from "./queue";
 
 // The Analyst's answer under the step that asked it: its card and the
 // explore reads it needs load only once a thread holds one.
@@ -267,7 +277,9 @@ export function AgentDock({
           />
           <div className="ag-dock-composer">
             <Composer
-              key={seed?.n ?? 0}
+              // A thread of its own: a queued send that fails after the
+              // dock moved on never lands in another thread's box.
+              key={`${seed?.n ?? 0}:${threadId}`}
               initialText={seed?.text}
               threadId={threadId}
               thread={threadId ? thread.data : undefined}
@@ -445,8 +457,14 @@ export function Transcript({
     lastHeight = useRef(0),
     readerAt = useRef(-Infinity),
     turnsSeen = useRef(0);
-  const threadId = data?.thread.id,
-    turns = data?.turns?.length ?? 0;
+  // What the conversation shows: a held message waits in the composer's
+  // queue, and joins it once Founder takes it.
+  const said = useMemo(
+      () => conversationTurns(data?.turns || []),
+      [data?.turns],
+    ),
+    threadId = data?.thread.id,
+    turns = said.length;
   useLayoutEffect(() => {
     const el = log.current,
       inner = body.current;
@@ -526,7 +544,7 @@ export function Transcript({
           />
         ) : loading ? (
           <SkeletonText lines={4} />
-        ) : !data?.turns?.length ? (
+        ) : !data || !said.length ? (
           <EmptyState
             size="sm"
             icon={Sparkles}
@@ -540,15 +558,13 @@ export function Transcript({
         ) : (
           <>
             {/* A Slack-born thread: only Slack makes turns in it. */}
-            {data.turns.some(
-              (t) => t.surface === "FOUNDRY_AGENT_SURFACE_SLACK",
-            ) && (
+            {said.some((t) => t.surface === "FOUNDRY_AGENT_SURFACE_SLACK") && (
               <p className="ag-note">
                 This conversation is from Slack. Helix deletes Slack
                 conversations 30 days after their last message.
               </p>
             )}
-            {data.turns.map((t, i, all) => (
+            {said.map((t, i, all) => (
               <TurnView
                 key={t.id}
                 turn={t}
@@ -704,13 +720,57 @@ function TurnView({
       : null;
   // An Analyst question shows once, under the last step that returned it.
   const answers = useMemo(() => answerBlocks(stream.blocks), [stream.blocks]);
-  // The steps, on the turn's rail; asking shows as its questions, so only a
-  // refusal to ask shows as a step.
-  const steps = stream.blocks.flatMap((b) =>
-    b.kind === "step" &&
-    (b.step.name !== ASK_PERSON || b.step.result?.kind === "failed")
-      ? [b.step]
-      : [],
+  // The steps, on the turn's rail; asking its person shows as its
+  // questions, so only a refusal to ask shows as a step, and each Analyst
+  // question's own steps show in place of the step that asked it.
+  const items = useMemo(
+    () =>
+      railItems(
+        stream.blocks.flatMap((b) =>
+          b.kind === "step" &&
+          (b.step.name !== ASK_PERSON || b.step.result?.kind === "failed")
+            ? [b.step]
+            : [],
+        ),
+      ),
+    [stream.blocks],
+  );
+  // The Worked disclosure, open; each question's steps and their place on
+  // the rail, by question id (the questions' cards say both).
+  const [opened, setOpened] = useState(false),
+    [counts, setCounts] = useState<ReadonlyMap<string, number>>(new Map()),
+    [slots, setSlots] = useState<ReadonlyMap<string, HTMLElement>>(new Map());
+  const count = useCallback(
+    (id: string, n: number | undefined) =>
+      setCounts((m) => {
+        if (m.get(id) === n) return m;
+        const next = new Map(m);
+        if (n === undefined) next.delete(id);
+        else next.set(id, n);
+        return next;
+      }),
+    [],
+  );
+  const place = useCallback(
+    (id: string, el: HTMLElement | null) =>
+      setSlots((m) => {
+        if ((m.get(id) ?? null) === el) return m;
+        const next = new Map(m);
+        if (el) next.set(id, el);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  const working = live && !read.failed;
+  const trace = useMemo<TurnTrace>(
+    () => ({
+      open: working || opened,
+      slot: (id) => slots.get(id) ?? null,
+      reveal: () => setOpened(true),
+      count,
+    }),
+    [working, opened, slots, count],
   );
   // What the person sent from Slack (through Helix Foundry's Slack app) says so.
   const slack = turn.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && (
@@ -751,38 +811,51 @@ function TurnView({
             </Button>
           </p>
         )}
-        {live && !read.failed ? (
-          <Working
-            turn={turn}
-            helper={helper}
-            steps={steps}
-            writing={!!stream.live}
-          />
-        ) : (
-          steps.length > 0 && <Worked turn={turn} steps={steps} />
-        )}
-        {stream.blocks.map((b, i) =>
-          b.kind === "asked" ? (
-            <AskedBlock
-              key={i}
-              block={b}
+        <TurnTraceContext.Provider value={trace}>
+          {working ? (
+            <Working
               turn={turn}
-              state={asked}
-              busy={busy}
-              onNavigate={onNavigate}
+              helper={helper}
+              items={items}
+              counts={counts}
+              place={place}
+              writing={!!stream.live}
             />
           ) : (
-            <Block
-              key={i}
-              block={b}
-              answer={answers.has(i)}
-              compact={compact}
-              actions={actions}
-              busy={busy}
-              onNavigate={onNavigate}
-            />
-          ),
-        )}
+            items.length > 0 && (
+              <Worked
+                turn={turn}
+                items={items}
+                counts={counts}
+                place={place}
+                open={opened}
+                onToggle={setOpened}
+              />
+            )
+          )}
+          {stream.blocks.map((b, i) =>
+            b.kind === "asked" ? (
+              <AskedBlock
+                key={i}
+                block={b}
+                turn={turn}
+                state={asked}
+                busy={busy}
+                onNavigate={onNavigate}
+              />
+            ) : (
+              <Block
+                key={i}
+                block={b}
+                answer={answers.has(i)}
+                compact={compact}
+                actions={actions}
+                busy={busy}
+                onNavigate={onNavigate}
+              />
+            ),
+          )}
+        </TurnTraceContext.Provider>
         {stream.live && (
           <LiveText key={stream.live.step} text={stream.live.text} />
         )}
@@ -824,12 +897,16 @@ function TurnView({
 function Working({
   turn,
   helper,
-  steps,
+  items,
+  counts,
+  place,
   writing,
 }: {
   turn: FoundryAgentTurn;
   helper: boolean;
-  steps: readonly AgentStep[];
+  items: readonly RailItem[];
+  counts: ReadonlyMap<string, number>;
+  place: (questionId: string, el: HTMLElement | null) => void;
   writing: boolean;
 }) {
   const now = useNow(1000);
@@ -843,15 +920,13 @@ function Working({
           : "Waiting to start…"
         : "";
   const thinking =
-    turn.status === "running" && !writing && steps.every((s) => !!s.result);
+    turn.status === "running" &&
+    !writing &&
+    items.every((i) => !!i.step.result);
   return (
     <section className="ag-work is-live" aria-label="Founder’s steps">
       <p className="ag-work-head">
-        <span className="ag-work-mark" aria-hidden>
-          {Array.from({ length: 9 }, (_, i) => (
-            <i key={i} />
-          ))}
-        </span>
+        <WorkMark />
         <span role="status">{waiting || "Working"}</span>
         {!waiting && since && (
           <span className="ag-work-time">
@@ -859,55 +934,134 @@ function Working({
           </span>
         )}
       </p>
-      {(steps.length > 0 || thinking) && (
-        <StepRail steps={steps} live thinking={thinking} />
+      {(items.length > 0 || thinking) && (
+        <StepRail
+          items={items}
+          counts={counts}
+          place={place}
+          live
+          thinking={thinking}
+        />
       )}
     </section>
   );
 }
 
 /**
- * An ended turn's work, closed to how long it took and how many steps; it
- * opens on the rail.
+ * Nine dots that light in turn: a live turn's mark, and a live thread's in
+ * the sidebar (founder-threads.tsx), where it is named (`label`).
+ */
+export function WorkMark({ label }: { label?: string }) {
+  return (
+    <span
+      className="ag-work-mark"
+      {...(label
+        ? { role: "img", "aria-label": label }
+        : { "aria-hidden": true })}
+    >
+      {Array.from({ length: 9 }, (_, i) => (
+        <i key={i} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * An ended turn's work, closed to how long it took and how many steps (an
+ * Analyst question's own counted in place of its ask); it opens on the
+ * rail, and opens itself when a citation lights one of a question's steps
+ * (`open`, TurnTrace's `reveal`).
  */
 function Worked({
   turn,
-  steps,
+  items,
+  counts,
+  place,
+  open,
+  onToggle,
 }: {
   turn: FoundryAgentTurn;
-  steps: readonly AgentStep[];
+  items: readonly RailItem[];
+  counts: ReadonlyMap<string, number>;
+  place: (questionId: string, el: HTMLElement | null) => void;
+  open: boolean;
+  onToggle: (open: boolean) => void;
 }) {
   const took = workedFor(turn.startedAt, turn.finishedAt);
   return (
-    <details className="ag-work" aria-label="Founder’s steps">
+    <details
+      className="ag-work"
+      aria-label="Founder’s steps"
+      open={open}
+      onToggle={(e) => onToggle(e.currentTarget.open)}
+    >
       <summary className="ag-work-head">
-        <ChevronRight size={14} className="ag-work-chevron" aria-hidden />
         {took ? `Worked for ${took}` : "Worked"}{" "}
-        <span className="ag-work-time">· {plural(steps.length, "step")}</span>
+        <span className="ag-work-time">
+          · {plural(railCount(items, counts), "step")}
+        </span>
+        <ChevronRight size={14} className="ag-work-chevron" aria-hidden />
       </summary>
-      <StepRail steps={steps} live={false} />
+      <StepRail items={items} counts={counts} place={place} live={false} />
     </details>
   );
 }
 
 /**
+ * Where an Analyst question's steps go on a turn's rail: the question's
+ * card (ask.tsx) renders them into it.
+ */
+function QuestionSlot({
+  id,
+  place,
+}: {
+  id: string;
+  place: (questionId: string, el: HTMLElement | null) => void;
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    place(id, ref.current);
+    return () => place(id, null);
+  }, [id, place]);
+  return <li ref={ref} className="ag-rail-question" />;
+}
+
+/**
  * Steps on a vertical rail, one line each in words from its input, the
  * one running marked (`live`: the turn still runs); each opens on its raw
- * input and what it returned. `thinking` adds the model's call between
- * steps as the one running, which has nothing to open.
+ * input and what it returned. An Analyst question's steps take its ask's
+ * place once it has some (`counts`), rendered there by its card.
+ * `thinking` adds the model's call between steps as the one running, which
+ * has nothing to open.
  */
 function StepRail({
-  steps,
+  items,
+  counts,
+  place,
   live,
   thinking = false,
 }: {
-  steps: readonly AgentStep[];
+  items: readonly RailItem[];
+  counts: ReadonlyMap<string, number>;
+  place: (questionId: string, el: HTMLElement | null) => void;
   live: boolean;
   thinking?: boolean;
 }) {
   return (
     <ol className="ag-rail">
-      {steps.map((s) => {
+      {items.map((item) => {
+        if (
+          item.kind === "question" &&
+          (counts.get(item.question.questionId) ?? 0) > 0
+        )
+          return (
+            <QuestionSlot
+              key={item.step.id}
+              id={item.question.questionId}
+              place={place}
+            />
+          );
+        const s = item.step;
         const state = !s.result
           ? live
             ? "running"
@@ -1055,7 +1209,7 @@ function Block({
     case "report":
       return (
         <p className="ag-ran">
-          Reported to its workflow: {block.summary}
+          Reported to its agent: {block.summary}
           {block.answer !== undefined &&
             ` (answer: ${block.answer ? "yes" : "no"})`}
           {block.count !== undefined && ` (count: ${block.count})`}
@@ -1316,13 +1470,16 @@ function PlainText({
 /**
  * What the person writes, in a box over a strip that says the page they're
  * on (which they can take off) and the model Founder runs on (the
- * workspace's Questions model, linking to Settings › AI models). Send waits while a turn of the thread is live or an action of
- * it runs, and while the setting's tool check failed (its turns would fail
- * at once, each a message of the hour's), saying why; Stop ends the live
- * turn. A page that holds a conversation gives its own `placeholder` and
+ * workspace's Questions model, linking to Settings › AI models). While a
+ * turn of the thread is live, an action of it runs or messages of it wait,
+ * a message sent waits in the thread's queue (MessageQueue, over the box:
+ * it shows there at once, reconciled with its held turn by the turn its
+ * send returned), and Stop beside Send ends the live turn. Send waits
+ * while the setting's tool check failed (its turns would fail at once,
+ * each a message of the hour's), saying why. A page that holds a conversation gives its own `placeholder` and
  * may start it with `initialText` (a suggestion's prompt) and `about`, the
  * ontology that suggestion was written for, which joins the page context
- * where the page names none (a new workflow's page), on the chip too; a new
+ * where the page names none (a new agent's page), on the chip too; a new
  * conversation's box starts taller (`minRows`) than a reply's. A grantee's
  * Founder only reads and asks about what its grants cover, so its default
  * says so, and the workspace's AI setting (which it can't read) isn't read.
@@ -1355,7 +1512,7 @@ export function Composer({
   about?: string;
   minRows?: number;
 }) {
-  const { id: ws, role, grantee } = useWorkspace(),
+  const { id: ws, role, grantee, notify } = useWorkspace(),
     location = useLocation(),
     qc = useQueryClient();
   const page = pageContext(location.pathname, location.search, about),
@@ -1367,7 +1524,10 @@ export function Composer({
   const [text, setText] = useState(initialText),
     [token, setToken] = useState(() => crypto.randomUUID()),
     [pending, setPending] = useState(false),
-    [error, setError] = useState<unknown>(null);
+    [error, setError] = useState<unknown>(null),
+    // Messages sent to the queue that the thread's turns don't show yet.
+    [sent, setSent] = useState<readonly SentMessage[]>([]),
+    preview = usePreview();
   const onModel = runtime === "api",
     aiReady = useAiConfigured(),
     modelReady = onModel ? aiReady : true;
@@ -1380,11 +1540,26 @@ export function Composer({
       onModel && now?.source === "workspace" && assistantCheckText(now.config);
   const hint = useId(),
     input = useRef<HTMLTextAreaElement>(null),
-    sending = useRef(false);
+    sending = useRef(false),
+    mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+  // A queued send frees the box at once: the next may go as soon as the
+  // box shows it emptied (one Enter is one send, even twice before a
+  // render), without waiting for the first to come back.
+  useEffect(() => {
+    if (!pending) sending.current = false;
+  }, [text]);
   // The dock opens ready to write, the caret after any text it starts with
   // and that end in view: before paint, and again once the field has sized
-  // itself to its text (PromptInput), which a resize may redo after.
+  // itself to its text (PromptInput), which a resize may redo after. A page
+  // preview's leaves the focus where it is.
   useLayoutEffect(() => {
+    if (preview) return;
     const end = () => {
       const el = input.current;
       if (!el) return;
@@ -1397,12 +1572,17 @@ export function Composer({
     return () => cancelAnimationFrame(frame);
   }, []);
   const live = thread?.turns?.find(isLiveTurn);
-  const busy = threadBusy(thread) || (!!threadId && !thread);
+  const queue = messageQueue(
+    thread?.turns,
+    unseenSent(sent, threadId, thread?.turns),
+  );
+  // A message sent now waits in the queue.
+  const queues = threadBusy(thread) || queue.length > 0;
   const length = [...text.trim()].length,
     tooLong = length > MAX_MESSAGE;
   const blocked =
-    busy ||
-    !!live ||
+    // The thread isn't read yet.
+    (!!threadId && !thread) ||
     !text.trim() ||
     tooLong ||
     modelReady === false ||
@@ -1412,24 +1592,49 @@ export function Composer({
     // same checks, and one send at a time.
     if (blocked || sending.current) return;
     sending.current = true;
-    setPending(true);
+    const words = text.trim(),
+      queued = queues && !!threadId,
+      // Each queued send has its own token, so another can follow it
+      // before it comes back.
+      clientToken = queued ? crypto.randomUUID() : token;
+    // Queued, it shows in the queue at once and the box is free again.
+    if (queued) {
+      setSent((s) => [...s, { threadId, token: clientToken, text: words }]);
+      setText("");
+    } else setPending(true);
     setError(null);
     try {
       const r = await sendAgentMessage(
         ws,
         {
           ...(threadId ? { threadId } : {}),
-          text: text.trim(),
+          text: words,
           ...(context ? { pageContext: context } : {}),
-          clientToken: token,
+          clientToken,
         },
         activeSection(location.pathname) ?? "none",
       );
-      setText("");
-      setToken(crypto.randomUUID());
+      if (queued)
+        setSent((s) =>
+          s.map((m) =>
+            m.token === clientToken ? { ...m, turnId: r.turn.id } : m,
+          ),
+        );
+      else {
+        setText("");
+        setToken(crypto.randomUUID());
+      }
       void recordQuestionAsked();
       onSent(r.thread.id);
     } catch (e) {
+      // Nothing was queued: the message goes back in the box, or, once the
+      // box is another thread's, a toast says so.
+      if (queued) {
+        if (!mounted.current)
+          notify("A message you queued in another thread wasn’t sent.", true);
+        setSent((s) => s.filter((m) => m.token !== clientToken));
+        setText((t) => (t.trim() ? `${words}\n${t}` : words));
+      }
       setError(e);
       // Nothing was queued: read whether its helper runs again.
       if (agentRefusal(e) === "FOUNDRY_AGENT_HOST_OFFLINE")
@@ -1437,8 +1642,10 @@ export function Composer({
           queryKey: agentQueries.runtime(ws).queryKey,
         });
     } finally {
-      sending.current = false;
-      setPending(false);
+      if (!queued) {
+        sending.current = false;
+        setPending(false);
+      }
     }
   };
   const caption: ReactNode = checkFailed ? (
@@ -1455,9 +1662,7 @@ export function Composer({
     </span>
   ) : tooLong ? (
     `${length - MAX_MESSAGE} characters too long.`
-  ) : busy ? (
-    "You can send once Founder has finished."
-  ) : // Nothing to say while idle; the line keeps its height so nothing jumps.
+  ) : // Nothing to say otherwise; the line keeps its height so nothing jumps.
   null;
   return (
     <form
@@ -1469,6 +1674,12 @@ export function Composer({
         void submit();
       }}
     >
+      <MessageQueue
+        key={threadId}
+        threadId={threadId}
+        queue={queue}
+        composer={input}
+      />
       <div className="ag-frame">
         <div
           className="ag-box"
@@ -1485,9 +1696,8 @@ export function Composer({
             maxRows={8}
             value={text}
             placeholder={
-              // While a turn runs, the caption says when it can be sent.
-              live
-                ? "Founder is working…"
+              queues
+                ? "Queue a message…"
                 : (placeholder ??
                   (grantee
                     ? "Ask about the data shared with you…"
@@ -1505,27 +1715,28 @@ export function Composer({
               }
             }}
           />
-          {live ? (
-            <button
-              type="button"
-              className="ag-send"
-              aria-label="Stop"
-              title="Stop"
-              onClick={async () => {
-                await cancelAgentTurn(ws, live.id).catch(() => undefined);
-                await qc.invalidateQueries({
-                  queryKey: [ws, "agent", "thread", threadId],
-                });
-              }}
-            >
-              <Square size={13} fill="currentColor" aria-hidden />
-            </button>
-          ) : (
+          <span className="ag-sends">
+            {live && (
+              <button
+                type="button"
+                className="ag-send ag-stop"
+                aria-label="Stop"
+                title="Stop"
+                onClick={async () => {
+                  await cancelAgentTurn(ws, live.id).catch(() => undefined);
+                  await qc.invalidateQueries({
+                    queryKey: [ws, "agent", "thread", threadId],
+                  });
+                }}
+              >
+                <Square size={13} fill="currentColor" aria-hidden />
+              </button>
+            )}
             <button
               type="submit"
               className="ag-send"
               aria-label="Send"
-              title="Send"
+              title={queues ? "Queue" : "Send"}
               disabled={blocked || pending}
             >
               {pending ? (
@@ -1534,7 +1745,7 @@ export function Composer({
                 <ArrowUp size={17} aria-hidden />
               )}
             </button>
-          )}
+          </span>
         </div>
         {(context || model) && (
           <div className="ag-strip">
@@ -1564,7 +1775,9 @@ export function Composer({
       <AiRefusal action="Founder" error={error} ready={modelReady}>
         {!!error && (
           <p className="ag-status is-error" role="alert">
-            {agentRefusal(error) !== "FOUNDRY_AGENT_HOST_OFFLINE" ? (
+            {agentRefusal(error) === "FOUNDRY_AGENT_QUEUE_FULL" ? (
+              `Up to ${MAX_QUEUED} messages can wait; remove one or wait for Founder.`
+            ) : agentRefusal(error) !== "FOUNDRY_AGENT_HOST_OFFLINE" ? (
               sentence((error as Error).message)
             ) : hostState === "unpaired" ? (
               <SettingsLinked
@@ -1586,57 +1799,8 @@ export function Composer({
 }
 
 /**
- * A textarea that grows with its text from `minRows` to `maxRows` lines,
- * then scrolls down, never sideways (promptHeight): Founder's composer's
- * and the Analyst's. It sets its own height, so a long placeholder (a
- * suggestion previewed) never moves the page.
- */
-export function PromptInput({
-  value,
-  minRows,
-  maxRows,
-  inputRef,
-  ...rest
-}: {
-  value: string;
-  minRows: number;
-  maxRows: number;
-  inputRef: RefObject<HTMLTextAreaElement | null>;
-} & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "rows">) {
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const fit = () => {
-      const style = getComputedStyle(el);
-      el.style.height = "auto";
-      const { height, scrolls } = promptHeight({
-        line: parseFloat(style.lineHeight) || 22,
-        padding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
-        content: el.scrollHeight,
-        minRows,
-        maxRows,
-      });
-      el.style.height = `${height}px`;
-      el.style.overflowY = scrolls ? "auto" : "hidden";
-    };
-    fit();
-    if (typeof ResizeObserver === "undefined") return;
-    // A new width rewraps the text.
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (width === el.clientWidth) return;
-      width = el.clientWidth;
-      fit();
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [value, minRows, maxRows]);
-  return <textarea {...rest} ref={inputRef} rows={minRows} value={value} />;
-}
-
-/**
  * "Looking at: <ontology> / <load>" or "<dashboard>", or "Making a new
- * workflow" (for an ontology, a suggestion's), named from what the app has
+ * agent" (for an ontology, a suggestion's), named from what the app has
  * read.
  */
 function PageChip({
@@ -1651,7 +1815,7 @@ function PageChip({
     return (
       <span className="ag-looking">
         <Eye size={13} aria-hidden />
-        <span className="ag-looking-text">Making a new workflow</span>
+        <span className="ag-looking-text">Making a new agent</span>
         <DropChip onDrop={onDrop} />
       </span>
     );
@@ -1704,7 +1868,7 @@ function NamedChip({
       <Eye size={13} aria-hidden />
       <span className="ag-looking-text">
         {context.newAutomation
-          ? `Making a new workflow for ${name}`
+          ? `Making a new agent for ${name}`
           : `Looking at: ${name}${
               context.loadId
                 ? ` / ${load ? `${loadVersion(load)} load` : "a load"}`

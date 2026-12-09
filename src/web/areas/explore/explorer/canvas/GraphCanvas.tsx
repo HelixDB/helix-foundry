@@ -11,6 +11,7 @@ import {
 
 import { cn } from "../ui";
 
+import { subscribeFont } from "../../../../shell/font";
 import { subscribeTheme } from "../../../../shell/theme";
 import { CANVAS_THEME } from "../lib/theme";
 import type { GraphData, GraphNode, Selection } from "../lib/types";
@@ -1447,27 +1448,30 @@ export function GraphCanvas(props: GraphCanvasProps) {
     };
   }, [layout]);
 
-  // Canvas text uses the app's Helix Mono, not a generic face.
+  // Canvas text uses the app's text face (--hf-font-sans: Helix Mono, or
+  // Geist where this browser chose it), not a generic one, and follows a
+  // switch at once and again once the new face has loaded.
   useEffect(() => {
     const read = () => {
-      const mono = getComputedStyle(document.body)
-        .getPropertyValue("--font-helix-mono")
-        .trim();
-      fontRef.current = mono
-        ? `${mono}, ui-monospace, monospace`
-        : getComputedStyle(document.body).fontFamily ||
-          "ui-monospace, monospace";
+      fontRef.current =
+        getComputedStyle(document.body)
+          .getPropertyValue("--hf-font-sans")
+          .trim() ||
+        getComputedStyle(document.body).fontFamily ||
+        "ui-monospace, monospace";
       measureRef.current.clear();
       requestFrame();
     };
     read();
+    const unsubscribe = subscribeFont(read);
     const fonts = typeof document !== "undefined" ? document.fonts : undefined;
-    if (!fonts) return;
+    if (!fonts) return unsubscribe;
     let active = true;
     fonts.ready.then(() => active && read()).catch(() => {});
     fonts.addEventListener?.("loadingdone", read);
     return () => {
       active = false;
+      unsubscribe();
       fonts.removeEventListener?.("loadingdone", read);
     };
   }, [requestFrame]);

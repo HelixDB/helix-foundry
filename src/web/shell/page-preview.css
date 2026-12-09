@@ -1,0 +1,100 @@
+/* A section's page preview (page-preview.tsx): a card beside the sidebar's
+   link, in the top layer, its head (the section and what a click does) over
+   the page in miniature, a 1280x800 page drawn at 360px. The whole card is
+   one link. */
+.hf-preview {
+  position: fixed;
+  inset: auto;
+  z-index: 60;
+  width: 374px;
+  margin: 0;
+  padding: 0 6px 6px;
+  overflow: visible;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+  color: var(--hf-text);
+  box-shadow: var(--hf-shadow-3);
+  font-family: var(--hf-font-sans);
+  -webkit-font-smoothing: antialiased;
+  transform-origin: left center;
+  animation: hf-preview-in 120ms var(--hf-ease);
+  transition: border-color var(--hf-duration) var(--hf-ease);
+}
+.hf-preview:hover {
+  border-color: var(--hf-border-strong);
+}
+@keyframes hf-preview-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-preview {
+    animation: none;
+    transition: none;
+  }
+}
+.hf-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 6px;
+  font-size: var(--hf-text-base);
+  line-height: 1;
+}
+.hf-preview-head svg {
+  flex: none;
+  color: var(--hf-text-2);
+}
+.hf-preview-name {
+  flex: none;
+  font-weight: 600;
+}
+.hf-preview-hint {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The page's window: nothing in it scrolls (clip, not hidden), takes the
+   pointer or the focus. */
+.hf-preview-frame {
+  position: relative;
+  width: 360px;
+  height: 225px;
+  overflow: clip;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+  background: var(--hf-bg);
+  pointer-events: none;
+  user-select: none;
+}
+/* The virtual page: a desk's, with nothing above the shell, and a viewport
+   its own height, so a page that fills the viewport fills it. */
+.hf-preview .hf-preview-page {
+  --hf-shell-top: 0px;
+  --hf-viewport-height: 800px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1280px;
+  height: 800px;
+  min-height: 0;
+  overflow: clip;
+  transform-origin: 0 0;
+}
+.hf-preview-note {
+  padding: var(--hf-space-4);
+  color: var(--hf-muted);
+}
+.hf-preview-link {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}

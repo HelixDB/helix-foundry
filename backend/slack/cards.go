@@ -420,42 +420,42 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 			does:  "Its public link stops showing anything at once, for everyone who has it."}
 	}),
 	"create_workflow": view(func(d agent.CreateAutomationDisplay) cardView {
-		return cardView{title: "Set up the workflow “" + d.Name + "”", run: "Create and turn on",
+		return cardView{title: "Set up the agent “" + d.Name + "”", run: "Create and turn on",
 			facts:   []fact{{"Name", "“" + d.Name + "” (as Founder wrote it)"}},
-			does:    "Saves this workflow and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
-			cost:    "Its Founder steps spend the workspace’s workflows budget.",
+			does:    "Saves this agent and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
+			cost:    "Its Founder steps spend the workspace’s agents budget.",
 			caution: stepsInFoundry, inFoundry: true}
 	}),
 	"update_workflow": view(func(d agent.UpdateAutomationDisplay) cardView {
-		out := cardView{title: "Change the workflow " + quoted(d.Automation.Ref), run: "Save",
-			facts: []fact{{"Workflow", automationText(d.Automation)}},
-			does:  "Saves these changes to the workflow. Its steps don’t change, so this approves nothing."}
+		out := cardView{title: "Change the agent " + quoted(d.Automation.Ref), run: "Save",
+			facts: []fact{{"Agent", automationText(d.Automation)}},
+			does:  "Saves these changes to the agent. Its steps don’t change, so this approves nothing."}
 		if d.Name != nil {
 			out.facts = append(out.facts, fact{"New name", "“" + *d.Name + "”"})
 		}
 		if d.Steps {
-			out.does, out.caution, out.inFoundry = "Saves these changes to the workflow, and the click that runs it approves its steps.", stepsInFoundry, true
+			out.does, out.caution, out.inFoundry = "Saves these changes to the agent, and the click that runs it approves its steps.", stepsInFoundry, true
 		}
 		return out
 	}),
 	"pause_workflow": view(func(d agent.AutomationDisplay) cardView {
-		return cardView{title: "Pause the workflow " + quoted(d.Automation.Ref), run: "Pause",
-			facts: []fact{{"Workflow", automationText(d.Automation)}},
+		return cardView{title: "Pause the agent " + quoted(d.Automation.Ref), run: "Pause",
+			facts: []fact{{"Agent", automationText(d.Automation)}},
 			does:  "It stops running when it would start. A run already going finishes."}
 	}),
 	"resume_workflow": view(func(d agent.AutomationDisplay) cardView {
-		return cardView{title: "Turn the workflow " + quoted(d.Automation.Ref) + " back on", run: "Turn on",
-			facts: []fact{{"Workflow", automationText(d.Automation)}},
+		return cardView{title: "Turn the agent " + quoted(d.Automation.Ref) + " back on", run: "Turn on",
+			facts: []fact{{"Agent", automationText(d.Automation)}},
 			does:  "It runs again each time it starts, from now on."}
 	}),
 	"delete_workflow": view(func(d agent.AutomationDisplay) cardView {
-		return cardView{title: "Delete the workflow " + quoted(d.Automation.Ref), run: "Delete",
-			facts: []fact{{"Workflow", automationText(d.Automation)}},
-			does:  "Deletes the workflow and its runs. Nothing it already did is undone."}
+		return cardView{title: "Delete the agent " + quoted(d.Automation.Ref), run: "Delete",
+			facts: []fact{{"Agent", automationText(d.Automation)}},
+			does:  "Deletes the agent and its runs. Nothing it already did is undone."}
 	}),
 	"run_workflow": view(func(d agent.AutomationDisplay) cardView {
-		return cardView{title: "Run the workflow " + quoted(d.Automation.Ref) + " now", run: "Run now",
-			facts: []fact{{"Workflow", automationText(d.Automation)}},
+		return cardView{title: "Run the agent " + quoted(d.Automation.Ref) + " now", run: "Run now",
+			facts: []fact{{"Agent", automationText(d.Automation)}},
 			does:  "Runs its approved steps once, now, as you."}
 	}),
 	"set_assistant_runtime": view(func(d agent.AssistantRuntimeDisplay) cardView {
@@ -787,12 +787,12 @@ var proposalTitles = map[string]string{
 	"pin_dashboard":       "Pin or unpin a dashboard",
 	"publish_dashboard":   "Publish a dashboard at a public link",
 	"unpublish_dashboard": "Unpublish a dashboard",
-	"create_workflow":     "Set up a workflow",
-	"update_workflow":     "Change a workflow",
-	"pause_workflow":      "Pause a workflow",
-	"resume_workflow":     "Turn a workflow back on",
-	"delete_workflow":     "Delete a workflow",
-	"run_workflow":        "Run a workflow now",
+	"create_workflow":     "Set up an agent",
+	"update_workflow":     "Change an agent",
+	"pause_workflow":      "Pause an agent",
+	"resume_workflow":     "Turn an agent back on",
+	"delete_workflow":     "Delete an agent",
+	"run_workflow":        "Run an agent now",
 }
 
 // Proposal draws a bot's proposal in its thread, for everyone in it: its

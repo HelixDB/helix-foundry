@@ -38,6 +38,11 @@ var documentKinds = map[string]struct {
 		keys: map[string][]string{"sites": {"site_id"}, "drives": {"drive_id"}, "files": {"file_id"}, "users": {"user_id"},
 			"groups": {"group_id"}, "group_members": {"group_id", "member_id"}}},
 	"sharepoint_server": {settings: json.RawMessage(`{}`), keys: map[string][]string{"documents": {"external_id"}}},
+	// Its association tables are keyed by their two ids and type_id.
+	"hubspot": {settings: json.RawMessage(`{}`), keys: map[string][]string{
+		"contacts": {"id"}, "companies": {"id"}, "deals": {"id"}, "tickets": {"id"}, "tasks": {"id"}, "notes": {"id"},
+		"emails": {"id"}, "calls": {"id"}, "meetings": {"id"}, "products": {"id"}, "line_items": {"id"}, "quotes": {"id"},
+		"owners": {"id"}, "pipelines": {"object_type", "pipeline_id"}, "pipeline_stages": {"object_type", "pipeline_id", "stage_id"}}},
 }
 
 // streamProblems lists what keeps streams from being synced: a stream the

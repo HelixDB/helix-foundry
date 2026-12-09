@@ -330,9 +330,9 @@ func ParseSpec(raw []byte) (Spec, error) {
 	case w.V != SpecVersion:
 		return Spec{}, fmt.Errorf("the spec's v is %d; this Foundry reads v %d", w.V, SpecVersion)
 	case len(w.Nodes) < 2 || len(w.Nodes) > MaxNodes:
-		return Spec{}, fmt.Errorf("a workflow has a trigger and at least one step, at most %d nodes in all, not %d", MaxNodes, len(w.Nodes))
+		return Spec{}, fmt.Errorf("an agent has a trigger and at least one step, at most %d nodes in all, not %d", MaxNodes, len(w.Nodes))
 	case len(w.Edges) > MaxEdges:
-		return Spec{}, fmt.Errorf("a workflow has at most %d edges, not %d", MaxEdges, len(w.Edges))
+		return Spec{}, fmt.Errorf("an agent has at most %d edges, not %d", MaxEdges, len(w.Edges))
 	}
 	s := Spec{}
 	for _, wn := range w.Nodes {
@@ -358,7 +358,7 @@ func ParseSpec(raw []byte) (Spec, error) {
 func (s *Spec) check() error {
 	triggers := slices.DeleteFunc(s.Nodes(), func(n Node) bool { return n.Kind() != KindTrigger })
 	if len(triggers) != 1 {
-		return fmt.Errorf("a workflow has exactly one trigger, not %d", len(triggers))
+		return fmt.Errorf("an agent has exactly one trigger, not %d", len(triggers))
 	}
 	seen := map[[2]string]bool{}
 	for _, e := range s.edges {
@@ -373,7 +373,7 @@ func (s *Spec) check() error {
 		case e.From == e.To:
 			return fmt.Errorf("node %s has an edge to itself", e.From)
 		case to.Kind() == KindTrigger:
-			return fmt.Errorf("the trigger %s starts the workflow: no edge goes into it", e.To)
+			return fmt.Errorf("the trigger %s starts the agent: no edge goes into it", e.To)
 		case seen[[2]string{e.From, e.To}]:
 			return fmt.Errorf("two edges go from %s to %s", e.From, e.To)
 		case from.Kind() == KindCondition && e.Branch != BranchTrue && e.Branch != BranchFalse:
@@ -472,7 +472,7 @@ func (s Spec) topological(trigger string) ([]string, error) {
 			continue
 		}
 		if s.reaches(trigger, n.ID) {
-			return nil, fmt.Errorf("node %s is in a cycle: a workflow's edges go one way", n.ID)
+			return nil, fmt.Errorf("node %s is in a cycle: an agent's edges go one way", n.ID)
 		}
 		return nil, fmt.Errorf("node %s isn't reached from the trigger: connect it", n.ID)
 	}

@@ -5,6 +5,7 @@ import {
   createdOntology,
   dataTree,
   expect,
+  explorer,
   file,
   makeContractsCurrent,
   mock,
@@ -17,10 +18,10 @@ import {
   chooseKeyForm,
 } from "./support/mock";
 
-// Documents in the Data explorer: sets as folders (new, renamed in place,
-// described, deleted when empty), uploads into a set by its button or a
-// drop, onto the Data page into the default set, General made for a
-// workspace with none; the Data page's list of sets saying what each holds
+// Documents in the Documents panel's tree: sets as folders (new, renamed in
+// place, described, deleted when empty), uploads into a set by its button
+// or a drop, onto the Documents page into the default set, General made
+// for a workspace with none; the Documents page's list of sets saying what each holds
 // and what reads it; a re-upload naming its folder; a document renamed in place,
 // moved and deleted from its page, which lists the ontologies that read
 // it. Then what reads them: Generate picks whole sets, starting from the
@@ -32,12 +33,12 @@ import {
 
 const O = "/ontology/ont_acme_contracts",
   R = "/ontology/ont_acme_renewals";
-// A set on the Data page: what it holds and which ontologies read it.
+// A set on the Documents page: what it holds and which ontologies read it.
 const card = (page: Page, name: string) =>
   page
     .getByRole("list", { name: "Document sets" })
     .getByRole("listitem", { name, exact: true });
-// A set (or documents/) in the Data explorer: its documents and buttons.
+// A set in the Documents panel: its documents and buttons.
 const folder = (page: Page, name: string) =>
   dataTree(page).getByRole("treeitem", { name, exact: true });
 const row = (page: Page, name: string) =>
@@ -65,7 +66,7 @@ async function load(page: Page, o: string, dialog: string) {
 }
 
 async function newSet(page: Page, name: string, description = "") {
-  await page.getByRole("button", { name: "New set" }).click();
+  await explorer(page).getByRole("button", { name: "New set" }).click();
   const dialog = page.getByRole("dialog", { name: "New document set" });
   await dialog.getByLabel("Name").fill(name);
   if (description) await dialog.getByLabel("Description").fill(description);
@@ -93,7 +94,7 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
   page,
 }) => {
   await signIn(page);
-  await page.goto("/data");
+  await page.goto("/data/documents");
   // Renewals reads General; nothing reads a new set.
   await expect(card(page, "General")).toContainText("Read by Renewals");
   await newSet(page, "Board", "Minutes of every board meeting.");
@@ -110,7 +111,7 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
     "Board\n0 documents\nNo ontology reads Board yet.\nMinutes of every board meeting.",
   );
   // Names are unique in the workspace, case and accents aside.
-  await page.getByRole("button", { name: "New set" }).click();
+  await explorer(page).getByRole("button", { name: "New set" }).click();
   const dialog = page.getByRole("dialog", { name: "New document set" });
   await dialog.getByLabel("Name").fill("Général");
   await expect(dialog).toContainText("There is a set named General already.");
@@ -146,11 +147,9 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
     { name: "q4.md", text: "# Q4\n\nInitech left.\n", type: "text/markdown" },
   ]);
   await expect(uploadCard(page, "q4.md")).toContainText("Uploaded into Board");
-  await drop(
-    page,
-    page.getByRole("heading", { level: 1, name: "Connectors" }),
-    [{ name: "notes.txt", text: "Hooli called.", type: "text/plain" }],
-  );
+  await drop(page, page.getByRole("heading", { level: 1, name: "Documents" }), [
+    { name: "notes.txt", text: "Hooli called.", type: "text/plain" },
+  ]);
   await expect(uploadCard(page, "notes.txt")).toContainText(
     "Uploaded into General",
   );
@@ -203,16 +202,16 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
   await expect(minutes.getByRole("link", { name: "q3.md" })).toHaveCount(0);
   await minutes.locator(":scope > .dt-row .dt-chevron").click();
   // The filter finds documents by name, in their set.
-  await page.getByRole("searchbox", { name: "Filter data" }).fill("q3");
+  await page.getByRole("searchbox", { name: "Filter documents" }).fill("q3");
   await expect(dataTree(page).getByRole("link")).toHaveText(["q3.md"]);
-  await page.getByRole("searchbox", { name: "Filter data" }).fill("");
+  await page.getByRole("searchbox", { name: "Filter documents" }).fill("");
 
   // A set holding documents can't be deleted; emptied, it can.
   await expect(
     minutes.getByRole("button", { name: "Delete Board minutes" }),
   ).toBeDisabled();
   for (const name of ["q3.md", "Q4 minutes.md"]) {
-    await page.goto("/data");
+    await page.goto("/data/documents");
     await folder(page, "Board minutes").getByRole("link", { name }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
     await page.getByRole("button", { name: "Move" }).click();
@@ -226,7 +225,7 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
       ),
     ).toBeVisible();
   }
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await folder(page, "Board minutes")
     .getByRole("button", { name: "Delete Board minutes" })
     .click();
@@ -247,7 +246,7 @@ test("manages sets in the Data tree, and uploads into them by button or drop", a
     .getByRole("dialog", { name: "Delete notes.txt?" })
     .getByRole("button", { name: "Delete" })
     .click();
-  await expect(page).toHaveURL(/\/data$/);
+  await expect(page).toHaveURL(/\/data\/documents$/);
   await expect(card(page, "General")).toContainText("2 documents");
   // The palette finds documents.
   await page.keyboard.press("ControlOrMeta+k");
@@ -263,15 +262,11 @@ test("drops two files with the same bytes: one is uploaded, the other says where
   page,
 }) => {
   await signIn(page);
-  await page.goto("/data");
-  await drop(
-    page,
-    page.getByRole("heading", { level: 1, name: "Connectors" }),
-    [
-      { name: "a.md", text: "# Same\n\nGlobex.\n", type: "text/markdown" },
-      { name: "b.md", text: "# Same\n\nGlobex.\n", type: "text/markdown" },
-    ],
-  );
+  await page.goto("/data/documents");
+  await drop(page, page.getByRole("heading", { level: 1, name: "Documents" }), [
+    { name: "a.md", text: "# Same\n\nGlobex.\n", type: "text/markdown" },
+    { name: "b.md", text: "# Same\n\nGlobex.\n", type: "text/markdown" },
+  ]);
   const cards = page
     .getByRole("list", { name: "Uploads" })
     .getByRole("listitem");
@@ -316,7 +311,7 @@ test("makes General for a workspace's first upload from its onboarding wizard", 
   await page.getByRole("button", { name: "Create and generate" }).click();
   await createdOntology(page);
   // Then the Data tree holds it.
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await expect(
     folder(page, "General").getByRole("link", { name: "first.md" }),
   ).toBeVisible();
@@ -348,8 +343,8 @@ test("makes General for a workspace's first upload in the Data tree, after an on
   await page.getByRole("button", { name: "Create and generate" }).click();
   await createdOntology(page);
 
-  await page.goto("/data");
-  await expect(folder(page, "Documents")).toContainText("No documents yet");
+  await page.goto("/data/documents");
+  await expect(explorer(page)).toContainText("No documents yet");
   await uploadInData(page, [file("first.md", "# First\n")]);
   await expect(uploadCard(page, "first.md")).toContainText(
     "Uploaded into General",
@@ -360,7 +355,7 @@ test("makes General for a workspace's first upload in the Data tree, after an on
   await expect(
     folder(page, "General").getByRole("link", { name: "first.md" }),
   ).toBeVisible();
-  await expect(folder(page, "Documents")).not.toContainText("No documents yet");
+  await expect(explorer(page)).not.toContainText("No documents yet");
 });
 
 test("shows a plain member the documents without changes", async ({ page }) => {
@@ -368,7 +363,7 @@ test("shows a plain member the documents without changes", async ({ page }) => {
   await uploadInData(page, [file("contract.md", CONTRACT)]);
   await page.context().clearCookies();
   await signIn(page, "alan@example.com");
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await expect(
     folder(page, "General").getByRole("link", { name: "contract.md" }),
   ).toBeVisible();
@@ -805,7 +800,7 @@ test("opens a property's quote on its span; reads only its version's sets", asyn
 
   // Moved out of its version's sets, the current load still holds it until
   // the next load drops it.
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await folder(page, "General")
     .getByRole("link", { name: "contract.md" })
     .click();
@@ -831,7 +826,7 @@ test("stores a document of a set its version reads but no route names", async ({
 }) => {
   await mock.configure({ loadStepMs: 200, ontologyStepMs: 300 });
   await signIn(page);
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await newSet(page, "Other");
   await uploadInData(
     page,

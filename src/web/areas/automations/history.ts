@@ -1,4 +1,4 @@
-// The Workflows editor's undo and redo, as pure functions over a history:
+// The Agents editor's undo and redo, as pure functions over a history:
 // what the draft was before each change (`past`, newest last) and what was
 // undone (`future`, next first). Each entry keeps its draft (null: as
 // saved), the automation it builds on (`base`, whose revision a save names)

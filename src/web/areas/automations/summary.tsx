@@ -132,7 +132,7 @@ export function Summary({
         <span className="au-summary-icon" aria-hidden>
           <Zap size={15} />
         </span>
-        <h2>{draft.name || "Untitled workflow"}</h2>
+        <h2>{draft.name || "Untitled agent"}</h2>
         {status && <StatusBadge status={status.dot} label={status.label} />}
       </div>
       {draft.description.trim() && (
@@ -420,7 +420,7 @@ export function SettingsPanel({
             variant="danger"
             onClick={() => setDeleting(true)}
           >
-            Delete workflow
+            Delete agent
           </Button>
         </section>
       )}

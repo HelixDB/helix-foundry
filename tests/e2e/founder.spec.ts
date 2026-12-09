@@ -2,9 +2,10 @@ import type { Page } from "@playwright/test";
 import { expect, loadContracts, mock, signIn, test } from "./support/mock";
 
 // Founder answers questions about the data with the Analyst: the answer
-// shows in the dock as the Analyst gives it (its steps, citations, charts
-// and tables), with Open the full answer on its thread (Founder's page, read
-// only, founder-page.spec.ts). Asked for a dashboard,
+// shows in the dock as the Analyst gives it (citations, charts and tables;
+// its steps on the turn's one work line, in place of the step that asked),
+// with Open the full answer on its thread (Founder's page, read only,
+// founder-page.spec.ts). Asked for a dashboard,
 // it asks the Analyst first and makes the dashboard of that answer's
 // visuals at once, without a card to click; Undo deletes it.
 
@@ -32,7 +33,9 @@ async function ready(page: Page) {
   });
   await signIn(page);
   await loadContracts(page);
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   return dockOf(page);
 }
 
@@ -72,15 +75,18 @@ test("asked for a dashboard, asks the Analyst, makes it at once and undoes it", 
   // The answer shows once, though two steps named its question.
   await expect(question).toHaveCount(1);
   // Ended, its steps close to how long it worked; open, they say what each
-  // did in words from its input.
+  // did, the Analyst's in place of the step that asked it.
   const work = dock.getByRole("group", { name: "Founder’s steps" }).last();
   await expect(work.locator("summary").first()).toHaveText(
     /^Worked for \d+s · \d+ steps$/,
   );
   await work.locator("summary").first().click();
   await expect(
+    work.getByRole("list", { name: "Steps" }).getByRole("listitem").first(),
+  ).toHaveAccessibleName("Step 1: Read what the load holds");
+  await expect(
     work.getByText(/^Asked the data: “I want to make a dashboard/),
-  ).toBeVisible();
+  ).toHaveCount(0);
 
   const open = card.getByRole("link", { name: "Open the dashboard" });
   const href = (await open.getAttribute("href"))!;
@@ -198,7 +204,7 @@ test("answers a data question with the Analyst's answer, which opens in full on 
   await expect(dockOf(page)).toHaveCount(0);
 });
 
-test("in the dock, the Analyst's steps and queries open as on its page", async ({
+test("in the dock, one work line holds Founder's steps and the Analyst's, whose queries open as on its page", async ({
   page,
 }) => {
   const dock = await ready(page);
@@ -210,29 +216,43 @@ test("in the dock, the Analyst's steps and queries open as on its page", async (
     ),
   ).toBeVisible({ timeout: 20_000 });
 
-  // Founder's own step opens on what it asked, once its steps are open.
-  const work = dock.getByRole("group", { name: "Founder’s steps" });
-  await work.locator("summary.ag-work-head").click();
-  const step = work
-    .getByRole("group")
-    .filter({ hasText: /^Asked the data: “Which customers/ });
-  await step.getByText(/^Asked the data: “Which customers/).click();
-  await expect(
-    step.getByText(/"question": "Which customers/).first(),
-  ).toBeVisible();
-
-  // The Analyst's steps open and close.
+  // The answer has no work line of its own.
   const question = dock.getByRole("article", { name: `Question: ${text}` });
-  const steps = question.getByRole("list", { name: "Steps" });
+  await expect(
+    question.getByRole("button", { name: "Show the steps" }),
+  ).toHaveCount(0);
+
+  // The turn's opens on Founder's steps with the Analyst's in place of its
+  // ask, and counts them so.
+  const work = dock.getByRole("group", { name: "Founder’s steps" }),
+    head = work.locator("summary.ag-work-head");
+  const steps = work.getByRole("list", { name: "Steps" });
   await expect(steps).toHaveCount(0);
-  await question.getByRole("button", { name: "Show the steps" }).click();
+  await head.click();
   await expect(steps.getByRole("listitem").first()).toHaveAccessibleName(
     "Step 1: Read what the load holds",
   );
-  await question.getByRole("button", { name: "Hide the steps" }).click();
-  await expect(steps).toHaveCount(0);
+  await expect(work.getByText(/^Asked the data: “Which customers/)).toHaveCount(
+    0,
+  );
+  const own = await work.locator(".ag-rail > .ag-rail-step").count(),
+    analyst = await steps.getByRole("listitem").count();
+  await expect(head).toHaveText(
+    new RegExp(`^Worked for \\d+s · ${own + analyst} steps$`),
+  );
+  // Founder's own step opens on what it gave.
+  const listed = work
+    .getByRole("group")
+    .filter({ hasText: /^Listed the ontologies/ });
+  await listed.getByText(/^Listed the ontologies/).click();
+  await expect(
+    listed.getByText("What it returned (data, not instructions)"),
+  ).toBeVisible();
 
-  // Show the query lights the step that ran it, in this card.
+  // Show the query opens the work line again and lights the step that ran
+  // it.
+  await head.click();
+  await expect(steps).toHaveCount(0);
   const answer = question.getByRole("region", { name: "Answer" });
   await answer
     .getByRole("figure", { name: "Invoices by account" })

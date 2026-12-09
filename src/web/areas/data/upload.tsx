@@ -15,7 +15,8 @@ import {
 import { useOntologyNames } from "../documents/sets";
 import { UploadCard, useUploads } from "../documents/uploads";
 
-// Uploading documents from a Data surface (the explorer or the Data page):
+// Uploading documents from a Data surface (the Documents panel, or the
+// Connectors and Documents pages):
 // with its Upload documents button or a set's, through a hidden file
 // chooser, or by dropping files on a set or anywhere else on the surface.
 // Files go into the set chosen, else the default one (General, created on

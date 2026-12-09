@@ -3,7 +3,7 @@
 // CompleteLink, as OAuth's PKCE does), and from then on Slack reaches the
 // install's own bot through Helix. Relay is all of it:
 //
-//   - the owner's link, which Settings › Slack drives (api.RelayLinker):
+//   - the owner's link, which Connectors › Slack drives (api.RelayLinker):
 //     its hx_rl_ token sealed in the install's directory with the
 //     connectors' keyring, never shown;
 //   - a component the install always runs (Start): idle while unlinked,
@@ -92,7 +92,7 @@ const (
 	// link's PKCE verifier with the connectors' keyring.
 	tokenContext    = "foundry-relay"
 	verifierContext = "foundry-relay-verifier"
-	// returnPath is the install's Settings › Slack, where Helix sends the
+	// returnPath is the install's Connectors › Slack, where Helix sends the
 	// owner back to: the link's redirect URI, and every install's return.
 	returnPath = "/settings/slack"
 )
@@ -139,7 +139,7 @@ type Options struct {
 	// the install (local.relay.site_url): origins.
 	Door, Site string
 	// Origin is where the owner's browser reaches this install's site
-	// (local.site_origin), whose Settings › Slack Helix sends them back to.
+	// (local.site_origin), whose Connectors › Slack Helix sends them back to.
 	Origin string
 	// Name is the install as Helix's link page names it, such as the
 	// machine's name: at most 128 bytes.
@@ -238,7 +238,7 @@ func hashHex(s string) string {
 // StartLink starts linking the install: a state and a PKCE verifier, kept
 // (sealed) for directory.RelayPendingTTL, and Helix's page asking an owner
 // or admin to link the install, by its name, to one of their workspaces,
-// sending them back to Settings › Slack with a code for the state.
+// sending them back to Connectors › Slack with a code for the state.
 func (r *Relay) StartLink(ctx context.Context) (string, error) {
 	state, err := random(32)
 	if err != nil {
@@ -294,7 +294,7 @@ func (r *Relay) CompleteLink(ctx context.Context, code, state string) error {
 	}
 	if err != nil {
 		if err := r.call(context.WithoutCancel(ctx), r.o.Door, redeemed.GetToken(), "/v1/relay/revoke", nil, nil, callFor); err != nil {
-			r.logger.Warn("revoke a relay token this install couldn't keep failed; it can be revoked in Helix's Settings › Slack", "err", err)
+			r.logger.Warn("revoke a relay token this install couldn't keep failed; it can be revoked in Helix's Connectors › Slack", "err", err)
 		}
 		return fmt.Errorf("keep the link: %w", err)
 	}
@@ -341,7 +341,7 @@ func (r *Relay) revokeForgotten(ctx context.Context) []string {
 	for _, f := range forgotten {
 		token, err := r.o.Keys.Open(f.TokenSealed, f.KeyID, tokenContext)
 		if err != nil {
-			r.logger.Warn("open a forgotten relay token failed; it can be revoked in Helix's Settings › Slack", "link_id", f.LinkID, "err", err)
+			r.logger.Warn("open a forgotten relay token failed; it can be revoked in Helix's Connectors › Slack", "link_id", f.LinkID, "err", err)
 		} else {
 			err = r.call(ctx, f.HostedOrigin, string(token), "/v1/relay/revoke", nil, nil, callFor)
 			var refused *doorError
@@ -366,7 +366,7 @@ func (r *Relay) revokeForgotten(ctx context.Context) []string {
 
 // StartSlackInstall starts adding Helix's Slack app for the local workspace
 // workspaceID: Slack's page to send the owner to, which Helix finishes and
-// sends back to Settings › Slack; store.ErrNotFound while unlinked. While a
+// sends back to Connectors › Slack; store.ErrNotFound while unlinked. While a
 // link the install forgot still waits to be revoked at the same Helix, it
 // starts nothing: Helix would take the install for the old link's.
 func (r *Relay) StartSlackInstall(ctx context.Context, workspaceID string) (string, error) {
@@ -586,7 +586,7 @@ func (r *Relay) forget(ctx context.Context, linkID string) {
 	if l, err := r.o.Directory.RelayLink(ctx); err != nil || l.LinkID != linkID {
 		return
 	}
-	r.logger.Warn("Helix refused the relay token: the install is unlinked; its owner links it again in Settings › Slack")
+	r.logger.Warn("Helix refused the relay token: the install is unlinked; its owner links it again in Connectors › Slack")
 	if _, err := r.o.Directory.UnlinkRelay(ctx); err != nil && !errors.Is(err, store.ErrNotFound) {
 		r.logger.Warn("forget the revoked relay link failed", "err", err)
 		return

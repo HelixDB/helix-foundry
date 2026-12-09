@@ -53,7 +53,7 @@ import { discover, kinds, prepare } from "./data-sources";
 // connector deleted under its sign-in ends it: Authorize is SIGN_IN_ENDED,
 // and Finish fails it unavailable. Every kind Pipes signs in to does
 // (GitHub, Linear, Slack, Notion, PostHog, Cal.com, Stripe, Google
-// Workspace, Attio), with only the settings a sign-in has: a PostHog
+// Workspace, Attio, HubSpot), with only the settings a sign-in has: a PostHog
 // anywhere but US Cloud is refused, and so is a Google subject. Signed in,
 // GitHub reads where Helix Foundry is installed: a named repository whose
 // name ends in /missing is one it can't see, which connects anyway with a
@@ -111,6 +111,11 @@ const PROVIDERS = {
   attio: {
     name: "Attio",
     reads: "read your workspace's records, lists, notes, tasks and members",
+    identity: (w: Who) => w.team,
+  },
+  hubspot: {
+    name: "HubSpot",
+    reads: "read your account's CRM records and activities",
     identity: (w: Who) => w.team,
   },
 };

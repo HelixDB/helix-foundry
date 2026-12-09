@@ -59,6 +59,9 @@ type Hosts struct {
 	Databases ports.Databases
 	Cfg       config.AssistantConfig
 	Now       func() time.Time
+	// Titles titles a chat once its first turn ends done, on the
+	// workspace's own model provider when it has one; nil titles none.
+	Titles *Titler
 }
 
 // HostOnlineFor is how recently a helper must have called to count as
@@ -728,7 +731,9 @@ func hostFailureText(runtime model.FoundryAgentRuntime, f HostFailed) (string, b
 	return "", false
 }
 
-// end shows the turn's Finished event and settles it, spending nothing.
+// end shows the turn's Finished event and settles it, spending nothing. A
+// message's turn that ended done is titled (Titles) after the helper's
+// call returns, so the helper never waits on the title's model.
 func (h *Hosts) end(ctx context.Context, turn *model.FoundryAgentTurn, workerID string, steps int, f Finished) error {
 	if err := h.event(ctx, turn.ID, workerID, f); err != nil {
 		return err
@@ -737,6 +742,9 @@ func (h *Hosts) end(ctx context.Context, turn *model.FoundryAgentTurn, workerID 
 	err := h.DB.SettleFoundryAgentTurn(ctx, turn.ID, workerID, outcome)
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return ErrLost
+	}
+	if err == nil && h.Titles != nil && outcome.Status == model.FoundryAgentTurnDone && turn.Kind == model.FoundryAgentTurnMessage {
+		go h.Titles.Write(context.WithoutCancel(ctx), turn)
 	}
 	return err
 }

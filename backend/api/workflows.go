@@ -130,7 +130,7 @@ func (s *Service) DeleteFoundryWorkflow(ctx context.Context, req *foundryv1.Dele
 		return nil, status.Error(codes.NotFound, "use case not found")
 	case errors.Is(err, foundrystore.ErrAutomationWorkflow):
 		return nil, foundryPrecondition(o.WorkspaceID, reasonWorkflowOfAutomation,
-			"this use case records a workflow's runs: it goes only once the workflow is deleted, and stays as history after")
+			"this use case records an agent's runs: it goes only once the agent is deleted, and stays as history after")
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "delete use case: %v", err)
 	}
@@ -169,7 +169,7 @@ func (s *Service) StartFoundryWorkflowRun(ctx context.Context, req *foundryv1.St
 	}
 	if w.Automation != nil {
 		return nil, foundryPrecondition(o.WorkspaceID, reasonWorkflowOfAutomation,
-			"this use case records a workflow's runs, which Foundry starts as the workflow runs")
+			"this use case records an agent's runs, which Foundry starts as the agent runs")
 	}
 	if token == "" {
 		token = id.New()
@@ -267,7 +267,7 @@ func (s *Service) FinishFoundryWorkflowRun(ctx context.Context, req *foundryv1.F
 	switch {
 	case r.AutomationRunID != nil:
 		return nil, foundryPrecondition(o.WorkspaceID, reasonWorkflowOfAutomation,
-			"this run records a workflow's run, which Foundry finishes when that run ends")
+			"this run records an agent's run, which Foundry finishes when that run ends")
 	case r.Finished != nil && r.Finished.Output == output && (input == nil || sameText(r.Input, input)):
 		return s.foundryWorkflowRunResponse(ctx, o.ID, r.WorkflowID, r.ID)
 	case r.Finished != nil:

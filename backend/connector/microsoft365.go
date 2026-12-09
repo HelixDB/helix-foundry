@@ -18,13 +18,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
 	"golang.org/x/time/rate"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -58,9 +55,6 @@ const (
 const (
 	// m365Scope asks for every application permission the app was granted.
 	m365Scope = "https://graph.microsoft.com/.default"
-	// m365TokenMargin is how much of a token's life must be left for a
-	// request to use it: Entra's app tokens live 60 to 90 minutes.
-	m365TokenMargin = 5 * time.Minute
 	// m365MaxPages bounds one listing; past it the read fails rather than
 	// publish a part.
 	m365MaxPages = 100_000
@@ -101,9 +95,6 @@ var m365DocsSkipped = promauto.NewCounter(prometheus.CounterOpts{
 })
 
 var (
-	// m365TenantRE is a directory (tenant) ID or one of its domains.
-	m365TenantRE = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)$`)
-	m365GUIDRE   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// m365SiteIDRE is a site's Graph id: its host, site collection id and web id.
 	m365SiteIDRE = regexp.MustCompile(`^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$`)
 )
@@ -197,9 +188,8 @@ type Microsoft365Settings struct {
 // touching the network. Sites are stored as https://<host><path>, lower
 // case, or as a Graph site id, each once.
 func (k *m365Kind) Prepare(src Source) (json.RawMessage, error) {
-	secret := strings.TrimSpace(src.Secret)
-	if len(secret) < 16 || len(secret) > 256 || strings.ContainsFunc(secret, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return nil, invalid("paste the client secret's value (not its ID) from the app registration's Certificates & secrets")
+	if err := entraSecretShape(src.Secret); err != nil {
+		return nil, err
 	}
 	var s Microsoft365Settings
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
@@ -208,10 +198,10 @@ func (k *m365Kind) Prepare(src Source) (json.RawMessage, error) {
 		return nil, invalid("this connector takes only its tenant ID, client ID, client secret, sites, and whether it reads OneDrive and Teams")
 	}
 	s.TenantID, s.ClientID = strings.ToLower(strings.TrimSpace(s.TenantID)), strings.ToLower(strings.TrimSpace(s.ClientID))
-	if !m365TenantRE.MatchString(s.TenantID) {
+	if !entraTenantRE.MatchString(s.TenantID) {
 		return nil, invalid("enter the directory (tenant) ID from the app registration's Overview")
 	}
-	if !m365GUIDRE.MatchString(s.ClientID) {
+	if !entraGUIDRE.MatchString(s.ClientID) {
 		return nil, invalid("enter the application (client) ID from the app registration's Overview")
 	}
 	sites := []string{}
@@ -273,13 +263,7 @@ func (k *m365Kind) Target(settings json.RawMessage) (string, error) {
 
 // Hint is the client secret's first three characters, as the Entra admin
 // center shows a secret's value.
-func (k *m365Kind) Hint(secret string) string {
-	secret = strings.TrimSpace(secret)
-	if len(secret) < 16 {
-		return "…"
-	}
-	return secret[:3] + "…"
-}
+func (k *m365Kind) Hint(secret string) string { return entraSecretHint(secret) }
 
 // Streams are the sites' files, the OneDrives' when the settings read them,
 // and Teams' conversations when they read Teams.
@@ -299,16 +283,12 @@ func (k *m365Kind) Streams(src Source) []Stream {
 }
 
 // m365Client is one read's requests as the app, paced together, under one
-// token it takes when first used and again near its expiry or when Graph
-// refuses it.
+// sign-in (entraApp).
 type m365Client struct {
 	k        *m365Kind
 	settings Microsoft365Settings
-	exchange *clientcredentials.Config
+	app      *entraApp
 	pace     *rate.Limiter
-
-	mu    sync.Mutex
-	token *oauth2.Token
 }
 
 func (k *m365Kind) client(src Source) (*m365Client, error) {
@@ -316,70 +296,13 @@ func (k *m365Kind) client(src Source) (*m365Client, error) {
 	if err := json.Unmarshal(src.Settings, &s); err != nil || s.TenantID == "" || s.ClientID == "" {
 		return nil, invalid("Microsoft 365 settings are malformed")
 	}
-	return &m365Client{k: k, settings: s, pace: rate.NewLimiter(rate.Every(m365Interval), 1), exchange: &clientcredentials.Config{
-		ClientID: s.ClientID, ClientSecret: strings.TrimSpace(src.Secret), Scopes: []string{m365Scope},
-		TokenURL: k.login + "/" + m365Escape(s.TenantID) + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
-	}}, nil
+	return &m365Client{k: k, settings: s, pace: rate.NewLimiter(rate.Every(m365Interval), 1),
+		app: newEntraApp("Microsoft 365", k.login, k.http, s.TenantID, s.ClientID, src.Secret, m365Scope)}, nil
 }
 
-// tokenFor is the app's access token, a new one in place of rejected, the
-// token Graph refused, if that is the one held. The exchange is retried on
-// no answer, a 429 or a 5xx.
+// tokenFor is the app's access token (entraApp.tokenFor).
 func (c *m365Client) tokenFor(ctx context.Context, rejected string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != nil && c.token.AccessToken != rejected && (c.token.Expiry.IsZero() || time.Until(c.token.Expiry) > m365TokenMargin) {
-		return c.token.AccessToken, nil
-	}
-	exchange := context.WithValue(ctx, oauth2.HTTPClient, c.k.http)
-	for attempt := 0; ; attempt++ {
-		token, err := c.exchange.Token(exchange)
-		if err == nil {
-			c.token = token
-			return token.AccessToken, nil
-		}
-		var answer *oauth2.RetrieveError
-		answered := errors.As(err, &answer)
-		switch {
-		case ctx.Err() != nil:
-			return "", ctx.Err()
-		case answered && answer.Response.StatusCode != http.StatusTooManyRequests && answer.Response.StatusCode < 500:
-			return "", c.tokenRefusal(answer)
-		case attempt == maxRetries:
-			return "", refused(err, "could not reach Microsoft's sign-in service; try again")
-		}
-		retryAfter := ""
-		if answered {
-			retryAfter = answer.Response.Header.Get("Retry-After")
-		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(retryBackoff(attempt, retryAfter)):
-		}
-	}
-}
-
-// tokenRefusal says why Entra refused the app a token, by the AADSTS code
-// its error_description starts with. A wrong or expired client secret is the
-// credential rejected; a tenant or app Entra doesn't know is the settings'.
-func (c *m365Client) tokenRefusal(answer *oauth2.RetrieveError) error {
-	code, _, _ := strings.Cut(answer.ErrorDescription, ":")
-	switch code {
-	case "AADSTS90002", "AADSTS900023", "AADSTS90023":
-		return refused(nil, "Microsoft has no tenant %s; check the directory (tenant) ID", c.settings.TenantID)
-	case "AADSTS700016":
-		return refused(nil, "tenant %s has no app with client ID %s; check the application (client) ID", c.settings.TenantID, c.settings.ClientID)
-	case "AADSTS7000222":
-		return rejectedCredential("Microsoft 365", nil, "this client secret has expired; add a new one to the app registration and paste its value")
-	case "AADSTS7000215", "AADSTS7000216":
-		return rejectedCredential("Microsoft 365", nil, "Microsoft rejected this client secret; paste the secret's value, not its ID")
-	}
-	if answer.ErrorCode == "invalid_client" {
-		return rejectedCredential("Microsoft 365", nil, "Microsoft rejected this client secret; check it and paste it again")
-	}
-	return refused(answer, "Microsoft refused the app a token (%s); check its tenant ID, client ID and client secret",
-		cmp.Or(code, answer.ErrorCode, answer.Response.Status))
+	return c.app.tokenFor(ctx, rejected)
 }
 
 // do sends one request to Graph, paced, with the token each attempt holds:

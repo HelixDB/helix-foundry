@@ -129,6 +129,7 @@ const (
 	FoundryService_DeleteFoundryAgentThread_FullMethodName              = "/helix.foundry.v1.FoundryService/DeleteFoundryAgentThread"
 	FoundryService_ListFoundryAgentTurnEvents_FullMethodName            = "/helix.foundry.v1.FoundryService/ListFoundryAgentTurnEvents"
 	FoundryService_CancelFoundryAgentTurn_FullMethodName                = "/helix.foundry.v1.FoundryService/CancelFoundryAgentTurn"
+	FoundryService_EditFoundryAgentTurn_FullMethodName                  = "/helix.foundry.v1.FoundryService/EditFoundryAgentTurn"
 	FoundryService_ExecuteFoundryAgentAction_FullMethodName             = "/helix.foundry.v1.FoundryService/ExecuteFoundryAgentAction"
 	FoundryService_RefreshFoundryAgentAction_FullMethodName             = "/helix.foundry.v1.FoundryService/RefreshFoundryAgentAction"
 	FoundryService_DismissFoundryAgentAction_FullMethodName             = "/helix.foundry.v1.FoundryService/DismissFoundryAgentAction"
@@ -414,6 +415,8 @@ type FoundryServiceClient interface {
 	DeleteFoundryAgentThread(ctx context.Context, in *DeleteFoundryAgentThreadRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	ListFoundryAgentTurnEvents(ctx context.Context, in *ListFoundryAgentTurnEventsRequest, opts ...grpc.CallOption) (*ListFoundryAgentTurnEventsResponse, error)
 	CancelFoundryAgentTurn(ctx context.Context, in *CancelFoundryAgentTurnRequest, opts ...grpc.CallOption) (*FoundryAgentTurnResponse, error)
+	// A held turn's new text: a message waiting its turn in its thread.
+	EditFoundryAgentTurn(ctx context.Context, in *EditFoundryAgentTurnRequest, opts ...grpc.CallOption) (*FoundryAgentTurnResponse, error)
 	ExecuteFoundryAgentAction(ctx context.Context, in *ExecuteFoundryAgentActionRequest, opts ...grpc.CallOption) (*FoundryAgentActionResponse, error)
 	RefreshFoundryAgentAction(ctx context.Context, in *RefreshFoundryAgentActionRequest, opts ...grpc.CallOption) (*FoundryAgentActionResponse, error)
 	DismissFoundryAgentAction(ctx context.Context, in *DismissFoundryAgentActionRequest, opts ...grpc.CallOption) (*FoundryAgentActionResponse, error)
@@ -1780,6 +1783,16 @@ func (c *foundryServiceClient) CancelFoundryAgentTurn(ctx context.Context, in *C
 	return out, nil
 }
 
+func (c *foundryServiceClient) EditFoundryAgentTurn(ctx context.Context, in *EditFoundryAgentTurnRequest, opts ...grpc.CallOption) (*FoundryAgentTurnResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryAgentTurnResponse)
+	err := c.cc.Invoke(ctx, FoundryService_EditFoundryAgentTurn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) ExecuteFoundryAgentAction(ctx context.Context, in *ExecuteFoundryAgentActionRequest, opts ...grpc.CallOption) (*FoundryAgentActionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryAgentActionResponse)
@@ -2657,6 +2670,8 @@ type FoundryServiceServer interface {
 	DeleteFoundryAgentThread(context.Context, *DeleteFoundryAgentThreadRequest) (*emptypb.Empty, error)
 	ListFoundryAgentTurnEvents(context.Context, *ListFoundryAgentTurnEventsRequest) (*ListFoundryAgentTurnEventsResponse, error)
 	CancelFoundryAgentTurn(context.Context, *CancelFoundryAgentTurnRequest) (*FoundryAgentTurnResponse, error)
+	// A held turn's new text: a message waiting its turn in its thread.
+	EditFoundryAgentTurn(context.Context, *EditFoundryAgentTurnRequest) (*FoundryAgentTurnResponse, error)
 	ExecuteFoundryAgentAction(context.Context, *ExecuteFoundryAgentActionRequest) (*FoundryAgentActionResponse, error)
 	RefreshFoundryAgentAction(context.Context, *RefreshFoundryAgentActionRequest) (*FoundryAgentActionResponse, error)
 	DismissFoundryAgentAction(context.Context, *DismissFoundryAgentActionRequest) (*FoundryAgentActionResponse, error)
@@ -3258,6 +3273,9 @@ func (UnimplementedFoundryServiceServer) ListFoundryAgentTurnEvents(context.Cont
 }
 func (UnimplementedFoundryServiceServer) CancelFoundryAgentTurn(context.Context, *CancelFoundryAgentTurnRequest) (*FoundryAgentTurnResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryAgentTurn not implemented")
+}
+func (UnimplementedFoundryServiceServer) EditFoundryAgentTurn(context.Context, *EditFoundryAgentTurnRequest) (*FoundryAgentTurnResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method EditFoundryAgentTurn not implemented")
 }
 func (UnimplementedFoundryServiceServer) ExecuteFoundryAgentAction(context.Context, *ExecuteFoundryAgentActionRequest) (*FoundryAgentActionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ExecuteFoundryAgentAction not implemented")
@@ -5439,6 +5457,24 @@ func _FoundryService_CancelFoundryAgentTurn_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_EditFoundryAgentTurn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EditFoundryAgentTurnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).EditFoundryAgentTurn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_EditFoundryAgentTurn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).EditFoundryAgentTurn(ctx, req.(*EditFoundryAgentTurnRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_ExecuteFoundryAgentAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ExecuteFoundryAgentActionRequest)
 	if err := dec(in); err != nil {
@@ -7069,6 +7105,10 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelFoundryAgentTurn",
 			Handler:    _FoundryService_CancelFoundryAgentTurn_Handler,
+		},
+		{
+			MethodName: "EditFoundryAgentTurn",
+			Handler:    _FoundryService_EditFoundryAgentTurn_Handler,
 		},
 		{
 			MethodName: "ExecuteFoundryAgentAction",

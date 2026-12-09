@@ -59,8 +59,8 @@ message FoundryCatalogPlan {
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-  // google, databuddy, attio, salesforce, atlassian, microsoft365, postgres,
-  // mysql, s3, sqlserver, snowflake or events.
+  // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -303,6 +303,17 @@ message AttioConnectorConfig {
   string api_key = 1;
 }
 
+// HubSpotConnectorConfig reads a HubSpot account's CRM: contacts,
+// companies, deals, tickets, tasks, products, line items, quotes and custom
+// objects, the associations between them, owners and pipelines, and notes,
+// emails, calls and meetings (each also a Markdown document), as far as the
+// token's scopes allow.
+message HubSpotConnectorConfig {
+  // HubSpot service key or private app access token (pat-<region>-…), made
+  // with read scopes; write-only.
+  string api_key = 1;
+}
+
 // SnowflakeConnectorConfig reads one Snowflake database's tables through
 // the SQL API, as a user signing in with an RSA key pair, on the warehouse
 // named: every read spends its credits.
@@ -326,6 +337,102 @@ message SnowflakeConnectorConfig {
   // timestamp, date or integer); a change sync reads only rows past the
   // column's last value.
   map<string, string> cursor_columns = 9;
+}
+
+// SapHanaConnectorConfig reads SAP HANA or SAP HANA Cloud tables over SQL
+// (the hdb protocol), as a database user with a password: the schemas'
+// column and row tables, followed by cursor columns.
+message SapHanaConnectorConfig {
+  // The SQL endpoint's host: SAP HANA Cloud's
+  // <instance>.hana.<region>.hanacloud.ondemand.com, or an on-premises
+  // server's name.
+  string host = 1;
+  // 0 means 443, SAP HANA Cloud's. An on-premises tenant database's SQL
+  // port is 3<instance>15 or 3<instance>41.
+  int32 port = 2;
+  string user = 3;
+  // Write-only.
+  string password = 4;
+  // Schemas to read; empty reads every schema with a table the user can
+  // read, but SAP's own.
+  repeated string schemas = 5;
+  // Tables to sync, as SCHEMA.TABLE; empty means every table.
+  repeated string tables = 6;
+  // No TLS: refused for SAP HANA Cloud, which requires it.
+  bool disable_tls = 7;
+  // PEM bundle trusted besides the system roots.
+  string ca = 8;
+  // SCHEMA.TABLE to the column its application updates on every write (a
+  // timestamp, date or integer); a change sync reads only rows past the
+  // column's last value.
+  map<string, string> cursor_columns = 9;
+}
+
+// ClickHouseConnectorConfig reads tables of a ClickHouse server, self-hosted
+// or ClickHouse Cloud, over its HTTP interface. ClickHouse enforces no key: a
+// table whose engine merges rows by their sorting key (ReplacingMergeTree,
+// CollapsingMergeTree, SummingMergeTree, AggregatingMergeTree, …) is read
+// with FINAL and keyed by its sorting and partition key columns; any other
+// has a key only when key_columns names one.
+message ClickHouseConnectorConfig {
+  // The server's host name; its URL (https://<service>.clickhouse.cloud:8443)
+  // is taken too, its scheme setting TLS and its port the port.
+  string host = 1;
+  // 0 means 8443 with TLS, 8123 without.
+  int32 port = 2;
+  string user = 3;
+  // Write-only.
+  string password = 4;
+  // Databases to read; empty reads every database the user can see but
+  // ClickHouse's own.
+  repeated string databases = 5;
+  // Tables to sync, as DATABASE.TABLE; empty means every table.
+  repeated string tables = 6;
+  bool disable_tls = 7;
+  // PEM bundle trusted besides the system roots.
+  string ca = 8;
+  // DATABASE.TABLE to the column its application sets on every write (a
+  // DateTime, DateTime64, Date or integer); a change sync reads only rows
+  // past the column's last value. The table needs a key.
+  map<string, string> cursor_columns = 9;
+  // DATABASE.TABLE to the columns that tell its rows apart, in place of the
+  // key its engine gives it, or none.
+  map<string, ClickHouseKeyColumns> key_columns = 10;
+}
+
+message ClickHouseKeyColumns {
+  repeated string columns = 1;
+}
+
+// MongoDBConnectorConfig reads the collections of a MongoDB deployment
+// (self-hosted or Atlas) as tables, one per DATABASE.COLLECTION keyed by
+// _id, its columns the top-level fields of a sample of its documents.
+message MongoDBConnectorConfig {
+  // mongodb:// or mongodb+srv:// connection string. A password in it is
+  // taken out and kept as the password: the stored string, and every
+  // response, has none, and only the options Helix reads are kept.
+  string connection_string = 1;
+  // The user's password; write-only. Empty takes the connection string's,
+  // or on an update keeps the stored one.
+  string password = 2;
+  // Databases to read; empty reads the connection string's database when it
+  // names one, else every database the user may read.
+  repeated string databases = 3;
+  // Collections to sync, as DATABASE.COLLECTION; empty means every collection.
+  repeated string tables = 4;
+  // DATABASE.COLLECTION to a top-level field its application sets on every
+  // write (dates, timestamps or integers): where no change stream follows
+  // it, a change sync reads only documents past the field's last value.
+  map<string, string> cursor_fields = 5;
+  // Documents a collection's columns are inferred from, the first and last
+  // half by _id: 100 to 10,000; 0 means 1,000.
+  int32 sample_size = 6;
+  // PEM bundle trusted besides the system roots; needs TLS.
+  string ca = 7;
+  // Output only: the deployment is a replica set or sharded cluster whose
+  // change streams the user may open, so plans with log capture follow its
+  // collections by them.
+  bool change_streams = 8;
 }
 
 // SalesforceConnectorConfig reads a Salesforce org through the REST API,
@@ -394,6 +501,54 @@ message Microsoft365ConnectorConfig {
   bool teams = 6;
 }
 
+// RedshiftConnectorConfig reads one schema of an Amazon Redshift database,
+// a provisioned cluster's or a Serverless workgroup's, over its PostgreSQL
+// wire protocol with TLS verified against Amazon's certificate authorities.
+// It signs in as a database user with a password, or through the
+// customer's IAM role, which Foundry assumes with the workspace's external
+// ID (the kind carries the s3 kind's S3ConnectorSetup) to get temporary
+// database credentials. A table with a cursor column is followed by change
+// reads; every other table is read in full.
+message RedshiftConnectorConfig {
+  // The cluster's or workgroup's endpoint, without its port or database:
+  // <cluster>.<id>.<region>.redshift.amazonaws.com or
+  // <workgroup>.<account>.<region>.redshift-serverless.amazonaws.com. An
+  // IAM role needs one of these, which name the cluster or workgroup and
+  // its region; a password takes any host, such as a custom domain.
+  string host = 1;
+  // 0 means 5439.
+  int32 port = 2;
+  string database = 3;
+  // Empty means public.
+  string schema = 4;
+  oneof auth {
+    RedshiftPasswordAuth password = 5;
+    RedshiftRoleAuth role = 6;
+  }
+  // Tables to sync; empty means every table.
+  repeated string tables = 7;
+  // Table to the column its application updates on every write (a
+  // timestamp, date or integer); a change sync reads only rows past the
+  // column's last value.
+  map<string, string> cursor_columns = 8;
+}
+
+// RedshiftPasswordAuth signs in as a database user.
+message RedshiftPasswordAuth {
+  string user = 1;
+  // Write-only.
+  string password = 2;
+}
+
+// RedshiftRoleAuth signs in through an IAM role the customer's account
+// holds, which trusts Helix's connector role with the workspace's external
+// ID and may call redshift:GetClusterCredentialsWithIAM (a cluster) or
+// redshift-serverless:GetCredentials (a workgroup). Redshift signs it in
+// as the database user IAMR:<role name>.
+message RedshiftRoleAuth {
+  string role_arn = 1;
+}
+
 // SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,
 // Subscription Edition) that the customer's Helix Gateway pushes to Foundry
 // through the foundry-events door with the connection's send tokens
@@ -403,6 +558,71 @@ message SharePointServerConnectorConfig {
   // What its documents are, for people and Foundry's agent: its set's
   // description; at most 1000 characters.
   string description = 1;
+}
+
+// DatabricksConnectorConfig reads Unity Catalog tables through a Databricks
+// SQL warehouse's Statement Execution API, signed in as a service principal
+// with OAuth (its client ID and OAuth secret) or with a personal access
+// token, on the warehouse named: every read spends its DBUs. Names are
+// Unity Catalog's, folded to lower case as it stores them.
+message DatabricksConnectorConfig {
+  // The workspace URL, https://<workspace>.cloud.databricks.com (or
+  // adb-….azuredatabricks.net, ….gcp.databricks.com); stored as its host.
+  string workspace_url = 1;
+  // The SQL warehouse's ID; its HTTP path (/sql/1.0/warehouses/<id>) is
+  // taken too.
+  string warehouse_id = 2;
+  oneof auth {
+    DatabricksOAuth oauth = 3;
+    DatabricksTokenAuth token = 4;
+  }
+  // Catalogs read through their information_schema; at least one, at most 10.
+  repeated string catalogs = 5;
+  // Schemas to read, as CATALOG.SCHEMA; a catalog none is named in is read
+  // whole. With one catalog, SCHEMA alone is taken.
+  repeated string schemas = 6;
+  // Tables to sync, as CATALOG.SCHEMA.TABLE; empty means every table. With
+  // one catalog, SCHEMA.TABLE is taken.
+  repeated string tables = 7;
+  // CATALOG.SCHEMA.TABLE to the column its application updates on every
+  // write (a timestamp, date or integer); a change sync reads only rows
+  // past the column's last value.
+  map<string, string> cursor_columns = 8;
+}
+
+// DatabricksOAuth signs in as a service principal, OAuth machine-to-machine.
+message DatabricksOAuth {
+  // The service principal's client ID (its application ID), a UUID.
+  string client_id = 1;
+  // An OAuth secret of the service principal, with the sql scope;
+  // write-only.
+  string client_secret = 2;
+}
+
+// DatabricksTokenAuth signs in with a personal access token.
+message DatabricksTokenAuth {
+  // Write-only.
+  string token = 1;
+}
+
+// BigQueryConnectorConfig reads tables of one Google Cloud project's
+// BigQuery datasets as a service account, with query jobs that run in, and
+// are billed to, the project.
+message BigQueryConnectorConfig {
+  // The service account's JSON key; write-only. The account needs BigQuery
+  // Data Viewer on the datasets and BigQuery Job User on the project.
+  string service_account_key = 1;
+  // Project ID holding the datasets, where the queries run; empty takes the
+  // key's project_id.
+  string project = 2;
+  // Dataset IDs to read; empty reads every dataset the account can see.
+  repeated string datasets = 3;
+  // Tables to sync, as DATASET.TABLE; empty means every table.
+  repeated string tables = 4;
+  // DATASET.TABLE to the column its application sets on every write (a
+  // TIMESTAMP, DATETIME, DATE or INT64); a change sync reads only rows past
+  // the column's last value.
+  map<string, string> cursor_columns = 5;
 }
 
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
@@ -431,6 +651,64 @@ message EventSourceField {
   string type = 2;
 }
 
+// OracleConnectorConfig reads tables of an Oracle Database (12c and later,
+// on premises or Autonomous) over Oracle Net, as a database user signing in
+// with a password: TCPS (TLS) by default, verified without a wallet.
+message OracleConnectorConfig {
+  string host = 1;
+  // 0 means 1521.
+  int32 port = 2;
+  // The database service: a pluggable database's (FREEPDB1, ORCLPDB1) or
+  // an Autonomous Database's (<name>_low.adb.oraclecloud.com).
+  string service_name = 3;
+  string user = 4;
+  // Write-only.
+  string password = 5;
+  // Schemas (owners) to read; empty reads every schema the user can read
+  // tables of, except Oracle's own.
+  repeated string schemas = 6;
+  // Tables to sync, as SCHEMA.TABLE; empty means every table.
+  repeated string tables = 7;
+  // TCP without TLS: the password is still never sent (Oracle's O5LOGON),
+  // but the rows are not encrypted.
+  bool disable_tls = 8;
+  // PEM bundle trusted besides the system roots.
+  string ca = 9;
+  // The server certificate's subject DN (CN=db.example.com,O=Acme,C=US),
+  // checked in place of the host name, as Oracle's SSL_SERVER_CERT_DN: for a
+  // certificate that names no host, as orapki makes them. Empty checks the
+  // host name.
+  string server_cert_dn = 10;
+  // SCHEMA.TABLE to the column its application updates on every write (a
+  // DATE, TIMESTAMP or NUMBER); a change sync reads only rows past the
+  // column's last value.
+  map<string, string> cursor_columns = 11;
+}
+
+// PowerBIConnectorConfig reads Power BI semantic models as the customer's
+// own Entra app registration (a service principal, signed in with its
+// client secret) through the Power BI REST API: the models of the
+// workspaces the app was added to, each model table's rows through DAX
+// queries (Execute Queries), and the models and their measures (with their
+// DAX, never evaluated) as two tables of their own. Every sync reads every
+// table in full, at most once an hour.
+message PowerBIConnectorConfig {
+  // The app registration's directory (tenant) ID, or one of the tenant's domains.
+  string tenant_id = 1;
+  // The app registration's application (client) ID.
+  string client_id = 2;
+  // A client secret's value, from the app registration's Certificates &
+  // secrets; write-only.
+  string client_secret = 3;
+  // The workspaces read, by ID (or their address in Power BI); none reads
+  // every workspace the app is in.
+  repeated string workspaces = 4;
+  // Tables to sync, as the connection names them
+  // (<model>__<model id's first 8>.<table>, semantic_models, measures);
+  // empty means every table.
+  repeated string tables = 5;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -457,6 +735,15 @@ message ConnectorConfig {
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
+    RedshiftConnectorConfig redshift = 25;
+    DatabricksConnectorConfig databricks = 26;
+    OracleConnectorConfig oracle = 27;
+    SapHanaConnectorConfig sap_hana = 28;
+    BigQueryConnectorConfig bigquery = 29;
+    ClickHouseConnectorConfig clickhouse = 30;
+    MongoDBConnectorConfig mongodb = 31;
+    PowerBIConnectorConfig powerbi = 32;
+    HubSpotConnectorConfig hubspot = 33;
   }
 }
 
@@ -3237,15 +3524,20 @@ message FoundryAgentPageContext {
 // FoundryAgentThread is a conversation with the Assistant, private to its user.
 message FoundryAgentThread {
   string id = 1;
-  // The first message's start.
+  // A short title the workspace's extraction model writes once its first
+  // turn ends done; until then, or when no model can, the first message's
+  // start.
   string title = 2;
   // api (Foundry's own worker), claude_code or codex.
   string runtime = 3;
   google.protobuf.Timestamp created_at = 4;
+  // Its last activity: a turn sent, or a turn ending.
   google.protobuf.Timestamp updated_at = 5;
   // Where it was started: Foundry's site (UNSPECIFIED) or Slack, by its
   // first turn's surface.
   FoundryAgentSurface surface = 6;
+  // A turn of it is queued or running; held turns don't count.
+  bool live = 7;
 }
 
 // FoundryAgentRuntime is where a local install's Assistant runs a
@@ -3327,7 +3619,9 @@ message FoundryAgentTurn {
   // The action an action_result turn goes on from.
   string action_id = 5;
   FoundryAgentPageContext page_context = 6;
-  // queued, running, done, failed or cancelled.
+  // held, queued, running, done, failed or cancelled. held: a message sent
+  // while its thread was busy, waiting its turn; the oldest is queued once
+  // the thread is free.
   string status = 7;
   string error = 8;
   int64 usd_micros = 9;

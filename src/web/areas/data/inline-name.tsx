@@ -3,12 +3,12 @@ import { Link } from "react-router-dom";
 import { Pencil } from "lucide-react";
 import { useWorkspace } from "../../ui";
 
-// A name in the Data explorer that owners and admins rename in place, as
+// A name in the Documents panel's tree that owners and admins rename in place, as
 // helix-foundry's suggested ontology renames a type: the pencil (or F2 on
 // its row) swaps the name for a field, Enter or leaving it saves, Escape
 // cancels, and the focus goes back to its row. While the new name saves it
-// shows, so the old one doesn't flash back. Folders, connections, document
-// sets and documents all use it. A name that links covers its row, and
+// shows, so the old one doesn't flash back. Document sets and documents use
+// it. A name that links covers its row, and
 // takes no Tab stop of its own: its row's treeitem does, and Enter on it
 // follows the link.
 

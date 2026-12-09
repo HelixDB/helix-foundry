@@ -106,8 +106,12 @@ func TestFoundryAgentSendAndClaim(t *testing.T) {
 	ctx := context.Background()
 	f := newAgentFixture(t, "send")
 	require.NoError(t, f.send(1, 0))
-	// One live turn a thread.
-	assert.Equal(t, model.FoundryAgentThreadBusy, refusal(t, f.send(2, 1)))
+	// One live turn a thread: the next message waits held.
+	require.NoError(t, f.send(2, 1))
+	held, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, f.turnID(2))
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentTurnHeld, held.Status)
+	assert.Nil(t, held.FinishedAt)
 	// Another user's thread isn't found.
 	other := &model.FoundryAgentTurn{ID: f.turnID(9), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: model.AgentPerson{UserID: "user-eve"},
 		Kind: model.FoundryAgentTurnMessage, Input: "hi", MaxUSDMicros: 500_000}
@@ -143,12 +147,13 @@ func TestFoundryAgentSendAndClaim(t *testing.T) {
 
 	// The same client token is the same send.
 	assert.ErrorIs(t, f.send(1, 1), store.ErrConflict)
-	// The thread is idle again; the next message joins it.
-	require.NoError(t, f.send(2, 1))
+	// The thread is free again: the held message is queued, after it.
 	turns, err := f.db.ListFoundryAgentTurns(ctx, f.threadID(1), 10)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
 	assert.Equal(t, f.turnID(1), turns[0].ID, "oldest first")
+	assert.Equal(t, model.FoundryAgentTurnQueued, turns[1].Status)
+	assert.Equal(t, f.turnID(2), f.claimed(t).ID, "the worker claims it")
 
 	threads, next, err := f.db.ListFoundryAgentThreads(ctx, f.workspaceID, agentPerson, nil, "", 10)
 	require.NoError(t, err)
@@ -263,8 +268,8 @@ func TestFoundryAgentActions(t *testing.T) {
 	assert.Equal(t, model.FoundryAgentActionExecuting, running.Status)
 	_, err = f.db.ClaimFoundryAgentAction(ctx, f.workspaceID, agentUser, a.ID, a.PayloadHash)
 	assert.Equal(t, model.FoundryAgentNotPrepared, refusal(t, err), "a double click runs once")
-	// A send waits for the click.
-	assert.Equal(t, model.FoundryAgentThreadBusy, refusal(t, f.send(2, 1)))
+	// A send waits for the click, held.
+	require.NoError(t, f.send(2, 1))
 
 	next := &model.FoundryAgentTurn{ID: f.turnID(3), WorkspaceID: f.workspaceID, ThreadID: turn.ThreadID, Principal: agentPerson,
 		Kind: model.FoundryAgentTurnActionResult, Input: a.ID, MaxUSDMicros: 500_000}
@@ -276,6 +281,17 @@ func TestFoundryAgentActions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.FoundryAgentTurnQueued, queued.Status)
 	assert.Equal(t, 1, queued.LastSeq)
+	// The held message waits for the action's result, then follows it.
+	held, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, f.turnID(2))
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentTurnHeld, held.Status)
+	f.settle(t, f.claimed(t))
+	turns, err := f.db.ListFoundryAgentTurns(ctx, turn.ThreadID, 10)
+	require.NoError(t, err)
+	require.Len(t, turns, 3)
+	assert.Equal(t, []string{turn.ID, next.ID, f.turnID(2)}, []string{turns[0].ID, turns[1].ID, turns[2].ID},
+		"the held message takes its place once it is queued")
+	assert.Equal(t, model.FoundryAgentTurnQueued, turns[2].Status)
 
 	// Refresh and dismiss: the expired card comes back, then is dismissed.
 	redrawn := json.RawMessage(`{"ontology":{"id":"o1","name":"Renamed"}}`)
@@ -486,9 +502,12 @@ VALUES (?, ?, ?, ?, 'api', 'message', 'message 2', 'queued', 'send-2', 1)`, f.tu
 	})
 	require.NoError(t, changed)
 	assert.ErrorIs(t, sent, store.ErrConflict)
-	// Another message while the turn is live is still refused as busy.
-	assert.Equal(t, model.FoundryAgentThreadBusy, refusal(t, f.send(3, 1)))
-	_, err := f.db.GetFoundryAgentTurnByClientToken(ctx, f.workspaceID, agentPerson, "send-2")
+	// Another message while the turn is live waits held.
+	require.NoError(t, f.send(3, 1))
+	third, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, f.turnID(3))
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentTurnHeld, third.Status)
+	_, err = f.db.GetFoundryAgentTurnByClientToken(ctx, f.workspaceID, agentPerson, "send-2")
 	require.NoError(t, err)
 }
 
@@ -971,4 +990,231 @@ func TestFoundryAgentThreadsKeepFillsAPage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none)
 	assert.Empty(t, next, "every row read")
+}
+
+// status reads turn n's status.
+func (f agentFixture) status(t *testing.T, n int) model.FoundryAgentTurnStatus {
+	t.Helper()
+	turn, err := f.db.GetFoundryAgentTurn(context.Background(), f.workspaceID, f.turnID(n))
+	require.NoError(t, err)
+	return turn.Status
+}
+
+// A site message to a busy thread waits held, at most 5 of them; each can be
+// edited and cancelled while held, the oldest is queued once the thread is
+// free, the thread reads live while a turn is queued or running, and every
+// end is its last activity.
+func TestFoundryAgentHeldTurns(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "held")
+	require.NoError(t, f.send(1, 0))
+	thread := func() *model.FoundryAgentThread {
+		t.Helper()
+		th, err := f.db.GetFoundryAgentThread(ctx, f.workspaceID, f.threadID(1))
+		require.NoError(t, err)
+		return th
+	}
+	assert.True(t, thread().Live, "a queued turn is live")
+	first := f.claimed(t)
+	for n := 2; n <= 6; n++ {
+		require.NoError(t, f.send(n, 1))
+		assert.Equal(t, model.FoundryAgentTurnHeld, f.status(t, n))
+	}
+	assert.Equal(t, model.FoundryAgentQueueFull, refusal(t, f.send(7, 1)))
+	// A Slack message and answers wait for the thread themselves.
+	slack := &model.FoundryAgentTurn{ID: f.turnID(8), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: agentPerson,
+		Kind: model.FoundryAgentTurnMessage, Surface: model.FoundryAgentSurfaceSlack, Input: "from Slack", MaxUSDMicros: 500_000}
+	assert.Equal(t, model.FoundryAgentThreadBusy, refusal(t, f.db.CreateFoundryAgentTurn(ctx, slack, nil, f.limits(), nil)))
+
+	// Edits: a held turn only, and only its principal's.
+	edited, err := f.db.EditFoundryAgentTurn(ctx, f.workspaceID, agentPerson, f.turnID(2), "message 2, edited")
+	require.NoError(t, err)
+	assert.Equal(t, "message 2, edited", edited.Input)
+	assert.Equal(t, model.FoundryAgentTurnHeld, edited.Status)
+	_, err = f.db.EditFoundryAgentTurn(ctx, f.workspaceID, agentPerson, first.ID, "too late")
+	assert.Equal(t, model.FoundryAgentTurnNotHeld, refusal(t, err))
+	_, err = f.db.EditFoundryAgentTurn(ctx, f.workspaceID, model.AgentPerson{UserID: "user-eve"}, f.turnID(2), "mine")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.db.EditFoundryAgentTurn(ctx, f.workspaceID, agentPerson, f.turnID(2), "  ")
+	assert.Error(t, err)
+
+	// Cancelling a held turn leaves the live one running.
+	cancelled, err := f.db.CancelFoundryAgentTurn(ctx, f.workspaceID, agentPerson, f.turnID(3))
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentTurnCancelled, cancelled.Status)
+	assert.NotNil(t, cancelled.FinishedAt)
+	assert.Zero(t, cancelled.Spend.USDMicros)
+	require.NoError(t, f.db.RenewFoundryAgentTurnLease(ctx, first.ID, "w1", time.Minute), "the live turn runs on")
+	_, err = f.db.EditFoundryAgentTurn(ctx, f.workspaceID, agentPerson, f.turnID(3), "back")
+	assert.Equal(t, model.FoundryAgentTurnNotHeld, refusal(t, err))
+	require.NoError(t, f.send(7, 1), "a cancelled one makes room")
+
+	// The live turn ends: the oldest held turn is queued, the others wait.
+	before := thread().UpdatedAt
+	f.settle(t, first)
+	after := thread()
+	assert.True(t, after.UpdatedAt.After(before), "an end is the thread's last activity")
+	assert.True(t, after.Live, "the held turn queued is live")
+	for n, want := range map[int]model.FoundryAgentTurnStatus{2: model.FoundryAgentTurnQueued, 3: model.FoundryAgentTurnCancelled,
+		4: model.FoundryAgentTurnHeld, 5: model.FoundryAgentTurnHeld, 6: model.FoundryAgentTurnHeld, 7: model.FoundryAgentTurnHeld} {
+		assert.Equal(t, want, f.status(t, n), "turn %d", n)
+	}
+	listed, _, err := f.db.ListFoundryAgentThreads(ctx, f.workspaceID, agentPerson, nil, "", 10)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.True(t, listed[0].Live)
+	assert.Equal(t, after.UpdatedAt, listed[0].UpdatedAt)
+
+	// Cancelling the live turn queues the next held one.
+	_, err = f.db.CancelFoundryAgentTurn(ctx, f.workspaceID, agentPerson, f.turnID(2))
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentTurnQueued, f.status(t, 4))
+	// A turn the month can't fit fails at its claim and queues the next,
+	// which the same claim finds and fails in turn, until none waits.
+	claim := f.claim()
+	claim.Limits.CapMicros = 1
+	failed, err := f.db.ClaimFoundryAgentTurn(ctx, "w1", claim)
+	require.NoError(t, err)
+	assert.Nil(t, failed)
+	for n := 4; n <= 7; n++ {
+		assert.Equal(t, model.FoundryAgentTurnFailed, f.status(t, n), "turn %d", n)
+	}
+	assert.False(t, thread().Live)
+
+	// Deleting a thread cancels its held turns with it.
+	require.NoError(t, f.send(9, 1))
+	require.NoError(t, f.send(10, 1))
+	assert.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 10))
+	require.NoError(t, f.db.DeleteFoundryAgentThread(ctx, f.workspaceID, agentPerson, f.threadID(1)))
+	assert.Equal(t, model.FoundryAgentTurnCancelled, f.status(t, 9))
+	assert.Equal(t, model.FoundryAgentTurnCancelled, f.status(t, 10))
+}
+
+// A click that ends with no continuation frees its thread: the held
+// message is queued.
+func TestFoundryAgentHeldTurnFollowsAClick(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "heldclick")
+	require.NoError(t, f.send(1, 0))
+	turn := f.claimed(t)
+	a, err := f.prepare(turn, 1, time.Now().Add(5*time.Minute))
+	require.NoError(t, err)
+	f.settle(t, turn)
+	_, err = f.db.ClaimFoundryAgentAction(ctx, f.workspaceID, agentUser, a.ID, a.PayloadHash)
+	require.NoError(t, err)
+	require.NoError(t, f.send(2, 1))
+	assert.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 2))
+	require.NoError(t, f.db.FinishFoundryAgentAction(ctx, a.ID, model.FoundryAgentActionEnd{Status: model.FoundryAgentActionFailed, Error: "no"}, nil, nil))
+	assert.Equal(t, model.FoundryAgentTurnQueued, f.status(t, 2))
+}
+
+// A click whose run stopped without finishing (a restart) leaves its
+// held message waiting until the sweep, once the click has run too long,
+// ends it unknown and queues the message; a click still running keeps it.
+func TestFoundryAgentSweepWakesHeldBehindAStoppedClick(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "heldsweep")
+	require.NoError(t, f.send(1, 0))
+	turn := f.claimed(t)
+	a, err := f.prepare(turn, 1, time.Now().Add(5*time.Minute))
+	require.NoError(t, err)
+	f.settle(t, turn)
+	_, err = f.db.ClaimFoundryAgentAction(ctx, f.workspaceID, agentUser, a.ID, a.PayloadHash)
+	require.NoError(t, err)
+	require.NoError(t, f.send(2, 1))
+	require.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 2))
+	sweep := func() int64 {
+		t.Helper()
+		n, err := f.db.WakeHeldFoundryAgentThreads(ctx, time.Now().Add(-model.FoundryAgentExecutingFor))
+		require.NoError(t, err)
+		return n
+	}
+	assert.Zero(t, sweep(), "a message held just now waits")
+	_, err = testDB.Exec(`UPDATE foundry_agent_turns SET created_at = NOW(6) - INTERVAL 3 MINUTE WHERE id=?`, f.turnID(2))
+	require.NoError(t, err)
+	assert.Zero(t, sweep(), "the click may still be running")
+	assert.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 2))
+	_, err = testDB.Exec(`UPDATE foundry_agent_actions SET decided_at = NOW(6) - INTERVAL 3 MINUTE WHERE id=?`, a.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sweep())
+	assert.Equal(t, model.FoundryAgentTurnQueued, f.status(t, 2))
+	ended, err := f.db.GetFoundryAgentAction(ctx, f.workspaceID, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentActionUnknown, ended.Status)
+	assert.Zero(t, sweep(), "a thread with a live turn is left alone")
+}
+
+// A message queued behind the asking turn and removed before it started
+// never went on from the questions: they stay open.
+func TestFoundryAgentRemovedHeldTurnLeavesQuestionsOpen(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "heldask")
+	require.NoError(t, f.send(1, 0))
+	asking := f.claimed(t)
+	require.NoError(t, f.db.AskFoundryAgentQuestions(ctx, asking.ID, "w1", agentQuestions, json.RawMessage(`{"type":"questions"}`)))
+	require.NoError(t, f.send(2, 1))
+	require.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 2))
+	_, err := f.db.CancelFoundryAgentTurn(ctx, f.workspaceID, agentPerson, f.turnID(2))
+	require.NoError(t, err)
+	f.settle(t, asking)
+	answers := []agentquestion.Answer{{QuestionID: "q1", Options: []string{"Sales graph"}}}
+	require.NoError(t, f.answer(3, 1, asking.ID, answers))
+}
+
+// A held message counts toward the hour from when it was sent, not again
+// from when it was queued.
+func TestFoundryAgentHeldTurnCountsFromItsSend(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "heldhour")
+	require.NoError(t, f.send(1, 0))
+	first := f.claimed(t)
+	require.NoError(t, f.send(2, 1))
+	_, err := testDB.Exec(`UPDATE foundry_agent_turns SET created_at = NOW(6) - INTERVAL 2 HOUR, sent_at = NOW(6) - INTERVAL 2 HOUR
+WHERE workspace_id=?`, f.workspaceID)
+	require.NoError(t, err)
+	f.settle(t, first)
+	require.Equal(t, model.FoundryAgentTurnQueued, f.status(t, 2))
+	limits := f.limits()
+	limits.PerHour = 1
+	token := "send-3"
+	t3 := &model.FoundryAgentTurn{ID: f.turnID(3), WorkspaceID: f.workspaceID, ThreadID: f.threadID(3), Principal: agentPerson,
+		Kind: model.FoundryAgentTurnMessage, Input: "three", ClientToken: &token, MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, t3, &model.FoundryAgentThread{ID: f.threadID(3), WorkspaceID: f.workspaceID,
+		Principal: agentPerson, Title: "three", Runtime: model.FoundryAgentRuntimeAPI}, limits, nil))
+}
+
+// A chat is titled by its first turn only, while its title is the one it
+// started with.
+func TestFoundryAgentThreadTitle(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "title")
+	require.NoError(t, f.send(1, 0))
+	f.settle(t, f.claimed(t))
+	require.NoError(t, f.send(2, 1))
+
+	th, err := f.db.FoundryAgentThreadToTitle(ctx, f.workspaceID, f.turnID(1))
+	require.NoError(t, err)
+	assert.Equal(t, f.threadID(1), th.ID)
+	_, err = f.db.FoundryAgentThreadToTitle(ctx, f.workspaceID, f.turnID(2))
+	assert.ErrorIs(t, err, store.ErrNotFound, "not its first turn")
+	_, err = f.db.FoundryAgentThreadToTitle(ctx, id26("AWS-other"), f.turnID(1))
+	assert.ErrorIs(t, err, store.ErrNotFound, "another workspace's")
+
+	before := th.UpdatedAt
+	wrote, err := f.db.TitleFoundryAgentThread(ctx, f.workspaceID, th.ID, "Not its title", "Loads this week")
+	require.NoError(t, err)
+	assert.False(t, wrote, "a title changed meanwhile stays")
+	wrote, err = f.db.TitleFoundryAgentThread(ctx, f.workspaceID, th.ID, "Load it", "Loads this week")
+	require.NoError(t, err)
+	assert.True(t, wrote)
+	got, err := f.db.GetFoundryAgentThread(ctx, f.workspaceID, th.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Loads this week", got.Title)
+	assert.Equal(t, before, got.UpdatedAt, "a title isn't activity")
+	_, err = f.db.TitleFoundryAgentThread(ctx, f.workspaceID, th.ID, "Loads this week", " ")
+	assert.Error(t, err)
+
+	require.NoError(t, f.db.DeleteFoundryAgentThread(ctx, f.workspaceID, agentPerson, th.ID))
+	_, err = f.db.FoundryAgentThreadToTitle(ctx, f.workspaceID, f.turnID(1))
+	assert.ErrorIs(t, err, store.ErrNotFound, "a deleted thread is titled no more")
 }

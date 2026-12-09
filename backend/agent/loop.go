@@ -211,7 +211,7 @@ func (r Reach) bot() bool { return r == ReachBotSources || r == ReachBotWorkspac
 // (ReachReadOnly, and a helper's turn: Hosts.Open): a standalone install's
 // Slack users its owner allowed, and the owner's own while approving
 // changes from Slack is off.
-const readOnlyPrompt = `This conversation only reads and asks: prepare nothing, and change or make nothing, dashboards included; you have no tool that would, so what the prompt above says about actions, cards, dashboards you make and workflows doesn't apply here. When they ask for a change, tell them plainly that the install's owner makes changes in Foundry, then answer what you can by reading and asking.`
+const readOnlyPrompt = `This conversation only reads and asks: prepare nothing, and change or make nothing, dashboards included; you have no tool that would, so what the prompt above says about actions, cards, dashboards you make and agents doesn't apply here. When they ask for a change, tell them plainly that the install's owner makes changes in Foundry, then answer what you can by reading and asking.`
 
 // turnReach is the turn's Reach this attempt, for the worker's turns and a
 // helper's alike: a Slack install's bot's as its scope says now
@@ -509,7 +509,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	}
 	if step != nil && reach != ReachWorkspace {
 		// Its owner is now a restricted member, who runs no automation.
-		return out, &Failure{Message: "The workflow's owner now reads only through source grants; an owner or admin can take it over", Permanent: true}
+		return out, &Failure{Message: "The agent's owner now reads only through source grants; an owner or admin can take it over", Permanent: true}
 	}
 	if _, err := threadReach(ctx, r.DB, session, turn, reach); err != nil {
 		return out, err

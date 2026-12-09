@@ -156,6 +156,7 @@ var methods = map[string]check{
 	foundry("DeleteFoundryAgentThread"):   checkWorkspace,
 	foundry("ListFoundryAgentTurnEvents"): checkWorkspace,
 	foundry("CancelFoundryAgentTurn"):     checkWorkspace,
+	foundry("EditFoundryAgentTurn"):       checkWorkspace,
 	foundry("ExecuteFoundryAgentAction"):  checkWorkspace,
 	foundry("RefreshFoundryAgentAction"):  checkWorkspace,
 	foundry("DismissFoundryAgentAction"):  checkWorkspace,

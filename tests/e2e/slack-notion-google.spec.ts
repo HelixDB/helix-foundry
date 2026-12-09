@@ -1,23 +1,27 @@
 import type { Locator, Page } from "@playwright/test";
-import { dataTree, expect, signIn, test, chooseKeyForm } from "./support/mock";
+import {
+  addData,
+  dataTree,
+  expect,
+  pickKind,
+  signIn,
+  test,
+  chooseKeyForm,
+} from "./support/mock";
 
 // Slack, Notion and Google Workspace, each connected end to end: its
 // guide and form, the WFE's refusals and what the credential can't read,
-// then its tables, its first sync and the set of documents it writes,
-// in the Data explorer under the connection. The mock's Slack reads a
+// then its tables, its first sync and the set of documents it writes, in
+// the Documents panel's tree. The mock's Slack reads a
 // document per channel and day, Notion one per page and Google one per
 // Doc. A credential typed into a form never comes back from the BFF.
 
 // A sync runs about 2.5 s in the mock, and the page polls every 1.5 s.
 const SYNCED = { timeout: 15_000 };
 
-const dialog = (page: Page) => page.locator("dialog[open]");
 const header = (page: Page) => page.locator(".hf-page-header");
 const folder = (page: Page, name: string) =>
   dataTree(page).getByRole("treeitem", { name, exact: true });
-// A connection's row: its name says its sync's status too.
-const connection = (page: Page, name: string) =>
-  dataTree(page).getByRole("treeitem", { name: `${name}, Synced` });
 /** One of the connection page's sets. */
 const set = (page: Page, name: string) =>
   page
@@ -33,7 +37,7 @@ const detail = (page: Page, label: string) =>
 const listed = (objects: Locator) =>
   objects.locator(".table-selection > [role=listitem]");
 const runTest = (page: Page) =>
-  dialog(page).getByRole("button", { name: "Test connection" }).click();
+  addData(page).getByRole("button", { name: "Test connection" }).click();
 
 // Every /papi response body the page received, to search for credentials.
 function recordResponses(page: Page) {
@@ -46,40 +50,28 @@ function recordResponses(page: Page) {
 }
 
 async function openPicker(page: Page, kind: string) {
-  await page.goto("/data");
-  await page.getByRole("button", { name: "Add data" }).first().click();
-  await dialog(page).getByRole("button", { name: kind, exact: true }).click();
-  await expect(dialog(page)).toHaveAttribute("aria-label", kind);
+  await page.goto("/data/new");
+  await pickKind(page, kind);
+  await expect(
+    page.getByRole("heading", { level: 1, name: kind }),
+  ).toBeVisible();
   // Each signs in too, and Slack reads through Helix's Slack app: these are
   // their keys' forms.
   if (kind === "Slack")
-    await dialog(page)
+    await addData(page)
       .getByRole("radio", { name: "Use your own app’s token" })
       .click();
-  else await chooseKeyForm(dialog(page));
+  else await chooseKeyForm(addData(page));
 }
 
 /**
- * The connection's row in the Data explorer, opened: its tables, then its
- * set, which opens on its newest 50 documents.
+ * A connection's set in the Documents panel, opened on its newest 50
+ * documents.
  */
-async function openInTree(
-  page: Page,
-  name: string,
-  tables: number,
-  setName: string,
-  // Every set of the connection, in the tree's order, after its tables.
-  sets = [setName],
-) {
-  const row = connection(page, name);
-  await expect(row).toBeVisible(SYNCED);
-  await row.locator(":scope > .dt-row .dt-toggle").click();
-  await expect(row).toHaveAttribute("aria-expanded", "true");
-  const rows = row.locator(":scope > [role=group] > [role=treeitem]");
-  await expect(rows).toHaveCount(tables + sets.length);
-  for (const [i, s] of sets.entries())
-    await expect(rows.nth(tables + i)).toHaveAccessibleName(s);
-  const own = folder(page, setName);
+async function openInTree(page: Page, connection: string, setName: string) {
+  await page.goto("/data/documents");
+  const own = folder(page, `${connection} / ${setName}`);
+  await expect(own).toHaveAttribute("aria-expanded", "false");
   await own.locator(":scope > .dt-row").click();
   await expect(own).toHaveAttribute("aria-expanded", "true");
   return own;
@@ -92,7 +84,7 @@ test("connects Slack, says which scope its token lacks, and keeps a document per
   const bodies = recordResponses(page);
   await signIn(page);
   await openPicker(page, "Slack");
-  const guide = dialog(page).locator(".connection-guide");
+  const guide = addData(page).locator(".connection-guide");
   await expect(
     guide.getByRole("link", { name: "your apps in Slack" }),
   ).toHaveAttribute("href", "https://api.slack.com/apps");
@@ -104,32 +96,32 @@ test("connects Slack, says which scope its token lacks, and keeps a document per
   await expect(guide).toContainText(
     "Direct messages are never read, nor are the answers of Helix’s own Slack app.",
   );
-  const tokenField = dialog(page).getByLabel("Bot token");
+  const tokenField = addData(page).getByLabel("Bot token");
   await expect(tokenField).toHaveAttribute("placeholder", "xoxb-…");
-  await expect(dialog(page).getByLabel("Days of history")).toHaveValue("90");
+  await expect(addData(page).getByLabel("Days of history")).toHaveValue("90");
 
   // A user token is refused as the WFE refuses it, and a revoked one by
   // Slack.
   await tokenField.fill("xoxp-1234-user");
   await runTest(page);
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "enter a Slack bot token (xoxb-…)",
   );
   await tokenField.fill("xoxb-1234-bad");
   await runTest(page);
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Slack rejected this token; check it and enter it again",
   );
   // Without channels:history, the history's tables say what to add; the
   // members need only the channel lists.
   await tokenField.fill("xoxb-1234-noscope");
   await runTest(page);
-  const objects = dialog(page).getByRole("group", {
+  const objects = addData(page).getByRole("group", {
     name: "Slack objects this key can read",
   });
   await expect(listed(objects)).toHaveCount(3);
   await expect(listed(objects).last()).toContainText("channel_members");
-  const unreadable = dialog(page).locator(".dc-unavailable li");
+  const unreadable = addData(page).locator(".dc-unavailable li");
   await expect(unreadable).toHaveText(
     ["messages", "channel_days"].map(
       (t) => `${t}: add the channels:history scope to the app and reinstall it`,
@@ -138,22 +130,21 @@ test("connects Slack, says which scope its token lacks, and keeps a document per
   // An app in no channel is told how to invite it.
   await tokenField.fill("xoxb-1234-lonely");
   await runTest(page);
-  await expect(dialog(page).getByRole("list", { name: "Warnings" })).toHaveText(
+  await expect(
+    addData(page).getByRole("list", { name: "Warnings" }),
+  ).toHaveText(
     "The app is in no channels yet: invite it to each channel to sync with /invite @Foundry, then test again.",
   );
 
   await tokenField.fill(token);
-  await dialog(page).getByLabel("Days of history").fill("30");
+  await addData(page).getByLabel("Days of history").fill("30");
   await runTest(page);
   await expect(listed(objects)).toHaveCount(5);
   await expect(objects).not.toContainText("cannot read");
   await expect(
-    dialog(page).getByRole("list", { name: "Warnings" }),
+    addData(page).getByRole("list", { name: "Warnings" }),
   ).toHaveCount(0);
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(page).toHaveURL(/\/data\/connections\/conn_/);
   await expect(
@@ -169,7 +160,7 @@ test("connects Slack, says which scope its token lacks, and keeps a document per
   ).toHaveCount(5);
   await expect(set(page, "Conversations")).toContainText(/\d+ documents/);
 
-  const conversations = await openInTree(page, "Slack", 5, "Conversations");
+  const conversations = await openInTree(page, "Slack", "Conversations");
   const documents = conversations.getByRole("link");
   await expect(documents).toHaveCount(50);
   await expect(documents.first()).toHaveText(
@@ -200,46 +191,48 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   await signIn(page);
   // The Helix MCP's connector link opens Notion's form.
   await page.goto("/data?add=notion");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Notion");
-  await chooseKeyForm(dialog(page));
-  const guide = dialog(page).locator(".connection-guide");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Notion" }),
+  ).toBeVisible();
+  await chooseKeyForm(addData(page));
+  const guide = addData(page).locator(".connection-guide");
   await expect(
     guide.getByRole("link", { name: "Integrations in Notion" }),
   ).toHaveAttribute("href", "https://www.notion.so/profile/integrations");
   await expect(guide).toContainText(
     "Read user information including email addresses",
   );
-  const secretField = dialog(page).getByLabel("Integration secret");
+  const secretField = addData(page).getByLabel("Integration secret");
   await expect(secretField).toHaveAttribute("placeholder", "ntn_…");
   await secretField.fill("ntn-not-a-secret");
   await runTest(page);
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "enter a Notion integration secret (ntn_…)",
   );
   await secretField.fill("ntn_badSecret");
   await runTest(page);
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Notion rejected this secret; check it and enter it again",
   );
   await secretField.fill("ntn_emptySecret");
   await runTest(page);
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "nothing is shared with this integration yet: in Notion, add it to a page or database from its ••• menu › Connections, then test again",
   );
-  const objects = dialog(page).getByRole("group", {
+  const objects = addData(page).getByRole("group", {
     name: "Notion objects this key can read",
   });
   await secretField.fill("ntn_nousersSecret");
   await runTest(page);
   await expect(listed(objects)).toHaveCount(3);
-  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "users: turn on Read user information in the integration's capabilities",
   ]);
 
   await secretField.fill(secret);
   await runTest(page);
   await expect(listed(objects)).toHaveCount(4);
-  await expect(dialog(page).locator(".dc-unavailable")).toHaveCount(0);
+  await expect(addData(page).locator(".dc-unavailable")).toHaveCount(0);
   // A shared database is a table of its own: its columns and first rows.
   const accounts = listed(objects).filter({ hasText: "customer_accounts" });
   await accounts.getByText("Columns and preview").click();
@@ -251,10 +244,7 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   });
   await expect(preview.locator("tbody tr")).toHaveCount(5);
   await expect(preview.locator("tbody tr").first()).toContainText("Globex");
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Notion" }),
@@ -268,7 +258,7 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   ).toHaveCount(4);
   await expect(set(page, "Pages")).toContainText("60 documents");
 
-  const pages = await openInTree(page, "Notion", 4, "Pages");
+  const pages = await openInTree(page, "Notion", "Pages");
   await expect(pages.locator(":scope > .dt-row .dt-count")).toHaveText("60");
   const documents = pages.getByRole("link");
   await expect(documents).toHaveCount(50);
@@ -309,28 +299,28 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   });
   await signIn(page);
   await openPicker(page, "Google Workspace");
-  const guide = dialog(page).locator(".connection-guide");
+  const guide = addData(page).locator(".connection-guide");
   await expect(
     guide.getByRole("link", { name: "Admin console" }),
   ).toHaveAttribute("href", "https://admin.google.com");
   await expect(guide.locator("pre")).toHaveText(
     "https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/admin.directory.user.readonly",
   );
-  const keyField = dialog(page).getByLabel("Service account JSON key"),
-    subject = dialog(page).getByLabel("Acts as");
-  await expect(dialog(page).getByLabel("Days of past events")).toHaveValue(
+  const keyField = addData(page).getByLabel("Service account JSON key"),
+    subject = addData(page).getByLabel("Acts as");
+  await expect(addData(page).getByLabel("Days of past events")).toHaveValue(
     "90",
   );
   await keyField.fill('{"type": "authorized_user"}');
   await subject.fill("ada@example.com");
   await runTest(page);
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "paste the service account's JSON key",
   );
   await keyField.fill(key());
   await subject.fill("nobody@example.com");
   await runTest(page);
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Google has no user nobody@example.com, or the service account may not act as them; check the email",
   );
   // A member can't read the Directory, and a key without Calendar's scope
@@ -338,11 +328,11 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await keyField.fill(key("nocalendar@acme-data.iam.gserviceaccount.com"));
   await subject.fill("alan.member@example.com");
   await runTest(page);
-  const objects = dialog(page).getByRole("group", {
+  const objects = addData(page).getByRole("group", {
     name: "Google Workspace objects this key can read",
   });
   await expect(listed(objects)).toHaveCount(1);
-  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "users: alan.member@example.com is not an admin, so the Directory's users can't be read",
     ...["calendars", "calendar_events", "event_attendees"].map(
       (t) =>
@@ -354,10 +344,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await subject.fill("ada@example.com");
   await runTest(page);
   await expect(listed(objects)).toHaveCount(5);
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Google Workspace" }),
@@ -405,11 +392,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   ]);
 
   // The new days queued a sync; the Docs are the same once it ends.
-  const docs = await openInTree(page, "Google Workspace", 5, "Docs", [
-    "Docs",
-    "Transcripts",
-    "PDFs",
-  ]);
+  const docs = await openInTree(page, "Google Workspace", "Docs");
   await expect(docs.locator(":scope > .dt-row .dt-count")).toHaveText("14");
   await expect(docs.getByRole("link")).toHaveCount(14);
   await docs.getByRole("link", { name: "Q4 planning" }).click();
@@ -427,7 +410,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   ).toBeVisible();
   // Its meeting transcripts, the .vtt files in Drive, show as ontologies
   // read them: google.go's note of where each is, then a line a turn.
-  const transcripts = folder(page, "Transcripts");
+  const transcripts = folder(page, "Google Workspace / Transcripts");
   await transcripts.locator(":scope > .dt-row").click();
   await expect(transcripts).toHaveAttribute("aria-expanded", "true");
   await expect(transcripts.getByRole("link")).toHaveCount(4);
@@ -444,7 +427,7 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   );
   // Its PDFs are the files, read as an uploaded PDF is: a text layer's
   // pages, or why a scan can't be read.
-  const pdfs = folder(page, "PDFs");
+  const pdfs = folder(page, "Google Workspace / PDFs");
   await pdfs.locator(":scope > .dt-row").click();
   await expect(pdfs).toHaveAttribute("aria-expanded", "true");
   await expect(pdfs.getByRole("link")).toHaveCount(3);

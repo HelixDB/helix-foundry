@@ -12,9 +12,12 @@ import {
   KINDS,
   MAX_NAME_BYTES,
   configKind,
+  configKey,
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
+  cdcLine,
+  cdcMethod,
   emptyForm,
   eventCapacity,
   eventSourceLine,
@@ -26,11 +29,13 @@ import {
   formatBytes,
   gatewaySettings,
   githubRepos,
+  credentialName,
   hasCredential,
   hasTableChoice,
   isDatabase,
   isEventSource,
   isGatewaySource,
+  isHanaCloudHost,
   isKnownKind,
   isLiveSync,
   keyLabel,
@@ -42,6 +47,9 @@ import {
   picked,
   piecesSet,
   previewGrid,
+  redshiftEndpoint,
+  redshiftPermissionsPolicy,
+  redshiftRoleUser,
   referencesTo,
   relatedTables,
   rowTotal,
@@ -50,9 +58,14 @@ import {
   s3TrustPolicy,
   setHolding,
   setSpend,
+  mongodbHost,
+  mongodbSignIn,
   parseCursorColumns,
+  keyProject,
+  parseKeyColumns,
   sharepointConfig,
   sourceSummary,
+  splitRedshiftEndpoint,
   suggestedName,
   signInConfig,
   syncBadge,
@@ -61,6 +74,7 @@ import {
   textFieldChoices,
   textFieldConfirm,
   textFieldProblem,
+  noTlsLabel,
   tlsHint,
   toConfig,
   type ConnectionForm,
@@ -79,7 +93,7 @@ const connector = (c: Partial<Connector>): Connector => ({
 });
 
 describe("kinds and roles", () => {
-  it("knows the WFE's seventeen kinds, which are databases and which offer tables", () => {
+  it("knows the WFE's kinds, which are databases and which offer tables", () => {
     expect(KINDS).toEqual([
       "stripe",
       "workos",
@@ -98,18 +112,37 @@ describe("kinds and roles", () => {
       "s3",
       "sqlserver",
       "snowflake",
+      "bigquery",
+      "clickhouse",
+      "mongodb",
+      "oracle",
+      "redshift",
+      "databricks",
+      "sap_hana",
       "salesforce",
       "atlassian",
       "microsoft365",
+      "powerbi",
+      "hubspot",
       "events",
       "sharepoint_server",
     ]);
+    expect(isKnownKind("oracle")).toBe(true);
+    expect(isDatabase("oracle")).toBe(false);
+    expect(isKnownKind("redshift")).toBe(true);
+    expect(isDatabase("redshift")).toBe(false);
+    expect(isKnownKind("sap_hana")).toBe(true);
+    expect(isDatabase("sap_hana")).toBe(false);
     expect(isKnownKind("salesforce")).toBe(true);
+    expect(isKnownKind("databricks")).toBe(true);
+    expect(isDatabase("databricks")).toBe(false);
     expect(isDatabase("salesforce")).toBe(false);
     expect(isKnownKind("atlassian")).toBe(true);
     expect(isDatabase("atlassian")).toBe(false);
     expect(isKnownKind("microsoft365")).toBe(true);
     expect(isDatabase("microsoft365")).toBe(false);
+    expect(isKnownKind("powerbi")).toBe(true);
+    expect(isDatabase("powerbi")).toBe(false);
     expect(isKnownKind("databuddy")).toBe(true);
     expect(isDatabase("databuddy")).toBe(false);
     expect(isKnownKind("attio")).toBe(true);
@@ -123,18 +156,30 @@ describe("kinds and roles", () => {
     expect(isKnownKind("calcom")).toBe(true);
     expect(isKnownKind("cal_com")).toBe(false);
     expect(isDatabase("granola")).toBe(false);
-    expect(isKnownKind("hubspot")).toBe(false);
+    expect(isKnownKind("hubspot")).toBe(true);
+    expect(isDatabase("hubspot")).toBe(false);
+    expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
     expect(isDatabase("stripe")).toBe(false);
     expect(isDatabase("s3")).toBe(false);
     expect(isDatabase("sqlserver")).toBe(true);
+    expect(isDatabase("clickhouse")).toBe(false);
+    expect(isDatabase("mongodb")).toBe(false);
     expect(KINDS.filter(hasTableChoice)).toEqual([
       "postgres",
       "mysql",
       "s3",
       "sqlserver",
       "snowflake",
+      "bigquery",
+      "clickhouse",
+      "mongodb",
+      "oracle",
+      "redshift",
+      "databricks",
+      "sap_hana",
+      "powerbi",
     ]);
   });
 
@@ -160,7 +205,14 @@ describe("kinds and roles", () => {
       config:
         '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
       secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+      host: "ingest.helix-db.com",
     });
+    // The host (and port) the gateway's network must reach, without the
+    // scheme or path; none without a door.
+    expect(
+      gatewaySettings("https://ingest.dev.helix-db.com:8443/v1", "c").host,
+    ).toBe("ingest.dev.helix-db.com:8443");
+    expect(gatewaySettings("", "c").host).toBe("");
   });
 
   it("knows an API source by its kind alone", () => {
@@ -1050,18 +1102,18 @@ describe("the Data tree", () => {
   it("puts folders in the kinds' order, then kinds it doesn't list", () => {
     const folders = kindFolders(
       [
-        connector({ id: "x", kind: "hubspot" }),
+        connector({ id: "x", kind: "pipedrive" }),
         connector({ id: "a", kind: "s3" }),
         connector({ id: "b", kind: "stripe" }),
         connector({ id: "y", kind: "zendesk" }),
-        connector({ id: "z", kind: "hubspot" }),
+        connector({ id: "z", kind: "pipedrive" }),
       ],
       KINDS,
     );
     expect(ids(folders)).toEqual([
       ["stripe", ["b"]],
       ["s3", ["a"]],
-      ["hubspot", ["x", "z"]],
+      ["pipedrive", ["x", "z"]],
       ["zendesk", ["y"]],
     ]);
     // Kinds without a connector have no folder, and nothing gives none.
@@ -1344,6 +1396,26 @@ describe("credential forms", () => {
     });
   });
 
+  // An edit with a table choice names the credential to enter again, as
+  // its field is labelled.
+  it("names each kind's credential to enter before a test", () => {
+    expect(credentialName(emptyForm("oracle"))).toBe("the password");
+    expect(credentialName(emptyForm("snowflake"))).toBe("the private key");
+    expect(credentialName(emptyForm("bigquery"))).toBe(
+      "the service account JSON key",
+    );
+    expect(credentialName(emptyForm("powerbi"))).toBe(
+      "the client secret's value",
+    );
+    expect(credentialName(emptyForm("s3"))).toBe("the secret access key");
+    const databricks = emptyForm("databricks") as ConnectionForm & {
+      kind: "databricks";
+    };
+    expect(credentialName(databricks)).toBe("the OAuth secret");
+    expect(credentialName({ ...databricks, auth: "token" })).toBe(
+      "the personal access token",
+    );
+  });
   it("sends a Microsoft 365 app with its sites, OneDrive and Teams", () => {
     expect(emptyForm("microsoft365")).toEqual({
       kind: "microsoft365",
@@ -1441,6 +1513,80 @@ describe("credential forms", () => {
     );
     expect(summary(["a", "b", "c"], true)).toBe("3 sites · OneDrive");
     expect(summary([], false, true)).toBe("Every site · Teams");
+  });
+
+  it("sends a Power BI app with its workspaces and chosen tables", () => {
+    expect(emptyForm("powerbi")).toEqual({
+      kind: "powerbi",
+      tenantId: "",
+      clientId: "",
+      clientSecret: "",
+      workspaces: "",
+    });
+    const ws =
+      "https://app.powerbi.com/groups/aaaaaaaa-0000-0000-0000-000000000001/list";
+    expect(
+      toConfig(
+        {
+          kind: "powerbi",
+          tenantId: " contoso.onmicrosoft.com ",
+          clientId: " 00000000-0000-0000-0000-0000000000b1\n",
+          clientSecret: " pBi8Q~secret \n",
+          workspaces: `${ws}\n\n bbbbbbbb-0000-0000-0000-000000000002, `,
+        },
+        ["revenue__3f2a1b9c.Customers", "measures"],
+      ),
+    ).toEqual({
+      powerbi: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-0000000000b1",
+        clientSecret: "pBi8Q~secret",
+        workspaces: [ws, "bbbbbbbb-0000-0000-0000-000000000002"],
+        tables: ["revenue__3f2a1b9c.Customers", "measures"],
+      },
+    });
+    // Every table (none chosen) sends no tables: those added later sync too.
+    expect(toConfig(emptyForm("powerbi"))).toEqual({
+      powerbi: { tenantId: "", clientId: "", clientSecret: "", workspaces: [] },
+    });
+    // An edit's blank secret is sent blank, so the WFE keeps the stored one.
+    const edit = formFromConfig("powerbi", {
+      powerbi: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-0000000000b1",
+        clientSecret: "",
+        workspaces: [
+          "aaaaaaaa-0000-0000-0000-000000000001",
+          "bbbbbbbb-0000-0000-0000-000000000002",
+        ],
+        tables: ["measures"],
+      },
+    });
+    expect(edit).toEqual({
+      kind: "powerbi",
+      tenantId: "contoso.onmicrosoft.com",
+      clientId: "00000000-0000-0000-0000-0000000000b1",
+      clientSecret: "",
+      workspaces:
+        "aaaaaaaa-0000-0000-0000-000000000001\nbbbbbbbb-0000-0000-0000-000000000002",
+    });
+    expect(formFromConfig("powerbi", { powerbi: {} })).toEqual(
+      emptyForm("powerbi"),
+    );
+    expect(hasCredential(edit)).toBe(false);
+    expect(
+      hasCredential({ ...edit, clientSecret: "pBi8Q~x" } as ConnectionForm),
+    ).toBe(true);
+    expect(suggestedName(edit)).toBe("Power BI");
+    expect(signInConfig(edit)).toBeUndefined();
+    expect(hasTableChoice("powerbi")).toBe(true);
+    const summary = (workspaces?: string[]) =>
+      sourceSummary(
+        connector({ kind: "powerbi", config: { powerbi: { workspaces } } }),
+      );
+    expect(summary()).toBe("Every workspace");
+    expect(summary(["a"])).toBe("1 workspace");
+    expect(summary(["a", "b", "c"])).toBe("3 workspaces");
   });
 
   it("sends a Databuddy key with its websites and days of history", () => {
@@ -1658,6 +1804,735 @@ describe("credential forms", () => {
     ).toBe("FOUNDRY@myorg-myaccount/ANALYTICS");
   });
 
+  // Oracle's form sends its server, service, password byte for byte, its
+  // schemas and cursor columns parsed from text, and its certificate checks
+  // only with TCPS; it comes back without the password.
+  it("round-trips an Oracle form through its config", () => {
+    expect(emptyForm("oracle")).toEqual({
+      kind: "oracle",
+      host: "",
+      port: "1521",
+      serviceName: "",
+      user: "",
+      password: "",
+      schemas: "",
+      tls: "verify",
+      ca: "",
+      serverCertDn: "",
+      cursorColumns: "",
+    });
+    const form = {
+      ...emptyForm("oracle"),
+      host: " db.example.com ",
+      port: "2484",
+      serviceName: " ORCLPDB1 ",
+      user: " FOUNDRY ",
+      password: " pw ",
+      schemas: "SALES, HR\nFINANCE",
+      ca: "-----BEGIN CERTIFICATE-----",
+      serverCertDn: " CN=db,O=Acme ",
+      cursorColumns: "SALES.ORDERS UPDATED_AT\nnope",
+    } as ConnectionForm;
+    expect(toConfig(form, ["SALES.ORDERS"])).toEqual({
+      oracle: {
+        host: "db.example.com",
+        port: 2484,
+        serviceName: "ORCLPDB1",
+        user: "FOUNDRY",
+        password: " pw ",
+        schemas: ["SALES", "HR", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        ca: "-----BEGIN CERTIFICATE-----",
+        serverCertDn: "CN=db,O=Acme",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    });
+    // No TLS sends no certificate checks; a blank port is the default.
+    expect(
+      toConfig({
+        ...form,
+        port: "",
+        tls: "disable",
+        schemas: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      oracle: {
+        host: "db.example.com",
+        port: 0,
+        serviceName: "ORCLPDB1",
+        user: "FOUNDRY",
+        password: " pw ",
+        disableTls: true,
+      },
+    });
+    const stored = {
+      oracle: {
+        host: "db.example.com",
+        port: 2484,
+        serviceName: "ORCLPDB1",
+        user: "FOUNDRY",
+        password: "",
+        schemas: ["SALES", "HR"],
+        tables: ["SALES.ORDERS"],
+        disableTls: false,
+        ca: "",
+        serverCertDn: "CN=db,O=Acme",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    };
+    expect(formFromConfig("oracle", stored)).toEqual({
+      ...emptyForm("oracle"),
+      host: "db.example.com",
+      port: "2484",
+      serviceName: "ORCLPDB1",
+      user: "FOUNDRY",
+      schemas: "SALES\nHR",
+      serverCertDn: "CN=db,O=Acme",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    });
+    expect(
+      formFromConfig("oracle", {
+        oracle: { ...stored.oracle, port: 0, disableTls: true },
+      }),
+    ).toMatchObject({ port: "1521", tls: "disable" });
+    expect(formFromConfig("oracle", { snowflake: {} })).toEqual(
+      emptyForm("oracle"),
+    );
+    expect(
+      tlsHint(
+        "TLS verification failed: the server's certificate isn't for host db",
+        "oracle",
+      ),
+    ).toBe(
+      "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS (the password stays encrypted), both under Connection options › Encryption.",
+    );
+    expect(hasCredential(emptyForm("oracle"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("oracle"))).toBe("Oracle");
+    expect(suggestedName(form)).toBe("ORCLPDB1");
+    expect(sourceSummary(connector({ kind: "oracle", config: stored }))).toBe(
+      "FOUNDRY@db.example.com:2484/ORCLPDB1",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "oracle",
+          config: { oracle: { host: "db", serviceName: "S" } },
+        }),
+      ),
+    ).toBe("db/S");
+  });
+
+  // Redshift sends its endpoint, database and schema with one sign-in: a
+  // database user's password, byte for byte, or an IAM role, which has
+  // none; it comes back without the password.
+  it("round-trips a Redshift form through its config, with either sign-in", () => {
+    const host = "sales.c1abc2.us-west-2.redshift.amazonaws.com";
+    const form = {
+      ...emptyForm("redshift"),
+      host: ` ${host} `,
+      database: " dev ",
+      user: " foundry_reader ",
+      password: " pw ",
+      cursorColumns: "orders updated_at",
+    } as ConnectionForm;
+    expect(emptyForm("redshift")).toMatchObject({
+      access: "password",
+      port: "",
+      schema: "",
+    });
+    expect(toConfig(form, ["orders"])).toEqual({
+      redshift: {
+        host,
+        port: 0,
+        database: "dev",
+        tables: ["orders"],
+        cursorColumns: { orders: "updated_at" },
+        password: { user: "foundry_reader", password: " pw " },
+      },
+    });
+    const role = {
+      ...form,
+      access: "role",
+      roleArn: " arn:aws:iam::222222222222:role/helix-foundry ",
+      port: "5440",
+      schema: " sales ",
+      cursorColumns: "",
+    } as ConnectionForm;
+    expect(toConfig(role)).toEqual({
+      redshift: {
+        host,
+        port: 5440,
+        database: "dev",
+        schema: "sales",
+        role: { roleArn: "arn:aws:iam::222222222222:role/helix-foundry" },
+      },
+    });
+    const stored = {
+      redshift: {
+        host,
+        port: 5439,
+        database: "dev",
+        schema: "public",
+        tables: ["orders"],
+        cursorColumns: { orders: "updated_at" },
+        password: { user: "foundry_reader", password: "" },
+      },
+    };
+    expect(formFromConfig("redshift", stored)).toEqual({
+      ...emptyForm("redshift"),
+      host,
+      port: "5439",
+      database: "dev",
+      schema: "public",
+      user: "foundry_reader",
+      cursorColumns: "orders updated_at",
+    });
+    const storedRole = {
+      redshift: {
+        host,
+        database: "dev",
+        role: { roleArn: "arn:aws:iam::222222222222:role/helix-foundry" },
+      },
+    };
+    expect(formFromConfig("redshift", storedRole)).toMatchObject({
+      access: "role",
+      roleArn: "arn:aws:iam::222222222222:role/helix-foundry",
+      user: "",
+      port: "",
+    });
+    expect(hasCredential(emptyForm("redshift"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(hasCredential({ ...role, roleArn: " " } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(role)).toBe(true);
+    expect(suggestedName(emptyForm("redshift"))).toBe("Amazon Redshift");
+    expect(suggestedName(form)).toBe("dev");
+    expect(sourceSummary(connector({ kind: "redshift", config: stored }))).toBe(
+      `foundry_reader@${host}:5439/dev`,
+    );
+    expect(
+      sourceSummary(connector({ kind: "redshift", config: storedRole })),
+    ).toBe(`${host}/dev · IAM role`);
+  });
+
+  // Databricks' form sends its workspace, warehouse and catalogs, its
+  // schemas and cursor columns parsed from text, and the one credential its
+  // sign-in names; it comes back without the secret, its sign-in kept.
+  it("round-trips a Databricks form through its config, either way it signs in", () => {
+    const form = {
+      ...emptyForm("databricks"),
+      workspaceUrl: " https://dbc-a1b2c3d4-e5f6.cloud.databricks.com ",
+      warehouseId: " /sql/1.0/warehouses/abcdef0123456789 ",
+      clientId: " 6f1c2b0e-8d3a-4c5e-9f00-0123456789ab ",
+      clientSecret: "\ndose0123 ",
+      token: "dapi-not-sent",
+      catalogs: "main, finance",
+      schemas: "main.sales\nfinance.ledger",
+      cursorColumns: "main.sales.orders updated_at",
+    } as ConnectionForm;
+    expect(form.kind === "databricks" && form.auth).toBe("oauth");
+    expect(toConfig(form, ["main.sales.orders"])).toEqual({
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "/sql/1.0/warehouses/abcdef0123456789",
+        catalogs: ["main", "finance"],
+        schemas: ["main.sales", "finance.ledger"],
+        tables: ["main.sales.orders"],
+        cursorColumns: { "main.sales.orders": "updated_at" },
+        oauth: {
+          clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+          clientSecret: "dose0123",
+        },
+      },
+    });
+    const token = {
+      ...form,
+      auth: "token",
+      token: " dapi0123 ",
+      schemas: "",
+      cursorColumns: "",
+    } as ConnectionForm;
+    expect(toConfig(token)).toEqual({
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "/sql/1.0/warehouses/abcdef0123456789",
+        catalogs: ["main", "finance"],
+        token: { token: "dapi0123" },
+      },
+    });
+    const stored = {
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "abcdef0123456789",
+        catalogs: ["main"],
+        schemas: ["main.sales"],
+        tables: ["main.sales.orders"],
+        cursorColumns: { "main.sales.orders": "updated_at" },
+        oauth: { clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab" },
+      },
+    };
+    expect(formFromConfig("databricks", stored)).toEqual({
+      ...emptyForm("databricks"),
+      workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+      warehouseId: "abcdef0123456789",
+      clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+      catalogs: "main",
+      schemas: "main.sales",
+      cursorColumns: "main.sales.orders updated_at",
+    });
+    expect(
+      formFromConfig("databricks", {
+        databricks: {
+          workspaceUrl: stored.databricks.workspaceUrl,
+          catalogs: ["main"],
+          token: {},
+        },
+      }),
+    ).toMatchObject({ auth: "token", clientId: "" });
+    expect(hasCredential(emptyForm("databricks"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    // The token in the form isn't the credential while OAuth is chosen.
+    expect(hasCredential({ ...form, clientSecret: "" } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(token)).toBe(true);
+    expect(suggestedName(emptyForm("databricks"))).toBe("Databricks");
+    expect(suggestedName(form)).toBe("Databricks");
+    expect(
+      suggestedName({ ...form, catalogs: "`main`" } as ConnectionForm),
+    ).toBe("main (Databricks)");
+    expect(
+      sourceSummary(connector({ kind: "databricks", config: stored })),
+    ).toBe("dbc-a1b2c3d4-e5f6.cloud.databricks.com · main");
+    expect(configKind(stored)).toBe("databricks");
+  });
+
+  // SAP HANA's form sends its endpoint, user and password, its schemas and
+  // cursor columns parsed from text, a CA only with TLS on, and comes back
+  // without the password, under protojson's sapHana.
+  it("round-trips an SAP HANA form through its config", () => {
+    expect(emptyForm("sap_hana")).toEqual({
+      kind: "sap_hana",
+      host: "",
+      port: "443",
+      user: "",
+      password: "",
+      schemas: "",
+      tls: "verify",
+      ca: "",
+      cursorColumns: "",
+    });
+    const form = {
+      ...emptyForm("sap_hana"),
+      host: " abc.hana.prod-eu10.hanacloud.ondemand.com ",
+      user: " FOUNDRY ",
+      password: " pass ",
+      schemas: "SALES, FINANCE",
+      ca: "-----BEGIN CERTIFICATE-----",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    } as ConnectionForm;
+    expect(toConfig(form, ["SALES.ORDERS"])).toEqual({
+      sapHana: {
+        host: "abc.hana.prod-eu10.hanacloud.ondemand.com",
+        port: 443,
+        user: "FOUNDRY",
+        password: " pass ",
+        schemas: ["SALES", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        ca: "-----BEGIN CERTIFICATE-----",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    });
+    // No TLS sends no CA, and a blank port lets the WFE give 443.
+    expect(
+      toConfig({
+        ...form,
+        host: "hana.internal.example.com",
+        port: "",
+        tls: "disable",
+        schemas: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      sapHana: {
+        host: "hana.internal.example.com",
+        port: 0,
+        user: "FOUNDRY",
+        password: " pass ",
+        disableTls: true,
+      },
+    });
+    const stored = {
+      sapHana: {
+        host: "hana.internal.example.com",
+        port: 30015,
+        user: "FOUNDRY",
+        password: "",
+        schemas: ["SALES"],
+        tables: ["SALES.ORDERS"],
+        disableTls: true,
+        ca: "",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    };
+    expect(configKind(stored)).toBe("sap_hana");
+    expect(formFromConfig("sap_hana", stored)).toEqual({
+      ...emptyForm("sap_hana"),
+      host: "hana.internal.example.com",
+      port: "30015",
+      user: "FOUNDRY",
+      schemas: "SALES",
+      tls: "disable",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    });
+    expect(formFromConfig("sap_hana", { sapHana: {} })).toEqual(
+      emptyForm("sap_hana"),
+    );
+    expect(hasCredential(emptyForm("sap_hana"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("sap_hana"))).toBe("SAP HANA");
+    expect(suggestedName({ ...form, schemas: "SALES" } as ConnectionForm)).toBe(
+      "SALES",
+    );
+    expect(suggestedName(form)).toBe("SAP HANA");
+    expect(sourceSummary(connector({ kind: "sap_hana", config: stored }))).toBe(
+      "FOUNDRY@hana.internal.example.com:30015 · SALES",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "sap_hana",
+          config: { sapHana: { host: "h", schemas: ["A", "B", "C"] } },
+        }),
+      ),
+    ).toBe("h · 3 schemas");
+    expect(
+      isHanaCloudHost("abc.hana.prod-eu10.hanacloud.ondemand.com:443"),
+    ).toBe(true);
+    expect(isHanaCloudHost(" ABC.HANACLOUD.ONDEMAND.COM ")).toBe(true);
+    expect(isHanaCloudHost("hana.example.com")).toBe(false);
+    expect(configKey("sap_hana")).toBe("sapHana");
+    expect(configKey("sharepoint_server")).toBe("sharepointServer");
+    expect(configKey("stripe")).toBe("stripe");
+  });
+
+  // BigQuery's form sends its key, its project only when typed, its datasets
+  // and its cursor columns, whose table names may hold spaces; it comes back
+  // without the key.
+  it("round-trips a BigQuery form through its config", () => {
+    expect(
+      parseCursorColumns(
+        "sales.orders updated_at\n sales.Line Items: id \nacme:sales.x=v\nnope\n\n",
+      ),
+    ).toEqual({
+      "sales.orders": "updated_at",
+      "sales.Line Items": "id",
+      "acme:sales.x": "v",
+    });
+    const form = {
+      ...emptyForm("bigquery"),
+      serviceAccountKey: '\n{"type":"service_account"}\n',
+      datasets: "sales, marketing",
+      cursorColumns: "sales.orders updated_at",
+    } as ConnectionForm;
+    expect(toConfig(form, ["sales.orders"])).toEqual({
+      bigquery: {
+        serviceAccountKey: '{"type":"service_account"}',
+        datasets: ["sales", "marketing"],
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "updated_at" },
+      },
+    });
+    expect(
+      toConfig({
+        ...form,
+        project: " acme-analytics ",
+        datasets: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      bigquery: {
+        serviceAccountKey: '{"type":"service_account"}',
+        project: "acme-analytics",
+      },
+    });
+    const stored = {
+      bigquery: {
+        serviceAccountKey: "",
+        project: "acme-analytics",
+        datasets: ["sales"],
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "updated_at" },
+      },
+    };
+    expect(formFromConfig("bigquery", stored)).toEqual({
+      ...emptyForm("bigquery"),
+      project: "acme-analytics",
+      datasets: "sales",
+      cursorColumns: "sales.orders updated_at",
+    });
+    expect(hasCredential(emptyForm("bigquery"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("bigquery"))).toBe("BigQuery");
+    expect(suggestedName(form)).toBe("BigQuery");
+    expect(keyProject("{")).toBe("");
+    expect(keyProject("[1]")).toBe("");
+    expect(keyProject('{"project_id":7}')).toBe("");
+    expect(
+      suggestedName({
+        ...form,
+        serviceAccountKey:
+          '{"type":"service_account","project_id":" acme-analytics "}',
+      } as ConnectionForm),
+    ).toBe("acme-analytics");
+    expect(
+      suggestedName({ ...form, project: "acme-analytics" } as ConnectionForm),
+    ).toBe("acme-analytics");
+    expect(
+      suggestedName({ ...form, datasets: "sales" } as ConnectionForm),
+    ).toBe("sales");
+    expect(sourceSummary(connector({ kind: "bigquery", config: stored }))).toBe(
+      "acme-analytics.sales",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "bigquery",
+          config: { bigquery: { ...stored.bigquery, datasets: [] } },
+        }),
+      ),
+    ).toBe("acme-analytics");
+  });
+
+  // ClickHouse's form sends its server, password byte for byte, scope,
+  // TLS and the cursor and key columns parsed from text; an edit comes
+  // back without the password.
+  it("round-trips a ClickHouse form through its config", () => {
+    expect(
+      parseKeyColumns(
+        "shop.events: id, at\n shop.orders id \nshop.x=a b\nshop.lone\n:\n",
+      ),
+    ).toEqual({
+      "shop.events": { columns: ["id", "at"] },
+      "shop.orders": { columns: ["id"] },
+      "shop.x": { columns: ["a", "b"] },
+    });
+    expect(emptyForm("clickhouse")).toEqual({
+      kind: "clickhouse",
+      host: "",
+      port: "",
+      user: "",
+      password: "",
+      databases: "",
+      tls: "verify",
+      ca: "",
+      cursorColumns: "",
+      keyColumns: "",
+    });
+    const form = {
+      ...emptyForm("clickhouse"),
+      host: " https://abc.eu-west-1.aws.clickhouse.cloud:8443 ",
+      user: " foundry_reader ",
+      password: " pw ",
+      databases: "shop, analytics",
+      ca: "-----BEGIN CERTIFICATE-----",
+      cursorColumns: "shop.orders updated_at",
+      keyColumns: "shop.events id, at",
+    } as ConnectionForm;
+    expect(toConfig(form, ["shop.orders", "shop.events"])).toEqual({
+      clickhouse: {
+        host: "https://abc.eu-west-1.aws.clickhouse.cloud:8443",
+        port: 0,
+        user: "foundry_reader",
+        password: " pw ",
+        databases: ["shop", "analytics"],
+        tables: ["shop.orders", "shop.events"],
+        ca: "-----BEGIN CERTIFICATE-----",
+        cursorColumns: { "shop.orders": "updated_at" },
+        keyColumns: { "shop.events": { columns: ["id", "at"] } },
+      },
+    });
+    // No TLS sends no CA, whatever the field holds.
+    expect(
+      toConfig({
+        ...form,
+        host: "ch.example.com",
+        port: "8124",
+        tls: "disable",
+        databases: "",
+        cursorColumns: "",
+        keyColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      clickhouse: {
+        host: "ch.example.com",
+        port: 8124,
+        user: "foundry_reader",
+        password: " pw ",
+        disableTls: true,
+      },
+    });
+    const stored = {
+      clickhouse: {
+        host: "abc.eu-west-1.aws.clickhouse.cloud",
+        port: 8443,
+        user: "foundry_reader",
+        password: "",
+        databases: ["shop"],
+        tables: ["shop.orders"],
+        cursorColumns: { "shop.orders": "updated_at" },
+        keyColumns: { "shop.events": { columns: ["id", "at"] } },
+      },
+    };
+    expect(formFromConfig("clickhouse", stored)).toEqual({
+      ...emptyForm("clickhouse"),
+      host: "abc.eu-west-1.aws.clickhouse.cloud",
+      port: "8443",
+      user: "foundry_reader",
+      databases: "shop",
+      cursorColumns: "shop.orders updated_at",
+      keyColumns: "shop.events id, at",
+    });
+    expect(
+      formFromConfig("clickhouse", {
+        clickhouse: { host: "h", disableTls: true },
+      }),
+    ).toEqual({ ...emptyForm("clickhouse"), host: "h", tls: "disable" });
+    expect(hasCredential(emptyForm("clickhouse"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("clickhouse"))).toBe("ClickHouse");
+    expect(suggestedName(form)).toBe("ClickHouse");
+    expect(
+      suggestedName({ ...form, databases: " shop " } as ConnectionForm),
+    ).toBe("shop");
+    expect(
+      sourceSummary(connector({ kind: "clickhouse", config: stored })),
+    ).toBe("foundry_reader@abc.eu-west-1.aws.clickhouse.cloud:8443/shop");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "clickhouse",
+          config: { clickhouse: { host: "h" } },
+        }),
+      ),
+    ).toBe("h");
+  });
+
+  // MongoDB sends its connection string as typed (the WFE takes a password
+  // out of it), its password byte for byte, its databases, chosen
+  // collections and cursor fields; an edit's form comes back without one.
+  it("sends a MongoDB connection string, password, databases and cursor fields", () => {
+    expect(emptyForm("mongodb")).toEqual({
+      kind: "mongodb",
+      connectionString: "",
+      password: "",
+      databases: "",
+      cursorFields: "",
+      sampleSize: "",
+      ca: "",
+    });
+    const form = {
+      ...emptyForm("mongodb"),
+      connectionString: " mongodb+srv://foundry@cluster0.abcde.mongodb.net/ ",
+      password: " s3cret ",
+      databases: "shop, crm\nshop",
+      cursorFields: "shop.orders updatedAt\nnope",
+      sampleSize: "500",
+      ca: " PEM ",
+    } as ConnectionForm;
+    expect(toConfig(form, ["shop.orders"])).toEqual({
+      mongodb: {
+        connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+        password: " s3cret ",
+        databases: ["shop", "crm", "shop"],
+        tables: ["shop.orders"],
+        cursorFields: { "shop.orders": "updatedAt" },
+        sampleSize: 500,
+        ca: "PEM",
+      },
+    });
+    // Blank optional fields are the WFE's defaults.
+    expect(
+      toConfig({
+        ...emptyForm("mongodb"),
+        connectionString: "mongodb://db.example.com",
+      } as ConnectionForm),
+    ).toEqual({ mongodb: { connectionString: "mongodb://db.example.com" } });
+    const stored = {
+      mongodb: {
+        connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+        password: "",
+        databases: ["shop", "crm"],
+        tables: ["shop.orders"],
+        cursorFields: { "shop.orders": "updatedAt" },
+        sampleSize: 1000,
+        ca: "",
+        changeStreams: true,
+      },
+    };
+    expect(formFromConfig("mongodb", stored)).toEqual({
+      ...emptyForm("mongodb"),
+      connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+      databases: "shop\ncrm",
+      cursorFields: "shop.orders updatedAt",
+      sampleSize: "1000",
+    });
+    // A credential: a password, one in the string, or a server without
+    // sign-in, which needs none.
+    expect(hasCredential(formFromConfig("mongodb", stored))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    for (const [text, signIn, has] of [
+      [
+        "mongodb+srv://ada:s3cret@cluster0.abcde.mongodb.net/",
+        "password",
+        true,
+      ],
+      ["mongodb://ada:p@ss@db.example.com/", "password", true],
+      ["mongodb://ada@db.example.com/", "user", false],
+      ["mongodb://ada:@db.example.com/", "user", false],
+      ["mongodb://db.example.com/shop", "none", true],
+      ["mongodb://db.example.com/sh@p", "none", true],
+      ["", "none", true],
+    ] as const) {
+      expect(mongodbSignIn(text)).toBe(signIn);
+      expect(
+        hasCredential({
+          ...emptyForm("mongodb"),
+          connectionString: text,
+        } as ConnectionForm),
+      ).toBe(has);
+    }
+    expect(suggestedName(emptyForm("mongodb"))).toBe("MongoDB");
+    expect(suggestedName(form)).toBe("cluster0.abcde.mongodb.net");
+    expect(
+      suggestedName({ ...form, databases: " shop " } as ConnectionForm),
+    ).toBe("shop");
+    expect(
+      mongodbHost("mongodb://a.Example.com:27018,b.example.com/shop"),
+    ).toBe("a.example.com");
+    expect(mongodbHost("mongodb://ada:pw@[::1]:27017/")).toBe("[::1]");
+    expect(mongodbHost("postgres://x")).toBe("");
+    expect(sourceSummary(connector({ kind: "mongodb", config: stored }))).toBe(
+      "foundry@cluster0.abcde.mongodb.net · shop, crm",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "mongodb",
+          config: {
+            mongodb: {
+              connectionString: "mongodb://h:27017/",
+              databases: ["a", "b", "c"],
+            },
+          },
+        }),
+      ),
+    ).toBe("h:27017 · 3 databases");
+  });
+
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {
     expect(emptyForm("salesforce")).toEqual({
       kind: "salesforce",
@@ -1757,6 +2632,42 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…WXYZ");
+  });
+
+  it("sends a HubSpot access token, trimmed, and nothing else", () => {
+    const token = ["pat", "na1", "test0000-0000-0000-0000-00000000wxyz"].join(
+      "-",
+    );
+    expect(emptyForm("hubspot")).toEqual({ kind: "hubspot", apiKey: "" });
+    expect(toConfig({ kind: "hubspot", apiKey: ` ${token}\n` })).toEqual({
+      hubspot: { apiKey: token },
+    });
+    // A blank token on an edit keeps the stored one.
+    expect(toConfig(emptyForm("hubspot"))).toEqual({
+      hubspot: { apiKey: "" },
+    });
+    // The token never comes back, and HubSpot has no other setting.
+    expect(formFromConfig("hubspot", { hubspot: { apiKey: "" } })).toEqual(
+      emptyForm("hubspot"),
+    );
+    expect(formFromConfig("hubspot", { attio: {} })).toEqual(
+      emptyForm("hubspot"),
+    );
+    expect(hasCredential(emptyForm("hubspot"))).toBe(false);
+    expect(hasCredential({ kind: "hubspot", apiKey: token })).toBe(true);
+    expect(suggestedName({ kind: "hubspot", apiKey: token })).toBe("HubSpot");
+    expect(signInConfig({ kind: "hubspot", apiKey: token })).toEqual({
+      hubspot: {},
+    });
+    expect(
+      sourceSummary(
+        connector({
+          kind: "hubspot",
+          config: { hubspot: {} },
+          secretHint: "…wxyz",
+        }),
+      ),
+    ).toBe("…wxyz");
   });
 
   it("sends an Atlassian site, account and token with the products on and their keys", () => {
@@ -2144,6 +3055,9 @@ describe("editing a stored connector", () => {
       tls: "disable",
       ca: "PEM",
       cursorColumns: "",
+      cdc: false,
+      publication: "",
+      serverId: 0,
     });
     expect(
       formFromConfig("mysql", {
@@ -2744,6 +3658,107 @@ describe("S3", () => {
     expect(parseS3Uri("https://acme.s3.amazonaws.com/x")).toBeNull();
   });
 
+  it("splits a pasted Redshift endpoint and reads what it names", () => {
+    const serverless =
+      "default.123456789012.us-east-1.redshift-serverless.amazonaws.com";
+    expect(
+      splitRedshiftEndpoint(`jdbc:redshift://${serverless}:5439/dev`),
+    ).toEqual({
+      host: serverless,
+      port: "5439",
+      database: "dev",
+    });
+    expect(
+      splitRedshiftEndpoint(
+        `jdbc:redshift:iam://${serverless.toUpperCase()}/Dev?ssl=true`,
+      ),
+    ).toEqual({ host: serverless, port: "", database: "Dev" });
+    expect(splitRedshiftEndpoint(`${serverless}:5440`)).toEqual({
+      host: serverless,
+      port: "5440",
+      database: "",
+    });
+    expect(splitRedshiftEndpoint(`${serverless}/dev/`)).toEqual({
+      host: serverless,
+      port: "",
+      database: "dev",
+    });
+    // A host alone is left as typed, and anything else isn't split.
+    expect(splitRedshiftEndpoint(serverless)).toBeNull();
+    expect(splitRedshiftEndpoint("a b:5439")).toBeNull();
+    expect(splitRedshiftEndpoint("host:port/db")).toBeNull();
+
+    expect(redshiftEndpoint(serverless)).toEqual({
+      serverless: true,
+      name: "default",
+      region: "us-east-1",
+      account: "123456789012",
+    });
+    expect(
+      redshiftEndpoint("Sales.c1abc2.us-west-2.redshift.amazonaws.com "),
+    ).toEqual({
+      serverless: false,
+      name: "sales",
+      region: "us-west-2",
+      account: "",
+    });
+    for (const other of [
+      "warehouse.acme.com",
+      "a.b.redshift.amazonaws.com",
+      "wg.123.us-east-1.redshift-serverless.amazonaws.com",
+      "a.b.us-west-2.redshift.amazonaws.com.evil.com",
+    ])
+      expect(redshiftEndpoint(other)).toBeNull();
+    expect(
+      redshiftRoleUser(" arn:aws:iam::123456789012:role/svc/helix-foundry "),
+    ).toBe('"IAMR:helix-foundry"');
+    expect(redshiftRoleUser("")).toBe('"IAMR:<role name>"');
+  });
+
+  it("writes a Redshift role's permissions for a cluster, a workgroup, or either", () => {
+    const role = "arn:aws:iam::222222222222:role/helix-foundry";
+    const statements = (host: string, database = "dev", arn = role) =>
+      JSON.parse(redshiftPermissionsPolicy(host, database, arn)).Statement;
+    expect(statements("sales.c1abc2.us-west-2.redshift.amazonaws.com")).toEqual(
+      [
+        {
+          Effect: "Allow",
+          Action: "redshift:GetClusterCredentialsWithIAM",
+          Resource: "arn:aws:redshift:us-west-2:222222222222:dbname:sales/dev",
+        },
+      ],
+    );
+    // A workgroup's account is its endpoint's, and its id no endpoint names.
+    expect(
+      statements(
+        "default.123456789012.eu-west-1.redshift-serverless.amazonaws.com",
+      ),
+    ).toEqual([
+      {
+        Effect: "Allow",
+        Action: "redshift-serverless:GetCredentials",
+        Resource:
+          "arn:aws:redshift-serverless:eu-west-1:123456789012:workgroup/*",
+      },
+    ]);
+    // Before the endpoint is known: either, as narrow as the role says.
+    expect(statements("", "", "")).toEqual([
+      {
+        Effect: "Allow",
+        Action: "redshift:GetClusterCredentialsWithIAM",
+        Resource: "arn:aws:redshift:*:*:dbname:*/*",
+      },
+      {
+        Effect: "Allow",
+        Action: "redshift-serverless:GetCredentials",
+        Resource: "arn:aws:redshift-serverless:*:*:workgroup/*",
+      },
+    ]);
+    expect(statements("x", "dev")[0].Resource).toBe(
+      "arn:aws:redshift:*:222222222222:dbname:*/dev",
+    );
+  });
+
   it("writes the trust policy of the guide exactly", () => {
     const setup = {
       principalArn: "arn:aws:iam::000000000000:role/helix-foundry-connector",
@@ -2985,7 +4000,13 @@ describe("signInConfig", () => {
         eventDays: "30",
       }),
     ).toEqual({ google: { eventDays: 30 } });
-    for (const kind of ["linear", "calcom", "stripe", "attio"] as const)
+    for (const kind of [
+      "linear",
+      "calcom",
+      "stripe",
+      "attio",
+      "hubspot",
+    ] as const)
       expect(signInConfig({ kind, apiKey: "secret" })).toEqual({ [kind]: {} });
     expect(signInConfig({ kind: "notion", token: "ntn_1" })).toEqual({
       notion: {},
@@ -3010,22 +4031,190 @@ describe("signInConfig", () => {
   });
 });
 
+describe("noTlsLabel", () => {
+  it("names the form's option for each database", () => {
+    expect(noTlsLabel("postgres")).toBe("No TLS");
+    expect(noTlsLabel("mysql")).toBe("No TLS");
+    expect(noTlsLabel("sqlserver")).toBe("No TLS but the login’s, unverified");
+  });
+});
+
 describe("tlsHint", () => {
+  const failed =
+    "TLS verification failed; check the CA certificate and server name, then test again";
   it("says where No TLS and the CA are when verification fails", () => {
-    expect(
-      tlsHint(
-        "TLS verification failed; check the CA certificate and server name, then test again",
-      ),
-    ).toBe(
+    expect(tlsHint(failed, "postgres")).toBe(
       "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption.",
+    );
+  });
+  it("names SQL Server's option as its form does", () => {
+    expect(tlsHint(failed, "sqlserver")).toBe(
+      "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS but the login’s, unverified, both under Connection options › Encryption.",
     );
   });
   it("adds nothing to any other failure", () => {
     expect(
       tlsHint(
         "authentication failed; check the username, password and read permissions, then test again",
+        "postgres",
       ),
     ).toBeUndefined();
-    expect(tlsHint("")).toBeUndefined();
+    expect(tlsHint("", "sqlserver")).toBeUndefined();
+  });
+});
+
+describe("change data capture", () => {
+  const db = (kind: "postgres" | "mysql" | "sqlserver", host = "h") =>
+    ({
+      ...emptyForm(kind),
+      host,
+      database: "app",
+      user: "ro",
+      password: "pw",
+    }) as ConnectionForm;
+
+  it("reads PostgreSQL's log, MySQL's binlog, or a PlanetScale database's VStream", () => {
+    expect(cdcMethod(db("postgres"))).toBe("wal");
+    expect(cdcMethod(db("mysql", "db.example.com"))).toBe("binlog");
+    expect(cdcMethod(db("mysql", " aws.connect.psdb.cloud "))).toBe("vstream");
+    expect(cdcMethod(db("mysql", "US-EAST.CONNECT.PSDB.CLOUD."))).toBe(
+      "vstream",
+    );
+    // A look-alike is another server.
+    expect(cdcMethod(db("mysql", "psdb.cloud.example.com"))).toBe("binlog");
+    expect(cdcMethod(db("sqlserver"))).toBeNull();
+    expect(cdcMethod(emptyForm("stripe"))).toBeNull();
+  });
+
+  it("starts off, and sends the setting only when on", () => {
+    expect(emptyForm("mysql")).toMatchObject({ cdc: false, publication: "" });
+    expect(toConfig(db("mysql"))).toEqual({
+      mysql: {
+        host: "h",
+        port: 3306,
+        database: "app",
+        user: "ro",
+        password: "pw",
+      },
+    });
+    expect(
+      toConfig({ ...db("mysql"), cdc: true } as ConnectionForm),
+    ).toMatchObject({
+      mysql: { cdc: { enabled: true } },
+    });
+    // MySQL has no publication, whatever the form holds.
+    expect(
+      toConfig({
+        ...db("mysql"),
+        cdc: true,
+        publication: "p",
+      } as ConnectionForm),
+    ).toMatchObject({ mysql: { cdc: { enabled: true } } });
+    expect(
+      (
+        toConfig({
+          ...db("mysql"),
+          cdc: true,
+          publication: "p",
+        } as ConnectionForm) as {
+          mysql: { cdc: object };
+        }
+      ).mysql.cdc,
+    ).toEqual({ enabled: true });
+  });
+
+  it("sends PostgreSQL's publication when named, trimmed", () => {
+    expect(
+      toConfig({
+        ...db("postgres"),
+        cdc: true,
+        publication: " sales_pub ",
+      } as ConnectionForm),
+    ).toMatchObject({
+      postgres: { cdc: { enabled: true, publication: "sales_pub" } },
+    });
+    expect(
+      (
+        toConfig({
+          ...db("postgres"),
+          cdc: true,
+          publication: "  ",
+        } as ConnectionForm) as {
+          postgres: { cdc: object };
+        }
+      ).postgres.cdc,
+    ).toEqual({ enabled: true });
+  });
+
+  it("never sends it for SQL Server, which has no log capture", () => {
+    const config = toConfig({
+      ...db("sqlserver"),
+      cdc: true,
+    } as ConnectionForm) as {
+      sqlserver: { cdc?: object };
+    };
+    expect(config.sqlserver.cdc).toBeUndefined();
+  });
+
+  it("keeps a MySQL replica id the API set through an edit", () => {
+    const form = formFromConfig("mysql", {
+      mysql: { host: "h", cdc: { enabled: true, serverId: 4242 } },
+    });
+    expect(form).toMatchObject({ cdc: true, serverId: 4242 });
+    expect(
+      toConfig({
+        ...form,
+        database: "app",
+        user: "ro",
+        password: "pw",
+      } as ConnectionForm),
+    ).toMatchObject({ mysql: { cdc: { enabled: true, serverId: 4242 } } });
+  });
+
+  it("keeps the stored setting on an edit", () => {
+    expect(
+      formFromConfig("postgres", {
+        postgres: { host: "h", cdc: { enabled: true, publication: "pub" } },
+      }),
+    ).toMatchObject({ cdc: true, publication: "pub" });
+    expect(formFromConfig("mysql", { mysql: { host: "h" } })).toMatchObject({
+      cdc: false,
+      publication: "",
+    });
+  });
+
+  it("says a CDC connection follows the log, with where it reads in its tooltip", () => {
+    const mysql = (
+      cdc: boolean,
+      status?: Connector["cdcStatus"],
+    ): Connector => ({
+      id: "c",
+      kind: "mysql",
+      config: {
+        mysql: { host: "h", ...(cdc ? { cdc: { enabled: true } } : {}) },
+      },
+      cdcStatus: status,
+    });
+    expect(cdcLine(mysql(false))).toBeNull();
+    expect(
+      cdcLine({ id: "s", kind: "stripe", config: { stripe: {} } }),
+    ).toBeNull();
+    expect(cdcLine({ id: "n", kind: "mysql" })).toBeNull();
+    expect(cdcLine(mysql(true))).toEqual({
+      label: "Change data capture",
+      detail: "",
+    });
+    expect(
+      cdcLine(
+        mysql(true, {
+          position: "shop/-@MySQL56/x:1-9",
+          lastReset: "table orders was read in full: a statement changed it",
+        }),
+      ),
+    ).toEqual({
+      label: "Change data capture",
+      detail:
+        "Reading from shop/-@MySQL56/x:1-9\nLast read in full: table orders was read in full: a statement changed it",
+    });
   });
 });

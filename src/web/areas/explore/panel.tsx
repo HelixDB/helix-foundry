@@ -82,7 +82,7 @@ function Context({
   return (
     <div className="ex-context">
       <div className="ex-context-head">
-        <h2>{ontology ? ontologyName(ontology) : <Skeleton width={140} />}</h2>
+        <h3>{ontology ? ontologyName(ontology) : <Skeleton width={140} />}</h3>
         {ontology?.databaseName && (
           <p title={`Database ${ontology.databaseName}`}>
             <Database size={13} aria-hidden />

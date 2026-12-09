@@ -76,7 +76,7 @@ func (s *Service) slackFeedScopes() []string {
 	return slack.FeedScopes(cfg.Feed.Enabled, cfg.Follow.Enabled)
 }
 
-// slackInstallToProto is an install as Settings › Slack and the Slack
+// slackInstallToProto is an install as Connectors › Slack and the Slack
 // connection's form show it, with the scopes it lacks under the stamp's
 // flags.
 func (s *Service) slackInstallToProto(ctx context.Context, install *model.SlackInstall) *foundryv1.FoundrySlackInstall {
@@ -122,14 +122,14 @@ func (s *Service) slackFeedRefused(ctx context.Context, workspaceID string, r mo
 	var reason, msg string
 	switch r.Reason {
 	case model.SlackFeedNotInstalled:
-		reason, msg = "FOUNDRY_SLACK_APP_NOT_INSTALLED", "Add Helix Foundry to Slack from Settings › Slack first"
+		reason, msg = "FOUNDRY_SLACK_APP_NOT_INSTALLED", "Add Helix Foundry to Slack from Connectors › Slack first"
 	case model.SlackFeedScopes:
-		reason, msg = "FOUNDRY_SLACK_APP_SCOPES", "Helix Foundry needs new Slack permissions to sync channels: add it to Slack again from Settings › Slack"
+		reason, msg = "FOUNDRY_SLACK_APP_SCOPES", "Helix Foundry needs new Slack permissions to sync channels: add it to Slack again from Connectors › Slack"
 	case model.SlackFeedAdmin:
 		reason, msg = "FOUNDRY_SLACK_APP_ADMIN", "A Slack workspace admin or owner must add Helix Foundry to Slack before it can sync channels"
 	case model.SlackFeedBotUnknown:
 		reason, msg = "FOUNDRY_SLACK_APP_BOT_UNKNOWN",
-			"Add Helix Foundry to Slack again from Settings › Slack, so it can tell its own messages from the channels'"
+			"Add Helix Foundry to Slack again from Connectors › Slack, so it can tell its own messages from the channels'"
 	case model.SlackFeedInUse:
 		reason, msg = "FOUNDRY_SLACK_APP_IN_USE", "Another connection already reads this Slack workspace"
 		if ours != "" {
@@ -672,7 +672,7 @@ func (s *Service) slackSetup(ctx context.Context, workspaceID string) (*foundryv
 }
 
 // slackReturnPaths are the site paths an install may return to, besides
-// Settings › Slack (""): the Data area's Slack form, and a connection's
+// Connectors › Slack (""): the Data area's Slack form, and a connection's
 // page (slackConnectionPath).
 const (
 	slackReturnSettings   = "/settings/slack"

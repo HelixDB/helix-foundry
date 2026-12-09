@@ -32,7 +32,7 @@ import {
 import { slackKey, slackLinksQuery } from "./slack-api";
 import { clearSlackReturn, readSlackReturn } from "./slack-return";
 
-// A local install's Settings › Slack, beside the app's own panels
+// A local install's Connectors › Slack, beside the app's own panels
 // (./slack.tsx): Helix's Slack app reaches this Foundry only through
 // Helix's relay. Its owner links it to a Helix workspace (Link to Helix:
 // Helix's /relay/link, which hands a code back to this page, kept and the

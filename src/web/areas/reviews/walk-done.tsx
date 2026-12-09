@@ -5,7 +5,7 @@
 // on the ontology's Ask, primary once nothing waits), then the spot checks
 // (./spot-checks.tsx), which may be skipped. While the index lists cards
 // the walk hasn't read yet, it says it is reading them instead. Owners and
-// admins of a hosted workspace get a link to a workflow that emails them
+// admins of a hosted workspace get a link to an agent that emails them
 // when cards pile up again (the reviews_waiting trigger).
 import { useState, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";

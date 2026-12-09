@@ -1317,34 +1317,14 @@ button.on-stepper-button:hover {
   margin-top: 0;
 }
 
-/* The Ontologies panel beside the sidebar: a head and filter as the Data
-   explorer's (dx-head), rows as Ask's threads (ak-thread), and the open
-   ontology's pages as the sidebar's (hf-subnav), on the sidebar's surface.
-   The head stays in view while the list scrolls. */
+/* The Ontologies panel, the section's sidebar beside the rail, under the
+   head the shell gives it (shell.css's hf-side-head): a filter, rows as
+   Ask's threads (ak-thread), and the open ontology's pages as the sidebar's
+   (hf-subnav), on the sidebar's surface. */
 .on-panel {
   display: flex;
   flex-direction: column;
   min-height: 100%;
-}
-.on-panel-head {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 48px;
-  padding: 10px 8px 6px 14px;
-  background: var(--hf-sidebar);
-}
-.on-panel-head h2 {
-  flex: 1;
-  margin: 0;
-  color: var(--hf-text);
-  font-family: var(--hf-font-sans);
-  font-size: var(--hf-text-md);
-  font-weight: 600;
-  letter-spacing: 0;
 }
 .on-panel-filter.hf-search {
   flex: none;
@@ -1580,7 +1560,7 @@ button.on-stepper-button:hover {
   grid-template-rows: 1fr;
   min-height: calc(
     min(
-        clamp(320px, 100dvh - 200px, 900px),
+        clamp(320px, var(--hf-viewport-height) - 200px, 900px),
         max(min((100cqi - 50px) * 0.788, 638px), (100cqi - 50px) * 0.591) + 48px
       ) +
       31px

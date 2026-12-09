@@ -1,7 +1,8 @@
 // Package foundryagentworker runs the Assistant's turns (package agent): it
 // claims queued turns, reserving each one's cap against its workspace's
 // monthly Assistant budget, runs an attempt on the workspace's model provider
-// with its person's tools, renewing its lease, and settles what it spent. It
+// with its person's tools, renewing its lease, and settles what it spent;
+// once a chat's first turn ends done it titles the chat (agent.Titler). It
 // also writes the suggestions for a new automation (package suggest), each
 // in one call on the workspace's extraction model, under the same budget.
 // Off (foundry.agent.enabled false) it claims nothing, so a host may list it
@@ -41,6 +42,9 @@ const (
 	// maxRenewEvery is the longest gap between lease renewals: a cancel is
 	// noticed at the next renewal or write, whichever comes first.
 	maxRenewEvery = 10 * time.Second
+	// wakeEvery is how often it wakes threads whose held messages a click
+	// that never finished left waiting.
+	wakeEvery = 30 * time.Second
 )
 
 type Deps struct {
@@ -87,6 +91,21 @@ type Task struct {
 	running     sync.WaitGroup
 	// suggestions writes suggestions for new automations, beside the turns.
 	suggestions *suggester
+	// titles titles a chat once its first turn ends done.
+	titles titler
+	// held wakes threads whose held messages wait on a click that stopped.
+	held heldWaker
+}
+
+// heldWaker queues the held messages of threads a click that never
+// finished left busy; the store.
+type heldWaker interface {
+	WakeHeldFoundryAgentThreads(ctx context.Context, before time.Time) (int64, error)
+}
+
+// titler titles a turn's chat; *agent.Titler.
+type titler interface {
+	Write(ctx context.Context, turn *model.FoundryAgentTurn) bool
 }
 
 func New(d Deps) (*Task, error) {
@@ -107,9 +126,10 @@ func New(d Deps) (*Task, error) {
 	if err != nil {
 		return nil, fmt.Errorf("foundry-agent-worker: %w", err)
 	}
-	t.queue = d.DB
+	t.queue, t.held = d.DB, d.DB
 	t.suggestions = &suggester{db: d.DB, ai: resolver, models: llm.NewFor, catalog: catalog, monthly: cfg.MonthlyMicros(),
 		workerID: t.workerID, now: time.Now, writers: suggestionWriters, retryWait: suggestionRetryWait}
+	t.titles = &agent.Titler{DB: d.DB, AI: resolver, Models: llm.NewFor, Catalog: catalog, Monthly: cfg.MonthlyMicros(), Now: time.Now}
 	t.runner = &agent.Runner{
 		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Keys: resolver.Keyring, Databases: d.Databases,
 		Cfg: cfg, WorkerID: t.workerID, Now: time.Now, ProposalTTL: d.Cfg.Foundry.Slack.Bot.ProposalTTL,
@@ -120,8 +140,9 @@ func New(d Deps) (*Task, error) {
 func (t *Task) Name() string { return Name }
 
 // Start claims turns every PollInterval while it has a free slot, and, on
-// a tick of its own, writes due automation suggestions, a few at a time;
-// off, it only serves its health listener.
+// ticks of their own, writes due automation suggestions, a few at a time,
+// and wakes threads whose held messages a stopped click left waiting
+// (wakeHeld); off, it only serves its health listener.
 func (t *Task) Start(ctx context.Context) error {
 	return t.worker.Run(ctx, Name, t.cfg.HTTP.Listen, t.deps.Health, t.deps.Logger, func(ctx context.Context) error {
 		if !t.cfg.Enabled {
@@ -130,6 +151,7 @@ func (t *Task) Start(ctx context.Context) error {
 		}
 		var suggesting sync.WaitGroup
 		suggesting.Go(func() { tasks.Tick(ctx, t.cfg.PollInterval, t.suggestions.drain) })
+		suggesting.Go(func() { tasks.Tick(ctx, wakeEvery, t.wakeHeld) })
 		tasks.Tick(ctx, t.cfg.PollInterval, t.drain)
 		suggesting.Wait()
 		t.running.Wait()
@@ -155,6 +177,15 @@ func (t *Task) claim() model.FoundryAgentClaim {
 		Runtime: model.FoundryAgentRuntimeAPI, Lease: t.cfg.Lease, Defer: t.cfg.Defer,
 		Limits:      model.FoundryAgentLimits{Since: since, CapMicros: t.cfg.MonthlyMicros(), PerHour: t.cfg.PerHour, Running: t.cfg.MaxRunning},
 		Automations: model.FoundryAgentLimits{Since: since, CapMicros: automations.MonthlyMicros(), Running: automations.MaxRunning},
+	}
+}
+
+// wakeHeld queues the oldest held message of each thread a click left busy
+// past model.FoundryAgentExecutingFor without finishing (a restart mid-run):
+// nothing else wakes such a thread until its person writes to it again.
+func (t *Task) wakeHeld(ctx context.Context) {
+	if _, err := t.held.WakeHeldFoundryAgentThreads(ctx, t.now().Add(-model.FoundryAgentExecutingFor)); err != nil {
+		log.From(ctx).Error("wake held agent threads failed", "err", err)
 	}
 }
 
@@ -209,7 +240,10 @@ func (t *Task) process(ctx context.Context, turn *model.FoundryAgentTurn) {
 		logger.Info("agent turn: the lease was lost; nothing more is recorded")
 	case err == nil:
 		spent.Status = model.FoundryAgentTurnDone
-		t.settle(ctx, turn, spent)
+		if t.settle(ctx, turn, spent) && turn.Kind == model.FoundryAgentTurnMessage {
+			// Beside the turns, so the title's call holds no slot.
+			t.running.Go(func() { t.titles.Write(ctx, turn) })
+		}
 	default:
 		t.fail(ctx, turn, spent, err, ctx.Err() != nil)
 	}
@@ -250,8 +284,9 @@ func (t *Task) end(ctx context.Context, turn *model.FoundryAgentTurn, spent mode
 	t.settle(ctx, turn, spent)
 }
 
-// settle records an attempt's outcome, with a bound of its own.
-func (t *Task) settle(ctx context.Context, turn *model.FoundryAgentTurn, outcome model.FoundryAgentTurnOutcome) {
+// settle records an attempt's outcome, with a bound of its own, and
+// reports whether it did.
+func (t *Task) settle(ctx context.Context, turn *model.FoundryAgentTurn, outcome model.FoundryAgentTurnOutcome) bool {
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
 	err := t.queue.SettleFoundryAgentTurn(settleCtx, turn.ID, t.workerID, outcome)
@@ -265,6 +300,7 @@ func (t *Task) settle(ctx context.Context, turn *model.FoundryAgentTurn, outcome
 	default:
 		turns.WithLabelValues(string(outcome.Status)).Inc()
 	}
+	return err == nil
 }
 
 // renewLease keeps the turn's lease while its attempt runs. ErrNotFound means

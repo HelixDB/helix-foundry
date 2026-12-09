@@ -47,21 +47,29 @@ export type PaletteSource = {
 // bundle.
 type PanelComponent = ComponentType<{ onNavigate?: () => void }>;
 
-// A section's own panel. While its section is open, the panel shows beside
-// the sidebar (on a phone, the drawer shows it beside the rail of section
-// icons), scrolling on its own, as an <aside> named by `label`.
+// A section's own panel. While its section is open, the sidebar is a rail of
+// section icons and the panel is the section's sidebar beside it, as wide as
+// the sidebar (on a phone, the drawer shows it beside the rail), as an
+// <aside> named by `label`: a head with Back (to where the reader was before
+// the section) and `title`, then the panel, scrolling on its own.
 // - "component": the shell renders `component` outside the page's routes,
 //   so it reads what it shows from the URL and the query cache.
 // - "page": the open page fills it with what only the page knows (state of
 //   its own), through <PanelContent> (shell/context.ts), which portals into
 //   the panel while it shows and names it; `fallback`, a component as
 //   above, shows while no page does (loading, or a page with nothing there).
-// `shows`, given, keeps it to the paths it accepts (the Ontologies panel,
-// off the sample's tour, which runs as a page of its own).
+// `actions`, a component as above, sits at the head's end (the Ontologies
+// panel's New ontology). `shows`, given, keeps it to the paths it accepts
+// (the Ontologies panel, off the sample's tour, which runs as a page of its
+// own).
 export type SectionPanel = (
   | { kind: "component"; label: string; component: PanelComponent }
   | { kind: "page"; label: string; fallback: PanelComponent }
-) & { shows?: (pathname: string) => boolean };
+) & {
+  title: string;
+  actions?: PanelComponent;
+  shows?: (pathname: string) => boolean;
+};
 
 // What a section shows in the sidebar itself, under the sections, while it
 // is open (Ask's threads): `component`, rendered outside the page's routes

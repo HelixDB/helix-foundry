@@ -35,7 +35,7 @@ import (
 )
 
 // Helix Foundry for Slack (foundry.slack): the requests Slack sends Helix's
-// app, which the door forwards (ReceiveSlackRequest), and Settings › Slack:
+// app, which the door forwards (ReceiveSlackRequest), and Connectors › Slack:
 // adding the app by Slack's OAuth, disconnecting it, and linking people's
 // Slack accounts to their Foundry ones. The foundry-slack-worker turns what
 // ReceiveSlackRequest records into Founder's turns, and posts what they say.
@@ -52,10 +52,10 @@ const (
 	// maxSlackArg is the longest code, state or link token taken.
 	maxSlackArg = 256
 	// slackAPIShare is the API's share of Slack's rate limits: it calls
-	// Slack only for a person's click in Settings › Slack, beside the
+	// Slack only for a person's click in Connectors › Slack, beside the
 	// workers, which take theirs (foundry.slack.api_share).
 	slackAPIShare = 0.25
-	// slackCallTimeout bounds the Slack calls one Settings › Slack request
+	// slackCallTimeout bounds the Slack calls one Connectors › Slack request
 	// makes.
 	slackCallTimeout = 10 * time.Second
 	// defaultSlackURL is Slack's web origin: its OAuth page, and the Web API
@@ -340,7 +340,7 @@ func (s *Service) queueSlackIntake(ctx context.Context, in *model.SlackIntake) (
 	return slackOK(), "queued", nil
 }
 
-// slackPerson is the person a Settings › Slack call is for: someone signed
+// slackPerson is the person a Connectors › Slack call is for: someone signed
 // in to Foundry's site, never a key or an agent. Wherever foundry.slack is
 // off it is FAILED_PRECONDITION, reason FOUNDRY_SLACK_DISABLED.
 func (s *Service) slackPerson(ctx context.Context, workspaceID string) (string, error) {
@@ -493,7 +493,7 @@ func (s *Service) StartFoundrySlackInstall(ctx context.Context, req *foundryv1.S
 		return nil, status.Errorf(codes.Internal, "read the Slack install: %v", err)
 	}
 	// A standalone install adds the app through Helix, which holds its
-	// install and returns the owner to its Settings › Slack.
+	// install and returns the owner to its Connectors › Slack.
 	if s.deps.Relay != nil {
 		authorize, err := s.deps.Relay.StartSlackInstall(ctx, ws)
 		switch {
@@ -561,7 +561,7 @@ func (s *Service) slackURL() string {
 // answers the path the install was started from. Slack's error in place of
 // a code (a cancel) spends the state and refuses FOUNDRY_SLACK_CANCELLED.
 // A refusal once the state is spent says, for an install a linked
-// standalone install started, where its Settings › Slack is
+// standalone install started, where its Connectors › Slack is
 // (slackReturnTo), so the site sends the browser back there, not to
 // Helix's own.
 func (s *Service) FinishFoundrySlackInstall(ctx context.Context, req *foundryv1.FinishFoundrySlackInstallRequest) (*foundryv1.FoundrySlackResponse, error) {
@@ -588,7 +588,7 @@ func (s *Service) FinishFoundrySlackInstall(ctx context.Context, req *foundryv1.
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, foundryPrecondition("", "FOUNDRY_SLACK_INSTALL_EXPIRED",
-			"this install expired or was finished already: add Helix Foundry to Slack again from Settings › Slack")
+			"this install expired or was finished already: add Helix Foundry to Slack again from Connectors › Slack")
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "read the install's state: %v", err)
 	case cancelled != "":
@@ -607,7 +607,7 @@ func (s *Service) FinishFoundrySlackInstall(ctx context.Context, req *foundryv1.
 // (access_denied, invalid_scope, ...).
 var slackErrorPattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
-// slackReturnTo is err with returnTo (an install's own Settings › Slack, a
+// slackReturnTo is err with returnTo (an install's own Connectors › Slack, a
 // linked standalone install's) as its ErrorInfo's metadata return_to: one
 // added when it had none (FOUNDRY_SLACK_INSTALL_FAILED). err as it is for
 // none.
@@ -1183,7 +1183,7 @@ func (s *Service) CreateFoundrySlackLink(ctx context.Context, req *foundryv1.Cre
 
 // tellSlackLinked tells a Slack user, in the bot's direct message, whose
 // Foundry account they now act as, with Unlink. Best effort: the link
-// stands whatever Slack says, and Settings › Slack shows it.
+// stands whatever Slack says, and Connectors › Slack shows it.
 func (s *Service) tellSlackLinked(ctx context.Context, install *model.SlackInstall, user slack.User) {
 	site, err := slack.NewSite(s.deps.Cfg.Foundry.Slack.SiteURL)
 	if err != nil {

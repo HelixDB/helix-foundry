@@ -156,7 +156,7 @@ func (h HostedSlackApps) SlackAppSource(ctx context.Context, workspaceID, connec
 	switch state {
 	case SlackAppNeedsReinstall:
 		return nil, &Failure{Message: "Helix Foundry needs new Slack permissions to sync channels (" + strings.Join(missing, ", ") +
-			"): an owner or admin adds it to Slack again from Settings › Slack", Permanent: true}
+			"): an owner or admin adds it to Slack again from Connectors › Slack", Permanent: true}
 	case SlackAppTeamChanged:
 		return nil, &Failure{Message: "this workspace's Slack is now " + live.TeamName + ", not the Slack workspace this connection reads: " +
 			"edit the connection to read " + live.TeamName + ", or delete it", Permanent: true}
@@ -187,11 +187,11 @@ func (h HostedSlackApps) SlackAppSource(ctx context.Context, workspaceID, connec
 // once the app was removed from its team (install, revoked), whose data
 // is deleted retention after:
 //
-//	Helix Foundry was removed from Acme: add it again in Settings › Slack,
+//	Helix Foundry was removed from Acme: add it again in Connectors › Slack,
 //	or switch this connection to a bot token. Its data is frozen as of its
 //	last sync and is deleted on 28 November 2026.
 func SlackAppGoneMessage(install *model.SlackInstall, retention time.Duration) string {
-	msg := "Helix Foundry was removed from " + install.TeamName + ": add it again in Settings › Slack, or switch this connection to a bot token. " +
+	msg := "Helix Foundry was removed from " + install.TeamName + ": add it again in Connectors › Slack, or switch this connection to a bot token. " +
 		"Its data is frozen as of its last sync"
 	if install.RevokedAt == nil {
 		return msg + "."

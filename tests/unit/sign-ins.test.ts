@@ -341,7 +341,7 @@ describe("once connected", () => {
     );
     expect(
       startAgainPath({ ...ENTRY, returnPath: "/connect/callback" }, paths),
-    ).toBe("/data?add=github&workspace=ws_acme");
+    ).toBe("/data/new/github?workspace=ws_acme");
   });
 });
 
@@ -629,6 +629,7 @@ describe("the kinds that sign in", () => {
         "stripe",
         "google",
         "attio",
+        "hubspot",
       ].map((k) => isSignInKind(k) && [providerName(k), keyInstead(k)]),
     ).toEqual([
       ["GitHub", "Use a personal access token instead"],
@@ -640,6 +641,7 @@ describe("the kinds that sign in", () => {
       ["Stripe", "Use a restricted key instead"],
       ["Google", "Use a service account key instead"],
       ["Attio", "Use an access token instead"],
+      ["HubSpot", "Use a service key instead"],
     ]);
     for (const k of [
       "granola",

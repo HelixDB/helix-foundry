@@ -7,12 +7,13 @@ import type {
   UpdateFoundryAgentRuntimeRequest,
   AgentThreadResponse,
   AgentTurnResponse,
+  EditAgentTurnRequest,
   FoundryAgentAction,
   ListAgentThreadsResponse,
   ListAgentTurnEventsResponse,
   SendAgentMessageRequest,
 } from "../../../shared/wfe";
-import { api, refusalOf } from "../../api";
+import { ApiError, api, refusalOf } from "../../api";
 import { validZone } from "../automations/model";
 import {
   founderAsked,
@@ -40,7 +41,10 @@ const at = (ws: string) => `/v1/workspaces/${enc(ws)}/foundry/agent`;
 
 /** A live turn's events, as Ask's are polled. */
 export const EVENTS_POLL_MS = 500;
-/** The thread, while a turn of it is live or an action of it runs. */
+/**
+ * The thread, while a turn of it is live, an action of it runs or a message
+ * of it waits held (the WFE queues the oldest once the thread is free).
+ */
 export const THREAD_POLL_MS = 1500;
 
 const operationOf = (a: FoundryAgentAction): AgentOperationName =>
@@ -95,7 +99,10 @@ export const agentQueries = {
       return r;
     },
     refetchInterval: (q: { state: { data?: AgentThreadResponse } }) =>
-      threadBusy(q.state.data) ? THREAD_POLL_MS : false,
+      threadBusy(q.state.data) ||
+      (q.state.data?.turns || []).some((t) => t.status === "held")
+        ? THREAD_POLL_MS
+        : false,
   }),
 };
 
@@ -164,16 +171,72 @@ export async function sendAgentMessage(
       throw e;
     },
   );
+  // Sent while the thread was busy, it waits in the thread's queue: its
+  // turn starts once Founder takes it (jobSeen), if it isn't removed first.
+  const held = r.turn.status === "held";
   jobStarted(
-    { job: "agent_turn", section, runtime: r.thread.runtime ?? "api" },
+    {
+      job: "agent_turn",
+      section,
+      runtime: r.thread.runtime ?? "api",
+      ...(held ? { held: true as const } : {}),
+    },
     r.turn.id,
+    !held,
   );
+  if (held) trackEvent("agent_message_queued", { section });
   return r;
 }
 
-/** Stops a queued or running turn. */
+/** Stops a queued or running turn, or removes a held one. */
 export const cancelAgentTurn = (ws: string, turnId: string) =>
   api<AgentTurnResponse>(`${at(ws)}/turns/${enc(turnId)}:cancel`, {});
+
+/**
+ * A queued message's new text, while its turn is still held (else
+ * FOUNDRY_AGENT_TURN_NOT_HELD: it already started).
+ */
+export async function editQueuedMessage(
+  ws: string,
+  turnId: string,
+  text: string,
+) {
+  const body: EditAgentTurnRequest = { text };
+  const r = await api<AgentTurnResponse>(
+    `${at(ws)}/turns/${enc(turnId)}:edit`,
+    body,
+  ).catch((e: unknown) => {
+    trackEvent("agent_queued_message_edited", {
+      outcome:
+        agentRefusal(e) === "FOUNDRY_AGENT_TURN_NOT_HELD" ? "started" : "error",
+    });
+    throw e;
+  });
+  trackEvent("agent_queued_message_edited", { outcome: "saved" });
+  return r;
+}
+
+/** gRPC's FAILED_PRECONDITION: a :cancel of a turn that already ended. */
+const FAILED_PRECONDITION = 9;
+
+/**
+ * Takes a queued message out of the queue (:cancel of its held turn). A
+ * turn that already ended is refused (FAILED_PRECONDITION), and one the WFE
+ * queued meanwhile stops: either way it is no longer waiting.
+ */
+export async function removeQueuedMessage(ws: string, turnId: string) {
+  const r = await cancelAgentTurn(ws, turnId).catch((e: unknown) => {
+    trackEvent("agent_queued_message_removed", {
+      outcome:
+        e instanceof ApiError && e.code === FAILED_PRECONDITION
+          ? "started"
+          : "error",
+    });
+    throw e;
+  });
+  trackEvent("agent_queued_message_removed", { outcome: "removed" });
+  return r;
+}
 
 /** Deletes one of the caller's threads; a live turn of it stops. */
 export const deleteAgentThread = (ws: string, id: string) =>

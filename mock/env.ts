@@ -12,7 +12,12 @@ export const MOCK_REMINDERS_SECRET = "6d6f636b".repeat(8);
 
 export type MockPorts = { mock: number; app: number };
 
-export const devPorts: MockPorts = { mock: 4010, app: 3000 };
+// DEV_MOCK_PORT and DEV_APP_PORT move pnpm dev:mock off the defaults, so
+// several checkouts can run it at once.
+export const devPorts: MockPorts = {
+  mock: Number(process.env.DEV_MOCK_PORT) || 4010,
+  app: Number(process.env.DEV_APP_PORT) || 3000,
+};
 // E2E_MOCK_PORT and E2E_APP_PORT move a run off the defaults, so several
 // checkouts can run the suite at once.
 export const e2ePorts: MockPorts = {

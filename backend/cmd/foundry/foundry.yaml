@@ -23,7 +23,7 @@ local:
     grpc: "127.0.0.1:50061"
     health: "127.0.0.1:8083"
   # Helix's Slack relay: once the owner links the install to a Helix
-  # workspace (Settings › Slack), Slack reaches it through Helix's door, and
+  # workspace (Connectors › Slack), Slack reaches it through Helix's door, and
   # the link is made on Helix's site. Pinned to Helix's own hosts unless
   # allow_custom_host (Helix's development stamps).
   relay:
@@ -47,7 +47,7 @@ billing:
       plans:
         - code: local
           display_name: Local
-          kinds: [stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, events, postgres, mysql, s3, sqlserver, snowflake, salesforce, atlassian, microsoft365, sharepoint_server]
+          kinds: [stripe, workos, posthog, github, linear, calcom, granola, slack, notion, google, databuddy, attio, events, postgres, mysql, s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, salesforce, atlassian, microsoft365, powerbi, hubspot, sharepoint_server]
           sync: { every: 15m, shortest: 15m, capture: [full, cursor, events, log], reconcile_every: 24h, refresh_every: 15m }
 
 backend:
@@ -142,7 +142,7 @@ foundry:
     monthly_usd: 20
     max_usd: 0.5
   # Helix Foundry for Slack, through Helix's relay: idle until the owner
-  # links the install to Helix in Settings › Slack. Its bot answers as the
+  # links the install to Helix in Connectors › Slack. Its bot answers as the
   # owner: their own Slack account in full, and the Slack users they allow
   # read-only.
   slack:

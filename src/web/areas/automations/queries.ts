@@ -365,7 +365,7 @@ export function useNames(ws: string): {
  * member's run has none), read after the last one read, page after page
  * until they reach the turn's `lastSeq`, again every RUN_POLL_MS while the
  * turn is live, and not again once it ended and all were read. Only the
- * step open reads them: never one call per step or per workflow.
+ * step open reads them: never one call per step or per agent.
  */
 export function useStepEvents(ws: string, turnId: string | undefined) {
   const qc = useQueryClient();
