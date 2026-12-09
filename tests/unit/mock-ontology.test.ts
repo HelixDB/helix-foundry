@@ -352,6 +352,47 @@ describe("mock ontology generations", () => {
     expect((await get(renewals, second.id)).queueAhead).toBe(0);
   });
 
+  it("ranks a queued retry by when it is due, not when it was first queued", async () => {
+    Object.assign(config, { ontologyStepMs: 100, ontologyOutcome: "retry" });
+    const renewals =
+      "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_renewals";
+    const get = async (base: string, id: string) =>
+      (await call("GET", `${base}/generations/${id}`)).body.generation;
+    const first = (await call("POST", `${ws}:generate`, {})).body.generation;
+    const t0 = Date.parse(first.createdAt);
+    // Its first attempt has failed: it waits to run again at t0 + 300.
+    vi.setSystemTime(t0 + 250);
+    const second = (await call("POST", `${renewals}:generate`, {})).body
+      .generation;
+    const retrying = await get(ws, first.id);
+    expect(retrying).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+      attempts: 1,
+      nextAttemptAt: new Date(t0 + 300).toISOString(),
+    });
+    // Queued later but due sooner, the second goes first.
+    expect(retrying.queueAhead).toBe(1);
+    expect((await get(renewals, second.id)).queueAhead).toBe(0);
+  });
+
+  it("breaks a tie in when two are due by id", async () => {
+    Object.assign(config, { ontologyStepMs: 100 });
+    const renewals =
+      "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_renewals";
+    const get = async (base: string, id: string) =>
+      (await call("GET", `${base}/generations/${id}`)).body.generation;
+    const a = (await call("POST", `${ws}:generate`, {})).body.generation;
+    const b = (await call("POST", `${renewals}:generate`, {})).body.generation;
+    expect(a.nextAttemptAt).toBe(b.nextAttemptAt);
+    const [low, high] = [
+      { base: ws, id: a.id },
+      { base: renewals, id: b.id },
+    ].sort((x, y) => (x.id < y.id ? -1 : 1));
+    // Neither counts the other as ahead, nor both: the lower id goes first.
+    expect((await get(low.base, low.id)).queueAhead).toBe(0);
+    expect((await get(high.base, high.id)).queueAhead).toBe(1);
+  });
+
   it("clears a retry's error when the generation is cancelled", async () => {
     Object.assign(config, { ontologyStepMs: 100, ontologyOutcome: "retry" });
     const g = (await call("POST", `${ws}:generate`, {})).body.generation;
