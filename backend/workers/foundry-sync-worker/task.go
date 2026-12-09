@@ -463,9 +463,10 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID
 // A pushed connector (an event source, every sync of which is origin
 // events, or a Slack connection through Helix's Slack app, whose syncs are
 // the scheduler's or a settings change's) has no interval: it syncs when
-// its data arrives, an arrival scheduling a sync when none is. After a sync, it syncs again by what waits beyond its cursor:
-// with nothing, it keeps what a send scheduled; with less than one read
-// takes, it syncs after the spacing; with more, at once. The spacing grows
+// its data arrives, an arrival scheduling a sync when none is. After a
+// sync, one whose tables failed alone too, it syncs again by what waits
+// beyond its cursor: with nothing, it keeps what a send scheduled; with
+// less than one read takes, it syncs after the spacing; with more, at once. The spacing grows
 // with its table's rows, since each merge rewrites the table. Giving up on
 // an outage tries again after the spacing too, by the rows its table held
 // as the sync began or published since, whichever is more (a table only
@@ -475,16 +476,11 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	rows := result.Rows
 	if err == nil {
 		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode}
-		switch pushed := result.Pushed; {
-		case pushed == nil:
+		if result.Pushed == nil {
 			outcome.Schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 				Generation: result.AccountGeneration}
-		case pushed.Backlog == connector.BacklogNone:
-			outcome.Schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedKeep{}}
-		case pushed.Backlog == connector.BacklogMore:
-			outcome.Schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedAt{At: t.now()}}
-		default: // BacklogSome, and any value it may gain: a sync after the spacing strands no piece
-			outcome.Schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedNotBefore{At: t.now().Add(t.spacing.For(pushed.Rows))}}
+		} else {
+			outcome.Schedule = t.pushedNext(result.Pushed)
 		}
 		return outcome
 	}
@@ -515,6 +511,11 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	case failure.Permanent:
 		// The same refusal comes back every time until the owner changes something.
 		schedule = &model.ConnectorScheduleOutcome{Paused: message, Every: result.SyncEverySeconds, Generation: result.AccountGeneration}
+	case failure.TablesFailed && result.Pushed != nil:
+		// The rest published and the cursor moved on, so what waits beyond
+		// it decides, as after a success: a table that fails alone again
+		// waits for arrivals rather than syncing every spacing.
+		schedule = t.pushedNext(result.Pushed)
 	case sync.Origin == model.ConnectorSyncEvents || result.PushedConnector:
 		// Arrivals schedule a sync only when none is due: the plan's
 		// interval would hold back what they buffer until then.
@@ -526,6 +527,20 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 			Generation: result.AccountGeneration}
 	}
 	return model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: message, RowsSynced: &rows, Mode: result.Mode, Schedule: schedule}
+}
+
+// pushedNext schedules a pushed connector by what waits beyond the cursor
+// its sync stored: with nothing, it keeps what a send scheduled; with more
+// than one read takes, it syncs at once; else after the spacing.
+func (t *Task) pushedNext(pushed *syncer.PushedResult) *model.ConnectorScheduleOutcome {
+	switch pushed.Backlog {
+	case connector.BacklogNone:
+		return &model.ConnectorScheduleOutcome{Pushed: model.PushedKeep{}}
+	case connector.BacklogMore:
+		return &model.ConnectorScheduleOutcome{Pushed: model.PushedAt{At: t.now()}}
+	default: // BacklogSome, and any value it may gain: a sync after the spacing strands no piece
+		return &model.ConnectorScheduleOutcome{Pushed: model.PushedNotBefore{At: t.now().Add(t.spacing.For(pushed.Rows))}}
+	}
 }
 
 // next is when the connector syncs again: the plan's interval or the owner's

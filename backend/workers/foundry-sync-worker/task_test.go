@@ -623,6 +623,34 @@ func TestEventSourceSchedule(t *testing.T) {
 			}
 		})
 	}
+	// A pushed connector whose tables failed alone published the rest and
+	// stored its cursor, so it is scheduled by what waits beyond it, as
+	// after a success: with nothing waiting, a table that would fail again
+	// syncs only once data arrives, never every spacing on its own.
+	for _, c := range []struct {
+		name    string
+		backlog connector.Backlog
+		want    model.PushedNext
+	}{
+		{"keeps what a send scheduled when nothing waits", connector.BacklogNone, model.PushedKeep{}},
+		{"syncs again after the spacing when less than one read waits", connector.BacklogSome, model.PushedNotBefore{At: now.Add(21 * time.Minute)}},
+		{"syncs again at once when more than one read waits", connector.BacklogMore, model.PushedAt{At: now}},
+	} {
+		t.Run("after tables failed alone, "+c.name, func(t *testing.T) {
+			why := "table messages has more than 2,000,000 rows, the most one table may hold; the other tables synced"
+			got := syncOnce(t, &model.ConnectorSync{ID: "s1", Origin: model.ConnectorSyncPushed, Attempts: 1},
+				func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
+					return syncer.Result{Rows: 2_000_000, StoredRows: 4_000_000, Plan: planNamed(t, "free"), PushedConnector: true,
+						Pushed: &syncer.PushedResult{Backlog: c.backlog, Rows: 2_000_000}}, &syncer.Failure{Message: why, TablesFailed: true}
+				})
+			if got.Status != model.ConnectorSyncFailed || got.RetryAt != nil || got.Error != why || got.Schedule == nil {
+				t.Fatalf("outcome = %+v", got)
+			}
+			if s := got.Schedule; s.Pushed != c.want || s.NextSyncAt != nil || s.Every != nil || s.Paused != "" {
+				t.Fatalf("schedule = %+v, want pushed %+v alone", s, c.want)
+			}
+		})
+	}
 	// An outage that outlasted the retries tries again after the spacing,
 	// not after Free's day. The spacing is by the rows the table holds,
 	// which the attempt's own count misses when it failed before
