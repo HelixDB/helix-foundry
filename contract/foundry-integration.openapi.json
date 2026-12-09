@@ -557,7 +557,7 @@
     "/v1/ontologies/{ontologyId}/ask": {
       "post": {
         "operationId": "askFoundry",
-        "description": "\"today\" in a question is the day it is asked, whatever date the question states: write each date in full (2026-03-14). A question about a day after it is asked may be declined. To ask about a document added just now, quote its heading or a phrase from it, and name its document set.",
+        "description": "\"today\" in a question is the day it is asked, or its valid_at day when it has one, whatever date the question states: write each date in full (2026-03-14). A question about a later day may be declined. To ask about a document added just now, quote its heading or a phrase from it, and name its document set.",
         "parameters": [
           {
             "name": "ontologyId",

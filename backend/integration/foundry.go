@@ -138,9 +138,11 @@ var defaultFoundryPolls = []time.Duration{time.Second, 2 * time.Second, 4 * time
 // the two the same). They only describe: Founder reads the same tools.
 const (
 	// askTodayText: the Analyst's "today" is the day the question was asked (the ask worker
-	// sends its created_at as asked_at), whatever its text states, and the engine declines a
-	// question about a day after it, as a load records nothing of the future.
-	askTodayText = `"today" in a question is the day it is asked, whatever date the question states: write each date in full (2026-03-14). A question about a day after it is asked may be declined.`
+	// sends its created_at as asked_at), or, asked as of a day (valid_at, which a follow-up
+	// takes from its thread), that day, as the engine reads now then; whatever its text
+	// states. The engine declines a question about a later day: a load records nothing of the
+	// future.
+	askTodayText = `"today" in a question is the day it is asked, or its valid_at day when it has one, whatever date the question states: write each date in full (2026-03-14). A question about a later day may be declined.`
 	// askDocumentText: the Analyst finds a document by its sections' text (at most 10
 	// sections a search, in document order, oldest first) or by its set's name, never by the
 	// document's own name.
@@ -1160,7 +1162,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryAsk,
 			Description: "Answer a question about a business from its Foundry ontology, with every claim citing the entities, facts, rows or document quotes it read: " +
 				"use it, in plain language, for questions about the user's customers, accounts, people, deals, documents or anything else their connected data holds. " +
-				askTodayText + " A follow-up is read the same way, whatever its thread said. " + askDocumentText + " " +
+				askTodayText + " A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. " + askDocumentText + " " +
 				"Waits up to 25 seconds; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget. " +
 				"A question may be tried again after an attempt stops; an attempt that began and stopped before its result is charged the question's cap.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},

@@ -139,14 +139,15 @@ func TestEntryToolsSayWhatTheyAreFor(t *testing.T) {
 	}
 }
 
-// The Analyst reads "today" as the day a question was asked, whatever its text states, and
-// finds a document by its sections' text, never by its name: the ask tool says so, its question
-// field asks for dates in full, and HTTP Ask's contract says both in the same words. valid_at
-// says nothing of "today": under it the engine does read now as that day.
+// The Analyst reads "today" as the day a question was asked, or its valid_at day when it has
+// one (a follow-up takes its thread's), whatever its text states, and finds a document by its
+// sections' text, never by its name: the ask tool says so, its question field asks for dates in
+// full, and HTTP Ask's contract says both in the same words. valid_at's own field says nothing
+// of "today": the shared text does.
 func TestAskSaysWhatTodayMeans(t *testing.T) {
-	assert.Contains(t, askTodayText, `"today" in a question is the day it is asked`)
+	assert.Contains(t, askTodayText, `"today" in a question is the day it is asked, or its valid_at day when it has one`)
 	assert.Contains(t, askTodayText, "write each date in full (2026-03-14)")
-	assert.Contains(t, askTodayText, "A question about a day after it is asked may be declined.")
+	assert.Contains(t, askTodayText, "A question about a later day may be declined.")
 	assert.Contains(t, askDocumentText, "quote its heading or a phrase from it, and name its document set")
 
 	listed, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
@@ -154,7 +155,7 @@ func TestAskSaysWhatTodayMeans(t *testing.T) {
 	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryAsk })
 	require.GreaterOrEqual(t, i, 0)
 	ask := listed.Tools[i]
-	assert.Contains(t, ask.Description, askTodayText+" A follow-up is read the same way, whatever its thread said. "+askDocumentText)
+	assert.Contains(t, ask.Description, askTodayText+" A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. "+askDocumentText)
 	// No lookup by a document's name is promised: the engine has none.
 	assert.NotContains(t, ask.Description, "by its title")
 	var input struct {
