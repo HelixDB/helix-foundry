@@ -240,7 +240,7 @@ func TestNotionConnector(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(tableNames(d), []string{"users", "pages", "customer_accounts"}) || len(d.Unavailable) != 0 || !slices.Equal(probes, []string{"users page_size=1"}) {
+		if !slices.Equal(tableNames(d), []string{"users", "pages", "customer_accounts"}) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 || !slices.Equal(probes, []string{"users page_size=100"}) {
 			t.Fatalf("tables = %v, unavailable = %v, probes = %v", tableNames(d), d.Unavailable, probes)
 		}
 		users := findTable(t, d, "users")
@@ -301,6 +301,25 @@ func TestNotionConnector(t *testing.T) {
 		d, err := notionAt(t, notionShared(t, pages, []string{accounts}, nil)).Discover(ctx, Source{Secret: notionTestSecret, ForSync: true})
 		if err != nil || !slices.Equal(tableNames(d), []string{"users", "pages", "customer_accounts"}) || d.Tables[2].Preview != nil {
 			t.Fatalf("Discover = (%v, %v)", tableNames(d), err)
+		}
+	})
+	// Notion's User information without email addresses lists people with
+	// no email: the users table goes on without them, and the test says so.
+	t.Run("warns when the people listed come without their emails", func(t *testing.T) {
+		d, err := notionAt(t, notionShared(t, pages, nil, notionRoutes{
+			"/v1/users": func(*http.Request) (int, string) { return http.StatusOK, notionResults(notionGraceJSON, notionBotJSON) },
+		})).Discover(ctx, Source{Secret: notionTestSecret})
+		want := []string{"Notion shares no one's email with this integration, so the users table has no emails: " +
+			"give it User information with email addresses in its capabilities to sync them, then test again"}
+		if err != nil || !slices.Equal(tableNames(d), []string{"users", "pages"}) || !slices.Equal(d.Warnings, want) {
+			t.Fatalf("Discover = (%v, %v), warnings = %q", tableNames(d), err, d.Warnings)
+		}
+		// Bots alone say nothing of emails.
+		d, err = notionAt(t, notionShared(t, pages, nil, notionRoutes{
+			"/v1/users": func(*http.Request) (int, string) { return http.StatusOK, notionResults(notionBotJSON) },
+		})).Discover(ctx, Source{Secret: notionTestSecret})
+		if err != nil || len(d.Warnings) != 0 {
+			t.Fatalf("Discover = %v, warnings = %q", err, d.Warnings)
 		}
 	})
 	t.Run("reports users unavailable to an integration that may not read them", func(t *testing.T) {
@@ -376,6 +395,9 @@ func TestNotionConnector(t *testing.T) {
 		"a search Notion refuses":     {notionRoutes{"/v1/search": func(*http.Request) (int, string) { return http.StatusBadRequest, `{"code":"validation_error"}` }}, "Notion returned HTTP 400 for /v1/search"},
 		"a rate limit on the users":   {notionRoutes{"/v1/users": func(*http.Request) (int, string) { return http.StatusTooManyRequests, `{"code":"rate_limited"}` }}, "this integration has used up its Notion rate limit; try again in a few minutes"},
 		"a preview it may not read":   {notionRoutes{"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) { return http.StatusNotFound, `{}` }}, "this integration cannot read /v1/data_sources/ds_1/query; check its capabilities in Notion and test again"},
+		"a preview without Read content": {notionRoutes{"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) {
+			return http.StatusForbidden, `{"object":"error","status":403,"code":"restricted_resource"}`
+		}}, "this integration may not read /v1/data_sources/ds_1/query: give it the Read content capability in Notion, then test again"},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			noBackoff(t)

@@ -201,10 +201,11 @@ func (k *notionKind) Identity(ctx context.Context, src Source) (string, string, 
 }
 
 // Discover proves the secret on the integration's own user, lists the
-// shared data sources, then probes the users list and, when no data source
-// is shared, a search of pages, one result each. A secret that may not
-// read users makes the users table unavailable; one shared with nothing is
-// refused. Every shared data source is a table, its columns from its
+// shared data sources, then probes the users list (a page of it) and, when
+// no data source is shared, a search of pages (one result). A secret that
+// may not read users makes the users table unavailable, and one that lists
+// people without an email warns that emails need the capability that
+// includes them; one shared with nothing is refused. Every shared data source is a table, its columns from its
 // schema; a test shows a few rows of each of the oldest 20. A sync's reads
 // use the data sources it listed (remember).
 func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error) {
@@ -224,19 +225,27 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if len(listed) == 0 {
 		probes = append(probes, "page")
 	}
+	emailless := false // people are listed, none with an email
 	found, err := probeAll(ctx, probes, func(ctx context.Context, probe string) (bool, error) {
 		if probe == "page" {
 			l, err := c.page(ctx, "/v1/search", nil, map[string]any{"filter": map[string]any{"property": "object", "value": probe}, "page_size": 1})
 			return len(l.Results) > 0, err
 		}
-		status, _, err := c.do(ctx, "/v1/users", url.Values{"page_size": {"1"}}, nil)
+		l, err := c.page(ctx, "/v1/users", url.Values{"page_size": {strconv.Itoa(notionPageSize)}}, nil)
+		var status notionHTTPError
 		switch {
+		case errors.As(err, &status) && status == http.StatusForbidden:
+			return false, nil
 		case err != nil:
 			return false, err
-		case status == http.StatusForbidden:
-			return false, nil
 		}
-		return true, notionStatus(status, "/v1/users")
+		people := slices.DeleteFunc(l.Results, func(u map[string]any) bool { return u["type"] != "person" })
+		emailless = len(people) > 0 && !slices.ContainsFunc(people, func(u map[string]any) bool {
+			person, _ := u["person"].(map[string]any)
+			email, _ := person["email"].(string)
+			return email != ""
+		})
+		return true, nil
 	})
 	if err != nil {
 		return Discovery{}, err
@@ -250,6 +259,10 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if found["users"] {
 		d.Tables = append(d.Tables, Table{Name: "users", Columns: notionUserColumns, PrimaryKey: []string{"user_id"}, Dense: true})
 		pages.ForeignKeys = []ForeignKey{foreignKey("created_by_id", "users", "user_id"), foreignKey("last_edited_by_id", "users", "user_id")}
+		if emailless {
+			d.Warnings = append(d.Warnings, "Notion shares no one's email with this integration, so the users table has no emails: "+
+				"give it User information with email addresses in its capabilities to sync them, then test again")
+		}
 	} else {
 		d.Unavailable = append(d.Unavailable, Unavailable{Name: "users", Reason: "turn on Read user information in the integration's capabilities"})
 	}
@@ -498,7 +511,10 @@ func notionStatus(status int, path string) error {
 	switch {
 	case status == http.StatusUnauthorized:
 		return rejectedCredential("Notion", notionHTTPError(status), "Notion rejected this secret; check it and enter it again")
-	case status == http.StatusForbidden || status == http.StatusNotFound:
+	case status == http.StatusForbidden:
+		// Notion refuses a read with 403 when the integration lacks the capability.
+		return refused(notionHTTPError(status), "this integration may not read %s: give it the Read content capability in Notion, then test again", path)
+	case status == http.StatusNotFound:
 		return refused(notionHTTPError(status), "this integration cannot read %s; check its capabilities in Notion and test again", path)
 	case status >= 300:
 		return refused(notionHTTPError(status), "Notion returned HTTP %d for %s", status, path)
