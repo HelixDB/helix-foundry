@@ -1779,12 +1779,22 @@ describe("results", () => {
     // result stored before then, or one naming a cap the site doesn't know,
     // reads as a budget stop naming none.
     for (const limit of ["spend", "steps", "wall_time", "context"]) {
-      const stop = { status: "budget_exhausted", limit, queries: [], usage: USAGE };
+      const stop = {
+        status: "budget_exhausted",
+        limit,
+        queries: [],
+        usage: USAGE,
+      };
       expect(contractErrors("ask_result", stop)).toEqual([]);
       expect(parseAskResult(JSON.stringify(stop))).toEqual(parsed(stop));
     }
     for (const limit of [undefined, null, "", "patience", 3, { spend: true }]) {
-      const stop = { status: "budget_exhausted", limit, queries: [], usage: USAGE };
+      const stop = {
+        status: "budget_exhausted",
+        limit,
+        queries: [],
+        usage: USAGE,
+      };
       expect(contractErrors("ask_result", stop)).not.toEqual([]);
       expect(parseAskResult(JSON.stringify(stop))).toEqual({
         status: "budget_exhausted",

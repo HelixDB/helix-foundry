@@ -1366,7 +1366,12 @@ function Outcome({
     case "budget_exhausted": {
       const stop = budgetStop(view.result.limit, budget);
       return (
-        <Callout icon={Gauge} tone="danger" title={stop.headline} text={stop.text} />
+        <Callout
+          icon={Gauge}
+          tone="danger"
+          title={stop.headline}
+          text={stop.text}
+        />
       );
     }
     case "cannot_answer": {

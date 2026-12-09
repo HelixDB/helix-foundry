@@ -976,9 +976,9 @@ describe("mock questions", () => {
     // refuses: the worker words every cap.
     const old = await stop(null);
     expect(JSON.parse(old.resultJson)).not.toHaveProperty("limit");
-    expect(contractErrors("ask_result", JSON.parse(old.resultJson))).not.toEqual(
-      [],
-    );
+    expect(
+      contractErrors("ask_result", JSON.parse(old.resultJson)),
+    ).not.toEqual([]);
     expect(parseAskResult(old.resultJson)).toMatchObject({
       status: "budget_exhausted",
     });
