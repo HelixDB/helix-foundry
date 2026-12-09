@@ -968,8 +968,8 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
           read a table’s changes instead of all of it on every sync, give it a{" "}
           <code>rowversion</code> column, which SQL Server updates on every
           write, and name it under Connection options › Cursor columns. Rows
-          deleted since are found when Helix next reads the table in full, once
-          a day. A database with{" "}
+          deleted since are found when Helix next reads the table in full, a day
+          or more after it last did. A database with{" "}
           <External href="https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options">
             snapshot isolation allowed
           </External>{" "}
@@ -1061,15 +1061,28 @@ db.createUser({
         </External>
         ).
       </p>
-      <p>
-        On Foundry Max, on a replica set or sharded cluster, as Atlas always is,
-        syncs read only what changed through change streams, which the{" "}
-        <code>read</code> role allows. On Pro, or on a standalone server, which
-        has none, name a field the application sets on every write under
-        Connection options › Cursor fields, or each sync reads every collection
-        in full. A cursor field sees no deletes: they are found when Helix next
-        reads the collection in full, once a day.
-      </p>
+      {LOCAL ? (
+        <p>
+          On a replica set or sharded cluster, as Atlas always is, syncs read
+          only what changed through change streams, which the <code>read</code>{" "}
+          role allows. On a standalone server, which has none, name a field the
+          application sets on every write under Connection options › Cursor
+          fields, or each sync reads every collection in full. A cursor field
+          sees no deletes: they are found when Helix next reads the collection
+          in full, a day or more after it last did.
+        </p>
+      ) : (
+        <p>
+          On Foundry Max, on a replica set or sharded cluster, as Atlas always
+          is, syncs read only what changed through change streams, which the{" "}
+          <code>read</code> role allows. On Pro, or on a standalone server,
+          which has none, name a field the application sets on every write under
+          Connection options › Cursor fields, or each sync reads every
+          collection in full. A cursor field sees no deletes: they are found
+          when Helix next reads the collection in full, a day or more after it
+          last did.
+        </p>
+      )}
       {LOCAL ? (
         <p>
           Foundry connects from inside Docker, so a server on this computer is{" "}
@@ -1144,7 +1157,7 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
         write, to read only their changes. A cursor column needs the table’s
         primary key declared (<code>ALTER TABLE … ADD PRIMARY KEY (ID)</code>),
         and rows deleted since are found when Helix next reads the table in
-        full, once a day.
+        full, a day or more after it last did.
       </p>
       {!LOCAL && EGRESS_IPS.length > 0 && (
         <p>
@@ -1209,7 +1222,7 @@ END;
         the application sets on every write (in the database server’s time or
         UTC) under Connection options › Cursor columns. The table needs a
         primary key, and rows deleted since are found when Helix next reads it
-        in full, once a day. Helix reads tables, not views.
+        in full, a day or more after it last did. Helix reads tables, not views.
       </p>
       <DatabaseReach />
     </>
@@ -1282,7 +1295,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
           enforce keys, but Helix merges changed rows by the table’s primary
           key, so declare one (
           <code>ALTER TABLE orders ADD PRIMARY KEY (id)</code>). Rows deleted
-          since are found when Helix next reads the table in full, once a day.
+          since are found when Helix next reads the table in full, a day or more
+          after it last did.
         </p>
       </>
     );
@@ -1402,7 +1416,7 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           table’s primary key declared (
           <code>ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY (id)</code>, on NOT
           NULL columns), and rows deleted since are found when Helix next reads
-          the table in full, once a day.
+          the table in full, a day or more after it last did.
         </p>
         {!LOCAL && EGRESS_IPS.length > 0 && (
           <p>
@@ -1452,7 +1466,7 @@ DROP TABLE #PRIVILEGES;`}</pre>
         integer column its application sets on every write (in the server’s time
         or UTC) under Connection options › Cursor columns; the table needs a
         primary key, and rows deleted since are found when Helix next reads it
-        in full, once a day.
+        in full, a day or more after it last did.
       </p>
       {LOCAL ? (
         <DatabaseReach />
@@ -1506,7 +1520,7 @@ DROP TABLE #PRIVILEGES;`}</pre>
           </code>
           ), and a table partitioned by that column is read only from its recent
           partitions. Rows deleted since are found when Helix next reads the
-          table in full, once a day.
+          table in full, a day or more after it last did.
         </p>
         <ol>
           <li>
@@ -1616,8 +1630,8 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         To read a large keyed table’s changes instead of all of it on every
         sync, name a cursor column, a <code>DateTime</code> or number its
         application sets on every write; rows deleted since are found when Helix
-        next reads the table in full, once a day. Every sync wakes an idle Cloud
-        service.
+        next reads the table in full, a day or more after it last did. Every
+        sync wakes an idle Cloud service.
       </p>
       {!LOCAL && (
         <p>

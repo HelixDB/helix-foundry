@@ -716,6 +716,18 @@ describe("database guides", () => {
     );
   });
 
+  it("MongoDB's local guide names no plan: its one plan reads change streams", async () => {
+    vi.stubEnv("NEXT_PUBLIC_FOUNDRY_MODE", "local");
+    const t = await load();
+    const out = text(t.guide(t.form("mongodb")));
+    expect(out).toContain(
+      "On a replica set or sharded cluster, as Atlas always is, syncs read only what changed through change streams",
+    );
+    expect(out).toContain("On a standalone server, which has none");
+    expect(out).not.toContain("Foundry Max");
+    expect(out).not.toContain("On Pro");
+  });
+
   it("Snowflake grants dynamic and Iceberg tables, and says where the account is", async () => {
     const t = await load();
     const out = text(t.guide(t.form("snowflake")));
@@ -842,7 +854,7 @@ describe("database guides", () => {
       ).toHaveLength(steps);
   });
 
-  it("each cursor guide says deletes are found at the daily full read", async () => {
+  it("each cursor guide says deletes are found at the next full read, a day or more after the last", async () => {
     const t = await load();
     for (const form of [
       t.form("snowflake"),
@@ -856,7 +868,7 @@ describe("database guides", () => {
       t.form("mongodb"),
     ])
       expect(text(t.guide(form)), form.kind).toMatch(
-        /found when Helix next reads (the table|it|the collection) in full, once a day/,
+        /found when Helix next reads (the table|it|the collection) in full, a day or more after it last did/,
       );
   });
 
