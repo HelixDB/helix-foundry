@@ -507,6 +507,7 @@ func (c *databricksClient) signIn(ctx context.Context, scope string) (string, in
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			req.Header.Set("Accept", "application/json")
 			req.Header.Set("User-Agent", "helix-foundry")
+			readOnly(req) // a token exchange changes nothing
 		}
 		return req, err
 	})
@@ -542,7 +543,8 @@ func (c *databricksClient) signIn(ctx context.Context, scope string) (string, in
 }
 
 // call sends one API request with the token, retrying 429 and 5xx answers
-// (fetch). A token the workspace refuses is replaced once (a service
+// (fetch), but a server error of a POST, which may have started the
+// statement it submits: a resent one would run it twice. A token the workspace refuses is replaced once (a service
 // principal's token may expire mid-read); a second refusal, or a refused
 // personal access token, is a rejected credential.
 func (c *databricksClient) call(ctx context.Context, method, path string, body []byte) (int, []byte, error) {

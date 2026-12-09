@@ -69,9 +69,9 @@ var maxNotionPages = 20_000
 
 // notionWait is how long do waits before a retry: the Retry-After Notion
 // asks for, up to a minute, as Notion's own SDK waits (an integration's
-// limit asks for at most a minute; a workspace's may ask for more, which
-// the retries wait out a minute at a time), else retryBackoff's doubling.
-// Tests replace it.
+// limit asks for at most a minute; a workspace's may ask for more, up to
+// maxRetryWait, which the retries wait out a minute at a time), else
+// retryBackoff's doubling. Tests replace it.
 var notionWait = func(attempt int, retryAfter string) time.Duration {
 	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
 		return min(time.Duration(seconds)*time.Second, time.Minute)
@@ -374,10 +374,13 @@ func (k *notionKind) client(secret string) *notionClient {
 // maxRetries times, waiting notionWait. A request for more than
 // notionMinPageSize results that Notion could not answer in time (503,
 // 504) is not retried here: Notion's remedy is a smaller page_size, which
-// list asks for (errNotionSlow). A rate limit that outlasts the retries is
-// refused with when to try again, so the sync retries rather than failing
-// for good; Notion's Retry-After is in seconds. An answer Notion could not
-// give (5xx) is an outage, like no answer.
+// list asks for (errNotionSlow). A rate limit that outlasts the retries, or
+// asks for a wait longWait won't sleep (past maxRetryWait, or past an
+// Interactive call's bound), is refused at once with when to try again
+// (rateLimitOf), so the sync retries then rather than failing for good, and
+// a person's Test hears it before the site gives up; Notion's Retry-After is
+// in seconds. An answer Notion could not give (5xx) is an outage, like no
+// answer.
 func (c *notionClient) do(ctx context.Context, path string, query url.Values, body map[string]any) (int, []byte, error) {
 	target := c.k.base + path
 	if len(query) > 0 {
@@ -415,7 +418,7 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 		switch {
 		case (status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout) && size > notionMinPageSize:
 			return 0, nil, refused(fmt.Errorf("HTTP %d for %s: %w", status, path, errNotionSlow), "could not reach Notion; try again")
-		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries:
+		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, retryAfter):
 			select {
 			case <-ctx.Done():
 				return 0, nil, refused(ctx.Err(), "could not reach Notion; try again")
@@ -427,7 +430,7 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 			if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, refused(nil, "this integration has used up its Notion rate limit; try again %s", when)
+			return 0, nil, refused(rateLimitOf(http.Header{"Retry-After": {retryAfter}}), "this integration has used up its Notion rate limit; try again %s", when)
 		case status >= 500:
 			return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "could not reach Notion; try again")
 		}

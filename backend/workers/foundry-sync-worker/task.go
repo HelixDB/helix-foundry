@@ -117,6 +117,10 @@ const sweepEvery = time.Minute
 // unscheduledRetry is when a sync that failed before reading the plan tries again.
 const unscheduledRetry = time.Hour
 
+// maxRateLimitWait bounds how long a retry waits for a provider's rate limit
+// to lift (connector.RateLimitError), whatever time its answer names.
+const maxRateLimitWait = 6 * time.Hour
+
 // releaseEvery is how often stranded cursors are released; a source that
 // can't be reached is tried again at the next tick.
 const releaseEvery = 10 * time.Minute
@@ -457,8 +461,9 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID
 }
 
 // outcome decides what an attempt leaves behind: done, retried after a
-// backoff that doubles from a minute, or failed for good, and with a terminal
-// one the connector's next scheduled sync.
+// backoff that doubles from a minute (or once the rate limit that refused
+// it lifts), or failed for good, and with a terminal one the connector's
+// next scheduled sync.
 //
 // A pushed connector (an event source, every sync of which is origin
 // events, or a Slack connection through Helix's Slack app, whose syncs are
@@ -494,6 +499,14 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	// fail those tables again.
 	if !failure.Permanent && !failure.TablesFailed && sync.Attempts < t.cfg.MaxAttempts {
 		retryAt := t.now().Add(time.Minute << (sync.Attempts - 1))
+		// A rate limit refuses every attempt until it lifts, so the retry waits for it.
+		var limit *connector.RateLimitError
+		if errors.As(err, &limit) && limit.Until.After(retryAt) {
+			retryAt = limit.Until
+			if latest := t.now().Add(maxRateLimitWait); retryAt.After(latest) {
+				retryAt = latest
+			}
+		}
 		return model.ConnectorSyncOutcome{RetryAt: &retryAt, Error: failure.Message}
 	}
 	message := failure.Message
