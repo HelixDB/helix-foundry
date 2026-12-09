@@ -1684,7 +1684,7 @@ test("connects ClickHouse Cloud by its URL, with key and cursor columns", async 
   await test();
   await expect(form.getByText("Choose tables to sync")).toBeVisible();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
-    "shop.daily_orders: a materialized view with a TO table; Helix reads the table it writes to",
+    "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
     "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
   ]);
   await form.getByRole("button", { name: "Clear" }).click();

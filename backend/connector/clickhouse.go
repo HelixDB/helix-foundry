@@ -3,7 +3,6 @@ package connector
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -400,7 +399,7 @@ func clickhouseSays(body string) string {
 // can't read a table, or a server busy or waking, is not.
 func clickhouseRefusal(status int, code, body string) error {
 	says := clickhouseSays(body)
-	cause := fmt.Errorf("status %d, code %s: %s", status, code, says)
+	cause := &clickhouseError{Status: status, Code: code, Says: says}
 	switch code {
 	case "516", "192", "193", "194":
 		// AUTHENTICATION_FAILED, UNKNOWN_USER, WRONG_PASSWORD, REQUIRED_PASSWORD.
@@ -437,6 +436,17 @@ func clickhouseRefusal(status int, code, body string) error {
 		return refused(cause, "ClickHouse refused the request (HTTP %d); check the host and port", status)
 	}
 	return refused(cause, "ClickHouse refused a query: %s", says)
+}
+
+// clickhouseError is an error ClickHouse answered with: its HTTP status,
+// its code (empty when it sent none) and its words (clickhouseSays).
+type clickhouseError struct {
+	Status     int
+	Code, Says string
+}
+
+func (e *clickhouseError) Error() string {
+	return fmt.Sprintf("status %d, code %s: %s", e.Status, e.Code, e.Says)
 }
 
 // clickhouseUnreachable words a request that got no answer.
@@ -495,14 +505,18 @@ type clickhouseTable struct {
 	Engine    string  `json:"engine"`
 	TotalRows *string `json:"total_rows"`
 	UUID      string  `json:"uuid"`
+	// Inner is a materialized view's inner table, DATABASE.NAME, which
+	// holds its rows and its keys (clickhouseViews); empty for any other.
+	Inner string `json:"-"`
 }
 
 // clickhouseViews leaves out the inner tables of materialized views and
-// gives a materialized view without a TO table its inner table's engine,
-// so it reads as that table does (FINAL where it merges rows). Its inner
-// table is .inner_id.<uuid> in an Atomic or Replicated database and
-// .inner.<view> in an Ordinary one. A materialized view with a TO table
-// keeps its engine: that table holds its rows and is read on its own.
+// gives a materialized view without a TO table its inner table's engine
+// and name, so it reads as that table does (FINAL where it merges rows)
+// and is keyed by that table's keys. Its inner table is .inner_id.<uuid> in
+// an Atomic or Replicated database and .inner.<view> in an Ordinary one. A
+// materialized view with a TO table, or whose inner table the user can't
+// see, keeps its engine: a TO table holds its rows and is read on its own.
 func clickhouseViews(rows []clickhouseTable) []clickhouseTable {
 	inner := map[string]string{}
 	for _, t := range rows {
@@ -516,7 +530,12 @@ func clickhouseViews(rows []clickhouseTable) []clickhouseTable {
 			continue
 		}
 		if t.Engine == "MaterializedView" {
-			t.Engine = cmp.Or(inner[t.Database+"..inner_id."+t.UUID], inner[t.Database+"..inner."+t.Name], t.Engine)
+			for _, name := range []string{t.Database + "..inner_id." + t.UUID, t.Database + "..inner." + t.Name} {
+				if engine, ok := inner[name]; ok {
+					t.Engine, t.Inner = engine, name
+					break
+				}
+			}
 		}
 		out = append(out, t)
 	}
@@ -538,7 +557,9 @@ func clickhouseReads(engine string) (string, string) {
 	case strings.HasSuffix(engine, "MergeTree"), slices.Contains([]string{"Log", "TinyLog", "StripeLog", "Memory", "Distributed", "View"}, engine):
 		return "plain", ""
 	case engine == "MaterializedView":
-		return "", "a materialized view with a TO table; Helix reads the table it writes to"
+		// clickhouseViews can't tell a TO table from an inner table the
+		// user can't see: neither is listed.
+		return "", "a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see"
 	}
 	return "", "a " + engine + " table, which Helix doesn't read"
 }
@@ -624,9 +645,18 @@ ORDER BY database, name FORMAT JSONEachRow`, params, func(row []byte) error {
 	// keys read: rows that agree on them agree on the keys' expressions, so
 	// FINAL merged them into one. An ALIAS or EPHEMERAL column stores
 	// nothing, and an AggregateFunction column holds a state, not a value.
+	// A materialized view's own columns are in neither key: its inner
+	// table's are, under the same names.
 	tables := newTableSet()
 	keyed := map[string][]string{}
 	sorted := map[string]bool{}
+	innerOf := map[string]string{}
+	innerKeys := map[string][]string{}
+	for name, lt := range listed {
+		if lt.Inner != "" {
+			innerOf[lt.Inner] = name
+		}
+	}
 	if err := c.query(ctx, `SELECT database, table, name, type, default_kind, is_in_sorting_key, is_in_partition_key FROM system.columns
 WHERE `+scope+` ORDER BY database, table, position FORMAT JSONEachRow`, params, func(row []byte) error {
 		col, err := clickhouseRow[clickhouseColumn](row)
@@ -634,6 +664,12 @@ WHERE `+scope+` ORDER BY database, table, position FORMAT JSONEachRow`, params, 
 			return err
 		}
 		name := col.Database + "." + col.Table
+		if view, ok := innerOf[name]; ok {
+			if col.Sorting == 1 || col.Partition == 1 {
+				innerKeys[view] = append(innerKeys[view], col.Name)
+			}
+			return nil
+		}
 		lt, ok := listed[name]
 		switch {
 		case !ok, col.DefaultKind == "ALIAS", col.DefaultKind == "EPHEMERAL":
@@ -654,6 +690,19 @@ WHERE `+scope+` ORDER BY database, table, position FORMAT JSONEachRow`, params, 
 		return nil
 	}); err != nil {
 		return Discovery{}, clickhouseSystemRefusal(err)
+	}
+	// A key the view lacks a column of is no key.
+	for view, columns := range innerKeys {
+		t, ok := tables.byName[view]
+		if !ok || slices.ContainsFunc(columns, func(column string) bool { return cursorColumnType(*t, column) == "" }) {
+			continue
+		}
+		for _, column := range columns {
+			sorted[view+"\x00"+column] = true
+		}
+		if reads, _ := clickhouseReads(listed[view].Engine); reads == "final" {
+			keyed[view] = columns
+		}
 	}
 	for name, lt := range listed {
 		t, ok := tables.byName[name]
@@ -699,25 +748,33 @@ WHERE `+scope+` ORDER BY database, table, position FORMAT JSONEachRow`, params, 
 	}
 	// A test reads no row of each table the sync would read, which fails
 	// as a sync's read would for a user without SELECT on it (or on one of
-	// its columns).
-	if !src.ForSync {
-		probed := 0
-		for _, name := range slices.Sorted(maps.Keys(tables.byName)) {
-			if len(s.Tables) > 0 && !slices.Contains(s.Tables, name) || probed == clickhouseProbes {
-				continue
-			}
-			probed++
-			lt := listed[name]
-			err := c.query(ctx, clickhouseSelect(lt, tables.byName[name].Columns)+" LIMIT 0 FORMAT JSONEachRow", nil, func([]byte) error { return nil })
-			var refusal *RefusedError
-			switch {
-			case err == nil:
-			case errors.As(err, &refusal) && strings.HasPrefix(refusal.Message, "ClickHouse refused the read"):
-				delete(tables.byName, name)
-				unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it"})
-			default:
-				return Discovery{}, err
-			}
+	// its columns). A view's SELECT may fail where its catalog rows don't:
+	// one over a table since dropped, or a parameterized view, which takes
+	// arguments Helix doesn't send. Such a view is unavailable, never a
+	// failed test or sync, so a sync's discovery reads no row of its views
+	// too.
+	probed := 0
+	for _, name := range slices.Sorted(maps.Keys(tables.byName)) {
+		lt := listed[name]
+		view := lt.Engine == "View"
+		if len(s.Tables) > 0 && !slices.Contains(s.Tables, name) || src.ForSync && !view || probed == clickhouseProbes {
+			continue
+		}
+		probed++
+		err := c.query(ctx, clickhouseSelect(lt, tables.byName[name].Columns)+" LIMIT 0 FORMAT JSONEachRow", nil, func([]byte) error { return nil })
+		var refusal *RefusedError
+		var server *clickhouseError
+		var auth *AuthError
+		switch {
+		case err == nil:
+		case errors.As(err, &refusal) && strings.HasPrefix(refusal.Message, "ClickHouse refused the read"):
+			delete(tables.byName, name)
+			unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it"})
+		case view && errors.As(err, &server) && server.Code != "" && !errors.As(err, &auth):
+			delete(tables.byName, name)
+			unavailable = append(unavailable, Unavailable{Name: name, Reason: "a view ClickHouse can't read: " + server.Says})
+		default:
+			return Discovery{}, err
 		}
 	}
 	d, err := tables.discovery(s.Tables)

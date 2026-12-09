@@ -6161,14 +6161,15 @@ const clickhouseType = (pg: string, nullable?: true) => {
 // The Shop database as ClickHouse holds it, in database shop: each table a
 // ReplacingMergeTree ordered by its key (connector/clickhouse.go reads it
 // with FINAL and keys it by its sorting key), without foreign keys, which
-// ClickHouse has none of; and a materialized view it doesn't read.
+// ClickHouse has none of; and a materialized view with a TO table, which
+// it doesn't read.
 const clickhouseShop: DbTable[] = shop.map((t) => ({
   ...t,
   name: "shop." + t.name,
   foreignKeys: [],
 }));
 const CLICKHOUSE_UNREADABLE = [
-  "shop.daily_orders: a materialized view with a TO table; Helix reads the table it writes to",
+  "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
 ];
 
 // ClickHouse's words (connector/clickhouse.go): a password containing "bad"

@@ -344,8 +344,8 @@ func TestClickHouseDiscover(t *testing.T) {
 		}
 		daily, events, orders, recent := d.Tables[0], d.Tables[1], d.Tables[2], d.Tables[3]
 		// A view's rows have no key; a materialized view's are its inner
-		// table's, read under FINAL, whose key ClickHouse keeps on that table.
-		if len(daily.PrimaryKey) != 0 || len(recent.PrimaryKey) != 0 || !slices.Equal(daily.Columns, []Column{{Name: "day", Type: "Date"}}) {
+		// table's, read under FINAL, keyed by that table's sorting key.
+		if !slices.Equal(daily.PrimaryKey, []string{"day"}) || len(recent.PrimaryKey) != 0 || !slices.Equal(daily.Columns, []Column{{Name: "day", Type: "Date"}}) {
 			t.Fatalf("views = %+v, %+v", daily, recent)
 		}
 		// A MergeTree's ORDER BY is no key; a ReplacingMergeTree's sorting
@@ -365,13 +365,64 @@ func TestClickHouseDiscover(t *testing.T) {
 			{Name: "missing", Reason: "no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `missing`.* TO …)"},
 			{Name: "shop.events.totals", Reason: "an aggregate function's state, which holds no value until merged"},
 			{Name: "shop.feed", Reason: "a Kafka table, which Helix doesn't read"},
-			{Name: "shop.orders_mv", Reason: "a materialized view with a TO table; Helix reads the table it writes to"},
+			{Name: "shop.orders_mv", Reason: "a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see"},
 			{Name: "shop.secret", Reason: "the user may not SELECT from it"},
 		}
 		if !slices.Equal(d.Unavailable, wantUnavailable) {
 			t.Fatalf("unavailable = %+v", d.Unavailable)
 		}
 	})
+	// A materialized view's cursor column is checked against its inner
+	// table's key, which keeps its rows unique under FINAL.
+	t.Run("a materialized view's cursor column on its inner table's key", func(t *testing.T) {
+		f := viewsClickHouse()
+		k, settings := f.serve(t)
+		d, err := k.Discover(ctx, chSource(t, k, settings, map[string]any{"cursor_columns": map[string]string{"shop.daily": "day"}}))
+		if err != nil || len(d.Warnings) != 0 {
+			t.Fatalf("Discover = %+v, %v", d, err)
+		}
+	})
+	// A view over a table since dropped, or a parameterized view, fails
+	// its SELECT: it is unavailable with ClickHouse's words, at a test and
+	// at a sync's discovery, and every other table still reads.
+	for _, tc := range []struct{ name, code, body, reason string }{
+		{"a view over a dropped table", "60", "Code: 60. DB::Exception: Table shop.gone does not exist. (UNKNOWN_TABLE) (version 25.8.1.1)",
+			"a view ClickHouse can't read: Table shop.gone does not exist"},
+		{"a parameterized view", "456", "Code: 456. DB::Exception: Substitution `since` is not set. (UNKNOWN_QUERY_PARAMETER)",
+			"a view ClickHouse can't read: Substitution `since` is not set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := viewsClickHouse()
+			f.denied["shop.events"] = true
+			f.fail = func(statement string) (int, string, string) {
+				if strings.Contains(statement, "FROM `shop`.`recent` LIMIT 0") {
+					return http.StatusNotFound, tc.code, tc.body
+				}
+				return 0, "", ""
+			}
+			k, settings := f.serve(t)
+			d, err := k.Discover(ctx, chSource(t, k, settings, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if names := tableNames(d); !slices.Equal(names, []string{"shop.daily", "shop.orders"}) {
+				t.Fatalf("tables = %v", names)
+			}
+			if !slices.Contains(d.Unavailable, Unavailable{Name: "shop.recent", Reason: tc.reason}) {
+				t.Fatalf("unavailable = %+v", d.Unavailable)
+			}
+			// A sync's discovery reads no row of a table, only of its views.
+			src := chSource(t, k, settings, nil)
+			src.ForSync = true
+			if d, err = k.Discover(ctx, src); err != nil {
+				t.Fatal(err)
+			}
+			if names := tableNames(d); !slices.Equal(names, []string{"shop.daily", "shop.events", "shop.orders"}) ||
+				!slices.Contains(d.Unavailable, Unavailable{Name: "shop.recent", Reason: tc.reason}) {
+				t.Fatalf("a sync's discovery = %v, %+v", names, d.Unavailable)
+			}
+		})
+	}
 	t.Run("a sync's discovery reads no table", func(t *testing.T) {
 		f := shopClickHouse()
 		f.denied["shop.events"] = true

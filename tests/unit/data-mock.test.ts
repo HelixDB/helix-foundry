@@ -3063,7 +3063,7 @@ describe("testing and creating", () => {
       nullable: true,
     });
     expect(found.unavailable).toEqual([
-      "shop.daily_orders: a materialized view with a TO table; Helix reads the table it writes to",
+      "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
       "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
     ]);
     const followed = tested(

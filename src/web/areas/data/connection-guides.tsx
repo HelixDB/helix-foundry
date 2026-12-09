@@ -1042,8 +1042,10 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
       <p>
         The grant lets it only read. <code>readonly = 2</code> refuses writes
         and lets Helix set how ClickHouse writes its answers, which{" "}
-        <code>readonly = 1</code> refuses. Helix reads tables, not views: a
-        materialized view’s rows are read from the table it writes to.
+        <code>readonly = 1</code> refuses. A view is read as its query gives it;
+        a materialized view’s rows are read from the table it writes to, or,
+        without one, from its inner table. A view ClickHouse can’t read, such as
+        one over a dropped table, is listed as unavailable.
       </p>
       <p>
         ClickHouse keeps no key unique. A ReplacingMergeTree, Collapsing,
