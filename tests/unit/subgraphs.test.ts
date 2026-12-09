@@ -1235,6 +1235,125 @@ describe("a version read through one subgraph", () => {
   });
 });
 
+describe("a split version drawn by subgraph", () => {
+  const bundle = readAgentBundle({ ...acme, ontology_toml: AFTER });
+  const name = (raw: string) => {
+    const chosen = subgraphs.subgraphParam(bundle.layout, raw);
+    if (!chosen) throw new Error(`no subgraph ${raw}`);
+    return chosen;
+  };
+
+  it("is a card for each subgraph, joined where bridges join them", () => {
+    expect(subgraphs.subgraphGraph(bundle)).toEqual({
+      nodes: [
+        {
+          name: "billing",
+          description: "Plans, subscriptions and invoices.",
+          uses: ["core"],
+          exports: [],
+          types: ["Invoice", "Plan", "Subscription"],
+        },
+        {
+          name: "core",
+          description:
+            "Accounts, their contacts and tickets, and what was said and promised to them.",
+          uses: [],
+          exports: ["Account"],
+          types: ["Account", "Commitment", "Contact", "Conversation", "Ticket"],
+        },
+        {
+          name: "usage",
+          description: "Each account's monthly product usage.",
+          uses: ["core"],
+          exports: [],
+          types: ["MonthlyUsage"],
+        },
+      ],
+      // From the subgraph that uses the other, whichever way the link runs.
+      edges: [
+        { from: "billing", to: "core", bridges: ["subscription_of"] },
+        { from: "usage", to: "core", bridges: ["usage_of"] },
+      ],
+    });
+  });
+
+  it("joins two subgraphs once, however many bridges they share", () => {
+    // Invoice and Contract in billing: billed_to and signed_with both cross.
+    // (The contracts route then writes into both, which is its own error.)
+    const two = readAgentBundle({
+      ...contracts,
+      ontology_toml: subgraphs.renderSplit(
+        contracts.ontology_toml,
+        cut(contractsFiles, {
+          subgraphs: {
+            core: { description: "Customers.", exports: ["Customer"] },
+            billing: { description: "What they owe.", uses: ["core"] },
+          },
+          homes: {
+            types: {
+              Contract: "billing",
+              Customer: "core",
+              Invoice: "billing",
+            },
+          },
+        }),
+      ),
+    });
+    expect(subgraphs.subgraphGraph(two)?.edges).toEqual([
+      { from: "billing", to: "core", bridges: ["billed_to", "signed_with"] },
+    ]);
+    expect(
+      subgraphs.stubsOf(two, subgraphs.subgraphParam(two.layout, "billing")!),
+    ).toEqual([{ type: "Customer", subgraph: "core" }]);
+  });
+
+  it("draws one subgraph with the exported types its own bridges reach", () => {
+    expect(subgraphs.stubsOf(bundle, name("billing"))).toEqual([
+      { type: "Account", subgraph: "core" },
+    ]);
+    expect(subgraphs.stubsOf(bundle, name("usage"))).toEqual([
+      { type: "Account", subgraph: "core" },
+    ]);
+    // Both bridges end in core, and neither is core's: it reaches nothing.
+    expect(subgraphs.stubsOf(bundle, name("core"))).toEqual([]);
+  });
+
+  it("has nothing to draw by subgraph for a whole version", () => {
+    const whole = readAgentBundle(acme);
+    expect(subgraphs.subgraphGraph(whole)).toBeNull();
+    expect(subgraphs.stubsOf(whole, "billing" as never)).toEqual([]);
+  });
+
+  it("leaves out a bridge with no home, and a file that doesn't parse", () => {
+    // Without billing's `uses`, subscription_of has no home (link_unbridged).
+    const unbridged = readAgentBundle({
+      ...acme,
+      ontology_toml: replaced(
+        AFTER,
+        'description = "Plans, subscriptions and invoices."\nuses = ["core"]\n',
+        'description = "Plans, subscriptions and invoices."\n',
+      ),
+    });
+    expect(subgraphs.subgraphGraph(unbridged)?.edges).toEqual([
+      { from: "usage", to: "core", bridges: ["usage_of"] },
+    ]);
+    expect(
+      subgraphs.stubsOf(
+        unbridged,
+        subgraphs.subgraphParam(unbridged.layout, "billing")!,
+      ),
+    ).toEqual([]);
+    const broken = readAgentBundle({
+      ...acme,
+      ontology_toml: AFTER + "\n[types.Account]\n",
+    });
+    if (broken.layout.kind === "split") {
+      expect(subgraphs.subgraphGraph(broken)?.edges).toEqual([]);
+      expect(subgraphs.stubsOf(broken, "billing" as never)).toEqual([]);
+    }
+  });
+});
+
 describe("the boundary codes", () => {
   it("are the contract's 30, each with a sentence and a finding code", () => {
     expect(subgraphs.BOUNDARY_CODES).toHaveLength(30);

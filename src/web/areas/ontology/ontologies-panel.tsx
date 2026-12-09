@@ -1,10 +1,11 @@
 // The Ontologies panel, the Ontologies section's sidebar beside the rail. The
 // shell loads it apart from the Ontology pages, so it brings their styles.
 import "./ontology.css";
-import { useState } from "react";
+import "./subgraphs.css";
+import { useId, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import {
   Button,
   ButtonLink,
@@ -14,6 +15,7 @@ import {
   cx,
   formatNumber,
   plural,
+  useStoredState,
 } from "../../kit";
 import { paths } from "../../paths";
 import { childActive } from "../../shell/nav";
@@ -33,6 +35,12 @@ import { ontologyName } from "./scope";
 // long list gets a filter, by name or database. A workspace with no ontology
 // never shows the panel (it is onboarding, ../../main.tsx), and reads the
 // same list, so only a filter leaves it empty.
+//
+// An ontology whose current version is split into subgraphs lists them under
+// Overview, each with how many types it holds: a row opens the overview
+// reading that subgraph (`?subgraph=`). The group folds, remembered per
+// browser (foundry.ontology.subgraphs.closed.v1, the ontologies folded). An
+// ontology without subgraphs has no group, and neither has a grantee.
 //
 // It reads everything from the URL and the query cache, so it can sit
 // outside the page's routes. `onNavigate` runs on every link it follows
@@ -67,7 +75,7 @@ export function NewOntologyAction({ onNavigate }: { onNavigate?: () => void }) {
 
 export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws, grantee, partial, workflows } = useWorkspace(),
-    { pathname } = useLocation();
+    { pathname, search: query } = useLocation();
   const match = ONTOLOGY_PAGE.exec(pathname),
     open = match ? decodeURIComponent(match[1]!) : "";
   const list = useQuery(ontologyQueries.list(ws)),
@@ -131,6 +139,23 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
       (p) => paths.ontology(open) + "/" + p,
     ),
   };
+  // The open ontology's subgraphs, as its own read or the list has them
+  // (never a version's definition), and the one the overview is reading.
+  const subgraphs = grantee
+      ? []
+      : (own ?? listed.find((o) => o.id === open))?.subgraphs || [],
+    reading =
+      pathname === overview.to
+        ? subgraphs.find(
+            (s) => s.name === new URLSearchParams(query).get("subgraph"),
+          )?.name
+        : undefined;
+  const [foldedText, setFoldedText] = useStoredState(
+      "foundry.ontology.subgraphs.closed.v1",
+      "",
+    ),
+    folded = foldedText.split(",").includes(open),
+    subgraphsId = useId();
   const onOverview = childActive(pathname, overview),
     // Current on its page, marked on a document's.
     onConnections = open !== "" && CONNECTIONS_PAGE.test(pathname),
@@ -199,12 +224,76 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
                         onClick={onNavigate}
                         className={cx(
                           "hf-subnav-link",
-                          onOverview && "is-active",
+                          onOverview && !reading && "is-active",
                         )}
-                        aria-current={onOverview ? "page" : undefined}
+                        aria-current={
+                          onOverview && !reading ? "page" : undefined
+                        }
                       >
                         <span>{overview.label}</span>
                       </Link>
+                      {subgraphs.length > 0 && (
+                        <div className="on-panel-subgraphs">
+                          <button
+                            type="button"
+                            className="hf-subnav-link on-panel-fold"
+                            aria-expanded={!folded}
+                            aria-controls={subgraphsId}
+                            onClick={() =>
+                              setFoldedText(
+                                (folded
+                                  ? foldedText
+                                      .split(",")
+                                      .filter((id) => id !== open)
+                                  : [
+                                      ...foldedText.split(",").filter(Boolean),
+                                      open,
+                                    ]
+                                ).join(","),
+                              )
+                            }
+                          >
+                            {folded ? (
+                              <ChevronRight size={14} aria-hidden />
+                            ) : (
+                              <ChevronDown size={14} aria-hidden />
+                            )}
+                            <span>Subgraphs</span>
+                            <span className="on-panel-count">
+                              {formatNumber(subgraphs.length)}
+                            </span>
+                          </button>
+                          {!folded && (
+                            <ul id={subgraphsId} aria-label="Subgraphs">
+                              {subgraphs.map((s) => (
+                                <li key={s.name}>
+                                  <Link
+                                    to={paths.ontologySubgraph(open, s.name)}
+                                    onClick={onNavigate}
+                                    className={cx(
+                                      "hf-subnav-link",
+                                      reading === s.name && "is-active",
+                                    )}
+                                    aria-current={
+                                      reading === s.name ? "page" : undefined
+                                    }
+                                    aria-label={`${s.name}: ${plural(s.types || 0, "type")}`}
+                                    title={s.description || undefined}
+                                  >
+                                    <span>{s.name}</span>
+                                    <span
+                                      className="on-panel-count"
+                                      aria-hidden
+                                    >
+                                      {formatNumber(s.types || 0)}
+                                    </span>
+                                  </Link>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                     </li>
                     <li>
                       <Link

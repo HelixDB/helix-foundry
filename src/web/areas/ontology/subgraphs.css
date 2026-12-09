@@ -1,0 +1,40 @@
+/* A split ontology's subgraphs in the Ontologies panel (ontologies-panel.tsx):
+   a group under Overview that folds, a row for each with its type count.
+   Apart from ontology.css, which the MCP Apps views bundle whole. */
+.on-panel-subgraphs ul {
+  display: grid;
+  gap: 1px;
+  margin: 1px 0 2px 14px;
+  padding: 0;
+  list-style: none;
+}
+.on-panel-fold {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--hf-text-base);
+  text-align: left;
+  cursor: pointer;
+}
+.on-panel-fold svg {
+  flex: none;
+  margin: 0 -2px 0 -4px;
+}
+.on-panel-fold:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.on-panel-subgraphs .hf-subnav-link > span:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.on-panel-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}

@@ -2,10 +2,13 @@ import { createElement, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
+import { GraphView } from "@/web/areas/ontology/graph";
 import { agentGraph, readAgentBundle } from "@/web/areas/ontology/model";
+import { OntologiesPanel } from "@/web/areas/ontology/ontologies-panel";
+import { ontologyQueries } from "@/web/areas/ontology/queries";
 import { InOntology } from "@/web/areas/ontology/scope";
 import * as subgraphs from "@/web/areas/ontology/subgraphs";
 import { SplitEditor } from "@/web/areas/ontology/split-editor";
@@ -78,11 +81,13 @@ const render = (
   element: ReactElement,
   role: WorkspaceRole = "owner",
   ontology: FoundryOntology = { id: "ont_1", name: "Contracts" },
+  // Where the page is, what the query cache holds, and a grantee's view.
+  at: { url?: string; client?: QueryClient; grantee?: boolean } = {},
 ) =>
   renderToStaticMarkup(
     createElement(
       QueryClientProvider,
-      { client: new QueryClient() },
+      { client: at.client ?? new QueryClient() },
       createElement(
         WorkspaceContext.Provider,
         {
@@ -93,7 +98,7 @@ const render = (
             role,
             user: { id: "usr_1", name: "Ada", email: "ada@example.com" },
             onboarding: false,
-            grantee: false,
+            grantee: at.grantee === true,
             granted: [],
             partial: [],
             workflows: true,
@@ -102,7 +107,7 @@ const render = (
         },
         createElement(
           MemoryRouter,
-          null,
+          { initialEntries: [at.url ?? "/"] },
           createElement(InOntology, { ontology, children: element }),
         ),
       ),
@@ -576,5 +581,147 @@ describe("a version's links and types", () => {
     );
     expect(types.match(/>Exported</g)).toHaveLength(2);
     expect(types).toMatch(/Invoice<\/h3><span class="hf-tag[^>]*>.*?billing</s);
+  });
+});
+
+describe("the Ontologies panel", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const SUBGRAPHS = subgraphs.subgraphsOf(split.layout);
+  const panel = (
+    ontology: FoundryOntology,
+    url: string,
+    grantee = false,
+    role: WorkspaceRole = "owner",
+  ) => {
+    const client = new QueryClient();
+    client.setQueryData(ontologyQueries.list("ws_1").queryKey, {
+      ontologies: [ontology, { id: "ont_2", name: "Sales graph" }],
+    });
+    return render(createElement(OntologiesPanel), role, ontology, {
+      url,
+      client,
+      grantee,
+    });
+  };
+  const WHOLE_ONTOLOGY: FoundryOntology = { id: "ont_1", name: "Contracts" },
+    SPLIT_ONTOLOGY: FoundryOntology = {
+      ...WHOLE_ONTOLOGY,
+      subgraphs: SUBGRAPHS,
+    };
+
+  it("has no Subgraphs group for an ontology without subgraphs", () => {
+    for (const ontology of [
+      WHOLE_ONTOLOGY,
+      { ...WHOLE_ONTOLOGY, subgraphs: [] },
+      { ...WHOLE_ONTOLOGY, subgraphs: null },
+    ]) {
+      const html = panel(ontology, "/ontology/ont_1");
+      expect(html).toContain(">Overview<");
+      expect(html).not.toContain("Subgraphs");
+      expect(html).not.toContain("on-panel-subgraphs");
+    }
+  });
+
+  it("lists a split ontology's subgraphs under Overview, each with its types", () => {
+    const html = panel(SPLIT_ONTOLOGY, "/ontology/ont_1");
+    expect(html).toMatch(
+      /Overview<\/span><\/a><div class="on-panel-subgraphs"><button[^>]*aria-expanded="true"/,
+    );
+    expect(html).toMatch(
+      /<a[^>]*aria-label="billing: 1 type"[^>]*title="The invoices customers are billed\."[^>]*href="\/ontology\/ont_1\?subgraph=billing"/,
+    );
+    expect(html).toMatch(
+      /<a[^>]*aria-label="core: 2 types"[^>]*href="\/ontology\/ont_1\?subgraph=core"/,
+    );
+    // The overview is the page open: no subgraph's row is.
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-current="page"[^>]*><span>Overview/);
+  });
+
+  it("marks the subgraph the overview is reading as the page open", () => {
+    const html = panel(SPLIT_ONTOLOGY, "/ontology/ont_1?subgraph=core");
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-current="page"[^>]*aria-label="core: 2 types"/);
+    // A name it doesn't have, or another page of it: Overview's, or none.
+    expect(panel(SPLIT_ONTOLOGY, "/ontology/ont_1?subgraph=support")).toMatch(
+      /aria-current="page"[^>]*><span>Overview/,
+    );
+    expect(
+      panel(SPLIT_ONTOLOGY, "/ontology/ont_1/review?subgraph=core"),
+    ).not.toMatch(/aria-current="page"[^>]*aria-label="core/);
+  });
+
+  it("only lists the open ontology's, and none of another's", () => {
+    const html = panel(SPLIT_ONTOLOGY, "/ontology/ont_2");
+    expect(html).not.toContain("on-panel-subgraphs");
+  });
+
+  it("stays folded where this browser folded it", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) =>
+        key === "foundry.ontology.subgraphs.closed.v1" ? "ont_9,ont_1" : null,
+      setItem: () => {},
+    });
+    const html = panel(SPLIT_ONTOLOGY, "/ontology/ont_1");
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"/);
+    expect(html).toContain("Subgraphs");
+    expect(html).not.toContain("?subgraph=");
+  });
+
+  it("has no group for a grantee, whatever the ontology says", () => {
+    const html = panel(SPLIT_ONTOLOGY, "/ontology/ont_1", true, "member");
+    expect(html).toContain(">Overview<");
+    expect(html).not.toContain("on-panel-subgraphs");
+  });
+});
+
+describe("a version's graph", () => {
+  const view = (
+    bundle: typeof whole | undefined,
+    name: string | null = null,
+    url = "/ontology/ont_1/versions/ver_1?tab=graph",
+    grantee = false,
+  ) =>
+    render(
+      createElement(GraphView, {
+        graph: agentGraph(bundle ?? whole),
+        sources: SOURCES,
+        versionId: "ver_1",
+        tab: "types",
+        bundle,
+        subgraph: name === null ? null : subgraphs.subgraphName(name),
+      }),
+      "owner",
+      undefined,
+      { url, grantee },
+    );
+  // The graph as it was before subgraphs: its count, then the schema's line
+  // of tables and sources (the cards are drawn once the page is measured).
+  const TODAY =
+    '<div class="on-graph"><div class="on-graph-bar"><span class="on-graph-count">3 types · 2 links</span></div><div class="so-view is-readonly"><div class="so-stats"><span class="so-stack" aria-hidden="true"><span class="so-logo"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-up" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M12 12v6"></path><path d="m15 15-3-3-3 3"></path></svg></span></span><span>2 tables from 1 source, condensed into <strong>3 types</strong> and 2 links</span></div></div></div>';
+
+  it("is today's markup for a whole version, with or without its draft", () => {
+    expect(view(undefined)).toBe(TODAY);
+    expect(view(whole)).toBe(TODAY);
+    // A stray `?subgraph=` changes nothing of it.
+    expect(view(whole, "core")).toBe(TODAY);
+  });
+
+  it("counts a split version's subgraphs and bridges, with no line of tables", () => {
+    const html = view(split);
+    expect(html).toContain("2 subgraphs · 1 bridge");
+    expect(html).not.toContain("so-stats");
+    expect(html).not.toContain("types");
+  });
+
+  it("counts one subgraph's own types and links, not the types it reaches", () => {
+    // billing: Invoice, and billed_to to core's Customer.
+    const billing = view(split, "billing");
+    expect(billing).toContain("1 type · 1 link");
+    expect(billing).toContain("<strong>1 type</strong> and 1 link");
+    // core: its two types and signed_with; billed_to is billing's.
+    const core = view(split, "core");
+    expect(core).toContain("2 types · 1 link");
+    expect(core).toContain("<strong>2 types</strong> and 1 link");
   });
 });

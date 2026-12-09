@@ -2065,3 +2065,79 @@ export function viewBundle(
     ),
   };
 }
+
+// ---------------------------------------------------------------- Drawn
+
+/** A split version drawn by subgraph: a card each, and what joins them. */
+export type SubgraphGraph = {
+  // In name order, each with its types, in the file's order.
+  nodes: (Subgraph & { types: string[] })[];
+  // One for each pair of subgraphs that bridges join, from the subgraph
+  // that uses the other, with those bridges in name order.
+  edges: { from: string; to: string; bridges: string[] }[];
+};
+
+/** The subgraph at a bridge's far end from its home, when both are known. */
+const farHome = (
+  homes: Homes,
+  link: { name: string; from: string; to: string },
+): { home: string; far: string; type: string } | undefined => {
+  const home = homes.links.get(link.name),
+    from = homes.types.get(link.from),
+    to = homes.types.get(link.to);
+  if (home === undefined || from === undefined || to === undefined) return;
+  return from === home
+    ? { home, far: to, type: link.to }
+    : { home, far: from, type: link.from };
+};
+
+/**
+ * A split version's subgraphs as a graph: every subgraph, and an edge for
+ * each pair its bridges join. Null for a whole version, which has none.
+ */
+export function subgraphGraph(bundle: AgentBundle): SubgraphGraph | null {
+  const { layout } = bundle;
+  if (layout.kind === "whole") return null;
+  const ontology = bundle.ontology.ok ? bundle.ontology.value : undefined;
+  const edges = new Map<string, SubgraphGraph["edges"][number]>();
+  for (const name of layout.bridges) {
+    const link = ontology?.links.find((l) => l.name === name),
+      ends = link && farHome(layout.homes, link);
+    if (!ends) continue;
+    const key = `${ends.home} ${ends.far}`,
+      edge = edges.get(key) ?? { from: ends.home, to: ends.far, bridges: [] };
+    edge.bridges.push(name);
+    edges.set(key, edge);
+  }
+  return {
+    nodes: layout.subgraphs.map((s) => ({
+      ...s,
+      types: (ontology?.types || []).flatMap((t) =>
+        layout.homes.types.get(t.name) === s.name ? [t.name] : [],
+      ),
+    })),
+    edges: [...edges.values()],
+  };
+}
+
+/**
+ * The types of other subgraphs that one subgraph's own bridges reach (the
+ * exported types it links to), each with its subgraph, in name order. They
+ * are drawn beside its types as stubs. None for a whole version.
+ */
+export function stubsOf(
+  bundle: AgentBundle,
+  name: SubgraphName,
+): { type: string; subgraph: string }[] {
+  const { layout } = bundle;
+  if (layout.kind === "whole" || !bundle.ontology.ok) return [];
+  const stubs = new Map<string, string>();
+  for (const link of bundle.ontology.value.links) {
+    const ends = farHome(layout.homes, link);
+    if (ends && ends.home === name && ends.far !== name)
+      stubs.set(ends.type, ends.far);
+  }
+  return [...stubs]
+    .map(([type, subgraph]) => ({ type, subgraph }))
+    .sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
+}

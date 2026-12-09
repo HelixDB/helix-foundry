@@ -389,6 +389,14 @@ function VersionTabs({
   const items = tabsOf(r, shown, v.splitAvailable === true);
   const [tab, setTab] = useTabParam(items.map((t) => t.id));
   const graph = useMemo(() => (shown ? agentGraph(shown) : undefined), [shown]);
+  // The Graph tab draws a split draft by subgraph from all of it.
+  const whole = useMemo(
+    () =>
+      r.format !== "agent_bundle" || shown === r.bundle
+        ? graph
+        : agentGraph(r.bundle),
+    [r, shown, graph],
+  );
   if (r.format === "foundry_v1")
     return (
       <>
@@ -421,7 +429,7 @@ function VersionTabs({
   // The tabs read the draft through the chosen subgraph; the raw files and
   // the Edit tab's items are the whole draft's.
   const { bundle } = r;
-  if (!shown || !graph) return null;
+  if (!shown || !graph || !whole) return null;
   return (
     <>
       {tab !== "toml" && tab !== "subgraphs" && (
@@ -436,10 +444,12 @@ function VersionTabs({
         <VersionChanges version={v} against={against} />
         {bundle.ontology.ok ? (
           <GraphView
-            graph={graph}
+            graph={whole}
             sources={sources}
             versionId={v.id}
             tab="types"
+            bundle={bundle}
+            subgraph={subgraph}
           />
         ) : (
           <ParseProblem file="ontology.toml" error={bundle.ontology.error} />
