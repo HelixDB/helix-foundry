@@ -105,10 +105,10 @@ var toolTitles = map[string]string{
 	toolFoundryGetUseCaseRun:        "Get a use case run",
 	toolFoundryListDashboards:       "List Foundry dashboards",
 	toolFoundryGetDashboard:         "Get a Foundry dashboard",
-	toolFoundryListWorkflows:        "List Foundry workflows",
-	toolFoundryGetWorkflow:          "Get a Foundry workflow",
-	toolFoundryListWorkflowRuns:     "List a workflow's runs",
-	toolFoundryGetWorkflowRun:       "Get a workflow's run",
+	toolFoundryListWorkflows:        "List Foundry agents",
+	toolFoundryGetWorkflow:          "Get a Foundry agent",
+	toolFoundryListWorkflowRuns:     "List an agent's runs",
+	toolFoundryGetWorkflowRun:       "Get an agent's run",
 	toolFoundryPreviewDashboardTile: "Preview a dashboard tile",
 }
 
@@ -2159,7 +2159,7 @@ func (s *Service) ListFoundryConnectorKinds(
 	}
 	out := ListFoundryConnectorKindsOutput{ContentTrust: contentTrustUntrusted, Kinds: make([]FoundryConnectorKindOutput, 0, len(response.GetKinds()))}
 	for _, kind := range response.GetKinds() {
-		if !s.Events && kind.GetKind() == foundrymodel.ConnectorKindEvents {
+		if !s.Events && needsDoor(kind.GetKind()) {
 			continue
 		}
 		out.Kinds = append(out.Kinds, FoundryConnectorKindOutput{

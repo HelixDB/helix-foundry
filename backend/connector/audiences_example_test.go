@@ -3,6 +3,7 @@ package connector_test
 import (
 	"fmt"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/connector"
 )
 
@@ -37,7 +38,7 @@ func ExampleMembersAudience() {
 func ExampleAudiencedKind() {
 	slack, ok := connector.AudiencedKind("slack")
 	fmt.Println(ok)
-	fmt.Println(slack.ItemOfDocument("conversations", "C123:2026-11-01"))
+	fmt.Println(slack.ItemOfDocument(access.DocumentRef{Stream: "conversations", ExternalID: "C123:2026-11-01"}))
 	_, ok = connector.AudiencedKind("stripe")
 	fmt.Println(ok)
 	// Output:

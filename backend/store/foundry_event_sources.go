@@ -59,11 +59,14 @@ const eventSourceTokenColumns = `t.id, t.workspace_id, t.connector_id, t.hash, t
        t.last_used_at`
 
 // liveEventSourceTokens is the tokens that authenticate: not revoked, of a
-// live event source of the token's own workspace, in a live workspace. A
-// token whose connector somehow moved workspace never matches.
+// live connector that takes send tokens (an event source, or a SharePoint
+// Server connection its gateway pushes to) of the token's own workspace, in
+// a live workspace. A token whose connector somehow moved workspace never
+// matches. What a token may do is the door's route's and its RPC's to check.
 func (s *mysqlDB) liveEventSourceTokens() string {
 	return ` FROM foundry_event_source_tokens t
-JOIN connectors c ON c.id = t.connector_id AND c.workspace_id = t.workspace_id AND c.deleted_at IS NULL AND c.kind = 'events'
+JOIN connectors c ON c.id = t.connector_id AND c.workspace_id = t.workspace_id AND c.deleted_at IS NULL
+  AND c.kind IN ('events', 'sharepoint_server')
 JOIN ` + s.workspaces.Table() + ` w ON w.id = t.workspace_id AND w.deleted_at IS NULL
 WHERE t.revoked_at IS NULL AND `
 }
@@ -554,11 +557,11 @@ func (s *mysqlDB) EventTable(ctx context.Context, connectorID string) (events.Sc
 }
 
 // CreateFoundryEventSourceToken stores t, a new token of a live event source
-// of its workspace, under the source's row lock, so concurrent creates never
-// pass maxLive live tokens: ErrLimitExceeded. It sets t.CreatedAt.
-// ErrNotFound is no live connector with that id in the workspace,
-// ErrNotEventSource one of another kind, and ErrConflict a hash already
-// stored.
+// or SharePoint Server connection of its workspace, under the connector's
+// row lock, so concurrent creates never pass maxLive live tokens:
+// ErrLimitExceeded. It sets t.CreatedAt. ErrNotFound is no live connector
+// with that id in the workspace, ErrNotEventSource one of another kind, and
+// ErrConflict a hash already stored.
 func (s *mysqlDB) CreateFoundryEventSourceToken(ctx context.Context, t *model.FoundryEventSourceToken, maxLive int) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -570,7 +573,7 @@ func (s *mysqlDB) CreateFoundryEventSourceToken(ctx context.Context, t *model.Fo
 			return ErrNotFound
 		case err != nil:
 			return fmt.Errorf("lock event source %s: %w", t.ConnectorID, err)
-		case kind != model.ConnectorKindEvents:
+		case kind != model.ConnectorKindEvents && kind != model.ConnectorKindSharePointServer:
 			return ErrNotEventSource
 		}
 		var live int

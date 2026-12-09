@@ -373,12 +373,15 @@ func (g Grants) Reaches(in Inputs) bool {
 
 // DocumentRef is a document or table file of a load, and the set it is in now.
 // A connector's document has the stream of its set and its row's key
-// (ExternalID), which say what item of its source it is of; an upload has
-// neither.
+// (ExternalID), which say what item of its source it is of, and, for a kind
+// whose source tells each document's item apart from its key (a SharePoint
+// Server connection's gateway pushes it), Item, which the reader of the ref
+// reads from where that kind stores it; an upload has none of them.
 type DocumentRef struct {
 	ID                 string
 	Set                SetRef
 	Stream, ExternalID string
+	Item               string
 }
 
 // PropDecision is a value someone decided for a property of a type: the sets

@@ -6,7 +6,7 @@ import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
 import { layout, type Listed } from "../../mock/routes/data-files";
-import { keyHint } from "../../mock/routes/data-sources";
+import { documentStreams, keyHint } from "../../mock/routes/data-sources";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Data routes behave as the WFE's connector and sync RPCs
@@ -120,7 +120,7 @@ describe("connector kinds", () => {
   it("offers every kind, the database and file ones only on Foundry Pro", () => {
     // Slack, Notion and Google Workspace are on every plan, as the other
     // apps are.
-    // API sources (events) are on every plan.
+    // API sources (events) and SharePoint Server are on every plan.
     const kinds = (ws: string) =>
       ok<{ kinds: { kind: string; available: boolean }[] }>(
         call("GET", `${base(ws)}/connector-kinds`),
@@ -141,7 +141,22 @@ describe("connector kinds", () => {
       "postgres:true",
       "mysql:true",
       "s3:true",
+      "sqlserver:true",
+      "snowflake:true",
+      "bigquery:true",
+      "clickhouse:true",
+      "mongodb:true",
+      "oracle:true",
+      "redshift:true",
+      "databricks:true",
+      "sap_hana:true",
+      "salesforce:true",
+      "atlassian:true",
+      "microsoft365:true",
+      "powerbi:true",
+      "hubspot:true",
       "events:true",
+      "sharepoint_server:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
       "stripe:true",
@@ -159,7 +174,22 @@ describe("connector kinds", () => {
       "postgres:false",
       "mysql:false",
       "s3:false",
+      "sqlserver:false",
+      "snowflake:false",
+      "bigquery:false",
+      "clickhouse:false",
+      "mongodb:false",
+      "oracle:false",
+      "redshift:false",
+      "databricks:false",
+      "sap_hana:false",
+      "salesforce:true",
+      "atlassian:true",
+      "microsoft365:true",
+      "powerbi:true",
+      "hubspot:true",
       "events:true",
+      "sharepoint_server:true",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
     expect(kinds(GLOBEX)).toEqual(
@@ -189,7 +219,18 @@ describe("connector kinds", () => {
       posthog: undefined,
       postgres: undefined,
       mysql: undefined,
+      sqlserver: undefined,
+      snowflake: undefined,
+      databricks: undefined,
+      bigquery: undefined,
+      clickhouse: undefined,
       s3: {
+        principalArn:
+          "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
+        externalId: "helix-foundry-ws_acme",
+      },
+      // Redshift's roles trust the same principal, with the same ID.
+      redshift: {
         principalArn:
           "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
         externalId: "helix-foundry-ws_acme",
@@ -201,6 +242,7 @@ describe("connector kinds", () => {
     });
     Object.assign(config, { s3RoleAccess: false });
     expect(setups(ACME).s3).toBeUndefined();
+    expect(setups(ACME).redshift).toBeUndefined();
     // A reset turns it back on.
     resetState();
     expect(setups(ACME).s3).toBeDefined();
@@ -551,6 +593,265 @@ describe("testing and creating", () => {
     ).not.toContain(key);
   });
 
+  it("checks a Salesforce org's settings, lists its objects and what a minimal Run As user can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = "0123456789abcdef".repeat(3) + "CDEF";
+    const org = (extra: object = {}) => ({
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: secret,
+        ...extra,
+      },
+    });
+    const domain =
+      "enter the org's My Domain URL, such as https://acme.my.salesforce.com";
+    for (const myDomain of [
+      "http://acme.my.salesforce.com",
+      "https://acme.my.salesforce.com/lightning",
+      "https://acme.my.salesforce.com:8443",
+      "https://-acme.my.salesforce.com",
+      "https://my.salesforce.com",
+    ])
+      expect(test(org({ myDomain })).message, myDomain).toBe(
+        myDomain === "https://my.salesforce.com"
+          ? "enter the org's My Domain URL, which ends in .my.salesforce.com (Setup › My Domain), not its lightning.force.com address"
+          : domain,
+      );
+    expect(test(org({ myDomain: "acme.lightning.force.com" })).message).toBe(
+      "enter the org's My Domain URL, which ends in .my.salesforce.com (Setup › My Domain), not its lightning.force.com address",
+    );
+    for (const consumerKey of ["", "3MVG9 key", "k".repeat(256)])
+      expect(test(org({ consumerKey })).message).toBe(
+        "enter the External Client App's consumer key",
+      );
+    for (const consumerSecret of [" ", "s3 cret"])
+      expect(test(org({ consumerSecret })).message).toBe(
+        "enter the External Client App's consumer secret",
+      );
+    expect(test(org({ consumerSecret: "badsecret" }))).toEqual({
+      status: 400,
+      message:
+        "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
+    });
+    expect(test(org({ consumerKey: "3MVG9norunas" })).message).toContain(
+      "choose its Run As user",
+    );
+    expect(test(org({ consumerSecret: "limit" + secret })).message).toBe(
+      "this Salesforce org has used 13500 of its 15000 API requests of the last 24 hours; Helix leaves the last 10% to your other integrations and will retry",
+    );
+
+    const all = tested(
+      org({ myDomain: " Acme--UAT.sandbox.my.salesforce.com/ " }),
+    );
+    expect(all.config).toEqual({
+      salesforce: {
+        myDomain: "https://acme--uat.sandbox.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([
+      "Quote: the org doesn't have this object, or the Run As user may not read it; give the user Read access to it in a permission set",
+    ]);
+    expect(Object.keys(keys(all))).toHaveLength(20);
+    expect(new Set(Object.values(keys(all)))).toEqual(new Set(["Id"]));
+    expect(links(all, "Contact")).toEqual(["AccountId>Account.Id"]);
+    expect(links(all, "Task")).toEqual([]);
+    const account = all.discovery.tables[0];
+    expect(account.estimatedRows).toBe("412");
+    expect(
+      account.columns.find(
+        (c: { name: string }) => c.name === "BillingAddress",
+      ),
+    ).toEqual({ name: "BillingAddress", type: "object", nullable: true });
+    expect(JSON.parse(account.preview[0]).Name).toBe("Acme Corp");
+
+    const minimal = tested(org({ consumerSecret: "minimal" + secret }));
+    expect(
+      minimal.discovery.tables.map((t: { name: string }) => t.name),
+    ).toEqual(["Account", "Contact", "Lead"]);
+    expect(minimal.discovery.unavailable).toHaveLength(18);
+    // Its owner is a user the Run As user can't read: no foreign key.
+    expect(links(minimal, "Account")).toEqual([]);
+
+    const c = create(org());
+    expect(c.secretHint).toBe("…CDEF");
+    expect(c.config).toEqual({
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    // A blank secret keeps the stored one for the same org and app only.
+    const edit = (extra: object) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: org({ consumerSecret: "", ...extra }),
+      });
+    for (const moved of [
+      { myDomain: "https://other.my.salesforce.com" },
+      { consumerKey: "3MVG9other" },
+    ])
+      expect(refusal(edit(moved))).toEqual({
+        status: 400,
+        message:
+          "these settings connect to a different server; enter the credential again",
+      });
+    expect(ok<any>(edit({})).connector.secretHint).toBe("…CDEF");
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toContain("Invoice__c");
+    expect(read.tables).toHaveLength(20);
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(secret);
+  });
+
+  it("checks an Atlassian site, account and token, and says what the account can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const token = (word = "") => "ATATT3x" + word + "-token-4f2a";
+    const atlassian = (extra: object = {}) => ({
+      atlassian: {
+        siteUrl: "acme",
+        email: "ada@acme.com",
+        apiToken: token(),
+        jira: true,
+        confluence: true,
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [
+        { apiToken: "short" },
+        "enter an Atlassian API token, made at id.atlassian.com › Security › API tokens",
+      ],
+      [
+        { siteUrl: "http://acme.atlassian.net" },
+        "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+      ],
+      [
+        { siteUrl: "https://acme.example.com" },
+        "enter your Atlassian Cloud site, such as https://acme.atlassian.net: Foundry reads Cloud sites only",
+      ],
+      [
+        { email: "ada" },
+        "enter the email of the Atlassian account the API token belongs to",
+      ],
+      [{ jira: false, confluence: false }, "turn on Jira, Confluence or both"],
+      [{ jira: false, projectKeys: ["ENG"] }, "project keys need Jira on"],
+      [
+        { confluence: false, spaceKeys: ["DOCS"] },
+        "space keys need Confluence on",
+      ],
+      [{ projectKeys: ["1ENG"] }, '"1ENG" is not a Jira project key'],
+      [{ spaceKeys: ["my space"] }, '"my space" is not a Confluence space key'],
+    ] as const)
+      expect(test(atlassian(extra))).toEqual({ status: 400, message });
+    expect(test(atlassian({ apiToken: token("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again",
+    });
+    expect(test(atlassian({ apiToken: token("nojira-noconfluence") }))).toEqual(
+      {
+        status: 400,
+        message:
+          "this account can read neither Jira nor Confluence on https://acme.atlassian.net; check its product access and test again",
+      },
+    );
+
+    const all = tested(atlassian({ projectKeys: [" eng", "OPS", "ENG"] }));
+    expect(all.config).toEqual({
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "",
+        jira: true,
+        confluence: true,
+        projectKeys: ["ENG", "OPS"],
+        spaceKeys: [],
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toEqual({
+      projects: "project_id",
+      issues: "issue_id",
+      issue_comments: "comment_id",
+      issue_links: "link_id",
+      users: "account_id",
+      spaces: "space_id",
+      pages: "page_id",
+    });
+    expect(links(all, "pages")).toEqual([
+      "space_id>spaces.space_id",
+      "parent_id>pages.page_id",
+      "author_id>users.account_id",
+      "owner_id>users.account_id",
+    ]);
+    const limited = tested(
+      atlassian({
+        apiToken: token("nousers-noconfluence"),
+        projectKeys: ["ENG", "WEB"],
+        spaceKeys: ["HR"],
+      }),
+    );
+    expect(limited.discovery.unavailable).toEqual([
+      "Jira project WEB: the account can't browse it, or no project has this key",
+      "users: give the account the Browse users and groups global permission",
+      "spaces: this account has no access to Confluence on this site",
+      "pages: this account has no access to Confluence on this site",
+    ]);
+    expect(Object.keys(keys(limited))).toEqual([
+      "projects",
+      "issues",
+      "issue_comments",
+      "issue_links",
+    ]);
+    const missingSpace = tested(
+      atlassian({ jira: false, spaceKeys: ["DOCS", "OLD"] }),
+    );
+    expect(missingSpace.discovery.unavailable).toEqual([
+      "Confluence space OLD: the account can't view it, or no space has this key",
+    ]);
+    expect(Object.keys(keys(missingSpace))).toEqual(["spaces", "pages"]);
+    // Without Jira's users, pages link no account.
+    expect(links(missingSpace, "pages")).toEqual([
+      "space_id>spaces.space_id",
+      "parent_id>pages.page_id",
+    ]);
+
+    const c = create(atlassian({ spaceKeys: ["DOCS"] }));
+    expect(c.secretHint).toBe("…4f2a");
+    expect(JSON.stringify(c)).not.toContain(token());
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual([
+      "issue_comments",
+      "issue_links",
+      "issues",
+      "pages",
+      "projects",
+      "spaces",
+      "users",
+    ]);
+    expect(read.tables!.find((t) => t.name === "issues")!.rowCount).toBe(
+      String(137 * 3),
+    );
+  });
+
   it("checks an Attio token, lists its tables and says which scopes a token lacks", () => {
     const test = (config: unknown) =>
       refusal(call("POST", `${base()}/connectors:test`, { config }));
@@ -720,6 +1021,498 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks a HubSpot token, lists its objects, owners, pipelines and associations, and says which scopes a token lacks", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // pat-, a region, then 36 characters (built here, never written whole).
+    const token = (word = "") =>
+      ["pat", "na1", word + "k".repeat(32 - word.length) + "4f2a"].join("-");
+    for (const apiKey of [
+      "",
+      "k".repeat(64),
+      token().slice(0, -1),
+      token().replace("na1", "nax"),
+      token() + "k",
+    ])
+      expect(test({ hubspot: { apiKey } })).toEqual({
+        status: 400,
+        message:
+          "enter a HubSpot service key or private app access token (pat-…)",
+      });
+    expect(test({ hubspot: { apiKey: token("bad") } })).toEqual({
+      status: 400,
+      message: "HubSpot rejected this token; check it and enter it again",
+    });
+
+    const all = tested({ hubspot: { apiKey: ` ${token()}\n` } });
+    expect(all.config).toEqual({ hubspot: { apiKey: "" } });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toMatchObject({
+      contacts: "id",
+      companies: "id",
+      deals: "id",
+      tickets: "id",
+      tasks: "id",
+      notes: "id",
+      emails: "id",
+      calls: "id",
+      meetings: "id",
+      products: "id",
+      line_items: "id",
+      quotes: "id",
+      subscriptions: "id",
+      owners: "id",
+      pipelines: "object_type+pipeline_id",
+      pipeline_stages: "object_type+pipeline_id+stage_id",
+      contact_companies: "contact_id+company_id+category+type_id",
+      company_companies: "company_id+associated_company_id+category+type_id",
+      note_deals: "note_id+deal_id+category+type_id",
+    });
+    expect(links(all, "contacts")).toEqual(["hubspot_owner_id>owners.id"]);
+    expect(links(all, "line_items")).toEqual(["hs_product_id>products.id"]);
+    expect(links(all, "deal_contacts")).toEqual([
+      "deal_id>deals.id",
+      "contact_id>contacts.id",
+    ]);
+
+    const limited = tested({ hubspot: { apiKey: token("noscope") } });
+    expect(limited.discovery.unavailable).toEqual(
+      expect.arrayContaining([
+        "tickets: the token lacks the crm.objects.tickets.read scope",
+        "emails: the token lacks the sales-email-read scope",
+        "custom objects: the token lacks the crm.schemas.custom.read scope, or the account's plan has no custom objects",
+        "ticket_contacts: the tickets table can't be read: the token lacks the crm.objects.tickets.read scope",
+        "email_deals: the emails table can't be read: the token lacks the sales-email-read scope",
+      ]),
+    );
+    const readable = Object.keys(keys(limited));
+    for (const name of [
+      "tickets",
+      "emails",
+      "subscriptions",
+      "subscription_companies",
+      "note_tickets",
+    ])
+      expect(readable).not.toContain(name);
+    expect(readable).toEqual(
+      expect.arrayContaining(["contacts", "pipelines", "note_contacts"]),
+    );
+
+    const key = token();
+    const c = create({ hubspot: { apiKey: key } });
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({ hubspot: { apiKey: "" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "deals")).toMatchObject({
+      rowCount: "85",
+      primaryKey: ["id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key);
+  });
+
+  it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = (word = "") =>
+      "pBi8Q~" + word + "x".repeat(32 - word.length);
+    const finance = "aaaaaaaa-1111-4111-8111-000000000001";
+    const app = (extra: object = {}) => ({
+      powerbi: {
+        tenantId: " Contoso.onmicrosoft.com ",
+        clientId: "00000000-0000-0000-0000-0000000000B1",
+        clientSecret: ` ${secret()}\n`,
+        ...extra,
+      },
+    });
+    for (const clientSecret of ["", "short", "pBi8Q~ 0123456789abcdef"])
+      expect(test(app({ clientSecret })).message).toBe(
+        "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+      );
+    expect(test(app({ tenantId: "contoso" })).message).toBe(
+      "enter the directory (tenant) ID from the app registration's Overview",
+    );
+    expect(test(app({ clientId: "my-app" })).message).toBe(
+      "enter the application (client) ID from the app registration's Overview",
+    );
+    expect(test(app({ workspaces: ["Finance"] })).message).toMatch(
+      /^enter each workspace as its ID, or its address in Power BI/,
+    );
+    expect(test(app({ clientSecret: secret("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Microsoft rejected this client secret; check it and paste it again",
+    });
+    expect(test(app({ clientSecret: secret("nosp") })).message).toMatch(
+      /Service principals can call Fabric public APIs/,
+    );
+    expect(test(app({ clientSecret: secret("viewer") })).message).toMatch(
+      /^the app can read no semantic model: .*Finance \/ Revenue.*Contributor/,
+    );
+    expect(
+      test(app({ workspaces: ["cccccccc-0000-0000-0000-000000000000"] }))
+        .message,
+    ).toBe(
+      "the app isn't in workspace cccccccc-0000-0000-0000-000000000000: add it as a Contributor (Manage access in the workspace), and check the ID",
+    );
+    expect(test(app({ tables: ["revenue__3f2a1b9c.Nope"] })).message).toBe(
+      'table "revenue__3f2a1b9c.Nope" is not in the semantic models the app can read',
+    );
+
+    const all = tested(app());
+    expect(all.config).toEqual({
+      powerbi: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-0000000000b1",
+        clientSecret: "",
+        workspaces: [],
+        tables: [],
+      },
+    });
+    expect(keys(all)).toEqual({
+      semantic_models: "id",
+      measures: "model_id+table+name",
+      "pipeline__7c8d9e0f.Accounts": "AccountID",
+      "pipeline__7c8d9e0f.Opportunities": "OpportunityID",
+      "revenue__3f2a1b9c.Customers": "CustomerID",
+      "revenue__3f2a1b9c.Invoices": "InvoiceID",
+    });
+    expect(links(all, "revenue__3f2a1b9c.Invoices")).toEqual([
+      "CustomerID>revenue__3f2a1b9c.Customers.CustomerID",
+    ]);
+    expect(links(all, "measures")).toEqual(["model_id>semantic_models.id"]);
+    const invoices = all.discovery.tables.find(
+      (t: { name: string }) => t.name === "revenue__3f2a1b9c.Invoices",
+    );
+    expect(invoices.estimatedRows).toBe("1240");
+    expect(invoices.columns[2]).toEqual({
+      name: "Amount",
+      type: "Decimal",
+      nullable: true,
+    });
+    expect(all.discovery.unavailable).toEqual([
+      "Finance / Payroll: it has row-level security, under which Power BI lets no app query a model",
+    ]);
+    // A workspace's address is its ID; one workspace reads only its models.
+    const one = tested(
+      app({ workspaces: [`https://app.powerbi.com/groups/${finance}/list`] }),
+    );
+    expect(one.config.powerbi.workspaces).toEqual([finance]);
+    expect(Object.keys(keys(one))).toEqual([
+      "semantic_models",
+      "measures",
+      "revenue__3f2a1b9c.Customers",
+      "revenue__3f2a1b9c.Invoices",
+    ]);
+
+    const c = create(
+      app({ tables: ["revenue__3f2a1b9c.Customers", "measures"] }),
+    );
+    expect(c.secretHint).toBe("pBi…");
+    expect(JSON.stringify(c)).not.toContain(secret());
+    // A kept secret goes only to the tenant and app it was entered for.
+    expect(
+      refusal(
+        call("PATCH", `${base()}/connectors/${c.id}`, {
+          name: c.name,
+          config: app({
+            tenantId: "fabrikam.onmicrosoft.com",
+            clientSecret: "",
+          }),
+        }),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => `${t.name}:${t.rowCount}`)).toEqual([
+      "measures:3",
+      "revenue__3f2a1b9c.Customers:48",
+    ]);
+  });
+
+  it("checks a Microsoft 365 app, lists its tables, says which permission it lacks and keeps its documents", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = (word = "") =>
+      "abC8Q~" + word + "x".repeat(32 - word.length);
+    const app = (extra: object = {}) => ({
+      microsoft365: {
+        tenantId: " Contoso.onmicrosoft.com ",
+        clientId: "00000000-0000-0000-0000-00000000000A",
+        clientSecret: ` ${secret()}\n`,
+        ...extra,
+      },
+    });
+    for (const clientSecret of ["", "short", "abC8Q~ 0123456789abcdef"])
+      expect(test(app({ clientSecret })).message).toBe(
+        "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+      );
+    expect(test(app({ tenantId: "contoso" })).message).toBe(
+      "enter the directory (tenant) ID from the app registration's Overview",
+    );
+    expect(test(app({ clientId: "my-app" })).message).toBe(
+      "enter the application (client) ID from the app registration's Overview",
+    );
+    for (const site of [
+      "http://contoso.sharepoint.com/sites/a",
+      "https://contoso.example.com/sites/a",
+      "sales",
+    ])
+      expect(test(app({ sites: [site] })).message).toMatch(
+        /^enter each site as its address/,
+      );
+    expect(
+      test(app({ sites: ["https://contoso-my.sharepoint.com/personal/ada"] }))
+        .message,
+    ).toMatch(/is a OneDrive; read OneDrive instead/);
+    expect(test(app({ clientSecret: secret("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Microsoft rejected this client secret; check it and paste it again",
+    });
+    expect(test(app({ tenantId: "missing.onmicrosoft.com" })).message).toBe(
+      "Microsoft has no tenant missing.onmicrosoft.com; check the directory (tenant) ID",
+    );
+    expect(
+      test(app({ sites: ["https://contoso.sharepoint.com/sites/missing"] }))
+        .message,
+    ).toMatch(
+      /^the app can't read site https:\/\/contoso\.sharepoint\.com\/sites\/missing/,
+    );
+    expect(
+      test(app({ clientSecret: secret("nousers"), oneDrive: true })).message,
+    ).toMatch(/^reading OneDrive needs the User\.Read\.All/);
+
+    const all = tested(
+      app({
+        sites: [
+          "https://Contoso.SharePoint.com/sites/Sales/",
+          "https://contoso.sharepoint.com/sites/sales",
+        ],
+      }),
+    );
+    expect(all.config).toEqual({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-00000000000a",
+        clientSecret: "",
+        sites: ["https://contoso.sharepoint.com/sites/sales"],
+        oneDrive: false,
+        teams: false,
+      },
+    });
+    const list = Object.keys(keys(all)).find((t) => t.startsWith("list_"))!;
+    expect(list).toMatch(/^list_customers__[0-9a-f]{8}$/);
+    expect(keys(all)).toEqual({
+      sites: "site_id",
+      drives: "drive_id",
+      files: "file_id",
+      users: "user_id",
+      groups: "group_id",
+      group_members: "group_id+member_id",
+      [list]: "item_id",
+    });
+    expect(links(all, "files")).toEqual([
+      "drive_id>drives.drive_id",
+      "site_id>sites.site_id",
+    ]);
+    expect(
+      tested(app({ clientSecret: secret("nousers") })).discovery.unavailable,
+    ).toEqual(["users: needs User.Read.All"]);
+    expect(
+      tested(app({ clientSecret: secret("nogroups") })).discovery.unavailable,
+    ).toEqual([
+      "groups: needs GroupMember.Read.All",
+      "group_members: needs GroupMember.Read.All",
+    ]);
+    const selected = tested(app({ clientSecret: secret("selected") }));
+    expect(Object.keys(keys(selected))).toEqual([
+      "users",
+      "groups",
+      "group_members",
+    ]);
+    expect(selected.discovery.unavailable[0]).toBe(
+      "sites: needs Sites.Read.All to list every site; with Sites.Selected, name the sites it was granted",
+    );
+
+    const c = create(app({ oneDrive: true }));
+    expect(c.secretHint).toBe("abC…");
+    expect(JSON.stringify(c)).not.toContain(secret());
+    // A kept secret goes only to the tenant and app it was entered for.
+    expect(
+      refusal(
+        call("PATCH", `${base()}/connectors/${c.id}`, {
+          name: c.name,
+          config: app({
+            tenantId: "fabrikam.onmicrosoft.com",
+            clientSecret: "",
+          }),
+        }),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual([
+      "drives",
+      "files",
+      "group_members",
+      "groups",
+      list,
+      "sites",
+      "users",
+    ]);
+    const streams = documentStreams(
+      {
+        kind: "microsoft365",
+        settings: {
+          microsoft365: { tenantId: "t", clientId: "c", oneDrive: true },
+        },
+        secret: secret(),
+        workspaceId: ACME,
+      },
+      new Date().toISOString(),
+    );
+    expect(
+      streams.map((s) => [
+        s.stream.name,
+        s.stream.mediaType,
+        s.documents!.length,
+      ]),
+    ).toEqual([
+      ["files", "application/pdf", 3],
+      ["files_text", "text/markdown", 2],
+      ["onedrive", "application/pdf", 1],
+      ["onedrive_text", "text/markdown", 1],
+    ]);
+    const note = streams[1]!.documents![0]!;
+    expect(note.externalId).toMatch(/^b!mockSalesDocuments:01MOCK/);
+    expect(note.text).toContain("Path: /Notes/Globex renewal.md\n");
+    expect(String(streams[0]!.documents![0]!.text).startsWith("%PDF-")).toBe(
+      true,
+    );
+    expect(
+      documentStreams(
+        {
+          kind: "microsoft365",
+          settings: { microsoft365: { tenantId: "t", clientId: "c" } },
+          secret: secret(),
+          workspaceId: ACME,
+        },
+        new Date().toISOString(),
+      ).map((s) => s.stream.name),
+    ).toEqual(["files", "files_text"]);
+  });
+
+  it("reads Microsoft Teams with Teams on: its tables, warnings and conversations", () => {
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = (word = "") =>
+      "abC8Q~" + word + "x".repeat(32 - word.length);
+    const app = (word = "", teams = true) => ({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-00000000000a",
+        clientSecret: secret(word),
+        teams,
+      },
+    });
+    const on = tested(app());
+    expect(on.config.microsoft365.teams).toBe(true);
+    expect(keys(on)).toMatchObject({
+      teams: "team_id",
+      team_members: "team_id+user_id",
+      channels: "channel_id",
+      channel_members: "channel_id+user_id",
+      messages: "message_id",
+      channel_days: "channel_day_id",
+    });
+    expect(links(on, "messages")).toEqual([
+      "channel_id>channels.channel_id",
+      "team_id>teams.team_id",
+      "channel_day_id>channel_days.channel_day_id",
+      "from_user_id>users.user_id",
+    ]);
+    expect(on.discovery.warnings || []).toEqual([]);
+    expect(Object.keys(keys(tested(app("", false))))).not.toContain("teams");
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, { config: app("noteams") }),
+      ).message,
+    ).toBe(
+      "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+    );
+    expect(tested(app("noinstall")).discovery.warnings).toEqual([
+      "The Helix Foundry app isn't in team Support: add it to each team to read (the team's ••• › Manage team › Apps), then test again",
+      "The Helix Foundry app isn't in private or shared channel Sales › #Deals: add it to each private or shared channel to read (the channel's ••• › Manage channel › Apps), then test again",
+    ]);
+
+    const src = (word = "") => ({
+      kind: "microsoft365" as const,
+      settings: { microsoft365: { tenantId: "t", clientId: "c", teams: true } },
+      secret: secret(word),
+      workspaceId: ACME,
+    });
+    const syncedAt = "2026-11-20T12:00:00.000Z";
+    const streams = documentStreams(src(), syncedAt);
+    expect(streams.map((s) => s.stream.name)).toEqual([
+      "files",
+      "files_text",
+      "teams",
+    ]);
+    const days = streams[2]!.documents!;
+    expect(streams[2]!.stream).toMatchObject({
+      title: "Teams conversations",
+      table: "channel_days",
+      mediaType: "text/markdown",
+    });
+    // One of every three days of 90, per channel, newest first.
+    expect(days.length).toBeGreaterThan(80);
+    expect(days.every((d, i) => i === 0 || d.at <= days[i - 1]!.at)).toBe(true);
+    const day = days[0]!;
+    expect(day.externalId).toMatch(
+      /^19:mock-[a-z-]+@thread\.tacv2\|2026-11-\d\d$/,
+    );
+    expect(day.title).toMatch(
+      /^(Sales|Support) › #(General|Deals), 2026-11-\d\d$/,
+    );
+    expect(day.version).toMatch(/^1\|[0-9a-f]{40}$/);
+    expect(String(day.text)).toMatch(
+      /^# (Sales|Support) › #\w+, 2026-11-\d\d\n\nTeam: \w+\nChannel: #\w+ \((standard|private)\)\n\n\*\*[A-Z][a-z]+ [A-Z][a-z]+\*\* 09:\d\d: .+\n {2}- \*\*/,
+    );
+    expect(
+      days.some((d) => d.externalId.startsWith("19:mock-sales-deals")),
+    ).toBe(true);
+    // Without the app in Support or Deals, neither has a conversation.
+    const noinstall = documentStreams(src("noinstall"), syncedAt)[2]!
+      .documents!;
+    expect(
+      noinstall.every((d) => d.externalId.startsWith("19:mock-sales-general")),
+    ).toBe(true);
+    // The same sync gives the same documents.
+    expect(documentStreams(src(), syncedAt)[2]!.documents).toEqual(days);
   });
 
   it("syncs Cal.com and Granola tables with their key hints, never the key", () => {
@@ -1309,6 +2102,1254 @@ describe("testing and creating", () => {
     expect(tables(pg({ schema: "analytics" }))).toEqual([]);
   });
 
+  // SQL Server shares the database form: port 1433 and schema dbo by
+  // default, its own words for a refused login (a rejected credential) and a
+  // database the login can't open, and a table it may see but not read.
+  // Snowflake reads SCHEMA.TABLE names of the SALES schema with a key pair:
+  // its own checks, its words for a rejected key and a database the role
+  // can't use, a schema it can't read, and a warning of full reads.
+  it("tests a Snowflake account with its checks and triggers", () => {
+    const key = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----";
+    const sf = (extra: object = {}) => ({
+      snowflake: {
+        account: "https://MyOrg-MyAccount.snowflakecomputing.com/",
+        user: "FOUNDRY",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        privateKey: key,
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(sf({ account: "my org" })).message).toBe(
+      "enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)",
+    );
+    expect(test(sf({ warehouse: " " })).message).toBe(
+      "enter the warehouse the reads run on",
+    );
+    expect(
+      test(sf({ privateKey: "-----BEGIN RSA PRIVATE KEY-----" })).message,
+    ).toContain("PKCS#8");
+    expect(
+      test(sf({ privateKey: "-----BEGIN ENCRYPTED PRIVATE KEY-----" })).message,
+    ).toContain("encrypted");
+    expect(test(sf({ tables: ["ORDERS"] })).message).toBe(
+      "name table ORDERS as SCHEMA.TABLE",
+    );
+    expect(test(sf({ privateKey: key.replace("MIIE", "bad") })).message).toBe(
+      "Snowflake rejected the key pair; check the account identifier, the user, and that the user's RSA_PUBLIC_KEY matches this private key",
+    );
+    expect(test(sf({ database: "NOACCESS" })).message).toContain(
+      "does not exist or not authorized",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: sf({ schemas: ["SALES", "FINANCE"] }),
+      }),
+    ).discovery;
+    expect(tested.tables.map((t: any) => t.name)).toContain("SALES.ORDERS");
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS"),
+    ).toMatchObject({
+      primaryKey: ["ID"],
+      foreignKeys: [
+        {
+          column: "ACCOUNT_ID",
+          referencedTable: "SALES.ACCOUNTS",
+          referencedColumn: "ID",
+        },
+        {
+          column: "USER_ID",
+          referencedTable: "SALES.USERS",
+          referencedColumn: "ID",
+        },
+      ],
+    });
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
+    ).toContainEqual({ name: "TOTAL", type: "NUMBER(12,2)", nullable: false });
+    expect(tested.unavailable).toEqual([
+      "FINANCE: no table the role can read; grant it USAGE on the schema and SELECT on its tables",
+    ]);
+    expect(tested.warnings[0]).toMatch(/^6 tables have no cursor column/);
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: sf({
+          tables: ["SALES.ORDERS"],
+          cursorColumns: { "SALES.ORDERS": "PLACED_AT" },
+        }),
+      }),
+    ).discovery;
+    expect(followed.warnings).toEqual([]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Analytics",
+        config: sf({ role: " FOUNDRY_READER " }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "",
+        role: "FOUNDRY_READER",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+      },
+    });
+    expect(created.secretHint).toMatch(/^SHA256:/);
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: sf() }))
+        .message,
+    ).toBe("Snowflake connectors need Foundry Pro");
+  });
+
+  // Oracle reads SCHEMA.TABLE names of the SALES schema with a password:
+  // connector/oracle.go's checks and folding, its words for a refused
+  // password, a locked account, a service the listener doesn't know and a
+  // certificate that names no host, a schema it can't read, and a cursor
+  // column without an index.
+  it("tests an Oracle database with its checks and triggers", () => {
+    const ora = (extra: object = {}) => ({
+      oracle: {
+        host: "db.example.com",
+        serviceName: "ORCLPDB1",
+        user: "foundry",
+        password: "s3cret",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config })).discovery;
+    for (const [extra, message] of [
+      [
+        { host: "db.example.com:1521" },
+        "enter the host alone; its port has a field of its own",
+      ],
+      [
+        { host: "(ADDRESS=(HOST=x))" },
+        "enter the database server's host name or IP address",
+      ],
+      [
+        { serviceName: " " },
+        "enter the database's service name, such as FREEPDB1",
+      ],
+      [
+        { serviceName: "db:1521/ORCLPDB1" },
+        "enter the service name alone (letters, digits and . _ - $ #), not a connect descriptor or EZConnect string",
+      ],
+      [
+        { user: "sys" },
+        "sign in as a user made for Helix, not SYS: the connection guide's user can only read",
+      ],
+      [{ password: "" }, "enter the database password"],
+      [{ port: 70000 }, "the database port must be between 1 and 65535"],
+      [{ ca: "nope" }, "the CA certificate is not a PEM certificate"],
+      [
+        { serverCertDn: "db.example.com" },
+        "the server certificate DN must read as CN=…,O=…: each part is TYPE=value",
+      ],
+      [{ tables: ["ORDERS"] }, "name table ORDERS as SCHEMA.TABLE"],
+      [
+        { schemas: ["hr"], tables: ["sales.orders"] },
+        "table SALES.ORDERS is in schema SALES, which is not chosen",
+      ],
+      [
+        { cursorColumns: { ORDERS: "ID" } },
+        "name cursor column ID's table ORDERS as SCHEMA.TABLE",
+      ],
+      [
+        { host: "10.0.0.5" },
+        "that host is not on the public internet; Helix can only reach public database hosts",
+      ],
+      [
+        { serviceName: "NOSUCH_PDB" },
+        "the listener doesn't know service NOSUCH_PDB (ORA-12514); check the service name (lsnrctl services lists them, an Autonomous Database's are under Database connection), then test again",
+      ],
+      [
+        { password: "bad-password" },
+        "Oracle refused the user name or password (ORA-01017); check them, then test again",
+      ],
+      [
+        { user: "locked_user" },
+        "the account locked_user is locked (ORA-28000); unlock it with ALTER USER locked_user ACCOUNT UNLOCK, then test again",
+      ],
+      [
+        { host: "selfsigned.example.com" },
+        "TLS verification failed: the server's certificate isn't for host selfsigned.example.com; enter the host name it names, or, for one that names no host (as orapki makes them), its DN as Server certificate DN",
+      ],
+      [
+        { cursorColumns: { "sales.orders": "status" } },
+        "cursor column STATUS of table SALES.ORDERS is VARCHAR2; choose a DATE, TIMESTAMP or NUMBER column",
+      ],
+      [
+        { cursorColumns: { "sales.orders": "nope" } },
+        "table SALES.ORDERS has no column NOPE to use as its cursor",
+      ],
+    ] as [object, string][])
+      expect(test(ora(extra)).message).toBe(message);
+    // A certificate that names no host passes by its DN, and No TLS checks none.
+    expect(
+      tested(
+        ora({ host: "selfsigned.example.com", serverCertDn: "CN=db,O=Acme" }),
+      ).tables,
+    ).not.toHaveLength(0);
+    expect(
+      tested(ora({ host: "selfsigned.example.com", disableTls: true })).tables,
+    ).not.toHaveLength(0);
+    const all = tested(ora({ schemas: ["sales", "finance"] }));
+    expect(all.tables.map((t: any) => t.name)).toContain("SALES.ORDERS");
+    expect(
+      all.tables.find((t: any) => t.name === "SALES.ORDERS"),
+    ).toMatchObject({
+      primaryKey: ["ID"],
+      foreignKeys: [
+        {
+          column: "ACCOUNT_ID",
+          referencedTable: "SALES.ACCOUNTS",
+          referencedColumn: "ID",
+        },
+        {
+          column: "USER_ID",
+          referencedTable: "SALES.USERS",
+          referencedColumn: "ID",
+        },
+      ],
+    });
+    const columns = all.tables.find(
+      (t: any) => t.name === "SALES.ORDERS",
+    ).columns;
+    expect(columns).toContainEqual({
+      name: "TOTAL",
+      type: "NUMBER(12,2)",
+      nullable: false,
+    });
+    expect(columns).toContainEqual({
+      name: "PLACED_AT",
+      type: "TIMESTAMP(6) WITH TIME ZONE",
+      nullable: false,
+    });
+    expect(all.unavailable).toEqual([
+      "FINANCE: no table the user can read; check the schema's name, and grant the user SELECT on its tables",
+    ]);
+    const followed = tested(
+      ora({
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "placed_at" },
+      }),
+    );
+    expect(followed.warnings).toEqual([
+      'no index starts with cursor column SALES.ORDERS.PLACED_AT, so every change read scans the whole table: CREATE INDEX "ORDERS_PLACED_AT_HELIX" ON "SALES"."ORDERS" ("PLACED_AT")',
+    ]);
+    expect(
+      tested(ora({ cursorColumns: { "sales.orders": "id" } })).warnings,
+    ).toEqual([]);
+
+    const c = create(
+      ora({
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "placed_at" },
+        serverCertDn: " CN=db ",
+      }),
+      "Orders",
+    );
+    expect(c.config).toEqual({
+      oracle: {
+        host: "db.example.com",
+        port: 1521,
+        serviceName: "ORCLPDB1",
+        user: "foundry",
+        password: "",
+        schemas: [],
+        tables: ["SALES.ORDERS"],
+        disableTls: false,
+        ca: "",
+        serverCertDn: "CN=db",
+        cursorColumns: { "SALES.ORDERS": "PLACED_AT" },
+      },
+    });
+    expect(c.secretHint).toBe("password set");
+    expect(JSON.stringify(c)).not.toContain("s3cret");
+    // A kept password goes only to the server and certificate it was
+    // entered for.
+    for (const extra of [
+      { host: "other.example.com" },
+      { serverCertDn: "CN=other" },
+    ])
+      expect(
+        refusal(
+          call("PATCH", `${base()}/connectors/${c.id}`, {
+            name: c.name,
+            config: ora({ ...extra, password: "" }),
+          }),
+        ).message,
+      ).toBe(
+        "these settings connect to a different server; enter the credential again",
+      );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual(["SALES.ORDERS"]);
+    expect(
+      refusal(
+        call("POST", `${base(GLOBEX)}/connectors:test`, { config: ora() }),
+      ).message,
+    ).toBe("Oracle connectors need Foundry Pro");
+  });
+
+  // Redshift reads the Shop database's public schema with its own checks:
+  // a pasted endpoint, names folded as Redshift folds them, a password or an
+  // IAM role (the s3 kind's setup), and its words for each trigger.
+  it("tests an Amazon Redshift database with its checks and triggers", () => {
+    const host =
+      "analytics.123456789012.us-west-1.redshift-serverless.amazonaws.com";
+    const rs = (extra: object = {}) => ({
+      redshift: {
+        host,
+        database: "dev",
+        password: { user: "foundry_reader", password: "Secret-pw1" },
+        ...extra,
+      },
+    });
+    const role = (roleArn: string, extra: object = {}) =>
+      rs({ password: undefined, role: { roleArn }, ...extra });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(rs({ host: "" })).message).toMatch(/^enter the endpoint/);
+    expect(test(rs({ host: `${host}:5440`, port: 5439 })).message).toBe(
+      "the endpoint names port 5440 but the port is 5439; keep one",
+    );
+    expect(test(rs({ database: "" })).message).toBe(
+      "enter the database name, like dev",
+    );
+    expect(
+      test(rs({ role: { roleArn: "arn:aws:iam::222222222222:role/x" } }))
+        .message,
+    ).toBe("choose a database user with a password, or an IAM role");
+    expect(
+      test(rs({ password: { user: "foundry_reader", password: "" } })).message,
+    ).toBe("enter the database user's password");
+    expect(
+      test(
+        role("arn:aws:iam::222222222222:role/helix-foundry", {
+          host: "warehouse.acme.com",
+        }),
+      ).message,
+    ).toMatch(/needs the cluster's or workgroup's own endpoint/);
+    expect(
+      test(rs({ password: { user: "foundry_reader", password: "bad-pw" } })),
+    ).toEqual({
+      status: 400,
+      message:
+        "Redshift refused the sign-in; check the user and password, then test again",
+    });
+    expect(test(rs({ database: "missing_db" })).message).toBe(
+      "database missing_db does not exist on this cluster or workgroup; check its name",
+    );
+    expect(
+      test(rs({ host: "closed.c1.us-west-1.redshift.amazonaws.com" })).message,
+    ).toBe(
+      "could not connect to closed.c1.us-west-1.redshift.amazonaws.com:5439; check the endpoint and port, that the cluster or workgroup is publicly accessible, and that its security group allows Helix's address",
+    );
+    expect(test(rs({ schema: "Finance" })).message).toBe(
+      'schema finance has no tables "foundry_reader" can see; check the schema\'s name, then GRANT USAGE ON SCHEMA "finance" TO "foundry_reader"',
+    );
+    expect(
+      test(role("arn:aws:iam::222222222222:role/untrusted")).message,
+    ).toMatch(/^Helix could not assume the role/);
+    expect(test(role("arn:aws:iam::222222222222:role/open")).message).toBe(
+      "your role's trust policy must require external ID helix-foundry-ws_acme; Helix won't use a role that doesn't",
+    );
+    expect(test(role("arn:aws:iam::222222222222:role/nocreds")).message).toBe(
+      "the role may not get database credentials; allow redshift-serverless:GetCredentials on arn:aws:redshift-serverless:us-west-1:123456789012:workgroup/*",
+    );
+    expect(
+      test(rs({ cursorColumns: { orders: "status" }, tables: ["orders"] }))
+        .message,
+    ).toBe(
+      "cursor column status of table orders is character varying(256); choose a timestamp, date or integer column",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: rs({ host: `jdbc:redshift://${host.toUpperCase()}:5439/dev` }),
+      }),
+    );
+    expect(tested.discovery.tables.map((t: any) => t.name)).toContain("orders");
+    expect(
+      tested.discovery.tables.find((t: any) => t.name === "orders").columns,
+    ).toContainEqual({
+      name: "account_id",
+      type: "character(36)",
+      nullable: false,
+    });
+    expect(tested.config).toEqual({
+      redshift: {
+        host,
+        port: 5439,
+        database: "dev",
+        schema: "public",
+        tables: [],
+        cursorColumns: {},
+        password: { user: "foundry_reader", password: "" },
+      },
+    });
+    expect(JSON.stringify(tested)).not.toContain("Secret-pw1");
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Warehouse",
+        config: role("arn:aws:iam::222222222222:role/helix-foundry", {
+          tables: ["Orders"],
+          cursorColumns: { ORDERS: "Placed_At" },
+        }),
+      }),
+    ).connector;
+    expect(created.config.redshift).toMatchObject({
+      tables: ["orders"],
+      cursorColumns: { orders: "placed_at" },
+      role: { roleArn: "arn:aws:iam::222222222222:role/helix-foundry" },
+    });
+    expect(created.config.redshift.password).toBeUndefined();
+    expect(created.secretHint).toBe("IAM role");
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: rs() }))
+        .message,
+    ).toBe("Amazon Redshift connectors need Foundry Pro");
+    // A password is kept on an edit only for the same endpoint and port.
+    const withPassword = create(rs(), "Warehouse 2");
+    const edit = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${withPassword.id}`, { config });
+    expect(
+      edit(rs({ password: { user: "foundry_reader", password: "" } })).status,
+    ).toBe(200);
+    expect(
+      refusal(
+        edit(
+          rs({
+            host: "other.123456789012.us-west-1.redshift-serverless.amazonaws.com",
+            password: { user: "foundry_reader", password: "" },
+          }),
+        ),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+  });
+
+  // Databricks reads CATALOG.SCHEMA.TABLE names of its first catalog's
+  // sales schema, signed in as a service principal or with a token: its own
+  // checks, its words for a rejected secret, a warehouse it can't use and a
+  // catalog it can't read, other catalogs and schemas it can't read, a
+  // warning of full reads, and a kept secret only for its workspace and
+  // principal.
+  it("tests a Databricks workspace with its checks and triggers", () => {
+    const db = (extra: object = {}) => ({
+      databricks: {
+        workspaceUrl: "https://DBC-A1B2C3D4-E5F6.cloud.databricks.com/?o=1",
+        warehouseId: "/sql/1.0/warehouses/abcdef0123456789",
+        catalogs: ["Main"],
+        oauth: {
+          clientId: "6F1C2B0E-8D3A-4C5E-9F00-0123456789AB",
+          clientSecret: "dose0123456789abcdef",
+        },
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(db({ workspaceUrl: "https://example.com" })).message).toContain(
+      "is no Databricks workspace URL",
+    );
+    expect(
+      test(db({ workspaceUrl: "accounts.cloud.databricks.com" })).message,
+    ).toContain("account console");
+    expect(test(db({ warehouseId: "no id" })).message).toContain(
+      "SQL warehouse's ID",
+    );
+    expect(
+      test(
+        db({ oauth: { clientId: "x", clientSecret: "dose0123456789abcdef" } }),
+      ).message,
+    ).toContain("client ID, a UUID");
+    expect(test(db({ oauth: undefined, token: { token: "" } })).message).toBe(
+      "paste the personal access token",
+    );
+    expect(test(db({ oauth: undefined })).message).toBe(
+      "choose how Helix signs in to Databricks: oauth or token",
+    );
+    expect(test(db({ catalogs: [] })).message).toBe(
+      "enter at least one catalog to read",
+    );
+    expect(test(db({ catalogs: ["hive_metastore"] })).message).toContain(
+      "no information_schema",
+    );
+    expect(test(db({ tables: ["orders"] })).message).toBe(
+      "name orders as CATALOG.SCHEMA.TABLE",
+    );
+    expect(
+      test(db({ schemas: ["sales"], tables: ["hr.people"] })).message,
+    ).toBe("table main.hr.people is in schema main.hr, which is not chosen");
+    const rejected = refusal(
+      call("POST", `${base()}/connectors:test`, {
+        config: db({
+          oauth: {
+            clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+            clientSecret: "dose-bad-0123456789",
+          },
+        }),
+      }),
+    );
+    expect(rejected.message).toBe(
+      "Databricks rejected the client ID or OAuth secret; check both, and that the service principal is added to this workspace",
+    );
+    expect(
+      test(db({ oauth: undefined, token: { token: "dapibad0123456789" } }))
+        .message,
+    ).toContain("rejected the personal access token");
+    expect(test(db({ warehouseId: "0000nouse0000" })).message).toContain(
+      "give the principal Can use on it",
+    );
+    expect(test(db({ catalogs: ["noaccess"] })).message).toContain(
+      "does not have USE CATALOG on Catalog 'noaccess'",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: db({
+          catalogs: ["main", "finance"],
+          schemas: ["main.sales", "main.hr"],
+        }),
+      }),
+    ).discovery;
+    expect(
+      tested.tables.find((t: any) => t.name === "main.sales.orders"),
+    ).toMatchObject({
+      primaryKey: ["id"],
+      foreignKeys: expect.arrayContaining([
+        {
+          column: "account_id",
+          referencedTable: "main.sales.accounts",
+          referencedColumn: "id",
+        },
+      ]),
+    });
+    expect(
+      tested.tables.find((t: any) => t.name === "main.sales.orders").columns,
+    ).toContainEqual({ name: "total", type: "DECIMAL(12,2)", nullable: false });
+    expect(tested.tables[0].estimatedRows).toBeUndefined();
+    expect(tested.unavailable).toEqual([
+      "main.hr: no table the principal can read; grant it USE SCHEMA on the schema and SELECT on its tables",
+      "finance: no table the principal can read; grant it USE CATALOG, USE SCHEMA and SELECT",
+    ]);
+    expect(tested.warnings[0]).toMatch(/^6 tables have no cursor column/);
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: db({
+          tables: ["sales.orders"],
+          cursorColumns: { "sales.orders": "placed_at" },
+        }),
+      }),
+    ).discovery;
+    expect(followed.warnings).toEqual([]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, { name: "Lakehouse", config: db() }),
+    ).connector;
+    expect(created.config).toEqual({
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "abcdef0123456789",
+        catalogs: ["main"],
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        oauth: {
+          clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+          clientSecret: "",
+        },
+      },
+    });
+    expect(created.secretHint).toBe("dose…cdef");
+    // A blank secret keeps the stored one for the same workspace and
+    // principal; signing in another way needs its own.
+    const update = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${created.id}`, {
+        config,
+      });
+    ok(
+      update(
+        db({
+          catalogs: ["main"],
+          oauth: {
+            clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+            clientSecret: "",
+          },
+        }),
+      ),
+    );
+    expect(
+      refusal(update(db({ oauth: undefined, token: { token: "" } }))).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: db() }))
+        .message,
+    ).toBe("Databricks connectors need Foundry Pro");
+  });
+
+  // SAP HANA takes SAP HANA Cloud Central's endpoint, folds names as SAP
+  // HANA does, refuses No TLS for SAP HANA Cloud, and has its own words for
+  // a refused login (a rejected credential), a user whose initial password
+  // must change, an instance whose allowed connections leave Helix out, a
+  // schema it can't read and a cursor column it can't follow; a blank
+  // password keeps the stored one for the same server only.
+  it("tests an SAP HANA database with its checks and triggers", () => {
+    const hana = (extra: object = {}) => ({
+      sapHana: {
+        host: "abc.hana.prod-eu10.hanacloud.ondemand.com:443",
+        user: "FOUNDRY",
+        password: "Secret-1",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(hana({ host: "https://h.example.com" })).message).toContain(
+      "enter the SQL endpoint's host",
+    );
+    expect(test(hana({ port: 30015 })).message).toBe(
+      "the host names port 443 but the port is 30015; give one",
+    );
+    expect(test(hana({ password: "" })).message).toBe(
+      "enter the database user's password",
+    );
+    expect(test(hana({ disableTls: true })).message).toBe(
+      "SAP HANA Cloud takes TLS connections only; choose Require TLS",
+    );
+    expect(test(hana({ tables: ["ORDERS"] })).message).toBe(
+      "name table ORDERS as SCHEMA.TABLE",
+    );
+    expect(test(hana({ host: "10.0.0.5:30015" })).message).toContain(
+      "not on the public internet",
+    );
+    expect(test(hana({ password: "bad-1" }))).toEqual({
+      status: 400,
+      message:
+        "SAP HANA refused the login; check the user and password, then test again",
+    });
+    expect(test(hana({ user: "FRESH_USER" })).message).toContain(
+      "SAP HANA wants the user's password changed first",
+    );
+    expect(
+      test(hana({ host: "closed.hana.prod-eu10.hanacloud.ondemand.com" }))
+        .message,
+    ).toContain("allowed connections include Helix's outbound address");
+    expect(
+      test(hana({ cursorColumns: { "sales.orders": "status" } })).message,
+    ).toBe(
+      "cursor column STATUS of table SALES.ORDERS is NVARCHAR; choose a TIMESTAMP, SECONDDATE, DATE or integer column",
+    );
+    expect(
+      test(hana({ cursorColumns: { "SALES.NOPE": "ID" } })).message,
+    ).toContain("which is not in the schemas read");
+    expect(test(hana({ schemas: ["finance"] })).message).toBe(
+      "the user can read no table in the schemas chosen; GRANT SELECT ON SCHEMA … TO the user, then test again",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: hana({
+          schemas: ["sales", "finance"],
+          cursorColumns: { "sales.orders": "placed_at" },
+        }),
+      }),
+    ).discovery;
+    expect(tested.tables.map((t: any) => t.name)).toContain("SALES.ORDERS");
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
+    ).toContainEqual({ name: "TOTAL", type: "DECIMAL(12,2)", nullable: false });
+    expect(tested.unavailable).toEqual([
+      `FINANCE: no table the user can read; GRANT SELECT ON SCHEMA "FINANCE" TO the user, or check the name's case`,
+    ]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Sales",
+        config: hana({ tables: ["sales.orders"] }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      sapHana: {
+        host: "abc.hana.prod-eu10.hanacloud.ondemand.com",
+        port: 443,
+        user: "FOUNDRY",
+        password: "",
+        schemas: [],
+        tables: ["SALES.ORDERS"],
+        disableTls: false,
+        ca: "",
+        cursorColumns: {},
+      },
+    });
+    expect(created.secretHint).toBe("password set");
+    const edit = (extra: object) =>
+      call("PATCH", `${base()}/connectors/${created.id}`, {
+        config: hana({ password: "", tables: ["SALES.ORDERS"], ...extra }),
+      });
+    expect(refusal(edit({ host: "other.example.com" }))).toEqual({
+      status: 400,
+      message:
+        "these settings connect to a different server; enter the credential again",
+    });
+    expect(
+      ok<any>(edit({ user: "READER" })).connector.config.sapHana.user,
+    ).toBe("READER");
+    // Connecting, and the edit, queued its syncs.
+    vi.advanceTimersByTime(6000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${created.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual(["SALES.ORDERS"]);
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain("Secret-1");
+    expect(
+      refusal(
+        call("POST", `${base(GLOBEX)}/connectors:test`, { config: hana() }),
+      ).message,
+    ).toBe("SAP HANA connectors need Foundry Pro");
+  });
+
+  // BigQuery reads the Shop tables as the sales dataset with a service
+  // account's key: its own checks (the key's project by default, a project
+  // pasted before a dataset or table dropped), its words for a rejected key,
+  // a service account that may not run queries ("nojobs") and datasets it
+  // can't read ("private") or that aren't there, and its cost warnings.
+  it("tests a BigQuery project with its checks and triggers", () => {
+    const key = (email = "foundry@acme-analytics.iam.gserviceaccount.com") =>
+      JSON.stringify({
+        type: "service_account",
+        project_id: "acme-analytics",
+        private_key_id: "5c1e0d9f1a2b",
+        private_key:
+          "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n",
+        client_email: email,
+      });
+    const bq = (extra: object = {}) => ({
+      bigquery: { serviceAccountKey: key(), ...extra },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(bq({ serviceAccountKey: "{}" })).message).toContain(
+      "paste the service account's JSON key",
+    );
+    expect(test(bq({ project: "My Project" })).message).toContain(
+      "enter the project ID that holds the datasets",
+    );
+    expect(test(bq({ datasets: ["sales-eu"] })).message).toContain(
+      "dataset sales-eu: a dataset ID has only letters, digits and underscores",
+    );
+    expect(test(bq({ tables: ["orders"] })).message).toBe(
+      "name table orders as DATASET.TABLE",
+    );
+    expect(
+      test(bq({ datasets: ["sales"], tables: ["marketing.campaigns"] }))
+        .message,
+    ).toBe(
+      "table marketing.campaigns is in dataset marketing, which is not chosen",
+    );
+    expect(
+      test(bq({ serviceAccountKey: key().replace("MIIE", "bad") })),
+    ).toMatchObject({
+      message:
+        "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+    });
+    expect(
+      test(
+        bq({
+          serviceAccountKey: key(
+            "nojobs@acme-analytics.iam.gserviceaccount.com",
+          ),
+        }),
+      ).message,
+    ).toBe(
+      "the service account may not run queries in project acme-analytics: grant it BigQuery Job User (roles/bigquery.jobUser) on the project",
+    );
+    expect(
+      test(bq({ cursorColumns: { "sales.orders": "total" } })).message,
+    ).toBe(
+      "cursor column total of table sales.orders is NUMERIC(12, 2); choose a TIMESTAMP, DATETIME, DATE or INT64 column",
+    );
+    expect(
+      test(bq({ cursorColumns: { "sales.orders": "nope" } })).message,
+    ).toBe("table sales.orders has no column nope to use as its cursor");
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: bq({
+          datasets: ["acme-analytics.sales", "private_hr", "gone"],
+        }),
+      }),
+    ).discovery;
+    expect(tested.tables.map((t: any) => t.name)).toContain("sales.orders");
+    expect(
+      tested.tables.find((t: any) => t.name === "sales.orders"),
+    ).toMatchObject({
+      primaryKey: ["id"],
+      foreignKeys: [
+        {
+          column: "account_id",
+          referencedTable: "sales.accounts",
+          referencedColumn: "id",
+        },
+        {
+          column: "user_id",
+          referencedTable: "sales.users",
+          referencedColumn: "id",
+        },
+      ],
+    });
+    expect(
+      tested.tables.find((t: any) => t.name === "sales.orders").columns,
+    ).toContainEqual({
+      name: "total",
+      type: "NUMERIC(12, 2)",
+      nullable: false,
+    });
+    expect(tested.unavailable).toHaveLength(2);
+    expect(tested.unavailable[0]).toMatch(
+      /^private_hr: BigQuery: Access Denied.*grant the service account BigQuery Data Viewer/,
+    );
+    expect(tested.unavailable[1]).toMatch(
+      /^gone: BigQuery: Not found: Dataset/,
+    );
+    expect(tested.warnings[0]).toMatch(
+      /^6 tables have no cursor column, so every sync reads them in full, at most every 6h0m0s, and each full read scans about [\d.]+ [KMG]B in project acme-analytics/,
+    );
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: bq({
+          tables: ["sales.orders"],
+          cursorColumns: { "acme-analytics.sales.orders": "placed_at" },
+        }),
+      }),
+    ).discovery;
+    expect(followed.warnings).toEqual([
+      expect.stringMatching(
+        /^table sales\.orders isn't partitioned by its cursor column placed_at, so each change read scans the whole table's columns/,
+      ),
+    ]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Sales",
+        config: bq({ datasets: ["sales"] }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      bigquery: {
+        serviceAccountKey: "",
+        project: "acme-analytics",
+        datasets: ["sales"],
+        tables: [],
+        cursorColumns: {},
+      },
+    });
+    expect(created.secretHint).toBe(
+      "foundry@acme-analytics.iam.gserviceaccount.com…1a2b",
+    );
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: bq() }))
+        .message,
+    ).toBe("BigQuery connectors need Foundry Pro");
+  });
+
+  // ClickHouse reads the Shop tables of database shop as DATABASE.TABLE: its
+  // own checks of a pasted URL and the scope, its words for a rejected
+  // password, a user with readonly = 1 and a Cloud service still waking,
+  // a database it can't see, key columns and a cursor off a table's key.
+  it("tests a ClickHouse server with its checks and triggers", () => {
+    const ch = (extra: object = {}) => ({
+      clickhouse: {
+        host: "https://abc.eu-west-1.aws.clickhouse.cloud:8443",
+        user: "foundry_reader",
+        password: "Long-password-1",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config })).discovery;
+    expect(test(ch({ host: "tcp://ch.example.com" })).message).toBe(
+      "enter the ClickHouse server's host name, or its https:// URL",
+    );
+    expect(test(ch({ host: "ch.example.com/x" })).message).toBe(
+      "enter the ClickHouse server's host name or IP address",
+    );
+    expect(test(ch({ user: " " })).message).toBe("enter the ClickHouse user");
+    expect(test(ch({ password: "" })).message).toBe(
+      "enter the ClickHouse user's password",
+    );
+    expect(test(ch({ port: 70000 })).message).toBe(
+      "the port must be between 1 and 65535",
+    );
+    expect(test(ch({ ca: "nope" })).message).toBe(
+      "the CA certificate is not a PEM certificate",
+    );
+    expect(test(ch({ databases: ["system"] })).message).toBe(
+      "system is ClickHouse's own database; choose the databases that hold your tables",
+    );
+    expect(test(ch({ tables: ["orders"] })).message).toBe(
+      "name table orders as DATABASE.TABLE",
+    );
+    expect(
+      test(ch({ databases: ["shop"], tables: ["hr.people"] })).message,
+    ).toBe("table hr.people is in database hr, which is not chosen");
+    expect(
+      test(
+        ch({
+          tables: ["shop.orders"],
+          cursorColumns: { "shop.users": "created_at" },
+        }),
+      ).message,
+    ).toBe(
+      "cursor column created_at names table shop.users, which is not chosen",
+    );
+    expect(test(ch({ host: "127.0.0.1" })).message).toContain(
+      "not on the public internet",
+    );
+    expect(test(ch({ password: "bad-pw" })).message).toBe(
+      "ClickHouse rejected the user and password; check them, then test again",
+    );
+    expect(test(ch({ user: "locked_reader" })).message).toContain(
+      "readonly = 2",
+    );
+    expect(test(ch({ host: "idle.clickhouse.cloud" })).message).toContain(
+      "an idle ClickHouse Cloud service takes a minute to wake",
+    );
+    expect(
+      test(ch({ keyColumns: { "shop.orders": { columns: ["nope"] } } }))
+        .message,
+    ).toBe("table shop.orders has no column nope to use in its key");
+    expect(
+      test(ch({ cursorColumns: { "shop.orders": "status" } })).message,
+    ).toBe(
+      "cursor column status of table shop.orders is String; choose a DateTime, DateTime64, Date or integer column",
+    );
+    const found = tested(ch({ databases: ["shop", "hr"] }));
+    expect(found.tables.map((t: any) => t.name)).toContain("shop.orders");
+    expect(
+      found.tables.find((t: any) => t.name === "shop.orders"),
+    ).toMatchObject({ primaryKey: ["id"], foreignKeys: [] });
+    expect(
+      found.tables.find((t: any) => t.name === "shop.orders").columns,
+    ).toContainEqual({
+      name: "total",
+      type: "Decimal(12, 2)",
+      nullable: false,
+    });
+    expect(
+      found.tables.find((t: any) => t.name === "shop.users").columns,
+    ).toContainEqual({
+      name: "name",
+      type: "Nullable(String)",
+      nullable: true,
+    });
+    expect(found.unavailable).toEqual([
+      "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+      "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
+    ]);
+    const followed = tested(
+      ch({
+        keyColumns: { "shop.orders": { columns: ["id", "placed_at"] } },
+        cursorColumns: {
+          "shop.orders": "placed_at",
+          "shop.users": "created_at",
+        },
+      }),
+    );
+    expect(
+      followed.tables.find((t: any) => t.name === "shop.orders").primaryKey,
+    ).toEqual(["id", "placed_at"]);
+    expect(followed.warnings).toEqual([
+      "cursor column created_at of table shop.users is in neither its sorting key nor its partition key, so each change read scans the whole table",
+    ]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Shop",
+        config: ch({ databases: [" shop "], tables: ["shop.orders"] }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      clickhouse: {
+        host: "abc.eu-west-1.aws.clickhouse.cloud",
+        port: 8443,
+        user: "foundry_reader",
+        password: "",
+        databases: ["shop"],
+        tables: ["shop.orders"],
+        cursorColumns: {},
+        keyColumns: {},
+      },
+    });
+    expect(created.secretHint).toBe("password set");
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: ch({ host: "http://ch.example.com" }),
+        }),
+      ).config.clickhouse,
+    ).toMatchObject({ host: "ch.example.com", port: 8123, disableTls: true });
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ch() }))
+        .message,
+    ).toBe("ClickHouse connectors need Foundry Pro");
+  });
+
+  // MongoDB takes the password out of its connection string, keeps only the
+  // options the backend reads, and has its own words for a refused sign-in,
+  // a user that may not read, a database holding nothing, a standalone
+  // server and a private host.
+  it("tests a MongoDB deployment with its checks and triggers", () => {
+    const mongo = (extra: object = {}) => ({
+      mongodb: {
+        connectionString:
+          "mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(mongo({ connectionString: "postgres://x" })).message).toBe(
+      "enter the connection string, starting mongodb:// or mongodb+srv://",
+    );
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb+srv://foundry:<db_password>@cluster0.abcde.mongodb.net/",
+        }),
+      ).message,
+    ).toContain("replace <db_password> in the connection string");
+    expect(
+      test(mongo({ connectionString: "mongodb://foundry@db.example.com/" }))
+        .message,
+    ).toBe("enter the password of user foundry");
+    expect(
+      test(
+        mongo({
+          connectionString: "mongodb://db.example.com/",
+          password: "p",
+        }),
+      ).message,
+    ).toContain("add the user to the connection string");
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb://foundry:p@db.example.com/?tlsAllowInvalidCertificates=true",
+        }),
+      ).message,
+    ).toContain("always verifies the server's certificate");
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb://foundry:p@db.example.com/?authMechanism=MONGODB-AWS",
+        }),
+      ).message,
+    ).toContain("authMechanism MONGODB-AWS isn't supported");
+    expect(test(mongo({ tables: ["orders"] })).message).toBe(
+      "name collection orders as DATABASE.COLLECTION",
+    );
+    expect(test(mongo({ sampleSize: 50 })).message).toBe(
+      "the sample size must be between 100 and 10000 documents",
+    );
+    expect(
+      test(mongo({ connectionString: "mongodb://foundry:p@10.0.0.5/" }))
+        .message,
+    ).toContain("not on the public internet");
+    expect(test(mongo({ password: "a-bad-one" }))).toEqual({
+      status: 400,
+      message:
+        "MongoDB refused the sign-in; check the user, the password and the authSource (the database the user was made in, usually admin), then test again",
+    });
+    expect(
+      test(mongo({ cursorFields: { "shop.orders": "status" } })).message,
+    ).toBe(
+      "cursor field status of shop.orders holds string; choose a field holding dates, timestamps or integers",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: mongo({ databases: ["shop", "crm"] }),
+      }),
+    );
+    expect(tested.discovery.tables.map((t: any) => t.name)).toEqual([
+      "shop.customers",
+      "shop.orders",
+      "shop.events",
+    ]);
+    expect(tested.discovery.tables[1]).toMatchObject({
+      primaryKey: ["_id"],
+      estimatedRows: "9604",
+    });
+    expect(JSON.parse(tested.discovery.tables[1].preview[0])).toMatchObject({
+      total: "1200.50",
+    });
+    expect(tested.discovery.unavailable).toEqual([
+      "crm: no collection the user can read; check the database's name and that the user has the read role on it",
+      "shop.big_customers: a view; Helix reads collections, so choose the ones it is built on",
+    ]);
+    expect(tested.discovery.warnings).toEqual([
+      "in the 1000 documents sampled per collection, shop.orders.status holds string, int; such a field is read as text",
+    ]);
+    // Stored without the password, and change streams decided.
+    expect(tested.config.mongodb).toMatchObject({
+      connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+      changeStreams: true,
+      password: "",
+    });
+    const noread = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: mongo({ password: "noread-pw" }),
+      }),
+    ).discovery;
+    expect(noread.tables.map((t: any) => t.name)).toEqual(["shop.customers"]);
+    expect(noread.unavailable).toContain(
+      "shop.orders: the user may not read it; grant it the read role on shop",
+    );
+    const standalone = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: mongo({
+          connectionString:
+            "mongodb://foundry:p@standalone.example.com:27017/shop",
+          cursorFields: { "shop.orders": "updatedAt" },
+        }),
+      }),
+    );
+    expect(standalone.config.mongodb.changeStreams).toBe(false);
+    expect(standalone.config.mongodb.databases).toEqual(["shop"]);
+    expect(standalone.discovery.warnings[1]).toBe(
+      "this is a standalone server, which has no change streams, so 2 collections without a cursor field are read in full on every sync: run it as a replica set, or give large collections a cursor field",
+    );
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Shop",
+        config: mongo({ tables: ["shop.orders"] }),
+      }),
+    ).connector;
+    expect(created.secretHint).toBe("password set");
+    expect(JSON.stringify(created)).not.toContain("s3cret");
+    // An edit that leaves the password out keeps it, for the same hosts only.
+    const update = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${created.id}`, { config });
+    ok(
+      update({
+        mongodb: {
+          connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+          tables: ["shop.orders", "shop.customers"],
+        },
+      }),
+    );
+    expect(
+      refusal(
+        update({
+          mongodb: {
+            connectionString:
+              "mongodb+srv://foundry@cluster1.other.mongodb.net/",
+          },
+        }),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    expect(
+      refusal(
+        call("POST", `${base(GLOBEX)}/connectors:test`, { config: mongo() }),
+      ).message,
+    ).toBe("MongoDB connectors need Foundry Pro");
+  });
+
+  it("tests a SQL Server database with its defaults and triggers", () => {
+    const ms = (extra: object = {}) => ({
+      sqlserver: { ...pg().postgres, ...extra },
+    });
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, { config: ms() }),
+    );
+    expect(tested.discovery.tables[0].columns[0]).toEqual({
+      name: "id",
+      type: "uniqueidentifier",
+      nullable: false,
+    });
+    expect(
+      tested.discovery.tables.find((t: any) => t.name === "orders").columns,
+    ).toContainEqual({ name: "total", type: "decimal", nullable: false });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(ms({ host: "sql.example.com\\SQLEXPRESS" })).message).toBe(
+      "enter the server's host name without an instance name (host\\instance); give a named instance's TCP port instead",
+    );
+    for (const password of ["wrong", "a-bad-one"])
+      expect(test(ms({ password })).message).toBe(
+        "SQL Server refused the login; check the user and password, then test again",
+      );
+    expect(test(ms({ database: "noaccess" })).message).toBe(
+      "the login can't open database noaccess; check its name and that the user is mapped to it",
+    );
+    const partial = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: ms({ database: "partial" }),
+      }),
+    ).discovery;
+    expect(partial.unavailable).toEqual([
+      "orders: the user may not SELECT from it",
+    ]);
+    expect(partial.tables.map((t: any) => t.name)).not.toContain("orders");
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: ms({ schema: "sales" }),
+        }),
+      ).discovery.tables,
+    ).toEqual([]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, { name: "Sales", config: ms() }),
+    ).connector;
+    expect(created.config).toEqual({
+      sqlserver: {
+        host: "db.example.com",
+        port: 1433,
+        database: "app",
+        user: "ro",
+        password: "",
+        schema: "dbo",
+        tables: [],
+        disableTls: false,
+        ca: "",
+      },
+    });
+    expect(created.secretHint).toBe("password set");
+    // Cursor columns, which SQL Server follows tables by, are kept.
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Followed",
+        config: ms({ cursorColumns: { " orders ": " rv ", x: " " } }),
+      }),
+    ).connector;
+    expect(followed.config.sqlserver.cursorColumns).toEqual({ orders: "rv" });
+    expect(
+      test(ms({ tables: ["orders"], cursorColumns: { audit: "rv" } })).message,
+    ).toBe("cursor column rv names table audit, which is not chosen");
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ms() }))
+        .message,
+    ).toBe("SQL Server connectors need Foundry Pro");
+  });
+
   it("gates the database kinds on Foundry Pro with the billing reason", () => {
     const reply = call("POST", `${base(GLOBEX)}/connectors`, {
       name: "Shop",
@@ -1674,6 +3715,20 @@ describe("editing and deleting", () => {
       ["granola", "apiKey", "grn_" + "f".repeat(12) + "QRST", "grn…QRST", {}],
       ["attio", "apiKey", "j".repeat(60) + "MNOP", "…MNOP", {}],
       [
+        "atlassian",
+        "apiToken",
+        "ATATT3x-" + "k".repeat(12) + "QRST",
+        "…QRST",
+        {
+          siteUrl: "https://acme.atlassian.net",
+          email: "ada@acme.com",
+          jira: true,
+          confluence: false,
+          projectKeys: ["ENG"],
+          spaceKeys: [],
+        },
+      ],
+      [
         "databuddy",
         "apiKey",
         "dbdy_" + "i".repeat(12) + "IJKL",
@@ -1701,6 +3756,7 @@ describe("editing and deleting", () => {
           [kind]: {
             [field]: key,
             ...(kind === "google" ? { subject: "ada@example.com" } : {}),
+            ...(kind === "atlassian" ? settings : {}),
           },
         },
         kind,
@@ -1749,6 +3805,24 @@ describe("editing and deleting", () => {
         config: pg({ host: "db2.example.com" }),
       }),
     );
+  });
+
+  it("keeps an Atlassian token only for the site it was entered for", () => {
+    const site = (siteUrl: string, apiToken = "") => ({
+      atlassian: { siteUrl, email: "ada@acme.com", apiToken, jira: true },
+    });
+    const c = create(site("acme", "ATATT3x-token-4f2a"));
+    const edit = (config: object) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { config });
+    expect(refusal(edit(site("other")))).toEqual({
+      status: 400,
+      message:
+        "these settings connect to a different server; enter the credential again",
+    });
+    // The same site, however typed, keeps it.
+    ok(edit(site("https://acme.atlassian.net/wiki")));
+    vi.advanceTimersByTime(3000);
+    ok(edit(site("other", "ATATT3x-token-9z9z")));
   });
 
   it("refuses what the WFE refuses", () => {

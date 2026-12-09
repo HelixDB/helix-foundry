@@ -11,8 +11,8 @@ import { config, db, resetState } from "../../mock/state";
 import { transcriptText } from "../../src/shared/transcript";
 
 // A connector's documents in the mock WFE, as the reader release serves
-// them and the writer release writes them: a Granola, Slack, Notion, Attio
-// or Google Workspace sync fills a set per stream, newest first and capped; those sets and documents are the
+// them and the writer release writes them: a Granola, Slack, Notion, Attio,
+// HubSpot or Google Workspace sync fills a set per stream, newest first and capped; those sets and documents are the
 // connector's alone; the upload rules, the workspace's list and the set cap
 // leave them out; `ids` reads them by id; and deleting the connection
 // deletes them.
@@ -285,7 +285,7 @@ const googleKey = JSON.stringify({
   client_email: "foundry@acme-data.iam.gserviceaccount.com",
 });
 
-describe("Slack's, Notion's, Attio's and Google Workspace's documents", () => {
+describe("Slack's, Notion's, Attio's, HubSpot's and Google Workspace's documents", () => {
   it("fills Slack's Conversations with a document per channel and day, newest first", async () => {
     const connectorId = await connect("Acme Slack", {
       slack: { botToken: "xoxb-1-team1234" },
@@ -499,6 +499,120 @@ describe("Slack's, Notion's, Attio's and Google Workspace's documents", () => {
     await connect("No notes", { attio: { apiKey: token("noscope") } });
     expect(
       (await sets()).filter((s) => s.connector?.connectorName === "No notes"),
+    ).toEqual([]);
+  });
+
+  it("fills HubSpot's Notes, Emails, Calls and Meetings with each activity that has a body, and no Emails without its scope", async () => {
+    const token = (word = "") =>
+      ["pat", "eu1", word + "n".repeat(32 - word.length) + "4f2a"].join("-");
+    const connectorId = await connect("Acme HubSpot", {
+      hubspot: { apiKey: token() },
+    });
+    const counts = Object.fromEntries(
+      (await sets())
+        .filter((s) => s.connector?.connectorId === connectorId)
+        .map((s) => [s.connector!.stream, `${s.name} ${s.documents}`]),
+    );
+    // Three notes, the oldest with no body.
+    expect(counts).toEqual({
+      notes: "Notes 2",
+      emails: "Emails 2",
+      calls: "Calls 1",
+      meetings: "Meetings 1",
+    });
+    expect((await setOf("emails"))!.description).toMatch(
+      /^Emails logged in HubSpot, one document each/,
+    );
+    const [meeting] = (await page(`setId=${(await setOf("meetings"))!.id}`))
+      .documents;
+    // It links the first record it is on, a contact before a company.
+    expect(meeting).toMatchObject({
+      name: "Globex QBR",
+      mediaType: "text/markdown",
+      source: {
+        externalId: "701",
+        url: "https://app.hubspot.com/contacts/4242/record/0-1/101",
+        at: "2026-10-20T15:00:00.000Z",
+      },
+    });
+    const text: string = (await call("GET", `${DOCS}/${meeting!.id}:content`))
+      .body.text;
+    expect(text).toBe(
+      "# Globex QBR\n\n" +
+        "- When: 2026-10-20 15:00 UTC\n" +
+        "- Owner: Ada Lovelace\n" +
+        "- Start: 2026-10-20 15:00 UTC\n" +
+        "- End: 2026-10-20 15:45 UTC\n" +
+        "- Location: Zoom\n" +
+        "- Outcome: Completed\n" +
+        "- Contacts: [Ada Lovelace](https://app.hubspot.com/contacts/4242/record/0-1/101)\n" +
+        "- Companies: [Globex](https://app.hubspot.com/contacts/4242/record/0-2/201)\n" +
+        "- Deals: [Globex renewal](https://app.hubspot.com/contacts/4242/record/0-3/301)\n" +
+        "\nUsage is up 40% this quarter.\n\n## Internal notes\n\nThey want SSO before the renewal.\n",
+    );
+    // "1|" and 32 hex digits of a hash of the text: anything it shows
+    // changes it.
+    expect(meeting!.source!.version).toBe(`1|${sha(text).slice(0, 32)}`);
+
+    await connect("No emails", { hubspot: { apiKey: token("noscope") } });
+    expect(
+      (await sets())
+        .filter((s) => s.connector?.connectorName === "No emails")
+        .map((s) => s.connector!.stream)
+        .sort(),
+    ).toEqual(["calls", "meetings", "notes"]);
+  });
+
+  it("fills Atlassian's Pages with each Confluence page of the spaces read, and none without Confluence", async () => {
+    const atlassian = (extra: object) => ({
+      atlassian: {
+        siteUrl: "acme",
+        email: "ada@acme.com",
+        apiToken: "ATATT3x-token-4f2a",
+        jira: true,
+        confluence: true,
+        ...extra,
+      },
+    });
+    const connectorId = await connect(
+      "Acme wiki",
+      atlassian({ spaceKeys: ["DOCS"] }),
+    );
+    const pages = await setOf("pages");
+    // 40 pages over three spaces: DOCS holds every third, 14 of them.
+    expect(pages).toMatchObject({
+      name: "Pages",
+      documents: 14,
+      connector: { connectorId, stream: "pages", connectorName: "Acme wiki" },
+    });
+    expect(pages!.description).toMatch(/^Each current Confluence page/);
+    const docs = (await page(`setId=${pages!.id}`)).documents;
+    expect(docs[0]).toMatchObject({
+      name: "Runbook 1",
+      mediaType: "text/markdown",
+      source: {
+        externalId: "98000",
+        version: "1|1",
+        url: "https://acme.atlassian.net/wiki/spaces/DOCS/pages/98000",
+        at: "2026-10-28T09:00:00.000Z",
+      },
+    });
+    const text: string = (await call("GET", `${DOCS}/${docs[0]!.id}:content`))
+      .body.text;
+    expect(text.startsWith("# Runbook 1\n\n## Overview\n\n")).toBe(true);
+    // Unchanged at the source, a page keeps its document at the next sync.
+    await sync(connectorId);
+    expect((await page(`setId=${pages!.id}`)).documents).toEqual(docs);
+
+    await connect("Jira only", atlassian({ confluence: false }));
+    await connect(
+      "No wiki",
+      atlassian({ apiToken: "ATATT3x-noconfluence-4f2a" }),
+    );
+    expect(
+      (await sets()).filter((s) =>
+        ["Jira only", "No wiki"].includes(s.connector?.connectorName || ""),
+      ),
     ).toEqual([]);
   });
 

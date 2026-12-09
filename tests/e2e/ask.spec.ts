@@ -303,7 +303,8 @@ test("shows query results after the paragraphs that introduce them, as charts an
   expect(
     await byStatus.evaluate((el) => el.previousElementSibling?.textContent),
   ).toMatch(/^\d+ of the 65 invoices are \w+/);
-  await expect(byStatus).toContainText("5 groups");
+  // What the bars measure, whatever the model titled them.
+  await expect(byStatus).toContainText(/Count by \w+ status · 5 groups/);
   const bars = byStatus.locator(".recharts-bar-rectangle");
   await expect(bars).toHaveCount(5);
   // Hovering a bar says its exact value.
@@ -755,7 +756,7 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   const asked = page.getByRole("article", { name: `Question: ${first}` });
   await expect(asked).toContainText("As of 2026-03-01");
   await expect(asked.getByRole("region", { name: "Answer" })).toContainText(
-    "as of 2026-03-01",
+    "As of 2026-03-01",
     { timeout: 20_000 },
   );
   await expect(page.locator(".ak-bar .hf-tag")).toHaveText("As of 2026-03-01");
@@ -768,7 +769,7 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   const next = page.getByRole("article", { name: `Question: ${second}` });
   await expect(next).toContainText("As of 2026-03-01");
   await expect(next.getByRole("region", { name: "Answer" })).toContainText(
-    "as of 2026-03-01",
+    "As of 2026-03-01",
     { timeout: 20_000 },
   );
 });

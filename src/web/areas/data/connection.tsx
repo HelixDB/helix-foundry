@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Table2,
   Trash2,
+  TriangleAlert,
 } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
 import type { Connector, ConnectorSync } from "../../../shared/wfe";
@@ -27,6 +28,7 @@ import {
   Button,
   ButtonLink,
   ConfirmDialog,
+  Dialog,
   DataGrid,
   DropdownMenu,
   EmptyState,
@@ -52,9 +54,9 @@ import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
 import { Callout } from "../ontology/parts";
 import { ProGate } from "../workspace/pro-gate";
-import { Modal } from "./connect-data";
 import { ConnectionForm } from "./connection-form";
 import { EventSourcePage } from "./event-source-page";
+import { GatewaySetup, GatewaySourceForm } from "./gateway-source";
 import { GitHubInstallStep } from "./github-install-step";
 import {
   inWorkspace,
@@ -71,18 +73,25 @@ import {
   syncConnector,
 } from "./data-api";
 import {
+  DATABASE_DEFAULTS,
+  cdcLine,
   connectorBadge,
+  isDatabase,
   isEventSource,
+  isGatewaySource,
   isKnownKind,
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  noTlsLabel,
   pausedReason,
   readsThroughApp,
   sourceSummary,
   syncBadge,
+  syncDuration,
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
+import { SyncDetailDialog } from "./sync-detail";
 import { useAccessCheck } from "../workspace/access-guard";
 import {
   AccountNotices,
@@ -94,21 +103,9 @@ import { accountLine, needsSignIn } from "./sign-ins";
 
 const crumbs = [{ label: "Connectors", to: paths.data() }];
 // The kit's grid widens every column to its widest one, so the sync history
-// gives all four the same width: together they fill the panel at 1440px.
-const COL = 170;
-
-// How long a finished sync ran: "4s", "2m 5s", "1h 3m".
-function duration(s: ConnectorSync) {
-  const from = Date.parse(s.startedAt || s.createdAt || ""),
-    to = Date.parse(s.finishedAt || "");
-  if (Number.isNaN(from) || Number.isNaN(to)) return "—";
-  const secs = Math.max(0, Math.round((to - from) / 1000));
-  return secs < 60
-    ? `${secs}s`
-    : secs < 3600
-      ? `${Math.floor(secs / 60)}m ${secs % 60}s`
-      : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
-}
+// gives all four the same width: together they fill the panel at 1440px,
+// beside the Connectors panel.
+const COL = 120;
 
 // What a connector's settings say, never its credential: one connected by
 // signing in says whose access it reads with instead, and for GitHub where
@@ -204,6 +201,89 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "powerbi" in config)
+    items.push(
+      { label: "Tenant", value: config.powerbi.tenantId, mono: true },
+      { label: "App", value: config.powerbi.clientId, mono: true },
+      {
+        label: "Workspaces",
+        value:
+          (config.powerbi.workspaces || []).join(", ") || "Every workspace",
+        mono: !!config.powerbi.workspaces?.length,
+      },
+    );
+  if (config && "salesforce" in config)
+    items.push(
+      {
+        label: "My Domain",
+        value: config.salesforce.myDomain || "",
+        mono: true,
+      },
+      {
+        label: "Consumer key",
+        value: config.salesforce.consumerKey || "",
+        mono: true,
+      },
+    );
+  if (config && "atlassian" in config)
+    items.push(
+      { label: "Site", value: config.atlassian.siteUrl || "", mono: true },
+      { label: "Account", value: config.atlassian.email || "", mono: true },
+      ...(config.atlassian.jira
+        ? [
+            {
+              label: "Jira projects",
+              value:
+                (config.atlassian.projectKeys || []).join(", ") ||
+                "Every project",
+              mono: !!config.atlassian.projectKeys?.length,
+            },
+          ]
+        : []),
+      ...(config.atlassian.confluence
+        ? [
+            {
+              label: "Confluence spaces",
+              value:
+                (config.atlassian.spaceKeys || []).join(", ") || "Every space",
+              mono: !!config.atlassian.spaceKeys?.length,
+            },
+          ]
+        : []),
+    );
+  if (config && "microsoft365" in config)
+    items.push(
+      { label: "Tenant", value: config.microsoft365.tenantId, mono: true },
+      { label: "App", value: config.microsoft365.clientId, mono: true },
+      {
+        label: "Sites",
+        value: (config.microsoft365.sites || []).join(", ") || "Every site",
+        mono: !!config.microsoft365.sites?.length,
+      },
+      {
+        label: "OneDrive",
+        value: config.microsoft365.oneDrive ? "Every user’s" : "Not read",
+      },
+      {
+        label: "Teams",
+        value: config.microsoft365.teams
+          ? "The teams the app was added to"
+          : "Not read",
+      },
+      // Hosted, a grant of it gives someone restricted only the files,
+      // teams and channels shared with them (Settings › Access › Source
+      // permissions).
+      ...(LOCAL
+        ? []
+        : [
+            {
+              label: "Permissions",
+              value: config.microsoft365.teams
+                ? "Follows file sharing and team and channel membership in Microsoft 365"
+                : "Follows file sharing in Microsoft 365",
+            },
+          ]),
+    );
   if (config && "google" in config)
     items.push(
       // Signed in, it reads as the person who signed in (Access).
@@ -256,7 +336,9 @@ function details(
       ? config.postgres
       : config && "mysql" in config
         ? config.mysql
-        : undefined;
+        : config && "sqlserver" in config
+          ? config.sqlserver
+          : undefined;
   if (d)
     items.push(
       {
@@ -266,8 +348,14 @@ function details(
       },
       { label: "Database", value: d.database, mono: true },
       { label: "User", value: d.user, mono: true },
-      ...(c.kind === "postgres"
-        ? [{ label: "Schema", value: d.schema || "public", mono: true }]
+      ...(isDatabase(c.kind) && DATABASE_DEFAULTS[c.kind].schema
+        ? [
+            {
+              label: "Schema",
+              value: d.schema || DATABASE_DEFAULTS[c.kind].schema,
+              mono: true,
+            },
+          ]
         : []),
       {
         label: "Tables",
@@ -275,13 +363,281 @@ function details(
       },
       {
         label: "Encryption",
-        value: d.disableTls
+        value:
+          d.disableTls && isDatabase(c.kind)
+            ? noTlsLabel(c.kind)
+            : d.ca
+              ? "TLS, verified with your CA"
+              : "TLS, verified",
+      },
+      ...(c.kind === "sqlserver"
+        ? [
+            {
+              label: "Cursor columns",
+              value: Object.entries(d.cursorColumns || {}).length
+                ? Object.entries(d.cursorColumns || {})
+                    .map(([t, col]) => `${t}.${col}`)
+                    .join(", ")
+                : "None: every sync reads every table",
+            },
+          ]
+        : []),
+    );
+  if (config && "snowflake" in config) {
+    const s = config.snowflake,
+      cursors = Object.entries(s.cursorColumns || {});
+    items.push(
+      { label: "Account", value: s.account, mono: true },
+      { label: "User", value: s.user, mono: true },
+      { label: "Role", value: s.role || "The user’s default", mono: !!s.role },
+      { label: "Warehouse", value: s.warehouse, mono: true },
+      { label: "Database", value: s.database, mono: true },
+      {
+        label: "Schemas",
+        value: s.schemas?.length ? s.schemas.join(", ") : "Every schema",
+      },
+      {
+        label: "Tables",
+        value: s.tables?.length ? s.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "oracle" in config) {
+    const o = config.oracle,
+      cursors = Object.entries(o.cursorColumns || {});
+    items.push(
+      {
+        label: "Host",
+        value: `${o.host}${o.port ? ":" + o.port : ""}`,
+        mono: true,
+      },
+      { label: "Service", value: o.serviceName, mono: true },
+      { label: "User", value: o.user, mono: true },
+      {
+        label: "Schemas",
+        value: o.schemas?.length
+          ? o.schemas.join(", ")
+          : "Every schema the user can read",
+      },
+      {
+        label: "Tables",
+        value: o.tables?.length ? o.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Encryption",
+        value: o.disableTls
+          ? noTlsLabel("oracle")
+          : o.serverCertDn
+            ? `TCPS, verified as ${o.serverCertDn}`
+            : o.ca
+              ? "TCPS, verified with your CA"
+              : "TCPS, verified",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "redshift" in config) {
+    const r = config.redshift,
+      cursors = Object.entries(r.cursorColumns || {});
+    items.push(
+      { label: "Endpoint", value: r.host, mono: true },
+      { label: "Port", value: String(r.port || 5439), mono: true },
+      { label: "Database", value: r.database, mono: true },
+      { label: "Schema", value: r.schema || "public", mono: true },
+      "role" in r
+        ? { label: "IAM role", value: r.role.roleArn, mono: true }
+        : { label: "User", value: r.password.user, mono: true },
+      {
+        label: "Tables",
+        value: r.tables?.length ? r.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+      { label: "Encryption", value: "TLS, verified against Amazon’s CAs" },
+    );
+  }
+  if (config && "databricks" in config) {
+    const d = config.databricks,
+      cursors = Object.entries(d.cursorColumns || {});
+    items.push(
+      {
+        label: "Workspace",
+        value: (d.workspaceUrl || "").replace(/^https:\/\//, ""),
+        mono: true,
+      },
+      { label: "SQL warehouse", value: d.warehouseId, mono: true },
+      {
+        label: "Signs in as",
+        value:
+          "oauth" in d
+            ? `Service principal ${d.oauth.clientId || ""}`
+            : "A personal access token",
+      },
+      { label: "Catalogs", value: (d.catalogs || []).join(", "), mono: true },
+      {
+        label: "Schemas",
+        value: d.schemas?.length
+          ? d.schemas.join(", ")
+          : "Every schema of the catalogs",
+      },
+      {
+        label: "Tables",
+        value: d.tables?.length ? d.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "sapHana" in config) {
+    const h = config.sapHana,
+      cursors = Object.entries(h.cursorColumns || {});
+    items.push(
+      {
+        label: "Host",
+        value: `${h.host}${h.port ? ":" + h.port : ""}`,
+        mono: true,
+      },
+      { label: "User", value: h.user, mono: true },
+      {
+        label: "Schemas",
+        value: h.schemas?.length ? h.schemas.join(", ") : "Every schema",
+      },
+      {
+        label: "Tables",
+        value: h.tables?.length ? h.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Encryption",
+        value: h.disableTls
           ? "No TLS"
-          : d.ca
+          : h.ca
             ? "TLS, verified with your CA"
             : "TLS, verified",
       },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
     );
+  }
+  if (config && "bigquery" in config) {
+    const b = config.bigquery,
+      cursors = Object.entries(b.cursorColumns || {});
+    items.push(
+      { label: "Project", value: b.project, mono: true },
+      {
+        label: "Datasets",
+        value: b.datasets?.length
+          ? b.datasets.join(", ")
+          : "Every dataset it can read",
+      },
+      {
+        label: "Tables",
+        value: b.tables?.length ? b.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "clickhouse" in config) {
+    const ch = config.clickhouse,
+      cursors = Object.entries(ch.cursorColumns || {}),
+      keys = Object.entries(ch.keyColumns || {});
+    items.push(
+      {
+        label: "Server",
+        value: `${ch.host}${ch.port ? ":" + ch.port : ""}`,
+        mono: true,
+      },
+      { label: "User", value: ch.user, mono: true },
+      {
+        label: "Encryption",
+        value: ch.disableTls ? "No TLS" : "TLS, certificate verified",
+      },
+      {
+        label: "Databases",
+        value: ch.databases?.length
+          ? ch.databases.join(", ")
+          : "Every database",
+      },
+      {
+        label: "Tables",
+        value: ch.tables?.length ? ch.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Key columns",
+        value: keys.length
+          ? keys
+              .map(([t, k]) => `${t} (${(k.columns || []).join(", ")})`)
+              .join(", ")
+          : "Merging engines’ sorting keys only",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "mongodb" in config) {
+    const m = config.mongodb,
+      fields = Object.entries(m.cursorFields || {});
+    items.push(
+      // Stored without its password.
+      { label: "Connection string", value: m.connectionString, mono: true },
+      {
+        label: "Databases",
+        value: m.databases?.length
+          ? m.databases.join(", ")
+          : "Every database the user can read",
+      },
+      {
+        label: "Collections",
+        value: m.tables?.length ? m.tables.join(", ") : "Every collection",
+      },
+      {
+        label: "Changes",
+        value: m.changeStreams
+          ? "Change streams, where the plan reads a database’s log"
+          : fields.length
+            ? `Cursor fields: ${fields.map(([t, f]) => `${t}.${f}`).join(", ")}`
+            : "None: every sync reads every collection",
+      },
+      {
+        label: "Sample",
+        value: `${(m.sampleSize || 1000).toLocaleString("en")} documents per collection`,
+      },
+      ...(m.ca
+        ? [{ label: "Encryption", value: "TLS, verified with your CA" }]
+        : []),
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),
@@ -339,7 +695,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   const [editing, setEditing] = useState<"settings" | "credential" | null>(
       null,
     ),
-    [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null);
+    [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null),
+    // The sync whose details are open (a Recent syncs row, or the failure's
+    // Details), read live from the history or the polled sync.
+    [shownSync, setShownSync] = useState<string | null>(null);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
   useEffect(() => {
@@ -398,6 +757,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     );
   const c = connector.data.connector;
   if (isEventSource(c.kind)) return <EventSourcePage source={c} />;
+  const shown =
+    shownSync === current?.id
+      ? current
+      : syncs.data?.syncs?.find((r) => r.id === shownSync);
   const name = c.name || connectorLabel(c.kind),
     // Nothing syncs while its account needs signing in again.
     broken = needsSignIn(c),
@@ -443,6 +806,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       !gated &&
       !installAfterSync &&
       isKnownKind(c.kind);
+  const cdc = cdcLine(c);
   return (
     <Page>
       <PageHeader
@@ -456,6 +820,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           <>
             <StatusBadge status={badge.status} label={badge.label} />
             <SlackStatusLine connector={c} />
+            {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
             {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
@@ -485,6 +850,13 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     icon={RefreshCw}
                     pending={action.pending}
                     disabled={live || gated}
+                    // A gateway pushes on its own schedule: this syncs
+                    // what it has sent, and never asks it for more.
+                    title={
+                      isGatewaySource(c.kind)
+                        ? "Syncs what the gateway has already sent; it doesn’t make the gateway push"
+                        : undefined
+                    }
                     onClick={() =>
                       action.run(
                         () => syncConnector(id, c.id, "connection"),
@@ -555,6 +927,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         installUrl={kind?.github?.installUrl}
       />
       <SlackNotices connector={c} current={current} setup={kind?.slack} />
+      {/* Its Helix Gateway pushes with the connection's send tokens. */}
+      {isGatewaySource(c.kind) && <GatewaySetup source={c} />}
       {gated && (
         <ProGate
           feature={`${connectorLabel(c.kind)} connections`}
@@ -583,9 +957,49 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         !installAfterSync &&
         // What keeps Slack's app from reading says it already.
         !(pushed && c.slackStatus?.state !== "SLACK_FEED_STATE_LIVE") && (
-          <p role="alert" className="error-box dc-sync-error">
-            <strong>The last sync failed.</strong> {current.error}
-          </p>
+          <div className="dc-sync-failed">
+            <Callout
+              icon={TriangleAlert}
+              tone="danger"
+              title={`The last sync failed${current.finishedAt ? ` ${formatRelative(current.finishedAt)}` : ""}`}
+              text={<span className="dc-error-text">{current.error}</span>}
+            >
+              <span className="dc-callout-actions">
+                {manage && !pushed && !gated && (
+                  <Button
+                    size="sm"
+                    icon={RefreshCw}
+                    pending={action.pending}
+                    disabled={live}
+                    onClick={() =>
+                      action.run(
+                        () => syncConnector(id, c.id, "connection"),
+                        "Sync queued",
+                      )
+                    }
+                  >
+                    Sync now
+                  </Button>
+                )}
+                {manage && isKnownKind(c.kind) && (
+                  <Button
+                    size="sm"
+                    icon={Pencil}
+                    onClick={() => setEditing("settings")}
+                  >
+                    Edit connection
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setShownSync(current.id)}
+                >
+                  Sync details
+                </Button>
+              </span>
+            </Callout>
+          </div>
         )}
       <div className="dc-connection-grid">
         <Panel title="Recent syncs" padded={false}>
@@ -594,6 +1008,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             loading={syncs.isPending}
             rows={syncs.data?.syncs || []}
             getRowKey={(r) => r.id}
+            onRowClick={(r) => setShownSync(r.id)}
             maxHeight={360}
             emptyText="No syncs yet."
             columns={[
@@ -620,15 +1035,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   </span>
                 ),
               },
+              // rowsSynced is the rows the tables held once the sync
+              // ended, the snapshot's size, not the rows it changed: a
+              // sync of one new row reads as the whole table.
               {
                 key: "rowsSynced",
-                label: "Rows",
+                label: "Total rows",
                 type: "integer",
                 width: COL,
                 render: (r) =>
-                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-                    ? formatNumber(r.rowsSynced)
-                    : "—",
+                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED" ? (
+                    <span title="Rows its tables held after this sync, not only those it changed">
+                      {formatNumber(r.rowsSynced)}
+                    </span>
+                  ) : (
+                    "—"
+                  ),
               },
               {
                 key: "error",
@@ -639,7 +1061,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   const text =
                     r.error ||
                     [
-                      r.finishedAt && `Took ${duration(r)}`,
+                      r.finishedAt && `Took ${syncDuration(r)}`,
                       (r.attempts || 0) > 1 && `${r.attempts} attempts`,
                     ]
                       .filter(Boolean)
@@ -684,7 +1106,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                       {t.name}
                     </strong>
                     <span className="dc-dataset-meta">
-                      {formatNumber(t.rowCount)} rows ·{" "}
+                      {plural(Number(t.rowCount || 0), "row")} ·{" "}
                       {plural((t.columns || []).length, "column")}
                     </span>
                     <span className="dc-dataset-meta dc-dataset-keys">
@@ -754,34 +1176,67 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           </ul>
         </Section>
       )}
-      {editing && isKnownKind(c.kind) && !isEventSource(c.kind) && (
-        <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
-          <div className="pad connection-dialog">
-            {/* The kind's S3 setup decides the form's access choices, and
-                Slack's whether it may read through Helix's app, so those
-                forms wait for the kinds. */}
-            {(c.kind !== "s3" && c.kind !== "slack") || kinds.data ? (
-              <ConnectionForm
-                kind={c.kind}
-                connector={c}
-                setup={kind?.s3}
-                slack={kind?.slack}
-                focusCredential={editing === "credential"}
-                onDone={async (_, message) => {
-                  await qc.invalidateQueries({ queryKey: [id, "connectors"] });
-                  setEditing(null);
-                  notify(message);
-                }}
-              />
-            ) : kinds.error ? (
-              <p role="alert" className="error-box">
-                {kinds.error.message}
-              </p>
-            ) : (
-              <Loading />
-            )}
+      {editing && isGatewaySource(c.kind) && (
+        <Dialog
+          title={`Edit ${name}`}
+          size="lg"
+          onClose={() => setEditing(null)}
+        >
+          <div className="dc-connect-form">
+            <GatewaySourceForm
+              connector={c}
+              onDone={async (_, message) => {
+                await qc.invalidateQueries({ queryKey: [id, "connectors"] });
+                setEditing(null);
+                notify(message);
+              }}
+            />
           </div>
-        </Modal>
+        </Dialog>
+      )}
+      {editing &&
+        isKnownKind(c.kind) &&
+        !isEventSource(c.kind) &&
+        !isGatewaySource(c.kind) && (
+          <Dialog
+            title={`Edit ${name}`}
+            size="lg"
+            onClose={() => setEditing(null)}
+          >
+            <div className="dc-connect-form">
+              {/* The kind's S3 setup decides the form's access choices (S3's
+                and Redshift's), and Slack's whether it may read through
+                Helix's app, so those forms wait for the kinds. */}
+              {(c.kind !== "s3" &&
+                c.kind !== "redshift" &&
+                c.kind !== "slack") ||
+              kinds.data ? (
+                <ConnectionForm
+                  kind={c.kind}
+                  connector={c}
+                  setup={kind?.s3}
+                  slack={kind?.slack}
+                  focusCredential={editing === "credential"}
+                  onDone={async (_, message) => {
+                    await qc.invalidateQueries({
+                      queryKey: [id, "connectors"],
+                    });
+                    setEditing(null);
+                    notify(message);
+                  }}
+                />
+              ) : kinds.error ? (
+                <p role="alert" className="error-box">
+                  {kinds.error.message}
+                </p>
+              ) : (
+                <Loading />
+              )}
+            </div>
+          </Dialog>
+        )}
+      {shown && (
+        <SyncDetailDialog sync={shown} onClose={() => setShownSync(null)} />
       )}
       {deleting && (
         <ConfirmDialog

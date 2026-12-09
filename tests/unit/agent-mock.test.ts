@@ -13,6 +13,7 @@ import {
 import { OLLAMA_MODEL } from "@/web/areas/workspace/ai-api";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
+import { mockTitle } from "../../mock/routes/agent";
 import { handleDocumentUpload } from "../../mock/routes/documents";
 import { config, db, resetState } from "../../mock/state";
 
@@ -200,17 +201,163 @@ describe("messages", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("takes no message in a thread while a turn of it is live", async () => {
+  it("holds a message sent while a turn is live, and queues it once the turn ends", async () => {
     const first = await send("Hi");
-    const busy = await send("Again", { threadId: first.body.thread.id });
+    const thread = first.body.thread.id;
+    const second = await send("What ontologies do I have?", {
+      threadId: thread,
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.turn).toMatchObject({ status: "held", kind: "message" });
+    expect(second.body.thread.live).toBe(true);
+    // Held, it shows no events, and isn't the thread's live turn.
+    const waiting = await call(
+      "GET",
+      `${A}/turns/${second.body.turn.id}/events?afterSeq=0`,
+    );
+    expect([waiting.body.status, waiting.body.events]).toEqual(["held", []]);
+
+    later(60_000);
+    const read = await call("GET", `${A}/threads/${thread}`);
+    expect(read.body.turns.map((t: { status: string }) => t.status)).toEqual([
+      "done",
+      "queued",
+    ]);
+    expect(read.body.turns[1].createdAt).toBe(new Date().toISOString());
+    const { page, events: evs } = await events(second.body.turn.id);
+    expect(page.status).toBe("done");
+    expect(evs.find((e) => e.type === "text")).toMatchObject({
+      text: expect.stringContaining("Customer contracts"),
+    });
+  });
+
+  it("holds at most 5 messages a thread", async () => {
+    const first = await send("Hi");
+    for (let i = 0; i < 5; i++)
+      expect(
+        (await send(`m${i}`, { threadId: first.body.thread.id })).body.turn
+          .status,
+      ).toBe("held");
+    const full = await send("one more", { threadId: first.body.thread.id });
+    expect([full.status, reason(full)]).toEqual([
+      400,
+      "FOUNDRY_AGENT_QUEUE_FULL",
+    ]);
+  });
+
+  it("edits a held message, whose turn answers what it says once queued", async () => {
+    const first = await send("Hi");
+    const held = await send("Hello", { threadId: first.body.thread.id });
+    const turnId = held.body.turn.id;
+    const edit = (text: unknown, userId = "usr_ada") =>
+      call("POST", `${A}/turns/${turnId}:edit`, { text }, userId);
+    for (const bad of ["", "   ", "x".repeat(4001), undefined])
+      expect((await edit(bad)).status).toBe(400);
+    expect((await edit("mine", "usr_alan")).status).toBe(404);
+    const edited = await edit("  What ontologies do I have?  ");
+    expect(edited.status).toBe(200);
+    expect(edited.body.turn).toMatchObject({
+      status: "held",
+      text: "What ontologies do I have?",
+    });
+    await events(first.body.turn.id);
+    const { events: evs } = await events(turnId);
+    expect(evs.find((e) => e.type === "text")).toMatchObject({
+      text: expect.stringContaining("Customer contracts"),
+    });
+    const late = await edit("Too late");
+    expect([late.status, reason(late)]).toEqual([
+      400,
+      "FOUNDRY_AGENT_TURN_NOT_HELD",
+    ]);
+  });
+
+  it("cancels a held message, leaving the live turn running", async () => {
+    const first = await send("Hi");
+    const held = await send("Hello", { threadId: first.body.thread.id });
+    const cancelled = await call(
+      "POST",
+      `${A}/turns/${held.body.turn.id}:cancel`,
+      {},
+    );
+    expect(cancelled.body.turn.status).toBe("cancelled");
+    expect(cancelled.body.thread.live).toBe(true);
+    const { page } = await events(first.body.turn.id);
+    expect(page.status).toBe("done");
+    const read = await call("GET", `${A}/threads/${first.body.thread.id}`);
+    expect(read.body.turns.map((t: { status: string }) => t.status)).toEqual([
+      "done",
+      "cancelled",
+    ]);
+    expect(read.body.thread.live).toBe(false);
+  });
+
+  it("refuses a Slack message to a busy thread, which waits for it itself", async () => {
+    const first = await send("Hi");
+    const busy = await send("Again", {
+      threadId: first.body.thread.id,
+      surface: "FOUNDRY_AGENT_SURFACE_SLACK",
+    });
     expect([busy.status, reason(busy)]).toEqual([
       400,
       "FOUNDRY_AGENT_THREAD_BUSY",
     ]);
-    later(60_000);
+  });
+
+  it("titles a chat once its first turn ends done, and only then", async () => {
+    const sent = await send(
+      "which contracts renew this quarter, and for which customers?\nThanks",
+    );
+    const thread = sent.body.thread.id;
+    expect(sent.body.thread.title).toBe(
+      "which contracts renew this quarter, and for which customers?",
+    );
+    await events(sent.body.turn.id);
+    const titled = "Which contracts renew this quarter, and";
     expect(
-      (await send("Again", { threadId: first.body.thread.id })).status,
-    ).toBe(200);
+      (await call("GET", `${A}/threads/${thread}`)).body.thread.title,
+    ).toBe(titled);
+    const next = await send("Something else entirely", { threadId: thread });
+    await events(next.body.turn.id);
+    expect((await call("GET", `${A}/threads`)).body.threads[0]).toMatchObject({
+      id: thread,
+      title: titled,
+      live: false,
+    });
+
+    Object.assign(config, { agentOutcome: "fail" });
+    const failed = await send("load customer contracts please");
+    await events(failed.body.turn.id);
+    expect(
+      (await call("GET", `${A}/threads/${failed.body.thread.id}`)).body.thread
+        .title,
+    ).toBe("load customer contracts please");
+  });
+
+  it("says which threads are live, and when each was last active", async () => {
+    const sent = await send("Hi");
+    const listed = await call("GET", `${A}/threads`);
+    expect(listed.body.threads[0]).toMatchObject({
+      live: true,
+      updatedAt: sent.body.thread.createdAt,
+    });
+    later(60_000);
+    const after = await call("GET", `${A}/threads`);
+    expect(after.body.threads[0].live).toBe(false);
+    expect(Date.parse(after.body.threads[0].updatedAt)).toBeGreaterThan(
+      Date.parse(sent.body.thread.createdAt),
+    );
+  });
+
+  it.each([
+    ["  Which contracts renew?  ", "Which contracts renew"],
+    ["“quoted” words here", "Quoted” words here"],
+    ["one two three four five six seven", "One two three four five six"],
+    ["...", ""],
+    ["a".repeat(70), "A" + "a".repeat(59)],
+    ["Contracts " + "b".repeat(55), "Contracts"],
+  ])("writes the mock title of %j as %j", (text, title) => {
+    expect(mockTitle(text)).toBe(title);
   });
 
   it("refuses past 30 messages an hour", async () => {
@@ -255,14 +402,15 @@ describe("messages", () => {
     }
     const first = await call("GET", `${A}/threads`);
     expect(first.body.threads).toHaveLength(50);
-    expect(first.body.threads[0].title).toBe("m51");
+    // Each first turn ended done: each chat is titled.
+    expect(first.body.threads[0].title).toBe("M51");
     const next = await call(
       "GET",
       `${A}/threads?pageToken=${first.body.nextPageToken}`,
     );
     expect(next.body.threads.map((t: { title: string }) => t.title)).toEqual([
-      "m1",
-      "m0",
+      "M1",
+      "M0",
     ]);
     expect(next.body.nextPageToken).toBeUndefined();
     for (const bad of ["x", "7", "-50", "0"]) {

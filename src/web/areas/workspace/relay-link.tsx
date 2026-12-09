@@ -30,13 +30,13 @@ import { clearSlackReturn, readSlackReturn } from "./slack-return";
 
 // /relay/link (hosted): a Foundry install on someone's computer asks to be
 // linked to a Helix workspace, so Slack reaches it through Helix's relay.
-// Its request (state, PKCE challenge, its Settings › Slack and its name)
+// Its request (state, PKCE challenge, its Connectors › Slack and its name)
 // was moved into this tab, and the URL made bare, before the app ran (the
 // root layout's SLACK_RETURN_BOOT), so a sign-in on the way keeps it. The
 // page names the install and the workspace, among those the caller owns or
 // administers, and Link sends the browser back to the install's own
-// Settings › Slack on this computer with a one-time code; Cancel sends it
-// back saying so. An install whose Settings › Slack isn't on this computer
+// Connectors › Slack on this computer with a one-time code; Cancel sends it
+// back saying so. An install whose Connectors › Slack isn't on this computer
 // (http://localhost or 127.0.0.1) is never sent anything.
 
 export function RelayLinkPage() {
@@ -78,15 +78,15 @@ export function RelayLinkPage() {
     window.location.assign(relayCancelUrl(request));
   };
   const settings = (
-    <ButtonLink size="sm" to={paths.settings("slack")}>
-      Open Settings › Slack
+    <ButtonLink size="sm" to={paths.dataCategory("slack")}>
+      Open Connectors › Slack
     </ButtonLink>
   );
   const body = !kept ? (
     <EmptyState
       icon={MessageSquare}
       title="Nothing to link here"
-      text="Open Link to Helix again in Settings › Slack of the Foundry on your computer, in this tab."
+      text="Open Link to Helix again in Connectors › Slack of the Foundry on your computer, in this tab."
       action={settings}
     />
   ) : !request ? (
@@ -94,7 +94,7 @@ export function RelayLinkPage() {
       <EmptyState
         icon={Link2Off}
         title="This link can’t be used"
-        text="The Foundry asking to be linked didn’t name its own Settings › Slack on this computer, or a name Helix keeps. Link to Helix again from its Settings › Slack."
+        text="The Foundry asking to be linked didn’t name its own Connectors › Slack on this computer, or a name Helix keeps. Link to Helix again from its Connectors › Slack."
         action={settings}
       />
     </div>
@@ -135,7 +135,7 @@ export function RelayLinkPage() {
           Link goes back to that Foundry at{" "}
           <span className="hf-mono">{request.origin}</span> on this computer,
           which finishes linking. Revoke it any time in this workspace’s
-          Settings › Slack.
+          Connectors › Slack.
         </p>
         {error && (
           <p role="alert" className="hf-form-error">

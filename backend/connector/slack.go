@@ -566,9 +566,9 @@ func (k *slackKind) TableRows(table string) access.RowRule { return slackTableRo
 
 // ItemOfDocument is a conversations document's channel: its external id is
 // "<channel>:<day>".
-func (k *slackKind) ItemOfDocument(stream, externalID string) (string, bool) {
-	channel, day, found := strings.Cut(externalID, ":")
-	if stream != slackConversations.Name || !found || channel == "" || day == "" {
+func (k *slackKind) ItemOfDocument(doc access.DocumentRef) (string, bool) {
+	channel, day, found := strings.Cut(doc.ExternalID, ":")
+	if doc.Stream != slackConversations.Name || !found || channel == "" || day == "" {
 		return "", false
 	}
 	return channel, true
@@ -1643,7 +1643,7 @@ func (c *slackClient) call(ctx context.Context, method string, query url.Values)
 	case answer.OK:
 		return fields, header, nil
 	case slackRejected[answer.Error] && c.app:
-		return nil, nil, rejectedCredential("Slack", nil, "Slack no longer accepts Helix's Slack app here; add it again in Settings › Slack")
+		return nil, nil, rejectedCredential("Slack", nil, "Slack no longer accepts Helix's Slack app here; add it again in Connectors › Slack")
 	case slackRejected[answer.Error]:
 		return nil, nil, rejectedCredential("Slack", nil, "Slack rejected this token; check it and enter it again")
 	case answer.Error == "missing_scope":

@@ -481,7 +481,7 @@ func TestSlackAppKind(t *testing.T) {
 		_, err := a.poll.appClient(app).auth(ctx)
 		var refusedErr *RefusedError
 		var rejected *AuthError
-		if !errors.As(err, &refusedErr) || refusedErr.Message != "Slack no longer accepts Helix's Slack app here; add it again in Settings › Slack" ||
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "Slack no longer accepts Helix's Slack app here; add it again in Connectors › Slack" ||
 			!errors.As(err, &rejected) {
 			t.Fatalf("auth error = %v", err)
 		}

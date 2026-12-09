@@ -2,6 +2,7 @@ import type {
   Connector,
   ConnectorAccount,
   ConnectorAccountBroken,
+  ConnectorCDCStatus,
   ConnectorConfig,
   ConnectorDiscovery,
   ConnectorKindName,
@@ -11,6 +12,7 @@ import type {
   ConnectorSync,
   ConnectorSyncResponse,
   ConnectorSyncStatus,
+  DatabaseConnectorConfig,
   EventsConnectorConfig,
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
@@ -38,7 +40,7 @@ import {
   onReset,
   type Membership,
 } from "../state";
-import { isFoundryPro, proRequired } from "./billing";
+import { isFoundryMax, isFoundryPro, proRequired } from "./billing";
 import { dropConnectorDocuments, writeConnectorDocuments } from "./documents";
 import {
   GITHUB_APP_INSTALL_URL,
@@ -48,6 +50,7 @@ import {
   documentStreams,
   hint,
   kinds,
+  mongoURI,
   prepare,
   s3Setup,
   slackAudiences,
@@ -65,6 +68,12 @@ import {
   syncEventSource,
 } from "./event-sources";
 import { foundryPrecondition } from "./ai";
+import {
+  forgetGateway,
+  gatewayAudiences,
+  gatewayStreams,
+  syncGateway,
+} from "./gateway";
 import {
   SLACK_NOTICE_VERSION,
   SLACK_ORPHAN_MS,
@@ -89,7 +98,7 @@ import {
 // then, with a text field, keeps its newest pieces as documents.
 //
 // The kinds Pipes signs in to (GitHub, Linear, Slack, Notion, PostHog,
-// Cal.com, Stripe, Google Workspace, Attio) also connect by signing in at the
+// Cal.com, Stripe, Google Workspace, Attio, HubSpot) also connect by signing in at the
 // provider (./sign-ins.ts), except in a local build or with `{"signIn":
 // false}`: such a connector has an account in place of a key, and only the
 // account's member may widen what it reads (widensReach). A signed-in
@@ -198,6 +207,7 @@ const SIGN_IN_KINDS: readonly ConnectorKindName[] = PROD_STAMP
       "stripe",
       "google",
       "attio",
+      "hubspot",
     ];
 
 /**
@@ -463,13 +473,15 @@ function advance(s: StoredSync) {
     ? { error: gone, permanent: true }
     : c.kind === "events"
       ? syncEventSource(c.id)
-      : // rejectStoredKeys: the provider now rejects an API connector's
-        // stored key, as one revoked at the source.
-        syncTables(
-          knobs.rejectStoredKeys && !c.source.signIn
-            ? { ...c.source, secret: `bad${c.source.secret}` }
-            : c.source,
-        );
+      : c.kind === "sharepoint_server"
+        ? syncGateway(c.id)
+        : // rejectStoredKeys: the provider now rejects an API connector's
+          // stored key, as one revoked at the source.
+          syncTables(
+            knobs.rejectStoredKeys && !c.source.signIn
+              ? { ...c.source, secret: `bad${c.source.secret}` }
+              : c.source,
+          );
   if ("error" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
     s.error = written.error;
@@ -508,14 +520,17 @@ function advance(s: StoredSync) {
     c.id,
     "events" in c.source.settings
       ? pieceStreams(c.id, c.source.settings.events)
-      : documentStreams(c.source, s.finishedAt),
+      : "sharepointServer" in c.source.settings
+        ? gatewayStreams(c.id, c.source.settings.sharepointServer)
+        : documentStreams(c.source, s.finishedAt),
     s.byPerson,
   );
   // A Slack sync then reads who each channel is shared with, in full, and
   // stores it in place of what was (the syncer's storeAudiences); a read
   // that fails keeps what was, says why, and fails nothing.
-  if (c.kind === "slack") {
-    const read = slackAudiences(c.source),
+  if (c.kind === "slack" || c.kind === "sharepoint_server") {
+    const read =
+        c.kind === "slack" ? slackAudiences(c.source) : gatewayAudiences(c.id),
       was = audiences.get(c.id) || {};
     audiences.set(
       c.id,
@@ -578,7 +593,10 @@ function queueSync(
     error: "",
     rowsSynced: 0,
     createdAt,
-    runMs: c.kind === "events" ? (knobs.eventSyncMs ?? EVENT_SYNC_MS) : RUN_MS,
+    runMs:
+      c.kind === "events" || c.kind === "sharepoint_server"
+        ? (knobs.eventSyncMs ?? EVENT_SYNC_MS)
+        : RUN_MS,
     byPerson,
     startedAt: null,
     finishedAt: null,
@@ -609,6 +627,28 @@ export function queueEventSync(c: StoredConnector) {
 
 // ---------------------------------------------------------------- Connectors
 
+// The field of a kind's config that holds its secret, where a kept one goes
+// back in on an edit; apiKey for any other kind.
+const secretFields: Partial<Record<string, string>> = {
+  postgres: "password",
+  mysql: "password",
+  sqlserver: "password",
+  oracle: "password",
+  sap_hana: "password",
+  clickhouse: "password",
+  mongodb: "password",
+  github: "token",
+  notion: "token",
+  slack: "botToken",
+  google: "serviceAccountKey",
+  bigquery: "serviceAccountKey",
+  snowflake: "privateKey",
+  salesforce: "consumerSecret",
+  atlassian: "apiToken",
+  microsoft365: "clientSecret",
+  powerbi: "clientSecret",
+};
+
 // configToProto: the settings with every write-only field empty, and an API
 // source's fields, learned from its pieces (none for a test).
 function responseConfig(
@@ -621,6 +661,12 @@ function responseConfig(
         description: settings.events.description || "",
         fields: connectorId ? eventFields(connectorId) : [],
         textField: settings.events.textField || "",
+      },
+    };
+  if ("sharepointServer" in settings)
+    return {
+      sharepointServer: {
+        description: settings.sharepointServer.description || "",
       },
     };
   if ("stripe" in settings) return { stripe: { apiKey: "" } };
@@ -646,6 +692,27 @@ function responseConfig(
   if ("linear" in settings) return { linear: { apiKey: "" } };
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
+  if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
+  if ("salesforce" in settings)
+    return {
+      salesforce: {
+        myDomain: settings.salesforce.myDomain || "",
+        consumerKey: settings.salesforce.consumerKey || "",
+        consumerSecret: "",
+      },
+    };
+  if ("atlassian" in settings)
+    return {
+      atlassian: {
+        siteUrl: settings.atlassian.siteUrl || "",
+        email: settings.atlassian.email || "",
+        apiToken: "",
+        jira: !!settings.atlassian.jira,
+        confluence: !!settings.atlassian.confluence,
+        projectKeys: settings.atlassian.projectKeys || [],
+        spaceKeys: settings.atlassian.spaceKeys || [],
+      },
+    };
   if ("granola" in settings)
     return {
       granola: { apiKey: "", transcripts: !!settings.granola.transcripts },
@@ -673,12 +740,134 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("powerbi" in settings)
+    return {
+      powerbi: {
+        tenantId: settings.powerbi.tenantId || "",
+        clientId: settings.powerbi.clientId || "",
+        clientSecret: "",
+        workspaces: settings.powerbi.workspaces || [],
+        tables: settings.powerbi.tables || [],
+      },
+    };
+  if ("microsoft365" in settings)
+    return {
+      microsoft365: {
+        tenantId: settings.microsoft365.tenantId || "",
+        clientId: settings.microsoft365.clientId || "",
+        clientSecret: "",
+        sites: settings.microsoft365.sites || [],
+        oneDrive: !!settings.microsoft365.oneDrive,
+        teams: !!settings.microsoft365.teams,
+      },
+    };
   if ("google" in settings)
     return {
       google: {
         serviceAccountKey: "",
         subject: settings.google.subject || "",
         eventDays: settings.google.eventDays || 0,
+      },
+    };
+  if ("oracle" in settings)
+    return {
+      oracle: {
+        password: "",
+        schemas: [],
+        tables: [],
+        disableTls: false,
+        ca: "",
+        serverCertDn: "",
+        cursorColumns: {},
+        ...settings.oracle,
+      },
+    };
+  if ("databricks" in settings) {
+    const d = settings.databricks;
+    // The auth oneof: only the member set is emitted, its secret empty.
+    return {
+      databricks: {
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        ...d,
+        ...("oauth" in d
+          ? { oauth: { clientId: d.oauth.clientId || "", clientSecret: "" } }
+          : { token: { token: "" } }),
+      },
+    };
+  }
+  if ("sapHana" in settings)
+    return {
+      sapHana: {
+        password: "",
+        schemas: [],
+        tables: [],
+        disableTls: false,
+        ca: "",
+        cursorColumns: {},
+        ...settings.sapHana,
+      },
+    };
+  if ("clickhouse" in settings)
+    return {
+      clickhouse: {
+        password: "",
+        databases: [],
+        tables: [],
+        cursorColumns: {},
+        keyColumns: {},
+        ...settings.clickhouse,
+      },
+    };
+  if ("mongodb" in settings)
+    return {
+      mongodb: {
+        password: "",
+        databases: [],
+        tables: [],
+        cursorFields: {},
+        ca: "",
+        changeStreams: false,
+        ...settings.mongodb,
+      },
+    };
+  if ("snowflake" in settings)
+    return {
+      snowflake: {
+        privateKey: "",
+        role: "",
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        ...settings.snowflake,
+      },
+    };
+  if ("redshift" in settings) {
+    const r = settings.redshift;
+    return {
+      redshift: {
+        host: r.host || "",
+        port: r.port || 0,
+        database: r.database || "",
+        schema: r.schema || "",
+        tables: r.tables || [],
+        cursorColumns: r.cursorColumns || {},
+        // The auth oneof: only the member set is emitted, without a password.
+        ...("role" in r
+          ? { role: { roleArn: r.role.roleArn || "" } }
+          : { password: { user: r.password.user || "", password: "" } }),
+      },
+    };
+  }
+  if ("bigquery" in settings)
+    return {
+      bigquery: {
+        serviceAccountKey: "",
+        datasets: [],
+        tables: [],
+        cursorColumns: {},
+        ...settings.bigquery,
       },
     };
   if ("s3" in settings) {
@@ -702,8 +891,18 @@ function responseConfig(
       },
     };
   }
-  const kind = "postgres" in settings ? "postgres" : "mysql",
-    d = "postgres" in settings ? settings.postgres : settings.mysql;
+  const kind =
+      "postgres" in settings
+        ? "postgres"
+        : "mysql" in settings
+          ? "mysql"
+          : "sqlserver",
+    d =
+      "postgres" in settings
+        ? settings.postgres
+        : "mysql" in settings
+          ? settings.mysql
+          : settings.sqlserver;
   const db = {
     host: d.host || "",
     port: d.port || 0,
@@ -714,8 +913,10 @@ function responseConfig(
     tables: d.tables || [],
     disableTls: !!d.disableTls,
     ca: d.ca || "",
+    ...(d.cursorColumns ? { cursorColumns: d.cursorColumns } : {}),
+    ...(d.cdc?.enabled ? { cdc: d.cdc } : {}),
   };
-  return kind === "postgres" ? { postgres: db } : { mysql: db };
+  return { [kind]: db } as ConnectorConfig;
 }
 
 function toConnector(c: StoredConnector): Connector {
@@ -745,13 +946,42 @@ function toConnector(c: StoredConnector): Connector {
       c.kind === "events"
         ? null
         : {
-            everySeconds: c.slackApp && !c.slackApp.staged ? "0" : "-1",
+            // A SharePoint Server connection syncs as its gateway pushes.
+            everySeconds:
+              (c.slackApp && !c.slackApp.staged) ||
+              c.kind === "sharepoint_server"
+                ? "0"
+                : "-1",
             effectiveEverySeconds: "0",
             nextSyncAt: null,
             pausedReason: c.paused || "",
           },
     account: c.account ? toAccount(c, c.account) : null,
     slackStatus: c.slackApp ? slackStatusOf(c) : null,
+    cdcStatus: cdcStatusOf(c),
+  };
+}
+
+// Where a CDC connection reads from once a sync has succeeded, as the WFE
+// reads its change cursor (which a later failure keeps): a PostgreSQL slot, a
+// PlanetScale VStream's position per shard, or a MySQL binlog position.
+function cdcStatusOf(c: StoredConnector): ConnectorCDCStatus | null {
+  const settings = c.source.settings as Record<
+    string,
+    DatabaseConnectorConfig | undefined
+  >;
+  const d = settings.postgres || settings.mysql;
+  if (
+    !d?.cdc?.enabled ||
+    !syncsOf(c.id).some((s) => s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED")
+  )
+    return null;
+  return {
+    position: settings.postgres
+      ? `helix_foundry_${c.id.toLowerCase()}`
+      : /\.psdb\.cloud$/i.test(d.host || "")
+        ? `${d.database}/-@MySQL56/7d4a3c2e-5b1f-11ef-9a3d-0a58a9feac02:1-4182`
+        : "binlog.000042:157",
   };
 }
 
@@ -820,7 +1050,7 @@ function slackStatusOf(c: StoredConnector): ConnectorSlackStatus {
 function slackAppFailure(c: StoredConnector): string {
   const s = slackStatusOf(c);
   return s.state === "SLACK_FEED_STATE_INSTALL_GONE"
-    ? `Helix Foundry was removed from ${s.teamName}: add it again in Settings › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync and is deleted on ${(s.deletedAt || "").slice(0, 10)}.`
+    ? `Helix Foundry was removed from ${s.teamName}: add it again in Connectors › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync and is deleted on ${(s.deletedAt || "").slice(0, 10)}.`
     : "";
 }
 
@@ -861,13 +1091,13 @@ function slackAppInstall(workspaceId: string) {
     return foundryPrecondition(
       workspaceId,
       "FOUNDRY_SLACK_APP_NOT_INSTALLED",
-      "Add Helix Foundry to Slack from Settings › Slack first",
+      "Add Helix Foundry to Slack from Connectors › Slack first",
     );
   if (install.missingScopes?.length)
     return foundryPrecondition(
       workspaceId,
       "FOUNDRY_SLACK_APP_SCOPES",
-      "Helix Foundry needs new Slack permissions to sync channels: add it to Slack again from Settings › Slack",
+      "Helix Foundry needs new Slack permissions to sync channels: add it to Slack again from Connectors › Slack",
     );
   if (!install.installerAdmin)
     return foundryPrecondition(
@@ -1101,6 +1331,16 @@ export function testSource(
       workspaceId,
       `${kind.displayName} connectors need Foundry Pro`,
     );
+  // The WFE's requireLogCapture: CDC reads the log, which only Max allows.
+  const settings = prepared.settings as Record<
+    string,
+    { cdc?: { enabled?: boolean } } | undefined
+  >;
+  if (
+    (settings.postgres?.cdc?.enabled || settings.mysql?.cdc?.enabled) &&
+    !isFoundryMax(workspaceId)
+  )
+    return proRequired(workspaceId, "change data capture needs Foundry Max");
   const found = discover(prepared);
   if ("code" in found) return sourceFailure(found);
   return {
@@ -1191,9 +1431,11 @@ export const dataRoutes: MockRoute[] = [
           requiresPro: k.requiresPro,
           available: !k.requiresPro || isFoundryPro(req.params.workspaceId!),
           signIn: signInOffered(k.name),
-          // The setup oneof: set for s3 where role access is configured,
+          // The setup oneof: set for s3 (and redshift, whose roles trust
+          // the same principal) where role access is configured,
           // and for GitHub where it signs in.
-          ...(k.name === "s3" && s3Setup(req.params.workspaceId!)
+          ...((k.name === "s3" || k.name === "redshift") &&
+          s3Setup(req.params.workspaceId!)
             ? { s3: s3Setup(req.params.workspaceId!) }
             : {}),
           ...(k.name === "github" && signInOffered(k.name)
@@ -1317,8 +1559,12 @@ export const dataRoutes: MockRoute[] = [
       if (body.config !== undefined && body.config !== null) {
         // A blank credential keeps the stored one.
         const config = structuredClone(body.config) as Record<string, any>;
+        // protojson's field: sap_hana's is sapHana.
+        const key = c.kind.replace(/_([a-z])/g, (_, l: string) =>
+          l.toUpperCase(),
+        );
         const kind = Object.keys(config)[0];
-        if (kind && kind !== c.kind)
+        if (kind && kind !== key)
           return fail(
             "INVALID_ARGUMENT",
             "a connector's kind cannot change; create a new connector",
@@ -1407,40 +1653,63 @@ export const dataRoutes: MockRoute[] = [
           source = tested.source;
           discovery = tested.discovery;
         } else {
-          const part = config[c.kind] || (config[c.kind] = {});
+          const part = config[key] || (config[key] = {});
           let kept = false;
           // S3 keeps it only in key mode: a role stores no secret, so moving
           // to one drops the old key.
           if (c.kind === "s3") {
             if (part.keys && !part.keys.secretAccessKey)
               part.keys.secretAccessKey = c.source.secret;
+          } else if (c.kind === "redshift") {
+            // As S3: a role stores no password, so moving to one drops it.
+            kept = !!part.password && !part.password.password;
+            if (kept) part.password.password = c.source.secret;
+          } else if (c.kind === "databricks") {
+            // The secret sits in the auth the request chose: an OAuth
+            // secret or a token.
+            const auth = part.oauth || part.token,
+              field = part.oauth ? "clientSecret" : "token";
+            kept = !!auth && !auth[field];
+            if (kept) auth[field] = c.source.secret;
           } else {
-            const field =
-              c.kind === "postgres" || c.kind === "mysql"
-                ? "password"
-                : c.kind === "github" || c.kind === "notion"
-                  ? "token"
-                  : c.kind === "slack"
-                    ? "botToken"
-                    : c.kind === "google"
-                      ? "serviceAccountKey"
-                      : "apiKey";
-            kept = !part[field];
+            const field = secretFields[c.kind] ?? "apiKey";
+            // A MongoDB password may come in its connection string.
+            kept =
+              !part[field] &&
+              !(
+                c.kind === "mongodb" &&
+                mongoURI(part.connectionString || "")?.password
+              );
             if (kept) part[field] = c.source.secret;
           }
           const tested = testSource(c.workspaceId, config);
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host).
+          // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
+          // Salesforce's org and app, an Atlassian site, Microsoft 365's
+          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA).
           const target = (settings: ConnectorConfig) => {
-            const s: Record<string, unknown> = Object.values(settings)[0] || {};
+            const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([
+              s.workspaceUrl,
+              s.oauth?.clientId,
+              !!s.token,
               s.host,
               s.port,
               s.disableTls,
               s.ca,
+              s.serverCertDn,
               s.region,
+              s.account,
+              s.myDomain,
+              s.consumerKey,
+              s.siteUrl,
+              s.tenantId,
+              s.clientId,
+              typeof s.connectionString === "string"
+                ? mongoURI(s.connectionString)?.hosts
+                : undefined,
             ]);
           };
           if (
@@ -1517,6 +1786,7 @@ export const dataRoutes: MockRoute[] = [
       tables.delete(c.id);
       dropConnectorDocuments(c.id);
       if (c.kind === "events") forgetEventSource(c.id);
+      if (c.kind === "sharepoint_server") forgetGateway(c.id);
       return ok({});
     },
   },

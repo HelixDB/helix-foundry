@@ -87,7 +87,7 @@ describe("readFounderSuggestions", () => {
         kind: "workflow",
         title: "Brief",
         prompt: "Every Monday, email me a brief.",
-        topic: "Workflow",
+        topic: "Agent",
         source: "fixed",
       },
     ]);
@@ -117,7 +117,7 @@ describe("readFounderSuggestions", () => {
         kind: "workflow",
         title: "t",
         prompt: "p",
-        topic: "Workflow",
+        topic: "Agent",
         source: "fixed",
       },
       {
@@ -151,7 +151,7 @@ describe("the fixed examples", () => {
             question: "Question",
             dashboard: "Dashboard",
             ontology: "Ontology",
-            workflow: "Workflow",
+            workflow: "Agent",
           }[x.kind],
         );
         expect([...x.title].length).toBeLessThanOrEqual(32);
@@ -251,7 +251,7 @@ describe("founderSuggestionsView", () => {
     });
   });
 
-  it("is the fixed examples after a failed first read, without workflows when refused", () => {
+  it("is the fixed examples after a failed first read, without agents when refused", () => {
     const failed = founderSuggestionsView({ ...base, failed: true });
     expect(kinds(failed)).toEqual(SUGGESTION_KINDS);
     expect(
@@ -278,7 +278,7 @@ describe("founderSuggestionsView", () => {
     expect(v.kind === "tabs" && v.tabs[0]!.cards![0]!.prompt).toBe("Q1?");
   });
 
-  it("shows each kind's first 2, and no Workflows tab without workflows", () => {
+  it("shows each kind's first 2, and no Agents tab without agents", () => {
     const v = founderSuggestionsView({ ...base, data: all });
     expect(kinds(v)).toEqual(SUGGESTION_KINDS);
     expect(
@@ -297,7 +297,7 @@ describe("founderSuggestionsView", () => {
   });
 
   it("fills a question, dashboard or change the response lacks from the fixed examples", () => {
-    // A WFE before kinds: workflows only.
+    // A WFE before kinds: agents only.
     const v = founderSuggestionsView({
       ...base,
       data: read([{ title: "Brief", prompt: "Every Monday, a brief." }]),
@@ -370,7 +370,7 @@ describe("chosenKind", () => {
   });
 });
 
-describe("the new workflow page reads only workflows", () => {
+describe("the new agent page reads only agents", () => {
   it("keeps kind WORKFLOW and none, and leaves the other kinds and the fixed ones", () => {
     expect(
       readSuggestions({
@@ -644,7 +644,7 @@ describe("the mock's route", () => {
     }
   });
 
-  it("leaves workflows out while they are off, and refuses only what members' routes refuse", async () => {
+  it("leaves agents out while they are off, and refuses only what members' routes refuse", async () => {
     Object.assign(config, { automationsDisabled: true });
     const r = await get("ont_acme_renewals");
     expect(countOf(r)).toEqual(FULL.slice(0, 6));
@@ -687,7 +687,7 @@ describe("the mock's route", () => {
       expect(strict({ ...ok, prompt }), prompt).toBe(false);
     // Whitespace is collapsed, as the backend cleans it.
     expect(strict({ ...ok, prompt: " Which  invoices? " })).toBe(true);
-    // Each kind says what routes it; a workflow has an icon.
+    // Each kind says what routes it; an agent has an icon.
     expect(strict({ ...ok, kind: K("DASHBOARD") })).toBe(false);
     expect(
       strict({ ...ok, kind: K("DASHBOARD"), prompt: "Build me a dashboard." }),

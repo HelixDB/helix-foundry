@@ -88,8 +88,8 @@ func ExampleSlackAppGoneMessage() {
 	fmt.Println(SlackAppGoneMessage(&model.SlackInstall{TeamName: "Acme", RevokedAt: &removed}, 7*24*time.Hour))
 	fmt.Println(SlackAppGoneMessage(&model.SlackInstall{TeamName: "Acme"}, 7*24*time.Hour))
 	// Output:
-	// Helix Foundry was removed from Acme: add it again in Settings › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync and is deleted on 28 November 2026.
-	// Helix Foundry was removed from Acme: add it again in Settings › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync.
+	// Helix Foundry was removed from Acme: add it again in Connectors › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync and is deleted on 28 November 2026.
+	// Helix Foundry was removed from Acme: add it again in Connectors › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync.
 }
 
 // slackAppDB is the store HostedSlackApps reads: one feed, the installs,

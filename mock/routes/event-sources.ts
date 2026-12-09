@@ -442,6 +442,20 @@ const notEventSource = (c: StoredConnector) =>
     "FOUNDRY_NOT_EVENT_SOURCE",
   );
 
+// A connector that takes send tokens: an API source, or a SharePoint Server
+// connection whose Helix Gateway pushes with them (./gateway.ts).
+function tokenSource(
+  workspaceId: string,
+  connectorId: string,
+): StoredConnector | MockReply {
+  const c = storedConnector(connectorId);
+  if (!c || c.workspaceId !== workspaceId)
+    return fail("NOT_FOUND", "connector not found");
+  return c.kind === "events" || c.kind === "sharepoint_server"
+    ? c
+    : notEventSource(c);
+}
+
 // loadConnector, then the kind: another workspace's connector is not found.
 function eventSource(
   workspaceId: string,
@@ -475,7 +489,7 @@ export const eventSourceRoutes: MockRoute[] = [
     handle: (req) => {
       const c =
         access(req, true) ||
-        eventSource(req.params.workspaceId!, req.params.connectorId!);
+        tokenSource(req.params.workspaceId!, req.params.connectorId!);
       if (!isSource(c)) return c;
       const live = tokens.filter((t) => t.connectorId === c.id && !t.revokedAt);
       if (live.length >= MAX_LIVE_TOKENS)
@@ -509,7 +523,7 @@ export const eventSourceRoutes: MockRoute[] = [
     handle: (req) => {
       const c =
         access(req, false) ||
-        eventSource(req.params.workspaceId!, req.params.connectorId!);
+        tokenSource(req.params.workspaceId!, req.params.connectorId!);
       if (!isSource(c)) return c;
       return ok({
         tokens: tokens
@@ -526,7 +540,7 @@ export const eventSourceRoutes: MockRoute[] = [
     handle: (req) => {
       const c =
         access(req, true) ||
-        eventSource(req.params.workspaceId!, req.params.connectorId!);
+        tokenSource(req.params.workspaceId!, req.params.connectorId!);
       if (!isSource(c)) return c;
       const t = tokens.find(
         (x) =>

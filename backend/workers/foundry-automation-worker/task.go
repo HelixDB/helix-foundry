@@ -371,11 +371,11 @@ func loops(automationID string, trigger automation.Trigger, e model.FoundryAutom
 	}
 	switch {
 	case c.AutomationID == automationID:
-		return "Skipped: " + what + " " + started + " this workflow itself; running on it would loop."
+		return "Skipped: " + what + " " + started + " this agent itself; running on it would loop."
 	case slices.Contains(c.Chain, automationID):
-		return "Skipped: " + what + " " + started + " a workflow this one set off; running on it would loop."
+		return "Skipped: " + what + " " + started + " an agent this one set off; running on it would loop."
 	case c.Depth > maxChainDepth:
-		return fmt.Sprintf("Skipped: %s came from a chain of %d workflows setting each other off; a chain stops after %d.", what, c.Depth, maxChainDepth)
+		return fmt.Sprintf("Skipped: %s came from a chain of %d agents setting each other off; a chain stops after %d.", what, c.Depth, maxChainDepth)
 	}
 	return ""
 }
@@ -1006,7 +1006,7 @@ func (t *Task) runAction(ctx context.Context, st *runState, nodeID string, a aut
 		case err != nil:
 			return 0, err
 		case d.Share == nil:
-			return 0, t.fail(ctx, st, nodeID, "Its dashboard isn't published: publish it on its page, and the workflow refreshes its snapshot from then on.")
+			return 0, t.fail(ctx, st, nodeID, "Its dashboard isn't published: publish it on its page, and the agent refreshes its snapshot from then on.")
 		case d.Share.Expired(time.Now()):
 			return 0, t.fail(ctx, st, nodeID, "Its dashboard's public link expired: publish it again on its page, choosing when the new link ends.")
 		case d.Share.SpecRevision != d.Revision:

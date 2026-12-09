@@ -1,4 +1,4 @@
-// The Ontologies panel, the Ontologies section's panel beside the sidebar. The
+// The Ontologies panel, the Ontologies section's sidebar beside the rail. The
 // shell loads it apart from the Ontology pages, so it brings their styles.
 import "./ontology.css";
 import { useState } from "react";
@@ -28,7 +28,8 @@ import { ontologyName } from "./scope";
 
 // The workspace's ontologies, newest first, each with its database and how
 // its last load went; the open one's row (aria-current) holds its pages,
-// the page open marked too. Owners and admins create one from the head. A
+// the page open marked too. Owners and admins create one from the head the
+// shell gives the panel (NewOntologyAction). A
 // long list gets a filter, by name or database. A workspace with no ontology
 // never shows the panel (it is onboarding, ../../main.tsx), and reads the
 // same list, so only a filter leaves it empty.
@@ -45,10 +46,28 @@ const CONNECTIONS_PAGE =
 // From this many ontologies, the list gets a filter.
 const LONG_LIST = 8;
 
+/** New ontology, for owners and admins, at the end of the panel's head. */
+export function NewOntologyAction({ onNavigate }: { onNavigate?: () => void }) {
+  const { role } = useWorkspace(),
+    { pathname } = useLocation();
+  if (!canManage(role)) return null;
+  return (
+    <ButtonLink
+      to={paths.newOntology()}
+      variant="ghost"
+      size="sm"
+      icon={Plus}
+      aria-label="New ontology"
+      title="New ontology"
+      aria-current={pathname === paths.newOntology() ? "page" : undefined}
+      onClick={onNavigate}
+    />
+  );
+}
+
 export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
-  const { id: ws, role, grantee, partial, workflows } = useWorkspace(),
-    { pathname } = useLocation(),
-    manage = canManage(role);
+  const { id: ws, grantee, partial, workflows } = useWorkspace(),
+    { pathname } = useLocation();
   const match = ONTOLOGY_PAGE.exec(pathname),
     open = match ? decodeURIComponent(match[1]!) : "";
   const list = useQuery(ontologyQueries.list(ws)),
@@ -124,21 +143,6 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
     onWorkflowsList = onWorkflows && pathname === paths.workflows(open);
   return (
     <div className="on-panel">
-      <div className="on-panel-head">
-        <h2>Ontologies</h2>
-        {manage && (
-          <ButtonLink
-            to={paths.newOntology()}
-            variant="ghost"
-            size="sm"
-            icon={Plus}
-            aria-label="New ontology"
-            title="New ontology"
-            aria-current={pathname === paths.newOntology() ? "page" : undefined}
-            onClick={onNavigate}
-          />
-        )}
-      </div>
       {(ontologies.length >= LONG_LIST || !!search) && (
         <SearchInput
           className="on-panel-filter"

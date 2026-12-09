@@ -24,6 +24,7 @@ func TestSignedInKindsPrepare(t *testing.T) {
 		{"stripe", `{}`, "an-opaque-vended-token"},
 		{"google", `{"event_days":30}`, "an-opaque-vended-token"},
 		{"attio", `{}`, "an-opaque-vended-token"},
+		{"hubspot", `{}`, "an-opaque-vended-token"},
 	} {
 		for _, secret := range []string{tc.vended, ""} {
 			if _, err := kindOf(t, catalog, tc.kind).Prepare(Source{Secret: secret, Settings: json.RawMessage(tc.settings), SignIn: true}); err != nil {
@@ -96,10 +97,16 @@ func TestSignedInKindsIdentity(t *testing.T) {
 			return http.StatusOK, `{"active":true,"scope":"record_permission:read","token_type":"Bearer","token_level":"workspace",` +
 				`"workspace_id":"ws-attio","workspace_name":"Acme CRM","workspace_slug":"acme"}`
 		},
+		"/account-info/" + hubspotVersion + "/details": func(r *http.Request) (int, string) {
+			if r.Header.Get("Authorization") != "Bearer vended-hubspot" {
+				return http.StatusUnauthorized, `{}`
+			}
+			return http.StatusOK, `{"portalId":12345678,"accountType":"STANDARD","uiDomain":"app.hubspot.com"}`
+		},
 	}
 	url := routeServer(t, routes)
 	catalog := NewCatalog(Endpoints{Slack: url + "/api", Notion: url, PostHogUS: url, PostHogEU: url, Calcom: url, Stripe: url, Google: url,
-		GoogleToken: url + "/token", Attio: url}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{})
+		GoogleToken: url + "/token", Attio: url, HubSpot: url}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{})
 	for _, tc := range []struct {
 		kind, settings, secret, want, id string
 	}{
@@ -110,6 +117,7 @@ func TestSignedInKindsIdentity(t *testing.T) {
 		{"stripe", `{}`, "vended-stripe", "Acme", "acct_1"},
 		{"google", `{"event_days":30}`, "vended-google", "ada@acme.test", "0123"},
 		{"attio", `{}`, " vended-attio ", "Acme CRM", "ws-attio"},
+		{"hubspot", `{}`, "vended-hubspot", "HubSpot account 12345678", "12345678"},
 	} {
 		got, id, err := kindOf(t, catalog, tc.kind).(Identifier).Identity(ctx, Source{Secret: tc.secret, Settings: json.RawMessage(tc.settings),
 			SignIn: true})
@@ -153,11 +161,12 @@ func TestSignedInKindsRejectToken(t *testing.T) {
 		"/drive/v3/about": rejecting,
 		// Attio answers a token it doesn't know as inactive, not with a 401.
 		"/v2/self": func(*http.Request) (int, string) { return http.StatusOK, `{"active":false}` },
+		"/account-info/" + hubspotVersion + "/details": rejecting,
 	})
 	catalog := NewCatalog(Endpoints{Slack: url + "/api", Notion: url, PostHogUS: url, PostHogEU: url, Calcom: url, Stripe: url, Google: url,
-		GoogleToken: url + "/token", Attio: url}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{})
+		GoogleToken: url + "/token", Attio: url, HubSpot: url}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{})
 	for kind, settings := range map[string]string{"slack": `{}`, "notion": `{}`, "posthog": `{"region":"us"}`, "calcom": `{}`, "stripe": `{}`,
-		"google": `{"event_days":30}`, "attio": `{}`} {
+		"google": `{"event_days":30}`, "attio": `{}`, "hubspot": `{}`} {
 		_, _, err := kindOf(t, catalog, kind).(Identifier).Identity(ctx, Source{Secret: "rejected", Settings: json.RawMessage(settings), SignIn: true})
 		var authErr *AuthError
 		var refusedErr *RefusedError

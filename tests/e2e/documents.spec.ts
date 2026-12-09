@@ -46,7 +46,7 @@ async function drop(
       dt.items.add(new File([f.text], f.name, { type: f.type }));
     return dt;
   }, files);
-  const target = page.getByRole("heading", { level: 1, name: "Connectors" });
+  const target = page.getByRole("heading", { level: 1, name: "Documents" });
   await target.dispatchEvent("dragover", { dataTransfer: data });
   // The default set lights up where the files will go.
   await expect(
@@ -61,7 +61,7 @@ test("uploads documents in Data, and lists what an ontology reads read only", as
   page,
 }) => {
   await signIn(page);
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await explorer(page)
     .getByLabel("Choose documents")
     .setInputFiles(file("contract.md", CONTRACT));
@@ -179,7 +179,7 @@ test("retries an upload storage refused, and returns the same bytes as the exist
   page,
 }) => {
   await signIn(page);
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await mock.configure({ documentUploadFailures: 1 });
   await explorer(page)
     .getByLabel("Choose documents")
@@ -708,7 +708,7 @@ test("shows a plain member the documents without uploads", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: "Open in Connectors" }),
   ).toBeVisible();
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await expect(
     page.getByRole("button", { name: "Upload documents" }),
   ).toHaveCount(0);
@@ -742,16 +742,10 @@ test("the BFF refuses document and load routes the UI never calls", async ({
   });
   expect(cancel.status()).toBe(405);
   expect(cancel.headers()["allow"]).toBe("DELETE, GET");
-  // The Data layout is read and replaced, never posted.
-  const layout = await page.request.post(
-    "/papi/v1/workspaces/ws_acme/foundry/data-layout",
-    { data: {}, headers },
-  );
-  expect(layout.status()).toBe(405);
-  expect(layout.headers()["allow"]).toBe("GET, PUT");
-  // Bytes never go through /papi; the ontology-scoped writes and the old
-  // graph route aren't reachable.
+  // Bytes never go through /papi; the ontology-scoped writes, the old graph
+  // route and the old Data tree's layout aren't reachable.
   for (const path of [
+    "/papi/v1/workspaces/ws_acme/foundry/data-layout",
     "/papi/__uploads/doc_1",
     `${base}/documents/doc_1:complete`,
     `${base}/documents/doc_1:move`,

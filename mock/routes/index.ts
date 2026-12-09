@@ -10,7 +10,6 @@ import { billingRoutes } from "./billing";
 import { companyResearchRoutes } from "./company-research";
 import { dataRoutes } from "./data";
 import { dashboardRoutes } from "./dashboards";
-import { dataLayoutRoutes } from "./data-layout";
 import { databaseRoutes } from "./databases";
 import { documentRoutes } from "./documents";
 import { enrichmentRoutes } from "./enrichment";
@@ -44,7 +43,6 @@ export const routes: MockRoute[] = [
   ...dataRoutes,
   ...signInRoutes,
   ...eventSourceRoutes,
-  ...dataLayoutRoutes,
   ...ontologiesRoutes,
   ...ontologyRoutes,
   ...companyResearchRoutes,

@@ -1,0 +1,90 @@
+import { Panel, Segmented, useMedia } from "../../kit";
+import { fontOptions, useFont, type FontPreference } from "../../shell/font";
+import { usePreviewsSetting } from "../../shell/page-preview-setting";
+import {
+  themeOptions,
+  useTheme,
+  type ThemePreference,
+} from "../../shell/theme";
+import { ChoiceCard } from "./choice-card";
+
+// Settings › Appearance: how Foundry looks in this browser, for whoever uses
+// it, in every role and in a local build. Nothing here reaches the WFE: each
+// choice is kept in localStorage and shows at once, in every tab. The theme
+// is the account menu's and the command palette's (shell/theme.ts), the font
+// the palette's too (shell/font.ts).
+
+const FONT_COPY: Record<FontPreference, string> = {
+  "helix-mono": "Helix’s monospace, for all of Foundry’s text.",
+  geist: "A sans-serif for text, with Geist Mono for code and figures.",
+};
+
+export function AppearanceTab() {
+  const [font, setFont] = useFont(),
+    [theme, setTheme] = useTheme(),
+    [previews, setPreviews] = usePreviewsSetting(),
+    // Previews open only where a pointer rests on the sidebar.
+    hovers = useMedia("(hover: hover) and (pointer: fine)");
+  return (
+    <>
+      <Panel
+        title="Font"
+        subtitle="How Foundry sets its text in this browser."
+        padded={false}
+      >
+        <div className="wk-pad wk-appearance">
+          <fieldset className="plain-fieldset">
+            <legend className="hf-sr-only">Font</legend>
+            <div className="choice-options provider-options">
+              {fontOptions.map((o) => (
+                // Each card is set in the face it offers.
+                <ChoiceCard
+                  key={o.value}
+                  name="font"
+                  title={o.label}
+                  description={FONT_COPY[o.value]}
+                  icon={<span className="wk-font-sample">Aa</span>}
+                  className={`wk-font-card wk-font-card--${o.value}`}
+                  checked={font === o.value}
+                  onChange={() => setFont(o.value)}
+                />
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      </Panel>
+      <Panel
+        title="Theme"
+        subtitle="System follows your device’s setting. The account menu changes it too."
+        padded={false}
+      >
+        <div className="wk-pad">
+          <Segmented
+            label="Theme"
+            value={theme}
+            onChange={(v) => setTheme(v as ThemePreference)}
+            options={themeOptions}
+          />
+        </div>
+      </Panel>
+      <Panel title="Sidebar" padded={false}>
+        <div className="wk-pad">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={previews}
+              onChange={(e) => setPreviews(e.target.checked)}
+            />
+            Show page previews when resting on the sidebar
+          </label>
+          <p className="wk-note">
+            {hovers
+              ? "Resting the pointer on a section shows its page in miniature beside it. Off, the sidebar’s icons show their names instead."
+              : "This device has no pointer that rests on the sidebar, so it shows no previews."}
+          </p>
+        </div>
+      </Panel>
+    </>
+  );
+}

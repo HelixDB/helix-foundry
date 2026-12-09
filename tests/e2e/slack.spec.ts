@@ -1,7 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
 import { APP_ORIGIN, expect, mock, signIn, test } from "./support/mock";
 
-// Helix Foundry for Slack (Settings › Slack, /slack/installed, /slack/link)
+// Helix Foundry for Slack (Connectors › Slack, /slack/installed, /slack/link)
 // against the mock (mock/routes/slack.ts): an owner adds the app through the
 // mock Slack's page and disconnects it, a person links their Slack account
 // from the link the app sends them (its token in the fragment, kept through
@@ -14,17 +14,17 @@ const settingsPanel = (page: Page, title: string) =>
     .locator(".hf-panel")
     .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
 
-/** Ada adds Helix Foundry to Acme's Slack from Settings › Slack. */
+/** Ada adds Helix Foundry to Acme's Slack from Connectors › Slack. */
 async function addToSlack(page: Page) {
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await page.getByRole("button", { name: "Add to Slack" }).click();
   await page.waitForURL(/\/mock\/slack\/authorize\?/);
   await expect(
     page.getByText("Helix Foundry asks to be added to Acme Slack"),
   ).toBeVisible();
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page).toHaveURL(/\/settings\/slack$/);
-  await expect(settingsPanel(page, "Slack")).toContainText("Acme Slack");
+  await expect(page).toHaveURL(/\/data\/slack$/);
+  await expect(settingsPanel(page, "Slack app")).toContainText("Acme Slack");
 }
 
 /** A signed-out page of its own, as another browser would be. */
@@ -37,16 +37,17 @@ test("an owner adds the app, links their Slack account and unlinks it", async ({
   page,
 }) => {
   await signIn(page);
+  // Its old address in Settings opens it in Connectors.
   await page.goto("/settings/slack");
-  await expect(page.getByRole("tab", { name: "Slack" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(page).toHaveURL(/\/data\/slack$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Slack" }),
+  ).toBeVisible();
   await expect(
     page.getByText(/AI answers can be wrong; check the cited sources/),
   ).toBeVisible();
   await addToSlack(page);
-  const slack = settingsPanel(page, "Slack");
+  const slack = settingsPanel(page, "Slack app");
   await expect(slack).toContainText("Ada Lovelace");
   // Who added it is a member's name: replay leaves it out whole.
   await expect(slack.locator("[data-replay-block]")).toHaveText("Ada Lovelace");
@@ -75,7 +76,7 @@ test("an owner adds the app, links their Slack account and unlinks it", async ({
     page.getByRole("heading", { name: "Your Slack account is linked" }),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Open Settings › Slack" }).click();
+  await page.getByRole("link", { name: "Open Connectors › Slack" }).click();
   await expect(mine).toContainText("Helix Foundry answers your Slack account");
   await expect(mine).toContainText("U0ADA");
   const people = page.getByRole("list", { name: "Linked people" });
@@ -171,7 +172,7 @@ test("a Slack account that isn't yours can't be linked", async ({ page }) => {
   // Cancel forgets the token: the page opened again without one says how
   // to get one.
   await page.getByRole("link", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(/\/settings\/slack$/);
+  await expect(page).toHaveURL(/\/data\/slack$/);
   await page.goto("/slack/link");
   await expect(
     page.getByRole("heading", {
@@ -182,7 +183,7 @@ test("a Slack account that isn't yours can't be linked", async ({ page }) => {
 
 test("Slack's refusals and a cancel are said in place", async ({ page }) => {
   await signIn(page);
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await page.getByRole("button", { name: "Add to Slack" }).click();
   await page.waitForURL(/\/mock\/slack\/authorize\?/);
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -193,7 +194,7 @@ test("Slack's refusals and a cancel are said in place", async ({ page }) => {
   await expect(page.getByText(/was cancelled/)).toBeVisible();
 
   await mock.configure({ slackTeamTaken: true });
-  await page.getByRole("link", { name: "Open Settings › Slack" }).click();
+  await page.getByRole("link", { name: "Open Connectors › Slack" }).click();
   await page.getByRole("button", { name: "Add to Slack" }).click();
   await page.waitForURL(/\/mock\/slack\/authorize\?/);
   await page.getByRole("button", { name: "Allow" }).click();
@@ -238,8 +239,8 @@ test("an owner disconnects the app", async ({ page }) => {
     (await mock.slackLinkToken({ email: "ada@example.com" })).url,
   );
   await page.getByRole("button", { name: "Link", exact: true }).click();
-  await page.goto("/settings/slack");
-  await settingsPanel(page, "Slack")
+  await page.goto("/data/slack");
+  await settingsPanel(page, "Slack app")
     .getByRole("button", { name: "Disconnect" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Disconnect Acme Slack?" });
@@ -256,7 +257,7 @@ test("members see the setting and link themselves, without managing it", async (
   browser,
 }) => {
   await signIn(page, "alan@example.com");
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await expect(
     page.getByText("An owner or admin adds Helix Foundry to Slack."),
   ).toBeVisible();
@@ -269,7 +270,7 @@ test("members see the setting and link themselves, without managing it", async (
   await addToSlack(ada);
 
   await page.reload();
-  const slack = settingsPanel(page, "Slack");
+  const slack = settingsPanel(page, "Slack app");
   await expect(slack).toContainText("Acme Slack");
   await expect(slack.getByRole("button", { name: "Disconnect" })).toHaveCount(
     0,
@@ -285,13 +286,13 @@ test("members see the setting and link themselves, without managing it", async (
   await expect(
     page.getByRole("heading", { name: "Your Slack account is linked" }),
   ).toBeVisible();
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await expect(settingsPanel(page, "Your Slack account")).toContainText(
     "U0ALAN",
   );
 });
 
-test("a restricted member links themselves and unlinks from Settings › Slack", async ({
+test("a restricted member links themselves and unlinks from Connectors › Slack", async ({
   page,
   browser,
 }) => {
@@ -309,12 +310,16 @@ test("a restricted member links themselves and unlinks from Settings › Slack",
   await expect(
     eve.getByRole("heading", { name: "Your Slack account is linked" }),
   ).toBeVisible();
-  await eve.getByRole("link", { name: "Open Settings › Slack" }).click();
-  await expect(eve).toHaveURL(/\/settings\/slack$/);
-  await expect(eve.getByRole("tab")).toHaveText(["Slack"]);
-  await expect(settingsPanel(eve, "Slack")).toContainText("Acme Slack");
+  await eve.getByRole("link", { name: "Open Connectors › Slack" }).click();
+  await expect(eve).toHaveURL(/\/data\/slack$/);
+  // Founder in Slack alone: no connections, and the panel lists only it.
+  await expect(eve.getByRole("region", { name: "Connections" })).toHaveCount(0);
   await expect(
-    settingsPanel(eve, "Slack").getByRole("button", { name: "Disconnect" }),
+    eve.getByRole("navigation", { name: "Connectors pages" }).getByRole("link"),
+  ).toHaveText(["Slack"]);
+  await expect(settingsPanel(eve, "Slack app")).toContainText("Acme Slack");
+  await expect(
+    settingsPanel(eve, "Slack app").getByRole("button", { name: "Disconnect" }),
   ).toHaveCount(0);
   await expect(settingsPanel(eve, "Linked people")).toHaveCount(0);
   const mine = settingsPanel(eve, "Your Slack account");
@@ -336,7 +341,7 @@ test("a restricted member links themselves and unlinks from Settings › Slack",
 test("the setting says when Helix doesn't offer the app", async ({ page }) => {
   await signIn(page);
   await mock.configure({ slackInstallAllowed: false });
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await expect(
     page.getByText(/Helix offers Helix Foundry for Slack to a few workspaces/),
   ).toBeVisible();
@@ -376,7 +381,7 @@ test("an owner turns on the shared bot, limits it to its sources, chooses them a
   const bot = settingsPanel(page, "Shared bot");
   await expect(bot).toContainText("Slack bot (Acme Slack)");
   await expect(bot).toContainText("Answering");
-  await expect(settingsPanel(page, "Slack")).toContainText(
+  await expect(settingsPanel(page, "Slack app")).toContainText(
     "answers from everything in this workspace",
   );
   // It sees the whole workspace, so there are no sources to choose.
@@ -401,7 +406,7 @@ test("an owner turns on the shared bot, limits it to its sources, chooses them a
     scope.getByRole("radio", { name: /Only the sources I choose/ }),
   ).toBeChecked();
   await expect(bot).toContainText("none until an owner or admin chooses them");
-  await expect(settingsPanel(page, "Slack")).toContainText(
+  await expect(settingsPanel(page, "Slack app")).toContainText(
     "answers from the sources you give it",
   );
 
@@ -418,15 +423,15 @@ test("an owner turns on the shared bot, limits it to its sources, chooses them a
     page.getByText("Saved what Slack bot (Acme Slack) can read."),
   ).toBeVisible();
   await sources.getByRole("button", { name: "Close" }).first().click();
-  // Its row says it is the bot's, and is retired from Settings › Slack.
+  // Its row says it is the bot's, and is retired from Connectors › Slack.
   const row = page.getByRole("listitem", { name: "Slack bot (Acme Slack)" });
   await expect(row.getByText("Slack bot", { exact: true })).toBeVisible();
-  await expect(row).toContainText("Turn bot mode off in Settings › Slack");
+  await expect(row).toContainText("Turn bot mode off in Connectors › Slack");
   await expect(
     page.getByRole("button", { name: "Revoke Slack bot (Acme Slack)" }),
   ).toHaveCount(0);
-  await row.getByRole("link", { name: "Settings › Slack" }).click();
-  await expect(page).toHaveURL(/\/settings\/slack$/);
+  await row.getByRole("link", { name: "Connectors › Slack" }).click();
+  await expect(page).toHaveURL(/\/data\/slack$/);
 
   await settingsPanel(page, "Who it answers as")
     .getByRole("radio", { name: "Per person" })
@@ -490,14 +495,14 @@ test("widening the shared bot to the whole workspace asks first", async ({
   ).toHaveCount(0);
   // Settings › Access says its key's sources don't limit it now.
   await page.goto("/settings/access");
-  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.getByRole("tab", { name: "Agent keys" }).click();
   await expect(
     page.getByRole("listitem", { name: "Slack bot (Acme Slack)" }),
   ).toContainText(
     "reads everything in this workspace, whatever this key is given",
   );
   // And the scope stays across a reload.
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await expect(everything).toBeChecked();
 });
 
@@ -506,7 +511,7 @@ test("a link to a revoked key's sources says so", async ({ page }) => {
   await page.goto("/settings/access?principal=service_credential:sc_gone");
   await expect(page.getByText("That agent key was revoked.")).toBeVisible();
   await expect(page).toHaveURL(/\/settings\/access$/);
-  await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Agent keys" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -529,7 +534,7 @@ test("members see the shared bot without changing it, and a broken bot says why"
 
   const alan = await newPage(browser);
   await signIn(alan, "alan@example.com");
-  await alan.goto("/settings/slack");
+  await alan.goto("/data/slack");
   const modes = settingsPanel(alan, "Who it answers as");
   await expect(modes).toContainText("Shared bot: Anyone in your Slack");
   await expect(modes.getByRole("radio")).toHaveCount(0);
@@ -554,7 +559,7 @@ test("members see the shared bot without changing it, and a broken bot says why"
   await expect(settingsPanel(alan, "Shared bot")).toContainText(
     "An owner or admin turns bot mode off and on again",
   );
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   const broken = settingsPanel(page, "Shared bot");
   await expect(broken).toContainText("Can’t answer");
   await expect(broken).toContainText("Turn bot mode off and on again");

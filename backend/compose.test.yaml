@@ -1,6 +1,8 @@
 # The databases the tests use, where they look for them:
 #   docker compose -f compose.test.yaml up -d --wait
-#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' go test ./...
+#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 HELIX_TEST_VITESS=127.0.0.1 \
+#     HELIX_TEST_CLICKHOUSE=127.0.0.1:8124 HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/ go test ./...
+#   The Oracle connector's: --profile oracle, HELIX_TEST_ORACLE=127.0.0.1:1523/FREEPDB1
 #   docker compose -f compose.test.yaml down -v
 services:
   # The store's and migrations' tests (HELIX_TEST_ROOT_DSN), and the MySQL
@@ -37,6 +39,24 @@ services:
       interval: 2s
       retries: 30
 
+  # The MySQL connector's VStream reader and its reads through vtgate
+  # (HELIX_TEST_VITESS=127.0.0.1; its tests skip without it): a whole Vitess,
+  # as PlanetScale runs, with one unsharded keyspace. MySQL on 33577, vtgate's
+  # gRPC on 33575. An amd64 image only.
+  vitess:
+    image: vitess/vttestserver:v22.0.0-mysql80
+    ports: ["127.0.0.1:33575:33575", "127.0.0.1:33577:33577"]
+    environment:
+      PORT: "33574"
+      KEYSPACES: foundry_vt
+      NUM_SHARDS: "1"
+      MYSQL_BIND_HOST: 0.0.0.0
+      MYSQL_MAX_CONNECTIONS: "1000"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-P", "33577"]
+      interval: 3s
+      retries: 60
+
   # The PostgreSQL connector, with logical decoding for its change capture.
   postgres:
     image: postgres:16
@@ -52,3 +72,74 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "helix", "-d", "helix_connector_test"]
       interval: 2s
       retries: 30
+
+  # The SQL Server connector's (HELIX_TEST_SQLSERVER=127.0.0.1:1434; its
+  # tests skip without it). An amd64 image only.
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    ports: ["127.0.0.1:1434:1433"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Helix-test-1
+      MSSQL_PID: Developer
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P Helix-test-1 -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 3s
+      retries: 60
+
+  # The Oracle connector's syncer test (HELIX_TEST_ORACLE=127.0.0.1:1523/FREEPDB1;
+  # it skips without it). A large image, so only with --profile oracle:
+  #   docker compose -f compose.test.yaml --profile oracle up -d --wait oracle
+  oracle:
+    profiles: [oracle]
+    image: gvenzl/oracle-free:23-slim
+    ports: ["127.0.0.1:1523:1521"]
+    environment:
+      ORACLE_PASSWORD: Helix-test-1
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      retries: 60
+
+  # The ClickHouse connector's (HELIX_TEST_CLICKHOUSE=127.0.0.1:8124, its
+  # HTTP interface; its tests skip without it), with an admin that makes
+  # each test's database and reader.
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    ports: ["127.0.0.1:8124:8123"]
+    environment:
+      CLICKHOUSE_USER: helix
+      CLICKHOUSE_PASSWORD: helix
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "helix", "--password", "helix", "--query", "SELECT 1"]
+      interval: 2s
+      retries: 30
+
+  # The MongoDB connector's (HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/;
+  # its tests skip without it): a single-node replica set, for change
+  # streams, with sign-in on. The healthcheck initiates the set and makes
+  # the root user over the localhost exception, once.
+  mongodb:
+    image: mongo:8.0
+    ports: ["127.0.0.1:27018:27018"]
+    entrypoint: ["bash", "-c"]
+    command:
+      - head -c 756 /dev/urandom | base64 -w0 > /tmp/rs.key && chmod 400 /tmp/rs.key &&
+        exec mongod --replSet rs0 --keyFile /tmp/rs.key --port 27018 --bind_ip_all
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --port
+        - "27018"
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { if (e.codeName !== 'Unauthorized') rs.initiate({_id: 'rs0', members: [{_id: 0, host: '127.0.0.1:27018'}]}) }
+          if (!db.hello().isWritablePrimary) quit(1);
+          try { db.getSiblingDB('admin').createUser({user: 'helix', pwd: 'helix', roles: ['root']}) } catch (e) {}
+      interval: 2s
+      retries: 60

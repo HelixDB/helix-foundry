@@ -455,7 +455,7 @@ func (c Cards) target(ctx context.Context, a integration.PreparedAction) (target
 		au, err := c.DB.GetFoundryAutomation(ctx, ws, thingID)
 		switch {
 		case errors.Is(err, foundrystore.ErrNotFound):
-			return target{}, status.Error(codes.FailedPrecondition, "this workspace holds no workflow "+thingID+": read its workflows again")
+			return target{}, status.Error(codes.FailedPrecondition, "this workspace holds no agent "+thingID+": read its agents again")
 		case err != nil:
 			return target{}, err
 		}

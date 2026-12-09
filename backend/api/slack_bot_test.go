@@ -23,7 +23,7 @@ import (
 
 // Helix Foundry for Slack's bot mode: the API answers a Slack install's bot
 // as a principal of its own, within its own hour and the workspace's
-// questions, and Settings › Slack turns bot mode on and off. The store's
+// questions, and Connectors › Slack turns bot mode on and off. The store's
 // rules on MySQL are its own tests'.
 
 // FoundrySlackBotScope is ws-1's Slack bot's scope, as slackBot names it.
@@ -591,7 +591,7 @@ func TestUpdateFoundrySlack(t *testing.T) {
 	})
 }
 
-// Settings › Slack says whom the install acts as and, in bot mode, its key
+// Connectors › Slack says whom the install acts as and, in bot mode, its key
 // as the host holds it now, without opening a session.
 func TestGetFoundrySlackBot(t *testing.T) {
 	get := func(f slackFixture) *foundryv1.FoundrySlackInstall {

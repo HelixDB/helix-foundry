@@ -18,7 +18,7 @@ import {
   type StepState,
 } from "./model";
 
-// How the Workflows area draws a workflow and its runs beyond the canvas
+// How the Agents area draws an agent and its runs beyond the canvas
 // (canvas.tsx, timeline.tsx, workbench.tsx): what each step works on, the
 // branches of a run as lanes on a time axis, a Founder step's tool calls,
 // and the figures they show. Pure: no React, no calls. A run's steps run
@@ -29,7 +29,7 @@ import {
 
 /** What a step works on: a connection, an ontology, a dashboard or a document set. */
 export type TargetKind = "connector" | "ontology" | "dashboard" | "set";
-/** How a step uses its target: it starts the workflow, or an action on it. */
+/** How a step uses its target: it starts the agent, or an action on it. */
 export type TargetUse = "trigger" | AutomationAction["operation"];
 export type Target = { kind: TargetKind; id: string; uses: TargetUse[] };
 
@@ -99,7 +99,7 @@ export function nodeTargets(n: AutomationNode): Target[] {
 }
 
 /**
- * Everything a workflow works on, each target once with all its uses, in
+ * Everything an agent works on, each target once with all its uses, in
  * the order its steps are listed.
  */
 export function specTargets(spec: AutomationSpec): Target[] {
@@ -120,10 +120,10 @@ export const mentions = (input: unknown, id: string): boolean =>
 // ---------------------------------------------------------------- lanes
 
 /**
- * A branch of the workflow: the steps on it, in the order a run takes them.
+ * A branch of the agent: the steps on it, in the order a run takes them.
  * Lane 0 is the trunk; another starts where a step leads to several
  * (`from`, the edge's `branch` when a condition's) and ends where its steps
- * meet again (`to`), or at the end of the workflow.
+ * meet again (`to`), or at the end of the agent.
  */
 export type Lane = {
   id: number;
@@ -135,7 +135,7 @@ export type Lane = {
 };
 
 /**
- * The workflow's branches as lanes, from the order a run takes its steps
+ * The agent's branches as lanes, from the order a run takes its steps
  * (parseSpec's). A step after one that leads to several starts a lane; a
  * step several lead to goes on in the lane they all came from.
  *

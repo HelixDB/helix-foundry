@@ -15,6 +15,7 @@ import {
   formatDate,
   formatRelative,
   plural,
+  usePreview,
 } from "../../kit";
 import type { OntologyVersion } from "../../../shared/wfe";
 import { paths } from "../../paths";
@@ -155,7 +156,8 @@ function OntologyOverview() {
   const { id } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     { hash } = useLocation(),
-    [params, setParams] = useSearchParams();
+    [params, setParams] = useSearchParams(),
+    preview = usePreview();
   const setup = useOntologySetup(id, ontology);
   // `?new-load=1` (Load data where nothing is loaded yet) opens the Load
   // dialog once: the URL drops it, so Back and a refresh don't open it again.
@@ -206,7 +208,7 @@ function OntologyOverview() {
     !loads.isPending &&
     !(currentId && current.isPending);
   useEffect(() => {
-    if (!hash || !settled) return;
+    if (!hash || !settled || preview) return;
     document
       .getElementById(decodeURIComponent(hash.slice(1)))
       ?.scrollIntoView({ block: "start" });

@@ -13,7 +13,7 @@ import (
 // steps act on, by id; an id it lacks is written as it is.
 //
 //	automation.Request("Weekly digest", "Its schedule fired.", spec, map[string]string{"01ONT": "Sales"})
-//	// Its schedule fired. The workflow "Weekly digest" ran these steps, in order:
+//	// Its schedule fired. The agent "Weekly digest" ran these steps, in order:
 //	// 1. Founder step "ask": Summarise the week's deals.
 //	// 2. Action step "load": load the current version of the ontology "Sales".
 func Request(name, fired string, s Spec, names map[string]string) string {
@@ -39,7 +39,7 @@ func Request(name, fired string, s Spec, names map[string]string) string {
 	if fired = strings.TrimSpace(fired); fired != "" {
 		b.WriteString(fired + " ")
 	}
-	fmt.Fprintf(&b, "The workflow %q ran these steps, in order:", name)
+	fmt.Fprintf(&b, "The agent %q ran these steps, in order:", name)
 	step := 0
 	for _, id := range s.order {
 		n, _ := s.Node(id)

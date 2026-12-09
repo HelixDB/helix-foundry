@@ -22,7 +22,7 @@ import {
 
 // Helix's Slack relay's calls and words (src/web/areas/workspace/relay-api.ts):
 // what /relay/link accepts of a local install's request, where it sends the
-// browser, the local install's link as its Settings › Slack reads it, each
+// browser, the local install's link as its Connectors › Slack reads it, each
 // call's route and body, and the analytics each reports.
 
 vi.mock("@/web/api", async (actual) => ({

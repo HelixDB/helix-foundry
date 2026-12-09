@@ -5,7 +5,8 @@
 // (/slack/link?workspace=<id>#t=<token>), a local install's request to link
 // it to Helix (the hosted site's /relay/link?state=&code_challenge=
 // &redirect_uri=&name=), and Helix's answer to that request back on the
-// local install (/settings/slack?code=&state=, or ?error= when cancelled),
+// local install (/settings/slack?code=&state=, or ?error= when cancelled,
+// the relay's redirect, which Founder in Slack at /data/slack finishes),
 // and a partner app's request to read a workspace, which the MCP host sends
 // with its parameters in the fragment (/oauth/authorize#client_id=
 // &redirect_uri=&scope=&state=&code_challenge=), so they never reach the
@@ -30,7 +31,7 @@ const MAX = 512;
  * state when Slack sent it, so the WFE can say where the install was
  * started), a link, a
  * local install asking to be linked to Helix (its state, PKCE challenge,
- * Settings › Slack and name, as it sent them), or Helix's answer to it on
+ * Connectors › Slack and name, as it sent them), or Helix's answer to it on
  * the local install: a code for its state, or a cancel.
  */
 export type SlackReturn =
@@ -76,7 +77,7 @@ export const APP_SCOPE_MAX = 64;
  * Keeps what a way back from Slack or Helix carried in `storage` and
  * replaces the URL with one without it (the link's ?workspace= stays, for
  * the app to open that workspace). Any other URL, or one already cleaned
- * (Settings › Slack without a code, state or error), is left alone.
+ * (Connectors › Slack without a code, state or error), is left alone.
  * Returns whether something was kept; a malformed return (an error that
  * isn't one of Slack's codes, a token without its prefix, a link request
  * whose state or challenge isn't one an install makes) is cleaned and kept
@@ -180,7 +181,7 @@ export function captureSlackReturn(
       code = q.get("code"),
       state = q.get("state"),
       error = q.get("error");
-    // Settings › Slack's own links carry neither.
+    // Connectors › Slack's own links carry neither.
     if (!q.has("code") && !q.has("state") && !q.has("error")) return false;
     kept =
       ok(code) && ok(state)
@@ -188,7 +189,7 @@ export function captureSlackReturn(
         : ok(error) && /^[a-z_]{1,64}$/.test(error)
           ? { kind: "relay_error", error, at: now }
           : null;
-    replace("/settings/slack");
+    replace("/data/slack");
   } else return false;
   // Without the tab's storage, or with it blocked, the page says there is
   // nothing to finish.

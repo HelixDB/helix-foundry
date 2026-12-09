@@ -10,7 +10,7 @@ import {
 } from "react";
 import { ArrowLeft, ArrowRight, Check, PenLine, Send } from "lucide-react";
 import type { AgentQuestionAnswer } from "../../shared/wfe";
-import { Button, Tag, cx } from "../kit";
+import { Button, Tag, cx, usePreview } from "../kit";
 import {
   MAX_OWN,
   answerText,
@@ -93,7 +93,11 @@ export function QuestionFlow({
     undefined,
     () => restoreFlow(questions, read(storageKey)),
   );
-  useEffect(() => keep(storageKey, s), [storageKey, s]);
+  // A page preview keeps nothing.
+  const preview = usePreview();
+  useEffect(() => {
+    if (!preview) keep(storageKey, s);
+  }, [storageKey, s, preview]);
   const n = questions.length,
     q = questions[s.step],
     id = useId();

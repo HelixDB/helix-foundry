@@ -16,7 +16,7 @@ import type {
 import { trackBeforeLeaving, trackEvent } from "../../analytics";
 import { api, ApiError } from "../../api";
 
-// Settings › Slack's WFE calls and words: Helix's own Slack app, Helix
+// Connectors › Slack's WFE calls and words: Helix's own Slack app, Helix
 // Foundry, which answers people in one Slack workspace as Founder, each
 // linked Slack user as their own Foundry user. Owners and admins add it by
 // Slack's OAuth and disconnect it; each person links their own Slack
@@ -140,7 +140,7 @@ export function slackMode(install: FoundrySlackInstall): SlackMode {
   };
 }
 
-/** Settings › Slack's state: what the workspace has and what the caller may do. */
+/** Connectors › Slack's state: what the workspace has and what the caller may do. */
 export type SlackView =
   // Helix Foundry for Slack is off where this site's API runs.
   | { kind: "unavailable" }
@@ -211,20 +211,21 @@ export const slackLinksQuery = (ws: string) => ({
 });
 
 /**
- * Where an install may return to once finished, as the WFE allows it:
- * Settings › Slack (its own path, or empty), the Data area's Slack form,
- * or a connection's page; null for anything else, which could send the
- * person elsewhere.
+ * The page an install returns to once finished, from the return path the
+ * WFE allows (its contract keeps the site's old addresses): Founder in
+ * Slack for /settings/slack or none, the Slack form's page for
+ * /data?add=slack, or a connection's page; null for anything else, which
+ * could send the person elsewhere.
  *
  * @example
- * slackReturnTo("/data?add=slack"); // "/data?add=slack"
+ * slackReturnTo("/data?add=slack"); // "/data/new/slack"
  * slackReturnTo("/data/connections/conn_1"); // "/data/connections/conn_1"
- * slackReturnTo(""); // "/settings/slack"
+ * slackReturnTo(""); // "/data/slack"
  * slackReturnTo("https://evil.example/"); // null
  */
 export function slackReturnTo(path: string | undefined): string | null {
-  if (!path || path === "/settings/slack") return "/settings/slack";
-  if (path === "/data?add=slack") return path;
+  if (!path || path === "/settings/slack") return "/data/slack";
+  if (path === "/data?add=slack") return "/data/new/slack";
   // The WFE's ids are letters and digits; the mock's have an underscore.
   return /^\/data\/connections\/[0-9A-Za-z_]{1,64}$/.test(path) ? path : null;
 }
@@ -232,7 +233,7 @@ export function slackReturnTo(path: string | undefined): string | null {
 /**
  * Starts adding the app, or adding it again for the permissions it lacks:
  * Slack's page to send the browser to, an http(s) address only, coming
- * back to `returnPath` once finished (Settings › Slack by default). The
+ * back to `returnPath` once finished (Connectors › Slack by default). The
  * event goes before the page leaves.
  */
 export async function startSlackInstall(
@@ -325,7 +326,7 @@ export const slackReturnFailure = (error: string): SlackInstallFailure =>
  *
  * @example
  * slackReturnCopy("access_denied").title; // "Helix Foundry wasn’t added"
- * slackReturnCopy("invalid_scope").text; // "Slack didn’t add Helix Foundry. Add it again from Settings › Slack."
+ * slackReturnCopy("invalid_scope").text; // "Slack didn’t add Helix Foundry. Add it again from Connectors › Slack."
  */
 export const slackReturnCopy = (
   error: string,
@@ -333,11 +334,11 @@ export const slackReturnCopy = (
   slackReturnFailure(error) === "cancelled"
     ? {
         title: "Helix Foundry wasn’t added",
-        text: "Adding it to Slack was cancelled. Add it again from Settings › Slack whenever you’re ready.",
+        text: "Adding it to Slack was cancelled. Add it again from Connectors › Slack whenever you’re ready.",
       }
     : {
         title: "Slack didn’t add Helix Foundry",
-        text: "Slack didn’t add Helix Foundry. Add it again from Settings › Slack.",
+        text: "Slack didn’t add Helix Foundry. Add it again from Connectors › Slack.",
       };
 
 /** Reports a failed install's reason, once, as the page shows it. */
@@ -345,7 +346,7 @@ export const installFailed = (reason: SlackInstallFailure) =>
   trackEvent("slack_install_failed", { reason });
 
 /**
- * The origin of a local install's Settings › Slack on this computer, as
+ * The origin of a local install's Connectors › Slack on this computer, as
  * Helix accepts it (backend model.ParseRelayRedirect):
  * http://localhost[:port]/settings/slack or http://127.0.0.1[:port]/...,
  * nothing else in it; null for anything else. Helix sends the browser back there from linking the install
@@ -365,7 +366,7 @@ export function relayRedirect(uri: string | undefined): string | null {
 }
 
 /**
- * Where a refused finish sends the browser back to: the Settings › Slack of
+ * Where a refused finish sends the browser back to: the Connectors › Slack of
  * the linked local install that started the install (the WFE's ErrorInfo
  * metadata `return_to`, as relayRedirect accepts it, whatever the reason),
  * or null for an install of this Helix workspace, or none known.
@@ -416,7 +417,7 @@ export async function cancelSlackInstall(
  * Finishes adding the app with what Slack returned: the workspace's Slack
  * after it, which names the workspace the state was for, where the install
  * was started from (slackReturnTo), and, for one a linked local install
- * started, that install's own Settings › Slack (relayRedirect) to send
+ * started, that install's own Connectors › Slack (relayRedirect) to send
  * the browser to instead. A refusal is thrown as it came; installReturnTo
  * reads where it sends a local install's owner back to.
  */
@@ -436,7 +437,7 @@ export async function finishSlackInstall(
     trackEvent("slack_installed");
     return {
       slack: slack || {},
-      returnPath: slackReturnTo(returnPath) || "/settings/slack",
+      returnPath: slackReturnTo(returnPath) || "/data/slack",
       returnTo: relayRedirect(returnTo) ? returnTo! : null,
     };
   } catch (e) {

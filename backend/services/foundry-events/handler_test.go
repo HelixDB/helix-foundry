@@ -91,6 +91,8 @@ type fakeBackend struct {
 	slackAnswer func(context.Context, *foundryv1.ReceiveSlackRequestRequest) (*foundryv1.ReceiveSlackRequestResponse, error)
 	// slackGaps are the gaps of Slack's events sent (gaps_test.go).
 	slackGaps gapCalls
+	// gateway is what Helix Gateways' routes forwarded (gateway_test.go).
+	gateway gatewayCalls
 }
 
 func (b *fakeBackend) ValidateFoundryEventSourceToken(ctx context.Context, req *foundryv1.ValidateFoundryEventSourceTokenRequest) (

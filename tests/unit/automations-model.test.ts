@@ -148,7 +148,7 @@ describe("parseSpec", () => {
       "the spec's v is 2; this Foundry reads v 1",
     );
     expect(error({ v: 1 })).toBe(
-      "a workflow has a trigger and at least one step, at most 50 nodes in all, not 0",
+      "an agent has a trigger and at least one step, at most 50 nodes in all, not 0",
     );
     const many = Array.from({ length: 50 }, (_, i) =>
       node(`n${i}`, "notify", { message: "" }),
@@ -159,7 +159,7 @@ describe("parseSpec", () => {
       to: "tell",
     }));
     expect(error(spec([manual, tell], edges))).toBe(
-      "a workflow has at most 100 edges, not 101",
+      "an agent has at most 100 edges, not 101",
     );
     expect(parseSpec("x".repeat(LIMITS.specBytes + 1))).toEqual({
       ok: false,
@@ -395,10 +395,10 @@ describe("parseSpec", () => {
 
   it("refuses a graph that isn't one trigger with every step reached forward", () => {
     expect(error(spec([tell, ask()], [{ from: "tell", to: "ask" }]))).toBe(
-      "a workflow has exactly one trigger, not 0",
+      "an agent has exactly one trigger, not 0",
     );
     expect(error(spec([manual, { ...manual, id: "again" }]))).toBe(
-      "a workflow has exactly one trigger, not 2",
+      "an agent has exactly one trigger, not 2",
     );
     expect(error(spec([manual, tell], [{ from: "x", to: "tell" }]))).toBe(
       `an edge comes from "x", which is no node`,
@@ -410,7 +410,7 @@ describe("parseSpec", () => {
       "node tell has an edge to itself",
     );
     expect(error(spec([manual, tell], [{ from: "tell", to: "start" }]))).toBe(
-      "the trigger start starts the workflow: no edge goes into it",
+      "the trigger start starts the agent: no edge goes into it",
     );
     expect(
       error(
@@ -480,7 +480,7 @@ describe("parseSpec", () => {
           ],
         ),
       ),
-    ).toBe("node ask is in a cycle: a workflow's edges go one way");
+    ).toBe("node ask is in a cycle: an agent's edges go one way");
     expect(error(spec([manual, tell]))).toBe(
       "node tell isn't reached from the trigger: connect it",
     );
@@ -1568,7 +1568,7 @@ describe("runs", () => {
     });
     expect(parseEvent('{"kind":"other"}')).toBeUndefined();
     expect(parseEvent("")).toBeUndefined();
-    // The documents that arrived, and the workflows whose runs led to it.
+    // The documents that arrived, and the agents whose runs led to it.
     expect(
       parseEvent(
         '{"kind":"document_arrived","at":"t","document_ids":["d1","d2"],"caused_by_automations":["a1"],"chain_depth":1}',
@@ -1938,28 +1938,28 @@ describe("an automation's ontologies' impact", () => {
   });
 });
 
-describe("the workflows' paths", () => {
-  it("lives under /workflows, each id one segment", () => {
-    expect(automationPaths.automations()).toBe("/workflows");
+describe("the agents' paths", () => {
+  it("lives under /agents, each id one segment", () => {
+    expect(automationPaths.automations()).toBe("/agents");
     expect(automationPaths.newAutomation("blank")).toBe(
-      "/workflows/new?template=blank",
+      "/agents/new?template=blank",
     );
     expect(automationPaths.newAutomation("reviews-digest", "o 1")).toBe(
-      "/workflows/new?template=reviews-digest&ontology=o+1",
+      "/agents/new?template=reviews-digest&ontology=o+1",
     );
     expect(automationPaths.automation("a b", "runs")).toBe(
-      "/workflows/a%20b?tab=runs",
+      "/agents/a%20b?tab=runs",
     );
     expect(automationPaths.automationRun("a1", "r1")).toBe(
-      "/workflows/a1/runs/r1",
+      "/agents/a1/runs/r1",
     );
   });
 
   it.each([
-    ["/workflows/a%20b", "a b"],
-    ["/workflows/a1/runs/r1", "a1"],
-    ["/workflows/new", undefined],
-    ["/workflows", undefined],
+    ["/agents/a%20b", "a b"],
+    ["/agents/a1/runs/r1", "a1"],
+    ["/agents/new", undefined],
+    ["/agents", undefined],
     ["/automations/a1", undefined],
   ])("opens %s as %s", (path, id) => expect(openAutomation(path)).toBe(id));
 });

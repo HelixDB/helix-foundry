@@ -1,8 +1,9 @@
 import type { Browser, Page } from "@playwright/test";
 import {
-  dataTree,
+  addData,
   expect,
   mock,
+  pickKind,
   postToWfe,
   signIn,
   signInToNewWorkspace,
@@ -14,7 +15,6 @@ import {
 // provider): from Data, from an agent's link (during onboarding too), its
 // retries and refusals, and a connector whose account breaks.
 
-const dialog = (page: Page) => page.locator("dialog[open]");
 const SYNCED = { timeout: 15_000 };
 
 /** Starts a sign-in as the signed-in user, as the agent's tool does. */
@@ -58,17 +58,17 @@ async function consent(
   return signInId;
 }
 
-/** Opens a kind's form from Data's Add data. */
+/** Opens a kind's form from the new-connector page. */
 async function openForm(page: Page, kind: string) {
   await page.goto("/data?add=1");
-  await dialog(page).getByRole("button", { name: kind, exact: true }).click();
+  await pickKind(page, kind);
 }
 
 /** Connects GitHub from Data as the signed-in user; its connector's id. */
 async function connectGitHub(page: Page, repos = "") {
   await openForm(page, "GitHub");
-  if (repos) await dialog(page).getByLabel("Repositories").fill(repos);
-  await dialog(page)
+  if (repos) await addData(page).getByLabel("Repositories").fill(repos);
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");
@@ -93,12 +93,14 @@ test("connects GitHub from Data by signing in, never holding the code", async ({
   await signIn(page);
   await openForm(page, "GitHub");
   // Its settings sit above the button; the token is the alternative.
-  await expect(dialog(page).locator(".connection-guide")).toContainText(
+  await expect(addData(page).locator(".connection-guide")).toContainText(
     "It reads only where Helix Foundry is installed",
   );
-  await expect(dialog(page).getByLabel("Personal access token")).toHaveCount(0);
-  await dialog(page).getByLabel("Repositories").fill("acme/api");
-  const connect = dialog(page).getByRole("button", {
+  await expect(addData(page).getByLabel("Personal access token")).toHaveCount(
+    0,
+  );
+  await addData(page).getByLabel("Repositories").fill("acme/api");
+  const connect = addData(page).getByRole("button", {
     name: "Connect with GitHub",
   });
   await connect.click();
@@ -136,8 +138,8 @@ test("says why a sign-in was declined, and tries the same one again", async ({
 }) => {
   await signIn(page);
   await openForm(page, "Linear");
-  await expect(dialog(page).getByLabel("Personal API key")).toHaveCount(0);
-  await dialog(page)
+  await expect(addData(page).getByLabel("Personal API key")).toHaveCount(0);
+  await addData(page)
     .getByRole("button", { name: "Connect with Linear" })
     .click();
   const first = await consent(page, "Cancel");
@@ -175,11 +177,11 @@ test("starts the form's sign-in again once it ran out", async ({ page }) => {
   await page.route(/\/sign-ins\/csi_\w+:authorize$/, (route) => route.abort(), {
     times: 1,
   });
-  const connect = dialog(page).getByRole("button", {
+  const connect = addData(page).getByRole("button", {
     name: "Connect with GitHub",
   });
   await connect.click();
-  await expect(dialog(page).locator(".error-box")).toBeVisible();
+  await expect(addData(page).locator(".error-box")).toBeVisible();
   // It runs out while the form stays open. The next click's token finds
   // it, ended, so the form starts another under a new token.
   await mock.configure({ signInsRunOut: true });
@@ -204,11 +206,11 @@ test("starts another sign-in when the page comes back from the provider", async 
     (route) => route.fulfill({ status: 204 }),
     { times: 1 },
   );
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await expect(
-    dialog(page).getByRole("button", { name: "Opening GitHub…" }),
+    addData(page).getByRole("button", { name: "Opening GitHub…" }),
   ).toBeDisabled();
   await page.evaluate(() =>
     window.dispatchEvent(
@@ -216,7 +218,7 @@ test("starts another sign-in when the page comes back from the provider", async 
     ),
   );
   // What it started may have ended meanwhile: the next click starts anew.
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");
@@ -228,18 +230,18 @@ test("starts another sign-in when the page comes back from the provider", async 
 test("keeps the token as the alternative", async ({ page }) => {
   await signIn(page);
   await openForm(page, "GitHub");
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Use a personal access token instead" })
     .click();
-  await expect(dialog(page).getByLabel("Personal access token")).toBeVisible();
+  await expect(addData(page).getByLabel("Personal access token")).toBeVisible();
   await expect(
-    dialog(page).getByRole("button", { name: "Test connection" }),
+    addData(page).getByRole("button", { name: "Test connection" }),
   ).toBeVisible();
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub instead" })
     .click();
   await expect(
-    dialog(page).getByRole("button", { name: "Connect with GitHub" }),
+    addData(page).getByRole("button", { name: "Connect with GitHub" }),
   ).toBeVisible();
 });
 
@@ -254,7 +256,7 @@ test("a refreshed callback spends no second code", async ({ page }) => {
     held = true;
     await route.fetch();
   });
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");
@@ -284,14 +286,14 @@ test("opens an agent's link during onboarding and comes back to the wizard with 
     github: { repos: ["globex/api"], reviewDays: 30 },
   });
   await expect(page).toHaveURL(/\/ontology\/new$/);
-  await expect(dialog(page)).toContainText(
+  await expect(addData(page)).toContainText(
     "Your agent asked to connect GitHub to Globex.",
   );
-  await expect(dialog(page)).toContainText("Globex GitHub");
-  await expect(dialog(page)).toContainText("globex/api");
+  await expect(addData(page)).toContainText("Globex GitHub");
+  await expect(addData(page)).toContainText("globex/api");
   // Its settings were chosen when it started: one button, no token.
-  await expect(dialog(page).getByRole("textbox")).toHaveCount(0);
-  await dialog(page)
+  await expect(addData(page).getByRole("textbox")).toHaveCount(0);
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");
@@ -324,7 +326,7 @@ test("tells someone else their link isn't theirs, and a member sees no Connect",
   const alan = await as(browser, "alan@example.com");
   await alan.goto(link);
   await expect(
-    alan.getByRole("heading", { level: 1, name: "Connectors" }),
+    alan.getByRole("heading", { name: "An owner or admin adds data" }),
   ).toBeVisible();
   await expect(
     alan.getByRole("button", { name: "Connect with Linear" }),
@@ -333,11 +335,11 @@ test("tells someone else their link isn't theirs, and a member sees no Connect",
   // As an admin, he may connect, but not with Ada's sign-in.
   await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
   await alan.goto(link);
-  await expect(dialog(alan)).toContainText(
+  await expect(addData(alan)).toContainText(
     "This link was made for someone else: ask your agent for a new one.",
   );
   await expect(
-    dialog(alan).getByRole("button", { name: "Connect with Linear" }),
+    addData(alan).getByRole("button", { name: "Connect with Linear" }),
   ).toHaveCount(0);
 });
 
@@ -368,11 +370,6 @@ test("freezes a connector whose account breaks until someone signs it in again",
   await expect(banner).toBeVisible();
   await expect(notice).toHaveCount(0);
   // Its status, wherever it shows.
-  await expect(
-    dataTree(page).getByRole("treeitem", {
-      name: "GitHub, Needs signing in again",
-    }),
-  ).toBeVisible();
   await expect(page.getByRole("grid", { name: "Connections" })).toContainText(
     "Needs signing in again",
   );
@@ -467,7 +464,7 @@ test("says what a new connection can't see, and lets only its member widen it", 
     page.locator(".hf-page-header").getByText("Failed", { exact: true }),
   ).toBeVisible(SYNCED);
   await expect(step).toHaveCount(1);
-  await expect(page.locator(".dc-sync-error")).toHaveCount(0);
+  await expect(page.locator(".dc-sync-failed")).toHaveCount(0);
 
   // Another admin may narrow it, but not add a repository.
   await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
@@ -475,7 +472,7 @@ test("says what a new connection can't see, and lets only its member widen it", 
   await alan.goto(`/data/connections/${id}`);
   await alan.getByRole("button", { name: "Connection actions" }).click();
   await alan.getByRole("menuitem", { name: "Edit connection" }).click();
-  const edit = dialog(alan);
+  const edit = addData(alan);
   await expect(edit).toContainText(
     "Reads with Ada Lovelace’s GitHub access (ada).",
   );
@@ -510,7 +507,7 @@ test("lets another admin narrow a connector that reads every repository", async 
   ).toBeVisible(SYNCED);
   await alan.getByRole("button", { name: "Connection actions" }).click();
   await alan.getByRole("menuitem", { name: "Edit connection" }).click();
-  const edit = dialog(alan);
+  const edit = addData(alan);
   await edit.getByLabel("Repositories").fill("acme/api");
   await expect(edit.getByRole("alert")).toHaveCount(0);
   const save = alan.waitForResponse(
@@ -538,7 +535,7 @@ test("signs a connector in again from an agent's link, saying whose access it re
     connectorId: id,
   });
   await alan.goto(`/data?add=github&sign_in=${s.id}&workspace=ws_acme`);
-  const form = dialog(alan);
+  const form = addData(alan);
   await expect(form).toContainText(
     "Your agent asked to sign GitHub in again, in Acme.",
   );
@@ -564,18 +561,18 @@ test("says what happened the last time an agent's sign-in was tried", async ({
   const s = await agentSignIn(page, "ws_acme", { kind: "linear" });
   const link = `/data?add=linear&sign_in=${s.id}&workspace=ws_acme`;
   await page.goto(link);
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Connect with Linear" })
     .click();
   await consent(page, "Cancel");
   await expect(page.getByText("Linear wasn’t authorized")).toBeVisible();
   // The link again: what happened, then the same button.
   await page.goto(link);
-  await expect(dialog(page).getByRole("status")).toContainText(
+  await expect(addData(page).getByRole("status")).toContainText(
     "Last time: Linear wasn’t authorized. Helix Foundry was declined at Linear, so nothing was connected.",
   );
   await expect(
-    dialog(page).getByRole("button", { name: "Connect with Linear" }),
+    addData(page).getByRole("button", { name: "Connect with Linear" }),
   ).toBeVisible();
 });
 
@@ -585,18 +582,18 @@ test("opens an agent's sign-in under its own kind, whatever the link's add= says
   await signIn(page);
   const s = await agentSignIn(page, "ws_acme", { kind: "github" });
   await page.goto(`/data?add=linear&sign_in=${s.id}&workspace=ws_acme`);
-  await expect(dialog(page)).toHaveAttribute("aria-label", "GitHub");
-  await expect(dialog(page)).toContainText(
+  await expect(
+    page.getByRole("heading", { level: 1, name: "GitHub" }),
+  ).toBeVisible();
+  await expect(addData(page)).toContainText(
     "Your agent asked to connect GitHub to Acme.",
   );
   // Another kind's form is the kind's own, not the sign-in's.
-  await dialog(page).getByRole("button", { name: "← All sources" }).click();
-  await dialog(page)
-    .getByRole("button", { name: "Linear", exact: true })
-    .click();
-  await expect(dialog(page)).not.toContainText("Your agent asked");
+  await page.getByRole("link", { name: "New connector" }).click();
+  await pickKind(page, "Linear");
+  await expect(addData(page)).not.toContainText("Your agent asked");
   await expect(
-    dialog(page).getByRole("button", { name: "Connect with Linear" }),
+    addData(page).getByRole("button", { name: "Connect with Linear" }),
   ).toBeVisible();
 });
 
@@ -611,10 +608,8 @@ test("comes back to Generate with a long goal and its picks", async ({
   const connectors = page.getByRole("list", { name: "Connectors" });
   await connectors.getByRole("checkbox", { name: /Shop database/ }).uncheck();
   await page.getByRole("button", { name: "Add data" }).first().click();
-  await dialog(page)
-    .getByRole("button", { name: "GitHub", exact: true })
-    .click();
-  await dialog(page)
+  await pickKind(page, "GitHub");
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");
@@ -650,10 +645,8 @@ test("comes back to an ontology's setup with what it chose", async ({
   await page.getByLabel("Goal").fill("Billing health");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Add data" }).first().click();
-  await dialog(page)
-    .getByRole("button", { name: "GitHub", exact: true })
-    .click();
-  await dialog(page)
+  await pickKind(page, "GitHub");
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");
@@ -678,7 +671,7 @@ test("connects Slack by signing in, keeping its history and refusing a user toke
   await mock.configure({ slackFeedOff: true });
   await signIn(page);
   await openForm(page, "Slack");
-  const form = dialog(page);
+  const form = addData(page);
   await expect(form.locator(".connection-guide")).toContainText(
     "invite it to each channel to sync",
   );
@@ -691,9 +684,11 @@ test("connects Slack by signing in, keeping its history and refusing a user toke
     page.getByText("The connection’s settings were refused"),
   ).toBeVisible();
   await page.getByRole("link", { name: "Start again" }).click();
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Slack");
-  await dialog(page).getByLabel("Days of history").fill("30");
-  await dialog(page)
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Slack" }),
+  ).toBeVisible();
+  await addData(page).getByLabel("Days of history").fill("30");
+  await addData(page)
     .getByRole("button", { name: "Connect with Slack" })
     .click();
   await consent(page, "Authorize");
@@ -715,7 +710,7 @@ test("connects Notion by signing in, reading the pages chosen at Notion", async 
 }) => {
   await signIn(page);
   await openForm(page, "Notion");
-  const form = dialog(page);
+  const form = addData(page);
   await expect(form.locator(".connection-guide")).toContainText(
     "At Notion’s screen, choose the pages and databases Helix Foundry may read",
   );
@@ -746,7 +741,7 @@ test("signs PostHog in on US Cloud only, and lets only its member change the pro
 }) => {
   await signIn(page);
   await openForm(page, "PostHog");
-  const form = dialog(page);
+  const form = addData(page);
   await expect(form.getByLabel("Personal API key")).toHaveCount(0);
   // EU Cloud keeps its key: Pipes' PostHog signs in to US Cloud only.
   await form.getByRole("combobox", { name: "Region" }).click();
@@ -774,7 +769,7 @@ test("signs PostHog in on US Cloud only, and lets only its member change the pro
   await alan.goto(`/data/connections/${id}`);
   await alan.getByRole("button", { name: "Connection actions" }).click();
   await alan.getByRole("menuitem", { name: "Edit connection" }).click();
-  const edit = dialog(alan);
+  const edit = addData(alan);
   const project = edit.getByLabel("Project ID (optional)");
   await expect(project).toHaveValue("12345");
   // Signed in, its region is US Cloud's.
@@ -801,9 +796,9 @@ test("offers no sign-in where the stamp doesn't", async ({ page }) => {
   await mock.configure({ signIn: false });
   await signIn(page);
   await openForm(page, "GitHub");
-  await expect(dialog(page).getByLabel("Personal access token")).toBeVisible();
+  await expect(addData(page).getByLabel("Personal access token")).toBeVisible();
   await expect(
-    dialog(page).getByRole("button", { name: /Connect with GitHub/ }),
+    addData(page).getByRole("button", { name: /Connect with GitHub/ }),
   ).toHaveCount(0);
 });
 
@@ -885,7 +880,7 @@ test("stops a sign-in from the wizard at GitHub's install step, and comes back t
   await signInToNewWorkspace(page);
   await mock.configure({ githubInstalled: false });
   await openGlobexGitHubLink(page);
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");
@@ -923,7 +918,7 @@ test("skips GitHub's install step back to the wizard, and says what an owner was
   await signInToNewWorkspace(page);
   await mock.configure({ githubInstalled: false });
   await openGlobexGitHubLink(page);
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Connect with GitHub" })
     .click();
   await consent(page, "Authorize");

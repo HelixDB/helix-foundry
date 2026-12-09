@@ -51,15 +51,12 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
-/* Each group's threads hang off a rule, as the sidebar's subnav does; the
-   open one is marked on it in the accent. */
 .ak-group ul {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1px;
-  margin: 0 0 0 10px;
+  margin: 0;
   padding: 0;
-  border-left: 1px solid var(--hf-border-strong);
   list-style: none;
 }
 .ak-thread {
@@ -67,7 +64,7 @@
   display: grid;
   gap: 1px;
   min-width: 0;
-  padding: 6px 10px 6px 13px;
+  padding: 6px 10px;
   border-radius: var(--hf-radius);
   color: var(--hf-muted);
   font-size: var(--hf-text-base);
@@ -89,6 +86,35 @@
 }
 .ak-thread.is-active .ak-thread-title {
   font-weight: 550;
+}
+/* Founder's threads (founder-threads.tsx): one line each, the title taking
+   the width, then a Slack mark, and when it last changed or the Working
+   mark. The thread open to the side is marked lighter than the open one. */
+.ak-thread--line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+}
+.ak-thread--line .ak-thread-title {
+  flex: 1;
+}
+.ak-thread--line > .hf-logo,
+.ak-thread--line > .ag-work-mark {
+  flex: none;
+}
+.ak-thread-when {
+  flex: none;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ak-thread.is-side {
+  background: color-mix(in srgb, var(--hf-selected) 50%, transparent);
+  color: var(--hf-text);
+}
+.ak-thread.is-side:hover {
+  background: var(--hf-hover);
 }
 /* Its tag and when, the when wrapping under a long tag rather than cut. */
 .ak-thread small {
@@ -136,7 +162,7 @@
   --ak-gutter: var(--hf-space-3);
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - var(--hf-shell-top));
+  height: calc(var(--hf-viewport-height) - var(--hf-shell-top));
   min-width: 0;
   min-height: 0;
 }
@@ -569,8 +595,8 @@ button.ak-call-head:hover {
   overflow-wrap: anywhere;
 }
 
-/* Answer: its sources as cards (ask-sources.tsx), "Answer", the model's
-   words, plain, with a chip per run of citations, then its footer. */
+/* Answer: its sources as cards (ask-sources.tsx), the day it is as of, the
+   model's words, plain, with a chip per run of citations, then its footer. */
 .ak-answer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -595,21 +621,12 @@ button.ak-call-head:hover {
 .ak-answer > ul ::marker {
   color: var(--hf-faint);
 }
-.ak-answer-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+/* The day the answer is as of, small, over its words. */
+.ak-answer-asof {
   margin: 0 0 -4px;
   color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
+  font-size: var(--hf-text-xs);
   line-height: 1.4;
-}
-.ak-answer-label svg {
-  flex: none;
-  color: var(--hf-accent-text);
-}
-.ak-answer-asof::before {
-  content: "· ";
 }
 
 /* The cards: a row that wraps, each its number, mark and app over its
@@ -938,7 +955,7 @@ button.ak-card:hover {
   .ak-chat {
     --ak-gutter: var(--hf-space-2);
     /* Under the mobile bar. */
-    height: calc(100dvh - var(--hf-shell-top) - 52px);
+    height: calc(var(--hf-viewport-height) - var(--hf-shell-top) - 52px);
   }
   .ak-bar {
     padding: 6px var(--hf-space-2);

@@ -75,4 +75,61 @@ Attio logomark from its brand page, unmodified artwork in black #000.
 Source: https://attio.com/brand/v1/attio-logomark.svg
 Brand guidelines: https://attio.com/brand
 
+Microsoft SQL Server mark from Devicon v2.17.0 (MIT), unmodified.
+Source: https://github.com/devicons/devicon/tree/v2.17.0
+Original file: icons/microsoftsqlserver/microsoftsqlserver-original.svg. See LICENSE.
+
+Snowflake mark from Simple Icons v16.35.0 (CC0), using Snowflake's brand color #29B5E8.
+Brand guidelines: https://www.snowflake.com/brand-guidelines/
+Source: https://github.com/simple-icons/simple-icons
+
+Google BigQuery mark from Simple Icons v16.35.0 (CC0), using its #669DF6, which reads on both themes, so it has no dark variant.
+Brand guidelines: https://about.google/brand-resource-center
+Source: https://github.com/simple-icons/simple-icons (icons/googlebigquery.svg, from https://cloud.google.com/icons)
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Salesforce cloud mark from Simple Icons 15.22.0 (CC0), using Salesforce's blue #00A1E0, which reads on both themes, so it has no dark variant. Simple Icons dropped it in 16.0.0 at Salesforce's request, as it did Slack's; 15.22.0 is its last release with it.
+Brand guidelines: https://www.salesforce.com/news/press-kit/
+Source: https://github.com/simple-icons/simple-icons/blob/15.22.0/icons/salesforce.svg
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+MongoDB leaf from Simple Icons v16.35.0 (CC0), using MongoDB's brand color #47A248.
+Brand guidelines: https://www.mongodb.com/company/newsroom/brand-resources
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Atlassian mark from Simple Icons v16.35.0 (CC0), using Atlassian's blue #0052CC.
+Brand guidelines: https://atlassian.design/foundations/logos
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Databricks mark from Simple Icons v16.35.0 (CC0), using Databricks' brand color #FF3621, which reads on both themes, so it has no dark variant.
+Brand guidelines: https://brand.databricks.com/Styleguide/Guide/
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+ClickHouse mark from Simple Icons v16.35.0 (CC0), its bars in near-black #151515 for light backgrounds; `clickhouse-dark.svg` fills them with ClickHouse's brand yellow #FFCC01, as ClickHouse shows the mark on dark backgrounds.
+Brand guidelines: https://clickhouse.com/legal/trademark-policy
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
 Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.
+
+Oracle has no logo file: Oracle's Third Party Usage Guidelines for Oracle Logos (https://www.oracle.com/legal/logos/) allow its logos only to those it licenses (Oracle PartnerNetwork members, or by written permission), and Simple Icons no longer carries the mark, so `src/web/kit/SourceLogo.tsx` draws Lucide's Database icon for it.
+
+Amazon Redshift has no logo file: Simple Icons carried an `amazonredshift` mark (13.0.0 has it) but dropped it (15.22.0 and 16.35.0 have none), and Amazon's own icons come under AWS's trademark terms, so `src/web/kit/SourceLogo.tsx` draws Lucide's Warehouse icon for it.
+
+SAP HANA has no logo file: SAP's trademark guidelines (https://www.sap.com/about/legal/trademark.html) let third parties name SAP products in text but give the SAP logo only under licence, as official partner logos, so Simple Icons' SAP mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap icon for it.
+
+Microsoft 365 and SharePoint app icons from Microsoft's Fluent UI product icons, served by Microsoft's own CDN, unmodified: `microsoft365.svg` is `m365_48x1.svg` and `sharepoint.svg` is `sharepoint_48x1.svg`. Both read on either theme, so neither has a dark variant. They name the Microsoft service a connection reads.
+Source: https://res-1.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/m365_48x1.svg and .../sharepoint_48x1.svg
+Brand guidelines: https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks
+
+Power BI has no logo file: Microsoft's Power BI mark is not under a licence that lets Foundry draw it (Simple Icons dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's ChartColumnBig icon for it.
+
+The hosted database cards (`DATABASE_PROVIDERS` in `src/web/areas/data/model.ts`) reuse the Supabase and Neon logomarks above. Amazon RDS and Aurora, Google Cloud SQL and Azure Database have no logo file: their marks are licensed by AWS's, Google's and Microsoft's trademark guidelines case by case, so `src/web/kit/SourceLogo.tsx` draws Lucide's ServerCog, CloudCog and Cloud icons for them.
+
+HubSpot sprocket from Simple Icons v16.35.0 (CC0), using HubSpot's brand color #FF7A59.
+Brand guidelines: https://www.hubspot.com/style-guide
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/

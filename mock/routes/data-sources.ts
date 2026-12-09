@@ -1,4 +1,5 @@
 import type {
+  AtlassianConnectorConfig,
   ConnectorColumn,
   ConnectorConfig,
   ConnectorDiscovery,
@@ -6,11 +7,20 @@ import type {
   ConnectorKindName,
   ConnectorTable,
   DatabaseConnectorConfig,
+  DatabricksConnectorConfig,
   EventsConnectorConfig,
   GitHubConnectorConfig,
   PostHogConnectorConfig,
+  RedshiftConnectorConfig,
+  PowerBIConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
+  SnowflakeConnectorConfig,
+  OracleConnectorConfig,
+  SapHanaConnectorConfig,
+  BigQueryConnectorConfig,
+  ClickHouseConnectorConfig,
+  MongoDBConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -57,10 +67,41 @@ import { layout, type Listed } from "./data-files";
 //   the note:read and task:read scopes, so notes, tasks, task_assignees and
 //   task_records can't be read (each saying which scope it lacks) and
 //   nothing is a document.
+//   A HubSpot token is pat-, its region and 36 characters
+//   (`pat-na1-` then a UUID); one containing "noscope" lacks the tickets',
+//   emails' and custom schemas' scopes, so tickets, emails, custom objects
+//   and their associations can't be read, each saying which scope.
+//   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
+//   as salesforce.go takes it), read with an External Client App's
+//   consumer key and secret. A secret containing "bad" is rejected, as is
+//   a consumer key containing "norunas" (the app has no Run As user); a
+//   secret containing "minimal" is a Run As user that reads accounts,
+//   contacts and leads only (the other objects are unavailable, saying
+//   why), and one containing "limit" finds the org's daily API requests
+//   nearly spent, which a sync retries. Quotes are never enabled, so Quote
+//   is always unavailable.
+//   An Atlassian site holds the Jira projects ENG, OPS and SALES and the
+//   Confluence spaces DOCS, ENG and HR; a project or space key it lacks is
+//   unavailable. A token containing "nousers" lacks Browse users and groups
+//   (users can't be read), and one containing "nojira" or "noconfluence"
+//   reaches no Jira or no Confluence on the site (both: the test fails).
+//   A Power BI app (powerbi.go) is in the workspaces Finance and Sales:
+//   Finance holds the semantic models Revenue (Customers, Invoices) and
+//   Payroll, which has row-level security and is unavailable; Sales holds
+//   Pipeline (Accounts, Opportunities). A client secret containing "bad"
+//   is rejected, one containing "nosp" is an app the tenant settings don't
+//   let use Power BI's APIs, and one containing "viewer" is a Viewer
+//   without Build permission, which may query no model (the test fails);
+//   a workspace the app isn't in fails the test too.
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
-//   as the connector guard refuses them. Every database holds the same small
+//   as the connector guard refuses them. Supabase (*.supabase.co/com) and
+//   RDS (*.rds.amazonaws.com, not an RDS Proxy's .proxy- host) hosts fail
+//   TLS verification until a CA certificate is pasted, as their own CAs
+//   do, and Supabase's pooler (*.pooler.supabase.com) can't connect a user
+//   without its .<project-ref>, as Supavisor's "Tenant or user not found"
+//   reads. Every database holds the same small
 //   shop schema (in `public` for PostgreSQL); other schemas are empty. But
 //   the database named acme, the sample company's (a local stack's
 //   acme-db or a stamp's RDS), holds Acme Corp's tables as
@@ -73,7 +114,10 @@ import { layout, type Listed } from "./data-files";
 //   Slack sync reads each day with messages of the channels the app is in
 //   (two of every three of the history_days before the sync's, in each of
 //   five channels, private #leadership among them) into Conversations, a Notion sync its 60 pages with a
-//   body into Pages, an Attio sync its 23 notes with a body into Notes,
+//   body into Pages, an Attio sync its 23 notes with a body into Notes, a
+//   HubSpot sync its 2 notes with a body, 2 emails, a call and a meeting
+//   into Notes, Emails, Calls and Meetings, an
+//   Atlassian sync its Confluence spaces' 40 pages with a body into Pages,
 //   and a Google Workspace sync its 14 Docs into Docs and
 //   its 4 meeting transcripts (.vtt files in Drive, as WebVTT with
 //   google.go's note of where each is) into Transcripts, and 3 of its 4
@@ -92,8 +136,19 @@ import { layout, type Listed } from "./data-files";
 //   in bad-records a sample of events is malformed, so its syncs fail.
 //   `{"s3RoleAccess": false}` turns role access off, as a WFE without the
 //   foundry-connector role has it.
+// - Amazon Redshift (Pro): the Shop database's tables in schema public,
+//   with Redshift's column types; another schema holds none the user can
+//   see. A password containing "bad" or "wrong" is refused (the credential,
+//   for good), a database containing "missing" doesn't exist, and a host
+//   containing "closed" doesn't answer (not publicly accessible, or its
+//   security group). An IAM role takes the s3 kind's setup: one containing
+//   "untrusted" can't be assumed, "open" doesn't require the external ID,
+//   and "nocreds" may not get the database's credentials.
 // - API sources (events, on every plan): no credential and nothing to dial.
 //   Their pieces, fields and syncs are ./event-sources.ts's.
+// - SharePoint Server (on every plan): no credential and nothing to dial;
+//   its Helix Gateway pushes (./gateway.ts), and a description is all it
+//   takes.
 
 /** A connector's stored settings and its credential, as the WFE splits them. */
 export type Source = {
@@ -142,7 +197,26 @@ export const kinds: MockKind[] = [
   { name: "postgres", displayName: "PostgreSQL", requiresPro: true },
   { name: "mysql", displayName: "MySQL", requiresPro: true },
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
+  { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
+  { name: "snowflake", displayName: "Snowflake", requiresPro: true },
+  { name: "bigquery", displayName: "BigQuery", requiresPro: true },
+  { name: "clickhouse", displayName: "ClickHouse", requiresPro: true },
+  { name: "mongodb", displayName: "MongoDB", requiresPro: true },
+  { name: "oracle", displayName: "Oracle", requiresPro: true },
+  { name: "redshift", displayName: "Amazon Redshift", requiresPro: true },
+  { name: "databricks", displayName: "Databricks", requiresPro: true },
+  { name: "sap_hana", displayName: "SAP HANA", requiresPro: true },
+  { name: "salesforce", displayName: "Salesforce", requiresPro: false },
+  { name: "atlassian", displayName: "Atlassian", requiresPro: false },
+  { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
+  { name: "powerbi", displayName: "Power BI", requiresPro: false },
+  { name: "hubspot", displayName: "HubSpot", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
+  {
+    name: "sharepoint_server",
+    displayName: "SharePoint Server",
+    requiresPro: false,
+  },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
@@ -2359,6 +2433,1099 @@ const attioNotes = Array.from({ length: 24 }, (_, i) => {
   };
 });
 
+// ---------------------------------------------------------------- HubSpot
+
+// A HubSpot account, as hubspot.go reads it with a service key or private
+// app token (pat-<region>-…): portal 4242 on app.hubspot.com, each CRM
+// object a table (id, created_at, updated_at, then its properties), one
+// custom object (Subscriptions, schema 2-1001), its owners, its deal and
+// ticket pipelines and their stages, and a table per association (its
+// singular, then the other object's table: contact_companies, note_deals).
+// Each object needs a read scope; a token containing "noscope" lacks the
+// tickets', the emails' and the custom schemas' scopes, so tickets, emails,
+// custom objects and every association with tickets or emails can't be
+// read (the pipelines still read the deals'), and emails are no
+// documents.
+const HUBSPOT_PORTAL = "4242";
+type HubSpotObject = {
+  table: string;
+  singular: string;
+  typeId: string;
+  scope: string;
+  columns: string[];
+  rows: number;
+};
+const hubspotObject = (
+  table: string,
+  singular: string,
+  typeId: string,
+  scope: string,
+  columns: string[],
+  rows: number,
+): HubSpotObject => ({
+  table,
+  singular,
+  typeId,
+  scope,
+  columns: ["id", "created_at", "updated_at", ...[...columns].sort()],
+  rows,
+});
+const hubspotObjects: HubSpotObject[] = [
+  hubspotObject(
+    "contacts",
+    "contact",
+    "0-1",
+    "crm.objects.contacts.read",
+    ["email", "firstname", "lastname", "lifecyclestage", "hubspot_owner_id"],
+    240,
+  ),
+  hubspotObject(
+    "companies",
+    "company",
+    "0-2",
+    "crm.objects.companies.read",
+    ["name", "domain", "industry", "hubspot_owner_id"],
+    60,
+  ),
+  hubspotObject(
+    "deals",
+    "deal",
+    "0-3",
+    "crm.objects.deals.read",
+    [
+      "dealname",
+      "amount",
+      "closedate",
+      "dealstage",
+      "pipeline",
+      "hubspot_owner_id",
+    ],
+    85,
+  ),
+  hubspotObject(
+    "tickets",
+    "ticket",
+    "0-5",
+    "crm.objects.tickets.read",
+    ["subject", "hs_pipeline", "hs_pipeline_stage", "hubspot_owner_id"],
+    40,
+  ),
+  hubspotObject(
+    "tasks",
+    "task",
+    "0-27",
+    "crm.objects.contacts.read",
+    ["hs_task_subject", "hs_task_status", "hs_timestamp", "hubspot_owner_id"],
+    120,
+  ),
+  hubspotObject(
+    "notes",
+    "note",
+    "0-46",
+    "crm.objects.contacts.read",
+    ["hs_note_body", "hs_timestamp", "hubspot_owner_id"],
+    3,
+  ),
+  hubspotObject(
+    "emails",
+    "email",
+    "0-49",
+    "sales-email-read",
+    ["hs_email_subject", "hs_email_text", "hs_email_direction", "hs_timestamp"],
+    2,
+  ),
+  hubspotObject(
+    "calls",
+    "call",
+    "0-48",
+    "crm.objects.contacts.read",
+    ["hs_call_title", "hs_call_body", "hs_call_duration", "hs_timestamp"],
+    1,
+  ),
+  hubspotObject(
+    "meetings",
+    "meeting",
+    "0-47",
+    "crm.objects.contacts.read",
+    ["hs_meeting_title", "hs_meeting_body", "hs_meeting_start_time"],
+    1,
+  ),
+  hubspotObject(
+    "products",
+    "product",
+    "0-7",
+    "crm.objects.products.read",
+    ["name", "price", "hs_sku"],
+    12,
+  ),
+  hubspotObject(
+    "line_items",
+    "line_item",
+    "0-8",
+    "crm.objects.line_items.read",
+    ["name", "quantity", "amount", "hs_product_id"],
+    140,
+  ),
+  hubspotObject(
+    "quotes",
+    "quote",
+    "0-14",
+    "crm.objects.quotes.read",
+    ["hs_title", "hs_status", "hs_expiration_date"],
+    18,
+  ),
+  hubspotObject(
+    "subscriptions",
+    "subscription",
+    "2-1001",
+    "crm.objects.custom.read",
+    ["plan", "seats", "renews_on"],
+    30,
+  ),
+];
+/** hubspot.go's hubspotPairs: an association's two tables, from and to. */
+const hubspotPairs: [string, string][] = [
+  ["contacts", "companies"],
+  ["deals", "contacts"],
+  ["deals", "companies"],
+  ["tickets", "contacts"],
+  ["tickets", "companies"],
+  ["tickets", "deals"],
+  ["deals", "line_items"],
+  ["quotes", "deals"],
+  ["quotes", "line_items"],
+  ["quotes", "contacts"],
+  ["quotes", "companies"],
+  ["companies", "companies"],
+  ...["tasks", "notes", "emails", "calls", "meetings"].flatMap((from) =>
+    ["contacts", "companies", "deals", "tickets"].map(
+      (to): [string, string] => [from, to],
+    ),
+  ),
+  ["subscriptions", "companies"],
+];
+/** The scopes a mock HubSpot token lacks. */
+const hubspotLacks = (secret: string) =>
+  new Set(
+    secret.includes("noscope")
+      ? [
+          "crm.objects.tickets.read",
+          "sales-email-read",
+          "crm.schemas.custom.read",
+        ]
+      : [],
+  );
+/** Each association table: its name, columns and key, as hubspot.go names them. */
+const hubspotPairTables = hubspotPairs.map(([from, to]) => {
+  const f = hubspotObjects.find((o) => o.table === from)!,
+    t = hubspotObjects.find((o) => o.table === to)!,
+    fromCol = `${f.singular}_id`,
+    toCol = from === to ? `associated_${t.singular}_id` : `${t.singular}_id`;
+  return {
+    from: f,
+    to: t,
+    object: object(
+      `${f.singular}_${to}`,
+      [fromCol, toCol, "category", "type_id"],
+      [fromCol, toCol, "type_id", "category", "label"],
+      from === to ? 4 : Math.min(f.rows, t.rows) * 2,
+    ),
+  };
+});
+const hubspotFixedTables = [
+  object(
+    "owners",
+    "id",
+    [
+      "id",
+      "email",
+      "first_name",
+      "last_name",
+      "user_id",
+      "archived",
+      "teams",
+      "created_at",
+      "updated_at",
+    ],
+    4,
+  ),
+  object(
+    "pipelines",
+    ["object_type", "pipeline_id"],
+    [
+      "object_type",
+      "pipeline_id",
+      "label",
+      "display_order",
+      "archived",
+      "created_at",
+      "updated_at",
+    ],
+    3,
+  ),
+  object(
+    "pipeline_stages",
+    ["object_type", "pipeline_id", "stage_id"],
+    [
+      "object_type",
+      "pipeline_id",
+      "stage_id",
+      "label",
+      "display_order",
+      "probability",
+      "is_closed",
+      "ticket_state",
+      "archived",
+      "created_at",
+      "updated_at",
+    ],
+    17,
+  ),
+];
+/** Every table a HubSpot account may hold, for syncTables. */
+const hubspotTables = (): ApiObject[] => [
+  ...hubspotObjects.map((o) => object(o.table, "id", o.columns, o.rows)),
+  ...hubspotFixedTables,
+  ...hubspotPairTables.map((p) => p.object),
+];
+
+// hubspot.go's Discover: the objects (the custom ones last), the owners,
+// the pipelines and their stages, then the associations; an object whose
+// scope the token lacks is unavailable, naming it, and so is an
+// association with an unreadable end. Custom objects are listed from their
+// schemas: without the schemas' scope, none is, and "custom objects" says
+// why.
+function discoverHubSpot(secret: string): ConnectorDiscovery {
+  const lacks = hubspotLacks(secret),
+    custom = !lacks.has("crm.schemas.custom.read"),
+    objects = hubspotObjects.filter(
+      (o) => custom || !o.typeId.startsWith("2-"),
+    ),
+    why = (o: HubSpotObject) =>
+      lacks.has(o.scope) ? `the token lacks the ${o.scope} scope` : "",
+    readable = new Set(objects.filter((o) => !why(o)).map((o) => o.table));
+  const tables: ConnectorTable[] = [],
+    unavailable: string[] = [];
+  const add = (
+    t: ApiObject,
+    reason: string,
+    foreignKeys: ConnectorForeignKey[] = [],
+  ) => {
+    if (reason) unavailable.push(`${t.name}: ${reason}`);
+    else tables.push({ name: t.name, primaryKey: t.key, foreignKeys });
+  };
+  for (const o of objects)
+    add(object(o.table, "id", o.columns, o.rows), why(o), [
+      ...(o.columns.includes("hubspot_owner_id")
+        ? [fk("hubspot_owner_id", "owners", "id")]
+        : []),
+      ...(o.table === "line_items" && readable.has("products")
+        ? [fk("hs_product_id", "products", "id")]
+        : []),
+    ]);
+  if (!custom)
+    unavailable.push(
+      "custom objects: the token lacks the crm.schemas.custom.read scope, or the account's plan has no custom objects",
+    );
+  for (const t of hubspotFixedTables) add(t, "");
+  for (const p of hubspotPairTables) {
+    if (!objects.includes(p.from) || !objects.includes(p.to)) continue;
+    const end = [p.from, p.to].find((o) => why(o));
+    add(
+      p.object,
+      end ? `the ${end.table} table can't be read: ${why(end)}` : "",
+      [
+        fk(p.object.key[0]!, p.from.table, "id"),
+        fk(p.object.key[1]!, p.to.table, "id"),
+      ],
+    );
+  }
+  return unavailable.length ? { tables, unavailable } : { tables };
+}
+
+// The activities' streams, as hubspot.go's hubspotStreams name and describe
+// them.
+const hubspotStreams: MockStream[] = [
+  {
+    name: "notes",
+    table: "notes",
+    title: "Notes",
+    description:
+      "Notes logged in HubSpot on its records, one document each: a heading from the note's first line, when " +
+      "it was logged, its owner and the contacts, companies, deals and tickets it is on, then its body. The notes " +
+      "table holds each note's properties, and note_contacts, note_companies, note_deals and note_tickets its records.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "emails",
+    table: "emails",
+    title: "Emails",
+    description:
+      "Emails logged in HubSpot, one document each: the subject as a heading, when it was sent, its owner, " +
+      "direction, status, sender and recipients, and the contacts, companies, deals and tickets it is on, then its " +
+      "text. The emails table holds each email's properties, and email_contacts, email_companies, email_deals and " +
+      "email_tickets its records.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "calls",
+    table: "calls",
+    title: "Calls",
+    description:
+      "Calls logged in HubSpot, one document each: the call's title as a heading, when it was, its owner, " +
+      "direction, status, length and numbers, and the contacts, companies, deals and tickets it is on, then its " +
+      "notes. The calls table holds each call's properties, and call_contacts, call_companies, call_deals and " +
+      "call_tickets its records.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "meetings",
+    table: "meetings",
+    title: "Meetings",
+    description:
+      "Meetings logged in HubSpot, one document each: the meeting's title as a heading, when it was, its " +
+      "owner, start, end, location and outcome, and the contacts, companies, deals and tickets it is on, then its " +
+      "description and internal notes. The meetings table holds each meeting's properties, and meeting_contacts, " +
+      "meeting_companies, meeting_deals and meeting_tickets its records.",
+    mediaType: "text/markdown",
+  },
+];
+/** A record an activity is on: its object's type id, its id and name. */
+type HubSpotRecord = [typeId: string, id: string, name: string];
+const hubspotGlobex: HubSpotRecord = ["0-2", "201", "Globex"],
+  hubspotInitech: HubSpotRecord = ["0-2", "202", "Initech"],
+  hubspotAda: HubSpotRecord = ["0-1", "101", "Ada Lovelace"],
+  hubspotGrace: HubSpotRecord = ["0-1", "102", "Grace Hopper"],
+  hubspotRenewal: HubSpotRecord = ["0-3", "301", "Globex renewal"];
+/**
+ * The account's activities, newest first, each with what its document
+ * shows: its title, owner, its stream's details, the records it is on
+ * (contacts, companies, deals, tickets, in that order) and its body. The
+ * oldest note has no body, so it is no document.
+ */
+const hubspotActivities: {
+  stream: string;
+  id: string;
+  at: string;
+  title: string;
+  owner: string;
+  details: [string, string][];
+  related: HubSpotRecord[];
+  body: string;
+}[] = [
+  {
+    stream: "meetings",
+    id: "701",
+    at: "2026-10-20T15:00:00.000Z",
+    title: "Globex QBR",
+    owner: "Ada Lovelace",
+    details: [
+      ["Start", "2026-10-20 15:00 UTC"],
+      ["End", "2026-10-20 15:45 UTC"],
+      ["Location", "Zoom"],
+      ["Outcome", "Completed"],
+    ],
+    related: [hubspotAda, hubspotGlobex, hubspotRenewal],
+    body: "Usage is up 40% this quarter.\n\n## Internal notes\n\nThey want SSO before the renewal.",
+  },
+  {
+    stream: "calls",
+    id: "601",
+    at: "2026-10-18T10:30:00.000Z",
+    title: "Pricing call",
+    owner: "Grace Hopper",
+    details: [
+      ["Direction", "Outbound"],
+      ["Status", "Completed"],
+      ["Length", "12:04"],
+    ],
+    related: [hubspotGrace, hubspotInitech],
+    body: "Initech asked for annual pricing with a **volume discount**.",
+  },
+  {
+    stream: "emails",
+    id: "501",
+    at: "2026-10-16T09:12:00.000Z",
+    title: "Renewal terms",
+    owner: "Ada Lovelace",
+    details: [
+      ["Direction", "Sent"],
+      ["Status", "Sent"],
+      ["From", "Ada Lovelace <ada@example.com>"],
+      ["To", "buyer@globex.example"],
+    ],
+    related: [hubspotGlobex, hubspotRenewal],
+    body: "Hi,\n\nThe renewal terms are attached: two years at 12% off.\n\nAda",
+  },
+  {
+    stream: "emails",
+    id: "502",
+    at: "2026-10-14T17:40:00.000Z",
+    title: "Re: Security review",
+    owner: "Ada Lovelace",
+    details: [
+      ["Direction", "Received"],
+      ["Status", "Sent"],
+      ["From", "buyer@globex.example"],
+      ["To", "ada@example.com"],
+    ],
+    related: [hubspotAda, hubspotGlobex],
+    body: "Thanks, the SOC 2 report answers our questions.",
+  },
+  {
+    stream: "notes",
+    id: "401",
+    at: "2026-10-12T11:00:00.000Z",
+    title: "Renewal is on track for next quarter.",
+    owner: "Ada Lovelace",
+    details: [],
+    related: [hubspotAda, hubspotGlobex, hubspotRenewal],
+    body: "Renewal is on track for next quarter.\n\n- Wants SSO before signing.\n- Budget is approved.",
+  },
+  {
+    stream: "notes",
+    id: "402",
+    at: "2026-10-08T13:20:00.000Z",
+    title: "Initech is evaluating a second team.",
+    owner: "Grace Hopper",
+    details: [],
+    related: [hubspotInitech],
+    body: "Initech is evaluating a second team.",
+  },
+  {
+    stream: "notes",
+    id: "403",
+    at: "2026-10-01T08:00:00.000Z",
+    title: "Note",
+    owner: "Grace Hopper",
+    details: [],
+    related: [hubspotGrace],
+    body: "",
+  },
+];
+/** hubspot.go's link to a record: its object's type id and its id. */
+const hubspotUrl = ([typeId, id]: HubSpotRecord) =>
+  `https://app.hubspot.com/contacts/${HUBSPOT_PORTAL}/record/${typeId}/${id}`;
+/**
+ * hubspot.go's document of an activity: its title as a heading, then when,
+ * its owner, its stream's details and the records it is on by object, then
+ * its body; it links the first record it is on.
+ */
+const hubspotDocument = (
+  a: (typeof hubspotActivities)[number],
+): MockSourceDocument => {
+  const words: [string, string][] = [
+    ["0-1", "Contacts"],
+    ["0-2", "Companies"],
+    ["0-3", "Deals"],
+    ["0-5", "Tickets"],
+  ];
+  const lines: [string, string][] = [
+    ["When", `${a.at.slice(0, 10)} ${a.at.slice(11, 16)} UTC`],
+    ["Owner", a.owner],
+    ...a.details,
+    ...words
+      .map(([typeId, word]): [string, string] => [
+        word,
+        a.related
+          .filter((r) => r[0] === typeId)
+          .map((r) => `[${r[2]}](${hubspotUrl(r)})`)
+          .join(", "),
+      ])
+      .filter(([, v]) => v),
+  ];
+  const text =
+    `# ${a.title}\n\n` +
+    lines.map(([k, v]) => `- ${k}: ${v}\n`).join("") +
+    `\n${a.body}\n`;
+  const first = words
+    .flatMap(([typeId]) => a.related.filter((r) => r[0] === typeId))
+    .at(0);
+  return {
+    externalId: a.id,
+    version: `1|${sha(text, 32)}`,
+    at: a.at,
+    title: a.title,
+    url: first ? hubspotUrl(first) : "",
+    text,
+  };
+};
+
+// ---------------------------------------------------------------- Microsoft 365
+
+// A Microsoft 365 tenant, as microsoft365.go reads it through Graph with the
+// customer's own Entra app: the Sales site, its Documents library and its
+// Customers list, the directory's users and groups, and Ada's OneDrive. The
+// app's client secret is the credential; its tenant and client IDs are
+// settings. A secret containing "nousers" lacks User.Read.All, one
+// containing "nogroups" GroupMember.Read.All, and one containing
+// "selected" was granted Sites.Selected only, so it lists no site unless
+// the settings name some; a site whose address contains "missing" can't be
+// read, and a tenant containing "missing" doesn't exist.
+const M365_SITE =
+  "contoso.sharepoint.com,7d4f1c2a-3b5e-4f60-8a71-92b3c4d5e6f7,1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+// The list's table, named as microsoft365.go names it: its slug, two
+// underscores and 4 bytes of the SHA-256 of its site's and its own id.
+const M365_LIST = `list_customers__${createHash("sha256")
+  .update(`${M365_SITE}/b1f2c3d4-0000-4000-8000-00000000c001`)
+  .digest("hex")
+  .slice(0, 8)}`;
+const m365Objects = [
+  object(
+    "sites",
+    "site_id",
+    [
+      "site_id",
+      "name",
+      "display_name",
+      "web_url",
+      "description",
+      "created_at",
+      "modified_at",
+    ],
+    3,
+  ),
+  object(
+    "drives",
+    "drive_id",
+    [
+      "drive_id",
+      "site_id",
+      "name",
+      "drive_type",
+      "web_url",
+      "created_at",
+      "modified_at",
+      "owner_user_id",
+      "owner_email",
+      "owner_group_id",
+    ],
+    5,
+  ),
+  object(
+    "files",
+    "file_id",
+    [
+      "file_id",
+      "drive_id",
+      "item_id",
+      "site_id",
+      "parent_id",
+      "path",
+      "name",
+      "is_folder",
+      "size",
+      "mime_type",
+      "web_url",
+      "created_at",
+      "created_by_email",
+      "created_by_name",
+      "modified_at",
+      "modified_by_email",
+      "modified_by_name",
+    ],
+    486,
+  ),
+  object(
+    "users",
+    "user_id",
+    [
+      "user_id",
+      "display_name",
+      "email",
+      "user_principal_name",
+      "given_name",
+      "surname",
+      "job_title",
+      "department",
+      "office_location",
+      "account_enabled",
+      "user_type",
+      "created_at",
+    ],
+    41,
+  ),
+  object(
+    "groups",
+    "group_id",
+    [
+      "group_id",
+      "display_name",
+      "description",
+      "mail",
+      "mail_enabled",
+      "security_enabled",
+      "group_types",
+      "visibility",
+      "created_at",
+    ],
+    9,
+  ),
+  object(
+    "group_members",
+    ["group_id", "member_id"],
+    ["group_id", "member_id", "member_type", "display_name", "email"],
+    87,
+  ),
+  object(
+    M365_LIST,
+    "item_id",
+    [
+      "item_id",
+      "site_id",
+      "list_id",
+      "web_url",
+      "created_at",
+      "created_by_email",
+      "modified_at",
+      "modified_by_email",
+      "title",
+      "region",
+      "annual_revenue",
+      "account_owner",
+    ],
+    24,
+  ),
+];
+const m365ForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  drives: [fk("site_id", "sites")],
+  files: [fk("drive_id", "drives"), fk("site_id", "sites")],
+  group_members: [fk("group_id", "groups")],
+  [M365_LIST]: [fk("site_id", "sites")],
+};
+// The application permission each table needs, by what the secret lacks.
+const m365Needs: Record<string, [lacks: string, permission: string]> = {
+  users: ["nousers", "User.Read.All"],
+  groups: ["nogroups", "GroupMember.Read.All"],
+  group_members: ["nogroups", "GroupMember.Read.All"],
+};
+const m365Streams: MockStream[] = [
+  {
+    name: "files",
+    table: "files",
+    title: "Files",
+    description:
+      "Each PDF and Office document (Word, PowerPoint, Excel, RTF and OpenDocument) in the SharePoint sites' document " +
+      "libraries, as a PDF: a PDF as it is stored, of at most 3 MiB, and an Office file of at most 50 MiB as Microsoft 365 " +
+      "converts it. Its text is read once, page by page, as an uploaded PDF's is (up to 150 pages).",
+    mediaType: "application/pdf",
+  },
+  {
+    name: "files_text",
+    table: "files",
+    title: "Text files",
+    description:
+      "Each Markdown (.md) and plain text (.txt) file in the SharePoint sites' document libraries: its name, path, " +
+      "last modified time and editor, then its text.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "onedrive",
+    table: "files",
+    title: "OneDrive",
+    description:
+      "Each PDF and Office document in the users' OneDrives, as a PDF: a PDF as it is stored, of at most 3 MiB, and an " +
+      "Office file of at most 50 MiB as Microsoft 365 converts it. Its text is read once, page by page, as an uploaded PDF's is.",
+    mediaType: "application/pdf",
+  },
+  {
+    name: "onedrive_text",
+    table: "files",
+    title: "OneDrive text files",
+    description:
+      "Each Markdown (.md) and plain text (.txt) file in the users' OneDrives: its name, path, last modified time and " +
+      "editor, then its text.",
+    mediaType: "text/markdown",
+  },
+];
+// The documents of each stream, newest first: Office files as the PDFs
+// Graph converts them to, PDFs as stored, and text files with
+// microsoft365.go's head.
+const m365Files: {
+  stream: string;
+  drive: string;
+  path: string;
+  editor: string;
+  modifiedAt: string;
+  pages?: string[][];
+  text?: string;
+}[] = [
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Contracts/Globex MSA.docx",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-04T10:00:00Z",
+    pages: [
+      [
+        "Master services agreement",
+        "Customer: Globex",
+        "Term: three years from 1 January 2027.",
+      ],
+    ],
+  },
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Pipeline/Q4 forecast.xlsx",
+    editor: "grace@example.com",
+    modifiedAt: "2026-11-02T16:30:00Z",
+    pages: [
+      [
+        "Q4 forecast",
+        "Initech: renewal, 120,000 USD",
+        "Umbrella Holdings: new, 45,000 USD",
+      ],
+    ],
+  },
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Contracts/Initech order form.pdf",
+    editor: "alan@example.com",
+    modifiedAt: "2026-10-28T09:15:00Z",
+    pages: [["Order form", "Customer: Initech", "Pays annually in advance."]],
+  },
+  {
+    stream: "files_text",
+    drive: "b!mockSalesDocuments",
+    path: "/Notes/Globex renewal.md",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-03T12:00:00Z",
+    text: "## Renewal\n\n- Globex wants a three year renewal.\n- Same discount as Initech.",
+  },
+  {
+    stream: "files_text",
+    drive: "b!mockSalesDocuments",
+    path: "/Notes/Initech call.txt",
+    editor: "grace@example.com",
+    modifiedAt: "2026-10-30T15:45:00Z",
+    text: "Initech signed the expansion on Monday.",
+  },
+  {
+    stream: "onedrive",
+    drive: "b!mockAdaOneDrive",
+    path: "/Board/Board pack.pptx",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-05T08:00:00Z",
+    pages: [
+      ["Board pack", "Revenue from Globex and Initech grew this quarter."],
+    ],
+  },
+  {
+    stream: "onedrive_text",
+    drive: "b!mockAdaOneDrive",
+    path: "/To do.md",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-05T18:20:00Z",
+    text: "- Send Globex the order form",
+  },
+];
+
+// Microsoft Teams, which a Microsoft 365 connection reads with Teams on, as
+// microsoft365_teams.go reads it: the Sales team (General, and Deals, a
+// private channel the app was added to) and the Support team (General),
+// each channel's threads on some of the 90 days before the sync's, and the
+// directory's people writing them. A client secret containing "noteams"
+// lacks Team.ReadBasic.All, so a test with Teams on fails; one containing
+// "noinstall" is the app of a Teams package that was never added to
+// Support nor to Deals: the test warns of both, and syncs read neither.
+const M365_TEAMS = [
+  { id: "7a1c2b3d-0000-4000-8000-00000000a001", name: "Sales" },
+  { id: "7a1c2b3d-0000-4000-8000-00000000a002", name: "Support" },
+];
+const m365Channels = [
+  {
+    id: "19:mock-sales-general@thread.tacv2",
+    team: M365_TEAMS[0]!,
+    name: "General",
+    type: "standard",
+    lines: [
+      "Globex wants the renewal draft by Friday.",
+      "Initech signed the expansion this morning.",
+      "Pipeline review moved to Thursday.",
+      "Umbrella Holdings asked for a security questionnaire.",
+    ],
+  },
+  {
+    id: "19:mock-sales-deals@thread.tacv2",
+    team: M365_TEAMS[0]!,
+    name: "Deals",
+    type: "private",
+    lines: [
+      "Globex discount approved at 12%.",
+      "Initech's order form is out for signature.",
+      "Umbrella Holdings needs legal review first.",
+    ],
+  },
+  {
+    id: "19:mock-support-general@thread.tacv2",
+    team: M365_TEAMS[1]!,
+    name: "General",
+    type: "standard",
+    lines: [
+      "Globex reported slow exports; fix is rolling out.",
+      "Initech can't reach the API from their VPN.",
+      "Ticket backlog is under 20 for the first time.",
+    ],
+  },
+];
+const M365_TEAMS_REPLIES = ["Thanks, on it.", "Agreed.", "Done."];
+const m365TeamsObjects = [
+  object(
+    "teams",
+    "team_id",
+    [
+      "team_id",
+      "display_name",
+      "description",
+      "visibility",
+      "web_url",
+      "created_at",
+      "is_archived",
+    ],
+    2,
+  ),
+  object(
+    "team_members",
+    ["team_id", "user_id"],
+    ["team_id", "user_id", "display_name", "email", "roles", "tenant_id"],
+    7,
+  ),
+  object(
+    "channels",
+    "channel_id",
+    [
+      "channel_id",
+      "team_id",
+      "display_name",
+      "description",
+      "membership_type",
+      "web_url",
+      "email",
+      "created_at",
+    ],
+    3,
+  ),
+  object(
+    "channel_members",
+    ["channel_id", "user_id"],
+    ["channel_id", "user_id", "display_name", "email", "roles", "tenant_id"],
+    2,
+  ),
+  object(
+    "messages",
+    "message_id",
+    [
+      "message_id",
+      "channel_id",
+      "team_id",
+      "channel_day_id",
+      "parent_id",
+      "from_user_id",
+      "from_name",
+      "created_at",
+      "modified_at",
+      "subject",
+      "text",
+      "importance",
+      "web_url",
+    ],
+    0,
+  ),
+  object(
+    "channel_days",
+    "channel_day_id",
+    [
+      "channel_day_id",
+      "channel_id",
+      "team_id",
+      "day",
+      "thread_count",
+      "message_count",
+      "first_message_at",
+      "last_message_at",
+    ],
+    0,
+  ),
+];
+const m365TeamsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  team_members: [fk("team_id", "teams"), fk("user_id", "users")],
+  channels: [fk("team_id", "teams")],
+  channel_members: [fk("channel_id", "channels"), fk("user_id", "users")],
+  messages: [
+    fk("channel_id", "channels"),
+    fk("team_id", "teams"),
+    fk("channel_day_id", "channel_days"),
+    fk("from_user_id", "users", "user_id"),
+  ],
+  channel_days: [fk("channel_id", "channels"), fk("team_id", "teams")],
+};
+const m365TeamsStream: MockStream = {
+  name: "teams",
+  table: "channel_days",
+  title: "Teams conversations",
+  description:
+    "Each finished UTC day of one Microsoft Teams channel the app reads, as Markdown: a heading with the team, the " +
+    'channel and the day, then each thread started that day in time order as "**Name** HH:MM: text", in UTC, with ' +
+    "its subject in brackets when it has one and its replies listed beneath it, dated when sent on a later day. A day " +
+    "is as of its last message or reply. Mentions read @Name; images, files and cards are left out (a channel's files " +
+    "are in its team's SharePoint site). Threads started before the kept days are left out, replies to them included. " +
+    "A day too long for one document keeps its earliest threads.",
+  mediaType: "text/markdown",
+};
+
+/**
+ * The channel days a Teams read at `syncedAt` finds, most recently active
+ * first: each of the 90 days before the sync's that a channel the app reads
+ * has a thread on (one of every three, offset per channel), a thread at
+ * 09:xx with a reply 12 minutes later, and on every other one of those days
+ * a second at 14:xx.
+ */
+function m365TeamsDays(src: Source, syncedAt: string) {
+  if (!("microsoft365" in src.settings) || !src.settings.microsoft365.teams)
+    return [];
+  const noinstall = src.secret.includes("noinstall"),
+    today = Date.parse(syncedAt.slice(0, 10));
+  return Array.from({ length: 90 }, (_, i) => today - (i + 1) * 86_400_000)
+    .flatMap((midnight) => {
+      const n = midnight / 86_400_000;
+      return m365Channels.flatMap((c, j) => {
+        if ((n + j) % 3 !== 0) return [];
+        if (noinstall && (c.type !== "standard" || c.team.name === "Support"))
+          return [];
+        const minute = ((n * 7 + j * 11) % 40) + 5,
+          at = (h: number, m: number) => midnight + (h * 60 + m) * 60_000,
+          who = (k: number) =>
+            PEOPLE_AT_WORK[(n + j + k) % PEOPLE_AT_WORK.length]!;
+        const threads = [
+          {
+            at: at(9, minute),
+            who: who(0),
+            text: c.lines[n % c.lines.length]!,
+            replies: [
+              {
+                at: at(9, minute + 12),
+                who: who(1),
+                text: M365_TEAMS_REPLIES[(n + j) % M365_TEAMS_REPLIES.length]!,
+              },
+            ],
+          },
+          ...(n % 2
+            ? [
+                {
+                  at: at(14, ((n * 5 + j * 13) % 50) + 5),
+                  who: who(2),
+                  text: c.lines[(n + 1) % c.lines.length]!,
+                  replies: [],
+                },
+              ]
+            : []),
+        ];
+        return [
+          {
+            channel: c,
+            day: new Date(midnight).toISOString().slice(0, 10),
+            threads,
+            active: Math.max(
+              ...threads.flatMap((t) => [t.at, ...t.replies.map((r) => r.at)]),
+            ),
+          },
+        ];
+      });
+    })
+    .sort(
+      (a, b) =>
+        b.active - a.active ||
+        `${a.channel.id}|${a.day}`.localeCompare(`${b.channel.id}|${b.day}`),
+    );
+}
+
+/** The Teams conversations of a sync at `syncedAt`, as microsoft365_teams.go writes them. */
+function m365TeamsDocuments(
+  src: Source,
+  syncedAt: string,
+): MockSourceDocument[] {
+  return m365TeamsDays(src, syncedAt).map(
+    ({ channel, day, threads, active }) => {
+      const line = (m: { at: number; who: string; text: string }) =>
+        `**${m.who}** ${clock(m.at)}: ${m.text}\n`;
+      const text =
+        `# ${channel.team.name} › #${channel.name}, ${day}\n\nTeam: ${channel.team.name}\n` +
+        `Channel: #${channel.name} (${channel.type})\n` +
+        threads
+          .map(
+            (t) =>
+              "\n" + line(t) + t.replies.map((r) => "  - " + line(r)).join(""),
+          )
+          .join("");
+      return {
+        externalId: `${channel.id}|${day}`,
+        // microsoft365_teams.go's "1|" and 40 hex digits of its text's SHA-256.
+        version: `1|${sha(text, 40)}`,
+        at: new Date(active).toISOString(),
+        title: `${channel.team.name} › #${channel.name}, ${day}`,
+        url: `https://teams.microsoft.com/l/channel/${encodeURIComponent(channel.id)}/${channel.name}`,
+        text,
+      };
+    },
+  );
+}
+
+/** The Microsoft 365 documents of a sync's streams, by stream name. */
+function m365Documents(
+  src: Source,
+  syncedAt: string,
+): { stream: MockStream; documents: MockSourceDocument[] | null }[] {
+  const oneDrive =
+    "microsoft365" in src.settings && !!src.settings.microsoft365.oneDrive;
+  const teams =
+    "microsoft365" in src.settings && !!src.settings.microsoft365.teams;
+  const files = m365Streams
+    .filter((stream) => oneDrive || !stream.name.startsWith("onedrive"))
+    .map((stream) => ({
+      stream,
+      documents: m365Files
+        .filter((f) => f.stream === stream.name)
+        .map((f, i) => {
+          const name = f.path.split("/").at(-1)!,
+            item = `01MOCK${sha(f.path, 26).toUpperCase()}`,
+            link = `https://contoso.sharepoint.com/${f.drive === "b!mockAdaOneDrive" ? "personal/ada" : "sites/sales"}${f.path}`;
+          return {
+            externalId: `${f.drive}:${item}`,
+            // microsoft365.go's version: "1|", the item's eTag, its
+            // modified time, then 16 hex digits of a hash of what a text
+            // document shows beside its bytes.
+            version: `1|"{${item}},${i + 2}"|${f.modifiedAt}|${sha(`${name}\0${f.path}\0${f.editor}\0${link}`, 16)}`,
+            at: f.modifiedAt,
+            title: name,
+            url: link,
+            text: f.pages
+              ? textPdf(f.pages)
+              : [
+                  `# ${name}`,
+                  "",
+                  `Path: ${f.path}`,
+                  `Last modified by: ${f.editor}`,
+                  `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+                  "",
+                  f.text,
+                  "",
+                ].join("\n"),
+          };
+        }),
+    }));
+  return teams
+    ? [
+        ...files,
+        {
+          stream: m365TeamsStream,
+          documents: m365TeamsDocuments(src, syncedAt),
+        },
+      ]
+    : files;
+}
+
 /**
  * A source's permissions at one read (connector.Audiences): its people by
  * email, trimmed and lowercased, with its guests, and each item by key with
@@ -2419,7 +3586,8 @@ export function slackAudiences(src: Source): MockAudiences | string {
  * edited one's is the sync's time), a channel day's "2|" and hashes of its
  * messages and of the names they show, a Notion page's "2|", last edit and
  * week of its weekly re-read, an Attio note's "1|" and 32 hex digits of
- * a hash of its title and body, and a Drive file's (a Doc, a transcript or a
+ * a hash of its title and body, a HubSpot activity's "1|" and 32 of a hash
+ * of its text, and a Drive file's (a Doc, a transcript or a
  * PDF) "1|", modified time, Drive's version and a hash of its name, owner
  * and link. A PDF's body is the file itself.
  */
@@ -2630,6 +3798,50 @@ export function documentStreams(
       },
     ];
   }
+  if ("hubspot" in s)
+    return hubspotStreams.map((stream) => ({
+      stream,
+      documents: hubspotLacks(src.secret).has(
+        hubspotObjects.find((o) => o.table === stream.table)!.scope,
+      )
+        ? null
+        : hubspotActivities
+            .filter((a) => a.stream === stream.name && a.body)
+            .map(hubspotDocument),
+    }));
+  if ("atlassian" in s) {
+    const spaces = atlassianSpaces(s.atlassian);
+    return s.atlassian.confluence && !src.secret.includes("noconfluence")
+      ? [
+          {
+            stream: atlassianStream,
+            documents: atlassianPages
+              .filter((p) => spaces.includes(p.space))
+              .map((p) => ({
+                externalId: p.id,
+                // atlassian.go's version: "1|" and the page's version number.
+                version: `1|${p.version}`,
+                at: p.modifiedAt,
+                title: p.title,
+                url: `${s.atlassian.siteUrl}/wiki/spaces/${p.space}/pages/${p.id}`,
+                text: [
+                  `# ${p.title}`,
+                  "",
+                  `## Overview`,
+                  "",
+                  `${p.owner} keeps this page up to date.`,
+                  "",
+                  "> **Note**",
+                  ">",
+                  "> Ask in #help before changing it.",
+                  "",
+                ].join("\n"),
+              })),
+          },
+        ]
+      : [];
+  }
+  if ("microsoft365" in s) return m365Documents(src, syncedAt);
   if (!("granola" in s)) return [];
   const transcripts = !!s.granola.transcripts;
   return granolaStreams.map((stream) => ({
@@ -2677,6 +3889,813 @@ export function documentStreams(
             };
           }),
   }));
+}
+
+// A Salesforce org, as salesforce.go reads it with its Run As user: the
+// standard objects it reads that the org has, then each custom object
+// (…__c), keyed by Id, a column per field (compound addresses as one
+// object) and a foreign key per lookup to one other table it reads.
+type SalesforceObject = {
+  name: string;
+  rows: number;
+  // [name, type ("" for anyType), nullable]; lookups end in Id (or __c)
+  // and name their table.
+  columns: [string, string, boolean][];
+  lookups?: Record<string, string>;
+};
+const sfColumns = (
+  ...fields: (string | [string, string])[]
+): SalesforceObject["columns"] => [
+  ["Id", "string", false],
+  ...fields.map((f): [string, string, boolean] =>
+    typeof f === "string" ? [f, "string", true] : [f[0], f[1], true],
+  ),
+  ["CreatedDate", "string", false],
+  ["SystemModstamp", "string", false],
+];
+const salesforceObjects: SalesforceObject[] = [
+  {
+    name: "Account",
+    rows: 412,
+    columns: sfColumns(
+      "Name",
+      "Industry",
+      "Type",
+      ["AnnualRevenue", "number"],
+      ["NumberOfEmployees", "number"],
+      ["BillingAddress", "object"],
+      "Website",
+      "OwnerId",
+    ),
+    lookups: { OwnerId: "User" },
+  },
+  {
+    name: "Contact",
+    rows: 1630,
+    columns: sfColumns("AccountId", "FirstName", "LastName", "Email", "Title"),
+    lookups: { AccountId: "Account" },
+  },
+  {
+    name: "Lead",
+    rows: 2210,
+    columns: sfColumns("Company", "FirstName", "LastName", "Email", "Status"),
+  },
+  {
+    name: "Opportunity",
+    rows: 690,
+    columns: sfColumns(
+      "AccountId",
+      "Name",
+      "StageName",
+      ["Amount", "number"],
+      "CloseDate",
+      ["IsWon", "boolean"],
+      "OwnerId",
+    ),
+    lookups: { AccountId: "Account", OwnerId: "User" },
+  },
+  {
+    name: "OpportunityContactRole",
+    rows: 920,
+    columns: sfColumns("OpportunityId", "ContactId", "Role"),
+    lookups: { OpportunityId: "Opportunity", ContactId: "Contact" },
+  },
+  {
+    name: "OpportunityLineItem",
+    rows: 1870,
+    columns: sfColumns(
+      "OpportunityId",
+      "PricebookEntryId",
+      ["Quantity", "number"],
+      ["TotalPrice", "number"],
+    ),
+    lookups: {
+      OpportunityId: "Opportunity",
+      PricebookEntryId: "PricebookEntry",
+    },
+  },
+  {
+    name: "Case",
+    rows: 1340,
+    columns: sfColumns("AccountId", "ContactId", "Subject", "Status"),
+    lookups: { AccountId: "Account", ContactId: "Contact" },
+  },
+  {
+    name: "CaseComment",
+    rows: 3105,
+    columns: sfColumns("ParentId", "CommentBody", ["IsPublished", "boolean"]),
+    lookups: { ParentId: "Case" },
+  },
+  { name: "User", rows: 38, columns: sfColumns("Name", "Email", "Title") },
+  {
+    name: "Campaign",
+    rows: 24,
+    columns: sfColumns("Name", "Type", "Status", "StartDate"),
+  },
+  {
+    name: "CampaignMember",
+    rows: 2890,
+    columns: sfColumns("CampaignId", "ContactId", "LeadId", "Status"),
+    lookups: { CampaignId: "Campaign", ContactId: "Contact", LeadId: "Lead" },
+  },
+  // WhoId may be a contact or a lead, so it is no foreign key.
+  {
+    name: "Task",
+    rows: 8420,
+    columns: sfColumns("WhoId", "WhatId", "Subject", "Status", "ActivityDate"),
+  },
+  {
+    name: "Event",
+    rows: 2650,
+    columns: sfColumns("WhoId", "WhatId", "Subject", "StartDateTime"),
+  },
+  {
+    name: "Contract",
+    rows: 205,
+    columns: sfColumns("AccountId", "StartDate", ["ContractTerm", "number"]),
+    lookups: { AccountId: "Account" },
+  },
+  {
+    name: "Order",
+    rows: 540,
+    columns: sfColumns("AccountId", "ContractId", "Status", "EffectiveDate"),
+    lookups: { AccountId: "Account", ContractId: "Contract" },
+  },
+  {
+    name: "OrderItem",
+    rows: 1720,
+    columns: sfColumns("OrderId", "Product2Id", ["Quantity", "number"]),
+    lookups: { OrderId: "Order", Product2Id: "Product2" },
+  },
+  {
+    name: "Product2",
+    rows: 36,
+    columns: sfColumns("Name", "ProductCode", ["IsActive", "boolean"]),
+  },
+  {
+    name: "Pricebook2",
+    rows: 3,
+    columns: sfColumns("Name", ["IsStandard", "boolean"]),
+  },
+  {
+    name: "PricebookEntry",
+    rows: 108,
+    columns: sfColumns("Pricebook2Id", "Product2Id", ["UnitPrice", "number"]),
+    lookups: { Pricebook2Id: "Pricebook2", Product2Id: "Product2" },
+  },
+  {
+    name: "Invoice__c",
+    rows: 1150,
+    columns: sfColumns("Account__c", ["Amount__c", "number"], "Status__c"),
+    lookups: { Account__c: "Account" },
+  },
+];
+// A Power BI tenant, as powerbi.go reads it: its workspaces, their
+// semantic models (Payroll with row-level security), and each model's
+// tables, typed as INFO.VIEW.COLUMNS types them, named
+// <model slug>__<the model id's first 8>.<table>, with the relationships'
+// one sides as keys and their many sides as foreign keys.
+const POWERBI_WORKSPACES = [
+  { id: "aaaaaaaa-1111-4111-8111-000000000001", name: "Finance" },
+  { id: "aaaaaaaa-1111-4111-8111-000000000002", name: "Sales" },
+];
+type PowerBIModel = {
+  id: string;
+  name: string;
+  workspace: string;
+  rls?: true;
+  tables: {
+    name: string;
+    columns: [string, string][];
+    key: string;
+    rows: number;
+    references?: [column: string, table: string];
+  }[];
+  measures: number;
+};
+const powerbiModels: PowerBIModel[] = [
+  {
+    id: "3f2a1b9c-5d6e-4f70-8a91-b2c3d4e5f601",
+    name: "Revenue",
+    workspace: POWERBI_WORKSPACES[0].id,
+    measures: 2,
+    tables: [
+      {
+        name: "Customers",
+        columns: [
+          ["CustomerID", "Int64"],
+          ["Name", "String"],
+          ["Country", "String"],
+        ],
+        key: "CustomerID",
+        rows: 48,
+      },
+      {
+        name: "Invoices",
+        columns: [
+          ["InvoiceID", "Int64"],
+          ["CustomerID", "Int64"],
+          ["Amount", "Decimal"],
+          ["IssuedAt", "DateTime"],
+          ["Paid", "Boolean"],
+        ],
+        key: "InvoiceID",
+        rows: 1240,
+        references: ["CustomerID", "Customers"],
+      },
+    ],
+  },
+  {
+    id: "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d03",
+    name: "Payroll",
+    workspace: POWERBI_WORKSPACES[0].id,
+    rls: true,
+    measures: 0,
+    tables: [],
+  },
+  {
+    id: "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e02",
+    name: "Pipeline",
+    workspace: POWERBI_WORKSPACES[1].id,
+    measures: 1,
+    tables: [
+      {
+        name: "Accounts",
+        columns: [
+          ["AccountID", "Int64"],
+          ["Name", "String"],
+          ["Industry", "String"],
+        ],
+        key: "AccountID",
+        rows: 32,
+      },
+      {
+        name: "Opportunities",
+        columns: [
+          ["OpportunityID", "String"],
+          ["AccountID", "Int64"],
+          ["Stage", "String"],
+          ["Value", "Double"],
+          ["CloseDate", "DateTime"],
+        ],
+        key: "OpportunityID",
+        rows: 210,
+        references: ["AccountID", "Accounts"],
+      },
+    ],
+  },
+];
+// powerbi.go's powerbiModelColumns and powerbiMeasureColumns.
+const POWERBI_MODEL_COLUMNS: ConnectorColumn[] = [
+  ["id", "string"],
+  ["name", "string"],
+  ["workspace_id", "string"],
+  ["workspace", "string"],
+  ["web_url", "string", true],
+  ["configured_by", "string", true],
+  ["created_at", "string", true],
+  ["storage_mode", "string", true],
+  ["refreshable", "boolean"],
+  ["row_level_security", "boolean"],
+  ["table_prefix", "string"],
+].map(([name, type, nullable]) => ({
+  name: name as string,
+  type: type as string,
+  ...(nullable ? { nullable: true } : {}),
+}));
+const POWERBI_MEASURE_COLUMNS: ConnectorColumn[] = [
+  ["model_id", "string"],
+  ["table", "string"],
+  ["name", "string"],
+  ["expression", "string", true],
+  ["description", "string", true],
+  ["format_string", "string", true],
+  ["display_folder", "string", true],
+  ["data_type", "string", true],
+  ["hidden", "boolean", true],
+  ["state", "string", true],
+].map(([name, type, nullable]) => ({
+  name: name as string,
+  type: type as string,
+  ...(nullable ? { nullable: true } : {}),
+}));
+const powerbiPrefix = (m: PowerBIModel) =>
+  `${m.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}__${m.id.slice(0, 8)}`;
+const powerbiLabel = (m: PowerBIModel) =>
+  `${POWERBI_WORKSPACES.find((w) => w.id === m.workspace)!.name} / ${m.name}`;
+// Every table a Power BI connection may hold, as syncTables writes them.
+const powerbiObjects = (): ApiObject[] => [
+  {
+    name: "semantic_models",
+    key: ["id"],
+    columns: [],
+    rows: powerbiModels.length,
+  },
+  {
+    name: "measures",
+    key: ["model_id", "table", "name"],
+    columns: [],
+    rows: powerbiModels.reduce((n, m) => n + m.measures, 0),
+  },
+  ...powerbiModels.flatMap((m) =>
+    m.tables.map((t) => ({
+      name: `${powerbiPrefix(m)}.${t.name}`,
+      key: [t.key],
+      columns: t.columns.map(([name]) => name),
+      rows: t.rows,
+    })),
+  ),
+];
+
+// powerbi.go's Discover: the app's workspaces (or the ones named), their
+// models' tables, and the models and measures tables.
+function discoverPowerBI(
+  p: PowerBIConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  if (secret.includes("nosp"))
+    return refused(
+      'Power BI won\'t let the app read the workspaces (PowerBINotAuthorizedException): a Fabric administrator must turn on "Service principals can call Fabric public APIs" for it in the tenant settings',
+    );
+  const missing = (p.workspaces || []).find(
+    (id) => !POWERBI_WORKSPACES.some((w) => w.id === id),
+  );
+  if (missing)
+    return refused(
+      `the app isn't in workspace ${missing}: add it as a Contributor (Manage access in the workspace), and check the ID`,
+    );
+  const read = powerbiModels.filter(
+    (m) => !p.workspaces?.length || p.workspaces.includes(m.workspace),
+  );
+  const unavailable = read
+    .filter((m) => m.rls)
+    .map(
+      (m) =>
+        `${powerbiLabel(m)}: it has row-level security, under which Power BI lets no app query a model`,
+    );
+  if (secret.includes("viewer")) {
+    const first = read.find((m) => !m.rls)!;
+    return refused(
+      `the app can read no semantic model: Power BI won't let the app read semantic model ${powerbiLabel(first)} (the app has no Build permission on it): add it to the workspace as a Contributor, and have a Fabric administrator turn on "Semantic Model Execute Queries REST API"`,
+    );
+  }
+  const data: ConnectorTable[] = read.flatMap((m) =>
+    m.tables.map((t) => ({
+      name: `${powerbiPrefix(m)}.${t.name}`,
+      estimatedRows: String(t.rows),
+      columns: t.columns.map(([name, type]) => ({
+        name,
+        type,
+        ...(name === t.key ? {} : { nullable: true }),
+      })),
+      primaryKey: [t.key],
+      foreignKeys: t.references
+        ? [
+            {
+              column: t.references[0],
+              referencedTable: `${powerbiPrefix(m)}.${t.references[1]}`,
+              referencedColumn: t.references[0],
+            },
+          ]
+        : [],
+    })),
+  );
+  if (!data.length)
+    return refused(
+      "the app's workspaces hold no semantic model with a table to read",
+    );
+  const tables: ConnectorTable[] = [
+    {
+      name: "semantic_models",
+      columns: POWERBI_MODEL_COLUMNS,
+      primaryKey: ["id"],
+    },
+    {
+      name: "measures",
+      columns: POWERBI_MEASURE_COLUMNS,
+      primaryKey: ["model_id", "table", "name"],
+      foreignKeys: [
+        {
+          column: "model_id",
+          referencedTable: "semantic_models",
+          referencedColumn: "id",
+        },
+      ],
+    },
+    ...data.sort((a, b) => a.name!.localeCompare(b.name!)),
+  ];
+  const chosen = (p.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (chosen)
+    return invalid(
+      `table "${chosen}" is not in the semantic models the app can read`,
+    );
+  return unavailable.length ? { tables, unavailable } : { tables };
+}
+
+// What a Run As user with minimal access reads.
+const salesforceMinimal = new Set(["Account", "Contact", "Lead"]);
+
+function discoverSalesforce(secret: string): ConnectorDiscovery {
+  const readable = salesforceObjects.filter(
+    (o) => !secret.includes("minimal") || salesforceMinimal.has(o.name),
+  );
+  const names = new Set(readable.map((o) => o.name));
+  const tables = readable.map(
+    (o, i): ConnectorTable => ({
+      name: o.name,
+      columns: o.columns.map(([name, type, nullable]) => ({
+        name,
+        ...(type ? { type } : {}),
+        ...(nullable ? { nullable } : {}),
+      })),
+      primaryKey: ["Id"],
+      foreignKeys: Object.entries(o.lookups || {})
+        .filter(([, table]) => names.has(table))
+        .map(([column, table]) => fk(column, table, "Id")),
+      estimatedRows: String(o.rows),
+      ...(i === 0
+        ? {
+            preview: [
+              JSON.stringify({
+                Id: "0015g00000AcmeAAA",
+                Name: "Acme Corp",
+                Industry: "Manufacturing",
+                AnnualRevenue: 12500000,
+                BillingAddress: { city: "Leeds", country: "United Kingdom" },
+              }),
+            ],
+          }
+        : {}),
+    }),
+  );
+  const why =
+    "the org doesn't have this object, or the Run As user may not read it; give the user Read access to it in a permission set";
+  const unavailable = [
+    ...salesforceObjects
+      .filter((o) => !names.has(o.name))
+      .map((o) => `${o.name}: ${why}`),
+    `Quote: ${why}`,
+  ];
+  return { tables, unavailable };
+}
+
+// An Atlassian Cloud site (atlassian.go): Jira's projects, issues,
+// comments, links and users, and Confluence's spaces and pages, as one
+// account reads them with its email and API token. Issues, comments and
+// links count per project read, pages per space read.
+const ATLASSIAN_PROJECTS = ["ENG", "OPS", "SALES"];
+const ATLASSIAN_SPACES = ["DOCS", "ENG", "HR"];
+const atlassianObjects = (projects: number, spaces: string[]) => ({
+  jira: [
+    object(
+      "projects",
+      "project_id",
+      [
+        "project_id",
+        "key",
+        "name",
+        "type",
+        "style",
+        "category",
+        "lead_id",
+        "description",
+        "private",
+        "url",
+      ],
+      projects,
+    ),
+    object(
+      "issues",
+      "issue_id",
+      [
+        "issue_id",
+        "key",
+        "project_id",
+        "project_key",
+        "type",
+        "status",
+        "status_category",
+        "priority",
+        "summary",
+        "description",
+        "assignee_id",
+        "reporter_id",
+        "creator_id",
+        "labels",
+        "components",
+        "fix_versions",
+        "parent_id",
+        "parent_key",
+        "resolution",
+        "created_at",
+        "updated_at",
+        "resolved_at",
+        "due_date",
+        "url",
+        "story_points",
+        "sprint",
+      ],
+      137 * projects,
+    ),
+    object(
+      "issue_comments",
+      "comment_id",
+      [
+        "comment_id",
+        "issue_id",
+        "author_id",
+        "body",
+        "created_at",
+        "updated_at",
+      ],
+      393 * projects,
+    ),
+    object(
+      "issue_links",
+      "link_id",
+      [
+        "link_id",
+        "type",
+        "outward",
+        "inward",
+        "from_issue_id",
+        "from_issue_key",
+        "to_issue_id",
+        "to_issue_key",
+      ],
+      32 * projects,
+    ),
+    object(
+      "users",
+      "account_id",
+      ["account_id", "account_type", "display_name", "email", "active"],
+      18,
+    ),
+  ],
+  confluence: [
+    object(
+      "spaces",
+      "space_id",
+      [
+        "space_id",
+        "key",
+        "name",
+        "type",
+        "status",
+        "author_id",
+        "homepage_id",
+        "created_at",
+        "url",
+      ],
+      spaces.length,
+    ),
+    object(
+      "pages",
+      "page_id",
+      [
+        "page_id",
+        "space_id",
+        "title",
+        "parent_id",
+        "parent_type",
+        "status",
+        "author_id",
+        "owner_id",
+        "created_at",
+        "version",
+        "modified_at",
+        "modified_by_id",
+        "url",
+      ],
+      atlassianPages.filter((p) => spaces.includes(p.space)).length +
+        7 * spaces.length,
+    ),
+  ],
+});
+const atlassianForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  projects: [fk("lead_id", "users", "account_id")],
+  issues: [
+    fk("project_id", "projects", "project_id"),
+    fk("assignee_id", "users", "account_id"),
+    fk("reporter_id", "users", "account_id"),
+    fk("creator_id", "users", "account_id"),
+    fk("parent_id", "issues", "issue_id"),
+  ],
+  issue_comments: [
+    fk("issue_id", "issues", "issue_id"),
+    fk("author_id", "users", "account_id"),
+  ],
+  issue_links: [
+    fk("from_issue_id", "issues", "issue_id"),
+    fk("to_issue_id", "issues", "issue_id"),
+  ],
+  pages: [
+    fk("space_id", "spaces", "space_id"),
+    fk("parent_id", "pages", "page_id"),
+    fk("author_id", "users", "account_id"),
+    fk("owner_id", "users", "account_id"),
+  ],
+};
+const atlassianStream: MockStream = {
+  name: "pages",
+  table: "pages",
+  title: "Pages",
+  description:
+    "Each current Confluence page the account can view, as Markdown: its title as a heading, then its body, " +
+    "with code macros as code blocks and info, note, warning and tip panels as quotes.",
+  mediaType: "text/markdown",
+};
+const ATLASSIAN_PAGE_TITLES = [
+  "Runbook",
+  "Onboarding",
+  "Release process",
+  "On-call guide",
+  "Architecture",
+];
+// The pages with a body, newest edit first, spread over the spaces.
+const atlassianPages = Array.from({ length: 40 }, (_, i) => ({
+  id: String(98000 + i),
+  title: `${ATLASSIAN_PAGE_TITLES[i % ATLASSIAN_PAGE_TITLES.length]} ${Math.floor(i / 5) + 1}`,
+  space: ATLASSIAN_SPACES[i % ATLASSIAN_SPACES.length]!,
+  version: (i % 4) + 1,
+  modifiedAt: new Date(
+    Date.parse("2026-10-28T09:00:00.000Z") - i * 31 * 3_600_000,
+  ).toISOString(),
+  owner: PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!,
+}));
+/** The spaces an Atlassian connector reads that the site holds. */
+const atlassianSpaces = (a: AtlassianConnectorConfig) =>
+  a.spaceKeys?.length
+    ? ATLASSIAN_SPACES.filter((k) => a.spaceKeys!.includes(k))
+    : ATLASSIAN_SPACES;
+
+/**
+ * An Atlassian site's name from what was typed, or why it is none, as
+ * atlassian.go's atlassianSite reads it: its bare name, its host or any
+ * https URL on it.
+ */
+function atlassianSiteOf(typed: string): string | SourceError {
+  let t = typed.trim().toLowerCase();
+  if (!t.includes("://")) {
+    if (!t.includes(".") && !t.includes("/")) t += ".atlassian.net";
+    t = "https://" + t;
+  }
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+    );
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port)
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+    );
+  const m = /^([a-z0-9][a-z0-9-]{0,62})\.atlassian\.net$/.exec(u.hostname);
+  if (!m || m[1]!.endsWith("-"))
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net: Foundry reads Cloud sites only",
+    );
+  return m[1]!;
+}
+
+/** atlassian.go's Prepare, from the WFE's config (sourceFromProto's checks first). */
+function prepareAtlassian(
+  raw: AtlassianConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const jira = !!raw.jira,
+    confluence = !!raw.confluence;
+  if (!jira && raw.projectKeys?.length)
+    return invalid("project keys need Jira on");
+  if (!confluence && raw.spaceKeys?.length)
+    return invalid("space keys need Confluence on");
+  const token = String(raw.apiToken || "").trim();
+  if (!/^[\x21-\x7e]{16,1000}$/.test(token))
+    return invalid(
+      "enter an Atlassian API token, made at id.atlassian.com › Security › API tokens",
+    );
+  const site = atlassianSiteOf(String(raw.siteUrl || ""));
+  if (typeof site !== "string") return site;
+  const email = String(raw.email || "").trim();
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email))
+    return invalid(
+      "enter the email of the Atlassian account the API token belongs to",
+    );
+  if (!jira && !confluence) return invalid("turn on Jira, Confluence or both");
+  const keys = (
+    list: string[] | undefined,
+    upper: boolean,
+    re: RegExp,
+    what: string,
+  ) => {
+    const out: string[] = [];
+    for (const typed of list || []) {
+      const key = upper ? typed.trim().toUpperCase() : typed.trim();
+      if (!re.test(key)) return invalid(`"${key}" is not a ${what} key`);
+      if (!out.includes(key)) out.push(key);
+    }
+    return out.length > 100
+      ? invalid(`name at most 100 ${what} keys, or none to read every one`)
+      : out;
+  };
+  const projectKeys = keys(
+      raw.projectKeys,
+      true,
+      /^[A-Z][A-Z0-9_]{0,254}$/,
+      "Jira project",
+    ),
+    spaceKeys = keys(
+      raw.spaceKeys,
+      false,
+      /^~?[A-Za-z0-9_:-]{1,255}$/,
+      "Confluence space",
+    );
+  if (!Array.isArray(projectKeys)) return projectKeys;
+  if (!Array.isArray(spaceKeys)) return spaceKeys;
+  return {
+    kind: "atlassian",
+    settings: {
+      atlassian: {
+        siteUrl: `https://${site}.atlassian.net`,
+        email,
+        jira,
+        confluence,
+        ...(projectKeys.length ? { projectKeys } : {}),
+        ...(spaceKeys.length ? { spaceKeys } : {}),
+      },
+    },
+    secret: token,
+    workspaceId,
+  };
+}
+
+/** atlassian.go's Discover over the mock site. */
+function discoverAtlassian(
+  src: Source,
+  a: AtlassianConnectorConfig,
+): ConnectorDiscovery | SourceError {
+  if (src.secret.includes("bad"))
+    return {
+      ...refused(
+        `Atlassian rejected this email and API token for ${a.siteUrl}; check both and enter the token again`,
+      ),
+      rejected: true,
+    };
+  const jira = a.jira && !src.secret.includes("nojira"),
+    confluence = a.confluence && !src.secret.includes("noconfluence");
+  if (!jira && !confluence)
+    return refused(
+      `this account can read neither Jira nor Confluence on ${a.siteUrl}; check its product access and test again`,
+    );
+  const projects = a.projectKeys?.length
+      ? ATLASSIAN_PROJECTS.filter((k) => a.projectKeys!.includes(k))
+      : ATLASSIAN_PROJECTS,
+    spaces = atlassianSpaces(a),
+    objects = atlassianObjects(projects.length, spaces);
+  const readable = new Set([
+    ...(jira
+      ? objects.jira
+          .map((o) => o.name)
+          .filter((n) => n !== "users" || !src.secret.includes("nousers"))
+      : []),
+    ...(confluence ? objects.confluence.map((o) => o.name) : []),
+  ]);
+  const d = apiDiscovery(
+    [
+      ...(a.jira ? objects.jira : []),
+      ...(a.confluence ? objects.confluence : []),
+    ],
+    atlassianForeignKeys,
+    (name) => readable.has(name),
+    (name) =>
+      name === "users" && jira
+        ? "give the account the Browse users and groups global permission"
+        : `this account has no access to ${objects.jira.some((o) => o.name === name) ? "Jira" : "Confluence"} on this site`,
+  );
+  const missing = [
+    ...(a.jira
+      ? (a.projectKeys || []).filter((k) => !ATLASSIAN_PROJECTS.includes(k))
+      : []
+    ).map(
+      (k) =>
+        `Jira project ${k}: the account can't browse it, or no project has this key`,
+    ),
+    ...(a.confluence
+      ? (a.spaceKeys || []).filter((k) => !ATLASSIAN_SPACES.includes(k))
+      : []
+    ).map(
+      (k) =>
+        `Confluence space ${k}: the account can't view it, or no space has this key`,
+    ),
+  ];
+  const unavailable = [...missing, ...(d.unavailable || [])];
+  return unavailable.length
+    ? { tables: d.tables, unavailable }
+    : { tables: d.tables };
 }
 
 // An unreadable object is listed by name, or "name: reason" where the
@@ -2847,16 +4866,194 @@ const databaseTables = (db: DatabaseConnectorConfig) =>
       ? bigShop
       : shop;
 
+/** The kinds that read a database's tables with DatabaseConnectorConfig. */
+type DatabaseKind = "postgres" | "mysql" | "sqlserver";
+const databaseKinds: DatabaseKind[] = ["postgres", "mysql", "sqlserver"];
+const databaseOf = (s: ConnectorConfig) =>
+  "postgres" in s
+    ? s.postgres
+    : "mysql" in s
+      ? s.mysql
+      : "sqlserver" in s
+        ? s.sqlserver
+        : undefined;
+
+// A PostgreSQL column type as SQL Server's INFORMATION_SCHEMA names it.
+const sqlserverType = (pg: string) =>
+  ({
+    uuid: "uniqueidentifier",
+    text: "nvarchar",
+    integer: "int",
+    bigint: "bigint",
+    boolean: "bit",
+    date: "date",
+    "timestamp with time zone": "datetimeoffset",
+    "timestamp without time zone": "datetime2",
+  })[pg] || (/^numeric/.test(pg) ? "decimal" : pg);
+
+// A PostgreSQL column type as Snowflake's INFORMATION_SCHEMA names it, a
+// NUMBER with its precision and scale (connector/snowflake.go).
+const snowflakeType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMBER(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "NUMBER(38,0)",
+        bigint: "NUMBER(38,0)",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP_TZ",
+        "timestamp without time zone": "TIMESTAMP_NTZ",
+      }[pg] || "TEXT";
+};
+
+// A PostgreSQL column type as Redshift's svv_columns writes it, a string
+// with its length and a decimal with its precision and scale
+// (connector/redshift.go's redshiftType): Redshift has no uuid, and its
+// text is VARCHAR(256).
+const redshiftType = (pg: string) =>
+  ({
+    uuid: "character(36)",
+    text: "character varying(256)",
+  })[pg] || pg;
+
+// The Shop database as a Snowflake database holds it: its tables in the
+// SALES schema, named SCHEMA.TABLE, in upper case.
+const snowflakeShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "SALES." + t.name.toUpperCase(),
+  columns: t.columns.map(([name, ...rest]) => [name.toUpperCase(), ...rest]),
+  primaryKey: t.primaryKey.map((k) => k.toUpperCase()),
+  foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+    column.toUpperCase(),
+    "SALES." + table.toUpperCase(),
+    referenced.toUpperCase(),
+  ]),
+}));
+
+// A PostgreSQL column type as Oracle's ALL_TAB_COLUMNS names it, a NUMBER
+// with its precision and scale (connector/oracle.go's oracleColumnType).
+const oracleType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMBER(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "NUMBER(10,0)",
+        bigint: "NUMBER(19,0)",
+        boolean: "NUMBER(1,0)",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP(6) WITH TIME ZONE",
+        "timestamp without time zone": "TIMESTAMP(6)",
+      }[pg] || "VARCHAR2";
+};
+
+// A PostgreSQL column type as Unity Catalog's information_schema names it
+// (full_data_type, which connector/databricks.go reads in upper case).
+const databricksType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `DECIMAL(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "INT",
+        bigint: "BIGINT",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP",
+        "timestamp without time zone": "TIMESTAMP_NTZ",
+      }[pg] || "STRING";
+};
+
+// The Shop database as a Unity Catalog catalog holds it: its tables in the
+// sales schema of the connection's first catalog, named
+// CATALOG.SCHEMA.TABLE, in lower case.
+const databricksShop = (catalog: string): DbTable[] =>
+  shop.map((t) => ({
+    ...t,
+    name: `${catalog}.sales.${t.name}`,
+    foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+      column,
+      `${catalog}.sales.${table}`,
+      referenced,
+    ]),
+  }));
+
+// A PostgreSQL column type as SAP HANA's SYS.TABLE_COLUMNS names it, a
+// DECIMAL with its precision and scale (connector/sap_hana.go).
+const sapHanaType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `DECIMAL(${numeric[1]},${numeric[2]})`
+    : {
+        uuid: "NVARCHAR",
+        text: "NVARCHAR",
+        integer: "INTEGER",
+        bigint: "BIGINT",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP",
+        "timestamp without time zone": "TIMESTAMP",
+      }[pg] || "NVARCHAR";
+};
+
+// The Shop database as an SAP HANA database holds it: its tables in the
+// SALES schema, named SCHEMA.TABLE, in upper case.
+const sapHanaShop: DbTable[] = snowflakeShop;
+
+// A PostgreSQL column type as BigQuery's INFORMATION_SCHEMA.COLUMNS names it
+// (connector/bigquery.go).
+const bigqueryType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMERIC(${numeric[1]}, ${numeric[2]})`
+    : {
+        integer: "INT64",
+        bigint: "INT64",
+        boolean: "BOOL",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP",
+        "timestamp without time zone": "DATETIME",
+      }[pg] || "STRING";
+};
+
+// The Shop database as a BigQuery dataset holds it: its tables in the sales
+// dataset, named DATASET.TABLE.
+const bigqueryShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "sales." + t.name,
+  foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+    column,
+    "sales." + table,
+    referenced,
+  ]),
+}));
+
 // A table as a test lists it, with the database's estimate of its rows: none
-// for an empty one, as neither database's 0 is an estimate.
-function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
+// for an empty one, as neither database's 0 is an estimate. Unity Catalog's
+// information_schema keeps no estimate.
+// Each kind's name for a PostgreSQL column type, as its catalog writes it.
+const columnTypes = {
+  postgres: (pg: string) => pg,
+  sqlserver: sqlserverType,
+  snowflake: snowflakeType,
+  oracle: oracleType,
+  redshift: redshiftType,
+  databricks: databricksType,
+  sap_hana: sapHanaType,
+  bigquery: bigqueryType,
+};
+function dbTable(
+  t: DbTable,
+  kind: keyof typeof columnTypes | "mysql",
+): ConnectorTable {
   return {
     name: t.name,
-    ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
+    ...(t.rows > 0 && kind !== "databricks"
+      ? { estimatedRows: String(t.rows) }
+      : {}),
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "postgres" ? pg : my,
+        type: kind === "mysql" ? my : columnTypes[kind](pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -2873,23 +5070,32 @@ function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
 const PRIVATE_HOST =
   /^(localhost|.*\.localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1\]?$|\[?f[cd])/i;
 
+// Each kind's default port and schema (none: the database is the scope).
+const DATABASE_DEFAULTS: Record<DatabaseKind, [port: number, schema?: string]> =
+  { postgres: [5432, "public"], mysql: [3306], sqlserver: [1433, "dbo"] };
+
 function prepareDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   c: DatabaseConnectorConfig,
 ): DatabaseConnectorConfig | SourceError {
   const host = (c.host || "").trim(),
     database = (c.database || "").trim(),
-    user = (c.user || "").trim();
+    user = (c.user || "").trim(),
+    [defaultPort, defaultSchema] = DATABASE_DEFAULTS[kind];
   if (!host || /[/\s]/.test(host))
     return invalid("enter the database server's host name or IP address");
   if (!database) return invalid("enter the database name");
   if (!user) return invalid("enter the database user");
   if (!c.password) return invalid("enter the database password");
-  const port = c.port || (kind === "postgres" ? 5432 : 3306);
+  if (kind === "sqlserver" && host.includes("\\"))
+    return invalid(
+      "enter the server's host name without an instance name (host\\instance); give a named instance's TCP port instead",
+    );
+  const port = c.port || defaultPort;
   if (port < 1 || port > 65535)
     return invalid("the database port must be between 1 and 65535");
   const schema = (c.schema || "").trim();
-  if (kind === "mysql" && schema)
+  if (!defaultSchema && schema)
     return invalid(
       "this database has no schema setting; use the database name",
     );
@@ -2898,20 +5104,47 @@ function prepareDatabase(
   ];
   if (c.ca && !c.ca.includes("-----BEGIN CERTIFICATE-----"))
     return invalid("the CA certificate is not a PEM certificate");
+  // The site names cursor columns for SQL Server only, which follows
+  // tables by them; the WFE checks them as Snowflake's.
+  const cursorColumns: Record<string, string> = {};
+  for (const [table, column] of Object.entries(c.cursorColumns || {})) {
+    const [t, col] = [table.trim(), column.trim()];
+    if (!t || !col) continue;
+    if (tables.length && !tables.includes(t))
+      return invalid(
+        `cursor column ${col} names table ${t}, which is not chosen`,
+      );
+    cursorColumns[t] = col;
+  }
   return {
     host,
     port,
     database,
     user,
-    ...(kind === "postgres" ? { schema: schema || "public" } : {}),
+    ...(defaultSchema ? { schema: schema || defaultSchema } : {}),
     ...(tables.length ? { tables } : {}),
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
+    ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+    // As the WFE stores it: off is no setting, and PostgreSQL's publication
+    // defaults to helix_foundry. SQL Server has no log capture.
+    ...(c.cdc?.enabled && kind !== "sqlserver"
+      ? {
+          cdc: {
+            enabled: true,
+            ...(kind === "postgres"
+              ? { publication: c.cdc.publication?.trim() || "helix_foundry" }
+              : c.cdc.serverId
+                ? { serverId: c.cdc.serverId }
+                : {}),
+          },
+        }
+      : {}),
   };
 }
 
 function discoverDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   s: DatabaseConnectorConfig,
   password: string,
 ): ConnectorDiscovery | SourceError {
@@ -2923,26 +5156,1463 @@ function discoverDatabase(
     return refused(
       "could not connect; check the host, port and connection settings, then test again",
     );
+  // SQL Server's own words (connector/sqlserver.go): a refused login is the
+  // credential itself; a database the login can't open is not.
+  if (kind === "sqlserver") {
+    if (password === "wrong" || password.includes("bad"))
+      return {
+        ...refused(
+          "SQL Server refused the login; check the user and password, then test again",
+        ),
+        rejected: true,
+      };
+    if (s.database!.includes("noaccess"))
+      return refused(
+        `the login can't open database ${s.database}; check its name and that the user is mapped to it`,
+      );
+  }
   if (password === "wrong")
     return refused(
       "authentication failed; check the username, password and read permissions, then test again",
     );
-  if (s.host!.includes("selfsigned") && !s.disableTls)
+  // Supabase's pooler knows a user only as <role>.<project-ref>: its
+  // "Tenant or user not found" has none of the words connectFailure reads as
+  // a refused login.
+  const host = s.host!.toLowerCase();
+  if (host.endsWith(".pooler.supabase.com") && !s.user!.includes("."))
+    return refused(
+      "could not connect; check the host, port and connection settings, then test again",
+    );
+  // Supabase and RDS (not RDS Proxy) sign with CAs of their own, which
+  // verify only once pasted.
+  const ownCa =
+    /\.supabase\.(co|com)$/.test(host) ||
+    (/\.rds\.amazonaws\.com$/.test(host) && !/\.proxy-/.test(host));
+  if ((host.includes("selfsigned") || (ownCa && !s.ca)) && !s.disableTls)
     return refused(
       "TLS verification failed; check the CA certificate and server name, then test again",
     );
-  const all =
-    kind === "mysql" || s.schema === "public"
+  const listed =
+    s.schema === DATABASE_DEFAULTS[kind][1]
       ? databaseTables(s)
           .map((t) => dbTable(t, kind))
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
+  // A SQL Server database whose name contains "partial" lets the login see
+  // orders but not SELECT from it.
+  const partial = kind === "sqlserver" && s.database!.includes("partial"),
+    all = partial ? listed.filter((t) => t.name !== "orders") : listed;
   const missing = (s.tables || []).find((t) => !all.some((x) => x.name === t));
   if (missing)
     return invalid(
       `table "${missing}" is not in this database, or the user cannot read it`,
     );
-  return { tables: all };
+  return partial
+    ? {
+        tables: all,
+        unavailable: ["orders: the user may not SELECT from it"],
+      }
+    : { tables: all };
+}
+
+// Snowflake's words (connector/snowflake.go): a key containing "bad" is a
+// key pair it rejects, a database whose name contains "noaccess" one the role
+// can't use, a schema other than SALES holds no table the role can read, and
+// a test warns of the tables read in full on every sync.
+function discoverSnowflake(
+  s: SnowflakeConnectorConfig,
+  key: string,
+): ConnectorDiscovery | SourceError {
+  if (key.includes("bad"))
+    return {
+      ...refused(
+        "Snowflake rejected the key pair; check the account identifier, the user, and that the user's RSA_PUBLIC_KEY matches this private key",
+      ),
+      rejected: true,
+    };
+  if (s.database!.toLowerCase().includes("noaccess"))
+    return refused(
+      `Snowflake: SQL compilation error: Database '${s.database}' does not exist or not authorized; grant the role USAGE on the database and schemas and SELECT on the tables`,
+    );
+  const schemas = s.schemas?.length ? s.schemas : ["SALES"],
+    tables = schemas.includes("SALES")
+      ? snowflakeShop.map((t) => dbTable(t, "snowflake"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const full = tables.filter(
+    (t) =>
+      (!s.tables?.length || s.tables.includes(t.name)) &&
+      !s.cursorColumns?.[t.name],
+  ).length;
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the role can read; grant it USAGE on the schema and SELECT on its tables`,
+    );
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(full
+      ? {
+          warnings: [
+            `${full} tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6h0m0s: give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes`,
+          ],
+        }
+      : {}),
+  };
+}
+
+// ---------------------------------------------------------------- Oracle
+
+/**
+ * A name as Oracle stores it (connector/oracle.go's oracleName): one in
+ * double quotes as it is, one SQL reads unquoted in upper case, any other as
+ * typed.
+ */
+const oracleName = (name: string) =>
+  name.length >= 2 && name.startsWith('"') && name.endsWith('"')
+    ? name.slice(1, -1)
+    : /^[A-Za-z][A-Za-z0-9_$#]*$/.test(name)
+      ? name.toUpperCase()
+      : name;
+/** SCHEMA.TABLE with both parts folded; a name without its dot as it is. */
+const oracleTable = (table: string) => {
+  const dot = table.indexOf(".");
+  return dot < 0
+    ? table
+    : oracleName(table.slice(0, dot)) + "." + oracleName(table.slice(dot + 1));
+};
+
+/** connector/oracle.go's Prepare, its checks and words. */
+function prepareOracle(
+  raw: OracleConnectorConfig,
+  password: string,
+): OracleConnectorConfig | SourceError {
+  const text = (v: unknown) => String(v || "").trim(),
+    host = text(raw.host),
+    serviceName = text(raw.serviceName),
+    user = text(raw.user),
+    folded = (names: string[] | undefined, fold: (n: string) => string) => [
+      ...new Set((names || []).map((n) => fold(text(n))).filter(Boolean)),
+    ];
+  const ip = /^[\d.]+$|:/.test(host) && /^[\d.]+$|^[\da-f:]+$/i.test(host);
+  if (!ip && !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(host))
+    return invalid(
+      /^[^:\s]+:\d+$/.test(host)
+        ? "enter the host alone; its port has a field of its own"
+        : "enter the database server's host name or IP address",
+    );
+  if (!serviceName)
+    return invalid("enter the database's service name, such as FREEPDB1");
+  if (!/^[A-Za-z0-9_$#][A-Za-z0-9_$#.-]*$/.test(serviceName))
+    return invalid(
+      "enter the service name alone (letters, digits and . _ - $ #), not a connect descriptor or EZConnect string",
+    );
+  if (!user) return invalid("enter the database user");
+  if (user.replace(/"/g, "").toUpperCase() === "SYS")
+    return invalid(
+      "sign in as a user made for Helix, not SYS: the connection guide's user can only read",
+    );
+  if (!password) return invalid("enter the database password");
+  const port = raw.port || 1521;
+  if (port < 1 || port > 65535)
+    return invalid("the database port must be between 1 and 65535");
+  const tls = !raw.disableTls,
+    ca = tls ? raw.ca || "" : "",
+    serverCertDn = tls ? text(raw.serverCertDn) : "";
+  if (ca && !ca.includes("-----BEGIN CERTIFICATE-----"))
+    return invalid("the CA certificate is not a PEM certificate");
+  if (
+    serverCertDn &&
+    serverCertDn.split(/[,;]/).some((part) => !/^\s*\w+\s*=\s*\S/.test(part))
+  )
+    return invalid(
+      "the server certificate DN must read as CN=…,O=…: each part is TYPE=value",
+    );
+  const schemas = folded(raw.schemas, oracleName),
+    tables = folded(raw.tables, oracleTable);
+  for (const t of tables) {
+    const [schema, name] = [t.split(".")[0], t.slice(t.indexOf(".") + 1)];
+    if (!t.includes(".") || !schema || !name)
+      return invalid(`name table ${t} as SCHEMA.TABLE`);
+    if (schemas.length && !schemas.includes(schema))
+      return invalid(`table ${t} is in schema ${schema}, which is not chosen`);
+  }
+  const cursorColumns: Record<string, string> = {};
+  for (const [rawTable, rawColumn] of Object.entries(raw.cursorColumns || {})) {
+    const table = oracleTable(text(rawTable)),
+      column = oracleName(text(rawColumn));
+    if (!table || !column) continue;
+    if (!table.includes("."))
+      return invalid(
+        `name cursor column ${column}'s table ${table} as SCHEMA.TABLE`,
+      );
+    if (tables.length && !tables.includes(table))
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not chosen`,
+      );
+    cursorColumns[table] = column;
+  }
+  return {
+    host,
+    port,
+    serviceName,
+    user,
+    ...(schemas.length ? { schemas } : {}),
+    ...(tables.length ? { tables } : {}),
+    ...(tls ? {} : { disableTls: true }),
+    ...(ca ? { ca } : {}),
+    ...(serverCertDn ? { serverCertDn } : {}),
+    ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+  };
+}
+
+// Oracle's words (connector/oracle.go): a password containing "bad" (or
+// "wrong") is the credential refused (ORA-01017), a user containing
+// "locked" a locked account (ORA-28000, the credential too), a service
+// containing "nosuch" one the listener doesn't know (ORA-12514), a host
+// containing "selfsigned" has a certificate that names no host, so TCPS
+// verifies it only by its DN, a schema other than SALES holds no table the
+// user can read, and a cursor column no index starts with is warned of.
+function discoverOracle(
+  s: OracleConnectorConfig,
+  password: string,
+): ConnectorDiscovery | SourceError {
+  if (PRIVATE_HOST.test(s.host!))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach public database hosts",
+    );
+  if (s.host!.endsWith(".invalid"))
+    return refused(
+      "could not connect; check the host, port and connection settings, then test again",
+    );
+  if (s.serviceName!.toLowerCase().includes("nosuch"))
+    return refused(
+      `the listener doesn't know service ${s.serviceName} (ORA-12514); check the service name (lsnrctl services lists them, an Autonomous Database's are under Database connection), then test again`,
+    );
+  if (s.host!.includes("selfsigned") && !s.disableTls && !s.serverCertDn)
+    return refused(
+      `TLS verification failed: the server's certificate isn't for host ${s.host}; enter the host name it names, or, for one that names no host (as orapki makes them), its DN as Server certificate DN`,
+    );
+  if (password === "wrong" || password.includes("bad"))
+    return {
+      ...refused(
+        "Oracle refused the user name or password (ORA-01017); check them, then test again",
+      ),
+      rejected: true,
+    };
+  if (s.user!.toLowerCase().includes("locked"))
+    return {
+      ...refused(
+        `the account ${s.user} is locked (ORA-28000); unlock it with ALTER USER ${s.user} ACCOUNT UNLOCK, then test again`,
+      ),
+      rejected: true,
+    };
+  const schemas = s.schemas?.length ? s.schemas : ["SALES"],
+    tables = schemas.includes("SALES")
+      ? snowflakeShop.map((t) => dbTable(t, "oracle"))
+      : [];
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table),
+      type = t?.columns?.find((c) => c.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the schemas read`,
+      );
+    if (!type)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (!/^(DATE|TIMESTAMP|NUMBER|FLOAT)/.test(type))
+      return invalid(
+        `cursor column ${column} of table ${table} is ${type}; choose a DATE, TIMESTAMP or NUMBER column`,
+      );
+  }
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the user can read; check the schema's name, and grant the user SELECT on its tables`,
+    );
+  // Only the primary keys are indexed.
+  const warnings = Object.entries(s.cursorColumns || {})
+    .filter(
+      ([table, column]) =>
+        tables.find((t) => t.name === table)?.primaryKey?.[0] !== column,
+    )
+    .map(([table, column]) => {
+      const [schema, name] = table.split(".");
+      return `no index starts with cursor column ${table}.${column}, so every change read scans the whole table: CREATE INDEX "${name}_${column}_HELIX" ON "${schema}"."${name}" ("${column}")`;
+    });
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- Redshift
+
+const REDSHIFT_CLUSTER =
+  /^([a-z][a-z0-9-]{0,62})\.[a-z0-9]+\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift\.amazonaws\.com$/;
+const REDSHIFT_WORKGROUP =
+  /^([a-z0-9-]{3,64})\.(\d{12})\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift-serverless\.amazonaws\.com$/;
+// A name as Redshift stores it: quoted, as typed; read unquoted, in lower case.
+const redshiftName = (name: string) =>
+  /^".*"$/.test(name) && name.length >= 2
+    ? name.slice(1, -1).replaceAll('""', '"')
+    : /^[A-Za-z_][A-Za-z0-9_$]*$/.test(name)
+      ? name.toLowerCase()
+      : name;
+
+// connector/redshift.go's Prepare: a pasted endpoint gives its port and
+// database, names fold as Redshift folds them, and exactly one of a
+// password and a role, a role only for Amazon's own endpoints.
+function prepareRedshift(
+  raw: Record<string, any>,
+  workspaceId: string,
+): Source | SourceError {
+  let rest = String(raw.host || "").trim();
+  if (rest.includes("://")) rest = rest.slice(rest.indexOf("://") + 3);
+  rest = rest.split("?")[0]!;
+  const [hostPort = "", ...db] = rest.split("/"),
+    pastedDatabase = db.join("/").replace(/\/+$/, "").trim(),
+    [hostPart = "", portPart] = hostPort.split(":");
+  if (portPart !== undefined && !/^\d+$/.test(portPart))
+    return invalid("the endpoint's port must be a number, like 5439");
+  const host = hostPart.trim().toLowerCase(),
+    pastedPort = portPart ? Number(portPart) : 0,
+    given = Number(raw.port) || 0,
+    typedDatabase = String(raw.database || "").trim();
+  if (!host || /[\s/]/.test(host))
+    return invalid(
+      "enter the endpoint, like examplecluster.abc123xyz789.us-west-2.redshift.amazonaws.com",
+    );
+  if (pastedPort && given && pastedPort !== given)
+    return invalid(
+      `the endpoint names port ${pastedPort} but the port is ${given}; keep one`,
+    );
+  if (pastedDatabase && typedDatabase && pastedDatabase !== typedDatabase)
+    return invalid(
+      `the endpoint names database ${pastedDatabase} but the database is ${typedDatabase}; keep one`,
+    );
+  const port = given || pastedPort || 5439,
+    database = typedDatabase || pastedDatabase;
+  if (port < 1 || port > 65535)
+    return invalid("the port must be between 1 and 65535");
+  if (!database) return invalid("enter the database name, like dev");
+  const schema = redshiftName(String(raw.schema || "").trim()) || "public";
+  if (!raw.password === !raw.role)
+    return invalid("choose a database user with a password, or an IAM role");
+  const tables = [
+    ...new Set(
+      ((raw.tables || []) as unknown[])
+        .map((t) => redshiftName(String(t).trim()))
+        .filter(Boolean),
+    ),
+  ];
+  const cursorColumns: Record<string, string> = {};
+  for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+    const [t, col] = [
+      redshiftName(table.trim()),
+      redshiftName(String(column).trim()),
+    ];
+    if (!t || !col) continue;
+    if (tables.length && !tables.includes(t))
+      return invalid(
+        `cursor column ${col} names table ${t}, which is not chosen`,
+      );
+    cursorColumns[t] = col;
+  }
+  const base = {
+    host,
+    port,
+    database,
+    schema,
+    ...(tables.length ? { tables } : {}),
+    ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+  };
+  if (raw.password) {
+    const user = String(raw.password.user || "").trim(),
+      password = String(raw.password.password || "");
+    if (!user) return invalid("enter the database user");
+    if (!password) return invalid("enter the database user's password");
+    return {
+      kind: "redshift",
+      settings: { redshift: { ...base, password: { user } } },
+      secret: password,
+      workspaceId,
+    };
+  }
+  const roleArn = String(raw.role.roleArn || "").trim(),
+    account = ROLE_ARN.exec(roleArn)?.[1],
+    region = (REDSHIFT_CLUSTER.exec(host)?.[2] ||
+      REDSHIFT_WORKGROUP.exec(host)?.[3]) as string | undefined;
+  if (!account || account === S3_ACCOUNT)
+    return invalid(
+      "enter the role ARN from your AWS account, like arn:aws:iam::123456789012:role/helix-foundry",
+    );
+  if (!region)
+    return invalid(
+      "an IAM role needs the cluster's or workgroup's own endpoint, ending .redshift.amazonaws.com or .redshift-serverless.amazonaws.com, which names it and its region; a custom domain signs in with a password",
+    );
+  if (/^(cn-|us-gov-|us-iso)/.test(region))
+    return invalid(
+      `IAM role sign-in isn't available in ${region}; sign in with a password`,
+    );
+  if (!s3Setup(workspaceId))
+    return invalid(
+      "IAM role sign-in is not available here; sign in with a database user and password",
+    );
+  return {
+    kind: "redshift",
+    settings: { redshift: { ...base, role: { roleArn } } },
+    secret: "",
+    workspaceId,
+  };
+}
+
+// connector/redshift.go's Discover, in its words.
+function discoverRedshift(
+  src: Source,
+  s: RedshiftConnectorConfig,
+): ConnectorDiscovery | SourceError {
+  if (PRIVATE_HOST.test(s.host!))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach a publicly accessible cluster or workgroup",
+    );
+  const user =
+    "role" in s
+      ? `"IAMR:${(s.role.roleArn || "").split("/").at(-1)}"`
+      : `"${s.password.user}"`;
+  if ("role" in s) {
+    const setup = s3Setup(src.workspaceId),
+      arn = s.role.roleArn || "",
+      cluster = REDSHIFT_CLUSTER.exec(s.host!),
+      workgroup = REDSHIFT_WORKGROUP.exec(s.host!),
+      account = ROLE_ARN.exec(arn)?.[1] || "*";
+    if (!setup)
+      return invalid(
+        "IAM role sign-in is not available here; sign in with a database user and password",
+      );
+    if (arn.includes("untrusted"))
+      return {
+        ...refused(
+          `Helix could not assume the role; check its trust policy names ${setup.principalArn} and requires external ID ${setup.externalId}`,
+        ),
+        rejected: true,
+      };
+    if (arn.includes("open"))
+      return invalid(
+        `your role's trust policy must require external ID ${setup.externalId}; Helix won't use a role that doesn't`,
+      );
+    if (arn.includes("nocreds"))
+      return {
+        ...refused(
+          cluster
+            ? `the role may not get database credentials; allow redshift:GetClusterCredentialsWithIAM on arn:aws:redshift:${cluster[2]}:${account}:dbname:${cluster[1]}/${s.database}`
+            : `the role may not get database credentials; allow redshift-serverless:GetCredentials on arn:aws:redshift-serverless:${workgroup?.[3]}:${workgroup?.[2]}:workgroup/*`,
+        ),
+        rejected: true,
+      };
+  }
+  if (s.host!.includes("closed"))
+    return refused(
+      `could not connect to ${s.host}:${s.port}; check the endpoint and port, that the cluster or workgroup is publicly accessible, and that its security group allows Helix's address`,
+    );
+  if (src.secret.includes("bad") || src.secret === "wrong")
+    return {
+      ...refused(
+        "Redshift refused the sign-in; check the user and password, then test again",
+      ),
+      rejected: true,
+    };
+  if (s.database!.includes("missing"))
+    return refused(
+      `database ${s.database} does not exist on this cluster or workgroup; check its name`,
+    );
+  if (s.schema !== "public")
+    return refused(
+      `schema ${s.schema} has no tables ${user} can see; check the schema's name, then GRANT USAGE ON SCHEMA "${s.schema}" TO ${user}`,
+    );
+  const tables = shop
+    .map((t) => dbTable(t, "redshift"))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table);
+    const typ = t?.columns?.find((c) => c.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in this schema or the user can't read`,
+      );
+    if (!typ)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (
+      ![
+        "timestamp without time zone",
+        "timestamp with time zone",
+        "date",
+        "smallint",
+        "integer",
+        "bigint",
+      ].includes(typ)
+    )
+      return invalid(
+        `cursor column ${column} of table ${table} is ${typ}; choose a timestamp, date or integer column`,
+      );
+  }
+  return { tables };
+}
+
+// Databricks' words (connector/databricks.go): a secret containing "bad"
+// is one Databricks rejects, a warehouse ID containing "nouse" one the
+// principal hasn't Can use on, a catalog containing "noaccess" one it hasn't
+// USE CATALOG on; the shop's tables are in the first catalog's sales schema,
+// another catalog or schema holds no table the principal can read, and a
+// test warns of the tables read in full on every sync.
+function discoverDatabricks(
+  s: DatabricksConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const oauth = "oauth" in s;
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        oauth
+          ? "Databricks rejected the client ID or OAuth secret; check both, and that the service principal is added to this workspace"
+          : "Databricks rejected the personal access token; it may have expired or been revoked: generate a new one",
+      ),
+      rejected: true,
+    };
+  if (s.warehouseId!.toLowerCase().includes("nouse"))
+    return refused(
+      "Databricks refused the warehouse (You do not have permission to use the SQL warehouse); give the principal Can use on it (SQL Warehouses › the warehouse › Permissions)",
+    );
+  const catalogs = s.catalogs || [],
+    denied = catalogs.find((c) => c.includes("noaccess"));
+  if (denied)
+    return refused(
+      `Databricks: [INSUFFICIENT_PERMISSIONS] Insufficient privileges: User does not have USE CATALOG on Catalog '${denied}'; grant the principal USE CATALOG on the catalog, USE SCHEMA on its schemas and SELECT on the tables`,
+    );
+  const first = catalogs[0]!,
+    schemasOf = (catalog: string) =>
+      (s.schemas || []).filter((x) => x.startsWith(catalog + "."));
+  const shopRead =
+      !schemasOf(first).length || schemasOf(first).includes(`${first}.sales`),
+    tables = shopRead
+      ? databricksShop(first).map((t) => dbTable(t, "databricks"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const full = tables.filter(
+    (t) =>
+      (!s.tables?.length || s.tables.includes(t.name)) &&
+      !s.cursorColumns?.[t.name],
+  ).length;
+  const unavailable = [
+    ...(s.schemas || [])
+      .filter((schema) => schema !== `${first}.sales`)
+      .map(
+        (schema) =>
+          `${schema}: no table the principal can read; grant it USE SCHEMA on the schema and SELECT on its tables`,
+      ),
+    ...catalogs
+      .slice(1)
+      .filter((c) => !schemasOf(c).length)
+      .map(
+        (c) =>
+          `${c}: no table the principal can read; grant it USE CATALOG, USE SCHEMA and SELECT`,
+      ),
+  ];
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(full
+      ? {
+          warnings: [
+            `${full} tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6h0m0s: give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes`,
+          ],
+        }
+      : {}),
+  };
+}
+
+// As connector/databricks.go's Prepare: the workspace may be pasted as its
+// URL (under a Databricks domain, not the account console), the warehouse
+// as its HTTP path; names fold to lower case, and with one catalog a schema
+// or table may leave it out.
+const DATABRICKS_DOMAINS = [
+  ".cloud.databricks.com",
+  ".cloud.databricks.us",
+  ".gcp.databricks.com",
+  ".azuredatabricks.net",
+  ".databricks.azure.us",
+  ".databricks.azure.cn",
+];
+function prepareDatabricks(
+  raw: Record<string, any>,
+  workspaceId: string,
+): Source | SourceError {
+  const text = (v: unknown) => String(v || "").trim(),
+    typed = text(raw.workspaceUrl).toLowerCase(),
+    host = typed
+      .replace(/^https?:\/\//, "")
+      .split(/[/?#:]/)[0]!
+      .replace(/\.$/, "");
+  if (!host)
+    return invalid(
+      "enter the workspace URL, such as https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+    );
+  if (
+    !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+      host,
+    ) ||
+    !DATABRICKS_DOMAINS.some((d) => host.endsWith(d))
+  )
+    return invalid(
+      `${host} is no Databricks workspace URL: copy it from your browser's address bar in the workspace, such as https://dbc-a1b2c3d4-e5f6.cloud.databricks.com or https://adb-1234567890123456.7.azuredatabricks.net`,
+    );
+  if (host.startsWith("accounts."))
+    return invalid(
+      `${host} is the account console; enter the URL of the workspace whose SQL warehouse runs the reads`,
+    );
+  let warehouse = text(raw.warehouseId);
+  const at = warehouse.lastIndexOf("/warehouses/");
+  if (at >= 0)
+    warehouse = warehouse.slice(at + "/warehouses/".length).replace(/\/+$/, "");
+  if (!/^[A-Za-z0-9]{6,64}$/.test(warehouse))
+    return invalid(
+      "enter the SQL warehouse's ID, the end of its HTTP path (SQL Warehouses › the warehouse › Connection details)",
+    );
+  const oauth = raw.oauth as { clientId?: string; clientSecret?: string },
+    token = raw.token as { token?: string };
+  if (!oauth === !token)
+    return invalid("choose how Helix signs in to Databricks: oauth or token");
+  const clientId = text(oauth?.clientId).toLowerCase(),
+    secret = text(oauth ? oauth.clientSecret : token.token);
+  if (
+    oauth &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      clientId,
+    )
+  )
+    return invalid(
+      "enter the service principal's client ID, a UUID (Settings › Identity and access › Service principals)",
+    );
+  if (!secret)
+    return invalid(
+      oauth
+        ? "paste the service principal's OAuth secret"
+        : "paste the personal access token",
+    );
+  if (secret.length < 16 || /\s/.test(secret))
+    return invalid(
+      "the secret doesn't look like a Databricks OAuth secret or token; copy it again",
+    );
+  const names = (v: unknown) => [
+    ...new Set(
+      ((v as string[]) || [])
+        .map((n) => text(n).replace(/`/g, "").toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  const catalogs = names(raw.catalogs);
+  if (!catalogs.length) return invalid("enter at least one catalog to read");
+  if (catalogs.length > 10)
+    return invalid("a connection reads at most 10 catalogs");
+  if (catalogs.includes("hive_metastore"))
+    return invalid(
+      "hive_metastore has no information_schema to read; upgrade its tables to Unity Catalog, or choose a Unity Catalog catalog",
+    );
+  const within = (list: string[], parts: number) =>
+    list.map((n) =>
+      catalogs.length === 1 && n.split(".").length === parts - 1
+        ? `${catalogs[0]}.${n}`
+        : n,
+    );
+  const schemas = within(names(raw.schemas), 2);
+  for (const schema of schemas) {
+    const parts = schema.split(".");
+    if (parts.length !== 2 || parts.some((p) => !p))
+      return invalid(`name ${schema} as CATALOG.SCHEMA`);
+    if (!catalogs.includes(parts[0]!))
+      return invalid(
+        `schema ${schema} is in catalog ${parts[0]}, which is not chosen`,
+      );
+  }
+  const covers = (table: string) => {
+    const [catalog, schema] = table.split(".");
+    if (!catalogs.includes(catalog!))
+      return `table ${table} is in catalog ${catalog}, which is not chosen`;
+    if (
+      schemas.some((x) => x.startsWith(catalog + ".")) &&
+      !schemas.includes(`${catalog}.${schema}`)
+    )
+      return `table ${table} is in schema ${catalog}.${schema}, which is not chosen`;
+  };
+  const tables = within(names(raw.tables), 3);
+  for (const t of tables) {
+    if (t.split(".").length !== 3 || t.split(".").some((p) => !p))
+      return invalid(`name ${t} as CATALOG.SCHEMA.TABLE`);
+    const outside = covers(t);
+    if (outside) return invalid(outside);
+  }
+  const cursorColumns: Record<string, string> = {};
+  for (const [typedTable, column] of Object.entries(
+    (raw.cursorColumns || {}) as Record<string, string>,
+  )) {
+    const [table] = within(names([typedTable]), 3),
+      col = text(column).replace(/^`|`$/g, "");
+    if (!table || !col) continue;
+    if (table.split(".").length !== 3)
+      return invalid(`name ${table} as CATALOG.SCHEMA.TABLE`);
+    if (tables.length && !tables.includes(table))
+      return invalid(
+        `cursor column ${col} names table ${table}, which is not chosen`,
+      );
+    const outside = covers(table);
+    if (outside) return invalid(outside);
+    cursorColumns[table] = col;
+  }
+  return {
+    kind: "databricks",
+    settings: {
+      databricks: {
+        workspaceUrl: "https://" + host,
+        warehouseId: warehouse,
+        catalogs,
+        ...(schemas.length ? { schemas } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(oauth ? { oauth: { clientId } } : { token: {} }),
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+// SAP HANA's words (connector/sap_hana.go): a password containing "bad" or
+// "wrong" is a login it refuses (the credential itself), a user containing
+// "fresh" one whose password must change first (rejected too), an SAP HANA Cloud
+// host containing "closed" an instance whose allowed connections leave
+// Helix out, a host containing "selfsigned" a certificate that doesn't
+// verify, and a schema other than SALES holds no table the user can read
+// (with none, the test fails).
+// A cursor column is checked as Discover checks it.
+function discoverSapHana(
+  s: SapHanaConnectorConfig,
+  password: string,
+): ConnectorDiscovery | SourceError {
+  const host = s.host!;
+  if (PRIVATE_HOST.test(host))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach public database hosts",
+    );
+  if (host.includes("selfsigned") && !s.disableTls)
+    return refused(
+      "TLS verification failed; check the CA certificate and server name, then test again",
+    );
+  if (/\.hanacloud\.ondemand\.com$/i.test(host) && host.includes("closed"))
+    return refused(
+      "could not connect to the SAP HANA Cloud instance; check that it is running and that its allowed connections include Helix's outbound address (SAP HANA Cloud Central › the instance › Manage Configuration › Connections), then test again",
+    );
+  if (host.endsWith(".invalid"))
+    return refused(
+      "could not connect; check the host and the tenant database's SQL port, and that the server is running and reachable, then test again",
+    );
+  if (password.includes("bad") || password.includes("wrong"))
+    return {
+      ...refused(
+        "SAP HANA refused the login; check the user and password, then test again",
+      ),
+      rejected: true,
+    };
+  if (s.user!.toLowerCase().includes("fresh"))
+    return {
+      ...refused(
+        "SAP HANA wants the user's password changed first (a new user's, or one past its lifetime); set a new one with ALTER USER … PASSWORD … NO FORCE_FIRST_PASSWORD_CHANGE and DISABLE PASSWORD LIFETIME, then enter it here",
+      ),
+      rejected: true,
+    };
+  const schemas = s.schemas || [],
+    tables = (
+      !schemas.length || schemas.includes("SALES")
+        ? sapHanaShop.map((t) => dbTable(t, "sap_hana"))
+        : []
+    ).sort((a, b) => a.name.localeCompare(b.name));
+  if (!tables.length)
+    return refused(
+      "the user can read no table in the schemas chosen; GRANT SELECT ON SCHEMA … TO the user, then test again",
+    );
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table),
+      type = t?.columns?.find((c) => c.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the schemas read`,
+      );
+    if (!type)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (
+      ![
+        "TIMESTAMP",
+        "SECONDDATE",
+        "DATE",
+        "TINYINT",
+        "SMALLINT",
+        "INTEGER",
+        "BIGINT",
+      ].includes(type)
+    )
+      return invalid(
+        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE or integer column`,
+      );
+    if (!t.primaryKey?.length)
+      return invalid(
+        `table ${table} has no primary key, so its changes can't be followed: add one (ALTER TABLE … ADD PRIMARY KEY) or remove its cursor column`,
+      );
+  }
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the user can read; GRANT SELECT ON SCHEMA "${schema}" TO the user, or check the name's case`,
+    );
+  return { tables, ...(unavailable.length ? { unavailable } : {}) };
+}
+
+// The bytes a mock BigQuery table's columns hold: 128 a row, as the backend's
+// dry run would say a full read scans.
+const bigqueryBytes = (t: DbTable) => t.rows * 128;
+
+/** connector.FormatBytes: binary units named KB, MB, GB and TB, one decimal at most. */
+function formatBytes(n: number) {
+  if (n < 1024) return `${n} bytes`;
+  let value = n,
+    unit = "";
+  for (const u of ["KB", "MB", "GB", "TB"]) {
+    if (value < 1024 && unit) break;
+    value /= 1024;
+    unit = u;
+  }
+  return `${value.toFixed(1).replace(/\.0$/, "")} ${unit}`;
+}
+
+// BigQuery's words (connector/bigquery.go): a key containing "bad" is one
+// Google rejects (deleted or disabled); a key whose service account's email
+// contains "nojobs" may not run queries in the project (no BigQuery Job
+// User); every dataset it can see is sales, holding the Shop tables; a
+// chosen dataset whose name contains "private" it may not read, and any
+// other but sales isn't in the project. A test warns of the tables read in
+// full on every sync, with what a full read scans, and of the cursor
+// columns a change read can't prune by: no mock table is partitioned.
+function discoverBigQuery(
+  s: BigQueryConnectorConfig,
+  key: string,
+): ConnectorDiscovery | SourceError {
+  if (key.includes("bad"))
+    return {
+      ...refused(
+        "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+      ),
+      rejected: true,
+    };
+  const project = s.project!;
+  if (serviceAccount(key)?.client_email.includes("nojobs"))
+    return refused(
+      `the service account may not run queries in project ${project}: grant it BigQuery Job User (roles/bigquery.jobUser) on the project`,
+    );
+  const datasets = s.datasets?.length ? s.datasets : ["sales"],
+    tables = datasets.includes("sales")
+      ? bigqueryShop.map((t) => dbTable(t, "bigquery"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = bigqueryShop.find((x) => x.name === table);
+    if (!t || !tables.length)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the datasets read`,
+      );
+    const col = t.columns.find(
+      ([name]) => name.toLowerCase() === column.toLowerCase(),
+    );
+    if (!col)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    const typ = bigqueryType(col[1]);
+    if (!["TIMESTAMP", "DATETIME", "DATE", "INT64"].includes(typ))
+      return invalid(
+        `cursor column ${column} of table ${table} is ${typ}; choose a TIMESTAMP, DATETIME, DATE or INT64 column`,
+      );
+    if (!t.primaryKey.length)
+      return invalid(
+        `table ${table} has no primary key, so its changes can't be followed: declare one (ALTER TABLE … ADD PRIMARY KEY (…) NOT ENFORCED) or remove its cursor column`,
+      );
+  }
+  const unavailable = datasets
+    .filter((d) => d !== "sales")
+    .map((d) =>
+      d.includes("private")
+        ? `${d}: BigQuery: Access Denied: Dataset ${project}:${d}: Permission bigquery.tables.list denied on dataset ${project}:${d}; grant the service account BigQuery Data Viewer (roles/bigquery.dataViewer) on the dataset`
+        : `${d}: BigQuery: Not found: Dataset ${project}:${d} was not found in location US; check the project ID and the dataset and table names, and that the service account may read them`,
+    );
+  const chosen = bigqueryShop.filter(
+      (t) => tables.length && (!s.tables?.length || s.tables.includes(t.name)),
+    ),
+    full = chosen.filter((t) => !s.cursorColumns?.[t.name]),
+    bytes = full.reduce((sum, t) => sum + bigqueryBytes(t), 0);
+  const warnings = [
+    ...(full.length
+      ? [
+          (full.length === 1
+            ? "1 table has no cursor column, so every sync reads it in full, at most every 6h0m0s"
+            : `${full.length} tables have no cursor column, so every sync reads them in full, at most every 6h0m0s`) +
+            (bytes > 0
+              ? `, and each full read scans about ${formatBytes(bytes)} in project ${project} (on-demand: $6.25 per TiB)`
+              : "") +
+            ": give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes",
+        ]
+      : []),
+    ...chosen
+      .filter((t) => s.cursorColumns?.[t.name])
+      .map(
+        (t) =>
+          `table ${t.name} isn't partitioned by its cursor column ${s.cursorColumns![t.name]}, so each change read scans the whole table's columns` +
+          (bigqueryBytes(t) > 0
+            ? ` (about ${formatBytes(bigqueryBytes(t))})`
+            : "") +
+          ": partition it by that column, so a change read scans only its recent partitions",
+      ),
+  ];
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- ClickHouse
+
+// A PostgreSQL column type as ClickHouse's system.columns names it.
+const clickhouseType = (pg: string, nullable?: true) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg),
+    base = numeric
+      ? `Decimal(${numeric[1]}, ${numeric[2]})`
+      : {
+          uuid: "UUID",
+          integer: "Int32",
+          bigint: "Int64",
+          boolean: "Bool",
+          date: "Date",
+          "timestamp with time zone": "DateTime64(3, 'UTC')",
+          "timestamp without time zone": "DateTime64(3)",
+        }[pg] || "String";
+  return nullable ? `Nullable(${base})` : base;
+};
+
+// The Shop database as ClickHouse holds it, in database shop: each table a
+// ReplacingMergeTree ordered by its key (connector/clickhouse.go reads it
+// with FINAL and keys it by its sorting key), without foreign keys, which
+// ClickHouse has none of; and a materialized view it doesn't read.
+const clickhouseShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "shop." + t.name,
+  foreignKeys: [],
+}));
+const CLICKHOUSE_UNREADABLE = [
+  "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+];
+
+// ClickHouse's words (connector/clickhouse.go): a password containing "bad"
+// or "wrong" is rejected (the credential itself), a user containing
+// "locked" has readonly = 1, a host containing "idle" is a Cloud service
+// still waking (retried), a database other than shop holds no table the
+// user can see, and a cursor column off a table's key is warned of.
+function discoverClickHouse(
+  s: ClickHouseConnectorConfig,
+  password: string,
+): ConnectorDiscovery | SourceError {
+  const host = s.host || "";
+  if (PRIVATE_HOST.test(host))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach public database hosts",
+    );
+  if (host.endsWith(".invalid"))
+    return refused(
+      "could not connect; check the host, port and connection settings, then test again",
+    );
+  if (host.includes("idle"))
+    return refused(
+      "ClickHouse is unavailable (HTTP 503); an idle ClickHouse Cloud service takes a minute to wake. Helix will retry",
+    );
+  if (host.includes("selfsigned") && !s.disableTls)
+    return refused(
+      "TLS verification failed; check the CA certificate and server name, then test again",
+    );
+  if (password.includes("bad") || password.includes("wrong"))
+    return {
+      ...refused(
+        "ClickHouse rejected the user and password; check them, then test again",
+      ),
+      rejected: true,
+    };
+  if ((s.user || "").includes("locked"))
+    return refused(
+      "the ClickHouse user has readonly = 1, which refuses the output settings Helix sends; set it to 2 (ALTER USER … SETTINGS readonly = 2), then test again",
+    );
+  const databases = s.databases?.length ? s.databases : ["shop"],
+    tables = databases.includes("shop")
+      ? clickhouseShop.map((t) => ({
+          ...dbTable(t, "postgres"),
+          columns: t.columns.map(([name, pg, , nullable]) => ({
+            name,
+            type: clickhouseType(pg, nullable),
+            ...(nullable ? { nullable } : {}),
+          })),
+        }))
+      : [];
+  for (const [table, key] of Object.entries(s.keyColumns || {})) {
+    const t = tables.find((x) => x.name === table);
+    if (!t)
+      return invalid(
+        `key columns name table ${table}, which is not in the databases read, or the user can't read it`,
+      );
+    const missing = (key.columns || []).find(
+      (c) => !t.columns!.some((x) => x.name === c),
+    );
+    if (missing)
+      return invalid(
+        `table ${table} has no column ${missing} to use in its key`,
+      );
+    t.primaryKey = key.columns || [];
+  }
+  const warnings: string[] = [];
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table),
+      typ = t?.columns!.find((x) => x.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the databases read, or the user can't read it`,
+      );
+    if (!typ)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (
+      !/^(Nullable\()?(DateTime|DateTime64\(.*\)|Date|Date32|U?Int(8|16|32|64|128|256))\)?$/.test(
+        typ,
+      )
+    )
+      return invalid(
+        `cursor column ${column} of table ${table} is ${typ}; choose a DateTime, DateTime64, Date or integer column`,
+      );
+    if (!t.primaryKey?.includes(column))
+      warnings.push(
+        `cursor column ${column} of table ${table} is in neither its sorting key nor its partition key, so each change read scans the whole table`,
+      );
+  }
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const unavailable = [
+    ...(databases.includes("shop") ? CLICKHOUSE_UNREADABLE : []),
+    ...databases
+      .filter((db) => db !== "shop")
+      .map(
+        (db) =>
+          `${db}: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON \`${db}\`.* TO …)`,
+      ),
+  ];
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- MongoDB
+
+// The Shop database as MongoDB holds it (connector/mongodb.go): collections
+// keyed by _id, their columns a sample's top-level fields typed by
+// MongoDB's $type names, orders' status widened to text, and a view the
+// kind doesn't read.
+type MongoCollection = {
+  name: string;
+  columns: ConnectorColumn[];
+  rows: number;
+  preview: Record<string, unknown>[];
+};
+const mongoShop: MongoCollection[] = [
+  {
+    name: "customers",
+    columns: [
+      { name: "_id", type: "objectId" },
+      { name: "name", type: "string" },
+      { name: "email", type: "string" },
+      { name: "plan", type: "string" },
+      { name: "address", type: "object", nullable: true },
+      { name: "tags", type: "array", nullable: true },
+      { name: "createdAt", type: "date" },
+      { name: "updatedAt", type: "date" },
+    ],
+    rows: 412,
+    preview: [
+      {
+        _id: "65f0c0ffee0000000000a001",
+        name: "Globex",
+        email: "billing@globex.example",
+        plan: "pro",
+        address: { city: "Springfield", country: "US" },
+        tags: ["b2b"],
+        createdAt: "2026-03-02T10:15:00.000Z",
+        updatedAt: "2026-11-30T08:00:00.000Z",
+      },
+    ],
+  },
+  {
+    name: "orders",
+    columns: [
+      { name: "_id", type: "objectId" },
+      { name: "customerId", type: "objectId" },
+      { name: "status", type: "string" },
+      { name: "total", type: "decimal" },
+      { name: "items", type: "array" },
+      { name: "placedAt", type: "date" },
+      { name: "updatedAt", type: "date" },
+    ],
+    rows: 9604,
+    preview: [
+      {
+        _id: "65f0c0ffee0000000000b001",
+        customerId: "65f0c0ffee0000000000a001",
+        status: "paid",
+        total: "1200.50",
+        items: [{ sku: "W-1", quantity: 2 }],
+        placedAt: "2026-11-28T14:02:11.000Z",
+        updatedAt: "2026-11-28T14:05:00.000Z",
+      },
+    ],
+  },
+  {
+    name: "events",
+    columns: [
+      { name: "_id", type: "objectId" },
+      { name: "type", type: "string" },
+      { name: "customerId", type: "objectId" },
+      { name: "at", type: "date" },
+      { name: "payload", type: "object", nullable: true },
+    ],
+    rows: 22417,
+    preview: [
+      {
+        _id: "65f0c0ffee0000000000c001",
+        type: "login",
+        customerId: "65f0c0ffee0000000000a001",
+        at: "2026-12-01T09:00:00.000Z",
+        payload: { ip: "203.0.113.7" },
+      },
+    ],
+  },
+];
+
+/**
+ * A MongoDB connection string's parts as connector/mongodb.go reads them:
+ * SRV or not, its user, password (from user:password@ before the last @
+ * ahead of the options) and hosts, its database and options.
+ */
+export function mongoURI(text: string) {
+  const m = /^(mongodb(?:\+srv)?):\/\/([^?]*?)(?:\?(.*))?$/i.exec(text.trim());
+  if (!m) return undefined;
+  const [, scheme, rest, query = ""] = m;
+  const at = rest!.lastIndexOf("@"),
+    userinfo =
+      at >= 0 && !rest!.slice(0, at).split(":")[0]!.includes("/")
+        ? rest!.slice(0, at)
+        : "",
+    hostPath = userinfo ? rest!.slice(at + 1) : rest!,
+    [hosts = "", database = ""] = hostPath.split(/\/(.*)/s),
+    colon = userinfo.indexOf(":");
+  return {
+    srv: scheme!.toLowerCase() === "mongodb+srv",
+    user: decodeURIComponent(colon >= 0 ? userinfo.slice(0, colon) : userinfo),
+    password: colon >= 0 ? decodeURIComponent(userinfo.slice(colon + 1)) : "",
+    hosts: hosts
+      .toLowerCase()
+      .split(",")
+      .filter(Boolean)
+      .map((h) =>
+        scheme!.toLowerCase() === "mongodb" && !/:\d+$/.test(h)
+          ? h + ":27017"
+          : h,
+      ),
+    database,
+    options: new URLSearchParams(query),
+  };
+}
+
+// The options Foundry keeps, and those it refuses with why.
+const MONGO_KEPT = [
+  "authSource",
+  "authMechanism",
+  "replicaSet",
+  "tls",
+  "directConnection",
+  "loadBalanced",
+  "srvServiceName",
+];
+const MONGO_REFUSED: Record<string, string> = {
+  tlsinsecure:
+    "Helix always verifies the server's certificate; paste its CA certificate instead of tlsInsecure",
+  tlsallowinvalidcertificates:
+    "Helix always verifies the server's certificate; paste its CA certificate instead of tlsAllowInvalidCertificates",
+  tlscafile:
+    "Helix can't read files; paste the CA certificate in the CA field instead of tlsCAFile",
+};
+
+function prepareMongoDB(
+  raw: MongoDBConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const u = mongoURI(raw.connectionString || "");
+  if (!u)
+    return invalid(
+      "enter the connection string, starting mongodb:// or mongodb+srv://",
+    );
+  if (/^<[^<>]*password[^<>]*>$/.test(u.password))
+    return invalid(
+      `replace ${u.password} in the connection string with the user's password, or take it out and enter the password below`,
+    );
+  if (!u.hosts.length) return invalid("the connection string names no host");
+  if (u.srv && (u.hosts.length > 1 || /:\d+$/.test(u.hosts[0]!)))
+    return invalid(
+      "a mongodb+srv:// host takes no port; its DNS records name them",
+    );
+  for (const [key, value] of u.options) {
+    if (MONGO_REFUSED[key.toLowerCase()])
+      return invalid(MONGO_REFUSED[key.toLowerCase()]!);
+    if (
+      key.toLowerCase() === "authmechanism" &&
+      !["SCRAM-SHA-1", "SCRAM-SHA-256", "PLAIN"].includes(value.toUpperCase())
+    )
+      return invalid(
+        `Helix signs in with a user and password (SCRAM, or PLAIN for LDAP); authMechanism ${value} isn't supported`,
+      );
+  }
+  // The password field wins over the string's.
+  const secret = raw.password || u.password;
+  if (u.user && !secret) return invalid(`enter the password of user ${u.user}`);
+  if (!u.user && secret)
+    return invalid(
+      "add the user to the connection string, as mongodb://user@host, or leave the password blank for a server without sign-in",
+    );
+  const list = (v?: string[]) => [
+    ...new Set((v || []).map((x) => x.trim()).filter(Boolean)),
+  ];
+  let databases = list(raw.databases);
+  if (!databases.length && u.database) databases = [u.database];
+  const tables = list(raw.tables);
+  for (const t of tables) {
+    const [db, coll] = [t.split(".")[0]!, t.slice(t.indexOf(".") + 1)];
+    if (!t.includes(".") || !coll)
+      return invalid(`name collection ${t} as DATABASE.COLLECTION`);
+    if (databases.length && !databases.includes(db))
+      return invalid(
+        `collection ${t} is in database ${db}, which is not chosen`,
+      );
+  }
+  const cursorFields: Record<string, string> = {};
+  for (const [table, field] of Object.entries(raw.cursorFields || {})) {
+    const t = table.trim(),
+      f = field.trim();
+    if (!t || !f) continue;
+    if (tables.length && !tables.includes(t))
+      return invalid(
+        `cursor field ${f} names collection ${t}, which is not chosen`,
+      );
+    if (/[.$]/.test(f))
+      return invalid(`cursor field ${f} of ${t}: name a top-level field`);
+    cursorFields[t] = f;
+  }
+  const sampleSize = raw.sampleSize || 1000;
+  if (sampleSize < 100 || sampleSize > 10000)
+    return invalid("the sample size must be between 100 and 10000 documents");
+  const tls = u.options.get("tls") ?? u.options.get("ssl");
+  if (raw.ca?.trim() && !(tls === "true" || (u.srv && tls !== "false")))
+    return invalid(
+      "a CA certificate needs TLS; add tls=true to the connection string",
+    );
+  // Stored without the password, with only the options Foundry reads.
+  const kept = new URLSearchParams(
+    MONGO_KEPT.flatMap((k) => {
+      const v = [...u.options].find(
+        ([key]) => key.toLowerCase() === k.toLowerCase(),
+      )?.[1];
+      return v === undefined ? [] : [[k, v] as [string, string]];
+    }),
+  ).toString();
+  const connectionString = `${u.srv ? "mongodb+srv" : "mongodb"}://${u.user ? encodeURIComponent(u.user) + "@" : ""}${u.hosts.join(",")}/${u.database}${kept ? "?" + kept : ""}`;
+  return {
+    kind: "mongodb",
+    settings: {
+      mongodb: {
+        connectionString,
+        ...(databases.length ? { databases } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorFields).length ? { cursorFields } : {}),
+        sampleSize,
+        ...(raw.ca?.trim() ? { ca: raw.ca.trim() } : {}),
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+// MongoDB's words (connector/mongodb.go): a password containing "bad" is a
+// sign-in it refuses, one containing "noread" may not read orders and events,
+// a private host is refused, a host containing "standalone" is a server
+// without change streams, a database other than shop holds nothing the user
+// can read, and orders' status holds strings and numbers, read as text.
+function discoverMongoDB(
+  s: MongoDBConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const u = mongoURI(s.connectionString || "")!;
+  if (u.hosts.some((h) => PRIVATE_HOST.test(h)))
+    return invalid(
+      "a host of this deployment is not on the public internet; Helix can only reach public hosts (Atlas: use the public connection string, not a private endpoint's)",
+    );
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        "MongoDB refused the sign-in; check the user, the password and the authSource (the database the user was made in, usually admin), then test again",
+      ),
+      rejected: true,
+    };
+  const databases = s.databases?.length ? [...s.databases].sort() : ["shop"],
+    noread = secret.includes("noread"),
+    unavailable: string[] = [];
+  const tables: ConnectorTable[] = [];
+  for (const db of databases) {
+    if (db !== "shop") {
+      unavailable.push(
+        `${db}: no collection the user can read; check the database's name and that the user has the read role on it`,
+      );
+      continue;
+    }
+    for (const c of mongoShop) {
+      const name = `shop.${c.name}`;
+      if (s.tables?.length && !s.tables.includes(name)) continue;
+      if (noread && c.name !== "customers") {
+        unavailable.push(
+          `${name}: the user may not read it; grant it the read role on shop`,
+        );
+        continue;
+      }
+      tables.push({
+        name,
+        columns: c.columns,
+        primaryKey: ["_id"],
+        estimatedRows: String(c.rows),
+        preview: c.preview.map((r) => JSON.stringify(r)),
+      });
+    }
+    if (!s.tables?.length || s.tables.includes("shop.big_customers"))
+      unavailable.push(
+        "shop.big_customers: a view; Helix reads collections, so choose the ones it is built on",
+      );
+  }
+  for (const t of s.tables || [])
+    if (
+      !tables.some((x) => x.name === t) &&
+      !unavailable.some((x) => x.startsWith(t + ":"))
+    )
+      return invalid(
+        `collection "${t}" is not in this deployment, or the user cannot read it`,
+      );
+  for (const [t, f] of Object.entries(s.cursorFields || {})) {
+    const table = tables.find((x) => x.name === t);
+    if (!table) {
+      if (unavailable.some((x) => x.startsWith(t + ":"))) continue;
+      return invalid(
+        `cursor field ${f} names collection ${t}, which is not in this deployment`,
+      );
+    }
+    const type = table.columns?.find((c) => c.name === f)?.type;
+    if (!type)
+      return invalid(
+        `collection ${t} has no field ${f} in its sample to use as its cursor`,
+      );
+    if (!["date", "timestamp", "int", "long"].includes(type))
+      return invalid(
+        `cursor field ${f} of ${t} holds ${type}; choose a field holding dates, timestamps or integers`,
+      );
+  }
+  const standalone = u.hosts.some((h) => h.includes("standalone")),
+    warnings: string[] = [];
+  if (tables.some((t) => t.name === "shop.orders"))
+    warnings.push(
+      `in the ${s.sampleSize || 1000} documents sampled per collection, shop.orders.status holds string, int; such a field is read as text`,
+    );
+  const unfollowed = tables.filter((t) => !s.cursorFields?.[t.name]).length;
+  if (standalone && unfollowed)
+    warnings.push(
+      `this is a standalone server, which has no change streams, so ${unfollowed} collections without a cursor field are read in full on every sync: run it as a replica set, or give large collections a cursor field`,
+    );
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
 }
 
 // ---------------------------------------------------------------- S3
@@ -3390,11 +7060,15 @@ export function prepare(
   // sign-in has (no Google subject; PostHog US Cloud only).
   signIn = false,
 ): Source | SourceError {
-  const c = (config || {}) as Partial<Record<ConnectorKindName, any>>;
-  const set = kinds.map((k) => k.name).filter((k) => c[k] !== undefined);
+  const c = (config || {}) as Partial<Record<string, any>>;
+  // protojson names sharepoint_server's field sharepointServer, sap_hana's
+  // sapHana.
+  const field = (k: ConnectorKindName) =>
+    k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+  const set = kinds.map((k) => k.name).filter((k) => c[field(k)] !== undefined);
   if (set.length !== 1) return invalid("config is required");
   const kind = set[0]!,
-    raw = c[kind] || {};
+    raw = c[field(kind)] || {};
   switch (kind) {
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
@@ -3587,6 +7261,74 @@ export function prepare(
         return invalid("enter an Attio access token (64 characters)");
       return { kind, settings: { attio: {} }, secret: token, workspaceId };
     }
+    case "hubspot": {
+      if (signIn) return signedIn(kind, { hubspot: {} }, workspaceId);
+      // hubspot.go's check: pat-, a region (two letters and a digit), then
+      // 36 characters.
+      const token = String(raw.apiKey || "").trim();
+      if (!/^pat-[a-z]{2}[0-9]-[0-9A-Za-z-]{36}$/.test(token))
+        return invalid(
+          "enter a HubSpot service key or private app access token (pat-…)",
+        );
+      return { kind, settings: { hubspot: {} }, secret: token, workspaceId };
+    }
+    case "salesforce": {
+      // salesforce.go's checks: an https My Domain under my.salesforce.com
+      // (or .mil), its host alone, and a key and secret of at most 255
+      // characters with no space or control character.
+      const domain = String(raw.myDomain || "").trim(),
+        url = URL.canParse(
+          domain.includes("://") ? domain : `https://${domain}`,
+        )
+          ? new URL(domain.includes("://") ? domain : `https://${domain}`)
+          : undefined,
+        host = url?.hostname || "",
+        suffix = [".my.salesforce.com", ".my.salesforce.mil"].find((x) =>
+          host.endsWith(x),
+        );
+      if (
+        !url ||
+        url.protocol !== "https:" ||
+        url.username ||
+        url.port ||
+        url.search ||
+        url.hash ||
+        url.pathname.replace(/\//g, "")
+      )
+        return invalid(
+          "enter the org's My Domain URL, such as https://acme.my.salesforce.com",
+        );
+      if (!suffix)
+        return invalid(
+          "enter the org's My Domain URL, which ends in .my.salesforce.com (Setup › My Domain), not its lightning.force.com address",
+        );
+      const name = host.slice(0, -suffix.length);
+      if (
+        !name ||
+        name
+          .split(".")
+          .some((label) => !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label))
+      )
+        return invalid(
+          "enter the org's My Domain URL, such as https://acme.my.salesforce.com",
+        );
+      const token = (v: string) =>
+        !!v && v.length <= 255 && !/[\s\p{Cc}]/u.test(v);
+      const consumerKey = String(raw.consumerKey || "").trim(),
+        secret = String(raw.consumerSecret || "").trim();
+      if (!token(consumerKey))
+        return invalid("enter the External Client App's consumer key");
+      if (!token(secret))
+        return invalid("enter the External Client App's consumer secret");
+      return {
+        kind,
+        settings: {
+          salesforce: { myDomain: `https://${host}`, consumerKey },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "notion": {
       if (signIn) return signedIn(kind, { notion: {} }, workspaceId);
       const token = String(raw.token || "").trim();
@@ -3626,10 +7368,11 @@ export function prepare(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const s = prepareDatabase(kind, raw);
       if ("code" in s) return s;
-      const settings = kind === "postgres" ? { postgres: s } : { mysql: s };
+      const settings = { [kind]: s } as ConnectorConfig;
       return {
         kind,
         settings,
@@ -3637,8 +7380,524 @@ export function prepare(
         workspaceId,
       };
     }
+    case "oracle": {
+      const password = String(raw.password || ""),
+        s = prepareOracle(raw, password);
+      if ("code" in s) return s;
+      return { kind, settings: { oracle: s }, secret: password, workspaceId };
+    }
+    case "sap_hana": {
+      // As connector/sap_hana.go's Prepare: the host may be pasted as SAP
+      // HANA Cloud Central's SQL endpoint, host:port, and names fold as SAP
+      // HANA folds them.
+      const text = (v: unknown) => String(v || "").trim(),
+        name = (n: string) =>
+          n.length >= 2 && n.startsWith('"') && n.endsWith('"')
+            ? n.slice(1, -1).replaceAll('""', '"')
+            : /^[A-Za-z_][A-Za-z0-9_#$]*$/.test(n)
+              ? n.toUpperCase()
+              : n,
+        table = (t: string) => {
+          const dot = t.indexOf(".");
+          return dot < 0
+            ? t
+            : name(t.slice(0, dot)) + "." + name(t.slice(dot + 1));
+        },
+        list = (v: unknown, fold: (n: string) => string) => [
+          ...new Set(
+            ((v as string[]) || []).map((n) => fold(text(n))).filter(Boolean),
+          ),
+        ];
+      let host = text(raw.host),
+        port = Number(raw.port) || 0;
+      const endpoint = /^(.+):(\d+)$/.exec(host);
+      if (endpoint && !host.includes("::")) {
+        const named = Number(endpoint[2]);
+        if (port && port !== named)
+          return invalid(
+            `the host names port ${named} but the port is ${port}; give one`,
+          );
+        [host, port] = [endpoint[1]!, named];
+      }
+      if (!host || /[/\s@]/.test(host) || host.includes(":"))
+        return invalid(
+          "enter the SQL endpoint's host, such as the one SAP HANA Cloud Central's Copy SQL Endpoint gives",
+        );
+      const user = text(raw.user);
+      if (!user) return invalid("enter the database user");
+      if (!raw.password) return invalid("enter the database user's password");
+      port ||= 443;
+      if (port < 1 || port > 65535)
+        return invalid("the SQL port must be between 1 and 65535");
+      if (raw.disableTls && /\.hanacloud\.ondemand\.com$/i.test(host))
+        return invalid(
+          "SAP HANA Cloud takes TLS connections only; choose Require TLS",
+        );
+      const ca = raw.disableTls ? "" : String(raw.ca || "");
+      if (ca && !ca.includes("-----BEGIN CERTIFICATE-----"))
+        return invalid("the CA certificate is not a PEM certificate");
+      const schemas = list(raw.schemas, name),
+        tables = list(raw.tables, table);
+      for (const t of tables) {
+        const [schema, rest] = [t.split(".")[0]!, t.slice(t.indexOf(".") + 1)];
+        if (!t.includes(".") || !schema || !rest)
+          return invalid(`name table ${t} as SCHEMA.TABLE`);
+        if (schemas.length && !schemas.includes(schema))
+          return invalid(
+            `table ${t} is in schema ${schema}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [t, c] of Object.entries(raw.cursorColumns || {})) {
+        const [tt, cc] = [table(text(t)), name(text(c))];
+        if (!tt || !cc) continue;
+        if (!tt.includes("."))
+          return invalid(
+            `name cursor column ${cc}'s table ${tt} as SCHEMA.TABLE`,
+          );
+        if (tables.length && !tables.includes(tt))
+          return invalid(
+            `cursor column ${cc} names table ${tt}, which is not chosen`,
+          );
+        cursorColumns[tt] = cc;
+      }
+      return {
+        kind,
+        settings: {
+          sapHana: {
+            host,
+            port,
+            user,
+            ...(schemas.length ? { schemas } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(raw.disableTls ? { disableTls: true } : {}),
+            ...(ca ? { ca } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        // Sent byte for byte, as a database password.
+        secret: String(raw.password),
+        workspaceId,
+      };
+    }
+    case "snowflake": {
+      // As connector/snowflake.go's Prepare: the account may be pasted as
+      // its URL, and the key must be unencrypted PKCS#8.
+      const account = String(raw.account || "")
+          .trim()
+          .toLowerCase()
+          .replace(/\/$/, "")
+          .replace(/^https:\/\//, "")
+          .replace(/\.snowflakecomputing\.com$/, ""),
+        key = String(raw.privateKey || "").trim(),
+        text = (v: unknown) => String(v || "").trim(),
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(text).filter(Boolean)),
+        ];
+      if (
+        !/^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9-]+)*$/.test(
+          account,
+        )
+      )
+        return invalid(
+          "enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)",
+        );
+      if (!text(raw.user)) return invalid("enter the Snowflake user");
+      if (!text(raw.warehouse))
+        return invalid("enter the warehouse the reads run on");
+      if (!text(raw.database)) return invalid("enter the database to read");
+      if (key.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+        return invalid(
+          "the private key is encrypted; make an unencrypted one with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (key.startsWith("-----BEGIN RSA PRIVATE KEY-----"))
+        return invalid(
+          "the private key must be PKCS#8 (BEGIN PRIVATE KEY); convert it with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (!key.startsWith("-----BEGIN PRIVATE KEY-----"))
+        return invalid(
+          "paste the private key in PEM, from -----BEGIN PRIVATE KEY----- to -----END PRIVATE KEY-----",
+        );
+      const schemas = list(raw.schemas),
+        tables = list(raw.tables);
+      for (const t of tables) {
+        const schema = t.split(".")[0]!;
+        if (!t.includes(".") || !schema || t.endsWith("."))
+          return invalid(`name table ${t} as SCHEMA.TABLE`);
+        if (schemas.length && !schemas.includes(schema))
+          return invalid(
+            `table ${t} is in schema ${schema}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        if (!text(table) || !text(column)) continue;
+        if (tables.length && !tables.includes(text(table)))
+          return invalid(
+            `cursor column ${text(column)} names table ${text(table)}, which is not chosen`,
+          );
+        cursorColumns[text(table)] = text(column);
+      }
+      return {
+        kind,
+        settings: {
+          snowflake: {
+            account,
+            user: text(raw.user),
+            ...(text(raw.role) ? { role: text(raw.role) } : {}),
+            warehouse: text(raw.warehouse),
+            database: text(raw.database),
+            ...(schemas.length ? { schemas } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        secret: key,
+        workspaceId,
+      };
+    }
+    case "bigquery": {
+      // As connector/bigquery.go's Prepare: an empty project is the key's;
+      // a dataset or table pasted with its project drops it.
+      const key = String(raw.serviceAccountKey || "").trim();
+      if (!serviceAccount(key))
+        return invalid(
+          "paste the service account's JSON key (IAM & Admin › Service accounts › Keys › Add key › Create new key › JSON)",
+        );
+      const keyProject = String(
+          (JSON.parse(key) as { project_id?: unknown }).project_id || "",
+        ),
+        project =
+          String(raw.project || "")
+            .trim()
+            .toLowerCase() || keyProject,
+        bare = (v: string) => {
+          const t = v.trim();
+          for (const sep of [".", ":"])
+            if (t.startsWith(project + sep)) return t.slice(project.length + 1);
+          return t;
+        },
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(bare).filter(Boolean)),
+        ];
+      if (
+        !/^([a-z0-9][a-z0-9.-]*[a-z0-9]:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(
+          project,
+        )
+      )
+        return invalid(
+          "enter the project ID that holds the datasets, such as my-project-123 (the project picker in the Google Cloud console shows it)",
+        );
+      const datasets = list(raw.datasets),
+        tables = list(raw.tables);
+      for (const d of datasets)
+        if (!/^[A-Za-z0-9_]{1,1024}$/.test(d))
+          return invalid(
+            `dataset ${d}: a dataset ID has only letters, digits and underscores, and is in project ${project}`,
+          );
+      for (const t of tables) {
+        const [dataset, ...rest] = t.split("."),
+          name = rest.join(".");
+        if (
+          !/^[A-Za-z0-9_]{1,1024}$/.test(dataset!) ||
+          !name ||
+          [...name].some((c) => c === "`" || c === "\\" || c < " ")
+        )
+          return invalid(`name table ${t} as DATASET.TABLE`);
+        if (datasets.length && !datasets.includes(dataset!))
+          return invalid(
+            `table ${t} is in dataset ${dataset}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        const [t, col] = [bare(table), String(column || "").trim()];
+        if (!t || !col) continue;
+        if (tables.length && !tables.includes(t))
+          return invalid(
+            `cursor column ${col} names table ${t}, which is not chosen`,
+          );
+        cursorColumns[t] = col;
+      }
+      return {
+        kind,
+        settings: {
+          bigquery: {
+            project,
+            ...(datasets.length ? { datasets } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        secret: key,
+        workspaceId,
+      };
+    }
+    case "clickhouse": {
+      // As connector/clickhouse.go's Prepare: the host may be pasted as a
+      // URL (its scheme sets TLS, its port the port) or as host:port.
+      const text = (v: unknown) => String(v || "").trim(),
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(text).filter(Boolean)),
+        ];
+      let host = text(raw.host),
+        port = Number(raw.port) || 0,
+        disableTls = !!raw.disableTls;
+      if (host.includes("://")) {
+        let u: URL;
+        try {
+          u = new URL(host);
+        } catch {
+          return invalid(
+            "enter the ClickHouse server's host name, or its https:// URL",
+          );
+        }
+        if (!["https:", "http:"].includes(u.protocol) || !u.hostname)
+          return invalid(
+            "enter the ClickHouse server's host name, or its https:// URL",
+          );
+        host = u.hostname;
+        disableTls ||= u.protocol === "http:";
+        if (!port && u.port) port = Number(u.port);
+      } else if (/^[^:]+:\d+$/.test(host) && !port) {
+        port = Number(host.split(":")[1]);
+        host = host.split(":")[0]!;
+      }
+      if (!host || /[/\s@?#[\]:]/.test(host))
+        return invalid("enter the ClickHouse server's host name or IP address");
+      if (!text(raw.user)) return invalid("enter the ClickHouse user");
+      if (!raw.password) return invalid("enter the ClickHouse user's password");
+      port ||= disableTls ? 8123 : 8443;
+      if (port < 1 || port > 65535)
+        return invalid("the port must be between 1 and 65535");
+      if (raw.ca && !String(raw.ca).includes("-----BEGIN CERTIFICATE-----"))
+        return invalid("the CA certificate is not a PEM certificate");
+      const databases = list(raw.databases),
+        tables = list(raw.tables);
+      const system = databases.find((d) =>
+        ["system", "INFORMATION_SCHEMA", "information_schema"].includes(d),
+      );
+      if (system)
+        return invalid(
+          `${system} is ClickHouse's own database; choose the databases that hold your tables`,
+        );
+      const checkTable = (t: string) => {
+        const [db, ...rest] = t.split(".");
+        if (!db || !rest.join("."))
+          return invalid(`name table ${t} as DATABASE.TABLE`);
+        if (databases.length && !databases.some((d) => t.startsWith(d + ".")))
+          return invalid(
+            `table ${t} is in database ${db}, which is not chosen`,
+          );
+      };
+      for (const t of tables) {
+        const bad = checkTable(t);
+        if (bad) return bad;
+      }
+      const named = (table: string, what: string) =>
+        checkTable(table) ||
+        (tables.length && !tables.includes(table)
+          ? invalid(`${what} names table ${table}, which is not chosen`)
+          : undefined);
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        if (!text(table) || !text(column)) continue;
+        const bad = named(text(table), `cursor column ${text(column)}`);
+        if (bad) return bad;
+        cursorColumns[text(table)] = text(column);
+      }
+      const keyColumns: Record<string, { columns: string[] }> = {};
+      for (const [table, key] of Object.entries(
+        (raw.keyColumns || {}) as Record<string, { columns?: string[] }>,
+      )) {
+        const columns = list(key.columns);
+        if (!text(table) || !columns.length) continue;
+        const bad = named(text(table), `key columns ${columns.join(", ")}`);
+        if (bad) return bad;
+        keyColumns[text(table)] = { columns };
+      }
+      return {
+        kind,
+        settings: {
+          clickhouse: {
+            host,
+            port,
+            user: text(raw.user),
+            ...(databases.length ? { databases } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(disableTls ? { disableTls: true } : {}),
+            ...(raw.ca ? { ca: String(raw.ca) } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+            ...(Object.keys(keyColumns).length ? { keyColumns } : {}),
+          },
+        },
+        // Kept byte for byte, as a database's password.
+        secret: String(raw.password),
+        workspaceId,
+      };
+    }
     case "s3":
       return prepareS3(raw, workspaceId);
+    case "redshift":
+      return prepareRedshift(raw, workspaceId);
+    case "databricks":
+      return prepareDatabricks(raw, workspaceId);
+    case "mongodb":
+      return prepareMongoDB(raw, workspaceId);
+    case "atlassian":
+      return prepareAtlassian(raw, workspaceId);
+    case "microsoft365": {
+      // microsoft365.go's checks: a client secret's value, a tenant's GUID or
+      // domain, the app's GUID, and each site as its address or Graph id.
+      const secret = String(raw.clientSecret || "").trim(),
+        tenantId = String(raw.tenantId || "")
+          .trim()
+          .toLowerCase(),
+        clientId = String(raw.clientId || "")
+          .trim()
+          .toLowerCase(),
+        guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      if (
+        secret.length < 16 ||
+        secret.length > 256 ||
+        /[^\x21-\x7e]/.test(secret)
+      )
+        return invalid(
+          "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+        );
+      if (
+        !guid.test(tenantId) &&
+        !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+          tenantId,
+        )
+      )
+        return invalid(
+          "enter the directory (tenant) ID from the app registration's Overview",
+        );
+      if (!guid.test(clientId))
+        return invalid(
+          "enter the application (client) ID from the app registration's Overview",
+        );
+      const sites: string[] = [];
+      for (const given of (raw.sites || []) as string[]) {
+        const site = String(given).trim().toLowerCase();
+        let normal = "";
+        if (
+          /^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$/.test(
+            site,
+          )
+        )
+          normal = site;
+        else {
+          const u = URL.canParse(site) ? new URL(site) : undefined;
+          if (u?.hostname.endsWith("-my.sharepoint.com"))
+            return invalid(
+              `"${given}" is a OneDrive; read OneDrive instead of naming it as a site`,
+            );
+          if (
+            u?.protocol === "https:" &&
+            u.hostname.endsWith(".sharepoint.com") &&
+            !u.port &&
+            !u.search &&
+            !u.hash &&
+            !u.username &&
+            !u.pathname.includes(":")
+          )
+            normal = `https://${u.hostname}${u.pathname.replace(/\/+$/, "")}`;
+        }
+        if (!normal)
+          return invalid(
+            `enter each site as its address, such as https://contoso.sharepoint.com/sites/sales, or its Graph site id ("${given}" is neither)`,
+          );
+        if (!sites.includes(normal)) sites.push(normal);
+      }
+      if (sites.length > 100)
+        return invalid(
+          "name at most 100 sites, or none to read every site the app may",
+        );
+      return {
+        kind,
+        settings: {
+          microsoft365: {
+            tenantId,
+            clientId,
+            sites,
+            oneDrive: !!raw.oneDrive,
+            ...(raw.teams ? { teams: true } : {}),
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
+    case "powerbi": {
+      // powerbi.go's checks: a client secret's value, a tenant's GUID or
+      // domain, the app's GUID, and each workspace as its ID or address.
+      const secret = String(raw.clientSecret || "").trim(),
+        tenantId = String(raw.tenantId || "")
+          .trim()
+          .toLowerCase(),
+        clientId = String(raw.clientId || "")
+          .trim()
+          .toLowerCase(),
+        guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      if (
+        secret.length < 16 ||
+        secret.length > 256 ||
+        /[^\x21-\x7e]/.test(secret)
+      )
+        return invalid(
+          "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+        );
+      if (
+        !guid.test(tenantId) &&
+        !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+          tenantId,
+        )
+      )
+        return invalid(
+          "enter the directory (tenant) ID from the app registration's Overview",
+        );
+      if (!guid.test(clientId))
+        return invalid(
+          "enter the application (client) ID from the app registration's Overview",
+        );
+      const workspaces: string[] = [];
+      for (const given of (raw.workspaces || []) as string[]) {
+        let id = String(given).trim().toLowerCase();
+        const address = /\/groups\/([0-9a-f-]{36})(\/|$|\?)/.exec(id);
+        if (address && id.startsWith("https://")) id = address[1];
+        if (!guid.test(id))
+          return invalid(
+            `enter each workspace as its ID, or its address in Power BI (https://app.powerbi.com/groups/<ID>/…); "${given}" is neither`,
+          );
+        if (!workspaces.includes(id)) workspaces.push(id);
+      }
+      if (workspaces.length > 100)
+        return invalid(
+          "name at most 100 workspaces, or none to read every workspace the app is in",
+        );
+      const tables = [
+        ...new Set(
+          ((raw.tables || []) as string[])
+            .map((t) => String(t).trim())
+            .filter(Boolean),
+        ),
+      ];
+      return {
+        kind,
+        settings: {
+          powerbi: {
+            tenantId,
+            clientId,
+            workspaces,
+            ...(tables.length ? { tables } : {}),
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "events": {
       // A description and a text field, each only when sent (null is not
       // sent, as protojson reads it), so an update that leaves one out
@@ -3660,6 +7919,25 @@ export function prepare(
         if (problem) return invalid(problem);
       }
       return { kind, settings: { events }, secret: "", workspaceId };
+    }
+    case "sharepoint_server": {
+      // A description alone: its Helix Gateway pushes with send tokens.
+      if (raw.apiKey !== undefined)
+        return invalid(
+          "a SharePoint Server connection takes no key: its Helix Gateway sends with a send token",
+        );
+      const description = String(raw.description || "").trim(),
+        n = [...description].length;
+      if (n > MAX_EVENT_DESCRIPTION)
+        return invalid(
+          `a description holds at most ${MAX_EVENT_DESCRIPTION} characters; this one holds ${n}`,
+        );
+      return {
+        kind,
+        settings: { sharepointServer: { description } },
+        secret: "",
+        workspaceId,
+      };
     }
   }
 }
@@ -3688,13 +7966,70 @@ export function discover(
       },
       settings: s,
     };
-  if ("postgres" in s || "mysql" in s) {
-    const kind = "postgres" in s ? "postgres" : "mysql",
-      d = discoverDatabase(
-        kind,
-        "postgres" in s ? s.postgres : s.mysql,
-        src.secret,
-      );
+  // Nothing to dial: one table of the documents its gateway pushed.
+  if ("sharepointServer" in s)
+    return {
+      discovery: {
+        tables: [
+          { name: "documents", columns: [], primaryKey: ["external_id"] },
+        ],
+      },
+      settings: s,
+    };
+  if ("snowflake" in s) {
+    const d = discoverSnowflake(s.snowflake, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("oracle" in s) {
+    const d = discoverOracle(s.oracle, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("redshift" in s) {
+    const d = discoverRedshift(src, s.redshift);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("databricks" in s) {
+    const d = discoverDatabricks(s.databricks, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("sapHana" in s) {
+    const d = discoverSapHana(s.sapHana, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("bigquery" in s) {
+    const d = discoverBigQuery(s.bigquery, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("clickhouse" in s) {
+    const d = discoverClickHouse(s.clickhouse, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  // Discover decides whether change streams follow it (a deployment that
+  // isn't a standalone server), as the backend's does.
+  if ("mongodb" in s) {
+    const d = discoverMongoDB(s.mongodb, src.secret);
+    if ("code" in d) return d;
+    const standalone = mongoURI(s.mongodb.connectionString || "")!.hosts.some(
+      (h) => h.includes("standalone"),
+    );
+    return {
+      discovery: d,
+      settings: {
+        mongodb: {
+          ...s.mongodb,
+          ...(standalone ? {} : { changeStreams: true }),
+        },
+      },
+    };
+  }
+  const db = databaseOf(s);
+  if (db) {
+    const kind = databaseKinds.find((k) => k in s)!,
+      d = discoverDatabase(kind, db, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("atlassian" in s) {
+    const d = discoverAtlassian(src, s.atlassian);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
@@ -3717,6 +8052,13 @@ export function discover(
             databuddy:
               "Databuddy rejected this key; check it and enter it again",
             attio: "Attio rejected this token; check it and enter it again",
+            hubspot: "HubSpot rejected this token; check it and enter it again",
+            salesforce:
+              "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
+            microsoft365:
+              "Microsoft rejected this client secret; check it and paste it again",
+            powerbi:
+              "Microsoft rejected this client secret; check it and paste it again",
           } as Partial<Record<ConnectorKindName, string>>
         )[src.kind]!,
       ),
@@ -3919,6 +8261,75 @@ export function discover(
       settings: s,
     };
   }
+  if ("hubspot" in s)
+    return { discovery: discoverHubSpot(src.secret), settings: s };
+  if ("salesforce" in s) {
+    if (s.salesforce.consumerKey?.includes("norunas"))
+      return {
+        ...refused(
+          "Salesforce refused the client credentials flow (no client credentials user enabled); enable it on the External Client App, choose its Run As user, and use the org's My Domain URL",
+        ),
+        rejected: true,
+      };
+    if (src.secret.includes("limit"))
+      return refused(
+        "this Salesforce org has used 13500 of its 15000 API requests of the last 24 hours; Helix leaves the last 10% to your other integrations and will retry",
+      );
+    return { discovery: discoverSalesforce(src.secret), settings: s };
+  }
+  if ("microsoft365" in s) {
+    const m = s.microsoft365,
+      selected = src.secret.includes("selected") && !m.sites?.length,
+      missing = (m.sites || []).find((site) => site.includes("missing"));
+    if (m.tenantId?.includes("missing"))
+      return refused(
+        `Microsoft has no tenant ${m.tenantId}; check the directory (tenant) ID`,
+      );
+    if (missing)
+      return refused(
+        `the app can't read site ${missing}: check its address, and grant the app Sites.Read.All, or Sites.Selected with read access to it`,
+      );
+    if (m.oneDrive && src.secret.includes("nousers"))
+      return refused(
+        "reading OneDrive needs the User.Read.All application permission, to list the users whose OneDrives it reads; grant it, or turn OneDrive off",
+      );
+    const unreadable = (name: string) =>
+      selected && ["sites", "drives", "files", M365_LIST].includes(name)
+        ? "needs Sites.Read.All to list every site; with Sites.Selected, name the sites it was granted"
+        : m365Needs[name] && src.secret.includes(m365Needs[name][0])
+          ? `needs ${m365Needs[name][1]}`
+          : "";
+    // microsoft365_teams.go's discoverTeams: with Teams on, the app must
+    // list the teams, and a test warns of the teams and private channels
+    // its Teams package isn't in.
+    if (m.teams && src.secret.includes("noteams"))
+      return refused(
+        "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+      );
+    const discovery = apiDiscovery(
+      [
+        ...m365Objects.filter((o) => o.name !== M365_LIST || !selected),
+        ...(m.teams ? m365TeamsObjects : []),
+      ],
+      { ...m365ForeignKeys, ...(m.teams ? m365TeamsForeignKeys : {}) },
+      (name) => !unreadable(name),
+      unreadable,
+    );
+    if (!discovery.tables?.length)
+      return refused(
+        "the app may read none of the tenant's sites, users or groups; grant it Sites.Read.All, User.Read.All and GroupMember.Read.All with admin consent, then test again",
+      );
+    if (m.teams && src.secret.includes("noinstall"))
+      discovery.warnings = [
+        "The Helix Foundry app isn't in team Support: add it to each team to read (the team's ••• › Manage team › Apps), then test again",
+        "The Helix Foundry app isn't in private or shared channel Sales › #Deals: add it to each private or shared channel to read (the channel's ••• › Manage channel › Apps), then test again",
+      ];
+    return { discovery, settings: s };
+  }
+  if ("powerbi" in s) {
+    const d = discoverPowerBI(s.powerbi, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -3953,9 +8364,9 @@ export function discover(
 }
 
 export function hint(src: Source) {
-  if (src.kind === "events") return "";
+  if (src.kind === "events" || src.kind === "sharepoint_server") return "";
   // The key's service account and its key id's last four characters.
-  if (src.kind === "google") {
+  if (src.kind === "google" || src.kind === "bigquery") {
     const k = serviceAccount(src.secret);
     return k ? `${k.client_email}…${k.private_key_id.slice(-4)}` : "…";
   }
@@ -3963,9 +8374,30 @@ export function hint(src: Source) {
     return src.secret.length < 12 ? "…" : "xoxb…" + src.secret.slice(-4);
   if (src.kind === "s3")
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
+  if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
   // An Attio token has no prefix: only its last four characters.
-  if (src.kind === "attio") return keyHint(src.secret, 0);
-  return src.kind === "postgres" || src.kind === "mysql"
+  if (src.kind === "attio" || src.kind === "hubspot")
+    return keyHint(src.secret, 0);
+  // A token's type (dapi, dose) and its last four characters.
+  if (src.kind === "databricks")
+    return /^(dapi|dose)/.test(src.secret) && src.secret.length >= 12
+      ? src.secret.slice(0, 4) + "…" + src.secret.slice(-4)
+      : keyHint(src.secret, 0);
+  if (src.kind === "mongodb")
+    return src.secret ? "password set" : "no password";
+  // The public key's fingerprint, as DESC USER shows it.
+  if (src.kind === "snowflake")
+    return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
+  // A consumer secret has no prefix either, nor an Atlassian API token.
+  if (src.kind === "salesforce" || src.kind === "atlassian")
+    return keyHint(src.secret, 0);
+  // A client secret's first three characters, as Entra shows it.
+  if (src.kind === "microsoft365" || src.kind === "powerbi")
+    return src.secret.length < 16 ? "…" : src.secret.slice(0, 3) + "…";
+  return (databaseKinds as string[]).includes(src.kind) ||
+    src.kind === "oracle" ||
+    src.kind === "sap_hana" ||
+    src.kind === "clickhouse"
     ? "password set"
     : keyHint(
         src.secret,
@@ -4016,11 +8448,43 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   }
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
-  const db = "postgres" in s ? s.postgres : "mysql" in s ? s.mysql : undefined;
-  const chosen = db?.tables?.length ? new Set(db.tables) : undefined;
+  const db = databaseOf(s),
+    // A warehouse's or another table-choice kind's settings, whose tables
+    // scope the sync.
+    scoped =
+      db ??
+      (
+        [
+          "snowflake",
+          "oracle",
+          "redshift",
+          "databricks",
+          "sapHana",
+          "bigquery",
+          "clickhouse",
+          "mongodb",
+          "powerbi",
+        ] as const
+      )
+        .map((k) => (s as Partial<Record<typeof k, { tables?: string[] }>>)[k])
+        .find(Boolean);
+  const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
+  // A warehouse's tables: the shop's, as its catalog names their types.
+  const shops: Partial<Record<ConnectorKindName, DbTable[]>> = {
+    snowflake: snowflakeShop,
+    bigquery: bigqueryShop,
+    redshift: shop,
+    ...("databricks" in s && {
+      databricks: databricksShop(s.databricks.catalogs![0]!),
+    }),
+    clickhouse: clickhouseShop,
+    oracle: snowflakeShop,
+    sap_hana: sapHanaShop,
+  };
   const objects = db
     ? databaseTables(db)
-    : (
+    : (shops[src.kind] ??
+      (
         {
           stripe: stripeObjects,
           workos: workosObjects,
@@ -4034,13 +8498,36 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
           google: googleObjects,
           databuddy: databuddyObjects,
           attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+          salesforce: salesforceObjects.map((o) =>
+            object(o.name, "Id", [], o.rows),
+          ),
+          ...("atlassian" in s && {
+            atlassian: Object.values(
+              atlassianObjects(
+                (s.atlassian.projectKeys?.length
+                  ? ATLASSIAN_PROJECTS.filter((k) =>
+                      s.atlassian.projectKeys!.includes(k),
+                    )
+                  : ATLASSIAN_PROJECTS
+                ).length,
+                atlassianSpaces(s.atlassian),
+              ),
+            ).flat(),
+          }),
+          microsoft365: [...m365Objects, ...m365TeamsObjects],
+          powerbi: powerbiObjects(),
+          hubspot: hubspotTables(),
+          mongodb: mongoShop.map((c) =>
+            object(`shop.${c.name}`, "_id", [], c.rows),
+          ),
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
-      )[src.kind]!;
+      )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where
   // the app is in no channel.
   const days = "slack" in s ? slackDays(src, new Date().toISOString()) : [],
+    teamsDays = m365TeamsDays(src, new Date().toISOString()),
     counted: Record<string, number> =
       "slack" in s
         ? {
@@ -4048,7 +8535,20 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
             channel_days: days.length,
             ...(src.secret.includes("lonely") ? { channel_members: 0 } : {}),
           }
-        : {};
+        : "microsoft365" in s
+          ? {
+              // A thread's replies are rows too.
+              messages: teamsDays.reduce(
+                (n, d) =>
+                  n + d.threads.reduce((m, t) => m + 1 + t.replies.length, 0),
+                0,
+              ),
+              channel_days: teamsDays.length,
+              ...(src.secret.includes("noinstall")
+                ? { teams: 1, team_members: 4, channels: 2, channel_members: 0 }
+                : {}),
+            }
+          : {};
   const written = (found.discovery.tables || [])
     .filter((t) => !chosen || chosen.has(t.name))
     .map((t) => {

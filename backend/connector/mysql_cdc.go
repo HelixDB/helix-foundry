@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -228,34 +230,15 @@ func (k *mysqlKind) binlogChanges(ctx context.Context, s DatabaseSettings, src S
 	}
 	db := k.open(s, src.Secret)
 	defer db.Close()
-	names := make([]string, len(tables))
-	for i, t := range tables {
-		names[i] = t.Name
-	}
+	names := mysqlTableNames(tables)
 	columns, err := mysqlColumnsOf(ctx, db, s.Database, names)
 	if err != nil {
 		return nil, connectFailure(err)
 	}
-	r := &mysqlBinlogRead{db: db, database: s.Database, w: w, tables: map[string]*mysqlFollowed{}, maps: map[uint64]*mysqlMapped{}}
+	r := newMySQLKeyRead(db, s.Database, w, tables, columns)
 	selected := map[string]bool{}
 	for _, t := range tables {
-		f := &mysqlFollowed{name: t.Name, columns: columns[t.Name], pending: map[string]mysqlChangedKey{}}
-		r.tables[t.Name] = f
 		selected[t.Name] = true
-		if len(t.PrimaryKey) == 0 {
-			r.reset(f, "no primary key", "")
-			continue
-		}
-		for _, name := range t.PrimaryKey {
-			for _, c := range f.columns {
-				if c.Name == name && c.keyable() {
-					f.key = append(f.key, c)
-				}
-			}
-		}
-		if len(f.key) != len(t.PrimaryKey) {
-			r.reset(f, "key type", "")
-		}
 	}
 	target, err := mysqlBinlogStatus(ctx, db)
 	if err != nil {
@@ -492,8 +475,36 @@ func (k *mysqlKind) probeReplica(ctx context.Context, s DatabaseSettings, passwo
 
 // mysqlBinlogRead is one change read's state: the followed tables, the
 // binlog's table ids, and the keys each table changed.
+// newMySQLKeyRead starts a log read of tables, the binlog's or a VStream's:
+// each table is followed by its primary key, and one without a key whose
+// values the reader can turn into a full read's JSON is read in full.
+func newMySQLKeyRead(db queryer, database string, w ChangeWriter, tables []Table, columns map[string][]mysqlColumn) *mysqlBinlogRead {
+	r := &mysqlBinlogRead{db: db, database: database, w: w, tables: map[string]*mysqlFollowed{}, maps: map[uint64]*mysqlMapped{}}
+	for _, t := range tables {
+		f := &mysqlFollowed{name: t.Name, columns: columns[t.Name], pending: map[string]mysqlChangedKey{}}
+		r.tables[t.Name] = f
+		if len(t.PrimaryKey) == 0 {
+			r.reset(f, "no primary key", "")
+			continue
+		}
+		for _, name := range t.PrimaryKey {
+			for _, c := range f.columns {
+				if c.Name == name && c.keyable() {
+					f.key = append(f.key, c)
+				}
+			}
+		}
+		if len(f.key) != len(t.PrimaryKey) {
+			r.reset(f, "key type", "")
+		}
+	}
+	return r
+}
+
+// mysqlBinlogRead is one log read's state, the binlog's or a VStream's: the
+// followed tables and the keys that changed in each.
 type mysqlBinlogRead struct {
-	db        *sql.DB
+	db        queryer
 	database  string
 	w         ChangeWriter
 	tables    map[string]*mysqlFollowed
@@ -698,16 +709,14 @@ func (r *mysqlBinlogRead) flush(ctx context.Context, f *mysqlFollowed) error {
 	if f.reset || len(f.pending) == 0 {
 		return nil
 	}
-	names := make([]string, len(f.columns))
-	for i, c := range f.columns {
-		names[i] = c.Name
-	}
+	names := mysqlColumnNames(f.columns)
 	keyNames := make([]string, len(f.key))
 	for i, c := range f.key {
 		keyNames[i] = mysqlIdentifier(c.Name)
 	}
-	var chunk []string
-	fetch := func() error {
+	// fetch reads one chunk of keys; one refused as too large is fetched in halves.
+	var fetch func(chunk []string) error
+	fetch = func(chunk []string) error {
 		args := make([]any, 0, len(chunk)*len(f.key))
 		tuples := make([]string, len(chunk))
 		for i, id := range chunk {
@@ -734,6 +743,14 @@ func (r *mysqlBinlogRead) flush(ctx context.Context, f *mysqlFollowed) error {
 			found[id] = true
 			return r.w.UpsertJSON(f.name, row)
 		})
+		if mysqlTooLarge(err) && len(chunk) > 1 {
+			// Rows written before the refusal are written again: the last change to a key wins.
+			half := len(chunk) / 2
+			if err := fetch(chunk[:half]); err != nil {
+				return err
+			}
+			return fetch(chunk[half:])
+		}
 		if err != nil {
 			return fmt.Errorf("fetch changed rows of %s: %w", f.name, err)
 		}
@@ -744,19 +761,10 @@ func (r *mysqlBinlogRead) flush(ctx context.Context, f *mysqlFollowed) error {
 				}
 			}
 		}
-		chunk = chunk[:0]
 		return nil
 	}
-	for id := range f.pending {
-		chunk = append(chunk, id)
-		if len(chunk) == mysqlFetchKeys {
-			if err := fetch(); err != nil {
-				return err
-			}
-		}
-	}
-	if len(chunk) > 0 {
-		if err := fetch(); err != nil {
+	for chunk := range slices.Chunk(slices.Collect(maps.Keys(f.pending)), mysqlFetchKeys) {
+		if err := fetch(chunk); err != nil {
 			return err
 		}
 	}

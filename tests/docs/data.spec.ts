@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { textPdf } from "../../mock/pdf-text";
 import {
-  choose,
+  addData,
   dataTree,
   expect,
   explorer,
   file,
   mock,
+  pickKind,
   signIn,
   test,
   uploadCard,
@@ -24,13 +25,12 @@ import {
   videoPage,
 } from "./support";
 
-// docs: foundry/data (the Connectors explorer and overview, connect data,
+// docs: foundry/data (the Connectors pages and their panel, connect data,
 // sync it, read its tables, upload documents, API sources) and the
 // connectors reference. A document's page in Data is shot in loads.spec.ts,
 // once a load read it.
 
 const SYNCED = { timeout: 20_000 };
-const dialog = (page: Page) => page.locator("dialog[open]");
 const header = (page: Page) => page.locator(".hf-page-header");
 const CONTRACT = file(
   "contract.md",
@@ -100,21 +100,15 @@ const AGREEMENT = {
 };
 
 async function openPicker(page: Page) {
-  await page.goto("/data");
-  await page.getByRole("button", { name: "Add data" }).first().click();
-  await expect(dialog(page)).toHaveAttribute(
-    "aria-label",
-    "Where is your data?",
-  );
+  await page.goto("/data/new");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "New connector" }),
+  ).toBeVisible();
 }
 
-/** A second document set, created from documents/'s New set. */
+/** A second document set, created from the Documents panel's New set. */
 async function newSet(page: Page, name: string, description: string) {
-  await dataTree(page)
-    .getByRole("treeitem", { name: "Documents", exact: true })
-    .getByRole("button", { name: "New set" })
-    .first()
-    .click();
+  await explorer(page).getByRole("button", { name: "New set" }).click();
   const create = page.getByRole("dialog", { name: "New document set" });
   await create.getByLabel("Name").fill(name);
   await create.getByLabel("Description").fill(description);
@@ -124,27 +118,7 @@ async function newSet(page: Page, name: string, description: string) {
   ).toBeVisible();
 }
 
-/** A custom folder at the tree's root, holding `connection`. */
-async function folderWith(page: Page, name: string, connection: string) {
-  await explorer(page).getByRole("button", { name: "New folder" }).click();
-  const create = page.getByRole("dialog", { name: "New folder" });
-  await create.getByLabel("Name").fill(name);
-  await create.getByRole("button", { name: "Create folder" }).click();
-  await page
-    .getByRole("button", { name: `${connection} actions`, exact: true })
-    .click();
-  await page.getByRole("menuitem", { name: "Move to…" }).click();
-  const move = page.getByRole("dialog", { name: `Move ${connection}` });
-  await choose(move.getByLabel("Folder"), name);
-  await move.getByRole("button", { name: "Move" }).click();
-  await expect(
-    dataTree(page)
-      .getByRole("treeitem", { name, exact: true })
-      .getByRole("treeitem", { name: new RegExp(`^${connection},`) }),
-  ).toBeVisible();
-}
-
-test("data: the explorer and the overview", async ({ page }) => {
+test("data: the Connectors pages and the Documents panel", async ({ page }) => {
   await signIn(page);
   await uploadInData(page, [CONTRACT]);
   await shot(page, "data", "documents-uploaded", explorer(page));
@@ -155,27 +129,10 @@ test("data: the explorer and the overview", async ({ page }) => {
     "Minutes of each board meeting, with renewals and pricing decisions.",
   );
   await uploadInData(page, [MINUTES], "Board minutes");
-  await folderWith(page, "Finance", "Stripe");
-  await page.goto("/data");
-  await expect(page.getByRole("grid", { name: "Connections" })).toBeVisible();
   await expect(
     page.getByRole("list", { name: "Document sets" }).getByRole("listitem"),
   ).toHaveCount(2);
-  await shot(page, "data", "overview");
-
-  // A connection's menu: Move up, Move down and Move to….
-  await page
-    .getByRole("button", { name: "Shop database actions", exact: true })
-    .click();
-  await expect(page.getByRole("menuitem", { name: "Move to…" })).toBeVisible();
-  await page.waitForTimeout(300);
-  await shot(page, "data", "explorer-menu", {
-    x: 0,
-    y: 0,
-    width: 560,
-    height: 520,
-  });
-  await page.keyboard.press("Escape");
+  await shot(page, "data", "documents");
 
   // The same file again: it says where it is already.
   const chooser = page.waitForEvent("filechooser");
@@ -183,10 +140,18 @@ test("data: the explorer and the overview", async ({ page }) => {
     .getByRole("button", { name: "Upload documents" })
     .click();
   await (await chooser).setFiles([CONTRACT]);
-  await expect(uploadCard(page, "contract.md")).toContainText(
-    "Already uploaded",
-  );
+  // The panel lists both uploads: the first card, and this one.
+  await expect(
+    uploadCard(page, "contract.md").filter({ hasText: "Already uploaded" }),
+  ).toBeVisible();
   await shot(page, "data", "upload-duplicate", explorer(page));
+
+  await page.goto("/data");
+  await expect(page.getByRole("grid", { name: "Connections" })).toBeVisible();
+  await shot(page, "data", "overview");
+  await page.goto("/data/databases");
+  await expect(page.getByRole("grid", { name: "Connections" })).toBeVisible();
+  await shot(page, "data", "databases");
 });
 
 test("data: a CSV document's page", async ({ page }) => {
@@ -226,30 +191,25 @@ test("data: a PDF document's page, once its text is read", async ({ page }) => {
 test("data: connect Stripe, sync it and read a table", async ({ page }) => {
   await signIn(page);
   // Tall enough for every kind in the picker, the API source included.
-  await page.setViewportSize({ width: 1280, height: 1300 });
+  await page.setViewportSize({ width: 1280, height: 1500 });
   await openPicker(page);
   await expect(
-    dialog(page).getByRole("button", { name: "API source", exact: true }),
+    addData(page).getByRole("link", { name: "API source", exact: true }),
   ).toBeInViewport();
   await shot(page, "data", "add-data");
   await page.setViewportSize({ width: 1280, height: 800 });
-  await dialog(page)
-    .getByRole("button", { name: "Stripe", exact: true })
-    .click();
-  await dialog(page)
+  await pickKind(page, "Stripe");
+  await addData(page)
     .getByLabel("Restricted API key")
     .fill("rk_live_51DocsExampleKeyQx7m");
   await shot(page, "data", "stripe-form");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(
-    dialog(page).getByText("Stripe objects this key can read"),
+    addData(page).getByText("Stripe objects this key can read"),
   ).toBeVisible();
   await shot(page, "data", "stripe-tested");
 
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
   await expect(page).toHaveURL(/\/data\/connections\/conn_/);
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
@@ -271,6 +231,9 @@ test("data: each connector's form", async ({ page }) => {
     "Amazon S3": "s3",
     "Cal.com": "calcom",
     "Google Workspace": "google",
+    "SQL Server": "sqlserver",
+    "Microsoft 365": "microsoft365",
+    "Power BI": "powerbi",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -280,7 +243,29 @@ test("data: each connector's form", async ({ page }) => {
     ["Slack", { "Bot token": "xoxb-DocsExample" }],
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
+    ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
+    [
+      "Atlassian",
+      {
+        Site: "https://acme.atlassian.net",
+        "Account email": "foundry@acme.com",
+      },
+    ],
     ["Google Workspace", { "Acts as": "admin@example.com" }],
+    [
+      "Salesforce",
+      {
+        "My Domain URL": "https://acme.my.salesforce.com",
+        "Consumer key": "3MVG9DocsExample",
+      },
+    ],
+    [
+      "Microsoft 365",
+      {
+        "Directory (tenant) ID": "contoso.onmicrosoft.com",
+        "Application (client) ID": "00000000-0000-0000-0000-000000000000",
+      },
+    ],
     [
       "PostgreSQL",
       {
@@ -289,22 +274,92 @@ test("data: each connector's form", async ({ page }) => {
         Username: "foundry_readonly",
       },
     ],
+    [
+      "SQL Server",
+      {
+        Host: "sql.example.com",
+        Database: "app",
+        Username: "foundry_readonly",
+      },
+    ],
+    [
+      "Snowflake",
+      {
+        "Account identifier": "myorg-myaccount",
+        Username: "FOUNDRY",
+        Warehouse: "FOUNDRY_XS",
+        Database: "ANALYTICS",
+      },
+    ],
+    [
+      "Oracle",
+      {
+        Host: "db.example.com",
+        "Service name": "ORCLPDB1",
+        Username: "FOUNDRY",
+      },
+    ],
+    [
+      "Databricks",
+      {
+        "Workspace URL": "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        "SQL warehouse ID": "a1b2c3d4e5f67890",
+        "Client ID": "00000000-0000-0000-0000-000000000000",
+        Catalogs: "main",
+      },
+    ],
+    [
+      "SAP HANA",
+      {
+        Host: "abc.hana.prod-eu10.hanacloud.ondemand.com",
+        Username: "FOUNDRY",
+      },
+    ],
+    [
+      "BigQuery",
+      {
+        "Project ID (optional)": "acme-analytics",
+        "Datasets (optional)": "sales",
+      },
+    ],
+    [
+      "ClickHouse",
+      {
+        Host: "abc123.eu-west-1.aws.clickhouse.cloud",
+        Username: "foundry_reader",
+      },
+    ],
+    [
+      "MongoDB",
+      {
+        "Connection string":
+          "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+        "Databases (optional)": "shop",
+      },
+    ],
+    [
+      "Power BI",
+      {
+        "Directory (tenant) ID": "contoso.onmicrosoft.com",
+        "Application (client) ID": "00000000-0000-0000-0000-000000000000",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);
-    await dialog(page).getByRole("button", { name: kind, exact: true }).click();
+    await pickKind(page, kind);
     for (const [label, value] of Object.entries(fill))
-      await dialog(page).getByLabel(label, { exact: true }).fill(value);
+      await addData(page).getByLabel(label, { exact: true }).fill(value);
     await shot(page, "data", `${slug[kind] ?? kind.toLowerCase()}-form`);
   }
-  await dialog(page)
+  await addData(page)
     .getByLabel("Role ARN")
     .fill("arn:aws:iam::123456789012:role/helix-foundry");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(
-    dialog(page).getByText("The bucket is in eu-west-2."),
+    addData(page).getByText("The bucket is in eu-west-2."),
   ).toBeVisible();
-  await dialog(page)
+  await addData(page)
     .getByRole("group", { name: "orders" })
     .scrollIntoViewIfNeeded();
   await shot(page, "data", "s3-tested");
@@ -313,37 +368,34 @@ test("data: each connector's form", async ({ page }) => {
 test("data: an API source, its send panel and its page", async ({ page }) => {
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "API source", exact: true })
-    .click();
-  await dialog(page).getByLabel("Name").fill("Order lines");
-  await dialog(page)
+  await pickKind(page, "API source");
+  await addData(page).getByLabel("Name").fill("Order lines");
+  await addData(page)
     .getByLabel("Description (optional)")
     .fill(
       "One line of a customer’s order: what was bought, how many and for how much.",
     );
   await shot(page, "data", "api-source-form");
-  await dialog(page).getByRole("button", { name: "Create API source" }).click();
-  await expect(dialog(page)).toContainText("Order lines is ready.");
+  await addData(page)
+    .getByRole("button", { name: "Create API source" })
+    .click();
+  await expect(addData(page)).toContainText("Order lines is ready.");
 
   // A send token, shown once, and how to send with it.
-  await dialog(page)
+  await addData(page)
     .getByRole("button", { name: "Create a send token" })
     .click();
-  const made = dialog(page).getByRole("group", { name: "New send token" });
+  const made = addData(page).getByRole("group", { name: "New send token" });
   await expect(made).toBeVisible();
   // Tall enough for the token, the prompt and Send over HTTP.
   await page.setViewportSize({ width: 1280, height: 1560 });
   await expect(
-    dialog(page).getByRole("figure", { name: "pieces.json" }),
+    addData(page).getByRole("figure", { name: "pieces.json" }),
   ).toBeInViewport();
   await shot(page, "data", "api-source-send");
   await page.setViewportSize({ width: 1280, height: 800 });
   await made.getByRole("button", { name: "Done" }).click();
-  await dialog(page).getByRole("button", { name: "Done" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/data\/connections\/conn_/);
   const id = new URL(page.url()).pathname.split("/").pop()!;
 
@@ -379,42 +431,39 @@ test("data: video", async ({ browser }) => {
   await expect(page.getByText("Synced").first()).toBeVisible();
   await caption(
     page,
-    "Connectors: the explorer beside it lists every connection and document",
+    "Connectors: every connection, by databases, applications and Slack",
     2600,
   );
   await caption(
     page,
-    "Add data, then choose where the data is: every plan has every kind",
+    "New connector, then choose where the data is: every plan has every kind",
   );
-  await click(page.getByRole("button", { name: "Add data" }).first());
-  await click(
-    dialog(page).getByRole("button", { name: "Stripe", exact: true }),
-  );
+  await click(page.getByRole("link", { name: "New connector" }));
+  await click(addData(page).getByRole("link", { name: "Stripe", exact: true }));
   await caption(
     page,
     "Follow the steps to create a read-only key, and paste it",
   );
   await page.waitForTimeout(1500);
   await type(
-    dialog(page).getByLabel("Restricted API key"),
+    addData(page).getByLabel("Restricted API key"),
     "rk_live_51DocsExampleKeyQx7m",
   );
   await caption(page, "Test the connection to see what the key can read");
-  await click(dialog(page).getByRole("button", { name: "Test connection" }));
+  await click(addData(page).getByRole("button", { name: "Test connection" }));
   await expect(
-    dialog(page).getByText("Stripe objects this key can read"),
+    addData(page).getByText("Stripe objects this key can read"),
   ).toBeVisible();
   await page.waitForTimeout(1800);
   await caption(page, "Connect and sync: the first sync starts at once");
-  await click(dialog(page).getByRole("button", { name: "Connect and sync" }));
-  await caption(page, "Open it to watch the first sync, or add another source");
-  await click(dialog(page).getByRole("button", { name: /^Open / }));
+  await click(addData(page).getByRole("button", { name: "Connect and sync" }));
+  await caption(page, "Its page opens on the first sync");
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
   await caption(
     page,
-    "It joins its kind's folder; each synced table shows its rows and keys",
+    "Its category lists it; each synced table shows its rows and keys",
     1500,
   );
   // Off the caption, and past the "first sync is queued" toast.
@@ -433,39 +482,39 @@ test("data: video", async ({ browser }) => {
 
 test("data: organise video", async ({ browser }) => {
   const page = await videoPage(browser, "Organise your data");
-  await page.goto("/data");
-  await expect(page.getByText("Synced").first()).toBeVisible();
+  await page.goto("/data/documents");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Documents" }),
+  ).toBeVisible();
   await caption(
     page,
-    "The explorer: a folder per kind of connection, and documents/",
+    "Documents: each set a folder, beside the sets and what reads them",
     2600,
   );
-  await caption(page, "Make a folder of your own for connections");
-  await click(explorer(page).getByRole("button", { name: "New folder" }));
-  const create = page.getByRole("dialog", { name: "New folder" });
-  await type(create.getByLabel("Name"), "Finance");
-  await click(create.getByRole("button", { name: "Create folder" }));
-  await caption(page, "Move a connection into it from its menu, or drag it");
-  const stripe = dataTree(page).getByRole("treeitem", {
-    name: /^Stripe,/,
-  });
-  await stripe.hover();
-  await click(
-    page.getByRole("button", { name: "Stripe actions", exact: true }),
-  );
-  await click(page.getByRole("menuitem", { name: "Move to…" }));
-  await click(
-    page
-      .getByRole("dialog", { name: "Move Stripe" })
-      .getByRole("button", { name: "Move" }),
-  );
-  await page.waitForTimeout(1200);
-  await caption(page, "Upload documents: each goes into a set, a folder");
+  await caption(page, "Upload documents: each goes into a set");
   const chooser = page.waitForEvent("filechooser");
   await click(explorer(page).getByRole("button", { name: "Upload documents" }));
   await (await chooser).setFiles([CONTRACT]);
   await expect(uploadCard(page, "contract.md")).toContainText("Uploaded");
   await page.waitForTimeout(2200);
+  await caption(page, "Make a set of your own, and drag documents into it");
+  await click(explorer(page).getByRole("button", { name: "New set" }));
+  const create = page.getByRole("dialog", { name: "New document set" });
+  await type(create.getByLabel("Name"), "Contracts");
+  await click(create.getByRole("button", { name: "Create set" }));
+  await dataTree(page)
+    .getByRole("treeitem", { name: "contract.md" })
+    .dragTo(
+      dataTree(page)
+        .getByRole("treeitem", { name: "Contracts", exact: true })
+        .locator(":scope > .dt-row"),
+    );
+  await click(
+    page
+      .getByRole("dialog", { name: "Move contract.md" })
+      .getByRole("button", { name: "Move" }),
+  );
+  await page.waitForTimeout(1200);
   await caption(page, "Open a document to read it, move it or delete it");
   await click(dataTree(page).getByRole("link", { name: "contract.md" }));
   await expect(

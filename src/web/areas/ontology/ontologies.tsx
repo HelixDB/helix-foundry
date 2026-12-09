@@ -11,6 +11,7 @@ import {
   Page,
   PageHeader,
   SkeletonText,
+  usePreview,
 } from "../../kit";
 import { capitalised } from "../../api";
 import { paths } from "../../paths";
@@ -59,7 +60,8 @@ export function OpenOntology({
     last = lastOntology(ws);
   const open = ontologies.find((o) => o.id === last) ?? ontologies[0];
   const { pathname, search } = useLocation(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    preview = usePreview();
   const target = open
     ? to(open.id) + (keepQuery ? search : "")
     : list.data && !grantee && !list.data.ontologies?.length
@@ -67,10 +69,11 @@ export function OpenOntology({
       : null;
   // The router renders a followed link's route in a transition, so this page
   // can still render after the address has moved on: compare the address.
+  // A page preview has its own address, which only its navigate moves.
   useEffect(() => {
-    if (target && window.location.pathname === pathname)
+    if (target && (preview || window.location.pathname === pathname))
       navigate(target, { replace: true });
-  }, [target, pathname, navigate]);
+  }, [target, pathname, navigate, preview]);
   if (target) return null;
   return (
     <Page>

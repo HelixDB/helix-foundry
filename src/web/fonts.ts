@@ -53,3 +53,34 @@ export const helixMono = localFont({
   display: "swap",
   adjustFontFallback: false,
 });
+
+/**
+ * Geist and Geist Mono (the `geist` package, OFL 1.1), self-hosted by
+ * next/font: the app's text and code when this browser chose Geist in
+ * Settings › Appearance (data-font="geist" on <html>, src/shared/font.ts).
+ * The package's own `geist/font/sans` and `geist/font/mono` are these
+ * variable faces with next/font's default preload, which would have every
+ * page fetch them; here nothing is preloaded, so a browser downloads them
+ * only once its tokens name them (workspace.css), or the Appearance page
+ * shows them as a sample. A root layout puts their variables on <html>.
+ */
+export const geistSans = localFont({
+  src: "../../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
+  variable: "--font-geist-sans",
+  weight: "100 900",
+  display: "swap",
+  preload: false,
+});
+export const geistMono = localFont({
+  src: "../../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2",
+  variable: "--font-geist-mono",
+  weight: "100 900",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+});
+
+/** The classes a root layout puts on <html>: every font's variable. */
+export const fontVariables = [helixMono, geistSans, geistMono]
+  .map((f) => f.variable)
+  .join(" ");

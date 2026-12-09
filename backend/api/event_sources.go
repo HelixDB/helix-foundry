@@ -828,7 +828,7 @@ func (s *Service) CreateFoundryEventSourceToken(ctx context.Context, req *foundr
 	if userID == "" {
 		return nil, status.Error(codes.PermissionDenied, "only a person makes send tokens")
 	}
-	c, err := s.liveEventSource(ctx, req.GetWorkspaceId(), req.GetConnectorId())
+	c, err := s.liveTokenSource(ctx, req.GetWorkspaceId(), req.GetConnectorId())
 	if err != nil {
 		return nil, err
 	}
@@ -854,7 +854,7 @@ func (s *Service) CreateFoundryEventSourceToken(ctx context.Context, req *foundr
 // newest first, revoked ones included.
 func (s *Service) ListFoundryEventSourceTokens(ctx context.Context, req *foundryv1.ListFoundryEventSourceTokensRequest) (
 	*foundryv1.ListFoundryEventSourceTokensResponse, error) {
-	c, err := s.liveEventSource(ctx, req.GetWorkspaceId(), req.GetConnectorId())
+	c, err := s.liveTokenSource(ctx, req.GetWorkspaceId(), req.GetConnectorId())
 	if err != nil {
 		return nil, err
 	}
@@ -877,7 +877,7 @@ func (s *Service) RevokeFoundryEventSourceToken(ctx context.Context, req *foundr
 	if req.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "id is required")
 	}
-	c, err := s.liveEventSource(ctx, req.GetWorkspaceId(), req.GetConnectorId())
+	c, err := s.liveTokenSource(ctx, req.GetWorkspaceId(), req.GetConnectorId())
 	if err != nil {
 		return nil, err
 	}
@@ -912,15 +912,17 @@ func (s *Service) ValidateFoundryEventSourceToken(ctx context.Context, req *foun
 	return &foundryv1.ValidateFoundryEventSourceTokenResponse{Valid: true, TokenId: t.ID, WorkspaceId: t.WorkspaceID, ConnectorId: t.ConnectorID}, nil
 }
 
-// liveEventSource is the workspace's live connector with this id, which
-// must be an event source: NOT_FOUND for no such connector in the workspace,
-// another workspace's included, and FOUNDRY_NOT_EVENT_SOURCE for another kind.
-func (s *Service) liveEventSource(ctx context.Context, workspaceID, connectorID string) (*foundrymodel.Connector, error) {
+// liveTokenSource is the workspace's live connector with this id, which
+// must take send tokens: an event source, or a SharePoint Server connection
+// whose gateway pushes with them. NOT_FOUND for no such connector in the
+// workspace, another workspace's included, and FOUNDRY_NOT_EVENT_SOURCE for
+// another kind.
+func (s *Service) liveTokenSource(ctx context.Context, workspaceID, connectorID string) (*foundrymodel.Connector, error) {
 	c, err := s.loadConnector(ctx, workspaceID, connectorID)
 	if err != nil {
 		return nil, err
 	}
-	if c.Kind != foundrymodel.ConnectorKindEvents {
+	if c.Kind != foundrymodel.ConnectorKindEvents && c.Kind != foundrymodel.ConnectorKindSharePointServer {
 		return nil, eventSourceError("", c.ID, foundrystore.ErrNotEventSource)
 	}
 	return c, nil

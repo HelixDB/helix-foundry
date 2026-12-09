@@ -675,7 +675,7 @@ export function automationWorkflow(
     ontologyId,
     name: automationWorkflowName(a.name),
     description:
-      "Foundry records here each run of its workflow that uses this ontology: what the run read of it and what the run found, so each run's assessment says how much the ontology helped.",
+      "Foundry records here each run of its agent that uses this ontology: what the run read of it and what the run found, so each run's assessment says how much the ontology helped.",
     // Its own token: a person's workflow's never stands in its way.
     clientToken: id("wft"),
     createdByUserId: a.ownerUserId,
@@ -1005,7 +1005,7 @@ export const workflowRoutes: MockRoute[] = [
         return foundryPrecondition(
           s.m.workspaceId,
           "FOUNDRY_WORKFLOW_OF_AUTOMATION",
-          "this use case records a workflow's runs: it goes only once the workflow is deleted, and stays as history after",
+          "this use case records an agent's runs: it goes only once the agent is deleted, and stays as history after",
         );
       state.workflows = state.workflows.filter((x) => x !== w);
       state.runs = state.runs.filter((r) => r.workflowId !== w.id);
@@ -1027,7 +1027,7 @@ export const workflowRoutes: MockRoute[] = [
         return foundryPrecondition(
           s.m.workspaceId,
           "FOUNDRY_WORKFLOW_OF_AUTOMATION",
-          "this use case records a workflow's runs, which Foundry starts as the workflow runs",
+          "this use case records an agent's runs, which Foundry starts as the agent runs",
         );
       const clientToken = body.clientToken || id("wfrt");
       const again = state.runs.find(
@@ -1122,7 +1122,7 @@ export const workflowRoutes: MockRoute[] = [
         return foundryPrecondition(
           s.m.workspaceId,
           "FOUNDRY_WORKFLOW_OF_AUTOMATION",
-          "this run records a workflow's run, which Foundry finishes when that run ends",
+          "this run records an agent's run, which Foundry finishes when that run ends",
         );
       if (r.status === "finished") {
         return r.output === output && (input === undefined || input === r.input)

@@ -21,6 +21,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/gateway"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -110,6 +111,13 @@ type ReadStore interface {
 	GetLiveFoundryEventSourceToken(ctx context.Context, workspaceID, connectorID, id string) (*model.FoundryEventSourceToken, error)
 	ListFoundryEventBatchPurges(ctx context.Context, deletedBefore time.Time, limit int) ([]*model.FoundryEventBatch, error)
 	ListFoundryEventSourcePurges(ctx context.Context, deletedBefore time.Time, after model.FoundryEventSourcePurge, limit int) ([]model.FoundryEventSourcePurge, error)
+	// What a Helix Gateway pushed to a SharePoint Server connection (foundry_gateway.go).
+	GatewayHandshake(ctx context.Context, workspaceID, connectorID string) (gateway.HandshakeAnswer, error)
+	GatewaySeq(ctx context.Context, connectorID string) (int64, error)
+	GatewayRows(ctx context.Context, connectorID string, after int64, limit int) ([]gateway.Row, error)
+	GatewaySnapshot(ctx context.Context, connectorID string) (gateway.Snapshot, time.Time, bool, error)
+	GatewaySnapshotAt(ctx context.Context, connectorID string) (time.Time, bool, error)
+	ListGatewayDocumentItems(ctx context.Context, connectorIDs []string) (map[string]map[string]string, error)
 
 	// Foundry ontologies, each bound to one tenant database
 	GetFoundryOntology(ctx context.Context, workspaceID, id string) (*model.FoundryOntology, error)
@@ -275,6 +283,8 @@ type ReadStore interface {
 	GetFoundryAgentTurn(ctx context.Context, workspaceID, id string) (*model.FoundryAgentTurn, error)
 	GetFoundryAgentTurnByClientToken(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, clientToken string) (*model.FoundryAgentTurn, error)
 	ListFoundryAgentTurns(ctx context.Context, threadID string, limit int) ([]*model.FoundryAgentTurn, error)
+	// FoundryAgentThreadToTitle is the live chat whose first turn is turnID.
+	FoundryAgentThreadToTitle(ctx context.Context, workspaceID, turnID string) (*model.FoundryAgentThread, error)
 	ListFoundryAgentEvents(ctx context.Context, turnID string, afterSeq, limit int) ([]model.FoundryAgentEvent, error)
 	ListFoundryAgentMessages(ctx context.Context, threadID string) ([]model.FoundryAgentMessage, error)
 	GetFoundryAgentAction(ctx context.Context, workspaceID, id string) (*model.FoundryAgentAction, error)
@@ -419,6 +429,10 @@ type Store interface {
 	DeleteFoundryEventBatch(ctx context.Context, id string, deletedBefore time.Time) error
 	FinishFoundryEventSourcePurge(ctx context.Context, p model.FoundryEventSourcePurge, deletedBefore time.Time) error
 	DeleteExpiredEventSyncs(ctx context.Context, finishedBefore time.Time, limit int) (int, error)
+	UpsertGatewayDocuments(ctx context.Context, w model.FoundryGatewayWrite, docs []gateway.Document, maxDocuments int) (gateway.DocumentsAnswer, error)
+	DeleteGatewayDocuments(ctx context.Context, w model.FoundryGatewayWrite, ids []string) (gateway.DeleteAnswer, error)
+	PutGatewayAudiencePart(ctx context.Context, w model.FoundryGatewayWrite, part gateway.AudiencePart, body []byte) (gateway.AudiencesAnswer, error)
+	SweepGateway(ctx context.Context, now time.Time, limit int) (int, error)
 	CreateFoundryOntology(ctx context.Context, o *model.FoundryOntology) error
 	DeleteFoundryOntology(ctx context.Context, workspaceID, id, deleteJobID string) error
 	ResumeFoundryOntologyDrain(ctx context.Context, workspaceID, id, deleteJobID string) error
@@ -613,6 +627,9 @@ type Store interface {
 	DeleteFoundryAgentThread(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) error
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
 	CancelFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) (*model.FoundryAgentTurn, error)
+	EditFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id, text string) (*model.FoundryAgentTurn, error)
+	// TitleFoundryAgentThread retitles a thread whose title is still from.
+	TitleFoundryAgentThread(ctx context.Context, workspaceID, id, from, to string) (bool, error)
 	ClaimFoundryAgentTurn(ctx context.Context, workerID string, claim model.FoundryAgentClaim) (*model.FoundryAgentTurn, error)
 	RenewFoundryAgentTurnLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	AppendFoundryAgentEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
@@ -627,6 +644,10 @@ type Store interface {
 	// EndUnclaimedFoundryAgentTurns fails a helper runtime's turns that have
 	// waited for a claim since before: how many.
 	EndUnclaimedFoundryAgentTurns(ctx context.Context, runtime model.FoundryAgentRuntime, before time.Time, why string) (int64, error)
+	// WakeHeldFoundryAgentThreads queues the oldest held turn of each thread
+	// whose messages wait held since before with no live turn: a click that
+	// never finished kept it busy. How many it queued.
+	WakeHeldFoundryAgentThreads(ctx context.Context, before time.Time) (int64, error)
 	RecordFoundryAgentAction(ctx context.Context, workerID string, a *model.FoundryAgentAction, maxPending int,
 		card func(*model.FoundryAgentAction) (json.RawMessage, error)) (*model.FoundryAgentAction, error)
 	ClaimFoundryAgentAction(ctx context.Context, workspaceID, userID, id, payloadHash string) (*model.FoundryAgentAction, error)

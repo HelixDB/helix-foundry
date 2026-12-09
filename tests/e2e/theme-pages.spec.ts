@@ -135,21 +135,22 @@ test("every main page in both themes", async ({ page }, info) => {
   const load = new URL(page.url()).pathname;
 
   await visit("data", "/data");
+  await visit("data-databases", "/data/databases");
+  await visit("data-documents", "/data/documents");
   await visit("data-connection", "/data/connections/conn_acme_stripe");
   await visit(
     "data-table",
     "/data/connections/conn_acme_stripe/tables/customers",
   );
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await dataTree(page).getByRole("link", { name: "contract.md" }).click();
   await expect(page.getByLabel("Document text")).toBeVisible();
   await settle(page);
   await shoot("data-document");
-  await visit("data-add", "/data?add=1");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "PostgreSQL" })
-    .click();
+  await visit("data-add", "/data/new");
+  await page.getByRole("link", { name: "PostgreSQL", exact: true }).click();
+  await expect(page.getByLabel("Host", { exact: true })).toBeVisible();
+  await settle(page);
   await shoot("data-add-postgres");
 
   await visit("ontologies", "/ontology");
@@ -231,7 +232,7 @@ test("every main page in both themes", async ({ page }, info) => {
   // opened.
   await page.goto(O);
   await expect(
-    page.getByRole("button", { name: "Founder", exact: true }),
+    page.getByRole("button", { name: "Founder side chat", exact: true }),
   ).toBeVisible();
   await page.keyboard.press("ControlOrMeta+j");
   const dock = page.getByRole("complementary", { name: "Founder" });
@@ -258,9 +259,9 @@ test("every main page in both themes", async ({ page }, info) => {
   // a template's draft on the canvas, one with a run (on the canvas, the
   // Timeline and a Founder step's Workbench), its settings, the Board.
   await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
-  await visit("automations-empty", "/workflows");
-  await visit("automation-new-chat", "/workflows/new");
-  await visit("automation-new", "/workflows/new?template=check-documents");
+  await visit("automations-empty", "/agents");
+  await visit("automation-new-chat", "/agents/new");
+  await visit("automation-new", "/agents/new?template=check-documents");
   const A = "/v1/workspaces/ws_acme/foundry/automations";
   const made = (
     await postToWfe(page, A, {
@@ -295,14 +296,14 @@ test("every main page in both themes", async ({ page }, info) => {
       }),
     })
   ).automation;
-  await visit("automation-unapproved", `/workflows/${made.id}`);
+  await visit("automation-unapproved", `/agents/${made.id}`);
   await postToWfe(page, `${A}/${made.id}:approve`, {
     expectedRevision: made.revision,
   });
   const ran = (
     await postToWfe(page, `${A}/${made.id}:run`, { clientToken: "theme" })
   ).run;
-  await page.goto(`/workflows/${made.id}/runs/${ran.id}`);
+  await page.goto(`/agents/${made.id}/runs/${ran.id}`);
   await expect(
     page.getByRole("main").getByText("Succeeded", { exact: true }).first(),
   ).toBeVisible({ timeout: 20_000 });
@@ -311,7 +312,7 @@ test("every main page in both themes", async ({ page }, info) => {
   // The run on its Timeline, its Founder step on the Workbench.
   await visit(
     "automation-run-timeline",
-    `/workflows/${made.id}/runs/${ran.id}?view=timeline`,
+    `/agents/${made.id}/runs/${ran.id}?view=timeline`,
   );
   await page
     .getByRole("region", { name: "Timeline" })
@@ -320,23 +321,24 @@ test("every main page in both themes", async ({ page }, info) => {
   await expect(page.locator(".au-workbench")).toBeVisible();
   await settle(page);
   await shoot("automation-run-workbench");
-  await visit("automation", `/workflows/${made.id}`);
-  await visit("automation-settings", `/workflows/${made.id}?tab=settings`);
-  await visit("automations", "/workflows");
+  await visit("automation", `/agents/${made.id}`);
+  await visit("automation-settings", `/agents/${made.id}?tab=settings`);
+  await visit("automations", "/agents");
 
   await visit("settings", "/settings");
+  await visit("appearance", "/settings/appearance");
   await visit("members", "/settings/members");
   await visit("access", "/settings/access?tab=people");
   await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
   await shoot("access-sources");
   await page.keyboard.press("Escape");
-  await visit("slack", "/settings/slack");
+  await visit("slack", "/data/slack");
   // Helix's Slack app added, lacking new permissions, with a Slack
   // connection through it, its callouts, and the form binding one.
   await page.getByRole("button", { name: "Add to Slack" }).click();
   await page.waitForURL(/\/mock\/slack\/authorize\?/);
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page).toHaveURL(/\/settings\/slack$/);
+  await expect(page).toHaveURL(/\/data\/slack$/);
   await visit("slack-data-form", "/data?add=slack");
   const slackConnection = (
     await postToWfe(page, "/v1/workspaces/ws_acme/foundry/connectors", {
@@ -349,7 +351,7 @@ test("every main page in both themes", async ({ page }, info) => {
     slackEventsLimited: true,
     slackLossyDays: 2,
   });
-  await visit("slack-installed", "/settings/slack");
+  await visit("slack-installed", "/data/slack");
   // The shared bot, its key refused: the mode cards and its error.
   await page.getByRole("radio", { name: "Shared bot" }).check();
   await page
@@ -358,7 +360,7 @@ test("every main page in both themes", async ({ page }, info) => {
     .click();
   await expect(page.getByRole("heading", { name: "Shared bot" })).toBeVisible();
   await mock.configure({ slackBotBroken: true });
-  await visit("slack-bot", "/settings/slack");
+  await visit("slack-bot", "/data/slack");
   await visit("slack-connection", `/data/connections/${slackConnection}`);
   // A Foundry on someone's computer asking to be linked through Helix's relay.
   await visit(

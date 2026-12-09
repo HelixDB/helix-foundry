@@ -19,7 +19,9 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent"
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/slack"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -353,6 +355,31 @@ func TestBusyPastItsWaitIsTurnedAway(t *testing.T) {
 	assert.Equal(t, "done", w.row(second).status)
 	assert.True(t, w.told(ada, "Founder is still answering in this thread"))
 	assert.Len(t, w.turns(), 1)
+}
+
+// A Slack thread also used on the site waits behind the messages held there
+// too: each end queues the next held one, so it gets the thread only after
+// them, and finds the live turn however many are held.
+func TestBusyWaitsBehindHeldSiteMessages(t *testing.T) {
+	w := newWorld(t, func(o *Options) { o.Cfg.BusyWait = 200 * time.Millisecond })
+	w.message(ada, dmAda, ts(1), ts(1), "first")
+	w.handle()
+	first := w.only()
+	ctx := ports.WithActor(w.ctx, ports.Actor{Source: ports.SourceUser, UserID: adaID, WorkspaceID: w.ws})
+	for i := range model.FoundryAgentMaxHeld {
+		resp, err := w.founder.api.SendFoundryAgentMessage(ctx, &foundryv1.SendFoundryAgentMessageRequest{
+			WorkspaceId: w.ws, ThreadId: first.ThreadID, Input: &foundryv1.SendFoundryAgentMessageRequest_Text{Text: fmt.Sprintf("held %d", i)},
+			ClientToken: fmt.Sprintf("held-%d", i), Surface: foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_UNSPECIFIED})
+		require.NoError(t, err)
+		require.Equal(t, "held", resp.GetTurn().GetStatus())
+	}
+	second := w.message(ada, dmAda, ts(1), ts(2), "second")
+	time.Sleep(250 * time.Millisecond)
+	assert.Equal(t, 1, w.handle())
+	r := w.row(second)
+	assert.Equal(t, "queued", r.status, "past one busy_wait, but the held messages earn it more")
+	assert.Equal(t, first.ID, r.waits.String, "it waits on the live turn behind the held ones")
+	assert.False(t, w.told(ada, "Founder is still answering in this thread"))
 }
 
 // question makes an Analyst question of a Sales ontology, live.
