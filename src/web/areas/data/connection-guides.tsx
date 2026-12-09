@@ -1701,7 +1701,8 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
           <External href="https://www.backblaze.com/docs/cloud-storage-call-the-s3-compatible-api">
             Backblaze’s guide
           </External>
-          ).
+          ), and its <code>&lt;region&gt;</code>, such as{" "}
+          <code>us-west-004</code>, goes under Advanced › Region.
         </li>
         <li>
           <External href="https://docs.wasabi.com/docs/creating-a-new-access-key">
@@ -1712,11 +1713,13 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
           <External href="https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions">
             service URL of the bucket’s region
           </External>
-          .
+          , and that region, such as <code>eu-central-1</code>, goes under
+          Advanced › Region.
         </li>
         <li>
           MinIO: an access key from its console’s <strong>Access Keys</strong>.
-          The endpoint is the server’s S3 API address, not its console’s.
+          The endpoint is its S3 API address over HTTPS (not its console’s),
+          reachable from Helix.
         </li>
       </ul>
     </>

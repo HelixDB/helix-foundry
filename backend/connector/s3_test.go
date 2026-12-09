@@ -59,6 +59,7 @@ func TestS3Prepare(t *testing.T) {
 		"whole bucket":         {`{"bucket":"acme.exports",` + role + `}`, "", `{"bucket":"acme.exports","prefix":"","role":{"arn":"` + customerRole + `"}}`},
 		"keys":                 {`{"bucket":"acme-exports",` + keys + `,"tables":[" a ","","a","b"]}`, "secret", `{"bucket":"acme-exports","prefix":"","keys":{"access_key_id":"AKIAEXAMPLE"},"tables":["a","b"]}`},
 		"endpoint":             {`{"bucket":"acme-exports","keys":{"access_key_id":"AKIA","endpoint":" https://R2.example.com:8443/ "}}`, "s", `{"bucket":"acme-exports","prefix":"","keys":{"access_key_id":"AKIA","endpoint":"https://R2.example.com:8443"}}`},
+		"region at B2":         {`{"bucket":"acme-exports","region":"us-west-004","keys":{"access_key_id":"K004","endpoint":"https://s3.us-west-004.backblazeb2.com"}}`, "s", `{"bucket":"acme-exports","prefix":"","region":"us-west-004","keys":{"access_key_id":"K004","endpoint":"https://s3.us-west-004.backblazeb2.com"}}`},
 		"temporary key at R2":  {`{"bucket":"acme-exports","keys":{"access_key_id":"ASIAX","endpoint":"https://r2.example.com"}}`, "s", `{"bucket":"acme-exports","prefix":"","keys":{"access_key_id":"ASIAX","endpoint":"https://r2.example.com"}}`},
 		"malformed":            {`[`, "", "S3 settings are malformed"},
 		"no bucket":            {`{` + role + `}`, "", msgBucket},

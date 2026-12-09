@@ -875,7 +875,9 @@ describe("database guides", () => {
     expect(out).toContain("https://<ACCOUNT_ID>.r2.cloudflarestorage.com");
     expect(out).toContain("Object Read only");
     expect(out).toContain("https://s3.<region>.backblazeb2.com");
-    expect(out).toContain("not its console’s");
+    expect(out).toContain("us-west-004, goes under Advanced › Region");
+    expect(out).toContain("eu-central-1, goes under Advanced › Region");
+    expect(out).toContain("S3 API address over HTTPS (not its console’s)");
   });
 });
 
