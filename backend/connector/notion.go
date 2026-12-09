@@ -679,26 +679,31 @@ func (c *notionClient) object(ctx context.Context, object, id string, query url.
 
 // everything lists every object filter names (search) by last edit,
 // ascending. When Notion cuts that at its result limit, it searches again
-// descending, from the newest edit back to the last one the first search
-// listed, so a workspace of up to twice the limit is listed whole. complete
-// is false when Notion cut the second search too before the two met: what
-// was last edited between them is not listed. An object edited while they
-// are paged may come twice.
+// descending, from the newest edit back to where the first search stopped,
+// so a workspace of up to twice the limit is listed whole. The two meet at
+// an object the ascending search also listed, edited before its final
+// result. An edit time alone can't tell: a result read whole (search), or
+// edited while the searches are paged, carries its edit now, not the one
+// Notion's lagging index sorted it by. complete is false when Notion cut
+// the second search too before the two met: what was last edited between
+// them is not listed. An object edited while they are paged may come twice.
 func (c *notionClient) everything(ctx context.Context, filter map[string]any, query url.Values, each func(item map[string]any) error) (complete bool, _ error) {
-	var last time.Time // the latest edit the ascending search listed
+	ascending := map[string]bool{} // the ids the ascending search listed
+	var final time.Time            // the edit of its final result, where it stopped
 	cut, err := c.search(ctx, filter, "ascending", query, func(item map[string]any) error {
-		if edited, err := notionTime(item["last_edited_time"]); err == nil && edited.After(last) {
-			last = edited
-		}
+		id, _ := item["id"].(string)
+		ascending[id] = true
+		final, _ = notionTime(item["last_edited_time"])
 		return each(item)
 	})
 	if err != nil || !cut {
 		return err == nil, err
 	}
 	cut, err = c.search(ctx, filter, "descending", query, func(item map[string]any) error {
-		// Notion keeps an edit to the minute, so the minute of last may hold
+		// Notion keeps an edit to the minute, so the minute of final may hold
 		// objects the ascending search didn't reach: only an earlier edit meets it.
-		if edited, err := notionTime(item["last_edited_time"]); err == nil && edited.Before(last) {
+		id, _ := item["id"].(string)
+		if edited, err := notionTime(item["last_edited_time"]); err == nil && ascending[id] && edited.Before(final) {
 			return errNotionEnough
 		}
 		return each(item)
@@ -910,22 +915,32 @@ var notionSearchesCut = promauto.NewCounter(prometheus.CounterOpts{
 var maxNotionWalk = 10_000
 
 // walk looks for the pages known (the ids listed) leaves out under the
-// pages it holds: it reads the children of each, in id order, and of each
-// block in them that has children of its own (a toggle, a column), and
-// passes each child page not known, read whole as a search lists it, to
-// each, then walks it too. It reads the children of at most maxNotionWalk
-// blocks: a page under none it reached stays unlisted. A data source's rows
-// are its query's, so neither a database nor a row is walked; children
-// Notion refuses (notionOneRefused), or a page in the trash, are passed over.
+// pages it holds: it reads the children of each, in id order, and passes
+// each child page not known, read whole as a search lists it, to each. A
+// page it finds, and a block with children of its own (a toggle, a
+// column), is walked next, ahead of the known pages left. It reads the
+// children of at most maxNotionWalk blocks: a page under none it reached
+// stays unlisted. A data source's rows are its query's, so neither a
+// database nor a row is walked; children Notion refuses
+// (notionOneRefused), or a page in the trash, are passed over.
 func (c *notionClient) walk(ctx context.Context, known map[string]bool, each func(p notionPage) error) error {
-	queue := slices.Sorted(maps.Keys(known))
+	roots := slices.Sorted(maps.Keys(known))
+	var found []string // found pages and blocks with children, walked first
 	titles := url.Values{"filter_properties": {"title"}}
-	for walked := 0; len(queue) > 0 && walked < maxNotionWalk; walked++ {
-		id := queue[0]
-		queue = queue[1:]
+	for walked := 0; walked < maxNotionWalk; walked++ {
+		var id string
+		switch {
+		case len(found) > 0:
+			id, found = found[0], found[1:]
+		case len(roots) > 0:
+			id, roots = roots[0], roots[1:]
+		default:
+			return nil
+		}
+		// Found ones past what the walk can still read would never be walked.
 		enqueue := func(id string) {
-			if walked+len(queue) < maxNotionWalk-1 {
-				queue = append(queue, id)
+			if len(found) < maxNotionWalk-walked-1 {
+				found = append(found, id)
 			}
 		}
 		_, err := c.list(ctx, "/v1/blocks/"+url.PathEscape(id)+"/children", nil, nil, func(block map[string]any) error {

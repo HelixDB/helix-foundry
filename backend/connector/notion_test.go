@@ -1065,11 +1065,12 @@ func TestNotionSync(t *testing.T) {
 				order, _ := body["sort"].(map[string]any)
 				asked = append(asked, fmt.Sprint(order["direction"]))
 				if order["direction"] == "ascending" {
-					return http.StatusOK, notionCut(at("pg_1", "2026-01-06T10:00:00.000Z"), at("pg_2", "2026-01-07T10:00:00.000Z"),
-						notionTestRow("row_1", "2026-01-05T09:00:00.000Z", notionAccountValues))
+					return http.StatusOK, notionCut(at("pg_1", "2026-01-06T10:00:00.000Z"),
+						notionTestRow("row_1", "2026-01-05T09:00:00.000Z", notionAccountValues), at("pg_2", "2026-01-07T10:00:00.000Z"))
 				}
-				// It stops at the first page edited before pg_2, which a
-				// lagging index may list late, and lists pg_2's minute again.
+				// It stops at the first page the ascending search listed
+				// that was edited before pg_2, its final result, and lists
+				// pg_2's minute again.
 				return http.StatusOK, notionCut(at("pg_4", "2026-01-09T10:00:00.000Z"), at("pg_3", "2026-01-08T10:00:00.000Z"),
 					at("pg_2", "2026-01-07T10:00:00.000Z"), at("pg_1", "2026-01-06T10:00:00.000Z"), at("pg_0", "2026-01-05T10:00:00.000Z"))
 			},
@@ -1088,6 +1089,41 @@ func TestNotionSync(t *testing.T) {
 		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_3 pg_4 row_1]" || len(users.rows) != 3 || len(deals.rows) != 1 ||
 			fmt.Sprint(asked) != "[ascending descending]" {
 			t.Fatalf("SyncPass = %v, pages = %v, users = %d, deals = %d, searches = %v", err, ids, len(users.rows), len(deals.rows), asked)
+		}
+	})
+	// A result read whole, or edited while the searches are paged, carries
+	// its edit now, past where the ascending search stopped: the searches
+	// meet at a page that search listed, not at the first older edit.
+	t.Run("meets the ascending search at a page it listed, not at the newest edit it saw", func(t *testing.T) {
+		at := func(id, edited string) string { return notionTestPage(id, id, edited, notionWorkspace) }
+		var asked []string
+		kind := notionAt(t, notionShared(t, nil, nil, notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				body := notionBody(t, r)
+				if filter, _ := body["filter"].(map[string]any); filter["value"] == "data_source" {
+					return http.StatusOK, notionResults()
+				}
+				order, _ := body["sort"].(map[string]any)
+				asked = append(asked, fmt.Sprint(order["direction"]))
+				if order["direction"] == "ascending" {
+					// pg_2 was edited since the index sorted it.
+					return http.StatusOK, notionCut(at("pg_1", "2026-01-06T10:00:00.000Z"), at("pg_2", "2026-01-09T12:00:00.000Z"),
+						at("pg_3", "2026-01-07T10:00:00.000Z"))
+				}
+				// pg_4, edited between pg_3 and pg_2's new edit, is listed.
+				return http.StatusOK, notionCut(at("pg_5", "2026-01-10T10:00:00.000Z"), at("pg_2", "2026-01-09T12:00:00.000Z"),
+					at("pg_4", "2026-01-08T10:00:00.000Z"), at("pg_3", "2026-01-07T10:00:00.000Z"), at("pg_1", "2026-01-06T10:00:00.000Z"),
+					at("pg_0", "2026-01-05T10:00:00.000Z"))
+			},
+		})) // a walk would ask for routes it has none of
+		rows, err := read(t, kind, "pages")
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, fmt.Sprint(row["page_id"]))
+		}
+		slices.Sort(ids)
+		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_3 pg_4 pg_5]" || fmt.Sprint(asked) != "[ascending descending]" {
+			t.Fatalf("Sync = (%v, %v), searches = %v", ids, err, asked)
 		}
 	})
 	// Past twice the limit, the read walks the pages listed for those under
@@ -1157,8 +1193,9 @@ func TestNotionSync(t *testing.T) {
 		for _, row := range rows {
 			ids = append(ids, fmt.Sprintf("%v<%v", row["page_id"], row["parent_id"]))
 		}
-		want := []string{"children pg_1 100", "page pg_2 filter_properties=title", "children pg_4", "children pg_2 100",
-			"children blk_1 100", "page pg_3 filter_properties=title", "page pg_5", "children pg_3 100"}
+		// What it finds is walked before the known pages left (pg_4).
+		want := []string{"children pg_1 100", "page pg_2 filter_properties=title", "children pg_2 100",
+			"children blk_1 100", "page pg_3 filter_properties=title", "page pg_5", "children pg_3 100", "children pg_4"}
 		if err != nil || fmt.Sprint(ids) != "[pg_4<pg_1 pg_2<pg_1 pg_3<blk_1 pg_1<<nil>]" || !slices.Equal(*asked, want) {
 			t.Fatalf("Sync = (%v, %v), asked = %q", ids, err, *asked)
 		}
@@ -1169,10 +1206,45 @@ func TestNotionSync(t *testing.T) {
 		t.Cleanup(func() { maxNotionWalk = saved })
 		kind, asked := walked(t, nil)
 		rows, err := read(t, kind, "pages")
-		// pg_1, pg_4 and pg_2: blk_1, and pg_3 under it, are past the walk.
-		want := []string{"children pg_1 100", "page pg_2 filter_properties=title", "children pg_4", "children pg_2 100"}
-		if err != nil || len(rows) != 3 || !slices.Equal(*asked, want) {
+		// pg_1, pg_2 and blk_1: pg_3, found under blk_1, and pg_4 are past the walk.
+		want := []string{"children pg_1 100", "page pg_2 filter_properties=title", "children pg_2 100",
+			"children blk_1 100", "page pg_3 filter_properties=title", "page pg_5"}
+		if err != nil || len(rows) != 4 || !slices.Equal(*asked, want) {
 			t.Fatalf("Sync = (%v, %v), asked = %q", rows, err, *asked)
+		}
+	})
+	// A walk runs once both searches were cut, so the pages they listed may
+	// be as many as the walk may read: what it finds still comes first.
+	t.Run("walks a page and a toggle it finds when the known pages fill the walk", func(t *testing.T) {
+		saved := maxNotionWalk
+		maxNotionWalk = 3
+		t.Cleanup(func() { maxNotionWalk = saved })
+		kind, asked := walked(t, notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				body := notionBody(t, r)
+				if filter, _ := body["filter"].(map[string]any); filter["value"] == "data_source" {
+					return http.StatusOK, notionResults()
+				}
+				if order, _ := body["sort"].(map[string]any); order["direction"] == "ascending" {
+					return http.StatusOK, notionCut(notionTestPage("pg_1", "Wiki", "2026-01-06T10:00:00.000Z", notionWorkspace),
+						notionTestPage("pg_7", "Leaf", "2026-01-06T11:00:00.000Z", notionWorkspace),
+						notionTestPage("pg_8", "Leaf", "2026-01-06T12:00:00.000Z", notionWorkspace))
+				}
+				return http.StatusOK, notionCut(notionTestPage("pg_4", "Newest", "2026-01-09T10:00:00.000Z", notionUnder("page_id", "pg_1")))
+			},
+		})
+		rows, err := read(t, kind, "pages")
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, fmt.Sprint(row["page_id"]))
+		}
+		slices.Sort(ids)
+		// Four pages known, three blocks walked: pg_1, then pg_2 and blk_1
+		// found under it, which finds pg_3.
+		want := []string{"children pg_1 100", "page pg_2 filter_properties=title", "children pg_2 100",
+			"children blk_1 100", "page pg_3 filter_properties=title", "page pg_5"}
+		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_3 pg_4 pg_7 pg_8]" || !slices.Equal(*asked, want) {
+			t.Fatalf("Sync = (%v, %v), asked = %q", ids, err, *asked)
 		}
 	})
 	t.Run("fails a walk Notion fails", func(t *testing.T) {
