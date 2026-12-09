@@ -205,9 +205,10 @@ func (k *notionKind) Identity(ctx context.Context, src Source) (string, string, 
 // no data source is shared, a search of pages (one result). A secret that
 // may not read users makes the users table unavailable, and one that lists
 // people without an email warns that emails need the capability that
-// includes them; one shared with nothing is refused. Every shared data source is a table, its columns from its
-// schema; a test shows a few rows of each of the oldest 20. A sync's reads
-// use the data sources it listed (remember).
+// includes them; one shared with nothing is refused. Every shared data
+// source is a table, its columns from its schema; a test shows a few rows
+// of each of the oldest 20. A sync's reads use the data sources it listed
+// (remember).
 func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c := k.client(src.Secret)
 	status, _, err := c.do(ctx, "/v1/users/me", nil, nil)
@@ -429,9 +430,9 @@ type notionRateLimit struct {
 // maxRetries times, waiting notionWait (its Retry-After, else the body's).
 // A connection whose API access Notion has blocked (rate_limit_reason
 // public_api_request_blocked) is not retried: Notion says retrying won't
-// help, only its support. A request for more than
-// notionMinPageSize results that Notion could not answer in time (503,
-// 504) is not retried here: Notion's remedy is a smaller page_size, which
+// help, only its support. A request for more than notionMinPageSize
+// results that Notion could not answer in time (503, 504) is not retried
+// here: Notion's remedy is a smaller page_size, which
 // list asks for (errNotionSlow). A rate limit that outlasts the retries is
 // refused with when to try again, so the sync retries rather than failing
 // for good; Notion's Retry-After is in seconds. An answer Notion could not
