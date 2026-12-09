@@ -886,89 +886,95 @@ func (r *run) readTables(ctx context.Context, src connector.Source, tables []con
 	return nil
 }
 
-// passTables reads tables in one SyncPass, then publishes each in turn.
+// passTables reads tables in one SyncPass, then publishes each in turn. A
+// table over a limit stops the pass (its passWriter returns the limit), so
+// nothing past the limit is read: it fails alone (failTable), and a pass
+// that stopped short reads the rest again without it.
 func (r *run) passTables(ctx context.Context, pass connector.PassKind, src connector.Source, tables []connector.Table,
 	followed map[string]bool) error {
 	rows := map[string]connector.RowWriter{}
-	writers := map[string]*passWriter{}
 	var read []connector.Table
 	for _, table := range tables {
-		mode := readingFull
 		if r.done(table.Name, followed[table.Name]) {
-			rows[table.Name], mode = discard{}, discarding
-		} else {
-			w, err := snapshot.NewWriter(r.s.TempDir, r.s.MaxRows, r.s.MaxBytes)
-			if err != nil {
-				return retryable(err)
-			}
-			defer func() { _ = w.Close() }() // best-effort: removes the temp file
-			writers[table.Name] = &passWriter{Writer: w}
-			rows[table.Name] = writers[table.Name]
-			read = append(read, table)
-		}
-		if err := r.docs.begin(ctx, table.Name, mode); err != nil {
-			return err
-		}
-	}
-	if len(read) == 0 {
-		return nil
-	}
-	written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
-	if err := r.readFailure(err); err != nil {
-		return err
-	}
-	for _, table := range read {
-		// The writer that hit a limit names the table that went over it.
-		if limit := r.limitFailure(table.Name, writers[table.Name].err); limit != nil {
-			if err := r.failTable(ctx, limit); err != nil {
+			rows[table.Name] = discard{}
+			if err := r.docs.begin(ctx, table.Name, discarding); err != nil {
 				return err
 			}
 			continue
 		}
-		got := table
-		if i := slices.IndexFunc(written, func(t connector.Table) bool { return t.Name == table.Name }); i >= 0 {
-			got = written[i]
+		read = append(read, table)
+	}
+	var open []*snapshot.Writer
+	defer func() {
+		for _, w := range open {
+			_ = w.Close() // best-effort: removes the temp file
 		}
-		if err := r.publishFull(ctx, table, got, writers[table.Name].Writer); err != nil {
+	}()
+	// Each pass that goes round again reads one table fewer than the last.
+	for len(read) > 0 {
+		writers := map[string]*passWriter{}
+		for _, table := range read {
+			w, err := snapshot.NewWriter(r.s.TempDir, r.s.MaxRows, r.s.MaxBytes)
+			if err != nil {
+				return retryable(err)
+			}
+			open = append(open, w)
+			writers[table.Name] = &passWriter{Writer: w}
+			rows[table.Name] = writers[table.Name]
+			if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
+				return err
+			}
+		}
+		written, err := pass.SyncPass(ctx, src, tables, rows, r.docs)
+		var over []string
+		for _, table := range read {
+			// The writer that hit a limit names the table that went over it.
+			if limit := r.limitFailure(table.Name, writers[table.Name].err); limit != nil && r.docs.err == nil {
+				if err := r.failTable(ctx, limit); err != nil {
+					return err
+				}
+				over = append(over, table.Name)
+			}
+		}
+		failed := func(t connector.Table) bool { return slices.Contains(over, t.Name) }
+		read = slices.DeleteFunc(read, failed)
+		if len(over) > 0 && err != nil {
+			tables = slices.DeleteFunc(slices.Clone(tables), failed)
+			for _, name := range over {
+				delete(rows, name)
+			}
+			continue
+		}
+		if err := r.readFailure(err); err != nil {
 			return err
 		}
+		for _, table := range read {
+			got := table
+			if i := slices.IndexFunc(written, func(t connector.Table) bool { return t.Name == table.Name }); i >= 0 {
+				got = written[i]
+			}
+			if err := r.publishFull(ctx, table, got, writers[table.Name].Writer); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	return nil
 }
 
 // passWriter is a table's snapshot in a pass, keeping the error that
-// stopped it, so a limit names its table. A table over a limit fails alone
-// (failTable): its writer takes the rest of its rows and drops them, so the
-// pass reads on for the other tables.
+// stopped it, so a limit names its table.
 type passWriter struct {
 	*snapshot.Writer
 	err error
 }
 
-func (w *passWriter) Write(row map[string]any) error {
-	if w.over() {
-		return nil
-	}
-	return w.keep(w.Writer.Write(row))
-}
-
-func (w *passWriter) WriteJSON(row []byte) error {
-	if w.over() {
-		return nil
-	}
-	return w.keep(w.Writer.WriteJSON(row))
-}
-
-func (w *passWriter) over() bool {
-	return errors.Is(w.err, snapshot.ErrRowLimit) || errors.Is(w.err, snapshot.ErrByteLimit)
-}
+func (w *passWriter) Write(row map[string]any) error { return w.keep(w.Writer.Write(row)) }
+func (w *passWriter) WriteJSON(row []byte) error     { return w.keep(w.Writer.WriteJSON(row)) }
 
 func (w *passWriter) keep(err error) error {
 	if w.err == nil {
 		w.err = err
-	}
-	if w.over() {
-		return nil
 	}
 	return err
 }

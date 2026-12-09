@@ -1742,10 +1742,12 @@ func TestSyncerPass(t *testing.T) {
 			t.Fatalf("calls = %v, notes = %v", f.held(t, "calls"), f.held(t, "notes"))
 		}
 	})
-	// The pass reads on past a table over a limit, which fails alone.
+	// A table over a limit stops the pass, so nothing past the limit is
+	// read; it fails alone, and a second pass reads the rest without it.
 	t.Run("fails the table that went over a limit alone", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
-		kind.notes["calls"] = append(kind.notes["calls"], note{id: "c0", version: "1", text: "call zero", at: day(1)})
+		kind.notes["calls"] = append(kind.notes["calls"], note{id: "c0", version: "1", text: "call zero", at: day(1)},
+			note{id: "c00", version: "1", text: "call zero zero", at: day(1)})
 		f := newNoteFixture(t, kind)
 		f.syncer.MaxRows = 2
 		_, err := f.syncer.Run(context.Background(), f.sync)
@@ -1753,9 +1755,12 @@ func TestSyncerPass(t *testing.T) {
 			fl.Message != "table calls has more than 2 rows, the most one table may hold; the other tables synced" {
 			t.Fatalf("failure = %+v", fl)
 		}
-		if len(kind.passes) != 1 || f.store.tables["calls"] != nil || f.store.tables["notes"] == nil || f.store.tables["people"] == nil ||
-			len(f.held(t, "notes")) != 2 {
-			t.Fatalf("passes = %v, tables = %v", kind.passes, f.store.tables)
+		if fmt.Sprint(kind.passes) != "[[notes people calls] [notes people]]" ||
+			slices.Contains(kind.puts, "calls/c0") || slices.Contains(kind.puts, "calls/c00") {
+			t.Fatalf("passes = %v, puts = %v", kind.passes, kind.puts)
+		}
+		if f.store.tables["calls"] != nil || f.store.tables["notes"] == nil || f.store.tables["people"] == nil || len(f.held(t, "notes")) != 2 {
+			t.Fatalf("tables = %v", f.store.tables)
 		}
 	})
 	t.Run("finishes each stream table's documents", func(t *testing.T) {
