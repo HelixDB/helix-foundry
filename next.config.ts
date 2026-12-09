@@ -38,8 +38,9 @@ const origin = URL.parse(
 
 // Vercel BotID on the sign-in page's reminder form (src/app/remind,
 // src/web/botid.ts): only in a stamp's own build on Vercel, where Databuddy's
-// stamp site loads, since anywhere else its checks can't pass. A local build
-// has no reminders.
+// stamp site loads, since anywhere else its checks can't pass. A build
+// without it takes no reminders but for the mock's door on loopback
+// (formConfig in src/server/reminders.ts). A local build has no reminders.
 const botid = mode !== "local" && !!databuddy && databuddy.origin === origin;
 
 const nextConfig: NextConfig = {

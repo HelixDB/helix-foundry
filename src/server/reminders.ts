@@ -11,7 +11,7 @@
 
 import { createHmac } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
-import { isTrustedUrl } from "@/server/config";
+import { isTrustedUrl, LOOPBACK } from "@/server/config";
 import { sameOrigin } from "@/server/csrf";
 import { LOCAL } from "@/shared/deployment";
 import { CONSENT, type RemindAnswer } from "@/shared/reminders";
@@ -200,13 +200,33 @@ function door(config: RemindersConfig, path: string, body: unknown) {
 export type RemindDeps = {
   config: RemindersConfig | null;
   // Vercel BotID's verdict on the request (botid/server's checkBotId), where
-  // the build runs it: the hosted stamps on their own origin.
-  isBot?: () => Promise<boolean>;
+  // the build runs it: the hosted stamps on their own origin. null where it
+  // doesn't (the mock, e2e, pnpm dev, a stamp's build on another origin).
+  isBot: (() => Promise<boolean>) | null;
 };
 
 /**
+ * The settings the form takes reminders under, or null where it takes none
+ * (GET /remind says so, POST /remind answers 404): a form nothing checks
+ * for bots would let a script mail any address, so without BotID it takes
+ * them only for the mock's door, on loopback. A sign-in's stop needs no
+ * check: it only ever stops reminders.
+ *
+ * @example
+ * const secret = "0a".repeat(32);
+ * formConfig({ config: { ingestOrigin: "https://ingest.helix-db.com", secret }, isBot: null }); // null
+ * formConfig({ config: { ingestOrigin: "http://127.0.0.1:4010", secret }, isBot: null }); // the config
+ */
+export function formConfig({ config, isBot }: RemindDeps) {
+  if (!config) return null;
+  if (isBot) return config;
+  return LOOPBACK.has(new URL(config.ingestOrigin).hostname) ? config : null;
+}
+
+/**
  * POST /remind: `{email, timeZone, consent}` from this origin's sign-in
- * page, checked, then sent on to the door with the visitor's `clientKey`.
+ * page, checked (BotID first, where `formConfig` takes it), then sent on to
+ * the door with the visitor's `clientKey`. 404 where `formConfig` is null.
  * Answers `{nextSendAt, again}`, or `{error}`: `invalid` (400) for an
  * address refused, or a body past 2 KiB, `rate_limit` (429, with the door's
  * Retry-After) when the door, the backend's hourly cap or the visitor's
@@ -215,11 +235,12 @@ export type RemindDeps = {
  */
 export async function handleRemind(
   request: Request,
-  { config, isBot }: RemindDeps,
+  deps: RemindDeps,
 ): Promise<Response> {
+  const config = formConfig(deps);
   if (!config) return new Response(null, { status: 404 });
   if (!sameOrigin(request)) return answer(403, { error: "error" });
-  if (isBot && (await isBot().catch(() => true)))
+  if (deps.isBot && (await deps.isBot().catch(() => true)))
     return answer(403, { error: "error" });
   const raw = await readCapped(request, MAX_BODY_BYTES);
   const form = raw === null ? null : parseRemindForm(raw);

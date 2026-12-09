@@ -1,8 +1,10 @@
 import { createHmac } from "node:crypto";
+import type { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { failureText, whenText } from "@/web/remind-text";
 import {
   clientKey,
+  formConfig,
   handleRemind,
   parseRemindForm,
   readCapped,
@@ -21,6 +23,8 @@ const CONFIG: RemindersConfig = {
   secret: SECRET,
 };
 const SITE = "https://foundry.example.test";
+// A request BotID takes for a person's, as on a stamp.
+const HUMAN = { config: CONFIG, isBot: async () => false };
 
 const form = (
   body: unknown,
@@ -202,6 +206,26 @@ describe("remindersConfig", () => {
   );
 });
 
+describe("formConfig", () => {
+  it("takes reminders where BotID checks the form", () =>
+    expect(formConfig(HUMAN)).toBe(CONFIG));
+
+  it.each([
+    "http://127.0.0.1:4110",
+    "http://localhost:4010",
+    "http://[::1]:4010",
+  ])("takes them without BotID for the mock's door at %s", (ingestOrigin) => {
+    const mock = { ...CONFIG, ingestOrigin };
+    expect(formConfig({ config: mock, isBot: null })).toBe(mock);
+  });
+
+  it.each([
+    ["a stamp's door without BotID", { config: CONFIG, isBot: null }],
+    ["no settings", { config: null, isBot: async () => false }],
+    ["neither", { config: null, isBot: null }],
+  ])("takes none with %s", (_, deps) => expect(formConfig(deps)).toBeNull());
+});
+
 describe("POST /remind", () => {
   const door = (status: number, body: unknown, headers?: HeadersInit) => {
     const fetch = vi.fn(async () => Response.json(body, { status, headers }));
@@ -214,7 +238,7 @@ describe("POST /remind", () => {
       next_send_at: "2026-11-11T09:00:00Z",
       again: false,
     });
-    const res = await handleRemind(form(GOOD), { config: CONFIG });
+    const res = await handleRemind(form(GOOD), HUMAN);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       nextSendAt: "2026-11-11T09:00:00Z",
@@ -235,9 +259,10 @@ describe("POST /remind", () => {
 
   it("names the visitor by a key of their address, for the backend's cap", async () => {
     const fetch = door(200, { next_send_at: "2026-11-11T09:00:00Z" });
-    await handleRemind(form(GOOD, SITE, { "x-real-ip": "203.0.113.9" }), {
-      config: CONFIG,
-    });
+    await handleRemind(
+      form(GOOD, SITE, { "x-real-ip": "203.0.113.9" }),
+      HUMAN,
+    );
     const [, init] = fetch.mock.calls[0] as unknown as [URL, RequestInit];
     const { client } = JSON.parse(String(init.body));
     expect(client).toMatch(/^[A-Za-z0-9_-]{22}$/);
@@ -249,19 +274,32 @@ describe("POST /remind", () => {
   it("refuses a body past 2 KiB without reading it", async () => {
     const fetch = door(200, {});
     const big = form({ ...GOOD, pad: "x".repeat(4000) });
-    expect((await handleRemind(big, { config: CONFIG })).status).toBe(400);
+    expect((await handleRemind(big, HUMAN)).status).toBe(400);
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("passes on that the address already had them", async () => {
     door(200, { next_send_at: "2026-11-11T09:00:00Z", again: true });
-    const res = await handleRemind(form(GOOD), { config: CONFIG });
+    const res = await handleRemind(form(GOOD), HUMAN);
     expect(await res.json()).toMatchObject({ again: true });
+  });
+
+  // A form nothing checks for bots would let a script mail any address.
+  it("is not there without BotID, but for the mock's door", async () => {
+    const fetch = door(200, { next_send_at: "2026-11-11T09:00:00Z" });
+    const res = await handleRemind(form(GOOD), { config: CONFIG, isBot: null });
+    expect(res.status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+    const mock = { ...CONFIG, ingestOrigin: "http://127.0.0.1:4110" };
+    const ok = await handleRemind(form(GOOD), { config: mock, isBot: null });
+    expect(ok.status).toBe(200);
+    const [url] = fetch.mock.calls[0] as unknown as [URL];
+    expect(String(url)).toBe("http://127.0.0.1:4110/v1/reminders");
   });
 
   it("is not there without its settings", async () => {
     const fetch = door(200, {});
-    const res = await handleRemind(form(GOOD), { config: null });
+    const res = await handleRemind(form(GOOD), { config: null, isBot: null });
     expect(res.status).toBe(404);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -271,7 +309,7 @@ describe("POST /remind", () => {
     ["no origin", null],
   ])("refuses %s", async (_, origin) => {
     const fetch = door(200, {});
-    const res = await handleRemind(form(GOOD, origin), { config: CONFIG });
+    const res = await handleRemind(form(GOOD, origin), HUMAN);
     expect(res.status).toBe(403);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -292,9 +330,7 @@ describe("POST /remind", () => {
 
   it("refuses what isn't an address before asking the door", async () => {
     const fetch = door(200, {});
-    const res = await handleRemind(form({ ...GOOD, email: "ada" }), {
-      config: CONFIG,
-    });
+    const res = await handleRemind(form({ ...GOOD, email: "ada" }), HUMAN);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "invalid" });
     expect(fetch).not.toHaveBeenCalled();
@@ -308,7 +344,7 @@ describe("POST /remind", () => {
     [503, {}, 502, { error: "error" }],
   ])("answers the door's %i as %i", async (status, headers, want, body) => {
     door(status, { error: { code: "x", message: "y" } }, headers);
-    const res = await handleRemind(form(GOOD), { config: CONFIG });
+    const res = await handleRemind(form(GOOD), HUMAN);
     expect(res.status).toBe(want);
     expect(await res.json()).toEqual(body);
     if (status === 429) expect(res.headers.get("Retry-After")).toBe("60");
@@ -326,7 +362,7 @@ describe("POST /remind", () => {
           }),
       ),
     );
-    await handleRemind(form(GOOD), { config: CONFIG });
+    await handleRemind(form(GOOD), HUMAN);
     expect(cancel).toHaveBeenCalled();
   });
 
@@ -337,8 +373,43 @@ describe("POST /remind", () => {
         throw new TypeError("fetch failed");
       }),
     );
-    const res = await handleRemind(form(GOOD), { config: CONFIG });
+    const res = await handleRemind(form(GOOD), HUMAN);
     expect(res.status).toBe(502);
+  });
+});
+
+// The route reads the build's BotID switch when it loads: each case stubs
+// the environment, then loads a fresh copy.
+vi.mock("botid/server", () => ({
+  checkBotId: vi.fn(async () => ({ isBot: false })),
+}));
+
+describe("the /remind route", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const route = async (botid: string, ingestOrigin: string) => {
+    vi.stubEnv("FOUNDRY_REMINDERS_SECRET", SECRET);
+    vi.stubEnv("HELIX_INGEST_ORIGIN", ingestOrigin);
+    vi.stubEnv("NEXT_PUBLIC_BOTID", botid);
+    vi.resetModules();
+    return import("@/app/remind/route");
+  };
+
+  it.each([
+    ["a stamp's build, with BotID", "1", "https://ingest.example.test", true],
+    ["a hosted build without BotID", "", "https://ingest.example.test", false],
+    ["the mock, without BotID", "", "http://127.0.0.1:4110", true],
+  ])("GET says whether %s takes reminders", async (_, botid, door, on) => {
+    const { GET } = await route(botid, door);
+    expect(await GET().json()).toEqual({ available: on });
+  });
+
+  it("POST takes none on a hosted build without BotID", async () => {
+    const fetch = vi.fn(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    const { POST } = await route("", "https://ingest.example.test");
+    const res = await POST(form(GOOD) as unknown as NextRequest);
+    expect(res.status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 
