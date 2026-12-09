@@ -98,6 +98,27 @@ func TestLinearChanges(t *testing.T) {
 			t.Fatalf("change rows = %v, full rows = %v", changes.upserts["issues"], sink.rows)
 		}
 	})
+	// A trashed issue or project is one deleted in Linear: a change read
+	// deletes its row rather than keep it as archived.
+	t.Run("deletes trashed issues and projects", func(t *testing.T) {
+		url := linearServer(t, func(query string, _ map[string]any) (int, string) {
+			root := "issues"
+			if strings.Contains(query, "projects(") {
+				root = "projects"
+			}
+			return http.StatusOK, `{"data":{"` + root + `":{"nodes":[{"id":"` + root + `-kept","trashed":null},` +
+				`{"id":"` + root + `-gone","trashed":true,"archivedAt":"2026-10-21T00:00:00.000Z"}],"pageInfo":{"hasNextPage":false}}}}`
+		})
+		changes := &deletingChanges{}
+		if _, err := reader(t, url).Changes(ctx, Source{Secret: linearTestKey}, []Table{{Name: "issues"}, {Name: "projects"}},
+			json.RawMessage(`{"tables":{"issues":"2026-10-20T08:00:00Z","projects":"2026-10-20T08:00:00Z"}}`), changes); err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(changes.upserts) != "map[issues:[map[issue_id:issues-kept]] projects:[map[project_id:projects-kept]]]" ||
+			fmt.Sprint(changes.deletes) != "[issues map[issue_id:issues-gone] projects map[project_id:projects-gone]]" {
+			t.Fatalf("upserts = %v, deletes = %v", changes.upserts, changes.deletes)
+		}
+	})
 	// A table with no cursor time has nowhere to read changes from, so it is read in full this sync and followed from the next.
 	t.Run("reads a table the cursor has no time for in full", func(t *testing.T) {
 		url := linearServer(t, func(query string, _ map[string]any) (int, string) {
@@ -128,4 +149,15 @@ func TestLinearChanges(t *testing.T) {
 			t.Fatalf("Changes error = %v, want ErrCursorExpired", err)
 		}
 	})
+}
+
+// deletingChanges is cursorChanges that records deletes, as table then key.
+type deletingChanges struct {
+	cursorChanges
+	deletes []any
+}
+
+func (c *deletingChanges) Delete(table string, key map[string]any) error {
+	c.deletes = append(c.deletes, table, key)
+	return nil
 }

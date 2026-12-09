@@ -741,9 +741,11 @@ func TestPowerBIRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.limited = maxRetries + 1
-		if _, err := k.Discover(context.Background(), powerbiSource()); err == nil || !strings.Contains(err.Error(), "limiting this app's requests") {
+		_, err := k.Discover(context.Background(), powerbiSource())
+		if err == nil || !strings.Contains(err.Error(), "limiting this app's requests") {
 			t.Fatalf("Discover = %v", err)
 		}
+		liftsIn(t, err, time.Second)
 	})
 	t.Run("a model gone since discovery fails its table's sync", func(t *testing.T) {
 		_, k := newPowerBIFake(t)

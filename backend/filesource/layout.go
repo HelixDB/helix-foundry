@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,8 +17,8 @@ type Listed struct {
 	Size         int64
 	ETag         string
 	LastModified time.Time
-	// Archived objects (S3 Glacier Flexible Retrieval and Deep Archive) cannot
-	// be read until restored.
+	// Archived objects (S3 Glacier Flexible Retrieval and Deep Archive, not
+	// restored) cannot be read until restored.
 	Archived bool
 }
 
@@ -36,7 +37,6 @@ const MaxTableName = 255
 
 const (
 	reasonUnsupported = "unsupported file type"
-	reasonArchived    = "archived in Glacier; restore it first"
 	reasonNameLong    = "name too long"
 	reasonDelta       = "Delta Lake tables are not supported yet"
 	reasonHudi        = "Hudi tables are not supported yet"
@@ -64,13 +64,16 @@ var (
 //     or "." (other than a Hive k=v segment) and .crc and .tmp files are
 //     ignored;
 //   - a folder holding a Delta, Hudi or Iceberg table is skipped whole;
-//   - an unsupported extension or an archived object is skipped by key;
+//   - an unsupported extension is skipped by key;
 //   - a table is named by its folder, without Hive and date-only segments,
 //     and the file's name family (the stem without digits, UUIDs and words
 //     like part or chunk); a folder holding one family is one table, and a
 //     folder holding several gives each its own "folder/family" table;
-//   - a table mixing formats, or whose name is over [MaxTableName] bytes, is
-//     skipped by name.
+//     archived files count like any other, so archiving a file never renames
+//     or splits a table;
+//   - a table holding an archived file, mixing formats, or whose name is over
+//     [MaxTableName] bytes, is skipped by name: read without its archived
+//     files, a table would lose their rows.
 //
 // fallback names the table of nameless files at the prefix root; callers
 // pass the prefix's last segment, or the bucket. Tables come back by name,
@@ -100,14 +103,13 @@ func Layout(prefix, fallback string, objs []Listed) ([]Dataset, []Skipped) {
 			skipped = append(skipped, Skipped{Name: rel, Reason: reasonUnsupported})
 			continue
 		}
-		if o.Archived {
-			skipped = append(skipped, Skipped{Name: rel, Reason: reasonArchived})
-			continue
-		}
 		dir := tableDir(rel)
 		entries = append(entries, entry{obj: o, dir: dir, family: family(stem), format: formatExts[ext], lake: findLake(lakes, rel)})
 	}
 
+	// A folder's families count every file, archived ones included, so a
+	// name depends on the keys alone: an archived file only blocks its own
+	// family's table, and no readable table is renamed or pruned for it.
 	families := map[string]map[string]bool{}
 	for _, e := range entries {
 		if families[e.dir] == nil {
@@ -116,9 +118,10 @@ func Layout(prefix, fallback string, objs []Listed) ([]Dataset, []Skipped) {
 		families[e.dir][e.family] = true
 	}
 	type group struct {
-		files   []Listed
-		formats map[Format]bool
-		lake    int
+		files    []Listed
+		formats  map[Format]bool
+		lake     int
+		archived int
 	}
 	groups := map[string]*group{}
 	for _, e := range entries {
@@ -130,6 +133,9 @@ func Layout(prefix, fallback string, objs []Listed) ([]Dataset, []Skipped) {
 		}
 		g.files = append(g.files, e.obj)
 		g.formats[e.format] = true
+		if e.obj.Archived {
+			g.archived++
+		}
 		if g.lake == 0 {
 			g.lake = e.lake
 		}
@@ -142,6 +148,8 @@ func Layout(prefix, fallback string, objs []Listed) ([]Dataset, []Skipped) {
 		case g.lake != 0:
 			covered[g.lake-1] = true
 			skipped = append(skipped, Skipped{Name: name, Reason: lakes[g.lake-1].reason})
+		case g.archived > 0:
+			skipped = append(skipped, Skipped{Name: name, Reason: archivedReason(g.archived)})
 		case len(g.formats) > 1:
 			names := make([]string, 0, len(g.formats))
 			for f := range g.formats {
@@ -176,6 +184,14 @@ func Layout(prefix, fallback string, objs []Listed) ([]Dataset, []Skipped) {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Reason, b.Reason))
 	})
 	return datasets, skipped
+}
+
+// archivedReason says how many of a table's files are archived.
+func archivedReason(n int) string {
+	if n == 1 {
+		return "1 file is archived in Glacier; restore it or choose a narrower folder"
+	}
+	return strconv.Itoa(n) + " files are archived in Glacier; restore them or choose a narrower folder"
 }
 
 // hidden reports a key with a segment that starts with "_" or "." and is

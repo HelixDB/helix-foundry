@@ -162,6 +162,8 @@ type s3Session struct {
 	creds    aws.CredentialsProvider
 	region   string
 	client   *s3.Client
+	// startAfter, when set, lists only the keys after it.
+	startAfter string
 }
 
 // open builds the session's credentials, finds the bucket's region and
@@ -325,6 +327,14 @@ func (sess *s3Session) listOnce(ctx context.Context) ([]filesource.Listed, error
 	var objs []filesource.Listed
 	seen := map[string]bool{}
 	in := &s3.ListObjectsV2Input{Bucket: aws.String(sess.settings.Bucket), Prefix: aws.String(sess.settings.Prefix)}
+	if sess.startAfter != "" {
+		in.StartAfter = aws.String(sess.startAfter)
+	}
+	// AWS says which archived objects are restored, and so readable; an
+	// S3-compatible store or a directory bucket may refuse the header.
+	if (sess.settings.Keys == nil || sess.settings.Keys.Endpoint == "") && !strings.HasSuffix(sess.settings.Bucket, "--x-s3") {
+		in.OptionalObjectAttributes = []s3types.OptionalObjectAttributes{s3types.OptionalObjectAttributesRestoreStatus}
+	}
 	for {
 		out, err := sess.client.ListObjectsV2(ctx, in)
 		if err != nil {
@@ -333,7 +343,7 @@ func (sess *s3Session) listOnce(ctx context.Context) ([]filesource.Listed, error
 		for _, o := range out.Contents {
 			objs = append(objs, filesource.Listed{
 				Key: aws.ToString(o.Key), Size: aws.ToInt64(o.Size), ETag: aws.ToString(o.ETag), LastModified: aws.ToTime(o.LastModified),
-				Archived: o.StorageClass == s3types.ObjectStorageClassGlacier || o.StorageClass == s3types.ObjectStorageClassDeepArchive,
+				Archived: archived(o),
 			})
 		}
 		if len(objs) > maxS3Keys {
@@ -350,6 +360,17 @@ func (sess *s3Session) listOnce(ctx context.Context) ([]filesource.Listed, error
 		seen[token] = true
 		in.ContinuationToken = aws.String(token)
 	}
+}
+
+// archived is an object GetObject refuses until it is restored: in Glacier
+// Flexible Retrieval or Deep Archive, with no finished restore. A restored
+// copy stays listed in its class, with a restore that is no longer running.
+func archived(o s3types.Object) bool {
+	if o.StorageClass != s3types.ObjectStorageClassGlacier && o.StorageClass != s3types.ObjectStorageClassDeepArchive {
+		return false
+	}
+	r := o.RestoreStatus
+	return r == nil || aws.ToBool(r.IsRestoreInProgress) || r.RestoreExpiryDate == nil
 }
 
 // errGrew is an object or table larger than its listing said.
@@ -485,8 +506,13 @@ func s3Failure(err error, op s3Op, s S3Settings, key string) error {
 		return invalid("bucket %s does not exist", s.Bucket)
 	case code == "InvalidAccessKeyId" || code == "SignatureDoesNotMatch":
 		return refused(err, msgKeyRejected)
-	// An object archived since the listing answers 403 too; it changed.
-	case op == opGet && (code == "PreconditionFailed" || code == "NoSuchKey" || code == "InvalidObjectState" ||
+	// An archived object answers 403 InvalidObjectState: one in an
+	// Intelligent-Tiering archive tier lists as any other, and one archived
+	// since the listing lists as archived next time. Either stays unreadable
+	// until someone restores it.
+	case op == opGet && code == "InvalidObjectState":
+		return invalid(msgArchivedObject, key)
+	case op == opGet && (code == "PreconditionFailed" || code == "NoSuchKey" ||
 		errors.As(err, &re) && re.HTTPStatusCode() == http.StatusPreconditionFailed):
 		s3Files.WithLabelValues("unknown", "changed").Inc()
 		return refused(err, "%s changed while Helix read it; Helix will retry", key)
@@ -685,6 +711,8 @@ func (k *s3Kind) sampleFile(ctx context.Context, sess *s3Session, o Object) (fil
 	case ctx.Err() != nil, errors.Is(err, filesource.ErrSampleBudget):
 		// A file over the sample's bounds adds no columns until the first sync.
 		return filesource.Sampled{}, "", false
+	case apiCode(err) == "InvalidObjectState":
+		return filesource.Sampled{}, fmt.Sprintf(msgArchivedObject, o.Key), true
 	case isAccessDenied(err):
 		return filesource.Sampled{}, msgSampleDeny, true
 	}

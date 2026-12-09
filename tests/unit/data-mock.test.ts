@@ -3491,7 +3491,7 @@ describe("syncs", () => {
     ]);
   });
 
-  it("fails a PostHog sync over the row limit and keeps the history newest first", () => {
+  it("fails PostHog's events over the row limit alone and keeps the history newest first", () => {
     const c = create({ posthog: { apiKey: "phx_1", eventDays: 120 } });
     const first = syncOf(c.id);
     vi.advanceTimersByTime(3000);
@@ -3504,17 +3504,20 @@ describe("syncs", () => {
     expect(syncs[0]).toMatchObject({
       status: "CONNECTOR_SYNC_STATUS_FAILED",
       error:
-        "table events has more than 2,000,000 rows, the most one table may hold",
+        "table events has more than 2,000,000 rows, the most one table may hold; the other tables synced",
     });
     expect(
       ok<{ syncs: ConnectorSync[] }>(
         call("GET", `${base()}/connectors/${c.id}/syncs?limit=1`),
       ).syncs,
     ).toHaveLength(1);
-    expect(
-      ok<{ connector: Connector }>(call("GET", `${base()}/connectors/${c.id}`))
-        .connector.tables,
-    ).toEqual([]);
+    // The other tables synced; events failed, and automatic syncs go on.
+    const connector = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(connector.tables!.length).toBeGreaterThan(0);
+    expect(connector.tables!.map((t) => t.name)).not.toContain("events");
+    expect(connector.schedule?.pausedReason).toBeFalsy();
   });
 
   it("estimates a database's rows at a test, against the row limit", () => {
@@ -3542,8 +3545,73 @@ describe("syncs", () => {
     expect(stripe.discovery.tables[0]).not.toHaveProperty("estimatedRows");
   });
 
-  it("pauses a connector whose sync fails for good, until its settings change", () => {
+  it("fails a table over the row limit alone, syncing the rest", () => {
     const c = create(pg({ database: "bigshop" }), "Big shop");
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const failed = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(failed.lastSync).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_FAILED",
+      error:
+        "table orders has more than 2,000,000 rows, the most one table may hold; the other tables synced",
+    });
+    expect(failed.schedule?.pausedReason).toBeFalsy();
+    expect(failed.tables!.map((t) => t.name)).toEqual([
+      "accounts",
+      "order_items",
+      "people",
+      "products",
+      "users",
+    ]);
+  });
+
+  it("pauses on a new table over the row limit that a cursor column follows", () => {
+    const c = create(
+      pg({ database: "bigshop", cursorColumns: { orders: "updated_at" } }),
+      "Big shop",
+    );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const failed = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    const why =
+      "table orders has more than 2,000,000 rows, the most one table may hold";
+    expect(failed.lastSync).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_FAILED",
+      error: why,
+    });
+    expect(failed.schedule?.pausedReason).toBe(why);
+  });
+
+  it("counts a failed table's kept rows in a partial sync's rows", () => {
+    const c = create({ posthog: { apiKey: "phx_1" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    ok(
+      call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: { posthog: { apiKey: "phx_1", eventDays: 120 } },
+      }),
+    );
+    // Moving the settings queues the sync.
+    vi.advanceTimersByTime(3000);
+    const connector = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(connector.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_FAILED");
+    expect(connector.tables!.map((t) => t.name)).toContain("events");
+    expect(connector.lastSync?.rowsSynced).toBe(
+      String(connector.tables!.reduce((n, t) => n + Number(t.rowCount), 0)),
+    );
+  });
+
+  it("pauses a connector whose every table is over the row limit, until its settings change", () => {
+    const c = create(
+      pg({ database: "bigshop", tables: ["orders"] }),
+      "Big shop",
+    );
     syncOf(c.id);
     vi.advanceTimersByTime(3000);
     const failed = ok<{ connector: Connector }>(
@@ -3580,7 +3648,10 @@ describe("syncs", () => {
   });
 
   it("keeps a pause through a sync now that fails again", () => {
-    const c = create(pg({ database: "bigshop" }), "Big shop");
+    const c = create(
+      pg({ database: "bigshop", tables: ["orders"] }),
+      "Big shop",
+    );
     syncOf(c.id);
     vi.advanceTimersByTime(3000);
     const why = ok<{ connector: Connector }>(
@@ -4124,7 +4195,7 @@ describe("S3", () => {
       ["products", "json", 1, "18944", ""],
     ]);
     expect(body.discovery.unavailable).toEqual([
-      "archive/old.csv: archived in Glacier; restore it first",
+      "archive: 1 file is archived in Glacier; restore it or choose a narrower folder",
       "notes.xlsx: unsupported file type",
     ]);
     expect(body.discovery.maxBytes).toBe(String(20 * 2 ** 30));
@@ -4434,10 +4505,63 @@ describe("the S3 layout port", () => {
     ).toEqual({
       datasets: [],
       skipped: [
+        {
+          name: "cold",
+          reason:
+            "1 file is archived in Glacier; restore it or choose a narrower folder",
+        },
         { name: "notes.xlsx", reason: "unsupported file type" },
-        { name: "cold.csv", reason: "archived in Glacier; restore it first" },
       ],
     });
+    // A table holding an archived file is skipped whole, so a sync never
+    // drops the archived files' rows.
+    expect(
+      tables(
+        "t/2026-01.csv",
+        { key: "t/2026-02.csv", size: 10, archived: true },
+        { key: "t/2026-03.csv", size: 10, archived: true },
+      ),
+    ).toEqual({
+      datasets: [],
+      skipped: [
+        {
+          name: "t",
+          reason:
+            "2 files are archived in Glacier; restore them or choose a narrower folder",
+        },
+      ],
+    });
+    // Archiving a file never renames a table: an archived file blocks only
+    // its own family's table, so a readable one is never pruned for it.
+    const archivedReason =
+      "1 file is archived in Glacier; restore it or choose a narrower folder";
+    expect(
+      tables("sales/orders-2026-01.csv", "sales/orders-2026-02.csv", {
+        key: "sales/legacy.csv",
+        size: 10,
+        archived: true,
+      }),
+    ).toEqual({
+      datasets: [
+        expect.objectContaining({ name: "sales/orders", format: "csv" }),
+      ],
+      skipped: [{ name: "sales/legacy", reason: archivedReason }],
+    });
+    expect(
+      tables(
+        { key: "sales/orders-2026-01.csv", size: 10, archived: true },
+        "sales/legacy.csv",
+      ),
+    ).toEqual({
+      datasets: [expect.objectContaining({ name: "sales/legacy" })],
+      skipped: [{ name: "sales/orders", reason: archivedReason }],
+    });
+    expect(
+      tables(
+        { key: "cold/orders.csv", size: 10, archived: true },
+        { key: "cold/users.csv", size: 10, archived: true },
+      ).skipped.map((s) => s.name),
+    ).toEqual(["cold/orders", "cold/users"]);
     const long = "t".repeat(256);
     expect(tables(`${long}.csv`).skipped).toEqual([
       { name: long, reason: "name too long" },

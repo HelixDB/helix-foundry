@@ -371,6 +371,7 @@ func (c *salesforceClient) token(ctx context.Context, stale string) (string, err
 		if err == nil {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			req.Header.Set("Accept", "application/json")
+			readOnly(req) // a token exchange changes nothing
 		}
 		return req, err
 	})

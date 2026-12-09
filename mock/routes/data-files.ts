@@ -141,13 +141,6 @@ export function layout(
       skipped.push({ name: o.key, reason: "unsupported file type" });
       continue;
     }
-    if (o.archived) {
-      skipped.push({
-        name: o.key,
-        reason: "archived in Glacier; restore it first",
-      });
-      continue;
-    }
     placed.push({
       file: o,
       dir: segments
@@ -159,6 +152,9 @@ export function layout(
     });
   }
 
+  // A folder's families count every file, archived ones included, so a
+  // name depends on the keys alone: an archived file only blocks its own
+  // family's table.
   const families = new Map<string, Set<string>>();
   for (const p of placed)
     families.set(p.dir, (families.get(p.dir) || new Set()).add(p.family));
@@ -176,7 +172,20 @@ export function layout(
   const datasets: Dataset[] = [];
   for (const [name, files] of tables) {
     const formats = [...new Set(files.map((f) => f.format))].sort();
-    if (formats.length > 1)
+    // Read without its archived files, a table would lose their rows.
+    const archived = files.filter((f) => f.file.archived).length;
+    if (archived === 1)
+      skipped.push({
+        name,
+        reason:
+          "1 file is archived in Glacier; restore it or choose a narrower folder",
+      });
+    else if (archived > 1)
+      skipped.push({
+        name,
+        reason: `${archived} files are archived in Glacier; restore them or choose a narrower folder`,
+      });
+    else if (formats.length > 1)
       skipped.push({ name, reason: `mixed formats (${formats.join(", ")})` });
     else if (new TextEncoder().encode(name).length > MAX_NAME_BYTES)
       skipped.push({ name, reason: "name too long" });
@@ -189,6 +198,8 @@ export function layout(
           .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
       });
   }
-  datasets.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  datasets.sort((a, b) => order(a.name, b.name));
+  skipped.sort((a, b) => order(a.name, b.name) || order(a.reason, b.reason));
   return { datasets, skipped };
 }
