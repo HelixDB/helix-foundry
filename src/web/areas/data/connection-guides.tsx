@@ -6,6 +6,7 @@ import { useWorkspace } from "../../ui";
 import {
   DATABASE_DEFAULTS,
   DATABASE_PROVIDERS,
+  atlassianSite,
   cdcMethod,
   githubRepos,
   keyProject,
@@ -1800,44 +1801,60 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
       </ol>
     );
   },
-  atlassian: () => (
-    <ol>
-      <li>
-        Sign in to Atlassian as the account Foundry should read as, one with
-        access to Jira, Confluence or both on the site: best a user of its own
-        that can only browse what Foundry should read, not an Atlassian service
-        account, whose tokens are scoped. Jira users need the{" "}
-        <strong>Browse users and groups</strong> global permission, which a Jira
-        admin grants under Settings › System ›{" "}
-        <External href="https://support.atlassian.com/jira-cloud-administration/docs/view-grant-revoke-global-permissions-in-jira/">
-          Global permissions
-        </External>
-        .
-      </li>
-      <li>
-        At{" "}
-        <External href="https://id.atlassian.com/manage-profile/security/api-tokens">
-          id.atlassian.com → Security → API tokens
-        </External>
-        , click <strong>Create API token</strong> (not{" "}
-        <strong>Create API token with scopes</strong>, which this connection
-        can’t use), name it “Helix Foundry” and choose the longest expiry, a
-        year: syncs stop when it expires. If your organization blocks API
-        tokens, an org admin allows them in Atlassian Administration (
-        <External href="https://support.atlassian.com/security-and-access-policies/docs/set-api-token-access">
-          Atlassian’s guide
-        </External>
-        ).
-      </li>
-      <li>
-        Paste the token below with the account’s email and your site (
-        <code>https://acme.atlassian.net</code>). Foundry only reads: Jira’s
-        projects, issues, comments, links and users, and Confluence’s spaces and
-        pages, keeping each page as a document in Pages. Name project or space
-        keys to read only those.
-      </li>
-    </ol>
-  ),
+  atlassian: (form) => {
+    const site = form.kind === "atlassian" ? atlassianSite(form.site) : "";
+    return (
+      <ol>
+        <li>
+          Sign in to Atlassian as the account Foundry should read as, one with
+          access to Jira, Confluence or both on the site: best a user of its own
+          that can only browse what Foundry should read (an org admin{" "}
+          <External href="https://support.atlassian.com/user-management/docs/invite-a-user/">
+            invites one
+          </External>{" "}
+          under Directory › Users), not an Atlassian service account, whose
+          tokens are scoped. Jira users need the{" "}
+          <strong>Browse users and groups</strong> global permission, which a
+          Jira admin grants under Settings › System ›{" "}
+          <External href="https://support.atlassian.com/jira-cloud-administration/docs/view-grant-revoke-global-permissions-in-jira/">
+            Global permissions
+          </External>
+          .
+        </li>
+        <li>
+          At{" "}
+          <External href="https://id.atlassian.com/manage-profile/security/api-tokens">
+            id.atlassian.com → Security → API tokens
+          </External>
+          , click <strong>Create API token</strong> (not{" "}
+          <strong>Create API token with scopes</strong>, which this connection
+          can’t use), name it “Helix Foundry” and choose the longest expiry, a
+          year: syncs stop when it expires. If your organization blocks API
+          tokens, an org admin allows them in Atlassian Administration (
+          <External href="https://support.atlassian.com/security-and-access-policies/docs/set-api-token-access">
+            Atlassian’s guide
+          </External>
+          ).
+        </li>
+        <li>
+          Paste the token below with the account’s email and your site (
+          <code>https://acme.atlassian.net</code>). Foundry only reads: Jira’s
+          projects, issues, comments, links and users, and Confluence’s spaces
+          and pages, keeping each page as a document in Pages. To read only
+          some, name their keys: a project’s key starts its issues’ keys (ENG in
+          ENG-12), listed under{" "}
+          {site ? (
+            <External href={`https://${site}.atlassian.net/jira/projects`}>
+              Projects › View all projects
+            </External>
+          ) : (
+            "Projects › View all projects"
+          )}
+          ; a space’s key is under its Space settings › Space details.
+        </li>
+      </ol>
+    );
+  },
 };
 
 // What every sign-in guide ends with: who keeps the sign-in, what stops it,

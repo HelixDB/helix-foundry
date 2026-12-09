@@ -319,14 +319,31 @@ describe("SaaS guides", () => {
     }
   });
 
-  it("Atlassian links the global permissions and token policy docs", async () => {
+  it("Atlassian links the global permissions, user invite and token policy docs", async () => {
     const t = await load();
     expect(hrefs(t.guide(t.form("atlassian")))).toEqual(
       expect.arrayContaining([
         "https://support.atlassian.com/jira-cloud-administration/docs/view-grant-revoke-global-permissions-in-jira/",
+        "https://support.atlassian.com/user-management/docs/invite-a-user/",
         "https://support.atlassian.com/security-and-access-policies/docs/set-api-token-access",
       ]),
     );
+  });
+
+  it("Atlassian says where project and space keys are, linking the site's projects", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("atlassian", { site: "acme" }));
+    expect(hrefs(markup)).toContain("https://acme.atlassian.net/jira/projects");
+    expect(text(markup)).toContain("ENG in ENG-12");
+    expect(text(markup)).toContain("Space settings › Space details");
+    // No site yet, or one that isn't a Cloud site: the menu path alone.
+    for (const site of ["", "https://acme.example.com"]) {
+      const blank = t.guide(t.form("atlassian", { site }));
+      expect(hrefs(blank).some((h) => h.includes(".atlassian.net/"))).toBe(
+        false,
+      );
+      expect(text(blank)).toContain("Projects › View all projects");
+    }
   });
 });
 
