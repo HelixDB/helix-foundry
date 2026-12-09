@@ -502,7 +502,10 @@ describe("document states", () => {
       expect(tooLarge).toContain(cause);
     expect(failureText({ code: "too_large" }, { id: "d" })).toBe(tooLarge);
     expect(
-      failureText({ code: "too_large" }, { id: "d", mediaType: "text/markdown" }),
+      failureText(
+        { code: "too_large" },
+        { id: "d", mediaType: "text/markdown" },
+      ),
     ).toBe(tooLarge);
     // A PDF a load couldn't read: why its read failed, or that the next
     // load reads the text an older load skipped.
