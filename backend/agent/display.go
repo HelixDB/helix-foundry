@@ -12,6 +12,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/dashboard"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -100,11 +101,16 @@ type EventSourceDisplay struct {
 }
 
 // SetCurrentVersionDisplay is set_current_version's: the version made
-// current in place of Current, nil when none is.
+// current in place of Current, nil when none is. Removes is what Current
+// defines and the version doesn't, which new loads stop writing
+// (ontologyagent.VersionDefinitionChanges), in kind order, then by name:
+// none when nothing is current, when either can't be read or the two can't
+// be compared, or when it lacks nothing.
 type SetCurrentVersionDisplay struct {
-	Ontology Ref         `json:"ontology"`
-	Version  VersionRef  `json:"version"`
-	Current  *VersionRef `json:"current,omitempty"`
+	Ontology Ref                            `json:"ontology"`
+	Version  VersionRef                     `json:"version"`
+	Current  *VersionRef                    `json:"current,omitempty"`
+	Removes  []ontologyagent.DefinitionItem `json:"removes,omitempty"`
 }
 
 // CreateLoadDisplay is create_load's: the version loaded.
@@ -521,10 +527,22 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		out := SetCurrentVersionDisplay{Ontology: ontology, Version: version(p.VersionID)}
+		// Both read whole, for what the version lacks of the current one.
+		read := func(id string) (VersionRef, *model.OntologyVersion) {
+			v, err := c.DB.GetOntologyVersion(ctx, t.id, id)
+			if err != nil {
+				return VersionRef{ID: id}, nil
+			}
+			return VersionRef{ID: id, Number: v.Version}, v
+		}
+		ref, next := read(p.VersionID)
+		out := SetCurrentVersionDisplay{Ontology: ontology, Version: ref}
 		if p.ExpectedCurrentVersionID != "" {
-			current := version(p.ExpectedCurrentVersionID)
+			current, was := read(p.ExpectedCurrentVersionID)
 			out.Current = &current
+			if changes, ok := ontologyagent.VersionDefinitionChanges(was, next); ok {
+				out.Removes = changes.Removed
+			}
 		}
 		return out, nil
 	case "create_load":

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 )
 
 // cards.go draws an action Founder prepared as a card in the thread, in the
@@ -198,6 +199,10 @@ const stepsUnshown = "Its steps show only in Foundry, so it can’t run from Sla
 // sourceModes are how a generation reads an API source.
 var sourceModes = map[string]string{"structured": "as rows", "extraction": "as documents"}
 
+// removedOnCard is how many items a set_current_version card names of what
+// the version drops; the rest it counts, as the site's card does.
+const removedOnCard = 12
+
 // cardViews are each operation's card: one per agent.Operations key.
 var cardViews = map[string]func(json.RawMessage) (cardView, error){
 	"create_ontology": view(func(d agent.CreateOntologyDisplay) cardView {
@@ -269,9 +274,21 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 		if d.Current != nil {
 			current = vN(*d.Current)
 		}
-		return cardView{title: "Make " + vN(d.Version) + " current for " + quoted(d.Ontology), run: "Make current",
+		out := cardView{title: "Make " + vN(d.Version) + " current for " + quoted(d.Ontology), run: "Make current",
 			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Version", vN(d.Version)}, {"Current now", current}},
 			does:  "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped."}
+		if n := len(d.Removes); n > 0 {
+			things, them := "1 thing", "it"
+			if n > 1 {
+				things, them = strconv.Itoa(n)+" things", "them"
+			}
+			if d.Current == nil {
+				current = "the current version"
+			}
+			out.caution = "It lacks " + things + " " + current + " defines, and new loads stop writing " + them + ": " +
+				ontologyagent.ItemsInWords(d.Removes, removedOnCard) + "."
+		}
+		return out
 	}),
 	"create_load": view(func(d agent.CreateLoadDisplay) cardView {
 		return cardView{title: "Load " + vN(d.Version) + " of " + quoted(d.Ontology), run: "Load",

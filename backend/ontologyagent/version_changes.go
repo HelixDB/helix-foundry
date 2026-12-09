@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -36,7 +37,7 @@ var definitionKinds = []DefinitionKind{
 // kindWords is each kind in words, for a sentence: "the type Customer".
 var kindWords = map[DefinitionKind]string{
 	KindType: "type", KindProp: "property", KindLink: "link", KindRelation: "relation", KindMapping: "table mapping",
-	KindRoute: "document route", KindEnrichment: "People enrichment", KindRule: "rule", KindConstraint: "constraint",
+	KindRoute: "document route", KindEnrichment: "People enrichment item", KindRule: "rule", KindConstraint: "constraint",
 }
 
 // DefinitionItem is one thing a version defines: a type, a property of a
@@ -51,6 +52,34 @@ type DefinitionItem struct {
 // Person.email".
 func (i DefinitionItem) Words() string {
 	return "the " + kindWords[i.Kind] + " " + i.Name
+}
+
+// ItemsInWords names items in a sentence, at most most of them and the rest
+// counted: "the type Shipment, the rule late and 3 more".
+func ItemsInWords(items []DefinitionItem, most int) string {
+	words := make([]string, 0, min(len(items), most)+1)
+	for _, item := range items[:min(len(items), most)] {
+		words = append(words, item.Words())
+	}
+	if rest := len(items) - len(words); rest > 0 {
+		words = append(words, fmt.Sprintf("%d more", rest))
+	}
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+// DropsDecisions reports whether making a version of format current, in
+// place of one that defines removed besides, deletes review decisions for
+// good: set-current prunes the decisions an agent draft no longer takes,
+// those on a type or property it doesn't define (the store's
+// pruneFoundryReviewDecisions), and making the other version current again
+// doesn't bring them back. A Definition v1 prunes nothing.
+func DropsDecisions(format model.OntologyFormat, removed []DefinitionItem) bool {
+	return format == model.OntologyFormatAgentBundle && slices.ContainsFunc(removed, func(i DefinitionItem) bool {
+		return i.Kind == KindType || i.Kind == KindProp
+	})
 }
 
 // DefinitionChanges is how one version's definition differs from another's,

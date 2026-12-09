@@ -2,10 +2,12 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -155,11 +157,17 @@ func TestSetCurrentVersionNotesWhatItDrops(t *testing.T) {
 		require.NoError(t, err)
 		return prepared.Note
 	}
+	// A type it lacks takes its review decisions with it, for good.
 	assert.Equal(t, "Version 3 lacks 2 things that version 2, the current version, defines: the type Shipment and the rule late. "+
-		"Once it is current, new loads no longer write them. Tell the user before they run it; to keep them, keep version 2 current "+
-		"(a new generation builds on the current version).",
+		"Once it is current, new loads no longer write them. "+
+		"Review decisions about the types and properties it lacks are deleted, and making version 2 current again doesn't bring them back. "+
+		"Tell the user before they run it; to keep them, keep version 2 current (a new generation builds on the current version).",
 		note("version-3", "version-2"))
-	assert.Contains(t, note("version-5", "version-2"), "Version 5 lacks 1 thing that version 2, the current version, defines: the rule late. ")
+	// A rule takes none.
+	assert.Equal(t, "Version 5 lacks 1 thing that version 2, the current version, defines: the rule late. "+
+		"Once it is current, new loads no longer write it. "+
+		"Tell the user before they run it; to keep it, keep version 2 current (a new generation builds on the current version).",
+		note("version-5", "version-2"))
 	assert.Empty(t, note("version-4", "version-2"), "it adds only")
 	assert.Empty(t, note("version-3", ""), "nothing is current")
 	assert.Empty(t, note("version-2", "version-2"), "it is the current version")
@@ -179,9 +187,45 @@ func TestSetCurrentVersionNotesWhatItDrops(t *testing.T) {
 	assert.NotContains(t, mustJSON(t, prepared), "note")
 }
 
-func TestAndJoin(t *testing.T) {
-	assert.Equal(t, "", andJoin(nil))
-	assert.Equal(t, "a", andJoin([]string{"a"}))
-	assert.Equal(t, "a and b", andJoin([]string{"a", "b"}))
-	assert.Equal(t, "a, b and c", andJoin([]string{"a", "b", "c"}))
+// noteSink allows every operation, and records each action as waiting for its person, or as run
+// at once (ran).
+type noteSink struct{ ran bool }
+
+func (s *noteSink) Allows(string) bool { return true }
+
+func (s *noteSink) Record(_ context.Context, a PreparedAction) (Recorded, error) {
+	if s.ran {
+		return RanApproved{ActionID: "act-2", Status: "succeeded"}, nil
+	}
+	return AwaitingPerson{ActionID: "act-1", ExpiresAt: a.Confirmation.ExpiresAt}, nil
+}
+
+// A person's agent (Founder) preparing set_current_version hears the note too, so it says what
+// the version drops beside the card that lists it; an action that ran at once is past it.
+func TestAPersonsAgentHearsWhatAVersionDrops(t *testing.T) {
+	b := &versionsBackend{current: "version-2", versions: map[string]*foundryv1.OntologyVersion{
+		"version-2": agentVersion(t, 2, []string{"Customer"}, "late"),
+		"version-3": agentVersion(t, 3, []string{"Customer"}),
+	}}
+	prepare := func(sink ActionSink) map[string]any {
+		t.Helper()
+		s := (&Service{Foundry: b, Actions: FoundryClients{FoundryServiceClient: b}, Confirmations: &memConfirmations{}}).ForAgent()
+		result, err := connect(t, s, personIdentity(sink)).CallTool(context.Background(), &mcp.CallToolParams{Name: toolPrepareFoundry, Arguments: map[string]any{
+			"operation": "set_current_version", "target": "ontology:workspace-1/ontology-1",
+			"payload": map[string]any{"version_id": "version-3", "expected_current_version_id": "version-2"},
+		}})
+		require.NoError(t, err)
+		require.False(t, result.IsError, "%v", result.Content)
+		raw, err := json.Marshal(result.StructuredContent)
+		require.NoError(t, err)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(raw, &out))
+		return out
+	}
+	waiting := prepare(&noteSink{})
+	assert.Equal(t, "awaiting_person", waiting["status"])
+	assert.Contains(t, waiting["note"], "Version 3 lacks 1 thing that version 2, the current version, defines: the rule late. ")
+	ran := prepare(&noteSink{ran: true})
+	assert.Equal(t, "ran", ran["status"])
+	assert.NotContains(t, ran, "note")
 }

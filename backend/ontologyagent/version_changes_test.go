@@ -82,7 +82,7 @@ func TestDefinitionItemWords(t *testing.T) {
 		{KindProp, "Person.email"}:     "the property Person.email",
 		{KindMapping, "orders"}:        "the table mapping orders",
 		{KindRoute, "sop"}:             "the document route sop",
-		{KindEnrichment, "people"}:     "the People enrichment people",
+		{KindEnrichment, "people"}:     "the People enrichment item people",
 		{KindConstraint, "one_per_id"}: "the constraint one_per_id",
 	} {
 		if got := item.Words(); got != want {
@@ -92,6 +92,46 @@ func TestDefinitionItemWords(t *testing.T) {
 	for _, kind := range definitionKinds {
 		if kindWords[kind] == "" {
 			t.Errorf("%s has no words", kind)
+		}
+	}
+}
+
+func TestItemsInWords(t *testing.T) {
+	items := []DefinitionItem{{KindType, "A"}, {KindProp, "A.b"}, {KindRule, "c"}}
+	for _, c := range []struct {
+		items []DefinitionItem
+		most  int
+		want  string
+	}{
+		{nil, 3, ""},
+		{items[:1], 3, "the type A"},
+		{items[:2], 3, "the type A and the property A.b"},
+		{items, 3, "the type A, the property A.b and the rule c"},
+		{items, 2, "the type A, the property A.b and 1 more"},
+		{items, 1, "the type A and 2 more"},
+		{items, 0, "3 more"},
+	} {
+		if got := ItemsInWords(c.items, c.most); got != c.want {
+			t.Errorf("%v at most %d: got %q, want %q", c.items, c.most, got, c.want)
+		}
+	}
+}
+
+func TestDropsDecisions(t *testing.T) {
+	agent, v1 := model.OntologyFormatAgentBundle, model.OntologyFormatFoundryV1
+	for _, c := range []struct {
+		format  model.OntologyFormat
+		removed []DefinitionItem
+		want    bool
+	}{
+		{agent, []DefinitionItem{{KindRule, "late"}, {KindType, "Shipment"}}, true},
+		{agent, []DefinitionItem{{KindProp, "Person.country"}}, true},
+		{agent, []DefinitionItem{{KindLink, "worked_at"}, {KindEnrichment, "people"}, {KindRule, "late"}}, false},
+		{agent, nil, false},
+		{v1, []DefinitionItem{{KindType, "Shipment"}}, false},
+	} {
+		if got := DropsDecisions(c.format, c.removed); got != c.want {
+			t.Errorf("%s %v: got %v, want %v", c.format, c.removed, got, c.want)
 		}
 	}
 }
