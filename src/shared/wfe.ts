@@ -7028,6 +7028,91 @@ export type PreviewFoundrySlackLinkResponse = {
  */
 export type FoundrySlackLinkResponse = { link?: FoundrySlackLink };
 
+/**
+ * v1FoundrySlackConversationType: a kind of Slack conversation a member's
+ * sign-in lets Founder search, each behind a user scope of its own:
+ * PUBLIC_CHANNEL (search:read.public), PRIVATE_CHANNEL (search:read.private,
+ * those they are in), GROUP_DM (search:read.mpim), DIRECT_MESSAGE
+ * (search:read.im).
+ */
+export type FoundrySlackConversationType =
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE";
+
+/**
+ * v1FoundrySlackUserSearch: a member's own Slack sign-in
+ * (foundry.slack.user_search, hosted only), which Founder searches Slack
+ * with as them, live, in their own threads (on the web, and in Slack only in
+ * direct messages and its agent view), keeping no message text.
+ */
+export type FoundrySlackUserSearch = {
+  // The workspace offers a sign-in now: the flag is on, Founder is, and the
+  // workspace has an install of its own.
+  available?: boolean;
+  // The caller has signed in; the rest is unset while not.
+  connected?: boolean;
+  slackUserId?: string;
+  // Their name in Slack; empty when Slack can't say just now.
+  slackName?: string;
+  // The user scopes Slack granted, which may be fewer than asked.
+  scopes?: string[];
+  // The kinds of conversation those scopes let Founder search.
+  conversationTypes?: FoundrySlackConversationType[];
+  connectedAt?: string;
+};
+
+/**
+ * v1FoundrySlackUserSearchResponse: GET and DELETE
+ * .../foundry/slack/user-search, and POST .../slack/user-search:finish, every
+ * member for themselves. GET and DELETE answer while the flag is off (a
+ * sign-in kept from before shows and can be removed); DELETE asks Slack to
+ * revoke the token, deletes it whatever Slack says and keeps the caller's
+ * link, NOT_FOUND without one.
+ */
+export type FoundrySlackUserSearchResponse = {
+  search?: FoundrySlackUserSearch;
+};
+
+/**
+ * v1StartFoundrySlackUserSearchResponse: POST .../slack/user-search:start
+ * (body {}): Slack's page asking for the user scopes search needs, in the
+ * installed Slack workspace, returning to the site's /slack/connected with
+ * a code and the state, which is bound to the caller and the workspace for
+ * ten minutes, once. FAILED_PRECONDITION: FOUNDRY_SLACK_USER_SEARCH_DISABLED,
+ * FOUNDRY_SLACK_APP_NOT_INSTALLED, FOUNDRY_AGENT_DISABLED.
+ */
+export type StartFoundrySlackUserSearchResponse = { authorizeUrl?: string };
+
+/**
+ * FoundryServiceFinishFoundrySlackUserSearchBody: POST
+ * .../slack/user-search:finish, what Slack returned to /slack/connected: the
+ * state with a code, or with Slack's error (spends the state,
+ * FOUNDRY_SLACK_CANCELLED). FAILED_PRECONDITION, besides Start's:
+ * FOUNDRY_SLACK_CONNECT_EXPIRED, FOUNDRY_SLACK_REFUSED,
+ * FOUNDRY_SLACK_CONNECT_TEAM, FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER,
+ * FOUNDRY_SLACK_SCOPES, FOUNDRY_SLACK_USER_TAKEN,
+ * FOUNDRY_SLACK_LINKED_ELSEWHERE. With no link it links the Slack user to
+ * the caller.
+ */
+export type FinishFoundrySlackUserSearchRequest =
+  | { code: string; state: string }
+  | { error: string; state: string };
+
+/**
+ * helix_foundry_slack_search's output as the ToolReturned event keeps it
+ * (backend agent.SlackSearchSummary): how many messages it found, their
+ * channels by name (direct messages by none) and their permalinks, never a
+ * message's words or author. Parsed without trust.
+ */
+export type AgentSlackSearchSummary = {
+  found: number;
+  channels?: string[];
+  permalinks?: string[];
+};
+
 // ---------------------------------------------------------------- Slack relay
 // Helix's Slack relay (foundry.slack.relay): a local Foundry install linked
 // to a Helix workspace, through which Slack reaches it. Helix's side

@@ -12,6 +12,10 @@ import type {
   FoundrySlackLinkResponse,
   FoundrySlackLinkTokenRequest,
   FoundrySlackResponse,
+  FoundrySlackConversationType,
+  FoundrySlackUserSearchResponse,
+  FinishFoundrySlackUserSearchRequest,
+  StartFoundrySlackUserSearchResponse,
   ListFoundrySlackLinksResponse,
   PreviewFoundrySlackLinkResponse,
   SetFoundrySlackAccessRequest,
@@ -96,6 +100,25 @@ import { relayLinked } from "./relay";
 // There is no bot mode (FOUNDRY_SLACK_BOT_HOSTED_ONLY). Unlinking from Helix
 // forgets the install, its links and requests (relayUnlinked). Hosted Helix
 // refuses PUT .../access with FOUNDRY_SLACK_LOCAL_ONLY.
+//
+// A member's own Slack sign-in for Founder's search (foundry.slack.user_search,
+// off as on every stamp until `slackUserSearch: true`; never in a local
+// API): GET and DELETE .../slack/user-search answer each member for
+// themselves (DELETE keeps their link), Start returns the mock Slack page
+// asking for the user scopes, which returns to /slack/connected, and Finish
+// checks what the backend checks: the state is the caller's, of this
+// workspace, for a sign-in (an install's is no sign-in, nor the other way),
+// and the Slack user it signs in as (the caller's email's handle, as a link
+// token's, or `slackConnectUser`) is linked to no one else, nor the caller
+// to another Slack user; with no link it links them. `slackSearchScopes`
+// is what Slack grants (all five by default; none of search's refuses
+// FOUNDRY_SLACK_SCOPES). Unlinking the Slack user, or disconnecting the
+// app, deletes their sign-in. searchSlackAs is Real-time Search for the
+// mock's Founder (./agent.ts): fixture messages in three conversations of
+// the install's Slack workspace, those the sign-in's scopes cover whose
+// words the query names; `slackSearchRevoked: true` is a token Slack
+// revoked, which the search deletes, telling Founder to have them connect
+// again.
 
 /** What a shared bot reads, as the WFE names it. */
 type BotScope = Exclude<
@@ -113,6 +136,10 @@ type Knobs = {
   slackInstallerMember?: boolean;
   slackEventsLimited?: boolean;
   slackBotBroken?: boolean;
+  slackUserSearch?: boolean;
+  slackSearchScopes?: string[];
+  slackSearchRevoked?: boolean;
+  slackConnectUser?: string;
   // Founder off (./agent.ts): an install can't start.
   agentEnabled?: boolean;
 };
@@ -141,6 +168,41 @@ type Link = {
   // A local install's Slack user the owner allowed: reads and asks as them.
   readOnly?: boolean;
 };
+/** A member's Slack sign-in for search: their user token's Slack user and scopes. */
+type SearchSignIn = {
+  slackUserId: string;
+  userId: string;
+  scopes: string[];
+  createdAt: string;
+};
+/** The user scopes a sign-in asks for (backend slack.UserSearchScopes). */
+const USER_SEARCH_SCOPES = [
+  "search:read.public",
+  "search:read.private",
+  "search:read.im",
+  "search:read.mpim",
+  "users:read",
+];
+/** Each kind of conversation, as the WFE and Slack name it, behind its scope (backend slack.ChannelTypesFor). */
+const SEARCH_KINDS: readonly (readonly [
+  FoundrySlackConversationType,
+  string,
+  string,
+])[] = [
+  [
+    "FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL",
+    "public_channel",
+    "search:read.public",
+  ],
+  [
+    "FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL",
+    "private_channel",
+    "search:read.private",
+  ],
+  ["FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM", "mpim", "search:read.mpim"],
+  ["FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE", "im", "search:read.im"],
+];
+
 /** The Slack account that adds the app on a local install: its owner. */
 export const LOCAL_INSTALLER = "U0ADA";
 type LinkToken = {
@@ -174,8 +236,12 @@ const state = {
       // link, not the workspace, and sends the browser here.
       returnTo?: string;
       onInstalled?: (teamId: string, teamName: string) => void;
+      // A member's sign-in for search, never an install.
+      connect?: boolean;
     }
   >(),
+  // Each member's Slack sign-in for search, by workspace.
+  searches: new Map<string, SearchSignIn[]>(),
   // The Slack workspace each Foundry workspace was last disconnected from,
   // and when.
   removed: new Map<string, { teamId: string; teamName: string; at: number }>(),
@@ -198,6 +264,11 @@ onReset(() => {
   state.tokens.clear();
   state.removed.clear();
   state.bots.clear();
+  state.searches.clear();
+  delete knobs.slackUserSearch;
+  delete knobs.slackSearchScopes;
+  delete knobs.slackSearchRevoked;
+  delete knobs.slackConnectUser;
   // A team install has no Slack app of Helix's, nor a relay to it.
   if (TEAM_MODE) knobs.slackAvailable = false;
   else delete knobs.slackAvailable;
@@ -389,6 +460,7 @@ export function startRelayedSlackInstall(
  */
 export function relayUnlinked() {
   state.installs.clear();
+  state.searches.clear();
   state.links.clear();
   state.requests.clear();
   state.tokens.clear();
@@ -507,6 +579,7 @@ const LINK_REFUSALS: Record<string, string> = {
 };
 
 export const slackRoutes: MockRoute[] = [
+  ...searchRoutes(),
   {
     method: "GET",
     path: BASE,
@@ -602,7 +675,13 @@ export const slackRoutes: MockRoute[] = [
           "state and a code, or Slack's error code, are what Slack returned, at most 256 characters",
         );
       const s = state.states.get(req.state);
-      if (!s || s.used || s.expires < Date.now() || s.userId !== user.id)
+      if (
+        !s ||
+        s.connect ||
+        s.used ||
+        s.expires < Date.now() ||
+        s.userId !== user.id
+      )
         return foundryPrecondition(
           "",
           "FOUNDRY_SLACK_INSTALL_EXPIRED",
@@ -676,6 +755,7 @@ export const slackRoutes: MockRoute[] = [
       state.installs.delete(m.workspaceId);
       state.links.delete(m.workspaceId);
       state.requests.delete(m.workspaceId);
+      state.searches.delete(m.workspaceId);
       const bot = state.bots.get(m.workspaceId);
       if (bot) revokeKey(m.workspaceId, bot.key);
       state.bots.delete(m.workspaceId);
@@ -860,6 +940,13 @@ export const slackRoutes: MockRoute[] = [
         m.workspaceId,
         links.filter((l) => l !== link),
       );
+      // Its sign-in goes with it (revoked at Slack first).
+      state.searches.set(
+        m.workspaceId,
+        (state.searches.get(m.workspaceId) || []).filter(
+          (t) => t.slackUserId !== link.slackUserId,
+        ),
+      );
       return ok({});
     },
   },
@@ -1026,7 +1113,6 @@ export function handleSlackPage(
   raw: string,
 ): boolean {
   if (url.pathname !== "/mock/slack/authorize") return false;
-  const back = new URL("/slack/installed", site());
   if (req.method === "GET") {
     const s = url.searchParams.get("state") || "",
       waiting = state.states.get(s);
@@ -1034,19 +1120,29 @@ export function handleSlackPage(
     send(
       res,
       waiting && ws ? 200 : 404,
-      waiting && ws
+      waiting?.connect && ws
         ? page(
-            "Add Helix Foundry to Slack",
-            `<h1>Helix Foundry</h1><p>Mock Slack. Helix Foundry asks to be added to ${escape(ws.displayName || ws.slug || ws.id)} Slack, to read messages that mention it and its direct messages, and to answer them.</p>
+            "Connect your Slack",
+            `<h1>Helix Foundry</h1><p>Mock Slack. Helix Foundry asks to search the public channels, private channels, group messages and direct messages you can read in ${escape(ws.displayName || ws.slug || ws.id)} Slack, as you, and to see who wrote them.</p>
 <form method="post" action="/mock/slack/authorize"><input type="hidden" name="state" value="${escape(s)}"><button type="submit" name="choice" value="allow">Allow</button><button type="submit" class="secondary" name="choice" value="cancel">Cancel</button></form>`,
           )
-        : page("Mock Slack", "<h1>This request has expired</h1>"),
+        : waiting && ws
+          ? page(
+              "Add Helix Foundry to Slack",
+              `<h1>Helix Foundry</h1><p>Mock Slack. Helix Foundry asks to be added to ${escape(ws.displayName || ws.slug || ws.id)} Slack, to read messages that mention it and its direct messages, and to answer them.</p>
+<form method="post" action="/mock/slack/authorize"><input type="hidden" name="state" value="${escape(s)}"><button type="submit" name="choice" value="allow">Allow</button><button type="submit" class="secondary" name="choice" value="cancel">Cancel</button></form>`,
+            )
+          : page("Mock Slack", "<h1>This request has expired</h1>"),
     );
     return true;
   }
   const form = new URLSearchParams(raw),
     s = form.get("state") || "",
-    relayed = state.states.get(s);
+    relayed = state.states.get(s),
+    back = new URL(
+      relayed?.connect ? "/slack/connected" : "/slack/installed",
+      site(),
+    );
   // A local install's: Helix finishes it and goes back to the install's
   // Connectors › Slack.
   if (relayed?.relayed && !relayed.used) {
@@ -1068,4 +1164,345 @@ export function handleSlackPage(
   res.writeHead(303, { Location: back.toString() });
   res.end();
   return true;
+}
+
+// ---------------------------------------------------------------- search
+
+/** Whether Helix offers a member's Slack sign-in for search here (foundry.slack.user_search). */
+const searchOn = () => !LOCAL_TOKEN && !!knobs.slackUserSearch;
+
+/**
+ * `userId`'s sign-in in the workspace, while the install stands and their
+ * full link still names its Slack user (backend GetFoundrySlackUserToken).
+ */
+function signInOf(workspaceId: string, userId: string) {
+  const t = (state.searches.get(workspaceId) || []).find(
+    (x) => x.userId === userId,
+  );
+  return t &&
+    state.installs.has(workspaceId) &&
+    (state.links.get(workspaceId) || []).some(
+      (l) =>
+        l.slackUserId === t.slackUserId && l.userId === userId && !l.readOnly,
+    )
+    ? t
+    : undefined;
+}
+
+/** The caller's sign-in as the WFE answers it. */
+function searchView(m: Membership): FoundrySlackUserSearchResponse {
+  const t = signInOf(m.workspaceId, m.userId),
+    user = db.users.get(m.userId),
+    available =
+      searchOn() &&
+      knobs.agentEnabled !== false &&
+      state.installs.has(m.workspaceId);
+  return {
+    search: t
+      ? {
+          available,
+          connected: true,
+          slackUserId: t.slackUserId,
+          slackName: user ? displayName(user) : "",
+          scopes: t.scopes,
+          conversationTypes: SEARCH_KINDS.filter(([, , scope]) =>
+            t.scopes.includes(scope),
+          ).map(([type]) => type),
+          connectedAt: t.createdAt,
+        }
+      : { available },
+  };
+}
+
+/** What may stop a sign-in's start or finish now (backend requireSlackUserSearch). */
+function searchRefusal(m: Membership): MockReply | null {
+  if (!searchOn())
+    return foundryPrecondition(
+      m.workspaceId,
+      "FOUNDRY_SLACK_USER_SEARCH_DISABLED",
+      "Founder doesn't search Slack as you here yet",
+    );
+  if (knobs.agentEnabled === false)
+    return foundryPrecondition(
+      m.workspaceId,
+      "FOUNDRY_AGENT_DISABLED",
+      "Founder isn't available here, so it can't search Slack",
+    );
+  if (!state.installs.has(m.workspaceId))
+    return foundryPrecondition(
+      m.workspaceId,
+      "FOUNDRY_SLACK_APP_NOT_INSTALLED",
+      "Founder isn't in this workspace's Slack: an owner or admin adds it first",
+    );
+  return null;
+}
+
+function searchRoutes(): MockRoute[] {
+  return [
+    {
+      method: "GET",
+      path: `${BASE}/user-search`,
+      handle: ({ params, principal: { user } }) => {
+        const m = slackMember(params.workspaceId!, user.id);
+        if (isReply(m)) return m;
+        return ok(searchView(m));
+      },
+    },
+    {
+      method: "POST",
+      path: `${BASE}/user-search:start`,
+      handle: ({ params, principal: { user } }) => {
+        const m = slackMember(params.workspaceId!, user.id);
+        if (isReply(m)) return m;
+        const refused = searchRefusal(m);
+        if (refused) return refused;
+        const s = randomBytes(32).toString("base64url");
+        state.states.set(s, {
+          workspaceId: m.workspaceId,
+          userId: user.id,
+          returnPath: "",
+          expires: Date.now() + STATE_TTL_MS,
+          used: false,
+          connect: true,
+        });
+        const url = new URL("/mock/slack/authorize", process.env.MOCK_ORIGIN);
+        url.searchParams.set("client_id", "mock-client");
+        url.searchParams.set("user_scope", USER_SEARCH_SCOPES.join(","));
+        url.searchParams.set("team", state.installs.get(m.workspaceId)!.teamId);
+        url.searchParams.set(
+          "redirect_uri",
+          new URL("/slack/connected", site()).toString(),
+        );
+        url.searchParams.set("state", s);
+        return ok({
+          authorizeUrl: url.toString(),
+        } satisfies StartFoundrySlackUserSearchResponse);
+      },
+    },
+    {
+      method: "POST",
+      path: `${BASE}/user-search:finish`,
+      handle: ({ params, body, principal: { user } }) => {
+        const ws = params.workspaceId!;
+        const req = (body || {}) as Partial<
+          FinishFoundrySlackUserSearchRequest & { code: string; error: string }
+        >;
+        const cancelled =
+          !req.code &&
+          typeof req.error === "string" &&
+          /^[a-z_]{1,64}$/.test(req.error);
+        if ((!req.code && !cancelled) || !req.state)
+          return fail(
+            "INVALID_ARGUMENT",
+            "state and a code, or Slack's error code, are what Slack returned, at most 256 characters",
+          );
+        const m = slackMember(ws, user.id);
+        if (isReply(m)) return m;
+        const s = state.states.get(req.state);
+        if (
+          !s?.connect ||
+          s.used ||
+          s.expires < Date.now() ||
+          s.userId !== user.id ||
+          s.workspaceId !== ws
+        )
+          return foundryPrecondition(
+            ws,
+            "FOUNDRY_SLACK_CONNECT_EXPIRED",
+            "this sign-in expired or was finished already: connect your Slack again from Connectors › Slack",
+          );
+        s.used = true;
+        if (cancelled)
+          return foundryPrecondition(
+            ws,
+            "FOUNDRY_SLACK_CANCELLED",
+            "your Slack wasn't connected: signing in to Slack was cancelled",
+          );
+        const refused = searchRefusal(m);
+        if (refused) return refused;
+        if (state.codes.get(req.code!) !== req.state)
+          return foundryPrecondition(
+            ws,
+            "FOUNDRY_SLACK_REFUSED",
+            "Slack refused the sign-in (invalid_code): connect your Slack again",
+          );
+        state.codes.delete(req.code!);
+        const scopes = knobs.slackSearchScopes ?? USER_SEARCH_SCOPES;
+        if (!SEARCH_KINDS.some(([, , scope]) => scopes.includes(scope)))
+          return foundryPrecondition(
+            ws,
+            "FOUNDRY_SLACK_SCOPES",
+            "Slack didn't let Founder search any of your conversations: connect your Slack again and allow it",
+          );
+        const slackUserId =
+          knobs.slackConnectUser ||
+          "U0" + user.email.split("@")[0]!.toUpperCase().slice(0, 8);
+        const links = state.links.get(ws) || [];
+        if (
+          links.some(
+            (l) =>
+              l.slackUserId === slackUserId &&
+              (l.userId !== user.id || l.readOnly),
+          )
+        )
+          return foundryPrecondition(
+            ws,
+            "FOUNDRY_SLACK_USER_TAKEN",
+            "this Slack account is linked to another Foundry account: unlink it there, or sign in to Slack as yourself",
+          );
+        const mine = links.find((l) => l.userId === user.id && !l.readOnly);
+        if (mine && mine.slackUserId !== slackUserId)
+          return foundryPrecondition(
+            ws,
+            "FOUNDRY_SLACK_LINKED_ELSEWHERE",
+            "your Foundry account is linked to another Slack account: sign in to Slack as that account, or unlink it first",
+          );
+        // The sign-in proves who they are in Slack: with no link it links them.
+        if (!mine)
+          state.links.set(ws, [
+            ...links,
+            { slackUserId, userId: user.id, createdAt: now() },
+          ]);
+        state.searches.set(ws, [
+          ...(state.searches.get(ws) || []).filter((t) => t.userId !== user.id),
+          {
+            slackUserId,
+            userId: user.id,
+            scopes: [...scopes],
+            createdAt: now(),
+          },
+        ]);
+        return ok(searchView(m));
+      },
+    },
+    {
+      method: "DELETE",
+      path: `${BASE}/user-search`,
+      handle: ({ params, principal: { user } }) => {
+        const m = slackMember(params.workspaceId!, user.id);
+        if (isReply(m)) return m;
+        if (!signInOf(m.workspaceId, user.id))
+          return fail("NOT_FOUND", "you haven't connected your Slack");
+        state.searches.set(
+          m.workspaceId,
+          (state.searches.get(m.workspaceId) || []).filter(
+            (t) => t.userId !== user.id,
+          ),
+        );
+        return ok(searchView(m));
+      },
+    },
+  ];
+}
+
+/** Whether Founder offers `userId` its Slack search: search on, and their sign-in kept. */
+export const slackSearchConnected = (workspaceId: string, userId: string) =>
+  searchOn() && !!signInOf(workspaceId, userId);
+
+/** One message Real-time Search found, as the backend's agent.SlackMessage. */
+export type SlackFoundMessage = {
+  channelId: string;
+  channelName: string;
+  author: string;
+  text: string;
+  permalink: string;
+};
+
+/** What the mock's Slack workspaces hold to search: a channel, its kind, who wrote, what. */
+const SLACK_MESSAGES: readonly (readonly [
+  channelId: string,
+  channelName: string,
+  kind: string,
+  ts: string,
+  author: string,
+  text: string,
+])[] = [
+  [
+    "C0SALES01",
+    "sales",
+    "public_channel",
+    "1765000000000100",
+    "Ada Lovelace",
+    "Globex wants to renew in March if we hold this year's pricing.",
+  ],
+  [
+    "C0SALES01",
+    "sales",
+    "public_channel",
+    "1765000400000200",
+    "Grace Hopper",
+    "Initech's renewal is stuck on the new seat pricing.",
+  ],
+  [
+    "G0DEALS01",
+    "deals",
+    "private_channel",
+    "1765000800000300",
+    "Alan Turing",
+    "Legal signed off on the Globex renewal terms.",
+  ],
+  [
+    "D0ADA0001",
+    "",
+    "im",
+    "1765001200000400",
+    "Bea Smith",
+    "Can you send me the renewal numbers for Globex before Friday?",
+  ],
+];
+
+/**
+ * Real-time Search as `userId`, for the mock's Founder: the fixture
+ * messages their sign-in's scopes cover (of `kinds`, else every kind
+ * granted) that share a word of four letters or more with the query, at
+ * most `limit`, newest first, in the install's Slack workspace; or the
+ * refusal Founder is told, in the backend's words: no sign-in, or one Slack
+ * revoked (`slackSearchRevoked`), which is deleted.
+ */
+export function searchSlackAs(
+  workspaceId: string,
+  userId: string,
+  query: string,
+  limit = 10,
+): { messages: SlackFoundMessage[] } | { refusal: string } {
+  const reconnect =
+    "The person's Slack account isn't connected to Foundry any more: they can connect it again in Foundry, under Data › Founder in Slack.";
+  const t = searchOn() ? signInOf(workspaceId, userId) : undefined;
+  if (!t) return { refusal: reconnect };
+  if (knobs.slackSearchRevoked) {
+    state.searches.set(
+      workspaceId,
+      (state.searches.get(workspaceId) || []).filter((x) => x !== t),
+    );
+    return { refusal: reconnect };
+  }
+  const kinds = SEARCH_KINDS.filter(([, , scope]) =>
+    t.scopes.includes(scope),
+  ).map(([, kind]) => kind);
+  const words = new Set(query.toLowerCase().match(/[a-z0-9]{4,}/g) || []);
+  // A workspace's Slack host: its slug, as Slack names a workspace.
+  const host =
+    (db.workspaces.get(workspaceId)?.slug || "mock")
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, "")
+      .replace(/^-+/, "")
+      .slice(0, 63) || "mock";
+  return {
+    messages: SLACK_MESSAGES.filter(
+      ([, , kind, , , text]) =>
+        kinds.includes(kind) &&
+        (text.toLowerCase().match(/[a-z0-9]{4,}/g) || []).some((w) =>
+          words.has(w),
+        ),
+    )
+      .reverse()
+      .slice(0, limit)
+      .map(([channelId, channelName, , ts, author, text]) => ({
+        channelId,
+        channelName,
+        author,
+        text,
+        permalink: `https://${host}.slack.com/archives/${channelId}/p${ts}`,
+      })),
+  };
 }

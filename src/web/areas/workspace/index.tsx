@@ -25,6 +25,7 @@ import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { publicLinks } from "../dashboards/public-links";
 import { SharingTab } from "./sharing";
+import { SlackConnectedPage } from "./slack-connected";
 import { SlackInstalledPage } from "./slack-installed";
 import { SlackLinkPage } from "./slack-link";
 import { RelayLinkPage } from "./relay-link";
@@ -223,13 +224,17 @@ export function SettingsRoutes() {
 }
 
 // /slack/installed, where Slack returns from adding Helix Foundry (hosted:
-// Helix finishes a local install's), and /slack/link, the link it sends a
-// person in Slack.
+// Helix finishes a local install's), /slack/connected, where it returns
+// from a person's sign-in for Founder's search (hosted), and /slack/link,
+// the link it sends a person in Slack.
 export function SlackRoutes() {
   return (
     <Routes>
       {!SELF_HOSTED && (
         <Route path="installed" element={<SlackInstalledPage />} />
+      )}
+      {!SELF_HOSTED && (
+        <Route path="connected" element={<SlackConnectedPage />} />
       )}
       <Route path="link" element={<SlackLinkPage />} />
       <Route path="*" element={<NotFound />} />

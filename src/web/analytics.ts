@@ -33,6 +33,7 @@ import type { Decidable, RuleId } from "./areas/reviews/advice";
 import type { SectionId } from "./shell/types";
 import type { PaidTier, Tier } from "./areas/workspace/plan";
 import type {
+  SlackConnectFailure,
   SlackInstallFailure,
   SlackLinkFailure,
 } from "./areas/workspace/slack-api";
@@ -476,6 +477,13 @@ export type AnalyticsEvents = {
   slack_linked: undefined;
   slack_link_refused: { reason: SlackLinkFailure };
   slack_disconnected: undefined;
+  // A person's own Slack sign-in for Founder's search (Founder in Slack,
+  // /slack/connected): leaving for Slack, back signed in (to every kind of
+  // conversation, or some) or why not, and signing out.
+  slack_search_connect_started: undefined;
+  slack_search_connected: { conversations: "all" | "some" };
+  slack_search_connect_failed: { reason: SlackConnectFailure };
+  slack_search_disconnected: undefined;
   // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };

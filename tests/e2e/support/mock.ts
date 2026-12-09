@@ -298,6 +298,12 @@ export const mock = {
     slackEventsLimited?: boolean;
     // The shared bot's key can't answer (mock/routes/slack.ts's bot mode).
     slackBotBroken?: boolean;
+    // A member's Slack sign-in for Founder's search: on, what Slack grants,
+    // a token Slack revoked, and the Slack user the sign-in is.
+    slackUserSearch?: boolean;
+    slackSearchScopes?: string[];
+    slackSearchRevoked?: boolean;
+    slackConnectUser?: string;
     slackBackfillMs?: number;
     slackLossyDays?: number;
   }) =>
