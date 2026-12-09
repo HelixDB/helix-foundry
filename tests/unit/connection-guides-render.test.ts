@@ -416,14 +416,16 @@ describe("database guides", () => {
         }),
       ),
     );
-    expect(pg).toContain('GRANT CONNECT ON DATABASE "my-app" TO foundry_readonly;');
+    expect(pg).toContain(
+      'GRANT CONNECT ON DATABASE "my-app" TO foundry_readonly;',
+    );
     expect(pg).toContain('GRANT USAGE ON SCHEMA "Sales" TO foundry_readonly;');
     expect(pg).toContain(
       'CREATE PUBLICATION "HelixPub" FOR TABLE "Sales".orders, "Sales".customers;',
     );
-    expect(
-      text(t.guide(t.form("postgres", { database: 'a"b' }))),
-    ).toContain('GRANT CONNECT ON DATABASE "a""b" TO foundry_readonly;');
+    expect(text(t.guide(t.form("postgres", { database: 'a"b' })))).toContain(
+      'GRANT CONNECT ON DATABASE "a""b" TO foundry_readonly;',
+    );
     expect(
       text(t.guide(t.form("postgres", { database: "my-app" }), "supabase")),
     ).toContain('GRANT CONNECT ON DATABASE "my-app" TO foundry_readonly;');
@@ -440,7 +442,9 @@ describe("database guides", () => {
       ),
     );
     expect(ms).toContain("USE [my-app];");
-    expect(ms).toContain("GRANT SELECT ON SCHEMA::[sales]]ops] TO foundry_readonly;");
+    expect(ms).toContain(
+      "GRANT SELECT ON SCHEMA::[sales]]ops] TO foundry_readonly;",
+    );
     expect(
       text(
         t.guide(
