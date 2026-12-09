@@ -65,11 +65,17 @@ const (
 // hubspotPace and hubspotSearchPace space one read's requests, and its
 // searches besides: HubSpot allows a private app or service key 100
 // requests in 10 seconds on its lowest tier (an OAuth app 110), and every
-// app of an account 5 searches a second together. Tests lift them.
+// app of an account 5 searches a second together. hubspotPace is where a
+// read starts: once an answer says the token's own limit, the read goes at
+// hubspotHeadroom of it (hubspotPaceOf). Tests lift them.
 var (
 	hubspotPace       = rate.Limit(9)
 	hubspotSearchPace = rate.Limit(4)
 )
+
+// hubspotHeadroom is the share of the token's limit a read takes, leaving
+// the rest to the account's other integrations on the same app.
+const hubspotHeadroom = 0.9
 
 // hubspotTokenRE is a service key's or private app's access token:
 // pat-, its region (na1, eu1), then a UUID.
@@ -873,6 +879,9 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 		if err != nil {
 			return 0, nil, refused(err, "could not read HubSpot's answer; try again")
 		}
+		if limit, ok := hubspotPaceOf(res.Header); ok {
+			c.pace.SetLimit(limit)
+		}
 		switch {
 		case res.StatusCode == http.StatusUnauthorized && c.renew != nil && !renewed:
 			token, err := c.renew(ctx)
@@ -895,6 +904,24 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 		}
 		return res.StatusCode, out, nil
 	}
+}
+
+// hubspotPaceOf is the pace a token's limit allows, from an answer's
+// headers: hubspotHeadroom of the requests in its window
+// (X-HubSpot-RateLimit-Max per -Interval-Milliseconds), and of its
+// requests a second where HubSpot says those (-Secondly). ok is false for
+// an answer that says neither, as searches' don't.
+func hubspotPaceOf(h http.Header) (limit rate.Limit, ok bool) {
+	most, err := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Max"))
+	window, werr := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Interval-Milliseconds"))
+	if err != nil || werr != nil || most <= 0 || window <= 0 {
+		return 0, false
+	}
+	limit = rate.Limit(hubspotHeadroom * float64(most) * 1000 / float64(window))
+	if second, err := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Secondly")); err == nil && second > 0 {
+		limit = min(limit, rate.Limit(hubspotHeadroom*float64(second)))
+	}
+	return limit, true
 }
 
 // hubspotDailyLimit says a 429's body is the account's daily limit.

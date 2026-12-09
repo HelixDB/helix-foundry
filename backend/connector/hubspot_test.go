@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -67,7 +68,10 @@ type hsAccount struct {
 	token, next string
 	expires     int
 	rejected    int
-	objects     map[string]*hsObject
+	// header is sent with every answer but a search's, as HubSpot sends its
+	// rate-limit headers.
+	header  http.Header
+	objects map[string]*hsObject
 	// assoc are each pair's associations, by from and to object and from id.
 	assoc map[[2]string]map[string][]hsLink
 	// schemas is the schemas' answer; owners and pipelines as HubSpot gives them.
@@ -144,6 +148,11 @@ func (a *hsAccount) serve() string {
 		defer a.mu.Unlock()
 		a.paths = append(a.paths, r.Method+" "+r.URL.Path)
 		status, body := a.answer(r)
+		if !strings.HasSuffix(r.URL.Path, "/search") {
+			for name, values := range a.header {
+				w.Header()[name] = values
+			}
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
@@ -910,6 +919,23 @@ func TestHubSpotSync(t *testing.T) {
 			t.Fatalf("err = %v after %d rejections", err, a.rejected)
 		}
 	})
+	// HubSpot says the token's limit in its answers' headers: 190 in 10
+	// seconds on Professional and Enterprise, more with its API add-on.
+	t.Run("paces a read by the limit HubSpot says the token has", func(t *testing.T) {
+		a := hsCRM(t)
+		a.header = http.Header{"X-Hubspot-Ratelimit-Max": {"190"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}
+		k := hsKind(t, a.serve())
+		c := k.client(hsSource())
+		paced := func() bool { return math.Abs(float64(c.pace.Limit())-17.1) < 1e-9 }
+		if _, _, err := c.do(ctx, http.MethodGet, hsAPI("account"), nil, nil); err != nil || !paced() {
+			t.Fatalf("limit = %v, err = %v", c.pace.Limit(), err)
+		}
+		// An answer that says no limit, as a search's, leaves the pace as it is.
+		a.header = nil
+		if _, _, err := c.do(ctx, http.MethodGet, hsAPI("account"), nil, nil); err != nil || !paced() {
+			t.Fatalf("limit = %v, err = %v", c.pace.Limit(), err)
+		}
+	})
 	t.Run("writes owners, active and deactivated, and the pipelines and their stages", func(t *testing.T) {
 		a := hsCRM(t)
 		a.denied[hsAPI("pipelines", "tickets")] = []string{"tickets"}
@@ -1140,6 +1166,26 @@ func TestHubSpotDocuments(t *testing.T) {
 			t.Fatalf("puts = %d, first %s, last %s", len(docs.puts), docs.puts[0].ExternalID, docs.puts[len(docs.puts)-1].ExternalID)
 		}
 	})
+}
+
+func TestHubSpotPaceOf(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header http.Header
+		want   rate.Limit
+		ok     bool
+	}{
+		"Free and Starter":          {http.Header{"X-Hubspot-Ratelimit-Max": {"100"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 9, true},
+		"Professional":              {http.Header{"X-Hubspot-Ratelimit-Max": {"190"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 17.1, true},
+		"a per-second limit too":    {http.Header{"X-Hubspot-Ratelimit-Max": {"250"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}, "X-Hubspot-Ratelimit-Secondly": {"10"}}, 9, true},
+		"a search, which says none": {http.Header{}, 0, false},
+		"a window of nothing":       {http.Header{"X-Hubspot-Ratelimit-Max": {"100"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"0"}}, 0, false},
+		"a limit that isn't one":    {http.Header{"X-Hubspot-Ratelimit-Max": {"many"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 0, false},
+	} {
+		got, ok := hubspotPaceOf(tc.header)
+		if ok != tc.ok || math.Abs(float64(got-tc.want)) > 1e-9 {
+			t.Errorf("%s: pace = %v, %t; want %v", name, got, ok, tc.want)
+		}
+	}
 }
 
 func TestHubSpotIdentity(t *testing.T) {
