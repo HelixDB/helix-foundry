@@ -4999,10 +4999,11 @@ const sapHanaType = (pg: string, my: string) => {
 // The Shop database as an SAP HANA database holds it: its tables in the
 // SALES schema, named SCHEMA.TABLE, in upper case, its orders with the
 // day each was last changed as an ABAP DATS (AEDAT, YYYYMMDD).
-const sapHanaShop: DbTable[] = snowflakeShop.map((t): DbTable =>
-  t.name === "SALES.ORDERS"
-    ? { ...t, columns: [...t.columns, ["AEDAT", "text", "char(8)"]] }
-    : t,
+const sapHanaShop: DbTable[] = snowflakeShop.map(
+  (t): DbTable =>
+    t.name === "SALES.ORDERS"
+      ? { ...t, columns: [...t.columns, ["AEDAT", "text", "char(8)"]] }
+      : t,
 );
 
 // A PostgreSQL column type as BigQuery's INFORMATION_SCHEMA.COLUMNS names it
