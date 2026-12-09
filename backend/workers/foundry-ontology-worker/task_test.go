@@ -583,8 +583,9 @@ func TestFoundryOntologyWorkerContinues(t *testing.T) {
 	}
 }
 
-// Drafts take foundry.ontology.concurrency slots; revisions run in a lane
-// of their own, so an edit's preview never waits behind a long draft.
+// Drafts take foundry.ontology.concurrency slots; with revision_lane,
+// revisions run in a lane of their own, so an edit's preview never waits
+// behind a long draft, and without it they take a draft's slot.
 func TestFoundryOntologyWorkerLanes(t *testing.T) {
 	draft := func(id string) *model.OntologyGeneration {
 		return &model.OntologyGeneration{ID: id, WorkspaceID: "ws-1", OntologyID: "ont-" + id, Attempts: 1}
@@ -602,7 +603,7 @@ func TestFoundryOntologyWorkerLanes(t *testing.T) {
 				<-release
 				return ontologygen.Result{Format: model.OntologyFormatFoundryV1, Definition: []byte(`{"entities":[]}`)}, nil
 			})
-			task.cfg.Concurrency = concurrency
+			task.cfg.Concurrency, task.cfg.RevisionLane = concurrency, true
 			task.lanes = lanes(task.cfg)
 			// One tick fills every free slot, and the revision's lane with
 			// the drafts' full.
@@ -642,4 +643,38 @@ func TestFoundryOntologyWorkerLanes(t *testing.T) {
 			}
 		})
 	}
+
+	// A hosted replica, sized for one attempt at a time, runs a revision
+	// only once its draft is done.
+	t.Run("a revision takes a draft's slot without a lane", func(t *testing.T) {
+		q := newQueue(draft("d1"), revision)
+		release := make(chan struct{})
+		started := make(chan string, 2)
+		task := newTask(q, func(_ context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error) {
+			started <- gen.ID
+			<-release
+			return ontologygen.Result{Format: model.OntologyFormatFoundryV1, Definition: []byte(`{"entities":[]}`)}, nil
+		})
+		task.cfg.Concurrency, task.cfg.RevisionLane = 1, false
+		task.lanes = lanes(task.cfg)
+		if !task.drain(context.Background()) {
+			t.Fatal("claimed nothing")
+		}
+		<-started
+		if task.drain(context.Background()) {
+			t.Fatal("claimed the revision beside the draft")
+		}
+		q.mu.Lock()
+		_, revised := q.outcomes["rev"]
+		left := len(q.pending)
+		q.mu.Unlock()
+		if revised || left != 1 {
+			t.Fatalf("revised %v, %d left", revised, left)
+		}
+		close(release)
+		task.settle(context.Background())
+		if len(q.outcomes) != 2 {
+			t.Fatalf("outcomes = %+v", q.outcomes)
+		}
+	})
 }

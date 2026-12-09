@@ -1461,10 +1461,14 @@ type OntologyConfig struct {
 	// least this plus the graph worker's jobs at once plus two, for a
 	// revision and an enrichment measure). The drafts share one snapshot
 	// cache, which keeps every file an attempt reads until it ends.
-	// Revisions run in a lane of their own beside them, one at a time, so
-	// an edit's preview or save never waits behind a draft.
-	Concurrency int         `koanf:"concurrency"`
-	Agent       AgentConfig `koanf:"agent"`
+	Concurrency int `koanf:"concurrency"`
+	// RevisionLane runs revisions (an edit's preview or save) in a lane of
+	// their own, one at a time beside the drafts, so an edit never waits
+	// behind a draft; the agent then needs a turn for it. Off, revisions
+	// share the drafts' Concurrency slots, as a hosted replica sized for one
+	// attempt at a time runs them.
+	RevisionLane bool        `koanf:"revision_lane"`
+	Agent        AgentConfig `koanf:"agent"`
 }
 
 // AnswerWait is AnswerDays as a duration.

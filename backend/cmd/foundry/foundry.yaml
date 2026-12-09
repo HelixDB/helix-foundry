@@ -108,8 +108,10 @@ foundry:
     # (an attempt's files stay until it ends). Each draft holds one of the
     # agent's turns (--max-concurrent-turns in local/compose.yaml), which
     # must leave one for each load at once (graph.concurrency) and two more,
-    # for a revision and an enrichment measure.
+    # for a revision and an enrichment measure. A revision runs beside the
+    # drafts, so an edit never waits behind them.
     concurrency: 2
+    revision_lane: true
     agent:
       max_work_bytes: 107374182400
       cache_keep_bytes: 4294967296
