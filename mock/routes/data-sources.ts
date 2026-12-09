@@ -4977,27 +4977,34 @@ const databricksShop = (catalog: string): DbTable[] =>
     ]),
   }));
 
-// A PostgreSQL column type as SAP HANA's SYS.TABLE_COLUMNS names it, a
-// DECIMAL with its precision and scale (connector/sap_hana.go).
-const sapHanaType = (pg: string) => {
+// A column's type as SAP HANA's SYS.TABLE_COLUMNS names it, from its
+// PostgreSQL and MySQL types (connector/sap_hana.go): a DECIMAL with its
+// precision and scale, and text an NVARCHAR with its length (the MySQL
+// type's, else 5000), which tells an ABAP DATS date, NVARCHAR(8), apart.
+const sapHanaType = (pg: string, my: string) => {
   const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  const length = /^(?:var)?char\((\d+)\)$/.exec(my)?.[1] ?? "5000";
   return numeric
     ? `DECIMAL(${numeric[1]},${numeric[2]})`
     : {
-        uuid: "NVARCHAR",
-        text: "NVARCHAR",
         integer: "INTEGER",
         bigint: "BIGINT",
         boolean: "BOOLEAN",
         date: "DATE",
         "timestamp with time zone": "TIMESTAMP",
         "timestamp without time zone": "TIMESTAMP",
-      }[pg] || "NVARCHAR";
+      }[pg] || `NVARCHAR(${length})`;
 };
 
 // The Shop database as an SAP HANA database holds it: its tables in the
-// SALES schema, named SCHEMA.TABLE, in upper case.
-const sapHanaShop: DbTable[] = snowflakeShop;
+// SALES schema, named SCHEMA.TABLE, in upper case, its orders with the
+// day each was last changed as an ABAP DATS (AEDAT, YYYYMMDD).
+const sapHanaShop: DbTable[] = snowflakeShop.map(
+  (t): DbTable =>
+    t.name === "SALES.ORDERS"
+      ? { ...t, columns: [...t.columns, ["AEDAT", "text", "char(8)"]] }
+      : t,
+);
 
 // A PostgreSQL column type as BigQuery's INFORMATION_SCHEMA.COLUMNS names it
 // (connector/bigquery.go).
@@ -5030,8 +5037,18 @@ const bigqueryShop: DbTable[] = shop.map((t) => ({
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate. Unity Catalog's
 // information_schema keeps no estimate.
-// Each kind's name for a PostgreSQL column type, as its catalog writes it.
-const columnTypes = {
+// Each kind's name for a column's PostgreSQL and MySQL types, as its
+// catalog writes it.
+type ColumnKind =
+  | "postgres"
+  | "sqlserver"
+  | "snowflake"
+  | "oracle"
+  | "redshift"
+  | "databricks"
+  | "sap_hana"
+  | "bigquery";
+const columnTypes: Record<ColumnKind, (pg: string, my: string) => string> = {
   postgres: (pg: string) => pg,
   sqlserver: sqlserverType,
   snowflake: snowflakeType,
@@ -5041,10 +5058,7 @@ const columnTypes = {
   sap_hana: sapHanaType,
   bigquery: bigqueryType,
 };
-function dbTable(
-  t: DbTable,
-  kind: keyof typeof columnTypes | "mysql",
-): ConnectorTable {
+function dbTable(t: DbTable, kind: ColumnKind | "mysql"): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 && kind !== "databricks"
@@ -5053,7 +5067,7 @@ function dbTable(
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "mysql" ? my : columnTypes[kind](pg),
+        type: kind === "mysql" ? my : columnTypes[kind](pg, my),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -5993,10 +6007,13 @@ function discoverSapHana(
         "SMALLINT",
         "INTEGER",
         "BIGINT",
-      ].includes(type)
+        "NVARCHAR(8)",
+        "VARCHAR(8)",
+      ].includes(type) &&
+      !/^DECIMAL\(\d+,\d+\)$/.test(type)
     )
       return invalid(
-        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE or integer column`,
+        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)`,
       );
     if (!t.primaryKey?.length)
       return invalid(
@@ -6158,14 +6175,15 @@ const clickhouseType = (pg: string, nullable?: true) => {
 // The Shop database as ClickHouse holds it, in database shop: each table a
 // ReplacingMergeTree ordered by its key (connector/clickhouse.go reads it
 // with FINAL and keys it by its sorting key), without foreign keys, which
-// ClickHouse has none of; and a materialized view it doesn't read.
+// ClickHouse has none of; and a materialized view with a TO table, which
+// it doesn't read.
 const clickhouseShop: DbTable[] = shop.map((t) => ({
   ...t,
   name: "shop." + t.name,
   foreignKeys: [],
 }));
 const CLICKHOUSE_UNREADABLE = [
-  "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+  "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
 ];
 
 // ClickHouse's words (connector/clickhouse.go): a password containing "bad"
@@ -6408,6 +6426,8 @@ const MONGO_KEPT = [
   "directConnection",
   "loadBalanced",
   "srvServiceName",
+  "readPreference",
+  "readPreferenceTags",
 ];
 const MONGO_REFUSED: Record<string, string> = {
   tlsinsecure:
@@ -6417,6 +6437,15 @@ const MONGO_REFUSED: Record<string, string> = {
   tlscafile:
     "Helix can't read files; paste the CA certificate in the CA field instead of tlsCAFile",
 };
+
+// The read preference modes, as the driver spells them.
+const MONGO_READ_MODES = [
+  "primary",
+  "primaryPreferred",
+  "secondary",
+  "secondaryPreferred",
+  "nearest",
+];
 
 function prepareMongoDB(
   raw: MongoDBConnectorConfig,
@@ -6447,6 +6476,42 @@ function prepareMongoDB(
         `Helix signs in with a user and password (SCRAM, or PLAIN for LDAP); authMechanism ${value} isn't supported`,
       );
   }
+  // The read preference is stored in its canonical spelling, each tag set
+  // as trimmed name:value pairs; tags choose among secondaries.
+  let mode: string | undefined;
+  const tagSets: string[] = [];
+  for (const [key, value] of u.options) {
+    if (key.toLowerCase() === "readpreference") {
+      mode = MONGO_READ_MODES.find(
+        (m) => m.toLowerCase() === value.toLowerCase(),
+      );
+      if (!mode)
+        return invalid(
+          `the connection string's readPreference ${value} isn't primary, primaryPreferred, secondary, secondaryPreferred or nearest`,
+        );
+    }
+    if (key.toLowerCase() !== "readpreferencetags") continue;
+    const pairs = value === "" ? [] : value.split(",");
+    for (const pair of pairs) {
+      const at = pair.indexOf(":");
+      if (at < 0 || !pair.slice(0, at).trim())
+        return invalid(
+          `the connection string's readPreferenceTags ${JSON.stringify(value)} is malformed; write name:value pairs joined by commas`,
+        );
+    }
+    tagSets.push(
+      pairs
+        .map((p) => {
+          const at = p.indexOf(":");
+          return `${p.slice(0, at).trim()}:${p.slice(at + 1).trim()}`;
+        })
+        .join(","),
+    );
+  }
+  if (tagSets.length && (!mode || mode === "primary"))
+    return invalid(
+      "readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)",
+    );
   // The password field wins over the string's.
   const secret = raw.password || u.password;
   if (u.user && !secret) return invalid(`enter the password of user ${u.user}`);
@@ -6486,17 +6551,30 @@ function prepareMongoDB(
   if (sampleSize < 100 || sampleSize > 10000)
     return invalid("the sample size must be between 100 and 10000 documents");
   const tls = u.options.get("tls") ?? u.options.get("ssl");
-  if (raw.ca?.trim() && !(tls === "true" || (u.srv && tls !== "false")))
+  const tlsOn = tls === "true" || (u.srv && tls !== "false");
+  if (raw.ca?.trim() && !tlsOn)
     return invalid(
       "a CA certificate needs TLS; add tls=true to the connection string",
     );
+  const mechanism = [...u.options].find(
+    ([key]) => key.toLowerCase() === "authmechanism",
+  )?.[1];
+  if (mechanism?.toUpperCase() === "PLAIN" && !tlsOn)
+    return invalid(
+      "authMechanism=PLAIN sends the password in clear text; add tls=true to the connection string",
+    );
   // Stored without the password, with only the options Foundry reads.
+  // Each readPreferenceTags is one tag set, so every one is kept.
   const kept = new URLSearchParams(
     MONGO_KEPT.flatMap((k) => {
-      const v = [...u.options].find(
-        ([key]) => key.toLowerCase() === k.toLowerCase(),
-      )?.[1];
-      return v === undefined ? [] : [[k, v] as [string, string]];
+      const vs = [...u.options]
+        .filter(([key]) => key.toLowerCase() === k.toLowerCase())
+        .map(([, v]) => v);
+      if (k === "readPreferenceTags")
+        return tagSets.map((v) => [k, v] as [string, string]);
+      if (k === "readPreference")
+        return mode ? [[k, mode] as [string, string]] : [];
+      return vs.slice(-1).map((v) => [k, v] as [string, string]);
     }),
   ).toString();
   const connectionString = `${u.srv ? "mongodb+srv" : "mongodb"}://${u.user ? encodeURIComponent(u.user) + "@" : ""}${u.hosts.join(",")}/${u.database}${kept ? "?" + kept : ""}`;

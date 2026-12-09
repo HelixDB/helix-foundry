@@ -2753,8 +2753,16 @@ describe("testing and creating", () => {
     expect(
       test(hana({ cursorColumns: { "sales.orders": "status" } })).message,
     ).toBe(
-      "cursor column STATUS of table SALES.ORDERS is NVARCHAR; choose a TIMESTAMP, SECONDDATE, DATE or integer column",
+      "cursor column STATUS of table SALES.ORDERS is NVARCHAR(32); choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)",
     );
+    // A fixed-point DECIMAL, such as an ABAP time stamp, is a cursor, as is
+    // an ABAP DATS date, an NVARCHAR(8).
+    expect(
+      test(hana({ cursorColumns: { "sales.orders": "total" } })).status,
+    ).toBe(200);
+    expect(
+      test(hana({ cursorColumns: { "sales.orders": "aedat" } })).status,
+    ).toBe(200);
     expect(
       test(hana({ cursorColumns: { "SALES.NOPE": "ID" } })).message,
     ).toContain("which is not in the schemas read");
@@ -2773,6 +2781,9 @@ describe("testing and creating", () => {
     expect(
       tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
     ).toContainEqual({ name: "TOTAL", type: "DECIMAL(12,2)", nullable: false });
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
+    ).toContainEqual({ name: "AEDAT", type: "NVARCHAR(8)", nullable: false });
     expect(tested.unavailable).toEqual([
       `FINANCE: no table the user can read; GRANT SELECT ON SCHEMA "FINANCE" TO the user, or check the name's case`,
     ]);
@@ -3059,7 +3070,7 @@ describe("testing and creating", () => {
       nullable: true,
     });
     expect(found.unavailable).toEqual([
-      "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+      "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
       "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
     ]);
     const followed = tested(
@@ -3162,6 +3173,17 @@ describe("testing and creating", () => {
         }),
       ).message,
     ).toContain("authMechanism MONGODB-AWS isn't supported");
+    // PLAIN (LDAP) sends the password itself, so only over TLS.
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb://foundry:p@db.example.com/?authMechanism=PLAIN",
+        }),
+      ).message,
+    ).toBe(
+      "authMechanism=PLAIN sends the password in clear text; add tls=true to the connection string",
+    );
     expect(test(mongo({ tables: ["orders"] })).message).toBe(
       "name collection orders as DATABASE.COLLECTION",
     );
@@ -3212,6 +3234,61 @@ describe("testing and creating", () => {
       changeStreams: true,
       password: "",
     });
+    // The read preference and its tag sets are kept, every one in order.
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: mongo({
+            connectionString:
+              "mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?readPreference=secondary&readPreferenceTags=nodeType:ANALYTICS&readPreferenceTags=&w=majority",
+          }),
+        }),
+      ).config.mongodb.connectionString,
+    ).toBe(
+      "mongodb+srv://foundry@cluster0.abcde.mongodb.net/?readPreference=secondary&readPreferenceTags=nodeType%3AANALYTICS&readPreferenceTags=",
+    );
+    // In its canonical spelling, tags trimmed, as the backend stores them.
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: mongo({
+            connectionString:
+              "mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?readpreference=SECONDARYPREFERRED&readPreferenceTags=nodeType%20:%20ANALYTICS",
+          }),
+        }),
+      ).config.mongodb.connectionString,
+    ).toBe(
+      "mongodb+srv://foundry@cluster0.abcde.mongodb.net/?readPreference=secondaryPreferred&readPreferenceTags=nodeType%3AANALYTICS",
+    );
+    // An unknown mode, tags without a mode other than primary, and a
+    // malformed tag set are refused in the backend's words.
+    for (const [query, message] of [
+      [
+        "readPreference=fastest",
+        "the connection string's readPreference fastest isn't primary, primaryPreferred, secondary, secondaryPreferred or nearest",
+      ],
+      [
+        "readPreferenceTags=dc:ny",
+        "readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)",
+      ],
+      [
+        "readPreference=primary&readPreferenceTags=dc:ny",
+        "readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)",
+      ],
+      [
+        "readPreference=nearest&readPreferenceTags=dc",
+        'the connection string\'s readPreferenceTags "dc" is malformed; write name:value pairs joined by commas',
+      ],
+    ])
+      expect(
+        refusal(
+          call("POST", `${base()}/connectors:test`, {
+            config: mongo({
+              connectionString: `mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?${query}`,
+            }),
+          }),
+        ).message,
+      ).toBe(message);
     const noread = ok<any>(
       call("POST", `${base()}/connectors:test`, {
         config: mongo({ password: "noread-pw" }),

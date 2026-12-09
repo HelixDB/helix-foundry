@@ -218,6 +218,9 @@ FROM pg_replication_slots WHERE slot_name = $1 AND plugin = 'pgoutput' AND datab
 		return connectFailure(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }() // a no-op after Commit
+	if err := pgLongReads(ctx, tx); err != nil {
+		return err
+	}
 	if err := log.fetch(ctx, conn); err != nil {
 		return err
 	}
@@ -638,6 +641,10 @@ type postgresLogSetup struct {
 	// published are the schema's tables in the publication whose every row it
 	// carries; filtered are those it carries through a row filter (PostgreSQL 15+).
 	published, filtered []string
+	// viaLeaves are keyed partitioned tables the publication carries only
+	// through their partitions (publish_via_partition_root off), whose
+	// changes name the partitions, not the table.
+	viaLeaves []string
 	// idleSlotTimeout drops a slot no connection has read for that long (PostgreSQL 18); 0 when off.
 	idleSlotTimeout time.Duration
 }
@@ -717,11 +724,34 @@ ORDER BY 1`, []any{pub}, func(r pgx.Rows) error {
 		}); err != nil {
 		return nil, nil, connectFailure(err)
 	}
+	// With publish_via_partition_root off, the default, the publication
+	// lists a partitioned table's partitions in its place.
+	if err := pgRows(ctx, conn, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = $2 AND c.relkind = 'p'
+  AND NOT EXISTS (SELECT 1 FROM pg_publication_tables p WHERE p.pubname = $1 AND p.schemaname = n.nspname AND p.tablename = c.relname)
+  AND EXISTS (SELECT 1 FROM pg_partition_tree(c.oid) t
+    JOIN pg_class l ON l.oid = t.relid::oid JOIN pg_namespace ln ON ln.oid = l.relnamespace
+    JOIN pg_publication_tables p ON p.pubname = $1 AND p.schemaname = ln.nspname AND p.tablename = l.relname)
+ORDER BY 1`, []any{pub, s.Schema}, func(r pgx.Rows) error {
+		var name string
+		err := r.Scan(&name)
+		if slices.Contains(keyed, name) {
+			p.viaLeaves = append(p.viaLeaves, name)
+		}
+		return err
+	}); err != nil {
+		return nil, nil, connectFailure(err)
+	}
 	unpublished, err := p.problem(s, keyed)
 	var warnings []string
 	if len(p.filtered) > 0 && err == nil {
 		warnings = append(warnings, fmt.Sprintf("publication %s filters the rows of %s, so their changes are read by cursor column or in full; "+
 			"publish them without a WHERE clause for change data capture", pub, strings.Join(p.filtered, ", ")))
+	}
+	if len(p.viaLeaves) > 0 && err == nil {
+		warnings = append(warnings, fmt.Sprintf("publication %s carries %s only through their partitions, so their changes are read by cursor column or in full; "+
+			"run ALTER PUBLICATION %s SET (publish_via_partition_root = true) for change data capture",
+			pub, strings.Join(p.viaLeaves, ", "), pgx.Identifier{pub}.Sanitize()))
 	}
 	return unpublished, warnings, err
 }
@@ -763,6 +793,9 @@ func (p postgresLogSetup) problem(s DatabaseSettings, keyed []string) ([]string,
 		}
 	}
 	switch {
+	case len(keyed) > 0 && len(unpublished) == len(keyed) && len(p.viaLeaves) > 0:
+		return nil, invalid("publication %s carries %s only through their partitions, so their changes can't be followed: "+
+			"run ALTER PUBLICATION %s SET (publish_via_partition_root = true), then test again", pub, strings.Join(p.viaLeaves, ", "), pubIdent)
 	case len(keyed) > 0 && len(unpublished) == len(keyed):
 		return nil, invalid("publication %s holds none of the chosen tables: run ALTER PUBLICATION %s ADD TABLE %s, then test again",
 			pub, pubIdent, tableList)

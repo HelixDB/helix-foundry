@@ -430,6 +430,11 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 			return r.result(res), err
 		}
 		cursor = connector.KeepLastReset(cursor, c.ChangeCursor, expired)
+		// A kind that reads one read behind keeps the bound of the cursor
+		// before a full read, so the read after it isn't a second full scan.
+		if behind, ok := kind.(connector.BehindReader); ok {
+			cursor = behind.Behind(cursor, c.ChangeCursor)
+		}
 	}
 	if len(r.failed) > 0 && len(r.failed) == inScope {
 		return r.result(res), r.tablesFailure(true)

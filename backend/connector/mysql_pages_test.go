@@ -305,11 +305,16 @@ func TestMySQLPagedCursorRead(t *testing.T) {
 	const events = `CREATE TABLE events (id INT PRIMARY KEY, name VARCHAR(50), version BIGINT UNSIGNED NOT NULL,
   updated_at DATETIME(6) NOT NULL);
 INSERT INTO events SELECT n, CONCAT('e', n), n, NOW(6) - INTERVAL 1 DAY FROM (`
+	// An integer cursor's Start is behind nothing (a row whose transaction
+	// commits after it may hold a lower value), so the read after it reads
+	// every row once; the syncer narrows that to one read behind where a
+	// cursor came before (BehindReader).
 	for _, c := range []struct {
 		name, column, update string
+		want                 int
 	}{
-		{"time cursor with ties", "updated_at", "UPDATE events SET name = CONCAT(name, '!'), updated_at = TIMESTAMP(NOW(6)) WHERE id <= 20"},
-		{"integer cursor", "version", "UPDATE events SET name = CONCAT(name, '!'), version = version + 100 WHERE id <= 20"},
+		{"time cursor with ties", "updated_at", "UPDATE events SET name = CONCAT(name, '!'), updated_at = TIMESTAMP(NOW(6)) WHERE id <= 20", 20},
+		{"integer cursor", "version", "UPDATE events SET name = CONCAT(name, '!'), version = version + 100 WHERE id <= 20", 30},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			database := mysqlFixture(t)
@@ -324,8 +329,8 @@ INSERT INTO events SELECT n, CONCAT('e', n), n, NOW(6) - INTERVAL 1 DAY FROM (`
 			full := func(log *mysqlChangeLog) {
 				t.Helper()
 				got := log.upserts(t, "events", "id")
-				if len(got) != 20 || len(log.changes) != 20 {
-					t.Fatalf("upserted %d keys in %d changes, want each of 20 once", len(got), len(log.changes))
+				if len(got) != c.want || len(log.changes) != c.want {
+					t.Fatalf("upserted %d keys in %d changes, want each of %d once", len(got), len(log.changes), c.want)
 				}
 				rows := mysqlFullRead(t, kind, src, "events", "id")
 				for key, row := range got {
@@ -369,7 +374,7 @@ INSERT INTO events SELECT n, CONCAT('e', n), n, NOW(6) - INTERVAL 1 DAY FROM (`
 			}
 			full(paged)
 			if q.queries.Load() < 7 {
-				t.Fatalf("ran %d queries, want the 20 rows paged 3 at a time", q.queries.Load())
+				t.Fatalf("ran %d queries, want the rows paged 3 at a time", q.queries.Load())
 			}
 		})
 	}

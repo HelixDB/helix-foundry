@@ -1557,7 +1557,7 @@ test("connects SAP HANA Cloud from its tile with a cursor column, refusing No TL
     .fill("sales.orders status");
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "cursor column STATUS of table SALES.ORDERS is NVARCHAR",
+    "cursor column STATUS of table SALES.ORDERS is NVARCHAR(32)",
   );
   await form
     .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
@@ -1684,7 +1684,7 @@ test("connects ClickHouse Cloud by its URL, with key and cursor columns", async 
   await test();
   await expect(form.getByText("Choose tables to sync")).toBeVisible();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
-    "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+    "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
     "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
   ]);
   await form.getByRole("button", { name: "Clear" }).click();

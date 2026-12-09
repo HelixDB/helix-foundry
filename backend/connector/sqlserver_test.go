@@ -3,11 +3,14 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"slices"
@@ -365,6 +368,62 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 		}
 	})
 
+	// A temporal table's history and an updatable ledger table's are not
+	// read: they have no key and only grow. Their tables are.
+	t.Run("leaves out temporal and ledger history tables", func(t *testing.T) {
+		addr, database := sqlserverFixture(t)
+		seedSQLServer(t, addr, database,
+			`CREATE TABLE prices (id INT PRIMARY KEY, amount INT NOT NULL,
+  valid_from DATETIME2 GENERATED ALWAYS AS ROW START NOT NULL, valid_to DATETIME2 GENERATED ALWAYS AS ROW END NOT NULL,
+  PERIOD FOR SYSTEM_TIME (valid_from, valid_to)) WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.prices_history))`,
+			"CREATE TABLE accounts (id INT PRIMARY KEY, balance INT NOT NULL) WITH (SYSTEM_VERSIONING = ON, LEDGER = ON)",
+			"INSERT INTO prices (id, amount) VALUES (1, 5)",
+			"UPDATE prices SET amount = 6 WHERE id = 1")
+		d, err := kind.Discover(ctx, sqlserverSource(t, kind, addr, map[string]any{"database": database}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNames(d); !slices.Equal(got, []string{"accounts", "prices"}) {
+			t.Fatalf("tables = %v", got)
+		}
+		var history []string
+		for _, u := range d.Unavailable {
+			if u.Reason == "a temporal or ledger table's history; Helix reads the table itself" {
+				history = append(history, u.Name)
+			}
+		}
+		if len(history) != 2 || !slices.Contains(history, "prices_history") || !slices.ContainsFunc(history, func(name string) bool {
+			return strings.HasPrefix(name, "MSSQL_LedgerHistoryFor_")
+		}) {
+			t.Fatalf("unavailable = %+v", d.Unavailable)
+		}
+		// A sync leaves a history out quietly: one a connection read
+		// before must not fail every later sync.
+		sync := sqlserverSource(t, kind, addr, map[string]any{"database": database})
+		sync.ForSync = true
+		d, err = kind.Discover(ctx, sync)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNames(d); !slices.Equal(got, []string{"accounts", "prices"}) || len(d.Unavailable) != 0 {
+			t.Fatalf("sync: tables = %v, unavailable = %+v", got, d.Unavailable)
+		}
+		// A history the settings name is read as chosen, so a connector
+		// that chose one, or follows one by cursor, keeps discovering.
+		for _, settings := range []map[string]any{
+			{"database": database, "tables": []string{"prices_history"}},
+			{"database": database, "cursor_columns": map[string]string{"prices_history": "valid_to"}},
+		} {
+			d, err := kind.Discover(ctx, sqlserverSource(t, kind, addr, settings))
+			if err != nil {
+				t.Fatalf("Discover with %v: %v", settings, err)
+			}
+			if !slices.Contains(tableNames(d), "prices_history") {
+				t.Fatalf("Discover with %v: tables = %v", settings, tableNames(d))
+			}
+		}
+	})
+
 	t.Run("syncs an empty table", func(t *testing.T) {
 		addr, database := sqlserverFixture(t)
 		seedSQLServer(t, addr, database, "CREATE TABLE empty (id INT PRIMARY KEY)")
@@ -385,14 +444,82 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 // No TLS still encrypts the login, so the password never crosses the
 // network in TDS's reversible obfuscation; TLS on verifies the server.
 func TestSQLServerConfig(t *testing.T) {
-	off, err := sqlserverConfig(DatabaseSettings{Host: "db.example.com", Port: 1433, Database: "app", User: "u", DisableTLS: true}, "pw")
+	off, err := sqlserverConfig(DatabaseSettings{Host: "db.example.com", Port: 1433, Database: "app", User: "u", DisableTLS: true}, "pw", true)
 	if err != nil || off.Encryption != msdsn.EncryptionOff || off.TLSConfig == nil || !off.TLSConfig.InsecureSkipVerify {
 		t.Fatalf("No TLS = (encryption %v, tls %+v, %v), want the login encrypted", off.Encryption, off.TLSConfig, err)
 	}
-	on, err := sqlserverConfig(DatabaseSettings{Host: "db.example.com", Port: 1433, Database: "app", User: "u"}, "pw")
-	if err != nil || on.Encryption != msdsn.EncryptionRequired || on.TLSConfig == nil || on.TLSConfig.InsecureSkipVerify ||
-		on.TrustServerCertificate || on.TLSConfig.ServerName != "db.example.com" {
-		t.Fatalf("TLS = (encryption %v, tls %+v, %v), want it verified", on.Encryption, on.TLSConfig, err)
+	for strict, want := range map[bool]msdsn.Encryption{false: msdsn.EncryptionRequired, true: msdsn.EncryptionStrict} {
+		on, err := sqlserverConfig(DatabaseSettings{Host: "db.example.com", Port: 1433, Database: "app", User: "u"}, "pw", strict)
+		if err != nil || on.Encryption != want || on.TLSConfig == nil || on.TLSConfig.InsecureSkipVerify ||
+			on.TrustServerCertificate || on.TLSConfig.ServerName != "db.example.com" {
+			t.Fatalf("TLS (strict %v) = (encryption %v, tls %+v, %v), want it verified", strict, on.Encryption, on.TLSConfig, err)
+		}
+	}
+}
+
+// replayConn reads what was read from its Conn already before the rest.
+type replayConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c replayConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+
+// A server that takes only TDS 8.0 closes TDS 7's prelogin (packet 0x12),
+// so with TLS conn asks again with encrypt=strict: TLS first, offering
+// ALPN tds/8.0. Without TLS it doesn't.
+func TestSQLServerStrictFallback(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	seen := make(chan string, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				first := make([]byte, 1)
+				if _, err := io.ReadFull(c, first); err != nil {
+					return
+				}
+				if first[0] != 0x16 {
+					seen <- fmt.Sprintf("packet %#x", first[0])
+					return
+				}
+				_ = tls.Server(replayConn{Conn: c, r: io.MultiReader(bytes.NewReader(first), c)}, &tls.Config{
+					GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+						seen <- "tls " + strings.Join(hello.SupportedProtos, ",")
+						return nil, errors.New("no certificate")
+					},
+				}).Handshake()
+			}()
+		}
+	}()
+	k := &sqlserverKind{guard: Guard{AllowPrivate: true}}
+	port := ln.Addr().(*net.TCPAddr).Port
+	for _, tc := range []struct {
+		disableTLS bool
+		want       []string
+	}{
+		{false, []string{"packet 0x12", "tls tds/8.0"}},
+		{true, []string{"packet 0x12"}},
+	} {
+		s := DatabaseSettings{Host: "127.0.0.1", Port: port, Database: "app", User: "u", DisableTLS: tc.disableTLS}
+		if _, _, err := k.conn(t.Context(), s, "pw"); err == nil {
+			t.Fatal("conn reached a server that closes every connection")
+		}
+		var got []string
+		for len(seen) > 0 {
+			got = append(got, <-seen)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("no TLS %v: the server saw %v, want %v", tc.disableTLS, got, tc.want)
+		}
 	}
 }
 
