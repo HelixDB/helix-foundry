@@ -275,6 +275,96 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 		}
 	})
 
+	// Reads name their columns, so Discover lists what SELECT * reads: a
+	// graph table's pseudo-columns ($node_id, $from_id, ...) but none of
+	// the internal ids, which can't be named; a column set's XML without
+	// its sparse columns (a table without one keeps them). A temporal
+	// table's hidden period columns are listed and read, and one is a
+	// cursor a change read follows.
+	t.Run("lists and reads the columns SELECT * reads", func(t *testing.T) {
+		addr, database := sqlserverFixture(t)
+		seedSQLServer(t, addr, database,
+			"CREATE TABLE person (id INT PRIMARY KEY, name NVARCHAR(50)) AS NODE",
+			"CREATE TABLE knows (since INT) AS EDGE",
+			"INSERT INTO person VALUES (1, N'ada'), (2, N'alan')",
+			"INSERT INTO knows VALUES ((SELECT $node_id FROM person WHERE id = 1), (SELECT $node_id FROM person WHERE id = 2), 1936)",
+			`CREATE TABLE prices (id INT PRIMARY KEY, amount INT NOT NULL,
+  valid_from DATETIME2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL, valid_to DATETIME2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL,
+  PERIOD FOR SYSTEM_TIME (valid_from, valid_to)) WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.prices_history))`,
+			"INSERT INTO prices (id, amount) VALUES (1, 5), (2, 7)",
+			"CREATE TABLE wide (id INT PRIMARY KEY, color NVARCHAR(20) SPARSE NULL, size INT SPARSE NULL, attrs XML COLUMN_SET FOR ALL_SPARSE_COLUMNS)",
+			"INSERT INTO wide (id, color) VALUES (1, N'red')",
+			"CREATE TABLE thin (id INT PRIMARY KEY, note NVARCHAR(20) SPARSE NULL); INSERT INTO thin VALUES (1, N'hi')")
+		src := sqlserverSource(t, kind, addr, map[string]any{"database": database, "cursor_columns": map[string]string{"prices": "valid_from"}})
+		d, err := kind.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A graph column's name ends in a hex suffix of the table's.
+		names := func(table Table) []string {
+			var names []string
+			for _, c := range table.Columns {
+				name := c.Name
+				if i := strings.LastIndex(name, "_"); strings.HasPrefix(name, "$") && i > 0 {
+					name = name[:i]
+				}
+				names = append(names, name)
+			}
+			return names
+		}
+		read := func(table Table) map[string]any {
+			t.Helper()
+			rows := &mysqlRawRows{}
+			if _, err := kind.Sync(ctx, src, table, rows); err != nil || len(rows.rows) == 0 {
+				t.Fatalf("Sync %s = (%q, %v)", table.Name, rows.rows, err)
+			}
+			var row map[string]any
+			if err := json.Unmarshal(rows.rows[0], &row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		for _, c := range []struct {
+			table string
+			want  []string
+		}{
+			{"person", []string{"$node_id", "id", "name"}},
+			{"knows", []string{"$edge_id", "$from_id", "$to_id", "since"}},
+			{"prices", []string{"id", "amount", "valid_from", "valid_to"}},
+			{"wide", []string{"id", "attrs"}},
+			{"thin", []string{"id", "note"}},
+		} {
+			table := findTable(t, d, c.table)
+			if got := names(table); !slices.Equal(got, c.want) {
+				t.Fatalf("%s columns = %v, want %v", c.table, got, c.want)
+			}
+			if row := read(table); len(row) != len(c.want) {
+				t.Fatalf("%s row = %v, want columns %v", c.table, row, c.want)
+			}
+		}
+		if row := read(findTable(t, d, "wide")); row["id"] != float64(1) || !strings.Contains(fmt.Sprint(row["attrs"]), "red") {
+			t.Fatalf("wide row = %v", row)
+		}
+		if row := read(findTable(t, d, "prices")); row["amount"] != float64(5) || row["valid_from"] == nil || row["valid_to"] == nil {
+			t.Fatalf("prices row = %v", row)
+		}
+
+		prices := findTable(t, d, "prices")
+		reader := kind.(ChangeReader)
+		start, err := reader.Start(ctx, src, []Table{prices})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedSQLServer(t, addr, database, "UPDATE prices SET amount = 6 WHERE id = 2")
+		log := &mysqlChangeLog{}
+		if _, err := reader.Changes(ctx, src, []Table{prices}, start.Cursor, log); err != nil {
+			t.Fatal(err)
+		}
+		if got := log.upserts(t, "prices", "id"); !strings.Contains(got["[2]"], `"amount":6,"valid_from":"`) || len(log.resets) != 0 {
+			t.Fatalf("upserts = %v, resets = %v", got, log.resets)
+		}
+	})
+
 	t.Run("syncs an empty table", func(t *testing.T) {
 		addr, database := sqlserverFixture(t)
 		seedSQLServer(t, addr, database, "CREATE TABLE empty (id INT PRIMARY KEY)")

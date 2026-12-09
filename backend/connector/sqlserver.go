@@ -199,8 +199,16 @@ WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
-	if err := sqlRows(ctx, conn, `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
-WHERE TABLE_SCHEMA = @schema ORDER BY TABLE_NAME, ORDINAL_POSITION`, []any{schema}, func(r *sql.Rows) error {
+	// Reads name every column listed here, so these are SELECT *'s: no
+	// hidden column (a graph table's internal ids, which can't be named, a
+	// ledger's), and a column set's XML without the sparse columns it
+	// holds. A temporal table's hidden period columns are kept, since one
+	// may be the table's cursor.
+	if err := sqlRows(ctx, conn, `SELECT ic.TABLE_NAME, ic.COLUMN_NAME, ic.DATA_TYPE, ic.IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS ic
+JOIN sys.columns c ON c.object_id = OBJECT_ID(QUOTENAME(ic.TABLE_SCHEMA) + '.' + QUOTENAME(ic.TABLE_NAME)) AND c.name = ic.COLUMN_NAME
+WHERE ic.TABLE_SCHEMA = @schema AND (c.is_hidden = 0 OR c.generated_always_type IN (1, 2))
+  AND NOT (c.is_sparse = 1 AND EXISTS (SELECT 1 FROM sys.columns cs WHERE cs.object_id = c.object_id AND cs.is_column_set = 1))
+ORDER BY ic.TABLE_NAME, ic.ORDINAL_POSITION`, []any{schema}, func(r *sql.Rows) error {
 		var table, column, typ, nullable string
 		if err := r.Scan(&table, &column, &typ, &nullable); err != nil {
 			return err
