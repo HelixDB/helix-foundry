@@ -389,6 +389,48 @@ type deleteWhere struct {
 	value  []byte
 }
 
+// Where is a column and a value rows hold in it.
+type Where struct {
+	Column string
+	Value  any
+}
+
+// Keep copies into w each row of the snapshot in prevPath whose column
+// holds the value of one of where, byte for byte, so its hash stays as it
+// was, and passes its fields to kept: rows a full read keeps, of a part of
+// its source it couldn't read this time.
+func Keep(prevPath string, where []Where, w *Writer, kept func(fields map[string]json.RawMessage)) error {
+	values := make([][]byte, len(where))
+	for i, wh := range where {
+		v, err := encodeValue(wh.Value)
+		if err != nil {
+			return fmt.Errorf("encode value: %w", err)
+		}
+		values[i] = v
+	}
+	return eachLine(prevPath, func(line []byte) error {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(line, &fields); err != nil {
+			return fmt.Errorf("decode row: %w", err)
+		}
+		for i, wh := range where {
+			v, err := canonical(fields[wh.Column])
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(v, values[i]) {
+				continue
+			}
+			if err := w.WriteJSON(line); err != nil {
+				return err
+			}
+			kept(fields)
+			return nil
+		}
+		return nil
+	})
+}
+
 type spooled struct {
 	Op      string          `json:"op"`
 	Row     json.RawMessage `json:"row,omitempty"`

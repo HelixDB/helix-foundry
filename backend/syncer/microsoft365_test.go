@@ -21,12 +21,16 @@ const m365SyncSite = "contoso.sharepoint.com,11111111-1111-1111-1111-11111111111
 // m365TestTenant is a Microsoft 365 tenant a test edits between syncs: one
 // site whose library holds files by id, each with a version that a change
 // bumps; the delta links name the change log's length, and expired makes
-// Graph refuse every old one. It counts requests by kind.
+// Graph refuse every old one. With second, the site has a second, empty
+// library, b!e; locked makes an admin's lock of the first answer 423. It
+// counts requests by kind.
 type m365TestTenant struct {
 	mu      sync.Mutex
 	files   map[string]m365TestDoc
 	log     []string // the ids changed, in order
 	expired bool
+	second  bool
+	locked  bool
 	asked   map[string]int
 	url     string
 }
@@ -97,8 +101,17 @@ func (m *m365TestTenant) serve(t *testing.T) string {
 			body = `{"value":[` + m365SyncMember + `]}`
 		case path == "/sites/getAllSites":
 			body = `{"value":[{"id":"` + m365SyncSite + `","displayName":"Sales"}]}`
+		case path == "/sites/"+m365SyncSite+"/drives" && m.second:
+			body = `{"value":[{"id":"b!d","name":"Documents","driveType":"documentLibrary"},{"id":"b!e","name":"Archive","driveType":"documentLibrary"}]}`
 		case path == "/sites/"+m365SyncSite+"/drives":
 			body = `{"value":[{"id":"b!d","name":"Documents","driveType":"documentLibrary"}]}`
+		case path == "/drives/b!d/root/delta" && m.locked:
+			kind = "delta locked"
+			w.WriteHeader(http.StatusLocked)
+			body = `{"error":{"code":"resourceLocked"}}`
+		case path == "/drives/b!e/root/delta":
+			kind = "delta e"
+			body = `{"value":[],"@odata.deltaLink":"` + m.url + `/v1.0/drives/b!e/root/delta?token=0"}`
 		case path == "/sites/"+m365SyncSite+"/lists":
 			body = `{"value":[{"id":"l1","displayName":"Customers","list":{"template":"genericList"}}]}`
 		case path == "/sites/"+m365SyncSite+"/lists/l1/columns":
@@ -250,5 +263,56 @@ func TestMicrosoft365Syncs(t *testing.T) {
 	}
 	if took := tenant.took(); took["delta gone"] != 1 || took["delta full"] != 1 || took["delta latest"] != 1 {
 		t.Fatalf("requests = %v", took)
+	}
+}
+
+// TestMicrosoft365LockedLibrary runs a library an admin locks through the
+// syncer beside one still readable: the change read that finds it locked
+// expires the cursor, and the full read keeps what the files table and the
+// sets held of it, so neither its rows nor its documents go, and once it is
+// unlocked none is fetched or extracted again.
+func TestMicrosoft365LockedLibrary(t *testing.T) {
+	tenant := &m365TestTenant{asked: map[string]int{}, second: true, files: map[string]m365TestDoc{
+		"i-pdf": {name: "Report.pdf", text: "%PDF-1.7 report", modified: "2026-11-01T00:00:00Z", version: 1},
+		"i-md":  {name: "notes.md", text: "Two years.", modified: "2026-11-02T00:00:00Z", version: 1},
+	}}
+	f := m365SyncFixture(t, tenant)
+	f.run(t, "sync-1")
+	rows := f.snapshotRows(t, "files")
+	pdf, md := f.liveID("files", "b!d:i-pdf"), f.liveID("files_text", "b!d:i-md")
+	if len(rows) != 2 || pdf == "" || md == "" {
+		t.Fatalf("files = %v, documents %q %q", rows, pdf, md)
+	}
+	setLocked := func(locked bool) {
+		tenant.mu.Lock()
+		defer tenant.mu.Unlock()
+		tenant.locked = locked
+	}
+
+	setLocked(true)
+	tenant.took()
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncFull {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	if took := tenant.took(); took["delta locked"] == 0 || took["delta full"] != 0 {
+		t.Fatalf("requests = %v", took)
+	}
+	if got := f.snapshotRows(t, "files"); !slices.Equal(got, rows) {
+		t.Fatalf("files = %v, want %v", got, rows)
+	}
+	if f.liveID("files", "b!d:i-pdf") != pdf || f.liveID("files_text", "b!d:i-md") != md {
+		t.Fatalf("documents = %q, %q", f.held(t, "files"), f.held(t, "files_text"))
+	}
+
+	// Unlocked, it is new to the cursor: the full read finds both as held.
+	setLocked(false)
+	if res := f.run(t, "sync-3"); res.Mode != model.ConnectorSyncFull {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	if took := tenant.took(); took["delta full"] == 0 || took["content i-pdf"] != 0 || took["content i-md"] != 0 {
+		t.Fatalf("requests = %v", took)
+	}
+	if f.liveID("files", "b!d:i-pdf") != pdf || f.liveID("files_text", "b!d:i-md") != md || !slices.Equal(f.snapshotRows(t, "files"), rows) {
+		t.Fatalf("documents = %q, %q", f.held(t, "files"), f.held(t, "files_text"))
 	}
 }

@@ -151,6 +151,27 @@ type RowWriter interface {
 	WriteJSON(row []byte) error
 }
 
+// RowKeeper is the RowWriter of a table read in full, which a kind tells
+// that part of its source can't be read this time (a drive an admin
+// locked): a row the read leaves out is otherwise a delete, and so is the
+// document it carries.
+type RowKeeper interface {
+	// KeepWhere keeps each row of the table's last snapshot whose column
+	// holds value, as stored, and the documents of its streams those rows
+	// carry. The read writes none of those rows itself. A table with no
+	// snapshot keeps none.
+	KeepWhere(column string, value any) error
+}
+
+// keepWhere keeps w's stored rows whose column holds value where w can keep
+// them (RowKeeper): a writer that discards the table keeps nothing.
+func keepWhere(w RowWriter, column string, value any) error {
+	if k, ok := w.(RowKeeper); ok {
+		return k.KeepWhere(column, value)
+	}
+	return nil
+}
+
 // Discovery is what a source exposes to the credential.
 type Discovery struct {
 	Tables []Table

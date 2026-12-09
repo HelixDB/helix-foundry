@@ -951,6 +951,13 @@ func TestMicrosoft365UnreadableDrives(t *testing.T) {
 		if got := fileIDs(sinks); !slices.Equal(got, []string{"b!ada:i-plan"}) || len(sinks["drives"].rows) != 2 || len(docs.puts) != 1 {
 			t.Fatalf("files = %v, drives = %v, documents = %d", got, sinks["drives"].rows, len(docs.puts))
 		}
+		// The read keeps what the tables hold of Legal and the Sales
+		// library, which are there but unreadable, and with it their
+		// documents; Grace's OneDrive, refused, has no id to keep it by.
+		if !slices.Equal(sinks["drives"].kept, []string{"site_id=" + site2}) ||
+			!slices.Equal(sinks["files"].kept, []string{"site_id=" + site2, "drive_id=b!sales"}) {
+			t.Fatalf("kept drives %v, files %v", sinks["drives"].kept, sinks["files"].kept)
+		}
 		// Legal's libraries and Grace's OneDrive are left out of the
 		// drives, and the Sales library's files out of the files.
 		if got := testutil.ToFloat64(m365DrivesSkipped) - skipped; got != 3 {
@@ -972,6 +979,27 @@ func TestMicrosoft365UnreadableDrives(t *testing.T) {
 			// Discover still lists the tables; their read fails.
 			if _, err := m365Sync(t, k, m365Source(true), &googleDocs{}, "drives", "files"); !errors.Is(err, errM365Denied) ||
 				!strings.Contains(m365Refusal(err), "application permission with admin consent") {
+				t.Errorf("%s: err = %v", name, err)
+			}
+		}
+	})
+	// One gone (404) has nothing to read and is no refusal: a refusal of
+	// every other still says the app lacks the permission. Grace has no
+	// OneDrive (404).
+	t.Run("all but the gone refused", func(t *testing.T) {
+		for name, routes := range map[string]map[string]int{
+			"every OneDrive":        {"/users/u1/drive": http.StatusForbidden},
+			"every library's files": {"/drives/b!sales/root/delta": http.StatusForbidden, "/drives/b!ada/root/delta": http.StatusNotFound},
+			"every site":            {"/sites/" + m365TestSite + "/drives": http.StatusForbidden, "/sites/" + site2 + "/drives": http.StatusNotFound},
+		} {
+			f := &m365Fake{}
+			k := m365At(t, f)
+			tenant(f)
+			for path, status := range routes {
+				f.routes[path] = m365Fail(status, http.StatusText(status))
+			}
+			_, err := m365Sync(t, k, m365Source(true), &googleDocs{}, "drives", "files")
+			if !errors.Is(err, errM365Denied) || !strings.Contains(m365Refusal(err), "application permission with admin consent") {
 				t.Errorf("%s: err = %v", name, err)
 			}
 		}

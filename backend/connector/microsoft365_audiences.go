@@ -130,7 +130,7 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 	if err != nil {
 		return Audiences{}, err
 	}
-	drives, err := c.drives(ctx, sites, users)
+	drives, _, err := c.drives(ctx, sites, users)
 	if err != nil {
 		return Audiences{}, err
 	}
@@ -147,7 +147,7 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, errM365Gone) && !skipping.skip(err) {
+		if err != nil && !skipping.skip(err) {
 			return Audiences{}, err
 		}
 	}

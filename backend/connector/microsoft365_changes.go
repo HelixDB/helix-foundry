@@ -66,6 +66,8 @@ func (k *m365Kind) Start(ctx context.Context, src Source, tables []Table) (Start
 		for _, d := range drives {
 			link, err := c.latest(ctx, d)
 			switch {
+			case errors.Is(err, errM365Gone):
+				return Start{}, err
 			case skipping.skip(err):
 			case err != nil:
 				return Start{}, err
@@ -105,7 +107,8 @@ func (c *m365Client) allDrives(ctx context.Context) ([]m365Drive, error) {
 			return nil, err
 		}
 	}
-	return c.drives(ctx, sites, users)
+	drives, _, err := c.drives(ctx, sites, users)
+	return drives, err
 }
 
 // Changes reads each drive's changes after its delta link, one page each
@@ -119,10 +122,13 @@ func (c *m365Client) allDrives(ctx context.Context) ([]m365Drive, error) {
 // The Teams tables' changes are teamsChanges'.
 //
 // The cursor expires, and every table is read in full, when it was taken
-// under other settings, or without the Teams tables it is now asked for, when the drives changed (a site, library or OneDrive
-// added or gone, or one that Graph now refuses or an admin locked: a full read lists them as they are), when Graph no longer
-// takes a delta link (410 Gone, resyncRequired), and when a folder is
-// deleted, whose items' deletions Graph may not report one by one.
+// under other settings, or without the Teams tables it is now asked for;
+// when the drives changed (a site, library or OneDrive added or gone, or
+// one that Graph now refuses or an admin locked: a full read lists them as
+// they are, and keeps the rows and documents of a site or library now
+// unreadable); when Graph no longer takes a delta link (410 Gone,
+// resyncRequired); and when a folder is deleted, whose items' deletions
+// Graph may not report one by one.
 //
 // A changed item's path is its parent's, from the folders the changes show,
 // else from Graph's own path of the parent, read once per parent. A folder
@@ -221,7 +227,7 @@ func (c *m365Client) driveChanges(ctx context.Context, drive m365Drive, link str
 		return nil
 	})
 	switch {
-	// A drive refused or locked since: the full read leaves it out.
+	// A drive refused or locked since: the full read keeps what it held.
 	case errors.Is(err, errM365DeltaGone), errors.Is(err, errM365Gone), m365Unreadable(err):
 		return "", fmt.Errorf("microsoft365 drive %s: %w", drive.ID, ErrCursorExpired)
 	case err != nil:

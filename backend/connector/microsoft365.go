@@ -1153,9 +1153,19 @@ func (k *m365Kind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		}
 	}
 	if rows["drives"] != nil || rows["files"] != nil {
-		drives, err := c.drives(ctx, l.sites, users)
+		drives, unreadable, err := c.drives(ctx, l.sites, users)
 		if err != nil {
 			return written, err
+		}
+		// A site unreadable this time keeps its libraries' rows and documents.
+		for _, site := range unreadable {
+			for _, name := range []string{"drives", "files"} {
+				if w := rows[name]; w != nil {
+					if err := keepWhere(w, "site_id", site); err != nil {
+						return written, err
+					}
+				}
+			}
 		}
 		if w := rows["drives"]; w != nil {
 			for _, d := range drives {
@@ -1234,9 +1244,12 @@ func (c *m365Client) users(ctx context.Context) ([]m365User, error) {
 // drives are each site's document libraries, then each enabled member's
 // OneDrive when on (a user without one, never signed in or unlicensed, has
 // none), each once, read in batches. A site or OneDrive Graph refuses or
-// an admin locked is left out (m365Skipping), unless every one is.
-func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365User) ([]m365Drive, error) {
-	var drives []m365Drive
+// an admin locked is left out (m365Skipping), unless every one is; unreadable
+// are the sites left out so, whose rows a full read keeps.
+//
+// A OneDrive left out so keeps nothing: Graph gives no id of a drive it
+// refuses, so its files can't be told apart.
+func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365User) (drives []m365Drive, unreadable []string, _ error) {
 	seen := map[string]bool{}
 	add := func(d m365Drive) {
 		if !seen[d.ID] {
@@ -1256,15 +1269,19 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 				add(d)
 				return nil
 			})
-		if err != nil && !errors.Is(err, errM365Gone) && !skipping.skip(err) {
-			return nil, err
+		switch {
+		case err == nil:
+		case !skipping.skip(err):
+			return nil, nil, err
+		case m365Unreadable(err):
+			unreadable = append(unreadable, s.ID)
 		}
 	}
 	if err := skipping.done(ctx, len(sites)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !c.settings.OneDrive {
-		return drives, nil
+		return drives, unreadable, nil
 	}
 	var targets []string
 	for _, u := range users {
@@ -1276,7 +1293,7 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 	oneDrives := m365Skipping{what: "OneDrives"}
 	err := c.batch(ctx, targets, func(i, status int, body json.RawMessage) error {
 		switch err := c.status(status, body, "a user's OneDrive", m365FilesPermission); {
-		case errors.Is(err, errM365Gone), oneDrives.skip(err):
+		case oneDrives.skip(err):
 			return nil
 		case err != nil:
 			return err
@@ -1296,7 +1313,7 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 	if err == nil {
 		err = oneDrives.done(ctx, len(targets))
 	}
-	return drives, err
+	return drives, unreadable, err
 }
 
 // m365Unreadable is a site, drive or OneDrive Graph refused (403: one
@@ -1305,19 +1322,25 @@ func m365Unreadable(err error) bool {
 	return errors.Is(err, errM365Denied) || errors.Is(err, errM365Locked)
 }
 
-// m365Skipping counts the sites or drives a read leaves out because each is
-// unreadable, so that one can't fail the read of every other. When every
-// one is, the app itself lacks the permission, and the first refusal fails
-// the read.
+// m365Skipping counts the sites or drives a read leaves out: gone since
+// they were listed (404), with nothing to read, or unreadable, so that one
+// can't fail the read of every other. When every one that isn't gone is
+// unreadable, the app itself lacks the permission, and the first refusal
+// fails the read.
 type m365Skipping struct {
-	what    string
-	skipped int
-	first   error
+	what          string
+	skipped, gone int
+	first         error
 }
 
-// skip reports whether err leaves its site or drive out, and counts it.
+// skip reports whether err leaves its site or drive out, gone or
+// unreadable, and counts it.
 func (s *m365Skipping) skip(err error) bool {
-	if !m365Unreadable(err) {
+	switch {
+	case errors.Is(err, errM365Gone):
+		s.gone++
+		return true
+	case !m365Unreadable(err):
 		return false
 	}
 	if s.skipped++; s.first == nil {
@@ -1326,13 +1349,13 @@ func (s *m365Skipping) skip(err error) bool {
 	return true
 }
 
-// done is the first refusal when all of the read's total were refused,
-// else nil, logging those left out.
+// done is the first refusal when every one of the read's total that isn't
+// gone was refused, else nil, logging those left out.
 func (s *m365Skipping) done(ctx context.Context, total int) error {
 	switch {
 	case s.skipped == 0:
 		return nil
-	case s.skipped == total:
+	case s.skipped == total-s.gone:
 		return s.first
 	}
 	m365DrivesSkipped.Add(float64(s.skipped))
@@ -1431,11 +1454,15 @@ func (c *m365Client) files(ctx context.Context, drives []m365Drive, w RowWriter,
 			}
 			return w.Write(row)
 		})
-		if errors.Is(err, errM365Gone) || skipping.skip(err) {
-			continue // deleted since the drives were listed, or unreadable
-		}
-		if err != nil {
+		switch {
+		case err == nil:
+		case !skipping.skip(err):
 			return err
+		case m365Unreadable(err):
+			// Unreadable this time, not deleted: its rows and documents stay.
+			if err := keepWhere(w, "drive_id", drive.ID); err != nil {
+				return err
+			}
 		}
 	}
 	if err := skipping.done(ctx, len(drives)); err != nil {

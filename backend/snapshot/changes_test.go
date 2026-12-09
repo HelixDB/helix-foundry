@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -311,6 +312,40 @@ func TestMerge(t *testing.T) {
 			t.Fatalf("counts = %+v", counts)
 		}
 	})
+}
+
+// A full read keeps the stored rows of what it couldn't read this time:
+// each row whose column holds a kept value, byte for byte, beside the rows
+// it wrote; a row only one where matches is kept once.
+func TestKeep(t *testing.T) {
+	prev := snapshotFile(t, `{"id": 1, "drive": "a", "site": "s"}`, `{"id":2,"drive":"b"}`, `{"id":3,"site":"s"}`, `{"id":4,"drive":null}`)
+	w, err := NewWriter(t.TempDir(), 100, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if err := w.Write(map[string]any{"id": 5, "drive": "c"}); err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	if err := Keep(prev, []Where{{Column: "drive", Value: "a"}, {Column: "site", Value: "s"}}, w, func(fields map[string]json.RawMessage) {
+		kept = append(kept, string(fields["id"]))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`{"drive":"c","id":5}`, `{"id": 1, "drive": "a", "site": "s"}`, `{"id":3,"site":"s"}`}
+	if got := writerLines(t, w); !slices.Equal(got, want) || !slices.Equal(kept, []string{"1", "3"}) {
+		t.Fatalf("rows = %v, kept = %v", got, kept)
+	}
+	// The kept rows count toward the writer's limits.
+	small, err := NewWriter(t.TempDir(), 1, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = small.Close() })
+	if err := Keep(prev, []Where{{Column: "site", Value: "s"}}, small, func(map[string]json.RawMessage) {}); !errors.Is(err, ErrRowLimit) {
+		t.Fatalf("err = %v, want the row limit", err)
+	}
 }
 
 func TestMergeDense(t *testing.T) {
