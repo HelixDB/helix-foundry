@@ -1200,6 +1200,44 @@ func TestNotionSync(t *testing.T) {
 			t.Fatalf("waits = %v, want each of the 6 retries to wait the Retry-After", *waits)
 		}
 	})
+	// A Test waits behind the site's 60s, so a limit lifting past
+	// Interactive's bound is refused at once; a sync hands one past
+	// maxRetryWait back, for the worker to retry once it lifts.
+	for name, tc := range map[string]struct {
+		ctx        context.Context
+		retryAfter string
+	}{
+		"refuses a Test's rate limit that lifts in 30s, without waiting":       {Interactive(context.Background()), "30"},
+		"refuses a sync's rate limit that lifts in 5 minutes, without waiting": {context.Background(), "300"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			waits := notionWaits(t)
+			var mu sync.Mutex
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				calls++
+				mu.Unlock()
+				w.Header().Set("Retry-After", tc.retryAfter)
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			t.Cleanup(server.Close)
+			kind := notionAt(t, nil)
+			kind.base = server.URL
+			_, err := kind.Discover(tc.ctx, Source{Secret: notionTestSecret})
+			var refusedErr *RefusedError
+			var lifts *RateLimitError
+			if !errors.As(err, &refusedErr) || !strings.HasPrefix(refusedErr.Message, "this integration has used up its Notion rate limit; try again after ") ||
+				!errors.As(err, &lifts) || time.Until(lifts.Until) < 0 {
+				t.Fatalf("Discover error = %v, want the rate limit refused with when it lifts", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(*waits) != 0 || calls != 1 {
+				t.Fatalf("waited %v over %d requests, want one request and no wait", *waits, calls)
+			}
+		})
+	}
 	// Notion's own SDK waits as long as Retry-After asks, up to a minute.
 	t.Run("waits the Retry-After Notion asks for, up to a minute", func(t *testing.T) {
 		noBackoff(t)
