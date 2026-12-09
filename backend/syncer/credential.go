@@ -86,6 +86,12 @@ func (c Credentials) Source(ctx context.Context, conn *model.Connector) (connect
 		return src, err
 	}
 	src.Secret, src.SignIn = credential.Value, true
+	// A read that outlives its token asks for another, as Run does once a
+	// whole read was rejected.
+	src.Renew = func(ctx context.Context) (string, error) {
+		credential, err := c.Token(ctx, conn)
+		return credential.Value, err
+	}
 	return src, nil
 }
 

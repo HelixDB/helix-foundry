@@ -810,8 +810,10 @@ func (c *hubspotClient) listing(ctx context.Context) (hubspotListing, error) {
 // what it learned once: the account, its listing, and the names of owners
 // and records its documents name.
 type hubspotClient struct {
-	k                *hubspotKind
-	token            string
+	k     *hubspotKind
+	token string
+	// renew asks for a fresh token of a signed-in connector (Source.Renew).
+	renew            func(context.Context) (string, error)
 	pace, searchPace *rate.Limiter
 	acct             *hubspotAccount
 	listed           *hubspotListing
@@ -820,7 +822,7 @@ type hubspotClient struct {
 }
 
 func (k *hubspotKind) client(src Source) *hubspotClient {
-	return &hubspotClient{k: k, token: strings.TrimSpace(src.Secret), pace: rate.NewLimiter(hubspotPace, 1),
+	return &hubspotClient{k: k, token: strings.TrimSpace(src.Secret), renew: src.Renew, pace: rate.NewLimiter(hubspotPace, 1),
 		searchPace: rate.NewLimiter(hubspotSearchPace, 1), names: map[string]string{}}
 }
 
@@ -828,7 +830,10 @@ func (k *hubspotKind) client(src Source) *hubspotClient {
 // body a POST of it as JSON. A rate limit of the 10-second window, and an
 // outage, are retried (retryBackoff); the account's daily limit is not,
 // since it lasts until midnight in the account's time zone. A rejected
-// token is refused here.
+// token is refused here, unless it is a signed-in connector's: its token
+// lives 30 minutes, which a large account's read outlasts, so the request
+// is sent again once with a fresh one, and only that one's rejection
+// refuses it.
 func (c *hubspotClient) do(ctx context.Context, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := c.k.base + path
 	if len(query) > 0 {
@@ -841,6 +846,7 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 			return 0, nil, err
 		}
 	}
+	renewed := false
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
 			return 0, nil, err
@@ -868,6 +874,13 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 			return 0, nil, refused(err, "could not read HubSpot's answer; try again")
 		}
 		switch {
+		case res.StatusCode == http.StatusUnauthorized && c.renew != nil && !renewed:
+			token, err := c.renew(ctx)
+			if token = strings.TrimSpace(token); err != nil || token == "" || token == c.token {
+				return 0, nil, hubspotRejected()
+			}
+			c.token, renewed = token, true
+			continue
 		case res.StatusCode == http.StatusUnauthorized:
 			return 0, nil, hubspotRejected()
 		case res.StatusCode == http.StatusTooManyRequests && hubspotDailyLimit(out):

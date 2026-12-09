@@ -38,6 +38,44 @@ func (k *rejectingKind) Discover(ctx context.Context, src connector.Source) (con
 	return k.fakeKind.Discover(ctx, src)
 }
 
+// expiringKind is a PassKind, as HubSpot is, whose signed-in token runs
+// out partway through its pass, after the first table: it reads the rest
+// with a fresh one from Source.Renew, as HubSpot's reads do, where failing
+// would throw away the pass and read it all again with the next token.
+type expiringKind struct {
+	*fakeKind
+	broker  *portstest.Accounts
+	renewed []string
+}
+
+func (k *expiringKind) Streams(connector.Source) []connector.Stream { return nil }
+
+func (k *expiringKind) SyncDocuments(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter,
+	_ connector.DocumentWriter) (connector.Table, error) {
+	return k.Sync(ctx, src, table, w)
+}
+
+func (k *expiringKind) SyncPass(ctx context.Context, src connector.Source, tables []connector.Table, rows map[string]connector.RowWriter,
+	_ connector.DocumentWriter) ([]connector.Table, error) {
+	for i, table := range tables {
+		if i == 1 {
+			k.broker.Rotate("acct-1") // the token vended for the sync ran out
+			if src.Renew == nil {
+				return tables, &connector.RefusedError{Message: "Fake rejected this token", Err: &connector.AuthError{Provider: "Fake"}}
+			}
+			token, err := src.Renew(ctx)
+			if err != nil {
+				return tables, err
+			}
+			k.renewed, src.Secret = append(k.renewed, token), token
+		}
+		if _, err := k.Sync(ctx, src, table, rows[table.Name]); err != nil {
+			return tables, err
+		}
+	}
+	return tables, nil
+}
+
 // signedInFixture is a fixture whose connector reads with account acct-1,
 // generation 3, as user-1, through broker.
 func signedInFixture(t *testing.T, kind connector.Kind, broker *portstest.Accounts) fixture {
@@ -182,6 +220,35 @@ func TestSignedInSyncs(t *testing.T) {
 		}
 	})
 
+	// A pass that outlives its token renews it and goes on: it isn't read
+	// again, and the account isn't broken.
+	t.Run("renews a token that runs out partway through a pass", func(t *testing.T) {
+		broker := &portstest.Accounts{}
+		kind := &expiringKind{fakeKind: &fakeKind{discovery: connector.Discovery{Tables: []connector.Table{
+			{Name: "orders", PrimaryKey: []string{"id"}}, {Name: "refunds", PrimaryKey: []string{"id"}}}},
+			rows: map[string][]string{"orders": {`{"id":1}`}, "refunds": {`{"id":2}`, `{"id":3}`}}}, broker: broker}
+		f := signedInFixture(t, kind, broker)
+		res, err := f.syncer.Run(ctx, f.sync)
+		if err != nil || res.Rows != 3 {
+			t.Fatalf("Run = %+v, %v; want the pass to finish with a renewed token", res, err)
+		}
+		if !slices.Equal(kind.renewed, []string{"token-acct-1-2"}) || broker.Calls("Token") != 2 || len(f.store.breaks) != 0 {
+			t.Fatalf("renewed = %v, tokens = %d, breaks = %v", kind.renewed, broker.Calls("Token"), f.store.breaks)
+		}
+		var secrets []string
+		for _, src := range kind.sources {
+			secrets = append(secrets, src.Secret)
+		}
+		if !slices.Equal(secrets, []string{"token-acct-1-1", "token-acct-1-1", "token-acct-1-2"}) {
+			t.Fatalf("read with %v: want one discovery and one pass", secrets)
+		}
+
+		// A key connector has no broker to ask.
+		f = newFakeFixture(t, nil, `{}`)
+		if src, err := f.syncer.credentials().Source(ctx, f.store.connectors["conn-1"]); err != nil || src.Renew != nil {
+			t.Fatalf("Source = %+v, %v", src, err)
+		}
+	})
 	// An empty token is one no provider takes: the sync asks once more, and
 	// a second empty one breaks the account as a second rejection does.
 	t.Run("asks once more for a token after an empty one", func(t *testing.T) {

@@ -59,9 +59,15 @@ type hsObject struct {
 // hsAccount is a fake HubSpot account: it answers what the kind asks with
 // HubSpot's shapes, paging, caps and errors.
 type hsAccount struct {
-	t       *testing.T
-	mu      sync.Mutex
-	objects map[string]*hsObject
+	t  *testing.T
+	mu sync.Mutex
+	// token is the one the account takes, hsToken unless a test signs in;
+	// expires, when above 0, counts down the requests before it runs out,
+	// as a signed-in token does 30 minutes on, and next takes its place.
+	token, next string
+	expires     int
+	rejected    int
+	objects     map[string]*hsObject
 	// assoc are each pair's associations, by from and to object and from id.
 	assoc map[[2]string]map[string][]hsLink
 	// schemas is the schemas' answer; owners and pipelines as HubSpot gives them.
@@ -93,7 +99,7 @@ type hsLink struct {
 }
 
 func newHSAccount(t *testing.T) *hsAccount {
-	return &hsAccount{t: t, objects: map[string]*hsObject{}, assoc: map[[2]string]map[string][]hsLink{},
+	return &hsAccount{t: t, token: hsToken, objects: map[string]*hsObject{}, assoc: map[[2]string]map[string][]hsLink{},
 		schemas: `{"results":[]}`, pipelines: map[string]string{}, denied: map[string][]string{}}
 }
 
@@ -154,7 +160,13 @@ func encodeHS(v any) string {
 }
 
 func (a *hsAccount) answer(r *http.Request) (int, string) {
-	if r.Header.Get("Authorization") != "Bearer "+hsToken {
+	if a.expires > 0 {
+		if a.expires--; a.expires == 0 {
+			a.token = a.next
+		}
+	}
+	if r.Header.Get("Authorization") != "Bearer "+a.token {
+		a.rejected++
 		return http.StatusUnauthorized, `{"status":"error","category":"INVALID_AUTHENTICATION","message":"Authentication credentials not found."}`
 	}
 	if a.daily {
@@ -834,6 +846,68 @@ func TestHubSpotSync(t *testing.T) {
 			len(sinks["note_deals"].rows) != 1 || len(sinks["pets"].rows) != 1 || len(sinks["pet_contacts"].rows) != 1 ||
 			len(sinks["owners"].rows) != 3 || len(docs.puts) != 2 {
 			t.Fatalf("rows = %v, puts = %d", sinks, len(docs.puts))
+		}
+	})
+	// A signed-in token lives 30 minutes, which a large account's pass
+	// outlasts: the read asks for a fresh one and goes on, where starting
+	// the pass again would run past the next token too.
+	t.Run("renews a signed-in token that runs out mid-pass, once a request", func(t *testing.T) {
+		a := hsCRM(t)
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		a.mu.Lock()
+		a.token, a.next, a.expires, a.paths = hsToken, "hs-oauth-fake-renewed", 4, nil
+		a.mu.Unlock()
+		renewals := 0
+		src := hsSource()
+		src.SignIn = true
+		src.Renew = func(context.Context) (string, error) {
+			renewals++
+			return " hs-oauth-fake-renewed\n", nil
+		}
+		names := []string{"contacts", "companies", "deals", "notes", "owners"}
+		var tables []Table
+		sinks := map[string]*rowSink{}
+		writers := map[string]RowWriter{}
+		for _, name := range names {
+			tables = append(tables, findTable(t, d, name))
+			sinks[name] = &rowSink{}
+			writers[name] = sinks[name]
+		}
+		if _, err := k.SyncPass(ctx, src, tables, writers, &hsDocs{}); err != nil {
+			t.Fatal(err)
+		}
+		if renewals != 1 || a.rejected != 1 || len(sinks["contacts"].rows) != 3 || len(sinks["notes"].rows) != 3 || len(sinks["owners"].rows) != 3 {
+			t.Fatalf("renewals = %d, rejected = %d, rows = %v", renewals, a.rejected, sinks)
+		}
+
+		// A fresh token that is refused too, the same token again, no token
+		// or a broker that can't give one is a rejection, for the sync's own
+		// once-more and then the account's break.
+		for name, renew := range map[string]func(context.Context) (string, error){
+			"refused":   func(context.Context) (string, error) { return "hs-oauth-fake-other", nil },
+			"the same":  func(context.Context) (string, error) { return "hs-oauth-fake-renewed", nil },
+			"empty":     func(context.Context) (string, error) { return " ", nil },
+			"no broker": func(context.Context) (string, error) { return "", errors.New("broker unavailable") },
+		} {
+			a.mu.Lock()
+			a.token, a.next, a.expires, a.rejected = "hs-oauth-fake-renewed", "hs-oauth-fake-third", 2, 0
+			a.mu.Unlock()
+			src.Secret, src.Renew = "hs-oauth-fake-renewed", renew
+			_, err := k.SyncPass(ctx, src, tables, writers, &hsDocs{})
+			var authErr *AuthError
+			if !errors.As(err, &authErr) || name == "refused" && a.rejected != 2 || name != "refused" && a.rejected != 1 {
+				t.Fatalf("%s: err = %v after %d rejections", name, err, a.rejected)
+			}
+		}
+
+		// A key a person entered has no broker to ask.
+		a.mu.Lock()
+		a.token, a.expires, a.rejected = "pat-na1-other", 0, 0
+		a.mu.Unlock()
+		var authErr *AuthError
+		if _, err := k.SyncPass(ctx, hsSource(), tables, writers, &hsDocs{}); !errors.As(err, &authErr) || a.rejected != 1 {
+			t.Fatalf("err = %v after %d rejections", err, a.rejected)
 		}
 	})
 	t.Run("writes owners, active and deactivated, and the pipelines and their stages", func(t *testing.T) {

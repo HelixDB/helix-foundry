@@ -39,6 +39,11 @@ type Source struct {
 	// skips the key's format checks (and takes no Secret at all, to check
 	// settings alone), and the kind sends it as the OAuth token it is.
 	SignIn bool
+	// Renew, for a signed-in connector, asks its host's broker for a token
+	// once a provider rejects the one in Secret: a token vended for a sync
+	// may run out before a long read does (HubSpot's live 30 minutes). Nil
+	// for a key a person entered, and wherever nothing vends tokens.
+	Renew func(ctx context.Context) (string, error)
 	// SlackApp is the workspace's install of Helix's Slack app a Slack
 	// connector reads through (SlackCredentialApp), set by the host for its
 	// sync and Test; nil for every other source.
