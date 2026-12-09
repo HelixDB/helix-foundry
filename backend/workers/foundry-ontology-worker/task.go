@@ -239,7 +239,7 @@ func (t *Task) answerOverdue(ctx context.Context) {
 // process runs one attempt while renewing its lease, then records the outcome
 // (record). Losing the lease cancels the attempt: another worker owns the
 // generation now. So does the worker stopping: a turn runs for many minutes,
-// so the attempt is given back and queued (outcome) rather than waited for.
+// so the attempt is queued again (outcome) rather than waited for.
 func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 	// Past max_attempts, its last attempt ended without recording an outcome
 	// (its worker was killed, or the store refused it), and a claim took it
@@ -484,10 +484,12 @@ func sampleDraft(gen *model.OntologyGeneration) (ontologygen.Result, error) {
 // doubles from retryBackoff, or a failure for good. Each answer pays for
 // another turn, so a turn that asks once the generation has had
 // foundry.ontology.max_question_rounds rounds fails it. An attempt that
-// would be retried while the worker is stopping was stopped, not failed: it
-// is retried after retryBackoff and given back (Uncounted), whatever attempt
-// it was, with what it spent; a draft or questions that came in as the
-// worker stopped are stored as any are. The
+// would be retried while the worker is stopping was stopped, not failed, and
+// is retried after retryBackoff: given back (Uncounted) when its turn had not
+// begun (Result.Began), whatever attempt it was, and counted when it had, as
+// the model ran and is paid for, so max_attempts bounds how often repeated
+// stops pay for a turn. A draft or questions that came in as the worker
+// stopped are stored as any are. The
 // agent's internal error is Helix's bug: it is logged as an error, for
 // on-call, and gets ontologyagent.InternalAttempts attempts at most. The
 // version's scope is the sets the generation read: for a revision, its
@@ -551,19 +553,23 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 	} else {
 		logger.Warn("ontology generation attempt failed")
 	}
-	if !failure.Permanent && stopping {
+	if failure.Permanent {
+		usage.Status, usage.Error = model.OntologyGenerationFailed, failure.Message
+		return usage
+	}
+	message := failure.Message
+	if stopping {
+		message = stoppedMessage
+	}
+	switch {
+	case stopping && !result.Began:
 		retryAt := t.now().Add(retryBackoff)
-		usage.RetryAt, usage.Uncounted, usage.Error = &retryAt, true, stoppedMessage
-		return usage
-	}
-	if !failure.Permanent && gen.Attempts < maxAttempts {
+		usage.RetryAt, usage.Uncounted, usage.Error = &retryAt, true, message
+	case gen.Attempts < maxAttempts:
 		retryAt := t.now().Add(retryBackoff << (gen.Attempts - 1))
-		usage.RetryAt, usage.Error = &retryAt, failure.Message
-		return usage
-	}
-	usage.Status, usage.Error = model.OntologyGenerationFailed, failure.Message
-	if !failure.Permanent {
-		usage.Error = fmt.Sprintf("%s (gave up after %d attempts)", failure.Message, gen.Attempts)
+		usage.RetryAt, usage.Error = &retryAt, message
+	default:
+		usage.Status, usage.Error = model.OntologyGenerationFailed, fmt.Sprintf("%s (gave up after %d attempts)", message, gen.Attempts)
 	}
 	return usage
 }

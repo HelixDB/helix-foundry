@@ -379,8 +379,8 @@ func TestFoundryOntologyWorker(t *testing.T) {
 }
 
 // A worker that stops cancels its attempt, and the attempt still leaves a
-// word: it is given back and queued, or, when its turn had already ended,
-// recorded as what it was.
+// word: it is queued again, given back when its turn had not begun, or, when
+// its turn had already ended, recorded as what it was.
 func TestFoundryOntologyWorkerStops(t *testing.T) {
 	// stopped runs gen through a worker whose stop arrives mid-turn: the
 	// generator sees its context end, as the agent's call does, and returns
@@ -398,8 +398,8 @@ func TestFoundryOntologyWorkerStops(t *testing.T) {
 		return ontologygen.Result{Model: "claude-opus-5-5", InputTokens: 900, OutputTokens: 90}, context.Canceled
 	}
 
-	// Whatever attempt it was: a deploy during the last attempt is no reason
-	// to give the generation up.
+	// Whatever attempt it was, when its turn had not begun: a deploy during
+	// the last attempt is no reason to give the generation up.
 	t.Run("gives a stopped attempt back and queues it after the backoff", func(t *testing.T) {
 		for _, attempt := range []int{1, 3} {
 			q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: attempt})
@@ -415,6 +415,33 @@ func TestFoundryOntologyWorkerStops(t *testing.T) {
 			if len(q.finishes) != 1 {
 				t.Fatalf("attempt %d: finishes = %+v", attempt, q.finishes)
 			}
+		}
+	})
+
+	// A turn that began is paid for, so its attempt counts however it ended:
+	// repeated stops can't run the model past max_attempts.
+	t.Run("counts a stopped attempt whose turn began", func(t *testing.T) {
+		began := func() (ontologygen.Result, error) {
+			return ontologygen.Result{Model: "claude-opus-5-5", InputTokens: 900, OutputTokens: 90, Began: true}, context.Canceled
+		}
+		for _, tc := range []struct {
+			attempt int
+			backoff time.Duration
+		}{{1, time.Minute}, {2, 2 * time.Minute}} {
+			q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: tc.attempt})
+			stopped(q, began)
+			got := q.outcomes["g1"]
+			if got.RetryAt == nil || !got.RetryAt.Equal(now.Add(tc.backoff)) || got.Uncounted || got.Unrun || got.Status != "" ||
+				got.Error != "Helix restarted during the attempt; Helix will retry" || got.InputTokens != 900 || got.OutputTokens != 90 {
+				t.Fatalf("attempt %d: outcome = %+v", tc.attempt, got)
+			}
+		}
+		q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 3})
+		stopped(q, began)
+		got := q.outcomes["g1"]
+		if got.Status != model.OntologyGenerationFailed || got.RetryAt != nil || got.Uncounted || got.InputTokens != 900 ||
+			got.Error != "Helix restarted during the attempt; Helix will retry (gave up after 3 attempts)" {
+			t.Fatalf("last attempt: outcome = %+v", got)
 		}
 	})
 

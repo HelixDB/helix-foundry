@@ -189,8 +189,8 @@ func TestAskSaysWhatTodayMeans(t *testing.T) {
 }
 
 // A generation's status, attempts and error mean something only together: answering its
-// questions queues it with attempts 0 again, and an attempt Helix stopped itself is given back,
-// so the tool says a queued one with no error waits its turn and one with an error runs again.
+// questions queues it with attempts 0 again, and an attempt Helix stopped itself before its
+// turn began is given back, so the tool says a queued one with no error waits its turn and one with an error runs again.
 // It only describes, as Founder reads it too, and names no minutes: it serves revisions and
 // installs whose drafts take longer.
 func TestGenerationToolSaysWhatItsStatesMean(t *testing.T) {

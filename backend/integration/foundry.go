@@ -147,7 +147,7 @@ const (
 	askDocumentText = "To ask about a document added just now, quote its heading or a phrase from it, and name its document set."
 	// generationStatesText is what status, attempts and error say together. Answering a
 	// generation's questions queues it with attempts 0 again, and an attempt Helix stopped
-	// itself is given back, so an error, not attempts, is what says a queued one runs again.
+	// itself before its turn began is given back, so an error, not attempts, is what says a queued one runs again.
 	generationStatesText = "Queued with attempts 0 and no error, it waits its turn, or to carry on after its questions were answered. " +
 		"Queued or running with an error, its last attempt ended that way and Helix is running it again, a queued one at next_attempt_at. " +
 		"Running with attempts above 1, an earlier attempt failed or stopped and it is running again."

@@ -234,7 +234,8 @@ type OntologyGenerationOutcome struct {
 	Error   string
 	RetryAt *time.Time
 	// Uncounted, only with RetryAt, gives the attempt back: the worker
-	// stopped it itself, so it is no failure of the generation's.
+	// stopped it itself before the agent's turn began, so it is no failure of
+	// the generation's and spent no model.
 	Uncounted bool
 	// Unrun, only with Status failed, gives the claim back: the claim that
 	// gave up past max_attempts ran no attempt, so attempts reads those that

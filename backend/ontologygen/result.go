@@ -26,6 +26,9 @@ type Result struct {
 	ModelProvider string
 	InputTokens   int
 	OutputTokens  int
+	// Began says the agent's turn began (it sent an event or its result):
+	// the model ran and is paid for, however the attempt ended.
+	Began bool
 }
 
 // Failure is a failed attempt with a message for the customer. Permanent
