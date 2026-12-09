@@ -1501,6 +1501,10 @@ message OntologyVersion {
   // The subgraphs its ontology.toml declares, in name order; empty for a
   // version that declares none. Filled in lists too.
   repeated OntologyVersionSubgraph subgraphs = 14;
+  // Whether the caller may split it into subgraphs (:revise with a
+  // partition): the deployment splits, the caller is no grantee, and it is
+  // a finished agent draft with a generation. Unset in lists.
+  bool split_available = 15;
 }
 
 // FoundryLoadMove is what making a version current did with the ontology's
@@ -1654,6 +1658,35 @@ message OntologyPut {
 // Removes an item from the draft.
 message OntologyRemove {
   string item_id = 1;
+}
+
+// A split of a version into subgraphs: what each holds, and the subgraph
+// each item belongs to. Every key is one word, so its JSON is the ontology
+// agent's partition as it is.
+message OntologyPartition {
+  // Each subgraph by its name: 1 to 16.
+  map<string, OntologySubgraphPlan> subgraphs = 1;
+  OntologyHomes homes = 2;
+}
+
+// One subgraph of a partition.
+message OntologySubgraphPlan {
+  // What it holds, in words.
+  string description = 1;
+  // The subgraphs it uses, by name: it sees the types they export.
+  repeated string uses = 2;
+  // Its types the subgraphs that use it see, by name.
+  repeated string exports = 3;
+}
+
+// The subgraph each item of a version belongs to, by the item's name.
+// types names every type; a relation, rule or constraint left out is placed
+// by the ontology agent.
+message OntologyHomes {
+  map<string, string> types = 1;
+  map<string, string> relations = 2;
+  map<string, string> rules = 3;
+  map<string, string> constraints = 4;
 }
 
 // What a revision generation revises, and what came of it.

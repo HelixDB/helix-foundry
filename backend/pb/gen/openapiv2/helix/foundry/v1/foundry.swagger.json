@@ -9413,6 +9413,10 @@
         },
         "dryRun": {
           "type": "boolean"
+        },
+        "partition": {
+          "$ref": "#/definitions/v1OntologyPartition",
+          "description": "In place of edits: the version's subgraphs and the home of every type,\nwhich split it into subgraphs and change nothing else. Taken only where\nthe version reads split_available."
         }
       }
     },
@@ -19385,6 +19389,52 @@
         }
       }
     },
+    "v1OntologyHomes": {
+      "type": "object",
+      "properties": {
+        "types": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "relations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "constraints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The subgraph each item of a version belongs to, by the item's name.\ntypes names every type; a relation, rule or constraint left out is placed\nby the ontology agent."
+    },
+    "v1OntologyPartition": {
+      "type": "object",
+      "properties": {
+        "subgraphs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/v1OntologySubgraphPlan"
+          },
+          "description": "Each subgraph by its name: 1 to 16."
+        },
+        "homes": {
+          "$ref": "#/definitions/v1OntologyHomes"
+        }
+      },
+      "description": "A split of a version into subgraphs: what each holds, and the subgraph\neach item belongs to. Every key is one word, so its JSON is the ontology\nagent's partition as it is."
+    },
     "v1OntologyPut": {
       "type": "object",
       "properties": {
@@ -19442,6 +19492,30 @@
         "ONTOLOGY_SOURCE_GENERATED"
       ],
       "default": "ONTOLOGY_SOURCE_UNSPECIFIED"
+    },
+    "v1OntologySubgraphPlan": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What it holds, in words."
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The subgraphs it uses, by name: it sees the types they export."
+        },
+        "exports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its types the subgraphs that use it see, by name."
+        }
+      },
+      "description": "One subgraph of a partition."
     },
     "v1OntologyVersion": {
       "type": "object",
@@ -19504,6 +19578,10 @@
             "$ref": "#/definitions/v1OntologyVersionSubgraph"
           },
           "description": "The subgraphs its ontology.toml declares, in name order; empty for a\nversion that declares none. Filled in lists too."
+        },
+        "splitAvailable": {
+          "type": "boolean",
+          "description": "Whether the caller may split it into subgraphs (:revise with a\npartition): the deployment splits, the caller is no grantee, and it is\na finished agent draft with a generation. Unset in lists."
         }
       },
       "description": "OntologyVersion is one immutable ontology of a workspace."
