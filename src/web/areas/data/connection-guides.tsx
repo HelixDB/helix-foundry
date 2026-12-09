@@ -1412,11 +1412,16 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
   sap_hana: () => (
     <>
       <p>
-        In SAP HANA Cloud Central, open the instance’s actions menu and choose{" "}
-        <strong>Copy SQL Endpoint</strong>: paste it as the host (it includes
-        port 443). Then choose <strong>Open SQL Console</strong> and, as an
-        administrator such as DBADMIN, make a read-only user, replacing the
-        schema and password:
+        In{" "}
+        <External href="https://help.sap.com/docs/HANA_CLOUD/9ae9104a46f74a6583ce5182e7fb20cb/98793b872315442c906080aebcf0bb44.html">
+          SAP HANA Cloud Central
+        </External>{" "}
+        (in the SAP BTP cockpit, your subaccount’s Instances and Subscriptions ›
+        SAP HANA Cloud › Go to Application), open the instance’s actions menu
+        and choose <strong>Copy SQL Endpoint</strong>: paste it as the host (it
+        includes port 443). Then choose <strong>Open SQL Console</strong> and,
+        as an administrator such as DBADMIN, make a read-only user, replacing
+        the schema and password:
       </p>
       <pre>{`CREATE USER FOUNDRY PASSWORD "Choose-a-password1"
   NO FORCE_FIRST_PASSWORD_CHANGE;
@@ -1451,7 +1456,11 @@ DROP TABLE #PRIVILEGES;`}</pre>
       ) : (
         <p>
           SAP HANA Cloud takes connections only from the addresses its instance
-          allows: in SAP HANA Cloud Central, open the instance’s{" "}
+          allows (
+          <External href="https://help.sap.com/docs/HANA_CLOUD/9ae9104a46f74a6583ce5182e7fb20cb/0610e4440c7643b48d869a6376ccaecd.html">
+            SAP’s guide
+          </External>
+          ): in SAP HANA Cloud Central, open the instance’s{" "}
           <strong>Manage Configuration</strong>, and under{" "}
           <strong>Connections</strong> choose{" "}
           <strong>

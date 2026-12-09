@@ -659,6 +659,30 @@ describe("database guides", () => {
     expect(out).toContain("in the server’s time or UTC");
   });
 
+  it("SAP HANA links Cloud Central's help, and hosted, its allowed addresses", async () => {
+    const central =
+      "https://help.sap.com/docs/HANA_CLOUD/9ae9104a46f74a6583ce5182e7fb20cb/98793b872315442c906080aebcf0bb44.html";
+    const connections =
+      "https://help.sap.com/docs/HANA_CLOUD/9ae9104a46f74a6583ce5182e7fb20cb/0610e4440c7643b48d869a6376ccaecd.html";
+    const hosted = await load();
+    const markup = hosted.guide(hosted.form("sap_hana"));
+    expect(links(markup)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          href: central,
+          text: "SAP HANA Cloud Central",
+        }),
+        expect.objectContaining({ href: connections, text: "SAP’s guide" }),
+      ]),
+    );
+    // A local build reaches the instance from this computer instead.
+    vi.stubEnv("NEXT_PUBLIC_FOUNDRY_MODE", "local");
+    const local = await load();
+    const own = hrefs(local.guide(local.form("sap_hana")));
+    expect(own).toContain(central);
+    expect(own).not.toContain(connections);
+  });
+
   it("BigQuery's links open the project, and name the managed key policy", async () => {
     const t = await load();
     const markup = t.guide(
