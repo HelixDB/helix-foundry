@@ -4272,7 +4272,7 @@ describe("S3", () => {
       ["products", "json", 1, "18944", ""],
     ]);
     expect(body.discovery.unavailable).toEqual([
-      "archive/old.csv: archived in Glacier; restore it first",
+      "archive: 1 file is archived in Glacier; restore it or choose a narrower folder",
       "notes.xlsx: unsupported file type",
     ]);
     expect(body.discovery.maxBytes).toBe(String(20 * 2 ** 30));
@@ -4582,10 +4582,63 @@ describe("the S3 layout port", () => {
     ).toEqual({
       datasets: [],
       skipped: [
+        {
+          name: "cold",
+          reason:
+            "1 file is archived in Glacier; restore it or choose a narrower folder",
+        },
         { name: "notes.xlsx", reason: "unsupported file type" },
-        { name: "cold.csv", reason: "archived in Glacier; restore it first" },
       ],
     });
+    // A table holding an archived file is skipped whole, so a sync never
+    // drops the archived files' rows.
+    expect(
+      tables(
+        "t/2026-01.csv",
+        { key: "t/2026-02.csv", size: 10, archived: true },
+        { key: "t/2026-03.csv", size: 10, archived: true },
+      ),
+    ).toEqual({
+      datasets: [],
+      skipped: [
+        {
+          name: "t",
+          reason:
+            "2 files are archived in Glacier; restore them or choose a narrower folder",
+        },
+      ],
+    });
+    // Archiving a file never renames a table: an archived file blocks only
+    // its own family's table, so a readable one is never pruned for it.
+    const archivedReason =
+      "1 file is archived in Glacier; restore it or choose a narrower folder";
+    expect(
+      tables("sales/orders-2026-01.csv", "sales/orders-2026-02.csv", {
+        key: "sales/legacy.csv",
+        size: 10,
+        archived: true,
+      }),
+    ).toEqual({
+      datasets: [
+        expect.objectContaining({ name: "sales/orders", format: "csv" }),
+      ],
+      skipped: [{ name: "sales/legacy", reason: archivedReason }],
+    });
+    expect(
+      tables(
+        { key: "sales/orders-2026-01.csv", size: 10, archived: true },
+        "sales/legacy.csv",
+      ),
+    ).toEqual({
+      datasets: [expect.objectContaining({ name: "sales/legacy" })],
+      skipped: [{ name: "sales/orders", reason: archivedReason }],
+    });
+    expect(
+      tables(
+        { key: "cold/orders.csv", size: 10, archived: true },
+        { key: "cold/users.csv", size: 10, archived: true },
+      ).skipped.map((s) => s.name),
+    ).toEqual(["cold/orders", "cold/users"]);
     const long = "t".repeat(256);
     expect(tables(`${long}.csv`).skipped).toEqual([
       { name: long, reason: "name too long" },

@@ -1489,7 +1489,7 @@ func (k *slackKind) appClient(app *SlackApp) *slackClient {
 				return 0, nil, nil, err
 			}
 			status, header, body, err := app.Caller.Call(ctx, method, query)
-			if err != nil || status != http.StatusTooManyRequests && status < 500 || attempt >= maxRetries {
+			if err != nil || status != http.StatusTooManyRequests && status < 500 || attempt >= maxRetries || longWait(ctx, header.Get("Retry-After")) {
 				return status, header, body, err
 			}
 			select {
@@ -1635,7 +1635,7 @@ func (c *slackClient) call(ctx context.Context, method string, query url.Values)
 		if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 			when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 		}
-		return nil, nil, refused(nil, "this token has used up its Slack rate limit; try again %s", when)
+		return nil, nil, refused(rateLimitOf(header), "this token has used up its Slack rate limit; try again %s", when)
 	case status != http.StatusOK:
 		return nil, nil, refused(nil, "Slack returned HTTP %d for %s", status, method)
 	case decodeErr != nil:

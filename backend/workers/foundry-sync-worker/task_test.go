@@ -360,6 +360,24 @@ func TestFoundrySyncWorker(t *testing.T) {
 			t.Fatalf("outcome = %+v", got)
 		}
 	})
+	// A rate limit refuses every attempt until it lifts; retrying sooner spends an attempt and asks while limited.
+	t.Run("retries a rate limit once it lifts", func(t *testing.T) {
+		for name, c := range map[string]struct{ lifts, want time.Duration }{
+			"later than the backoff":    {40 * time.Minute, 40 * time.Minute},
+			"sooner than the backoff":   {10 * time.Second, 2 * time.Minute},
+			"past the longest it waits": {48 * time.Hour, maxRateLimitWait},
+		} {
+			t.Run(name, func(t *testing.T) {
+				q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 2})
+				limit := &connector.RefusedError{Message: "this token has used up its GitHub rate limit",
+					Err: &connector.RateLimitError{Until: now.Add(c.lifts)}}
+				newTask(q, failing(&syncer.Failure{Message: limit.Message, Err: limit})).drain(context.Background())
+				if got := q.outcomes["s1"]; got.RetryAt == nil || !got.RetryAt.Equal(now.Add(c.want)) {
+					t.Fatalf("outcome = %+v, want a retry in %v", got, c.want)
+				}
+			})
+		}
+	})
 	t.Run("fails a permanent failure at once", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
 		newTask(q, failing(&syncer.Failure{Message: "this connector needs Foundry Pro", Permanent: true})).drain(context.Background())

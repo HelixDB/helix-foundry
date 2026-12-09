@@ -64,12 +64,28 @@ func TestGitHubConnector(t *testing.T) {
 			t.Fatalf("unavailable = %v", d.Unavailable)
 		}
 		issues := findTable(t, d, "issues")
-		if !slices.Equal(issues.PrimaryKey, []string{"issue_key"}) || len(issues.ForeignKeys) != 3 {
+		if !slices.Equal(issues.PrimaryKey, []string{"issue_key"}) || len(issues.ForeignKeys) != 4 ||
+			issues.ForeignKeys[3] != (ForeignKey{Column: "parent_issue_key", ReferencedTable: "issues", ReferencedColumn: "issue_key"}) {
 			t.Fatalf("issues = %+v", issues)
 		}
 		comments := findTable(t, d, "issue_comments")
 		if comments.ForeignKeys[0] != (ForeignKey{Column: "issue_key", ReferencedTable: "issues", ReferencedColumn: "issue_key"}) {
 			t.Fatalf("issue_comments = %+v", comments)
+		}
+	})
+	// GitHub answers 410 for the issues of a repository that turned them
+	// off: a setting of that repository, not the token's permission, so the
+	// first repository's must not take issues away from every other.
+	t.Run("reads issues when the first repository turned them off", func(t *testing.T) {
+		api := newAPIServer(t, map[string]int{"/repos/acme/docs/issues": http.StatusGone, "/repos/acme/docs/issues/comments": http.StatusGone},
+			map[string]string{"/repos/acme/docs": `{"id":1,"full_name":"acme/docs"}`, "/repos/acme/web": `{"id":2,"full_name":"acme/web"}`,
+				"/repos/acme/docs/issues": `{"message":"Issues are disabled"}`, "/repos/acme/docs/issues/comments": `{"message":"Issues are disabled"}`})
+		d, err := kindOf(t, catalogFor(api.url), "github").Discover(context.Background(), githubSource(t, `{"repos":["acme/docs","acme/web"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Unavailable) != 0 || !slices.Contains(tableNames(d), "issues") || !slices.Contains(tableNames(d), "issue_comments") {
+			t.Fatalf("tables = %v, unavailable = %v", tableNames(d), d.Unavailable)
 		}
 	})
 	t.Run("refuses a chosen repository the token cannot read", func(t *testing.T) {
@@ -167,7 +183,7 @@ func TestGitHubSync(t *testing.T) {
 				}
 				return http.StatusOK, `[{"id":2000,"number":101,"title":"Fix login","comments_url":"x","html_url":"h",
 					"user":{"id":7,"login":"ada"},"labels":[{"id":3,"name":"bug"}],"milestone":{"id":9},
-					"assignees":[{"login":"bob"}],"pull_request":{"url":"x"}}]`
+					"assignees":[{"login":"bob"}],"pull_request":{"url":"x"},"parent_issue_url":"https://api.github.com/repos/acme/api/issues/7"}]`
 			},
 		})
 		sink := &rowSink{}
@@ -181,7 +197,7 @@ func TestGitHubSync(t *testing.T) {
 		want := map[string]any{
 			"issue_key": "1#101", "issue_id": 2000.0, "repository_id": 1.0, "number": 101.0, "title": "Fix login",
 			"html_url": "h", "user_id": 7.0, "user_login": "ada", "label_ids": []any{3.0}, "label_names": []any{"bug"},
-			"milestone_id": 9.0, "assignee_logins": []any{"bob"}, "is_pull_request": true,
+			"milestone_id": 9.0, "assignee_logins": []any{"bob"}, "is_pull_request": true, "parent_issue_key": "1#7",
 		}
 		if fmt.Sprint(last) != fmt.Sprint(want) {
 			t.Fatalf("row = %v", last)
@@ -295,4 +311,22 @@ func TestGitHubSync(t *testing.T) {
 			t.Fatalf("Sync error = %v, want a refusal", err)
 		}
 	})
+}
+
+// A sub-issue's parent is keyed as issues are, by repository id and number,
+// which this repository's row knows only for a parent in it.
+func TestGitHubParentKey(t *testing.T) {
+	repo := githubRepo{ID: 1, FullName: "acme/api"}
+	for parent, want := range map[any]any{
+		"https://api.github.com/repos/acme/api/issues/7":  "1#7",
+		"https://api.github.com/repos/Acme/API/issues/12": "1#12",
+		"https://api.github.com/repos/acme/web/issues/7":  nil,
+		"https://api.github.com/repos/acme/api/pulls/7":   nil,
+		"https://api.github.com/repos/acme/api/issues/x":  nil,
+		nil: nil,
+	} {
+		if got := githubParentKey(repo, parent); got != want {
+			t.Errorf("githubParentKey(%v) = %v, want %v", parent, got, want)
+		}
+	}
 }

@@ -273,7 +273,7 @@ func (c *powerbiClient) send(ctx context.Context, app *entraApp, pace *rate.Limi
 		case status == http.StatusUnauthorized && rejected == "":
 			rejected = token
 			continue
-		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries:
+		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, nil, ctx.Err()
@@ -285,7 +285,7 @@ func (c *powerbiClient) send(ctx context.Context, app *entraApp, pace *rate.Limi
 			if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, nil, refused(nil, "Power BI is limiting this app's requests; try again %s", when)
+			return 0, nil, nil, refused(rateLimitOf(header), "Power BI is limiting this app's requests; try again %s", when)
 		}
 		return status, header, body, nil
 	}

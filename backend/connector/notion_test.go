@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 const notionTestSecret = "ntn_0123456789abcdefABCDEF"
@@ -27,9 +29,9 @@ type notionRoutes = map[string]func(*http.Request) (int, string)
 // reading from them, unpaced.
 func notionAt(t *testing.T, routes notionRoutes) *notionKind {
 	t.Helper()
-	savedInterval, savedNow := notionInterval, notionNow
-	notionInterval, notionNow = 0, func() time.Time { return notionTestNow }
-	t.Cleanup(func() { notionInterval, notionNow = savedInterval, savedNow })
+	savedInterval, savedFast, savedNow := notionInterval, notionFastInterval, notionNow
+	notionInterval, notionFastInterval, notionNow = 0, 0, func() time.Time { return notionTestNow }
+	t.Cleanup(func() { notionInterval, notionFastInterval, notionNow = savedInterval, savedFast, savedNow })
 	checked := notionRoutes{}
 	for path, handler := range routes {
 		checked[path] = func(r *http.Request) (int, string) {
@@ -238,7 +240,7 @@ func TestNotionConnector(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(tableNames(d), []string{"users", "pages", "customer_accounts"}) || len(d.Unavailable) != 0 || !slices.Equal(probes, []string{"users page_size=1"}) {
+		if !slices.Equal(tableNames(d), []string{"users", "pages", "customer_accounts"}) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 || !slices.Equal(probes, []string{"users page_size=100"}) {
 			t.Fatalf("tables = %v, unavailable = %v, probes = %v", tableNames(d), d.Unavailable, probes)
 		}
 		users := findTable(t, d, "users")
@@ -299,6 +301,25 @@ func TestNotionConnector(t *testing.T) {
 		d, err := notionAt(t, notionShared(t, pages, []string{accounts}, nil)).Discover(ctx, Source{Secret: notionTestSecret, ForSync: true})
 		if err != nil || !slices.Equal(tableNames(d), []string{"users", "pages", "customer_accounts"}) || d.Tables[2].Preview != nil {
 			t.Fatalf("Discover = (%v, %v)", tableNames(d), err)
+		}
+	})
+	// Notion's User information without email addresses lists people with
+	// no email: the users table goes on without them, and the test says so.
+	t.Run("warns when the people listed come without their emails", func(t *testing.T) {
+		d, err := notionAt(t, notionShared(t, pages, nil, notionRoutes{
+			"/v1/users": func(*http.Request) (int, string) { return http.StatusOK, notionResults(notionGraceJSON, notionBotJSON) },
+		})).Discover(ctx, Source{Secret: notionTestSecret})
+		want := []string{"Notion shares no one's email with this integration, so the users table has no emails: " +
+			"choose User information with email addresses on the connection's Configuration tab to sync them, then test again"}
+		if err != nil || !slices.Equal(tableNames(d), []string{"users", "pages"}) || !slices.Equal(d.Warnings, want) {
+			t.Fatalf("Discover = (%v, %v), warnings = %q", tableNames(d), err, d.Warnings)
+		}
+		// Bots alone say nothing of emails.
+		d, err = notionAt(t, notionShared(t, pages, nil, notionRoutes{
+			"/v1/users": func(*http.Request) (int, string) { return http.StatusOK, notionResults(notionBotJSON) },
+		})).Discover(ctx, Source{Secret: notionTestSecret})
+		if err != nil || len(d.Warnings) != 0 {
+			t.Fatalf("Discover = %v, warnings = %q", err, d.Warnings)
 		}
 	})
 	t.Run("reports users unavailable to an integration that may not read them", func(t *testing.T) {
@@ -374,6 +395,9 @@ func TestNotionConnector(t *testing.T) {
 		"a search Notion refuses":     {notionRoutes{"/v1/search": func(*http.Request) (int, string) { return http.StatusBadRequest, `{"code":"validation_error"}` }}, "Notion returned HTTP 400 for /v1/search"},
 		"a rate limit on the users":   {notionRoutes{"/v1/users": func(*http.Request) (int, string) { return http.StatusTooManyRequests, `{"code":"rate_limited"}` }}, "this integration has used up its Notion rate limit; try again in a few minutes"},
 		"a preview it may not read":   {notionRoutes{"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) { return http.StatusNotFound, `{}` }}, "this integration cannot read /v1/data_sources/ds_1/query; check its capabilities in Notion and test again"},
+		"a preview without Read content": {notionRoutes{"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) {
+			return http.StatusForbidden, `{"object":"error","status":403,"code":"restricted_resource"}`
+		}}, "this integration may not read /v1/data_sources/ds_1/query: give it the Read content capability in Notion, then test again"},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			noBackoff(t)
@@ -389,15 +413,50 @@ func TestNotionConnector(t *testing.T) {
 			t.Fatalf("Discover error = %v", err)
 		}
 	})
-	t.Run("fails a data source list Notion cut short", func(t *testing.T) {
+	// A cut search of data sources is searched again from the newest edit
+	// back, and the two meet at one the ascending search listed, edited
+	// before the last it listed.
+	t.Run("lists the rest of a data source list Notion cut short from the newest edit back", func(t *testing.T) {
+		editedAt := func(item, at string) string {
+			return strings.Replace(item, `"last_edited_time":"2026-01-10T00:00:00.000Z"`, `"last_edited_time":"`+at+`"`, 1)
+		}
+		archive := editedAt(notionTestSource("ds_0", "Archive", "2025-12-31T00:00:00.000Z", notionAccountsSchema), "2026-01-02T00:00:00.000Z")
+		settled := editedAt(accounts, "2026-01-03T00:00:00.000Z")
+		deals := notionTestSource("ds_2", "Deals", "2026-01-02T00:00:00.000Z", notionAccountsSchema)
+		d, err := notionAt(t, notionShared(t, pages, []string{accounts}, notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				body := notionBody(t, r)
+				if order, _ := body["sort"].(map[string]any); order["direction"] == "descending" {
+					return http.StatusOK, notionCut(deals, settled, archive)
+				}
+				return http.StatusOK, notionCut(archive, settled)
+			},
+			"/v1/data_sources/ds_0/query": accountRows(1),
+			"/v1/data_sources/ds_1/query": accountRows(1),
+			"/v1/data_sources/ds_2/query": accountRows(1),
+		})).Discover(ctx, Source{Secret: notionTestSecret, ForSync: true})
+		var names []string
+		for _, table := range d.Tables {
+			names = append(names, table.Name)
+		}
+		slices.Sort(names)
+		if err != nil || fmt.Sprint(names) != "[archive customer_accounts deals pages users]" {
+			t.Fatalf("Discover = (%v, %v)", names, err)
+		}
+	})
+	// Searches that don't meet leave data sources out, and one left out
+	// would hand its table's name to another: the read fails.
+	t.Run("fails a data source list Notion cut short from both ends", func(t *testing.T) {
+		deals := notionTestSource("ds_2", "Deals", "2026-01-02T00:00:00.000Z", notionAccountsSchema)
 		_, err := notionAt(t, notionShared(t, pages, []string{accounts}, notionRoutes{
 			"/v1/search": func(r *http.Request) (int, string) {
-				if body := notionBody(t, r); body["page_size"] == float64(1) {
-					return http.StatusOK, notionResults(accounts)
+				body := notionBody(t, r)
+				if order, _ := body["sort"].(map[string]any); order["direction"] == "descending" {
+					return http.StatusOK, notionCut(deals, accounts)
 				}
 				return http.StatusOK, notionCut(accounts)
 			},
-		})).Discover(ctx, Source{Secret: notionTestSecret})
+		})).Discover(ctx, Source{Secret: notionTestSecret, ForSync: true})
 		notionInvalid(t, err, "Notion stopped listing the data sources shared with this integration at its result limit; share fewer with it")
 	})
 	t.Run("refuses a test Notion could not be reached for", func(t *testing.T) {
@@ -1015,17 +1074,129 @@ func TestNotionSync(t *testing.T) {
 			}
 		})
 	}
-	t.Run("fails a search Notion cut short", func(t *testing.T) {
-		kind := notionAt(t, notionRoutes{"/v1/search": func(r *http.Request) (int, string) {
-			if filter, _ := notionBody(t, r)["filter"].(map[string]any); filter["value"] == "data_source" {
-				return http.StatusOK, notionResults()
-			}
-			return http.StatusOK, notionCut(notionTestPage("pg_1", "Roadmap", "2026-01-06T10:00:00.000Z", notionWorkspace))
-		}})
+	// Notion's search stops at about 10,000 results. A cut search fails no
+	// table: users and every data source's table are read as ever, and the
+	// pages are read descending too, from the newest back to where the
+	// ascending search stopped, so up to twice the limit is listed whole.
+	t.Run("lists the rest of a search Notion cut short from the newest edit back, failing no table", func(t *testing.T) {
+		at := func(id, edited string) string { return notionTestPage(id, id, edited, notionWorkspace) }
+		var asked []string
+		kind := notionAt(t, notionShared(t, nil, nil, notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				body := notionBody(t, r)
+				if filter, _ := body["filter"].(map[string]any); filter["value"] == "data_source" {
+					return http.StatusOK, notionResults(notionTestSource("ds_1", "Deals", "2026-01-01T00:00:00.000Z", notionAccountsSchema))
+				}
+				order, _ := body["sort"].(map[string]any)
+				asked = append(asked, fmt.Sprint(order["direction"]))
+				if order["direction"] == "ascending" {
+					return http.StatusOK, notionCut(at("pg_1", "2026-01-06T10:00:00.000Z"),
+						notionTestRow("row_1", "2026-01-05T09:00:00.000Z", notionAccountValues), at("pg_2", "2026-01-07T10:00:00.000Z"))
+				}
+				// It lists pg_2's minute again, and stops once it has listed
+				// every page the ascending search listed edited before pg_2,
+				// its final result, in a row: pg_0 is not reached.
+				return http.StatusOK, notionCut(at("pg_4", "2026-01-09T10:00:00.000Z"), at("pg_3", "2026-01-08T10:00:00.000Z"),
+					at("pg_2", "2026-01-07T10:00:00.000Z"), at("pg_1", "2026-01-06T10:00:00.000Z"),
+					notionTestRow("row_1", "2026-01-05T09:00:00.000Z", notionAccountValues), at("pg_0", "2026-01-05T10:00:00.000Z"))
+			},
+			"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) {
+				return http.StatusOK, notionResults(notionTestRow("row_1", "2026-01-05T09:00:00.000Z", notionAccountValues))
+			},
+		}))
+		users, pages, deals := &rowSink{}, &rowSink{}, &rowSink{}
+		_, err := kind.SyncPass(ctx, src, []Table{{Name: "users"}, {Name: "pages"}, {Name: "deals"}},
+			map[string]RowWriter{"users": users, "pages": pages, "deals": deals}, noDocuments{})
+		var ids []string
+		for _, row := range pages.rows {
+			ids = append(ids, fmt.Sprint(row["page_id"]))
+		}
+		slices.Sort(ids)
+		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_3 pg_4 row_1]" || len(users.rows) != 3 || len(deals.rows) != 1 ||
+			fmt.Sprint(asked) != "[ascending descending]" {
+			t.Fatalf("SyncPass = %v, pages = %v, users = %d, deals = %d, searches = %v", err, ids, len(users.rows), len(deals.rows), asked)
+		}
+	})
+	// meets reads pages through two cut searches and returns the ids of the
+	// pages table, sorted.
+	meets := func(t *testing.T, ascending, descending []string) ([]string, error) {
+		kind := notionAt(t, notionShared(t, nil, nil, notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				body := notionBody(t, r)
+				if filter, _ := body["filter"].(map[string]any); filter["value"] == "data_source" {
+					return http.StatusOK, notionResults()
+				}
+				if order, _ := body["sort"].(map[string]any); order["direction"] == "ascending" {
+					return http.StatusOK, notionCut(ascending...)
+				}
+				return http.StatusOK, notionCut(descending...)
+			},
+		}))
 		rows, err := read(t, kind, "pages")
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, fmt.Sprint(row["page_id"]))
+		}
+		slices.Sort(ids)
+		return ids, err
+	}
+	at := func(id, edited string) string { return notionTestPage(id, id, edited, notionWorkspace) }
+	// A result read whole, or edited while the searches are paged, carries
+	// its edit now, past where the ascending search stopped: the searches
+	// meet at a page that search listed, not at the first older edit.
+	t.Run("meets the ascending search at a page it listed, not at the newest edit it saw", func(t *testing.T) {
+		// pg_2 was edited since the index sorted it; pg_4, edited between
+		// pg_3 and pg_2's new edit, is listed.
+		ids, err := meets(t,
+			[]string{at("pg_1", "2026-01-06T10:00:00.000Z"), at("pg_2", "2026-01-09T12:00:00.000Z"), at("pg_3", "2026-01-07T10:00:00.000Z")},
+			[]string{at("pg_5", "2026-01-10T10:00:00.000Z"), at("pg_2", "2026-01-09T12:00:00.000Z"), at("pg_4", "2026-01-08T10:00:00.000Z"),
+				at("pg_3", "2026-01-07T10:00:00.000Z"), at("pg_1", "2026-01-06T10:00:00.000Z"), at("pg_0", "2026-01-05T10:00:00.000Z")})
+		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_3 pg_4 pg_5]" {
+			t.Fatalf("Sync = (%v, %v)", ids, err)
+		}
+	})
+	// The ascending search's final result, pg_f, and pg_a, which it listed
+	// before, were edited minutes ago (notionTestNow is 2026-01-10), while
+	// the index still sorted them by older edits. Neither places the cut:
+	// pg_a near the top of the descending search ends nothing, and the
+	// pages edited between where the ascending search stopped and now are
+	// listed.
+	t.Run("places the cut by no edit the index may not have sorted by yet", func(t *testing.T) {
+		ids, err := meets(t,
+			[]string{at("pg_1", "2026-01-05T10:00:00.000Z"), at("pg_a", "2026-01-09T23:50:00.000Z"),
+				at("pg_2", "2026-01-06T10:00:00.000Z"), at("pg_f", "2026-01-09T23:55:00.000Z")},
+			[]string{at("pg_new", "2026-01-09T23:58:00.000Z"), at("pg_a", "2026-01-09T23:50:00.000Z"), at("pg_m1", "2026-01-08T10:00:00.000Z"),
+				at("pg_m2", "2026-01-07T10:00:00.000Z"), at("pg_2", "2026-01-06T10:00:00.000Z"), at("pg_1", "2026-01-05T10:00:00.000Z")})
+		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_a pg_f pg_m1 pg_m2 pg_new]" {
+			t.Fatalf("Sync = (%v, %v)", ids, err)
+		}
+	})
+	// pg_a, listed by the ascending search at its old edit, moved to the top
+	// of the index between the searches: one page the ascending search
+	// listed ends the descending one only in a run of notionMeet.
+	t.Run("meets the ascending search only at a run of pages it listed", func(t *testing.T) {
+		saved := notionMeet
+		notionMeet = 2
+		t.Cleanup(func() { notionMeet = saved })
+		ids, err := meets(t,
+			[]string{at("pg_1", "2026-01-02T10:00:00.000Z"), at("pg_2", "2026-01-03T10:00:00.000Z"), at("pg_3", "2026-01-04T10:00:00.000Z"),
+				at("pg_a", "2026-01-05T10:00:00.000Z"), at("pg_f", "2026-01-06T10:00:00.000Z")},
+			[]string{at("pg_new", "2026-01-09T10:00:00.000Z"), at("pg_a", "2026-01-05T10:00:00.000Z"), at("pg_m", "2026-01-08T10:00:00.000Z"),
+				at("pg_f", "2026-01-06T10:00:00.000Z"), at("pg_3", "2026-01-04T10:00:00.000Z"), at("pg_2", "2026-01-03T10:00:00.000Z"),
+				at("pg_1", "2026-01-02T10:00:00.000Z"), at("pg_0", "2026-01-01T10:00:00.000Z")})
+		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_3 pg_a pg_f pg_m pg_new]" {
+			t.Fatalf("Sync = (%v, %v)", ids, err)
+		}
+	})
+	// Past twice the limit the searches don't meet: the pages edited between
+	// them are not listed, and publishing without them would drop their rows
+	// and documents, so the read fails and the table keeps what it holds.
+	t.Run("fails a search Notion cut short from both ends", func(t *testing.T) {
+		ids, err := meets(t, []string{at("pg_1", "2026-01-06T10:00:00.000Z")},
+			[]string{at("pg_4", "2026-01-09T10:00:00.000Z"), at("pg_3", "2026-01-08T10:00:00.000Z")})
 		notionInvalid(t, err, "Notion stopped listing the pages shared with this integration at its result limit; share fewer with it")
-		if len(rows) != 0 {
-			t.Fatalf("rows = %v", rows)
+		if len(ids) != 0 {
+			t.Fatalf("rows = %v", ids)
 		}
 	})
 	// A search may list an object by its id alone: it is read whole, and
@@ -1200,6 +1371,44 @@ func TestNotionSync(t *testing.T) {
 			t.Fatalf("waits = %v, want each of the 6 retries to wait the Retry-After", *waits)
 		}
 	})
+	// A Test waits behind the site's 60s, so a limit lifting past
+	// Interactive's bound is refused at once; a sync hands one past
+	// maxRetryWait back, for the worker to retry once it lifts.
+	for name, tc := range map[string]struct {
+		ctx        context.Context
+		retryAfter string
+	}{
+		"refuses a Test's rate limit that lifts in 30s, without waiting":       {Interactive(context.Background()), "30"},
+		"refuses a sync's rate limit that lifts in 5 minutes, without waiting": {context.Background(), "300"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			waits := notionWaits(t)
+			var mu sync.Mutex
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				calls++
+				mu.Unlock()
+				w.Header().Set("Retry-After", tc.retryAfter)
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			t.Cleanup(server.Close)
+			kind := notionAt(t, nil)
+			kind.base = server.URL
+			_, err := kind.Discover(tc.ctx, Source{Secret: notionTestSecret})
+			var refusedErr *RefusedError
+			var lifts *RateLimitError
+			if !errors.As(err, &refusedErr) || !strings.HasPrefix(refusedErr.Message, "this integration has used up its Notion rate limit; try again after ") ||
+				!errors.As(err, &lifts) || time.Until(lifts.Until) < 0 {
+				t.Fatalf("Discover error = %v, want the rate limit refused with when it lifts", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(*waits) != 0 || calls != 1 {
+				t.Fatalf("waited %v over %d requests, want one request and no wait", *waits, calls)
+			}
+		})
+	}
 	// Notion's own SDK waits as long as Retry-After asks, up to a minute.
 	t.Run("waits the Retry-After Notion asks for, up to a minute", func(t *testing.T) {
 		noBackoff(t)
@@ -1253,6 +1462,101 @@ func TestNotionSync(t *testing.T) {
 		}
 	})
 	// Notion allows an average of 3 requests a second; reads stay under it.
+	// Business and Enterprise allow 10 requests a second, other plans 3: a
+	// read steps up after a minute's worth at 3 without a rate limit, and
+	// back for good at the first one.
+	t.Run("steps up to 10 requests a second after a minute without a rate limit, and back at the first", func(t *testing.T) {
+		c := notionKindAt(t, "http://unused").client(notionTestSecret)
+		slow, fast := rate.Every(time.Second/3), rate.Every(time.Second/10)
+		for range notionStepUp - 1 {
+			c.paced(false)
+		}
+		if c.pace.Limit() != slow || c.queries.Limit() != slow {
+			t.Fatalf("limit = %v, queries %v before a minute's worth, want %v", c.pace.Limit(), c.queries.Limit(), slow)
+		}
+		c.paced(false)
+		if c.pace.Limit() != fast || c.queries.Limit() != slow {
+			t.Fatalf("limit = %v, queries %v after a minute's worth, want %v and %v", c.pace.Limit(), c.queries.Limit(), fast, slow)
+		}
+		c.paced(true)
+		for range 2 * notionStepUp {
+			c.paced(false)
+		}
+		if c.pace.Limit() != slow {
+			t.Fatalf("limit = %v after a rate limit, want %v", c.pace.Limit(), slow)
+		}
+	})
+	t.Run("holds the pace back once Notion answers a rate limit", func(t *testing.T) {
+		waits := notionWaits(t)
+		calls := 0
+		kind := notionAt(t, notionRoutes{"/v1/users": func(*http.Request) (int, string) {
+			if calls++; calls == 1 {
+				// No Retry-After header: the body's wait is waited.
+				return http.StatusTooManyRequests, `{"object":"error","status":429,"code":"rate_limited",
+					"additional_data":{"rate_limit_reason":"public_api_space_request_rate_limit","retry_after":"7"}}`
+			}
+			return http.StatusOK, notionResults(notionAdaJSON)
+		}})
+		c := kind.client(notionTestSecret)
+		if err := c.users(ctx, &rowSink{}); err != nil || !c.held || fmt.Sprint(*waits) != "[7]" {
+			t.Fatalf("users = %v, held = %t, waits = %v", err, c.held, *waits)
+		}
+	})
+	// Notion says retrying a blocked connection won't help.
+	t.Run("fails for good, without retrying, when Notion has blocked the connection", func(t *testing.T) {
+		waits := notionWaits(t)
+		calls := 0
+		kind := notionAt(t, notionRoutes{"/v1/users": func(*http.Request) (int, string) {
+			calls++
+			return http.StatusTooManyRequests, `{"object":"error","status":429,"code":"rate_limited",
+				"additional_data":{"rate_limit_reason":"public_api_request_blocked"}}`
+		}})
+		_, err := read(t, kind, "users")
+		notionInvalid(t, err, "Notion has blocked this integration's API access; contact Notion support, then test again")
+		if calls != 1 || len(*waits) != 0 {
+			t.Fatalf("%d calls, waits %v", calls, *waits)
+		}
+	})
+	// Data source queries have a limit of their own, about 3 a second, which
+	// holds when the read has stepped up.
+	t.Run("paces data source queries at 3 a second however fast the rest go", func(t *testing.T) {
+		var mu sync.Mutex
+		var queries, others []time.Time
+		at := func(list *[]time.Time) {
+			mu.Lock()
+			defer mu.Unlock()
+			*list = append(*list, time.Now())
+		}
+		kind := notionAt(t, notionRoutes{
+			"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) {
+				at(&queries)
+				return http.StatusOK, notionResults()
+			},
+			"/v1/users": func(*http.Request) (int, string) {
+				at(&others)
+				return http.StatusOK, notionResults()
+			},
+		})
+		notionInterval = 50 * time.Millisecond
+		c := kind.client(notionTestSecret)
+		c.pace.SetLimit(rate.Inf) // as stepped up
+		for range 3 {
+			if _, _, err := c.do(ctx, "/v1/data_sources/ds_1/query", nil, map[string]any{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := c.do(ctx, "/v1/users", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := 1; i < len(queries); i++ {
+			if gap := queries[i].Sub(queries[i-1]); gap < 40*time.Millisecond {
+				t.Fatalf("query %d came %s after the one before", i, gap)
+			}
+		}
+		if gap := others[1].Sub(queries[1]); gap > 30*time.Millisecond {
+			t.Fatalf("a request that isn't a query waited %s", gap)
+		}
+	})
 	t.Run("paces requests under Notion's rate limit", func(t *testing.T) {
 		if notionInterval < 333*time.Millisecond {
 			t.Fatalf("notionInterval = %s, more than 3 requests a second", notionInterval)

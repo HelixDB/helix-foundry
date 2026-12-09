@@ -128,8 +128,8 @@ import { layout, type Listed } from "./data-files";
 //   owner keeps viewers from downloading, is left out.
 // - S3 (Pro): every bucket holds the plan's V1 fixture folder (./data-files.ts
 //   lays it out as the WFE does): tables api, customers, events, orders and
-//   products, in eu-west-2, with notes.xlsx and an archived archive/old.csv
-//   it can't read. A role ARN containing "untrusted" can't be assumed, one
+//   products, in eu-west-2, with notes.xlsx and an archived archive/old.csv,
+//   which makes the table archive unavailable. A role ARN containing "untrusted" can't be assumed, one
 //   containing "open" doesn't require the external ID, and a secret
 //   containing "bad" is rejected. The bucket missing-bucket doesn't exist,
 //   denied-bucket can't be listed, empty-bucket holds nothing readable, and

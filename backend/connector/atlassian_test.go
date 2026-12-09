@@ -39,6 +39,7 @@ type atlassianFake struct {
 	users    []string
 	spaces   []string
 	pages    []string // newest edit first, as the list sorts them
+	trash    []string // the pages in the trash or deleted, listed by status
 	bodies   map[string]string
 	status   map[string]int
 	raw      map[string]string // a path's answer, as it is
@@ -146,6 +147,25 @@ func (f *atlassianFake) serve(t *testing.T) string {
 			items := f.spaces
 			if path == "/wiki/api/v2/pages" {
 				items = f.pages
+				switch status := q.Get("status"); status {
+				case "trashed,deleted":
+					items = f.trash
+				case "current":
+				default:
+					t.Errorf("pages listed with status %q", status)
+				}
+				if ids := q.Get("id"); ids != "" {
+					var named []string
+					for _, item := range items {
+						var p struct {
+							ID string `json:"id"`
+						}
+						if json.Unmarshal([]byte(item), &p) == nil && slices.Contains(strings.Split(ids, ","), p.ID) {
+							named = append(named, item)
+						}
+					}
+					items = named
+				}
 				f.lists = append(f.lists, q.Encode())
 			}
 			page, last := pageOf(items, cursor)
@@ -663,6 +683,34 @@ func TestAtlassianSync(t *testing.T) {
 			t.Fatalf("requests = %v", took)
 		}
 	})
+	// Jira lists no projects to an account without Jira, as it lists none
+	// to anyone signed out: a read would publish its tables empty.
+	t.Run("refuses an account that lost Jira before it lists anything", func(t *testing.T) {
+		fake := newAtlassianFake()
+		fake.status["GET /rest/api/3/myself"] = http.StatusForbidden
+		fake.projects = nil
+		k, src := atlassianTest(t, fake, atlassianBoth)
+		got, err := atlassianSync(t, k, src, &googleDocs{}, "projects", "issues", "spaces", "pages")
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "this account has no access to Jira on https://acme.atlassian.net any more; "+
+			"give it Jira back, or edit the connection to read Confluence alone" {
+			t.Fatalf("err = %v", err)
+		}
+		for table, rows := range got {
+			if len(rows) != 0 {
+				t.Errorf("%s = %v", table, rows)
+			}
+		}
+		if took := fake.took(); len(took) != 1 || took["GET /rest/api/3/myself"] != 1 {
+			t.Fatalf("requests = %v", took)
+		}
+
+		// A connector that reads Confluence alone doesn't need Jira.
+		k, src = atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com","confluence":{}}`)
+		if got, err := atlassianSync(t, k, src, noDocuments{}, "spaces"); err != nil || len(got["spaces"]) != 2 {
+			t.Fatalf("spaces = %v, err = %v", got["spaces"], err)
+		}
+	})
 	t.Run("refuses a table the settings don't read", func(t *testing.T) {
 		k, src := atlassianTest(t, newAtlassianFake(), `{"site":"https://acme.atlassian.net","email":"ada@acme.com","jira":{}}`)
 		if _, err := k.Sync(context.Background(), src, Table{Name: "pages"}, &rowSink{}); err == nil || !strings.Contains(err.Error(), `no table "pages"`) {
@@ -901,7 +949,8 @@ func TestAtlassianChanges(t *testing.T) {
 		if fmt.Sprint(w.offers) != "[pages p3 1|1 pages p2 1|4]" || len(w.puts) != 1 || w.puts[0].ExternalID != "p2" || fmt.Sprint(w.drops) != "[p3]" {
 			t.Fatalf("offers = %v, puts = %v, drops = %v", w.offers, w.puts, w.drops)
 		}
-		if took := fake.took(); took["GET /wiki/api/v2/pages"] != 2 {
+		// The trash's list, then two of the edits' list, which stops at the cursor.
+		if took := fake.took(); took["GET /wiki/api/v2/pages"] != 3 {
 			t.Fatalf("requests = %v; the page list should stop at the cursor", took)
 		}
 	})
@@ -916,7 +965,7 @@ func TestAtlassianChanges(t *testing.T) {
 		if fmt.Sprint(w.log) != "[upsert pages p3]" {
 			t.Fatalf("log = %v", w.log)
 		}
-		if took := fake.took(); took["GET /wiki/api/v2/pages"] != 1 || took["POST /rest/api/3/search/jql"] != 0 {
+		if took := fake.took(); took["GET /wiki/api/v2/pages"] != 2 || took["POST /rest/api/3/search/jql"] != 0 {
 			t.Fatalf("requests = %v", took)
 		}
 	})
@@ -961,6 +1010,142 @@ func TestAtlassianChanges(t *testing.T) {
 		if _, err := k.Changes(context.Background(), src, tables[5:], cursor, &atlassianChanges{}); err == nil ||
 			!strings.Contains(err.Error(), "HTTP 400 for /wiki/api/v2/pages/p3") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("refuses an account that lost Jira before it reads a change", func(t *testing.T) {
+		fake := newAtlassianFake()
+		fake.status["GET /rest/api/3/myself"] = http.StatusNotFound
+		fake.projects = nil
+		k, src := atlassianTest(t, fake, atlassianBoth)
+		cursor, _ := atlassianCursorAt(time.Now().Add(-time.Hour), tables)
+		w := &atlassianChanges{}
+		_, err := k.Changes(context.Background(), src, tables, cursor, w)
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, "no access to Jira") || len(w.log) != 0 || len(w.offers) != 0 {
+			t.Fatalf("err = %v, log = %v, offers = %v", err, w.log, w.offers)
+		}
+		if took := fake.took(); len(took) != 1 {
+			t.Fatalf("requests = %v", took)
+		}
+	})
+	// Trashing or restoring a page makes no new version: the change read
+	// lists the whole trash, deleting each page newly in it before the edits
+	// are written, and reads again by id the pages that left it.
+	t.Run("deletes the pages in the trash", func(t *testing.T) {
+		fake := newAtlassianFake()
+		trashed := strings.Replace(fakePage("p0", "1", "Old", 3, "2026-01-01T10:00:00.000Z"), `"status":"current"`, `"status":"trashed"`, 1)
+		fake.trash = []string{trashed, `{"id":"p9","status":"deleted"}`, `{"id":"p3","status":"trashed"}`}
+		k, src := atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com","confluence":{"spaces":["DOCS"]}}`)
+		cursor, _ := atlassianCursorAt(time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC), tables[5:])
+		w := &atlassianChanges{}
+		next, err := k.Changes(context.Background(), src, tables[5:], cursor, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"delete pages map[page_id:p0]", "delete pages map[page_id:p9]", "delete pages map[page_id:p3]", "upsert pages p3"}
+		if !slices.Equal(w.log, want) {
+			t.Fatalf("log = %q", w.log)
+		}
+		if len(fake.lists) != 3 || !strings.Contains(fake.lists[0], "space-id=1") || !strings.Contains(fake.lists[0], "status=trashed%2Cdeleted") {
+			t.Fatalf("lists = %q", fake.lists)
+		}
+		var moved atlassianCursor
+		if json.Unmarshal(next, &moved) != nil || fmt.Sprint(moved.Trashed) != "[p0 p9 p3]" {
+			t.Fatalf("next = %s", next)
+		}
+
+		// The same trash again changes nothing: the pages table's change
+		// set stays empty, so the syncer keeps its snapshot.
+		w = &atlassianChanges{}
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || len(w.log) != 0 {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		// p0 is restored, as it was, and p7 trashed: p7 is deleted, and p0,
+		// whose version is older than the cursor, is written again with its
+		// document.
+		fake.trash = []string{`{"id":"p9","status":"deleted"}`, `{"id":"p3","status":"trashed"}`, `{"id":"p7","status":"trashed"}`}
+		fake.pages = append(fake.pages, fakePage("p0", "1", "Old", 3, "2026-01-01T10:00:00.000Z"))
+		fake.bodies["p0"] = `<p>Back from the trash</p>`
+		w = &atlassianChanges{}
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil ||
+			fmt.Sprint(w.log) != "[delete pages map[page_id:p7] upsert pages p0]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		if len(w.puts) != 1 || w.puts[0].ExternalID != "p0" || !strings.Contains(string(w.puts[0].Text), "Back from the trash") {
+			t.Fatalf("puts = %+v", w.puts)
+		}
+		if last := fake.lists[len(fake.lists)-1]; !strings.Contains(last, "id=p0&") || !strings.Contains(last, "status=current") {
+			t.Fatalf("lists = %q", fake.lists)
+		}
+		// p0 is trashed again, so it is deleted again.
+		fake.pages = fake.pages[:3]
+		fake.trash = append(fake.trash, trashed)
+		w = &atlassianChanges{}
+		if _, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || fmt.Sprint(w.log) != "[delete pages map[page_id:p0]]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+
+		fake.trash = []string{`{"status":"trashed"}`}
+		if _, err := k.Changes(context.Background(), src, tables[5:], cursor, &atlassianChanges{}); err == nil ||
+			!strings.Contains(err.Error(), "a trashed page without its id") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	// A page restored is written again only when it is current in the
+	// spaces read, once, and a page purged from the trash isn't written.
+	t.Run("writes the pages restored from the trash", func(t *testing.T) {
+		fake := newAtlassianFake()
+		fake.trash = []string{`{"id":"p6","status":"trashed"}`}
+		fake.pages = append(fake.pages, fakePage("p0", "1", "Old", 3, "2026-01-01T10:00:00.000Z"))
+		fake.bodies["p0"] = `<p>Back from the trash</p>`
+		k, src := atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com","confluence":{"spaces":["DOCS"]}}`)
+		// p0 is restored, p1 too but in a space not read, p2 restored and
+		// edited since, p5 purged, and p6 still in the trash.
+		cursor, _ := atlassianCursorWith(time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC), tables[5:],
+			confluenceTrash{kept: []string{"p0", "p1", "p2", "p5", "p6"}, digest: "before"})
+		w := &atlassianChanges{}
+		next, err := k.Changes(context.Background(), src, tables[5:], cursor, w)
+		if err != nil || fmt.Sprint(w.log) != "[upsert pages p3 upsert pages p2 upsert pages p0]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		if last := fake.lists[len(fake.lists)-1]; !strings.Contains(last, "id=p0%2Cp1%2Cp5&") {
+			t.Fatalf("lists = %q", fake.lists)
+		}
+		var moved atlassianCursor
+		if json.Unmarshal(next, &moved) != nil || fmt.Sprint(moved.Trashed) != "[p6]" || moved.TrashDigest != confluenceTrashDigest([]string{"p6"}) {
+			t.Fatalf("next = %s", next)
+		}
+	})
+	// A trash larger than the cursor keeps is deleted again only once it
+	// changes: the same pages listed in any order change nothing.
+	t.Run("deletes the pages past what the cursor keeps once the trash changes", func(t *testing.T) {
+		kept := atlassianTrashedKept
+		atlassianTrashedKept = 2
+		t.Cleanup(func() { atlassianTrashedKept = kept })
+		fake := newAtlassianFake()
+		fake.trash = []string{`{"id":"p7","status":"trashed"}`, `{"id":"p8","status":"trashed"}`, `{"id":"p9","status":"deleted"}`}
+		k, src := atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com","confluence":{}}`)
+		cursor, _ := atlassianCursorAt(time.Now(), tables[5:])
+		w := &atlassianChanges{}
+		next, err := k.Changes(context.Background(), src, tables[5:], cursor, w)
+		if err != nil || len(w.log) != 3 {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		slices.Reverse(fake.trash)
+		w = &atlassianChanges{}
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil || len(w.log) != 0 {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		// The cursor keeps p9 and p8 now: p7, past them, is deleted again.
+		fake.trash = append(fake.trash, `{"id":"p6","status":"trashed"}`)
+		w = &atlassianChanges{}
+		if next, err = k.Changes(context.Background(), src, tables[5:], next, w); err != nil ||
+			fmt.Sprint(w.log) != "[delete pages map[page_id:p7] delete pages map[page_id:p6]]" {
+			t.Fatalf("log = %q, err = %v", w.log, err)
+		}
+		w = &atlassianChanges{}
+		if _, err := k.Changes(context.Background(), src, tables[5:], next, w); err != nil || len(w.log) != 0 {
+			t.Fatalf("log = %q, err = %v", w.log, err)
 		}
 	})
 	t.Run("refuses a rejected token before it reads a change", func(t *testing.T) {
