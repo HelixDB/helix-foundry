@@ -682,11 +682,12 @@ func mongodbSRVTargetOK(name, target string) bool {
 }
 
 // connect opens a client for s and pings the primary, and the members its
-// read preference chooses, so a failure is worded before any read. The
-// primary answers the clock and stream reads either way. The seeds are
-// checked against the guard first,
-// for a clear refusal; the driver's dials go through it too, members the
-// deployment names included.
+// read preference chooses, so a failure is worded before any read. Only
+// those pings, the clock and mongodbReadContext's ping go to the primary;
+// reads and change streams follow the read preference (a secondary's
+// resume token is only ever earlier). The seeds are checked against the
+// guard first, for a clear refusal; the driver's dials go through it too,
+// members the deployment names included.
 func (k *mongodbKind) connect(ctx context.Context, s MongoDBSettings, u mongodbURI, password string) (*mongo.Client, error) {
 	seeds, u, err := k.mongodbSeeds(ctx, u)
 	if err != nil {

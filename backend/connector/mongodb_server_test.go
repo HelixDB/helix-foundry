@@ -400,11 +400,15 @@ func TestMongoDBServerLargeEvent(t *testing.T) {
 
 // A read preference other than the primary is kept and read through: full
 // and cursor-field reads wait, in a causally consistent session, for the
-// member to apply what the primary had (here, the one member).
+// member to apply what the primary had (here, the one member). The
+// profiler shows each find carrying the primary's operation time as
+// afterClusterTime, which a lagging secondary waits for.
 func TestMongoDBServerReadPreference(t *testing.T) {
 	_, db, host := mongoServer(t)
 	ctx := t.Context()
 	name := db.Name()
+	mongoExec(t, db, bson.D{{Key: "profile", Value: 2}})
+	t.Cleanup(func() { _ = db.RunCommand(context.Background(), bson.D{{Key: "profile", Value: 0}}).Err() })
 	past := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	mongoInsert(t, db.Collection("orders"),
 		bson.D{{Key: "_id", Value: int32(1)}, {Key: "total", Value: int32(10)}, {Key: "updatedAt", Value: past}})
@@ -434,5 +438,30 @@ func TestMongoDBServerReadPreference(t *testing.T) {
 	w := &mongoChanges{}
 	if _, err := k.Changes(ctx, src, []Table{orders}, start.Cursor, w); err != nil || len(w.upserts[name+".orders"]) != 1 {
 		t.Fatalf("Changes = (%v, %v)", w.upserts, err)
+	}
+	// Discover's samples (a limit) are no read a change could slip past.
+	cur, err := db.Collection("system.profile").Find(ctx, bson.D{{Key: "ns", Value: name + ".orders"},
+		{Key: "command.find", Value: "orders"}, {Key: "command.limit", Value: bson.D{{Key: "$exists", Value: false}}},
+		{Key: "appName", Value: "helix-foundry"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finds []struct {
+		Command struct {
+			ReadConcern struct {
+				AfterClusterTime *bson.Timestamp `bson:"afterClusterTime"`
+			} `bson:"readConcern"`
+		} `bson:"command"`
+	}
+	if err := cur.All(ctx, &finds); err != nil {
+		t.Fatal(err)
+	}
+	if len(finds) < 2 {
+		t.Fatalf("profiled %d finds of orders, want the full read's and the change read's", len(finds))
+	}
+	for i, f := range finds {
+		if f.Command.ReadConcern.AfterClusterTime == nil {
+			t.Fatalf("find %d of %d ran outside a causally consistent session", i+1, len(finds))
+		}
 	}
 }
