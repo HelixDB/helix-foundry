@@ -40,6 +40,7 @@ import {
   generationTitle,
   leftOutSetText,
   readAgentBundle,
+  revisionKind,
   splitSourceText,
 } from "./model";
 import {
@@ -179,7 +180,14 @@ export function GenerationPage({ generationId }: { generationId: string }) {
       <Page>
         <PageHeader breadcrumbs={crumbs} title={generationTitle(g)} />
         {g.revision.parentVersionId && (
-          <ButtonLink to={paths.version(o, g.revision.parentVersionId, "edit")}>
+          <ButtonLink
+            to={paths.version(
+              o,
+              g.revision.parentVersionId,
+              // Where it was made: the parent's Subgraphs tab, or its Edit tab.
+              revisionKind(g) === "split" ? "subgraphs" : "edit",
+            )}
+          >
             Parent version
           </ButtonLink>
         )}

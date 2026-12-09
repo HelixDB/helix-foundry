@@ -50,6 +50,7 @@ import {
   generationTitle,
   jobBadge,
   lookingUp,
+  revisionKind,
   ruleEvaluationRefusal,
 } from "./model";
 import { ontologyName, useOntology } from "./scope";
@@ -307,7 +308,13 @@ export function LiveGeneration() {
         icon={LoaderCircle}
         live
         title={
-          live.revision.dryRun ? "Checking edits" : "Creating an edited version"
+          revisionKind(live) === "split"
+            ? live.revision.dryRun
+              ? "Checking the split"
+              : "Creating the split version"
+            : live.revision.dryRun
+              ? "Checking edits"
+              : "Creating an edited version"
         }
         text={
           isRetrying(live)

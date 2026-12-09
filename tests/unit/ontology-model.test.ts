@@ -17,6 +17,7 @@ import {
   fieldText,
   foundryGraph,
   generationTitle,
+  revisionKind,
   isProbeRoute,
   leftOutBecause,
   leftOutBecauseText,
@@ -1668,6 +1669,31 @@ describe("generationTitle", () => {
     expect(generationTitle({ goal: "Billing health" }, "")).toBe(
       "Billing health",
     );
+  });
+});
+
+describe("a revision", () => {
+  it("is an edit, or a split into subgraphs", () => {
+    expect(revisionKind({ revision: { dryRun: true } })).toBe("edit");
+    expect(revisionKind({ revision: { split: false } })).toBe("edit");
+    expect(revisionKind({ revision: { split: true } })).toBe("split");
+    // Not a revision at all reads as an edit: no caller asks without one.
+    expect(revisionKind({})).toBe("edit");
+    expect(revisionKind({ revision: null })).toBe("edit");
+  });
+
+  it("is named by what it does, whatever its parent's goal and title", () => {
+    const named = (revision: { dryRun: boolean; split?: boolean }) =>
+      generationTitle({
+        revision,
+        title: "Late shipments",
+        goal: "Which orders ship late?",
+      });
+    expect(named({ dryRun: true })).toBe("Preview edits");
+    expect(named({ dryRun: false })).toBe("Edited version");
+    expect(named({ dryRun: true, split: true })).toBe("Preview split");
+    expect(named({ dryRun: false, split: true })).toBe("Split into subgraphs");
+    expect(named({ dryRun: false, split: false })).toBe("Edited version");
   });
 });
 

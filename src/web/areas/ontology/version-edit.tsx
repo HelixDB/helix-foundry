@@ -22,7 +22,12 @@ import {
   WORK_HISTORY_DEFAULT,
   type ProfileField,
 } from "./enrichment-fields";
-import { cluesText, isProbeRoute, type AgentBundle } from "./model";
+import {
+  cluesText,
+  isProbeRoute,
+  revisionKind,
+  type AgentBundle,
+} from "./model";
 import {
   CardFields,
   EnrichmentNotes,
@@ -105,19 +110,28 @@ export function RevisionEvidence({
   const revised = withheld
     ? g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED"
     : result?.status === "revised";
+  // A split changes only where things live: made current, it is read by
+  // the load there is, where an edited version is loaded.
+  const split = revisionKind(g) === "split";
   return (
     <section className="on-stack" aria-label="Revision result">
       <p role="status">
         {isLive(g)
-          ? "Checking edits…"
+          ? split
+            ? "Checking the split…"
+            : "Checking edits…"
           : result?.status === "refused"
-            ? "Edits refused."
+            ? split
+              ? "Split refused."
+              : "Edits refused."
             : g.status === "ONTOLOGY_GENERATION_STATUS_FAILED"
               ? "Revision failed."
               : revised
                 ? g.revision?.dryRun
                   ? "Preview ready. No version created."
-                  : "Version created. Load it to apply these changes."
+                  : split
+                    ? "Version created. Make it current to read the current load by subgraph."
+                    : "Version created. Load it to apply these changes."
                 : "Revision result unavailable."}
       </p>
       {withheld && <EvidenceWithheld />}

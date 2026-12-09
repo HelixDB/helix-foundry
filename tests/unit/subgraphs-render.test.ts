@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
 import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 import { GraphView } from "@/web/areas/ontology/graph";
+import { generationEnding } from "@/web/areas/ontology/job-dock";
 import { agentGraph, readAgentBundle } from "@/web/areas/ontology/model";
 import { OntologiesPanel } from "@/web/areas/ontology/ontologies-panel";
 import { ontologyQueries } from "@/web/areas/ontology/queries";
@@ -723,5 +724,58 @@ describe("a version's graph", () => {
     const core = view(split, "core");
     expect(core).toContain("2 types · 1 link");
     expect(core).toContain("<strong>2 types</strong> and 1 link");
+  });
+});
+
+describe("a split's card in the job dock", () => {
+  const ended = (g: OntologyGeneration) => generationEnding(g, "ont_1");
+  const split = { parentVersionId: "ver_1", dryRun: false, split: true };
+
+  it("ends as a split version to review, or a split that failed", () => {
+    expect(
+      ended({
+        id: "gen_1",
+        status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        revision: split,
+        resultVersionId: "ver_2",
+      }),
+    ).toEqual({
+      tone: "done",
+      title: "Split version ready",
+      go: "/ontology/ont_1/versions/ver_2",
+      label: "Review it",
+    });
+    expect(
+      ended({
+        id: "gen_1",
+        status: "ONTOLOGY_GENERATION_STATUS_FAILED",
+        revision: split,
+      }),
+    ).toMatchObject({ tone: "failed", title: "The split failed" });
+  });
+
+  it("leaves an edit's and a draft's endings as they were", () => {
+    const edit = { parentVersionId: "ver_1", dryRun: false };
+    expect(
+      ended({
+        id: "gen_1",
+        status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        revision: edit,
+      })?.title,
+    ).toBe("Edited version ready");
+    expect(
+      ended({
+        id: "gen_1",
+        status: "ONTOLOGY_GENERATION_STATUS_FAILED",
+        revision: edit,
+      })?.title,
+    ).toBe("The edited version failed");
+    expect(
+      ended({ id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" })
+        ?.title,
+    ).toBe("Draft ready to review");
+    expect(
+      ended({ id: "gen_1", status: "ONTOLOGY_GENERATION_STATUS_RUNNING" }),
+    ).toBeNull();
   });
 });

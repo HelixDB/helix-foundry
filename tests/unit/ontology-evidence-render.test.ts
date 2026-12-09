@@ -246,3 +246,88 @@ it("says nothing in words for an unmeasured value it doesn't know", () => {
   expect(html).toContain("constructor");
   expect(html).not.toContain("Not measured");
 });
+
+describe("a split's result", () => {
+  const evidence = (
+    status: wfe.OntologyGeneration["status"],
+    revision: wfe.OntologyRevision,
+  ) =>
+    renderToStaticMarkup(
+      createElement(RevisionEvidence, {
+        generation: { id: "g", status, revision },
+      }),
+    );
+  const REVISED = JSON.stringify({
+      status: "revised",
+      findings: [],
+      cards: [],
+      rules: { count: 6, evaluated: 5 },
+    }),
+    REFUSED = JSON.stringify({
+      status: "refused",
+      findings: [
+        {
+          code: "Validation",
+          boundary: "route_spans_subgraphs",
+          item_id: "extraction.contracts",
+          message: "route `contracts` writes into two subgraphs",
+        },
+      ],
+      cards: [],
+    });
+
+  it("says a split was refused, not edits, with the engine's finding", () => {
+    const html = evidence("ONTOLOGY_GENERATION_STATUS_FAILED", {
+      split: true,
+      dryRun: true,
+      resultJson: REFUSED,
+    });
+    expect(html).toContain("Split refused.");
+    expect(html).not.toContain("Edits refused.");
+    expect(html).toContain("route `contracts` writes into two subgraphs");
+  });
+
+  it("says to make a created split current, where an edit is loaded", () => {
+    const html = evidence("ONTOLOGY_GENERATION_STATUS_SUCCEEDED", {
+      split: true,
+      dryRun: false,
+      resultJson: REVISED,
+    });
+    expect(html).toContain(
+      "Version created. Make it current to read the current load by subgraph.",
+    );
+    expect(html).not.toContain("Load it to apply these changes.");
+    // A split's rules need not all be evaluated: its result still reads.
+    expect(html).toContain("5 of 6 rules evaluated.");
+    expect(
+      evidence("ONTOLOGY_GENERATION_STATUS_SUCCEEDED", {
+        dryRun: false,
+        resultJson: JSON.stringify({
+          status: "revised",
+          findings: [],
+          cards: [],
+          rules: { count: 6, evaluated: 6 },
+        }),
+      }),
+    ).toContain("Version created. Load it to apply these changes.");
+  });
+
+  it("checks the split while it runs, and previews as any revision", () => {
+    expect(
+      evidence("ONTOLOGY_GENERATION_STATUS_RUNNING", {
+        split: true,
+        dryRun: true,
+      }),
+    ).toContain("Checking the split…");
+    expect(
+      evidence("ONTOLOGY_GENERATION_STATUS_RUNNING", { dryRun: true }),
+    ).toContain("Checking edits…");
+    expect(
+      evidence("ONTOLOGY_GENERATION_STATUS_SUCCEEDED", {
+        split: true,
+        dryRun: true,
+        resultJson: REVISED,
+      }),
+    ).toContain("Preview ready. No version created.");
+  });
+});

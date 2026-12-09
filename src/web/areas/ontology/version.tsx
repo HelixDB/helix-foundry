@@ -34,6 +34,7 @@ import {
   foundryGraph,
   generationTitle,
   readAgentBundle,
+  revisionKind,
   readFoundry,
   scopeNames,
   scopeReads,
@@ -186,7 +187,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
       });
   }, [openLoad]);
   // Its generation's title, once loaded, when it has one or a goal; a
-  // revision's links as its edits.
+  // revision's links as its edits, or as its split.
   const revised = !!generation.data?.generation?.revision;
   const generationName =
     generation.data?.generation && !revised
@@ -301,7 +302,11 @@ export function VersionPage({ versionId }: { versionId: string }) {
                 </span>
               ) : (
                 <Link to={paths.generation(o, v.generationId)}>
-                  {revised ? "See its edits" : "See its generation"}
+                  {revised
+                    ? revisionKind(generation.data!.generation!) === "split"
+                      ? "See its split"
+                      : "See its edits"
+                    : "See its generation"}
                 </Link>
               ))}
           </>

@@ -6,7 +6,7 @@ import type {
   OntologyGenerationProgress,
   OntologyGenerationStop,
 } from "../../../shared/wfe";
-import { phaseLabel } from "./model";
+import { phaseLabel, revisionKind } from "./model";
 
 // How far a generation or a load has got, as a bar and the time left: one
 // view (`JobProgress`) that the live callouts, the generation's and the
@@ -212,9 +212,13 @@ export function generationProgress(
         overdue,
         elapsedMs,
         step: g.revision
-          ? g.revision.dryRun
-            ? "Checking the edits"
-            : "Creating the edited version"
+          ? revisionKind(g) === "split"
+            ? g.revision.dryRun
+              ? "Checking the split"
+              : "Creating the split version"
+            : g.revision.dryRun
+              ? "Checking the edits"
+              : "Creating the edited version"
           : phase
             ? `${PHASE_TEXT[phase]}${g.progress?.wrappingUp ? " · wrapping up" : ""}`
             : "Drafting types, links and mappings",
