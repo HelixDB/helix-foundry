@@ -1669,9 +1669,12 @@ message OntologyRevision {
     string result_json = 3;
     // True in place of result_json for a caller who can't query the
     // ontology's database (database.query.read on its project): the result
-    // measures its load, so its cards, counts and findings are withheld.
+    // measures its load, so its cards, counts and findings are withheld. A
+    // split's result measures no load and is never withheld.
     bool result_withheld = 4;
   }
+  // True for a partition into subgraphs, false for edits; lists say it too.
+  bool split = 5;
 }
 
 // OntologyGeneration is one request to draft a version of an ontology.

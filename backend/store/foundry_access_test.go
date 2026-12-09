@@ -444,6 +444,25 @@ VALUES (?, ?, ?, 'prop', 'Customer', 'c1', 'name', '"x"', ?, NOW(6))`, l.LoadID,
 		require.NoError(t, err)
 		assert.True(t, in.Unknown, "a version names its tables only through its generation")
 	})
+	t.Run("a split's generation names its parent's inputs", func(t *testing.T) {
+		split, err := json.Marshal(model.OntologyGenerationInput{Tables: tables, Documents: []model.OntologyGenerationDocument{{ID: file, SetID: general}},
+			DocumentSetIDs: []string{general}, Revise: &model.OntologyRevision{ParentVersionID: id26("FV-ACL-parent"), Change: model.OntologyPartition{
+				Subgraphs: map[string]model.OntologySubgraphPlan{"core": {Description: "Customers."}},
+				Homes:     model.OntologyHomes{Types: map[string]string{"Customer": "core"}},
+			}}})
+		require.NoError(t, err)
+		_, err = testDB.Exec(`UPDATE foundry_ontology_generations SET input=? WHERE id=?`, string(split), id26("GN-ACL"))
+		require.NoError(t, err)
+		got, ok := inputs(t)
+		require.True(t, ok)
+		assert.Equal(t, l.Inputs, got.Inputs)
+		in, err := f.db.FoundryVersionInputs(ctx, ws, f.ontology.ID, versionID)
+		require.NoError(t, err)
+		assert.Equal(t, access.Inputs{Tables: l.Inputs.Tables, Sets: []access.SetRef{{SetID: general}}}, in)
+		h, err := f.db.FoundryLoadHoldings(ctx, ws, l.LoadID)
+		require.NoError(t, err)
+		assert.Equal(t, l.Inputs.Tables, h.Tables)
+	})
 }
 
 // Deleting a load deletes its mark with the rest of its rows.

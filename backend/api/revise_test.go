@@ -47,7 +47,7 @@ func TestReviseOntologyVersion(t *testing.T) {
 			}
 			queued := db.generations[len(db.generations)-1]
 			if len(db.versions) != 1 || len(db.generations) != 2 || queued.Input.BaseVersionID != "" ||
-				queued.Input.Revise.Edits[0] != (foundrymodel.OntologyPut{ItemID: "extraction.contracts", TOML: "[extractions.contracts]"}) {
+				queued.Input.Revise.Change.(foundrymodel.OntologyEdits)[0] != (foundrymodel.OntologyPut{ItemID: "extraction.contracts", TOML: "[extractions.contracts]"}) {
 				t.Fatal("request path must only queue the edits it was given")
 			}
 			if _, err = s.ReviseOntologyVersion(context.Background(), req); status.Code(err) != codes.AlreadyExists {
@@ -162,6 +162,30 @@ func TestOntologyLoadEvidence(t *testing.T) {
 			queued, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "queued"})
 			if err != nil || queued.GetGeneration().GetRevision().GetResult() != nil {
 				t.Fatalf("a revision with no result yet has neither: %v %v", queued, err)
+			}
+			// A split's result measures no load: every caller reads it, and a
+			// split says it is one, in a list too.
+			refused := `{"status":"refused","findings":[{"code":"Validation","boundary":"end_not_exported","item_id":"link.on_plan","message":"export it"}],"cards":[]}`
+			split := &foundrymodel.OntologyRevision{ParentVersionID: "parent", DryRun: true, Change: foundrymodel.OntologyPartition{
+				Subgraphs: map[string]foundrymodel.OntologySubgraphPlan{"core": {Description: "Orders."}}, Homes: foundrymodel.OntologyHomes{Types: map[string]string{"Order": "core"}},
+			}}
+			db.generations = append(db.generations, &foundrymodel.OntologyGeneration{ID: "split", OntologyID: "ont-1", Status: foundrymodel.OntologyGenerationFailed,
+				Input: foundrymodel.OntologyGenerationInput{Revise: split}, ReviseResult: json.RawMessage(refused)})
+			splitGen, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "split"})
+			if err != nil || !splitGen.GetGeneration().GetRevision().GetSplit() || splitGen.GetGeneration().GetRevision().GetResultJson() != refused {
+				t.Fatalf("a split's result is shown whatever the caller reads: %v %v", splitGen, err)
+			}
+			if rev.GetSplit() {
+				t.Fatal("edits read as a split")
+			}
+			list, err := s.ListOntologyGenerations(ctx, &foundryv1.ListOntologyGenerationsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, g := range list.GetGenerations() {
+				if g.GetRevision() != nil && g.GetRevision().GetSplit() != (g.GetId() == "split") {
+					t.Fatalf("listed %s as split %v", g.GetId(), g.GetRevision().GetSplit())
+				}
 			}
 
 			db.versions = append(db.versions,

@@ -235,7 +235,7 @@ func newRevisionFixture(t *testing.T) (*revisionFixture, *Task, *queue) {
 		ontology: &model.FoundryOntology{ID: "o", WorkspaceID: "ws", CurrentLoadID: &current}, load: &model.FoundryLoad{ID: current, VersionID: "loaded", Version: 8, MarkerVersion: 7, Status: model.FoundryLoadReady},
 		version: ontologyagent.ContractVersion, reply: reply}
 	user := "user"
-	q := newQueue(&model.OntologyGeneration{ID: "revise", WorkspaceID: "ws", OntologyID: "o", Attempts: 1, RequestedByUserID: &user, Input: model.OntologyGenerationInput{Revise: &model.OntologyRevision{ParentVersionID: "parent", Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}}})
+	q := newQueue(&model.OntologyGeneration{ID: "revise", WorkspaceID: "ws", OntologyID: "o", Attempts: 1, RequestedByUserID: &user, Input: model.OntologyGenerationInput{Revise: &model.OntologyRevision{ParentVersionID: "parent", Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}}})
 	task := newTask(q, nil)
 	task.reviser = &reviser{db: f, agent: f, openEvaluation: f.evaluation}
 	return f, task, q
@@ -291,7 +291,9 @@ func TestReviseWorker(t *testing.T) {
 		{name: "agent unavailable", change: func(f *revisionFixture, _ *Task, _ *queue) { f.infoErr = errors.New("unavailable") }, retry: true},
 		{name: "deleted workspace", change: func(f *revisionFixture, _ *Task, _ *queue) { f.workspaceDeleted = true }, failed: true},
 		{name: "deleted ontology", change: func(f *revisionFixture, _ *Task, _ *queue) { f.ontology.DeletedAt = &now }, failed: true},
-		{name: "invalid stored edit", change: func(_ *revisionFixture, _ *Task, q *queue) { q.pending[0].Input.Revise.Edits[0] = nil }, eval: true, failed: true},
+		{name: "invalid stored edit", change: func(_ *revisionFixture, _ *Task, q *queue) {
+			q.pending[0].Input.Revise.Change.(model.OntologyEdits)[0] = nil
+		}, eval: true, failed: true},
 		{name: "oversized result", change: func(f *revisionFixture, _ *Task, _ *queue) { f.reply = json.RawMessage(strings.Repeat("x", (3<<20)+1)) }, eval: true, called: true, failed: true},
 		{name: "wrong contract", change: func(f *revisionFixture, _ *Task, _ *queue) { f.version = "other" }, failed: true},
 		{name: "unavailable", change: func(f *revisionFixture, _ *Task, _ *queue) { f.err = errors.New("unavailable") }, called: true, eval: true, retry: true},

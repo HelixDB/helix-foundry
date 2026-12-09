@@ -53,7 +53,7 @@ func TestReviseUnaryClient(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	request := ReviseRequest{Definition: ReviseDefinition{OntologyTOML: "ontology", MappingsTOML: "mappings", DraftJSON: `{"draft":{"items":{}}}`, QuestionsJSON: `[]`},
-		Edits: model.OntologyEdits{model.OntologyPut{ItemID: "constraint.required", TOML: "[constraints.required]"}, model.OntologyRemove{ItemID: "rule.old"}}}
+		Change: model.OntologyEdits{model.OntologyPut{ItemID: "constraint.required", TOML: "[constraints.required]"}, model.OntologyRemove{ItemID: "rule.old"}}}
 	body, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestReviseUnionAndCards(t *testing.T) {
 
 func TestReviseRequestSchema(t *testing.T) {
 	request := ReviseRequest{Definition: ReviseDefinition{OntologyTOML: "x", DraftJSON: `{}`, QuestionsJSON: `[]`},
-		Edits: model.OntologyEdits{model.OntologyPut{ItemID: "constraint.cycle", TOML: "[constraints.cycle]"}, model.OntologyRemove{ItemID: "rule.old"}}}
+		Change: model.OntologyEdits{model.OntologyPut{ItemID: "constraint.cycle", TOML: "[constraints.cycle]"}, model.OntologyRemove{ItemID: "rule.old"}}}
 	request.Eval = &ReviseEval{Database: "fixture-db", Load: "01JDLOAD0000000000000000AB", OntologyVersion: "foundry-v3", OntologyTOML: "version = \"draft\"", MappingsTOML: "ontology = \"draft\"", Helix: HelixTarget{URL: "http://127.0.0.1:1", Token: "fixture", MaxRequestBytes: 2097152, TimeoutSecs: 60}}
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -477,7 +477,7 @@ func TestMappedColumns(t *testing.T) {
 		}
 	}
 	// It marshals as the schema's columns.
-	raw, err := json.Marshal(ReviseRequest{Columns: got, Edits: model.OntologyEdits{}})
+	raw, err := json.Marshal(ReviseRequest{Columns: got, Change: model.OntologyEdits{}})
 	if err != nil || !strings.Contains(string(raw), `"columns":{"`+customers+`":["full_name","id","region"]}`) {
 		t.Fatalf("request = %s, %v", raw, err)
 	}
