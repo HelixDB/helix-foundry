@@ -27,6 +27,9 @@ test("local agents discover, create and read through MCP and reach HTTP Ask", as
     const response = await request.post(`${base}/mcp`, {
       headers: { ...headers, Accept: "application/json, text/event-stream" },
       data: { jsonrpc: "2.0", id: 1, method, params },
+      // A tool that waits for a job answers within the local MCP's wait
+      // (localMCPWait, 50 s, in backend/local/integration.go).
+      timeout: 60_000,
     });
     expect(response.status()).toBe(200);
     const body = await response.json();
