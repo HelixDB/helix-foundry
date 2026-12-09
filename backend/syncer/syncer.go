@@ -1185,6 +1185,11 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 func (r *run) publishFull(ctx context.Context, table, written connector.Table, pw *passWriter) error {
 	s := r.s
 	if err := r.keepRows(ctx, table.Name, pw); err != nil {
+		// Kept rows that take the table over a limit fail it alone: its
+		// snapshot stays and nothing is published.
+		if limit := (*tableFailure)(nil); errors.As(err, &limit) {
+			return r.failTable(ctx, limit)
+		}
 		return err
 	}
 	w := pw.Writer
@@ -1260,7 +1265,7 @@ func (r *run) keepRows(ctx context.Context, table string, pw *passWriter) error 
 	}
 	defer func() { _ = os.Remove(prevPath) }() // best-effort: scratch file
 	err = snapshot.Keep(prevPath, pw.kept, pw.Writer, func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) })
-	if limit := r.limitFailure(table, err); limit != nil {
+	if limit := r.limitFailure(table, err, tableOverInFull); limit != nil {
 		return limit
 	}
 	if err != nil {

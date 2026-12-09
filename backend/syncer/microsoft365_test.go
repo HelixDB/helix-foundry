@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -314,5 +315,17 @@ func TestMicrosoft365LockedLibrary(t *testing.T) {
 	}
 	if f.liveID("files", "b!d:i-pdf") != pdf || f.liveID("files_text", "b!d:i-md") != md || !slices.Equal(f.snapshotRows(t, "files"), rows) {
 		t.Fatalf("documents = %q, %q", f.held(t, "files"), f.held(t, "files_text"))
+	}
+
+	// Locked again under a lower row limit, the rows it keeps take files
+	// over the limit: the table fails, and its snapshot stays as it was.
+	setLocked(true)
+	f.syncer.MaxRows = 1
+	_, err := f.syncer.Run(context.Background(), newSync("sync-4"))
+	if fl := failure(t, err); !strings.Contains(fl.Message, "table files has more than 1 rows") {
+		t.Fatalf("failure = %+v", fl)
+	}
+	if got := f.snapshotRows(t, "files"); !slices.Equal(got, rows) {
+		t.Fatalf("files = %v, want %v", got, rows)
 	}
 }
