@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -338,6 +339,42 @@ type runner struct {
 	// maxRequestBytes is the most JSON one Extract may send
 	// (ontologyagent.MaxRequestBytes).
 	maxRequestBytes int
+	// runs counts the attempts this process runs of each workspace, which
+	// share what is left of its month (budget).
+	runs workspaceRuns
+}
+
+// workspaceRuns counts the attempts one process runs at once by workspace:
+// a local install's slots all run its one workspace's loads, and each
+// Extract is handed its share of the month, so loads at once never spend
+// past it together. Its zero value counts none.
+type workspaceRuns struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+// start counts an attempt of ws until done is called.
+func (w *workspaceRuns) start(ws string) (done func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.n == nil {
+		w.n = map[string]int{}
+	}
+	w.n[ws]++
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.n[ws]--; w.n[ws] == 0 {
+			delete(w.n, ws)
+		}
+	}
+}
+
+// count is ws's attempts running, at least 1: the caller's.
+func (w *workspaceRuns) count(ws string) int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return int64(max(w.n[ws], 1))
 }
 
 // run runs an attempt of job.
@@ -382,6 +419,7 @@ type runner struct {
 // first read of them pinned, and its table files still uploaded in the
 // version's sets (documentTables).
 func (r *runner) run(ctx context.Context, job *model.FoundryGraphJob) (*attempt, error) {
+	defer r.runs.start(job.WorkspaceID)()
 	a := &attempt{ingestDone: !job.Phase.RunsIngest(), results: map[string]json.RawMessage{}, aliases: map[string][]*model.FoundryReviewDecision{}}
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
 	info, err := r.agent.Info(infoCtx)
@@ -2217,8 +2255,10 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 }
 
 // budget is what an Extract of the attempt may spend, in dollars: what is
-// left of the job's cap, less what the attempt recorded, and of the
-// workspace's month, whichever is less. A job no person started (a refresh,
+// left of the job's cap, less what the attempt recorded, and its share of
+// what is left of the workspace's month (split evenly between the
+// workspace's attempts this process runs, so loads at once can't overspend
+// it together), whichever is less. A job no person started (a refresh,
 // or an extract no one asked for) has the month less a job's cap
 // (model.FoundryGraphBudget.CapFor), which a person's work keeps. With
 // nothing left it is 0, and spent is how the run ends if it stops: the
@@ -2246,7 +2286,7 @@ func (r *runner) budget(ctx context.Context, job *model.FoundryGraphJob, a *atte
 	case monthLeft <= 0:
 		return 0, &failure{Budget: true, Message: fmt.Sprintf("the workspace spent this month's $%.2f of loads", g.MonthlyUSD)}, nil
 	}
-	return float64(min(jobLeft, monthLeft)) / 1e6, nil, nil
+	return float64(min(jobLeft, monthLeft/r.runs.count(job.WorkspaceID))) / 1e6, nil, nil
 }
 
 // stage downloads each pending document's text under jobDir, for the agent,

@@ -2067,13 +2067,26 @@ func TestLoadOutcomes(t *testing.T) {
 			requester *string
 			spent     int64
 			maxUSD    float64
+			// others are the workspace's other attempts this process runs.
+			others int
 		}{
-			"a person's load":     {new("user-1"), 95_500_000, 4.5},
-			"work no one started": {nil, 75_500_000, 4.5},
-			"a person's load past what work no one started may use": {new("user-1"), 80_000_000, 18},
+			"a person's load":     {new("user-1"), 95_500_000, 4.5, 0},
+			"work no one started": {nil, 75_500_000, 4.5, 0},
+			"a person's load past what work no one started may use": {new("user-1"), 80_000_000, 18, 0},
+			// Three loads at once share the month's $4.50 left.
+			"a person's load beside two others": {new("user-1"), 95_500_000, 1.5, 2},
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)
+				others := make([]func(), tc.others)
+				for i := range others {
+					others[i] = h.task.runner.runs.start("ws-1")
+				}
+				defer func() {
+					for _, done := range others {
+						done()
+					}
+				}()
 				h.store.spent = tc.spent
 				job := loadJob()
 				job.RequestedByUserID = tc.requester
