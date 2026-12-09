@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"reflect"
 	"slices"
@@ -207,7 +208,8 @@ const releaseTimeout = 30 * time.Second
 //     source now cannot read fails the sync rather than vanishing.
 //  4. Read in full or read changes (readMode); in full when a stream
 //     catches up on what a paused sync skipped (Allowances). A full read
-//     compares each table with its snapshot; a change read merges into it.
+//     compares each table with its snapshot; a change read merges into it,
+//     and reads in full the followed tables whose reconcile is due (reconcileDue).
 //     A connector.SnapshotKind reads the tables it reads in full at one
 //     snapshot of its source (readTables).
 //     A table that did not change keeps its snapshot; one that did gets a
@@ -379,19 +381,22 @@ func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.C
 	// only way to see them, so the plan's capture methods don't apply.
 	pushed, isPushed := kind.(connector.Pushed)
 	followed := map[string]bool{}
+	// reconcile are the followed tables a change read reads in full (reconcileDue).
+	reconcile := map[string]bool{}
 	if follows {
 		for _, t := range tables {
 			capture := reader.Capture(*src, t.Name)
 			// Changes merge by key, so a keyless table is read in full on every sync.
 			keyed := len(t.PrimaryKey) > 0 || previous[t.Name] != nil && len(prevKey(previous[t.Name])) > 0
 			followed[t.Name] = keyed && capture != connector.CaptureFull && (isPushed || plan.Sync.Allows(foundryplan.Capture(capture)))
+			reconcile[t.Name] = followed[t.Name] && s.reconcileDue(c.ID, previous[t.Name], capture, plan.Sync.ReconcileEvery, isPushed)
 		}
 	}
 	cursor := c.ChangeCursor
 	res.Mode = model.ConnectorSyncFull
 	var expired error
 	if !r.docs.catchUp() && s.readMode(sync, c, plan, tables, previous, followed, isPushed) == model.ConnectorSyncChanges {
-		next, err := r.readChanges(ctx, reader, tables, followed, c.ChangeCursor)
+		next, err := r.readChanges(ctx, reader, tables, followed, reconcile, c.ChangeCursor)
 		switch {
 		case errors.Is(err, connector.ErrCursorExpired):
 			expired = err
@@ -590,11 +595,10 @@ func (s *Syncer) ReleaserKinds() []string {
 
 // readMode decides between reading changes and reading in full. A sync reads
 // in full when asked to, when the connector has no cursor or no table can be
-// followed under the plan, when a table is new or predates digests, when a
-// followed table's primary key changed (a merge matches rows by the stored
-// key), and when a followed table's reconcile is due: the full read is what
-// catches deletes and edits a change read can't see. A pushed kind's rows
-// change nowhere a change read misses, so it is never reconciled.
+// followed under the plan, when a table is new or predates digests, and when
+// a followed table's primary key changed (a merge matches rows by the stored
+// key). A followed table whose reconcile is due keeps the sync a change
+// read, which reads that table in full (reconcileDue).
 func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *foundryplan.Plan, tables []connector.Table,
 	previous map[string]*model.ConnectorTable, followed map[string]bool, pushed bool) model.ConnectorSyncMode {
 	if sync.Mode == model.ConnectorSyncFull || c.ChangeCursor == nil || plan.Sync.ReconcileEvery <= 0 && !pushed {
@@ -608,9 +612,6 @@ func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *f
 		}
 		if followed[t.Name] {
 			anyFollowed = true
-			if !pushed && (p.ReconciledAt == nil || !s.now().Before(p.ReconciledAt.Add(plan.Sync.ReconcileEvery))) {
-				return model.ConnectorSyncFull
-			}
 			if len(t.PrimaryKey) > 0 && !slices.Equal(t.PrimaryKey, prevKey(p)) {
 				return model.ConnectorSyncFull
 			}
@@ -620,6 +621,46 @@ func (s *Syncer) readMode(sync *model.ConnectorSync, c *model.Connector, plan *f
 		return model.ConnectorSyncFull
 	}
 	return model.ConnectorSyncChanges
+}
+
+// logReconcileFactor stretches the reconcile of a table its database's log
+// follows: the log carries its deletes and truncates, so its full read is a
+// safety net for what the log can't say, not how deletes arrive.
+const logReconcileFactor = 7
+
+// reconcileDue reports a followed table that a change read reads in full,
+// after the change read and with the tables it Resets: one never read in
+// full (ReconciledAt nil), or whose last full read was reconcileAfter ago,
+// every apart (logReconcileFactor times that for log capture). The full
+// read is what catches deletes and edits a change read can't see. Each
+// table is due on its own, so a reconcile that outlasts an attempt
+// finishes across attempts and syncs: a table one published is no longer
+// due. A pushed kind's rows change nowhere a change read misses, so its
+// tables are reconciled only when never read in full.
+func (s *Syncer) reconcileDue(connectorID string, p *model.ConnectorTable, capture connector.Capture, every time.Duration, pushed bool) bool {
+	if p == nil || p.ReconciledAt == nil {
+		return true
+	}
+	if pushed || every <= 0 {
+		return false
+	}
+	if capture == connector.CaptureLog {
+		every *= logReconcileFactor
+	}
+	return !s.now().Before(p.ReconciledAt.Add(reconcileAfter(every, connectorID, p.TableName)))
+}
+
+// reconcileAfter is how long after its last full read a table is due
+// again: every, less up to a quarter of it picked by the connector and
+// table, so the tables one full read reconciled together come due at
+// different syncs, and none waits longer than every.
+func reconcileAfter(every time.Duration, connectorID, table string) time.Duration {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(connectorID + "\x00" + table)) // a hash.Hash never fails to write
+	// FNV's high bits barely move with a name's last byte; a prime modulus
+	// spreads every bit.
+	const steps = 1_000_003
+	return every - time.Duration(float64(every/4)*float64(h.Sum64()%steps)/steps)
 }
 
 // plan reads the workspace's plan and refuses a kind it doesn't include. An
@@ -851,9 +892,11 @@ func (discard) WriteJSON([]byte) error     { return nil }
 
 // readChanges reads every followed table's changes in one pass, merges each
 // into its snapshot, and reads in full the tables the kind can't follow or
-// asked to reset.
+// asked to reset, and those whose reconcile is due. Reading a table in full
+// after the change read is safe: the next change read starts at or before
+// the full read's moment, and reading a change twice changes nothing.
 func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, tables []connector.Table,
-	followed map[string]bool, cursor json.RawMessage) (json.RawMessage, error) {
+	followed, reconcile map[string]bool, cursor json.RawMessage) (json.RawMessage, error) {
 	var follow []connector.Table
 	for _, t := range tables {
 		if !followed[t.Name] {
@@ -892,7 +935,7 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 	for _, table := range tables {
 		set := w.sets[table.Name]
 		switch {
-		case !followed[table.Name] || w.resets[table.Name]:
+		case !followed[table.Name] || w.resets[table.Name] || reconcile[table.Name]:
 			full = append(full, table)
 		case set == nil || set.Empty():
 			r.keep(r.previous[table.Name])

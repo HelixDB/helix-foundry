@@ -572,8 +572,10 @@ type fakeKind struct {
 	rows      map[string][]string
 	written   map[string]connector.Table
 	syncErr   error
-	synced    []string
-	sources   []connector.Source
+	// failOnce fails the next read of each table it names, once.
+	failOnce map[string]error
+	synced   []string
+	sources  []connector.Source
 }
 
 func (k *fakeKind) Name() string                                          { return "fake" }
@@ -591,6 +593,10 @@ func (k *fakeKind) Sync(_ context.Context, src connector.Source, table connector
 	k.synced = append(k.synced, table.Name)
 	if k.syncErr != nil {
 		return connector.Table{}, k.syncErr
+	}
+	if err := k.failOnce[table.Name]; err != nil {
+		delete(k.failOnce, table.Name)
+		return connector.Table{}, err
 	}
 	for _, row := range k.rows[table.Name] {
 		if err := w.WriteJSON([]byte(row)); err != nil {
@@ -938,6 +944,14 @@ func ordersKind(rows ...string) *changeKind {
 	}}
 }
 
+// twoTablesKind follows orders and items, each with one row.
+func twoTablesKind() *changeKind {
+	kind := ordersKind(`{"id":1}`)
+	kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "items", PrimaryKey: []string{"id"}})
+	kind.rows["items"] = []string{`{"id":1}`}
+	return kind
+}
+
 func newChangeFixture(t *testing.T, kind connector.Kind, code string) fixture {
 	t.Helper()
 	f := newFixture(t, "http://unused", "fake", `{}`, plan{code: code})
@@ -951,6 +965,27 @@ func (f fixture) snapshotRows(t *testing.T, table string) []string {
 	rows := lines(t, f.snapshots.objects[f.store.tables[table].S3Key])
 	slices.Sort(rows)
 	return rows
+}
+
+func TestReconcileAfter(t *testing.T) {
+	// Tables one full read reconciled come due at different syncs, each
+	// always at the same point, never later than the plan's interval.
+	every := 24 * time.Hour
+	seen := map[time.Duration]bool{}
+	for i := range 50 {
+		table := fmt.Sprintf("table_%d", i)
+		after := reconcileAfter(every, "conn-1", table)
+		if after > every || after <= every*3/4 || after != reconcileAfter(every, "conn-1", table) {
+			t.Fatalf("reconcileAfter(%s) = %s", table, after)
+		}
+		seen[after.Truncate(time.Hour)] = true
+	}
+	if len(seen) < 4 {
+		t.Fatalf("50 tables come due in only %d hours of the last six", len(seen))
+	}
+	if reconcileAfter(every, "conn-1", "orders") == reconcileAfter(every, "conn-2", "orders") {
+		t.Fatal("two connectors' tables of one name come due together")
+	}
 }
 
 func TestSyncerChanges(t *testing.T) {
@@ -1143,17 +1178,79 @@ func TestSyncerChanges(t *testing.T) {
 		}
 	})
 	// The daily full read is what catches deletes a change read can't see.
-	t.Run("reads in full when the reconcile is due", func(t *testing.T) {
-		kind := ordersKind(`{"id":1}`)
+	// It reads the table due after the change read, keeping the cursor
+	// moving: the other tables take their changes as usual.
+	t.Run("reads in full only the tables whose reconcile is due", func(t *testing.T) {
+		kind := twoTablesKind()
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			return w.UpsertJSON("items", []byte(`{"id":2}`))
+		}}
 		f := newChangeFixture(t, kind, "pro")
 		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
 			t.Fatal(err)
 		}
 		old := time.Now().Add(-25 * time.Hour)
 		f.store.tables["orders"].ReconciledAt = &old
+		kind.synced, kind.rows["orders"] = nil, nil
 		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
-		if err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 2 || len(kind.cursors) != 0 {
+		if err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 1 || !slices.Equal(kind.cursors, []string{`"c0"`}) ||
+			!slices.Equal(kind.synced, []string{"orders"}) || string(f.store.connectors["conn-1"].ChangeCursor) != `"c1"` {
+			t.Fatalf("Run = (%+v, %v), starts = %d, cursors = %v, synced = %v", res, err, kind.starts, kind.cursors, kind.synced)
+		}
+		// The full read deleted orders' row; items merged its change.
+		if got := f.store.tables["orders"]; got.RowCount != 0 || !got.ReconciledAt.After(old) {
+			t.Fatalf("orders = %+v", got)
+		}
+		if got := f.snapshotRows(t, "items"); !slices.Equal(got, []string{`{"id":1}`, `{"id":2}`}) {
+			t.Fatalf("items = %v", got)
+		}
+	})
+	// Tables reconciled in one attempt are no longer due in the next, so a
+	// reconcile longer than an attempt finishes rather than starting over.
+	t.Run("finishes a reconcile that outlasts an attempt", func(t *testing.T) {
+		kind := twoTablesKind()
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-25 * time.Hour)
+		f.store.tables["orders"].ReconciledAt, f.store.tables["items"].ReconciledAt = &old, &old
+		kind.synced, kind.failOnce = nil, map[string]error{"items": context.DeadlineExceeded}
+		retried := newSync("sync-2")
+		if _, err := f.syncer.Run(context.Background(), retried); err == nil || failure(t, err).Permanent {
+			t.Fatalf("first attempt = %v, want a retried failure", err)
+		}
+		retried.Attempts = 2
+		res, err := f.syncer.Run(context.Background(), retried)
+		if err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 1 {
 			t.Fatalf("Run = (%+v, %v), starts = %d", res, err, kind.starts)
+		}
+		if !slices.Equal(kind.synced, []string{"orders", "items", "items"}) || !f.store.tables["items"].ReconciledAt.After(old) {
+			t.Fatalf("synced = %v, items = %+v", kind.synced, f.store.tables["items"])
+		}
+	})
+	// A table its database's log follows sees its deletes in the log: its
+	// full read is a weekly safety net, not a daily one.
+	t.Run("reconciles a table the log follows less often", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		kind.capture = connector.CaptureLog
+		f := newChangeFixture(t, kind, "max")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range []struct {
+			age  time.Duration
+			full bool
+		}{{25 * time.Hour, false}, {5 * 24 * time.Hour, false}, {7 * 24 * time.Hour, true}} {
+			old := time.Now().Add(-c.age)
+			f.store.tables["orders"].ReconciledAt = &old
+			kind.synced = nil
+			if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("sync-%d", i+2))); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(kind.synced) == 1; got != c.full {
+				t.Fatalf("reconciled %s ago: read in full = %t, want %t", c.age, got, c.full)
+			}
 		}
 	})
 	t.Run("reads in full when asked to", func(t *testing.T) {
