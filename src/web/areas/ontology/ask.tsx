@@ -86,6 +86,7 @@ import {
   answeredIn,
   askSuggestions,
   askView,
+  budgetStop,
   citationHref,
   citationText,
   citedEntities,
@@ -765,7 +766,10 @@ function traceOf(
     case "failed":
       return { phase: "failed", headline: "Stopped with an error" };
     case "budget_exhausted":
-      return { phase: "failed", headline: "Stopped at its limit" };
+      return {
+        phase: "failed",
+        headline: budgetStop(view.result.limit, budget).headline,
+      };
     case "cannot_answer":
       return { phase: "unanswered", headline: "Couldn’t answer" };
     case "answered":
@@ -1359,19 +1363,12 @@ function Outcome({
           }
         />
       );
-    case "budget_exhausted":
+    case "budget_exhausted": {
+      const stop = budgetStop(view.result.limit, budget);
       return (
-        <Callout
-          icon={Gauge}
-          tone="danger"
-          title="Stopped at this question’s limit"
-          text={
-            <>
-              {`It used what a question may (${budget?.unmetered ? "" : `${formatUsd(budget?.questionUsdMicros || 500_000)}, `}${budget?.maxSteps ?? 20} steps or ${Math.round((budget?.maxWallSecs ?? 240) / 60)} minutes${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer. Ask something narrower.`}
-            </>
-          }
-        />
+        <Callout icon={Gauge} tone="danger" title={stop.headline} text={stop.text} />
       );
+    }
     case "cannot_answer": {
       const gap = view.result.kind,
         // A property or link the ontology lacks: owners and admins add it.

@@ -17,6 +17,7 @@ import {
   askSuggestions,
   askView,
   budgetFull,
+  budgetStop,
   citationHref,
   citationText,
   citedEntities,
@@ -1765,6 +1766,7 @@ describe("results", () => {
       },
       {
         status: "budget_exhausted",
+        limit: "wall_time",
         queries: [{ evidence_id: "e2", query: INVOICES_RAN }],
         usage: USAGE,
       },
@@ -1772,6 +1774,23 @@ describe("results", () => {
     ]) {
       expect(contractErrors("ask_result", ended)).toEqual([]);
       expect(parseAskResult(JSON.stringify(ended))).toEqual(parsed(ended));
+    }
+    // Every cap a budget stop names (contract 4.39.0) reads as itself; a
+    // result stored before then, or one naming a cap the site doesn't know,
+    // reads as a budget stop naming none.
+    for (const limit of ["spend", "steps", "wall_time", "context"]) {
+      const stop = { status: "budget_exhausted", limit, queries: [], usage: USAGE };
+      expect(contractErrors("ask_result", stop)).toEqual([]);
+      expect(parseAskResult(JSON.stringify(stop))).toEqual(parsed(stop));
+    }
+    for (const limit of [undefined, null, "", "patience", 3, { spend: true }]) {
+      const stop = { status: "budget_exhausted", limit, queries: [], usage: USAGE };
+      expect(contractErrors("ask_result", stop)).not.toEqual([]);
+      expect(parseAskResult(JSON.stringify(stop))).toEqual({
+        status: "budget_exhausted",
+        queries: [],
+        usage: USAGE,
+      });
     }
     // A failure without a reason it knows is no result to trust.
     expect(parseAskResult('{"status":"failed","reason":"gremlins"}')).toBe(
@@ -2304,6 +2323,48 @@ describe("questions and threads", () => {
     });
   });
 
+  it("says which cap stopped a question, at its value, and every cap when it names none", () => {
+    const budget = {
+      questionUsdMicros: "750000",
+      maxSteps: 12,
+      maxWallSecs: 180,
+    };
+    expect(budgetStop("spend", budget)).toEqual({
+      headline: "Stopped at its spending limit",
+      text: "It spent the $0.75 a question may before it could answer. Ask something narrower.",
+    });
+    expect(budgetStop("steps", budget)).toEqual({
+      headline: "Stopped at its step limit",
+      text: "It took the 12 steps a question may before it could answer. Ask something narrower.",
+    });
+    expect(budgetStop("wall_time", budget)).toEqual({
+      headline: "Stopped at its time limit",
+      text: "It ran past the 3 minutes a question may take before it could answer. Ask something narrower.",
+    });
+    expect(budgetStop("context", budget)).toEqual({
+      headline: "Stopped at the model’s context window",
+      text: "Its work grew past what the model can read at once before it could answer. Ask something narrower.",
+    });
+    expect(budgetStop(undefined, budget)).toEqual({
+      headline: "Stopped at its limit",
+      text: "It used what a question may ($0.75, 12 steps or 3 minutes) before it could answer. Ask something narrower.",
+    });
+    // Until the budget is read, the WFE's defaults; a wall time that isn't
+    // whole minutes is said in seconds, one step or minute in the singular.
+    expect(budgetStop(undefined).text).toBe(
+      "It used what a question may ($0.50, 20 steps or 4 minutes) before it could answer. Ask something narrower.",
+    );
+    expect(budgetStop("wall_time", { maxWallSecs: 90 }).text).toContain(
+      "the 90 seconds a question may take",
+    );
+    expect(budgetStop("wall_time", { maxWallSecs: 60 }).text).toContain(
+      "the 1 minute a question may take",
+    );
+    expect(budgetStop("steps", { maxSteps: 1 }).text).toContain(
+      "the 1 step a question may",
+    );
+  });
+
   it("tells how a question ended from its result", () => {
     const res = (status: string) =>
       JSON.stringify({ status, queries: [], usage: USAGE });
@@ -2320,6 +2381,23 @@ describe("questions and threads", () => {
       questionView(q({ status: "failed", resultJson: res("budget_exhausted") }))
         .kind,
     ).toBe("budget_exhausted");
+    // It carries the cap that ended it, when the result names one.
+    expect(
+      questionView(
+        q({
+          status: "failed",
+          resultJson: JSON.stringify({
+            status: "budget_exhausted",
+            limit: "context",
+            queries: [],
+            usage: USAGE,
+          }),
+        }),
+      ),
+    ).toMatchObject({
+      kind: "budget_exhausted",
+      result: { limit: "context" },
+    });
     // A failure says the engine's reason.
     const failure = {
       status: "failed",

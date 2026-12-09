@@ -3,6 +3,7 @@ import type {
   AskCitation,
   AskEvent,
   AskFailure,
+  AskLimit,
   AskResult,
   AskVisual,
   CannotAnswerKind,
@@ -21,9 +22,10 @@ import type {
   VersionOf,
   VisualKind,
 } from "../../../shared/wfe";
-import { cannotAnswerKind } from "../../../shared/foundry-ask";
+import { askLimit, cannotAnswerKind } from "../../../shared/foundry-ask";
 import { entityRef, type EntityRef } from "../../../shared/foundry-read";
 import { formatDate, plural } from "../../kit/util";
+import { formatUsd } from "../documents/model";
 import { sentence } from "../../api";
 import { entityId } from "../explore/model";
 import {
@@ -762,8 +764,14 @@ export function parseAskResult(resultJson: string): AskResult | undefined {
         ...common,
       };
     }
-    case "budget_exhausted":
-      return { status: "budget_exhausted", ...common };
+    case "budget_exhausted": {
+      const limit = askLimit(x.limit);
+      return {
+        status: "budget_exhausted",
+        ...(limit ? { limit } : {}),
+        ...common,
+      };
+    }
     case "failed":
       return FAILURES.has(x.reason as AskFailure)
         ? { status: "failed", reason: x.reason as AskFailure, ...common }
@@ -821,6 +829,56 @@ export const FAILURE_TEXT: Record<AskFailure, string> = {
   load_mismatch: "The load holds another version than the one asked about.",
   store_failed: "The graph couldn’t be read.",
 };
+
+/**
+ * What a question stopped at one of its caps says: the cap its result names
+ * (contract 4.39.0), with that cap's value from the questions budget (the
+ * WFE's defaults until it is read), and what to do; a result stored before
+ * then names none, so it lists every cap.
+ *
+ * @example
+ * budgetStop("steps", { maxSteps: 20 }).headline; // "Stopped at its step limit"
+ */
+export function budgetStop(
+  limit: AskLimit | undefined,
+  budget?: QuestionBudget | null,
+): { headline: string; text: string } {
+  const usd = formatUsd(budget?.questionUsdMicros || 500_000),
+    steps = budget?.maxSteps ?? 20,
+    secs = budget?.maxWallSecs ?? 240,
+    wall =
+      secs % 60 === 0 ? plural(secs / 60, "minute") : plural(secs, "second"),
+    narrower = "before it could answer. Ask something narrower.";
+  switch (limit) {
+    case "spend":
+      return {
+        headline: "Stopped at its spending limit",
+        text: `It spent the ${usd} a question may ${narrower}`,
+      };
+    case "steps":
+      return {
+        headline: "Stopped at its step limit",
+        text: `It took the ${plural(steps, "step")} a question may ${narrower}`,
+      };
+    case "wall_time":
+      return {
+        headline: "Stopped at its time limit",
+        text: `It ran past the ${wall} a question may take ${narrower}`,
+      };
+    case "context":
+      return {
+        headline: "Stopped at the model’s context window",
+        text: `Its work grew past what the model can read at once ${narrower}`,
+      };
+    case undefined:
+      return {
+        headline: "Stopped at its limit",
+        // A result from before the engine named its cap: every cap that
+        // applies, no dollars on a model priced free.
+        text: `It used what a question may (${budget?.unmetered ? "" : `${usd}, `}${plural(steps, "step")} or ${wall}${budget?.unmetered ? ", or the model’s context window" : ""}) ${narrower}`,
+      };
+  }
+}
 
 // ---------------------------------------------------------------- the stream
 
