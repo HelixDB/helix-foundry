@@ -59,9 +59,11 @@ type pbiModel struct {
 	// DirectQuery source that is down does.
 	noCounts bool
 	// definition answers getDefinition: 0 is the operation's way, another
-	// status that status; definitionFails fails the operation.
+	// status that status; definitionFails fails the operation, and
+	// definitionRuns never ends it.
 	definition      int
 	definitionFails bool
+	definitionRuns  bool
 	tables          []*pbiTable
 	relationships   []pbiRelationship
 	measures        []map[string]any
@@ -243,6 +245,8 @@ func (f *powerbiFake) fabric(r *http.Request, path string) (int, string, map[str
 		switch {
 		case m == nil:
 			return 404, `{"errorCode":"ItemNotFound"}`, nil
+		case m.definition == http.StatusBadRequest:
+			return m.definition, `{"requestId":"r1","errorCode":"OperationNotSupportedForItem","message":"Operation not supported for requested item"}`, nil
 		case m.definition != 0:
 			return m.definition, `{"errorCode":"InsufficientPrivileges","message":"The caller does not have sufficient permissions"}`, nil
 		}
@@ -259,6 +263,9 @@ func (f *powerbiFake) fabric(r *http.Request, path string) (int, string, map[str
 		if len(parts) == 2 {
 			if m.definitionFails {
 				return 200, `{"status":"Failed","error":{"errorCode":"OperationFailed","message":"the model can't be exported"}}`, nil
+			}
+			if m.definitionRuns {
+				return 200, `{"status":"Running","percentComplete":50}`, nil
 			}
 			return 200, `{"status":"Succeeded","percentComplete":100}`, nil
 		}
@@ -841,12 +848,45 @@ func TestPowerBISync(t *testing.T) {
 			t.Fatalf("Sync = %v, rows %v", err, measures.rows)
 		}
 	})
-	t.Run("fails the measures when Fabric fails the definition", func(t *testing.T) {
+	// One model whose definition Fabric refuses (a 400), fails or never
+	// finishes can't hold back the measures, or the tables read after them:
+	// its DAX is null, and every other model's is read.
+	t.Run("leaves a measure's DAX out of a model whose definition Fabric won't give", func(t *testing.T) {
+		for name, broken := range map[string]func(m *pbiModel){
+			"refused":      func(m *pbiModel) { m.definition = http.StatusBadRequest },
+			"failed":       func(m *pbiModel) { m.definitionFails = true },
+			"never ending": func(m *pbiModel) { m.definitionRuns = true },
+		} {
+			f, k := newPowerBIFake(t)
+			second := salesModel()
+			second.id = "99999999-2222-3333-4444-999999999999"
+			f.models[powerbiTestWS] = append(f.models[powerbiTestWS], second)
+			broken(f.models[powerbiTestWS][0])
+			measures := &pbiRows{}
+			if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, measures); err != nil || len(measures.rows) != 4 ||
+				!strings.Contains(measures.rows[0], `"expression":null`) || !strings.Contains(measures.rows[0], `"model_id":"11111111-2222-3333-4444-555555555555"`) ||
+				!strings.Contains(measures.rows[2], `"expression":"SUM(\n  Orders[Amount]\n)"`) {
+				t.Fatalf("%s: Sync = %v, rows %v", name, err, measures.rows)
+			}
+		}
+	})
+	t.Run("fails the measures when Fabric fails the read itself", func(t *testing.T) {
 		f, k := newPowerBIFake(t)
-		f.models[powerbiTestWS][0].definitionFails = true
+		f.models[powerbiTestWS][0].definition = http.StatusServiceUnavailable
 		if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, &pbiRows{}); err == nil ||
-			!strings.Contains(err.Error(), "the model can't be exported") {
+			errors.Is(err, errPowerBIDefinition) {
 			t.Fatalf("Sync = %v", err)
+		}
+	})
+	t.Run("says what Fabric's refusal says", func(t *testing.T) {
+		_, k := newPowerBIFake(t)
+		c, _ := k.client(powerbiSource())
+		err := c.status(http.StatusBadRequest, []byte(`{"requestId":"r1","errorCode":"OperationNotSupportedForItem","message":"Operation not supported for requested item"}`), "x")
+		if !strings.Contains(err.Error(), "Operation not supported for requested item") {
+			t.Fatalf("status = %v", err)
+		}
+		if err := c.status(http.StatusBadRequest, []byte(`{"errorCode":"OperationNotSupportedForItem"}`), "x"); !strings.Contains(err.Error(), "OperationNotSupportedForItem") {
+			t.Fatalf("status = %v", err)
 		}
 	})
 	t.Run("reads no definition when INFO.VIEW gives the DAX", func(t *testing.T) {

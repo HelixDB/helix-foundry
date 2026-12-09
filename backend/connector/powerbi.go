@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"golang.org/x/time/rate"
 )
 
@@ -292,10 +293,13 @@ func (c *powerbiClient) send(ctx context.Context, app *entraApp, pace *rate.Limi
 }
 
 // powerbiSays is what Power BI's error answer says: a DAX error's details
-// message, else its message, else its code.
+// message, else its message, else its code; or Fabric's, whose message and
+// errorCode are top-level.
 func powerbiSays(body []byte) string {
 	var answer struct {
-		Error struct {
+		ErrorCode string `json:"errorCode"`
+		Message   string `json:"message"`
+		Error     struct {
 			Code, Message string
 			PBI           struct {
 				Code    string `json:"code"`
@@ -314,7 +318,7 @@ func powerbiSays(body []byte) string {
 			return strings.TrimSuffix(strings.TrimSpace(d.Detail.Value), ".")
 		}
 	}
-	return cmp.Or(answer.Error.Message, answer.Error.PBI.Code, answer.Error.Code)
+	return cmp.Or(answer.Error.Message, answer.Error.PBI.Code, answer.Error.Code, answer.Message, answer.ErrorCode)
 }
 
 // status says what an answer other than a success means for what: a 401
@@ -952,7 +956,13 @@ func (c *powerbiClient) measures(ctx context.Context, models []powerbiModel, w R
 		}
 		if len(rows) > 0 && !dax {
 			expressions, err := c.definitions(ctx, m)
-			if err != nil {
+			switch {
+			case errors.Is(err, errPowerBIDefinition):
+				// One model Fabric won't export can't hold back every
+				// other's measures: its DAX is left null.
+				log.From(ctx).Warn("powerbi: a semantic model's definition failed; its measures are written without their DAX",
+					"model", m.ID, "err", err)
+			case err != nil:
 				return err
 			}
 			for _, out := range rows {
@@ -975,11 +985,18 @@ func powerbiMeasureKey(table, name string) string {
 	return strings.ToLower(table) + "\x00" + strings.ToLower(name)
 }
 
+// errPowerBIDefinition is a model whose definition Fabric refused (a 4xx,
+// such as OperationNotSupportedForItem), failed to export, or took too long
+// to: that model's, not the read's.
+var errPowerBIDefinition = errors.New("powerbi: the model's definition can't be read")
+
 // definitions are model's measures' DAX by powerbiMeasureKey, from its
 // TMSL definition (Fabric's getDefinition, a long-running operation polled
 // by its id on Fabric's own host), which an app may read only with write
 // permission on the model: a Contributor of its workspace. A model the app
-// may not read so has none, and no error; Fabric failing does fail.
+// may not read so has none, and no error; one Fabric refuses, fails or
+// takes too long for is errPowerBIDefinition; Fabric unreachable, throttling
+// past the retries or failing with a 5xx fails the read.
 func (c *powerbiClient) definitions(ctx context.Context, m powerbiModel) (map[string]string, error) {
 	what := "the definition of semantic model " + m.label()
 	status, header, body, err := c.send(ctx, c.fabric, c.pace, http.MethodPost,
@@ -990,6 +1007,8 @@ func (c *powerbiClient) definitions(ctx context.Context, m powerbiModel) (map[st
 	switch {
 	case errors.Is(err, errPowerBIDenied) || errors.Is(err, errPowerBIGone):
 		return nil, nil
+	case err != nil && status >= 400 && status < 500:
+		return nil, fmt.Errorf("%w: %w", errPowerBIDefinition, err)
 	case err != nil:
 		return nil, err
 	}
@@ -1000,7 +1019,7 @@ func (c *powerbiClient) definitions(ctx context.Context, m powerbiModel) (map[st
 		}
 		for poll := 0; ; poll++ {
 			if poll == powerbiOperationPolls {
-				return nil, refused(nil, "Fabric took too long to give %s; Helix will try again", what)
+				return nil, refused(errPowerBIDefinition, "Fabric took too long to give %s", what)
 			}
 			wait := powerbiOperationPoll
 			if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
@@ -1032,7 +1051,7 @@ func (c *powerbiClient) definitions(ctx context.Context, m powerbiModel) (map[st
 				if state.Error != nil {
 					said = cmp.Or(state.Error.Message, state.Error.ErrorCode, said)
 				}
-				return nil, refused(nil, "Fabric failed to give %s: %s", what, said)
+				return nil, refused(errPowerBIDefinition, "Fabric failed to give %s: %s", what, said)
 			}
 			if state.Status == "Succeeded" {
 				break
