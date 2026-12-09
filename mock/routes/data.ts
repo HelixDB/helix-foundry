@@ -482,7 +482,7 @@ function advance(s: StoredSync) {
               ? { ...c.source, secret: `bad${c.source.secret}` }
               : c.source,
           );
-  if ("error" in written) {
+  if ("permanent" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
     s.error = written.error;
     // A failure for good pauses its schedule, as the worker's outcome does,
@@ -490,29 +490,42 @@ function advance(s: StoredSync) {
     if (written.permanent) c.paused = written.error;
     return;
   }
+  // Tables over a limit fail alone: the sync fails naming them, keeps
+  // their tables as they were, and neither retries nor pauses.
+  const partial = "written" in written ? written : undefined,
+    synced = "written" in written ? written.written : written,
+    held = tables.get(s.connectorId);
   delete c.paused;
-  s.status = "CONNECTOR_SYNC_STATUS_SUCCEEDED";
-  s.rowsSynced = written.reduce((n, t) => n + t.rows, 0);
-  // A successful sync drops the tables it did not write.
+  s.status = partial
+    ? "CONNECTOR_SYNC_STATUS_FAILED"
+    : "CONNECTOR_SYNC_STATUS_SUCCEEDED";
+  if (partial) s.error = partial.error;
+  s.rowsSynced = synced.reduce((n, t) => n + t.rows, 0);
+  // A sync drops the tables it did not write, but those that failed alone.
+  const kept = (partial?.failed ?? []).flatMap(
+      (name) => held?.get(name) ?? [],
+    ),
+    fresh = synced.map(
+      (t): SyncedTable => ({
+        name: t.name,
+        rowCount: String(t.rows),
+        syncedAt: s.finishedAt,
+        syncId: s.id,
+        columns: (t.columns || []).map((col) => ({
+          name: col.name,
+          type: col.type || "",
+          nullable: !!col.nullable,
+        })),
+        primaryKey: t.primaryKey || [],
+        foreignKeys: t.foreignKeys || [],
+      }),
+    );
   tables.set(
     s.connectorId,
     new Map(
-      written.map((t) => [
-        t.name,
-        {
-          name: t.name,
-          rowCount: String(t.rows),
-          syncedAt: s.finishedAt,
-          syncId: s.id,
-          columns: (t.columns || []).map((col) => ({
-            name: col.name,
-            type: col.type || "",
-            nullable: !!col.nullable,
-          })),
-          primaryKey: t.primaryKey || [],
-          foreignKeys: t.foreignKeys || [],
-        },
-      ]),
+      [...kept, ...fresh]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((t) => [t.name, t]),
     ),
   );
   writeConnectorDocuments(

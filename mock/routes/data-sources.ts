@@ -106,7 +106,7 @@ import { layout, type Listed } from "./data-files";
 //   the database named acme, the sample company's (a local stack's
 //   acme-db or a stamp's RDS), holds Acme Corp's tables as
 //   local/acme/acme.sql creates them.
-// - Syncs: PostHog with more than 90 event days fails on the row limit.
+// - Syncs: PostHog with more than 90 event days fails its events table on the row limit.
 // - Documents (`documentStreams`): a Granola sync reads each of its 418
 //   notes into a Notes set, and its transcript into a Transcripts set when
 //   `transcripts` is on. A note whose title holds "edited" (the third
@@ -8415,26 +8415,37 @@ export function hint(src: Source) {
 export type SyncedSnapshot = ConnectorTable & { rows: number };
 /**
  * Why a sync failed, and whether for good (the syncer's Failure.Permanent:
- * a setting to change, a key the provider rejects, data it can't read, a
- * table over a limit), which pauses the connector's schedule; any other
- * refusal is retried.
+ * a setting to change, a key the provider rejects, data it can't read,
+ * every table over a limit), which pauses the connector's schedule; any
+ * other refusal is retried.
  */
 export type SyncFailure = { error: string; permanent: boolean };
+/**
+ * A sync whose tables over a limit failed alone (the syncer's
+ * Failure.TablesFailed): the rest are written, the failed ones keep what
+ * they held, and the sync fails naming them, unretried and unpaused.
+ */
+export type SyncPartial = {
+  written: SyncedSnapshot[];
+  failed: string[];
+  error: string;
+};
 
 /** foundry.sync.max_rows_per_table: the most rows one table may hold. */
 export const MAX_ROWS_PER_TABLE = 2_000_000;
-/** The syncer's failure of a table past MAX_ROWS_PER_TABLE. */
-const rowLimitFailure = (table: string): SyncFailure => ({
-  error: `table ${table} has more than ${MAX_ROWS_PER_TABLE.toLocaleString("en-US")} rows, the most one table may hold`,
-  permanent: true,
-});
+/** The syncer's words for a table past MAX_ROWS_PER_TABLE. */
+const rowLimit = (table: string) =>
+  `table ${table} has more than ${MAX_ROWS_PER_TABLE.toLocaleString("en-US")} rows, the most one table may hold`;
 
 /**
  * What a sync of `src` writes, or why it fails. API tables gain their column
  * names from the rows; database tables keep their discovered columns; file
- * tables get the columns and key the sync measures.
+ * tables get the columns and key the sync measures. A table over the row
+ * limit fails alone; with every table over it, the sync fails for good.
  */
-export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
+export function syncTables(
+  src: Source,
+): SyncedSnapshot[] | SyncFailure | SyncPartial {
   const found = discover(src);
   if ("code" in found)
     return {
@@ -8446,8 +8457,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
     const read = syncS3(s.s3, found.discovery);
     return typeof read === "string" ? { error: read, permanent: true } : read;
   }
-  if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
-    return rowLimitFailure("events");
+  // PostHog's events past posthogRowLimitDays hold more than the limit.
+  const eventsOver =
+    "posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays;
   const db = databaseOf(s),
     // A warehouse's or another table-choice kind's settings, whose tables
     // scope the sync.
@@ -8564,7 +8576,16 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-  // The first table, in name order, past the limit stops the sync.
-  const over = written.find((t) => t.rows > MAX_ROWS_PER_TABLE);
-  return over ? rowLimitFailure(over.name) : written;
+  const over = written.filter(
+    (t) => t.rows > MAX_ROWS_PER_TABLE || (eventsOver && t.name === "events"),
+  );
+  if (!over.length) return written;
+  const why = over.map((t) => rowLimit(t.name)).join("; ");
+  return over.length === written.length
+    ? { error: why, permanent: true }
+    : {
+        written: written.filter((t) => !over.includes(t)),
+        failed: over.map((t) => t.name),
+        error: `${why}; the other tables synced`,
+      };
 }

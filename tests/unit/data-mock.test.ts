@@ -3491,7 +3491,7 @@ describe("syncs", () => {
     ]);
   });
 
-  it("fails a PostHog sync over the row limit and keeps the history newest first", () => {
+  it("fails PostHog's events over the row limit alone and keeps the history newest first", () => {
     const c = create({ posthog: { apiKey: "phx_1", eventDays: 120 } });
     const first = syncOf(c.id);
     vi.advanceTimersByTime(3000);
@@ -3504,17 +3504,20 @@ describe("syncs", () => {
     expect(syncs[0]).toMatchObject({
       status: "CONNECTOR_SYNC_STATUS_FAILED",
       error:
-        "table events has more than 2,000,000 rows, the most one table may hold",
+        "table events has more than 2,000,000 rows, the most one table may hold; the other tables synced",
     });
     expect(
       ok<{ syncs: ConnectorSync[] }>(
         call("GET", `${base()}/connectors/${c.id}/syncs?limit=1`),
       ).syncs,
     ).toHaveLength(1);
-    expect(
-      ok<{ connector: Connector }>(call("GET", `${base()}/connectors/${c.id}`))
-        .connector.tables,
-    ).toEqual([]);
+    // The other tables synced; events failed, and automatic syncs go on.
+    const connector = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(connector.tables!.length).toBeGreaterThan(0);
+    expect(connector.tables!.map((t) => t.name)).not.toContain("events");
+    expect(connector.schedule?.pausedReason).toBeFalsy();
   });
 
   it("estimates a database's rows at a test, against the row limit", () => {
@@ -3542,8 +3545,27 @@ describe("syncs", () => {
     expect(stripe.discovery.tables[0]).not.toHaveProperty("estimatedRows");
   });
 
-  it("pauses a connector whose sync fails for good, until its settings change", () => {
+  it("fails a table over the row limit alone, syncing the rest", () => {
     const c = create(pg({ database: "bigshop" }), "Big shop");
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const failed = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(failed.lastSync).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_FAILED",
+      error:
+        "table orders has more than 2,000,000 rows, the most one table may hold; the other tables synced",
+    });
+    expect(failed.schedule?.pausedReason).toBeFalsy();
+    expect(failed.tables!.map((t) => t.name)).toEqual(["accounts", "users"]);
+  });
+
+  it("pauses a connector whose every table is over the row limit, until its settings change", () => {
+    const c = create(
+      pg({ database: "bigshop", tables: ["orders"] }),
+      "Big shop",
+    );
     syncOf(c.id);
     vi.advanceTimersByTime(3000);
     const failed = ok<{ connector: Connector }>(
@@ -3580,7 +3602,10 @@ describe("syncs", () => {
   });
 
   it("keeps a pause through a sync now that fails again", () => {
-    const c = create(pg({ database: "bigshop" }), "Big shop");
+    const c = create(
+      pg({ database: "bigshop", tables: ["orders"] }),
+      "Big shop",
+    );
     syncOf(c.id);
     vi.advanceTimersByTime(3000);
     const why = ok<{ connector: Connector }>(
