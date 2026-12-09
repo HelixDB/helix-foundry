@@ -655,6 +655,36 @@ describe("Slack's, Notion's, Attio's, HubSpot's and Google Workspace's documents
     );
   });
 
+  it("keeps Google Workspace's documents to the Drive folders read and those under them", async () => {
+    // How many documents each stream of a connection holds.
+    const held = async (connection: string) => {
+      const all = (await sets()).filter(
+        (s) => s.connector?.connectorName === connection,
+      );
+      return ["docs", "transcripts", "pdfs"].map(
+        (stream) =>
+          all.find((s) => s.connector?.stream === stream)?.documents || 0,
+      );
+    };
+    const scoped = (name: string, folderIds: string[]) =>
+      connect(name, {
+        google: {
+          serviceAccountKey: googleKey,
+          subject: "ada@example.com",
+          driveFolders: { folderIds },
+        },
+      });
+    // Sales holds a third of the Docs and Deals, under it, another third
+    // and the transcripts; the PDFs are in the shared drive Legal.
+    await scoped("Sales Drive", ["1mockFolderSalesaBcDeFgHiJkLmNoPq"]);
+    expect(await held("Sales Drive")).toEqual([10, 4, 0]);
+    await scoped("Legal Drive", ["0AmockDriveLegalUk9PVA"]);
+    expect(await held("Legal Drive")).toEqual([0, 0, 3]);
+    // A folder Drive has nothing in reads nothing, never everything.
+    await scoped("Empty Drive", ["1mockEmptyFolder"]);
+    expect(await held("Empty Drive")).toEqual([0, 0, 0]);
+  });
+
   it("fills Google Workspace's Transcripts with each .vtt file in Drive, read as its turns", async () => {
     const connectorId = await connect("Acme Drive", {
       google: { serviceAccountKey: googleKey, subject: "ada@example.com" },

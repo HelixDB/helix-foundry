@@ -16,6 +16,8 @@ import {
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
+  driveFolderIds,
+  driveFolders,
   cdcLine,
   cdcMethod,
   emptyForm,
@@ -1317,6 +1319,7 @@ describe("credential forms", () => {
       serviceAccountKey: "",
       subject: "",
       eventDays: "90",
+      folders: null,
     });
   });
 
@@ -1349,6 +1352,7 @@ describe("credential forms", () => {
         serviceAccountKey: `\n${key}\n`,
         subject: " ada@example.com ",
         eventDays: "14",
+        folders: null,
       }),
     ).toEqual({
       google: {
@@ -1361,6 +1365,25 @@ describe("credential forms", () => {
       toConfig({ ...emptyForm("google"), eventDays: "" } as ConnectionForm),
     ).toEqual({
       google: { serviceAccountKey: "", subject: "", eventDays: 0 },
+    });
+    // Only these Drive folders: their ids, from ids or links; a blank list
+    // is still a scope, which the WFE refuses, never every file.
+    const scoped = (folders: string) =>
+      toConfig({ ...emptyForm("google"), folders } as ConnectionForm);
+    expect(
+      scoped(
+        "https://drive.google.com/drive/folders/1AbC?usp=sharing\n0ADrv1, 1AbC",
+      ),
+    ).toEqual({
+      google: {
+        serviceAccountKey: "",
+        subject: "",
+        eventDays: 90,
+        driveFolders: { folderIds: ["1AbC", "0ADrv1"] },
+      },
+    });
+    expect(scoped(" \n")).toMatchObject({
+      google: { driveFolders: { folderIds: [] } },
     });
   });
 
@@ -1636,6 +1659,23 @@ describe("credential forms", () => {
       emptyForm("databuddy"),
     );
     expect(databuddyWebsites(" , \n")).toEqual([]);
+  });
+
+  it("reads Drive folder ids from ids and links, each once", () => {
+    expect(
+      driveFolderIds(
+        [
+          "https://drive.google.com/drive/folders/1AbC_d-9?usp=sharing",
+          "https://drive.google.com/drive/u/0/folders/0ADrv1",
+          "https://drive.google.com/open?id=1Open",
+          " 1Bare ,1AbC_d-9",
+          "not a link",
+        ].join("\n"),
+      ),
+    ).toEqual(["1AbC_d-9", "0ADrv1", "1Open", "1Bare", "not", "a", "link"]);
+    expect(driveFolderIds(" , \n")).toEqual([]);
+    expect(driveFolders(null)).toEqual({});
+    expect(driveFolders("")).toEqual({ driveFolders: { folderIds: [] } });
     expect(hasCredential(emptyForm("databuddy"))).toBe(false);
     expect(
       hasCredential({
@@ -3142,10 +3182,20 @@ describe("editing a stored connector", () => {
       serviceAccountKey: "",
       subject: "ada@example.com",
       eventDays: "14",
+      folders: null,
     });
     expect(formFromConfig("google", { google: {} })).toEqual(
       emptyForm("google"),
     );
+    // An edit keeps the folders, one per line; a scope stored empty stays one.
+    expect(
+      formFromConfig("google", {
+        google: { driveFolders: { folderIds: ["1AbC", "0ADrv1"] } },
+      }),
+    ).toMatchObject({ folders: "1AbC\n0ADrv1" });
+    expect(
+      formFromConfig("google", { google: { driveFolders: {} } }),
+    ).toMatchObject({ folders: "" });
     // Another kind's config is not this form's.
     expect(formFromConfig("granola", { calcom: { apiKey: "" } })).toEqual(
       emptyForm("granola"),
@@ -4001,8 +4051,18 @@ describe("signInConfig", () => {
         serviceAccountKey: "{}",
         subject: "admin@example.com",
         eventDays: "30",
+        folders: null,
       }),
     ).toEqual({ google: { eventDays: 30 } });
+    // Its Drive folders go with it.
+    expect(
+      signInConfig({
+        ...emptyForm("google"),
+        folders: "1AbC",
+      } as ConnectionForm),
+    ).toEqual({
+      google: { eventDays: 90, driveFolders: { folderIds: ["1AbC"] } },
+    });
     for (const kind of [
       "linear",
       "calcom",

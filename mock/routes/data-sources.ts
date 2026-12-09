@@ -58,7 +58,11 @@ import { layout, type Listed } from "./data-files";
 //   when its JSON contains "bad"; a subject containing "member" is no
 //   admin (users can't be read), one containing "nobody" is no user, and a
 //   key whose client_email contains "nocalendar" wasn't delegated
-//   Calendar's scope (calendars and their events can't be read). A
+//   Calendar's scope (calendars and their events can't be read). Its Drive
+//   holds the folders Sales (Deals under it) and Board in My Drive and the
+//   shared drive Legal (`googleFolders`): Only these Drive folders keeps
+//   the files of the folders named and those under them, and a folder id
+//   containing "denied" is one the user can't read, which fails the test. A
 //   Databuddy key reads the websites web_acme and web_docs; one containing
 //   "nocustom" lacks website permission, so custom_events,
 //   custom_events_daily, custom_event_occurrences and profiles can't be
@@ -1562,6 +1566,34 @@ const GOOGLE_DOC_NAMES = [
   "Umbrella Holdings call notes",
   "Engineering principles",
 ];
+// The Drive folders the mock's files are in, by id, with each one's parent:
+// in My Drive, Sales, with Deals under it, and Board; and the shared drive
+// Legal, whose id is its top folder's. The Docs are in Sales, Deals and
+// Board in turn, the transcripts in Deals and the PDFs at Legal's top.
+const GOOGLE_SALES = "1mockFolderSalesaBcDeFgHiJkLmNoPq",
+  GOOGLE_DEALS = "1mockFolderDealsaBcDeFgHiJkLmNoPq",
+  GOOGLE_BOARD = "1mockFolderBoardaBcDeFgHiJkLmNoPq",
+  GOOGLE_LEGAL = "0AmockDriveLegalUk9PVA";
+const googleFolders: Record<string, string> = {
+  [GOOGLE_SALES]: "",
+  [GOOGLE_DEALS]: GOOGLE_SALES,
+  [GOOGLE_BOARD]: "",
+};
+
+/**
+ * Whether a Google Workspace connection reads the files of `folder`: every
+ * folder without a folder scope, else a chosen one and every folder under
+ * one, as google.go's scope keeps them.
+ */
+function googleKeeps(s: { driveFolders?: { folderIds?: string[] } }) {
+  const chosen = s.driveFolders && new Set(s.driveFolders.folderIds || []);
+  return (folder: string) => {
+    for (let at = folder; at; at = googleFolders[at] || "")
+      if (!chosen || chosen.has(at)) return true;
+    return false;
+  };
+}
+
 // The Docs in Drive, newest change first, each owned by one of the people
 // ("ada@example.com").
 const googleDocs = GOOGLE_DOC_NAMES.map((name, i) => {
@@ -1569,6 +1601,7 @@ const googleDocs = GOOGLE_DOC_NAMES.map((name, i) => {
   return {
     id,
     name,
+    folder: [GOOGLE_SALES, GOOGLE_DEALS, GOOGLE_BOARD][i % 3]!,
     // Its webViewLink.
     link: `https://docs.google.com/document/d/${id}/edit?usp=drivesdk`,
     owner: `${PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!.split(" ")[0]!.toLowerCase()}@example.com`,
@@ -1619,6 +1652,7 @@ const googleTranscripts = [
   return {
     ...t,
     id,
+    folder: GOOGLE_DEALS,
     link: `https://drive.google.com/file/d/${id}/view?usp=drivesdk`,
     owner: "ada@example.com",
     modifiedAt: new Date(
@@ -1660,6 +1694,7 @@ const googlePdfs = [
   return {
     ...p,
     id,
+    folder: GOOGLE_LEGAL,
     link: `https://drive.google.com/file/d/${id}/view?usp=drivesdk`,
     owner: "ada@example.com",
     modifiedAt: new Date(
@@ -3686,72 +3721,77 @@ export function documentStreams(
         })),
       },
     ];
-  if ("google" in s)
+  if ("google" in s) {
+    const keeps = googleKeeps(s.google);
     return [
       {
         stream: googleStream,
-        documents: googleDocs.map((d) => ({
-          externalId: d.id,
-          // google.go's version: "1|", the Doc's modified time as Drive
-          // gives it, Drive's version, then 16 hex digits of a hash of what
-          // the document shows beside the export (its name, owner and link).
-          version: `1|${d.modifiedAt}|${d.driveVersion}|${sha(`${d.name}\0${d.owner}\0${d.link}`, 16)}`,
-          at: d.modifiedAt,
-          title: d.name,
-          url: d.link,
-          text: [
-            `# ${d.name}`,
-            "",
-            `Owner: ${d.owner}`,
-            `Last modified: ${d.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-            `File id: ${d.id}`,
-            "",
-            "## Summary",
-            "",
-            "Written for the team, to read before the next review.",
-            "",
-            "## Next steps",
-            "",
-            "- Review by Friday",
-            "- Share with the account owners",
-            "",
-          ].join("\n"),
-        })),
+        documents: googleDocs
+          .filter((d) => keeps(d.folder))
+          .map((d) => ({
+            externalId: d.id,
+            // google.go's version: "1|", the Doc's modified time as Drive
+            // gives it, Drive's version, then 16 hex digits of a hash of what
+            // the document shows beside the export (its name, owner and link).
+            version: `1|${d.modifiedAt}|${d.driveVersion}|${sha(`${d.name}\0${d.owner}\0${d.link}`, 16)}`,
+            at: d.modifiedAt,
+            title: d.name,
+            url: d.link,
+            text: [
+              `# ${d.name}`,
+              "",
+              `Owner: ${d.owner}`,
+              `Last modified: ${d.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${d.id}`,
+              "",
+              "## Summary",
+              "",
+              "Written for the team, to read before the next review.",
+              "",
+              "## Next steps",
+              "",
+              "- Review by Friday",
+              "- Share with the account owners",
+              "",
+            ].join("\n"),
+          })),
       },
       {
         stream: googleTranscriptStream,
-        documents: googleTranscripts.map((t) => ({
-          externalId: t.id,
-          // As a Doc's: "1|", the file's modified time, Drive's version and
-          // a hash of its name, owner and link.
-          version: `1|${t.modifiedAt}|${t.driveVersion}|${sha(`${t.name}\0${t.owner}\0${t.link}`, 16)}`,
-          at: t.modifiedAt,
-          title: t.name,
-          url: t.link,
-          // The file as Drive holds it, with google.go's note
-          // (transcript.WithNote) after its header.
-          text: [
-            "WEBVTT",
-            "",
-            "NOTE",
-            t.name,
-            `Owner: ${t.owner}`,
-            `Last modified: ${t.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-            `File id: ${t.id}`,
-            "",
-            ...t.turns.flatMap(([speaker, words], j) => [
-              `${j + 1}`,
-              `00:00:${String(j * 7 + 2).padStart(2, "0")}.000 --> 00:00:${String(j * 7 + 8).padStart(2, "0")}.000`,
-              `<v ${speaker}>${words}</v>`,
+        documents: googleTranscripts
+          .filter((t) => keeps(t.folder))
+          .map((t) => ({
+            externalId: t.id,
+            // As a Doc's: "1|", the file's modified time, Drive's version and
+            // a hash of its name, owner and link.
+            version: `1|${t.modifiedAt}|${t.driveVersion}|${sha(`${t.name}\0${t.owner}\0${t.link}`, 16)}`,
+            at: t.modifiedAt,
+            title: t.name,
+            url: t.link,
+            // The file as Drive holds it, with google.go's note
+            // (transcript.WithNote) after its header.
+            text: [
+              "WEBVTT",
               "",
-            ]),
-          ].join("\n"),
-        })),
+              "NOTE",
+              t.name,
+              `Owner: ${t.owner}`,
+              `Last modified: ${t.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${t.id}`,
+              "",
+              ...t.turns.flatMap(([speaker, words], j) => [
+                `${j + 1}`,
+                `00:00:${String(j * 7 + 2).padStart(2, "0")}.000 --> 00:00:${String(j * 7 + 8).padStart(2, "0")}.000`,
+                `<v ${speaker}>${words}</v>`,
+                "",
+              ]),
+            ].join("\n"),
+          })),
       },
       {
         stream: googlePdfStream,
         documents: googlePdfs
-          .filter((p) => !p.withheld)
+          .filter((p) => !p.withheld && keeps(p.folder))
           .map((p) => {
             const edited = p.name.includes("edited"),
               at = edited ? syncedAt : p.modifiedAt;
@@ -3773,6 +3813,7 @@ export function documentStreams(
           }),
       },
     ];
+  }
   if ("attio" in s) {
     const held = attioScopes(src.secret);
     return [
@@ -7416,6 +7457,27 @@ export function prepare(
       return { kind, settings: { notion: {} }, secret: token, workspaceId };
     }
     case "google": {
+      // Drive folders, as google.go's googleFolderIDs takes them: set, even
+      // empty, it is a scope of 1 to 50 Drive ids, trimmed, each once.
+      let driveFolders: { folderIds: string[] } | undefined;
+      if (raw.driveFolders) {
+        const ids: string[] = [];
+        for (const typed of (raw.driveFolders.folderIds || []) as string[]) {
+          const id = String(typed).trim();
+          if (!/^[A-Za-z0-9_-]{1,128}$/.test(id))
+            return invalid(
+              `a Drive folder is named by its id, the part of its link after /folders/: ${JSON.stringify(id)} is not one`,
+            );
+          if (!ids.includes(id)) ids.push(id);
+        }
+        if (!ids.length)
+          return invalid(
+            "choose at least one Drive folder, or leave the folders out to read every file the user can open",
+          );
+        if (ids.length > 50) return invalid("choose at most 50 Drive folders");
+        driveFolders = { folderIds: ids };
+      }
+      const scope = driveFolders ? { driveFolders } : {};
       // Signed in, it reads as the person who signed in: no service account,
       // and a subject is refused (a blank one is none).
       if (signIn) {
@@ -7426,7 +7488,7 @@ export function prepare(
         const eventDays = raw.eventDays || 90;
         if (eventDays < 1 || eventDays > 365)
           return invalid("keep 1 to 365 days of past events");
-        return signedIn(kind, { google: { eventDays } }, workspaceId);
+        return signedIn(kind, { google: { eventDays, ...scope } }, workspaceId);
       }
       const key = String(raw.serviceAccountKey || "").trim();
       if (!serviceAccount(key))
@@ -7441,7 +7503,7 @@ export function prepare(
         return invalid("keep 1 to 365 days of past events");
       return {
         kind,
-        settings: { google: { subject, eventDays } },
+        settings: { google: { subject, eventDays, ...scope } },
         secret: key,
         workspaceId,
       };
@@ -8282,6 +8344,16 @@ export function discover(
       return refused(
         `Google has no user ${subject}, or the service account may not act as them; check the email`,
       );
+    // A Drive folder whose id contains "denied" is one the user can't read.
+    const denied = s.google.driveFolders?.folderIds?.find((id) =>
+      id.includes("denied"),
+    );
+    if (denied)
+      return refused(
+        src.signIn
+          ? `this sign-in cannot read Drive folder ${denied} as the signed-in user; check its id and that it is shared with them`
+          : `this service account cannot read Drive folder ${denied} as ${subject}; check its id and that it is shared with them`,
+      );
     const notAdmin = (name: string) =>
         subject.includes("member") && name === "users",
       undelegated = (name: string) =>
@@ -8646,7 +8718,17 @@ export function syncTables(
                 ? { teams: 1, team_members: 4, channels: 2, channel_members: 0 }
                 : {}),
             }
-          : {};
+          : "google" in s && s.google.driveFolders
+            ? {
+                // The kept folders and the Docs, transcripts and PDFs in them.
+                files: [
+                  ...Object.keys(googleFolders),
+                  ...googleDocs.map((d) => d.folder),
+                  ...googleTranscripts.map((t) => t.folder),
+                  ...googlePdfs.map((p) => p.folder),
+                ].filter(googleKeeps(s.google)).length,
+              }
+            : {};
   const written = (found.discovery.tables || [])
     .filter((t) => !chosen || chosen.has(t.name))
     .map((t) => {

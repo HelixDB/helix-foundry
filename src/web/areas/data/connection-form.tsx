@@ -36,6 +36,7 @@ import {
   SLACK_APP_HISTORY_DAYS,
   cdcMethod,
   detectProvider,
+  driveFolders,
   emptyForm,
   formFromConfig,
   formatBytes,
@@ -109,7 +110,9 @@ import {
 //
 // A Google Workspace key is a service account's JSON key, pasted whole:
 // write-only like every credential, so an edit that leaves it blank keeps
-// the stored one. A Notion test lists each shared database as a table of
+// the stored one. Only these Drive folders keeps Drive's files to the
+// folders named (links or ids) and those under them; changing them reads
+// Drive in full again, which the form says. A Notion test lists each shared database as a table of
 // its own, with its columns and first rows.
 //
 // A kind that connects by signing in at its provider (`signIn`, hosted:
@@ -117,7 +120,7 @@ import {
 // Workspace, Attio and HubSpot) offers Connect with <provider> in place of its credential,
 // with the settings the sign-in can't stand for above it (signInConfig:
 // GitHub's repositories and review history, Slack's history, PostHog's
-// project and event history, Google's event history), sent
+// project and event history, Google's event history and Drive folders), sent
 // without a credential; the kind's own link ("Use a bot token instead",
 // keyInstead) opens the credential's form, which PostHog's EU Cloud and
 // self-hosted keep (Pipes' PostHog signs in to US Cloud only). One click starts the sign-in and leaves for the provider, which
@@ -508,6 +511,18 @@ export function ConnectionForm({
         ? !("oauth" in storedDatabricks) ||
           storedDatabricks.oauth.clientId !== form.clientId.trim()
         : !("token" in storedDatabricks));
+  // An edit that changes the Drive folders reads Drive in full again.
+  const storedFolders =
+      stored && "google" in stored ? stored.google.driveFolders : undefined,
+    refolders =
+      editing &&
+      form.kind === "google" &&
+      JSON.stringify(driveFolders(form.folders)) !==
+        JSON.stringify(
+          storedFolders
+            ? { driveFolders: { folderIds: storedFolders.folderIds || [] } }
+            : {},
+        );
   const credentialRequired =
       !editing || (form.kind === "slack" && storedApp) || databricksMoved,
     // A role can't be tested where role access is off.
@@ -823,6 +838,53 @@ export function ConnectionForm({
                 onChange={(e) => update("eventDays", e.target.value)}
               />
             </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.folders !== null}
+                  onChange={(e) =>
+                    change({
+                      folders: e.target.checked ? "" : null,
+                    } as Partial<Form>)
+                  }
+                />
+                <span>
+                  Only these Drive folders
+                  <small>
+                    Reads the files in the folders you name and every folder
+                    under them, and only their Docs, transcripts and PDFs. Leave
+                    it off to read every file {noKey ? "you" : "that user"} can
+                    open. Calendar and the Directory are read either way.
+                  </small>
+                </span>
+              </label>
+            </div>
+            {form.folders !== null && (
+              <label className="span2">
+                Drive folders
+                <textarea
+                  required
+                  spellCheck={false}
+                  placeholder={
+                    "https://drive.google.com/drive/folders/1AbC…\n1XyZ…"
+                  }
+                  value={form.folders}
+                  onChange={(e) => update("folders", e.target.value)}
+                />
+                <small className="muted">
+                  Each folder’s link, or its id (what follows /folders/ in it),
+                  one per line, up to 50. A shared drive’s link reads the whole
+                  drive.
+                </small>
+              </label>
+            )}
+            {refolders && (
+              <p className="span2 muted small" role="status">
+                Saving reads Drive again in full: files outside the folders, and
+                their documents, leave this connection.
+              </p>
+            )}
           </>
         )}
         {form.kind === "databuddy" && (
