@@ -2057,7 +2057,7 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
   const gate = addData(page).getByRole("note");
   await expect(gate).toContainText("PostgreSQL connections need Foundry Pro");
   await expect(gate).toContainText(
-    "Pro adds PostgreSQL, MySQL and S3 to Globex",
+    "Pro adds database, warehouse and storage connections to Globex",
   );
   await expect(
     gate.getByRole("link", { name: "Upgrade to Pro" }),
