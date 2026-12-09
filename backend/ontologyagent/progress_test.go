@@ -42,7 +42,7 @@ func ExampleProgress_Continues() {
 	stop := p.Stop(Usage{USD: 4})
 	stopped := p.Stopped(time.Time{}, stop, 12, true)
 	next := NewProgress(Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 2400}, nil, stopped.Resume, stopped.Continues)
-	fmt.Println(stop, p.Continues(stop), p.Continues(model.GenerationStopUSD), next.TurnLimits())
+	fmt.Println(stop, p.Continues(time.Time{}, stop), p.Continues(time.Time{}, model.GenerationStopUSD), next.TurnLimits())
 	// Output: wall true false {6 199 2400}
 }
 
@@ -97,8 +97,8 @@ func TestProgress(t *testing.T) {
 		}
 	})
 
-	// Steps and spend add to what the turns before spent; time is the
-	// turn's own, from its start.
+	// Steps and spend add to what the turns before spent, and so does
+	// time, from the turn's start.
 	t.Run("steps, spend and time", func(t *testing.T) {
 		p := NewProgress(limits, nil, &model.OntologyGenerationResume{Steps: 5, USD: 2}, 1)
 		if got := p.TurnLimits(); got != (Limits{MaxUSD: 8, MaxSteps: 15, MaxWallSecs: 1000}) {
@@ -117,6 +117,31 @@ func TestProgress(t *testing.T) {
 		}
 		// What the turns before spent past the caps leaves the turn none.
 		if got := NewProgress(limits, nil, &model.OntologyGenerationResume{Steps: 30, USD: 12}, 2).TurnLimits(); got.MaxSteps != 0 || got.MaxUSD != 0 {
+			t.Fatalf("turn limits = %+v", got)
+		}
+	})
+
+	// A generation's turns share its time: a continue runs for what the
+	// turns before left, and only while a tenth of it is left.
+	t.Run("the turns share the generation's time", func(t *testing.T) {
+		p := NewProgress(limits, nil, &model.OntologyGenerationResume{Steps: 5, USD: 2, WallSecs: 600}, 1)
+		if got := p.TurnLimits(); got != (Limits{MaxUSD: 8, MaxSteps: 15, MaxWallSecs: 400}) {
+			t.Fatalf("turn limits = %+v", got)
+		}
+		p.Start(start)
+		if v := p.View(start.Add(100 * time.Second)); v.ElapsedSecs != 700 || v.MaxWallSecs != 1000 {
+			t.Fatalf("view = %+v", v)
+		}
+		if !p.Continues(start.Add(300*time.Second), model.GenerationStopContext) {
+			t.Fatal("a tenth of the time left isn't continued")
+		}
+		if p.Continues(start.Add(301*time.Second), model.GenerationStopContext) {
+			t.Fatal("less than a tenth of the time left is continued")
+		}
+		if r := p.Stopped(start.Add(400*time.Second), model.GenerationStopWall, 3, false).Resume; r.WallSecs != 1000 {
+			t.Fatalf("resume = %+v", r)
+		}
+		if got := NewProgress(limits, nil, &model.OntologyGenerationResume{WallSecs: 1200}, 2).TurnLimits(); got.MaxWallSecs != 0 {
 			t.Fatalf("turn limits = %+v", got)
 		}
 	})
@@ -144,8 +169,8 @@ func TestProgress(t *testing.T) {
 		for range 15 {
 			p.Event(json.RawMessage(`{"event":"warning","text":"the model call failed: unavailable (transport error: connect)"}`))
 		}
-		if stop := p.Stop(Usage{USD: 2}); stop != model.GenerationStopSteps || p.Continues(stop) {
-			t.Fatalf("stop %s, continues %v", stop, p.Continues(stop))
+		if stop := p.Stop(Usage{USD: 2}); stop != model.GenerationStopSteps || p.Continues(start, stop) {
+			t.Fatalf("stop %s, continues %v", stop, p.Continues(start, stop))
 		}
 	})
 
@@ -204,12 +229,12 @@ func TestProgress(t *testing.T) {
 			"few steps left":             {fresh(19, 1, "the conversation filled the context window; `continue` resumes in a fresh one"), model.GenerationStopContext, false},
 		} {
 			stop := c.p.Stop(Usage{USD: c.p.usd})
-			if stop != c.stop || c.p.Continues(stop) != c.cont {
-				t.Errorf("%s: stop %s continues %v, want %s %v", name, stop, c.p.Continues(stop), c.stop, c.cont)
+			if stop != c.stop || c.p.Continues(start, stop) != c.cont {
+				t.Errorf("%s: stop %s continues %v, want %s %v", name, stop, c.p.Continues(start, stop), c.stop, c.cont)
 			}
 		}
 		// At most MaxContinues.
-		if NewProgress(limits, nil, nil, MaxContinues).Continues(model.GenerationStopWall) {
+		if NewProgress(limits, nil, nil, MaxContinues).Continues(start, model.GenerationStopWall) {
 			t.Error("continued past MaxContinues")
 		}
 		stopped := fresh(3, 1).Stopped(start, model.GenerationStopWall, 9, true)

@@ -378,15 +378,16 @@ const minutes = (secs: number) => Math.ceil(secs / 60);
 
 /**
  * What the agent has used against its caps, as a page's key-values: its
- * steps, the tables it has looked at, its spend, the current turn's time
- * and, once it has, how often it continued. A cap no worker has reported
+ * steps, the tables it has looked at, its spend, its time (every turn's,
+ * which share the generation's cap) and, once it has, how often it
+ * continued. A cap no worker has reported
  * yet (a continue still queued carries none) leaves the count alone.
  *
  * @example
  * agentStats({ steps: 42, maxSteps: 200, usd: 1.2, maxUsd: 10,
  *   elapsedSecs: 700, maxWallSecs: 2400, tablesRead: 3, tables: 5 })
  * // Steps "42 of 200", Tables read "3 of 5", Spend "$1.20 of $10.00",
- * // This turn "12 of 40 min"
+ * // Time "12 of 40 min"
  */
 export function agentStats(
   p: OntologyGenerationProgress,
@@ -406,7 +407,7 @@ export function agentStats(
       value: of(dollars(p.usd || 0), p.maxUsd, dollars(p.maxUsd || 0)),
     },
     {
-      label: "This turn",
+      label: "Time",
       value: `${of(`${minutes(p.elapsedSecs || 0)}`, p.maxWallSecs, `${minutes(p.maxWallSecs || 0)}`)} min`,
     },
     ...(p.continues

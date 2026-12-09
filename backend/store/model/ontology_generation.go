@@ -127,16 +127,17 @@ const (
 )
 
 // OntologyGenerationProgress is what a generation's turns have done, as the
-// worker summarizes the agent's events every few seconds. Steps and USD
-// count every turn of the generation, against its caps; ElapsedSecs is the
-// turn's own, against the turn's time cap. Stored as its JSON.
+// worker summarizes the agent's events every few seconds. Steps, USD and
+// ElapsedSecs count every turn of the generation, against its caps (the
+// time cap the generation's, which its turns share). Stored as its JSON.
 type OntologyGenerationProgress struct {
 	Phase    OntologyGenerationPhase `json:"phase"`
 	Steps    uint32                  `json:"steps"`
 	MaxSteps uint32                  `json:"max_steps"`
 	USD      float64                 `json:"usd"`
 	MaxUSD   float64                 `json:"max_usd"`
-	// ElapsedSecs is how long the turn has run; 0 while preparing.
+	// ElapsedSecs is how long the generation's turns have run, the current
+	// one's so far included; a first turn's 0 while preparing.
 	ElapsedSecs uint64 `json:"elapsed_secs"`
 	MaxWallSecs uint64 `json:"max_wall_secs"`
 	// TablesRead are how many of Tables, the tables and table files the
@@ -165,6 +166,8 @@ type OntologyGenerationResume struct {
 	DraftRev uint64  `json:"draft_rev"`
 	Steps    uint32  `json:"steps"`
 	USD      float64 `json:"usd"`
+	// WallSecs is how long the turns before ran.
+	WallSecs uint64 `json:"wall_secs,omitempty"`
 	// Read are the source ids of the tables the turns before read.
 	Read []string `json:"read"`
 }

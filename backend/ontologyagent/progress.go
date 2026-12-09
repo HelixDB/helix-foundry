@@ -64,9 +64,9 @@ var toolPhases = map[string]model.OntologyGenerationPhase{
 var tableTools = []string{"describe", "sample_rows", "profile_columns", "check_key", "check_join"}
 
 // Progress summarizes one turn's events as the generation's progress: its
-// steps and spend added to what the turns before spent (Resume), against
-// the generation's caps; its time against the turn's own cap; the tables it
-// read. Not safe for concurrent use: its caller serializes the turn's
+// steps, spend and time added to what the turns before spent (Resume),
+// against the generation's caps, so continues never run a generation past
+// its time cap either; the tables it read. Not safe for concurrent use: its caller serializes the turn's
 // events and the views it reports.
 //
 // Steps bound the engine's count from above, since the contract's events
@@ -99,6 +99,7 @@ func NewProgress(limits Limits, tables []string, before *model.OntologyGeneratio
 		p.before = *before
 		p.turn.MaxUSD = max(limits.MaxUSD-before.USD, 0)
 		p.turn.MaxSteps = limits.MaxSteps - min(before.Steps, limits.MaxSteps)
+		p.turn.MaxWallSecs = limits.MaxWallSecs - min(before.WallSecs, limits.MaxWallSecs)
 	}
 	for _, id := range p.before.Read {
 		p.read[id] = true
@@ -121,7 +122,7 @@ func (p *Progress) SetTables(tables []string) {
 func (p *Progress) Ended(usage Usage) { p.usd = usage.USD }
 
 // TurnLimits are the turn's caps: the generation's less what the turns
-// before spent; the time cap is each turn's own.
+// before spent, time included.
 func (p *Progress) TurnLimits() Limits { return p.turn }
 
 // Start marks the turn's call as started at now.
@@ -181,7 +182,7 @@ func (p *Progress) View(now time.Time) model.OntologyGenerationProgress {
 	running := !p.started.IsZero()
 	return model.OntologyGenerationProgress{
 		Phase: p.phase, Steps: p.before.Steps + p.steps, MaxSteps: p.limits.MaxSteps, USD: p.before.USD + p.usd, MaxUSD: p.limits.MaxUSD,
-		ElapsedSecs: uint64(elapsed / time.Second), MaxWallSecs: p.limits.MaxWallSecs, TablesRead: len(p.read), Tables: len(p.tables),
+		ElapsedSecs: p.before.WallSecs + uint64(elapsed/time.Second), MaxWallSecs: p.limits.MaxWallSecs, TablesRead: len(p.read), Tables: len(p.tables),
 		Continues: p.continues, MaxContinues: MaxContinues, UpdatedAt: now.UTC(),
 		WrappingUp: running && (p.steps+2 >= p.turn.MaxSteps || p.turn.MaxSteps-min(p.steps, p.turn.MaxSteps) <= wrapUpSteps ||
 			p.usd >= p.turn.MaxUSD*softCap || elapsed.Seconds() >= float64(p.turn.MaxWallSecs)*softCap),
@@ -208,13 +209,14 @@ func (p *Progress) Stop(usage Usage) model.OntologyGenerationStop {
 	return model.GenerationStopWall
 }
 
-// Continues reports whether a turn that stopped with stop is continued: not
-// at the spending cap, within MaxContinues, and with a tenth of the
-// generation's spend and steps left for the next turn.
-func (p *Progress) Continues(stop model.OntologyGenerationStop) bool {
-	view := p.View(p.started)
+// Continues reports whether a turn that stopped with stop at now is
+// continued: not at the spending cap, within MaxContinues, and with a tenth
+// of the generation's spend, steps and time left for the next turn.
+func (p *Progress) Continues(now time.Time, stop model.OntologyGenerationStop) bool {
+	view := p.View(now)
 	return stop != model.GenerationStopUSD && p.continues < MaxContinues &&
-		p.limits.MaxUSD-view.USD >= p.limits.MaxUSD/10 && view.Steps+p.limits.MaxSteps/10 <= p.limits.MaxSteps
+		p.limits.MaxUSD-view.USD >= p.limits.MaxUSD/10 && view.Steps+p.limits.MaxSteps/10 <= p.limits.MaxSteps &&
+		view.ElapsedSecs+p.limits.MaxWallSecs/10 <= p.limits.MaxWallSecs
 }
 
 // Stopped is the progress at now of a turn that stopped with stop at draft
@@ -230,6 +232,6 @@ func (p *Progress) Stopped(now time.Time, stop model.OntologyGenerationStop, rev
 	if read == nil {
 		read = []string{}
 	}
-	view.Resume = &model.OntologyGenerationResume{DraftRev: rev, Steps: view.Steps, USD: view.USD, Read: read}
+	view.Resume = &model.OntologyGenerationResume{DraftRev: rev, Steps: view.Steps, USD: view.USD, WallSecs: view.ElapsedSecs, Read: read}
 	return view
 }

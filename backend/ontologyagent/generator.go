@@ -312,7 +312,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		}
 		before = resume
 		if before == nil && p.Continues > 0 {
-			before = &model.OntologyGenerationResume{Steps: p.Steps, USD: p.USD}
+			before = &model.OntologyGenerationResume{Steps: p.Steps, USD: p.USD, WallSecs: p.ElapsedSecs}
 		}
 	}
 	tables := make([]string, 0, len(gen.Input.Tables)+len(gen.Input.Documents))
@@ -392,7 +392,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 
 	var events int
 	var spent Usage
-	turnCtx, cancelTurn := context.WithTimeout(ctx, time.Duration(g.Limits.MaxWallSecs)*time.Second+TurnTail)
+	turnCtx, cancelTurn := context.WithTimeout(ctx, time.Duration(progress.TurnLimits().MaxWallSecs)*time.Second+TurnTail)
 	defer cancelTurn()
 	// The stream's events move the progress and a ticker reports it, so a
 	// long model call, which sends none, still moves its time on; mu
@@ -454,7 +454,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	// held with where to resume, while Continues allows and the state fits;
 	// otherwise not.
 	stopped := func(stop model.OntologyGenerationStop) bool {
-		if len(turn.State) == 0 || len(turn.State) > maxStateBytes || !progress.Continues(stop) {
+		if len(turn.State) == 0 || len(turn.State) > maxStateBytes || !progress.Continues(g.Now(), stop) {
 			return false
 		}
 		p := progress.Stopped(g.Now(), stop, turn.DraftRev, true)
