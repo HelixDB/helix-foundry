@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   DocumentRead,
@@ -46,6 +47,9 @@ import {
   setNameProblem,
   evidenceShapeText,
   failureText,
+  DECISION_CAPS,
+  isTooLarge,
+  tooLargeText,
   fileProblem,
   heldUnnamed,
   nameDecisionText,
@@ -500,6 +504,23 @@ describe("document states", () => {
       "Splitting it into smaller documents helps with each.",
     ])
       expect(tooLarge).toContain(cause);
+    expect(tooLarge).toMatch(/^It is more than a load takes in one document:/);
+    expect(tooLarge).toBe(tooLargeText(1));
+    // A load page's line for several: each of them.
+    expect(tooLargeText(2)).toBe(
+      tooLarge.replace(/^It is/, "Each is"),
+    );
+    // The caps it names are the backend's, so a change there fails here.
+    const caps = readFileSync(
+      new URL("../../backend/store/model/foundry_resends.go", import.meta.url),
+      "utf8",
+    );
+    expect(caps).toMatch(
+      new RegExp(`FoundryExtractKindDecisionsMax += ${DECISION_CAPS.kind}\\n`),
+    );
+    expect(caps).toMatch(
+      new RegExp(`FoundryExtractAllDecisionsMax += ${DECISION_CAPS.all}\\n`),
+    );
     expect(failureText({ code: "too_large" }, { id: "d" })).toBe(tooLarge);
     expect(
       failureText(
@@ -558,6 +579,44 @@ describe("document states", () => {
     expect(failureText({ code: "unsupported" }, pdf(undefined))).toBe(
       "Foundry couldn’t read its text.",
     );
+    // Which documents a load page counts as too large: the load's own
+    // too_large, never a PDF whose read refused it (its read says why).
+    const failed = (
+      d: FoundryDocument,
+      code: "too_large" | "model",
+    ): FoundryDocument => ({
+      ...d,
+      extraction: { status: "failed", error: { code } },
+    });
+    expect(isTooLarge(failed({ id: "d" }, "too_large"))).toBe(true);
+    expect(
+      isTooLarge(
+        failed(
+          pdf({ state: "FOUNDRY_FILE_READ_STATE_READY", pages: 140 }),
+          "too_large",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isTooLarge(
+        failed(
+          pdf({
+            state: "FOUNDRY_FILE_READ_STATE_FAILED",
+            error: { code: "too_large" },
+          }),
+          "too_large",
+        ),
+      ),
+    ).toBe(false);
+    expect(isTooLarge(failed(pdf(undefined), "too_large"))).toBe(false);
+    expect(isTooLarge(failed({ id: "d" }, "model"))).toBe(false);
+    expect(
+      isTooLarge({
+        id: "d",
+        extraction: { status: "extracted", error: { code: "too_large" } },
+      }),
+    ).toBe(false);
+    expect(isTooLarge({ id: "d" })).toBe(false);
     // Any other failure of a PDF is any document's.
     expect(
       failureText(

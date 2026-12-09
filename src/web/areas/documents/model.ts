@@ -15,7 +15,7 @@ import type {
 } from "../../../shared/wfe";
 import { capitalised } from "../../api";
 import type { Status } from "../../kit";
-import { plural } from "../../kit/util";
+import { formatNumber, plural } from "../../kit/util";
 import type { Span } from "../explore/model";
 import { isSampleSet } from "../ontology/sample";
 import { isRecord } from "../../../shared/json";
@@ -624,15 +624,30 @@ export function readsText(
     : `No ontology reads ${setName} yet.`;
 }
 
-// too_large has several causes, and the load records only the code: the
-// engine's (its text past what one read takes, its sections or what the model
-// read from it past what one write stores) and Foundry's own decision caps
-// (FoundryExtractKindDecisionsMax and FoundryExtractAllDecisionsMax in
-// backend/store/model/foundry_resends.go), which count what people decided in
-// the whole ontology, so they depend on the load. Splitting helps with each.
+/**
+ * Foundry's own caps on the decisions people made in an ontology that one
+ * document's read carries: of one kind, and in all. The backend's
+ * FoundryExtractKindDecisionsMax and FoundryExtractAllDecisionsMax
+ * (backend/store/model/foundry_resends.go); they count what people decided
+ * in the whole ontology, so they depend on the load.
+ */
+export const DECISION_CAPS = { kind: 10_000, all: 50_000 } as const;
+
+/**
+ * Why a load found documents too large, for one (`n` 1) or each of `n`.
+ * too_large has several causes, and the load records only the code: the
+ * engine's (its text past what one read takes, its sections or what the
+ * model read from it past what one write stores) and Foundry's decision
+ * caps (DECISION_CAPS). Splitting helps with each.
+ *
+ * @example
+ * tooLargeText(2).startsWith("Each is more than a load takes in one document:"); // true
+ */
+export const tooLargeText = (n = 1) =>
+  `${n === 1 ? "It" : "Each"} is more than a load takes in one document: its text may be too long, its sections or what was read from it more than one write can store, or it may carry too many decisions people made in this ontology, such as names they linked (more than ${formatNumber(DECISION_CAPS.kind)} of a kind, or ${formatNumber(DECISION_CAPS.all)} in all). Splitting it into smaller documents helps with each.`;
+
 const failures: Record<NonNullable<ExtractionError["code"]>, string> = {
-  too_large:
-    "It is more than one read can take: its text may be too long, its sections or what was read from it more than one write can store, or it may carry too many decisions people made in this ontology, such as names they linked (more than 10,000 of a kind, or 50,000 in all). Splitting it into smaller documents helps with each.",
+  too_large: tooLargeText(),
   unsupported: "Ontologies don’t read its format yet.",
   model: "The model couldn’t read it.",
   store: "The database couldn’t store what was read.",
@@ -664,6 +679,27 @@ const rereads = new Set([
   "rate_limited",
   "timeout",
 ]);
+// The read of PDF `d` that says why a load failed it: a load records a PDF
+// whose text couldn't be read (or wasn't yet) with its read's code; one whose
+// text was read and that a load found too large is any document's.
+function pdfReadBehind(error?: ExtractionError | null, d?: FoundryDocument) {
+  const read = d && readKindOf(d) === "pdf" ? fileRead(d) : undefined;
+  return read &&
+    (error?.code === "unsupported" ||
+      (error?.code === "too_large" && read.state !== "ready"))
+    ? read
+    : undefined;
+}
+
+/**
+ * Whether the current load found `d` too large for one document's read
+ * (tooLargeText), not a PDF whose read refused it, which its read says.
+ */
+export const isTooLarge = (d: FoundryDocument) =>
+  d.extraction?.status === "failed" &&
+  d.extraction.error?.code === "too_large" &&
+  !pdfReadBehind(d.extraction.error, d);
+
 /**
  * Why reading a document failed, in a sentence, and whether a load retries
  * it. A load records a PDF whose text couldn't be read with its read's code
@@ -683,19 +719,16 @@ export function failureText(
   error?: ExtractionError | null,
   d?: FoundryDocument,
 ) {
-  const pdf = d && readKindOf(d) === "pdf" ? fileRead(d) : undefined,
-    read =
-      pdf?.state === "ready" && error?.code === "too_large" ? undefined : pdf;
-  const why =
-    read && (error?.code === "unsupported" || error?.code === "too_large")
-      ? read.state === "failed"
-        ? read.message
-        : read.state === "ready"
-          ? "Its text wasn’t read when this load ran. The next load reads it."
-          : "Foundry couldn’t read its text."
-      : error?.code === "model" && error.modelFailure
-        ? modelFailures[error.modelFailure] || failures.model
-        : failures[error?.code || "model"] || failures.model;
+  const read = pdfReadBehind(error, d);
+  const why = read
+    ? read.state === "failed"
+      ? read.message
+      : read.state === "ready"
+        ? "Its text wasn’t read when this load ran. The next load reads it."
+        : "Foundry couldn’t read its text."
+    : error?.code === "model" && error.modelFailure
+      ? modelFailures[error.modelFailure] || failures.model
+      : failures[error?.code || "model"] || failures.model;
   if (!error?.retryable) return why;
   // One whose class wasn't kept (failed before Foundry kept it) is read
   // again as the passing ones are.
