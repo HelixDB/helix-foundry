@@ -263,6 +263,21 @@ WHERE connector_id=? AND table_name=?`, syncID, reconciled, connectorID, table)
 	})
 }
 
+// OweConnectorTableReconcile records that a sync kept the table's snapshot
+// while its connector's change cursor moved on, so the snapshot no longer
+// follows the cursor: it clears reconciled_at, and the next sync reads the
+// table in full. Only while workerID still holds syncID's lease
+// (ErrNotFound otherwise); the snapshot and its sync stay as they are.
+func (s *mysqlDB) OweConnectorTableReconcile(ctx context.Context, connectorID, table, syncID, workerID string) error {
+	return s.withConnectorSyncLease(ctx, syncID, workerID, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_tables SET reconciled_at=NULL
+WHERE connector_id=? AND table_name=?`, connectorID, table); err != nil {
+			return fmt.Errorf("owe connector table %s a reconcile: %w", table, err)
+		}
+		return nil
+	})
+}
+
 func insertChangeBatch(ctx context.Context, tx *sql.Tx, b *model.ConnectorChangeBatch) error {
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO connector_change_batches

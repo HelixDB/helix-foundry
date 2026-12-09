@@ -397,6 +397,30 @@ func TestConnectorChangeBatches(t *testing.T) {
 		assert.Empty(t, replaced)
 	})
 
+	// A table a sync kept while the cursor moved on is read in full next;
+	// its snapshot and the sync that wrote it stay.
+	t.Run("owes a kept table a reconcile", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		first := claim(t, db, "s1")
+		reconciled := time.Now()
+		written := table(first, "a")
+		written.ReconciledAt = &reconciled
+		require.NoError(t, db.UpsertConnectorTable(ctx, written, nil, "w1"))
+		finish(t, db, first)
+		second := claim(t, db, "s2")
+		assert.ErrorIs(t, db.OweConnectorTableReconcile(ctx, connectorID, "customers", second.ID, "w2"), store.ErrNotFound)
+		tables, err := db.ListConnectorTables(ctx, workspaceID, connectorID)
+		require.NoError(t, err)
+		require.NotNil(t, tables[0].ReconciledAt, "a worker without the lease changed nothing")
+		require.NoError(t, db.OweConnectorTableReconcile(ctx, connectorID, "customers", second.ID, "w1"))
+		tables, err = db.ListConnectorTables(ctx, workspaceID, connectorID)
+		require.NoError(t, err)
+		assert.Nil(t, tables[0].ReconciledAt)
+		assert.Equal(t, "ws/customers/a", tables[0].S3Key)
+		assert.Equal(t, first.ID, tables[0].SyncID)
+	})
+
 	// A dropped table keeps its batches until they expire; choosing it again
 	// must not reuse their numbers, or every sync of it fails on the unique key.
 	t.Run("numbers a table chosen again after the batches it left", func(t *testing.T) {

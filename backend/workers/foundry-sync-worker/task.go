@@ -494,11 +494,17 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	}
 	log.From(ctx).Warn("connector sync attempt failed", "sync", sync.ID, "connector", sync.ConnectorID,
 		"attempt", sync.Attempts, "permanent", failure.Permanent, "err", err)
-	if !failure.Permanent && sync.Attempts < t.cfg.MaxAttempts {
+	// A sync whose tables failed alone published the rest; a retry would
+	// fail those tables again.
+	if !failure.Permanent && !failure.TablesFailed && sync.Attempts < t.cfg.MaxAttempts {
 		retryAt := t.now().Add(time.Minute << (sync.Attempts - 1))
 		return model.ConnectorSyncOutcome{RetryAt: &retryAt, Error: failure.Message}
 	}
 	message := failure.Message
+	gaveUp := fmt.Sprintf("%s (gave up after %d attempts)", failure.Message, sync.Attempts)
+	if failure.TablesFailed {
+		gaveUp = failure.Message
+	}
 	var schedule *model.ConnectorScheduleOutcome
 	switch {
 	case failure.PlanRequired:
@@ -512,10 +518,10 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	case sync.Origin == model.ConnectorSyncEvents || result.PushedConnector:
 		// Arrivals schedule a sync only when none is due: the plan's
 		// interval would hold back what they buffer until then.
-		message = fmt.Sprintf("%s (gave up after %d attempts)", failure.Message, sync.Attempts)
+		message = gaveUp
 		schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedNotBefore{At: t.now().Add(t.spacing.For(max(result.StoredRows, rows)))}}
 	default:
-		message = fmt.Sprintf("%s (gave up after %d attempts)", failure.Message, sync.Attempts)
+		message = gaveUp
 		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 			Generation: result.AccountGeneration}
 	}
