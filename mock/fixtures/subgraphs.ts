@@ -164,8 +164,19 @@ export function seedSubgraphFixture() {
         workspaceId: ws,
         ontologyId: AREAS_ONTOLOGY,
         status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
-        // A revision copies its parent's goal, tables and scope.
-        revision: { parentVersionId: AREAS_WHOLE, dryRun: false, split: true },
+        // A revision copies its parent's goal, tables and scope. Its
+        // result is a split's: nothing found, and its parent's rule counts.
+        revision: {
+          parentVersionId: AREAS_WHOLE,
+          dryRun: false,
+          split: true,
+          resultJson: JSON.stringify({
+            status: "revised",
+            findings: [],
+            cards: [],
+            rules: whole.rules,
+          }),
+        },
         goal,
         tables,
         documentSetIds: [ACME_GENERAL],
