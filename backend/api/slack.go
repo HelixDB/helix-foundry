@@ -66,7 +66,7 @@ const (
 var slackReceived = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "helix_foundry_slack_received_total",
 	Help: "Requests from Slack the API took, by route (events or interactivity) and outcome: queued, duplicate, ignored, " +
-		"unknown_team, uninstalled, stale_uninstall, verification, unverified, malformed, disabled, feed (a channel event: " +
+		"unknown_team, uninstalled, stale_uninstall, user_tokens_revoked, verification, unverified, malformed, disabled, feed (a channel event: " +
 		"helix_foundry_slack_feed_events_total), busy or failed.",
 }, []string{"route", "outcome"})
 
@@ -162,10 +162,32 @@ func (s *Service) receiveSlackEvent(ctx context.Context, body []byte) (*foundryv
 	case slack.Uninstalled:
 		return s.uninstallSlackTeam(ctx, e.TeamID, key, e.EventTime)
 	case slack.TokensRevoked:
-		if !e.Bot {
-			return slackOK(), "ignored", nil // a user's token, which the app never holds
+		if e.Bot {
+			// Every user token goes with the install.
+			return s.uninstallSlackTeam(ctx, e.TeamID, key, e.EventTime)
 		}
-		return s.uninstallSlackTeam(ctx, e.TeamID, key, e.EventTime)
+		if len(e.Users) == 0 {
+			return slackOK(), "ignored", nil
+		}
+		// People's own tokens, of their sign-ins for search: deleted, their
+		// links kept. A Grid user's token may be of another of the org's
+		// workspaces than the install's.
+		install, err := s.deps.DB.GetFoundrySlackInstallByTeam(ctx, e.TeamID)
+		if errors.Is(err, foundrystore.ErrNotFound) && e.EnterpriseID != "" {
+			install, err = s.deps.DB.GetFoundrySlackInstallByEnterprise(ctx, e.EnterpriseID)
+		}
+		switch {
+		case errors.Is(err, foundrystore.ErrNotFound) || errors.Is(err, foundrystore.ErrConflict):
+			return slackOK(), "unknown_team", nil
+		case err != nil:
+			return nil, "", err
+		}
+		deleted, err := s.deps.DB.DeleteFoundrySlackUserTokens(ctx, install.ID, e.Users)
+		if err != nil {
+			return nil, "", err
+		}
+		log.From(ctx).Info("foundry slack user tokens revoked by Slack", "install_id", install.ID, "deleted", deleted)
+		return slackOK(), "user_tokens_revoked", nil
 	case slack.Mention:
 		team, user, at = e.At.TeamID, e.UserID, &e.At
 	case slack.DirectMessage:
@@ -1217,7 +1239,8 @@ func (s *Service) tellSlackLinked(ctx context.Context, install *model.SlackInsta
 }
 
 // DeleteFoundrySlackLink unlinks a Slack user of the workspace's install:
-// the caller's own, or, for an owner or admin, anyone's.
+// the caller's own, or, for an owner or admin, anyone's. The user token of
+// their sign-in for search, if any, is revoked at Slack and deleted with it.
 func (s *Service) DeleteFoundrySlackLink(ctx context.Context, req *foundryv1.DeleteFoundrySlackLinkRequest) (*emptypb.Empty, error) {
 	ws := req.GetWorkspaceId()
 	if ws == "" || !model.ValidSlackID(req.GetSlackUserId()) {
@@ -1246,6 +1269,14 @@ func (s *Service) DeleteFoundrySlackLink(ctx context.Context, req *foundryv1.Del
 		if err := s.requireSlackManager(ctx, ws, userID); err != nil {
 			return nil, err
 		}
+	}
+	// The user token kept under the link goes with it: Slack is asked to
+	// revoke it first, best effort.
+	switch t, err := s.deps.DB.GetFoundrySlackUserToken(ctx, install.ID, link.UserID); {
+	case err == nil && t.SlackUserID == link.SlackUserID:
+		s.revokeSlackUserToken(ctx, t)
+	case err != nil && !errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Errorf(codes.Internal, "read the Slack user token: %v", err)
 	}
 	switch err := s.deps.DB.DeleteFoundrySlackLink(ctx, install.ID, link.SlackUserID); {
 	case errors.Is(err, foundrystore.ErrNotFound):

@@ -1082,6 +1082,57 @@ service FoundryService {
     };
   }
 
+  // A member's own Slack account for Founder's search
+  // (foundry.slack.user_search, hosted only): each member signs in to the
+  // workspace's install with user scopes only, and Founder then searches
+  // Slack live as them, in their own threads, keeping no message text. Every
+  // member calls these for themselves. Where foundry.slack.user_search is off
+  // Start and Finish are FAILED_PRECONDITION FOUNDRY_SLACK_USER_SEARCH_DISABLED;
+  // Get and Delete still answer, so a sign-in kept from before can be seen
+  // and removed.
+  //
+  // The caller's sign-in, and whether the workspace offers one.
+  rpc GetFoundrySlackUserSearch(GetFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/slack/user-search"};
+  }
+  // Starts the caller's sign-in: Slack's page asking for the user scopes
+  // search needs, in the installed Slack workspace, whose state is bound to
+  // the caller and the workspace for ten minutes, once, and returns to the
+  // site's /slack/connected. Signing in again replaces the earlier sign-in.
+  // FAILED_PRECONDITION: FOUNDRY_SLACK_USER_SEARCH_DISABLED,
+  // FOUNDRY_SLACK_APP_NOT_INSTALLED (the workspace has no install of its
+  // own), FOUNDRY_AGENT_DISABLED (Founder is off).
+  rpc StartFoundrySlackUserSearch(StartFoundrySlackUserSearchRequest) returns (StartFoundrySlackUserSearchResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/slack/user-search:start"
+      body: "*"
+    };
+  }
+  // Finishes the caller's sign-in with what Slack returned to the site: the
+  // state must be the caller's, of this workspace, unexpired and unspent
+  // (FOUNDRY_SLACK_CONNECT_EXPIRED). Slack's error in place of a code spends
+  // the state and is FOUNDRY_SLACK_CANCELLED. The sign-in proves who the
+  // caller is in Slack: with no link it links that Slack user to them.
+  // FAILED_PRECONDITION, besides Start's: FOUNDRY_SLACK_REFUSED (Slack
+  // refused the code), FOUNDRY_SLACK_CONNECT_TEAM (another Slack workspace
+  // than the installed one), FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER (a guest, or
+  // someone of another organisation), FOUNDRY_SLACK_SCOPES (no kind of
+  // conversation granted), FOUNDRY_SLACK_USER_TAKEN (the Slack user is
+  // linked to someone else), FOUNDRY_SLACK_LINKED_ELSEWHERE (the caller is
+  // linked to another Slack user). A refused sign-in's token is revoked.
+  rpc FinishFoundrySlackUserSearch(FinishFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/slack/user-search:finish"
+      body: "*"
+    };
+  }
+  // Removes the caller's sign-in: Helix asks Slack to revoke its token, then
+  // deletes it whatever Slack says, keeping the caller's link. NOT_FOUND
+  // without one.
+  rpc DeleteFoundrySlackUserSearch(DeleteFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/slack/user-search"};
+  }
+
   // Helix's Slack relay (foundry.slack.relay), from a standalone install:
   // its owner links it to a Helix workspace, through which Slack reaches it.
   // Hosted Helix serves none of these: FAILED_PRECONDITION
@@ -3290,6 +3341,35 @@ message FoundrySlackLinkResponse {
 message DeleteFoundrySlackLinkRequest {
   string workspace_id = 1;
   string slack_user_id = 2;
+}
+message GetFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
+}
+message FoundrySlackUserSearchResponse {
+  FoundrySlackUserSearch search = 1;
+}
+message StartFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
+}
+message StartFoundrySlackUserSearchResponse {
+  // Slack's page that asks the caller to sign in; it returns to the site's
+  // /slack/connected with a code and the state.
+  string authorize_url = 1;
+}
+message FinishFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
+  // What Slack's return to the site's /slack/connected carried with the
+  // state: a code once the person allowed it, or Slack's error code
+  // (access_denied when they cancelled), which spends the state and is
+  // refused FOUNDRY_SLACK_CANCELLED.
+  oneof answer {
+    string code = 2;
+    string error = 3;
+  }
+  string state = 4;
+}
+message DeleteFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
 }
 message SetFoundrySlackAccessRequest {
   string workspace_id = 1;

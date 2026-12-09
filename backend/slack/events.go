@@ -72,14 +72,16 @@ type Uninstalled struct {
 	EventTime time.Time `json:"event_time"`
 }
 
-// TokensRevoked is tokens_revoked: some of TeamID's tokens were revoked; Bot
-// when the bot's token is among them, and Users the Slack users whose own
-// user tokens are (the people who connected their Slack for search).
+// TokensRevoked is tokens_revoked: some of TeamID's tokens (in the
+// Enterprise Grid org EnterpriseID, "" outside one) were revoked; Bot when
+// the bot's token is among them, and Users the Slack users whose own user
+// tokens are (the people who connected their Slack for search).
 type TokensRevoked struct {
-	TeamID    string    `json:"team_id"`
-	Bot       bool      `json:"bot"`
-	Users     []string  `json:"users,omitempty"`
-	EventTime time.Time `json:"event_time"`
+	TeamID       string    `json:"team_id"`
+	EnterpriseID string    `json:"enterprise_id,omitempty"`
+	Bot          bool      `json:"bot"`
+	Users        []string  `json:"users,omitempty"`
+	EventTime    time.Time `json:"event_time"`
 }
 
 // URLVerification is the handshake Slack sends when the events URL is set:
@@ -264,7 +266,7 @@ func readEvent(ev inner, raw json.RawMessage, team, enterprise string, extShared
 				users = append(users, u)
 			}
 		}
-		return TokensRevoked{TeamID: team, Bot: len(ev.Tokens.Bot) > 0, Users: users, EventTime: at}
+		return TokensRevoked{TeamID: team, EnterpriseID: enterprise, Bot: len(ev.Tokens.Bot) > 0, Users: users, EventTime: at}
 	case "agent_session_stopped":
 		c, ok := conversation()
 		if !ok || !idRE.MatchString(ev.User) {

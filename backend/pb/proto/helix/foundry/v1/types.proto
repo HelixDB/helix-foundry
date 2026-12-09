@@ -4440,6 +4440,42 @@ enum FoundrySlackLinkAccess {
   FOUNDRY_SLACK_LINK_ACCESS_NONE = 3;
 }
 
+// FoundrySlackUserSearch is a member's own Slack sign-in, which Founder
+// searches Slack with as them, live, in their own threads (on the web, and
+// in Slack only in direct messages and its agent view), keeping no message
+// text.
+message FoundrySlackUserSearch {
+  // The workspace offers a sign-in now: foundry.slack.user_search is on,
+  // Founder is, and the workspace has an install of its own.
+  bool available = 1;
+  // The caller has signed in; the rest is unset while not.
+  bool connected = 2;
+  // The Slack user they signed in as, and their name in Slack (empty when
+  // Slack can't say just now).
+  string slack_user_id = 3;
+  string slack_name = 4;
+  // The user scopes Slack granted, which may be fewer than asked.
+  repeated string scopes = 5;
+  // The kinds of conversation those scopes let Founder search.
+  repeated FoundrySlackConversationType conversation_types = 6;
+  // When they last signed in.
+  google.protobuf.Timestamp connected_at = 7;
+}
+
+// FoundrySlackConversationType is a kind of Slack conversation a member's
+// sign-in lets Founder search, each behind a user scope of its own.
+enum FoundrySlackConversationType {
+  FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED = 0;
+  // Public channels (search:read.public).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL = 1;
+  // Private channels they are in (search:read.private).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL = 2;
+  // Group direct messages they are in (search:read.mpim).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM = 3;
+  // Their direct messages (search:read.im).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE = 4;
+}
+
 // FoundrySlackAccessRequest is a Slack user who asked to use a standalone
 // install, until its owner allows them or drops the request.
 message FoundrySlackAccessRequest {

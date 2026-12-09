@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/knadh/koanf/parsers/yaml"
@@ -15,18 +16,21 @@ import (
 
 // The apps are made from the manifests: each asks for exactly the scopes
 // and events the bot needs under its stamp's flags (prod: unmentioned
-// follow-ups on, the data connector off; dev: both on),
-// keeps token rotation and org-wide installs off, and sends Slack's
+// follow-ups on, the data connector off; dev: both on; members' own Slack
+// sign-ins off on both), keeps token rotation and org-wide installs off,
+// returns installs and sign-ins to its stamp's site, and sends Slack's
 // requests to its stamp's door.
 func TestManifests(t *testing.T) {
 	for file, want := range map[string]struct {
-		name, ingest string
-		redirects    []any
-		feed, follow bool
+		name, ingest             string
+		redirects                []any
+		feed, follow, userSearch bool
 	}{
-		"prod.yaml": {name: "Founder", ingest: "https://ingest.helix-db.com", redirects: []any{"https://foundry.helix-db.com/slack/installed"}, follow: true},
+		"prod.yaml": {name: "Founder", ingest: "https://ingest.helix-db.com", redirects: []any{
+			"https://foundry.helix-db.com/slack/installed", "https://foundry.helix-db.com/slack/connected"}, follow: true},
 		"dev.yaml": {name: "Founder (dev)", ingest: "https://ingest.dev.helix-db.com", redirects: []any{
-			"https://dev.foundry.helix-db.com/slack/installed", "https://local.foundry.helix-db.com:3000/slack/installed"}, feed: true, follow: true},
+			"https://dev.foundry.helix-db.com/slack/installed", "https://local.foundry.helix-db.com:3000/slack/installed",
+			"https://dev.foundry.helix-db.com/slack/connected", "https://local.foundry.helix-db.com:3000/slack/connected"}, feed: true, follow: true},
 	} {
 		t.Run(file, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join("manifest", file))
@@ -52,7 +56,12 @@ func TestManifests(t *testing.T) {
 			require.Equal(t, want.name, get("display_information", "name"))
 			scopes, events := slack.Required(want.feed, want.follow)
 			require.Equal(t, sorted(scopes), sorted(strs("oauth_config", "scopes", "bot")))
-			require.Nil(t, get("oauth_config", "scopes", "user"), "no user scopes")
+			// User scopes only where members sign in for Founder's search.
+			if want.userSearch {
+				require.Equal(t, sorted(slack.UserSearchScopes), sorted(strs("oauth_config", "scopes", "user")))
+			} else {
+				require.Nil(t, get("oauth_config", "scopes", "user"), "no user scopes")
+			}
 			require.Equal(t, sorted(events), sorted(strs("settings", "event_subscriptions", "bot_events")))
 			require.Nil(t, get("settings", "event_subscriptions", "user_events"))
 			require.Equal(t, false, get("settings", "token_rotation_enabled"))
@@ -82,7 +91,8 @@ func sorted(s []string) []string {
 
 // Required asks for the shortcut's scopes always, channel history for either
 // flag, and the channel events for the data connector alone; it never asks
-// for group DMs' history, and its slices are the caller's own. FeedScopes
+// for group DMs' history or a search scope, and its slices are the caller's
+// own. FeedScopes
 // are the same but the shortcut's.
 func TestRequired(t *testing.T) {
 	for _, c := range []struct {
@@ -105,6 +115,9 @@ func TestRequired(t *testing.T) {
 		feedScopes := slack.FeedScopes(c.feed, c.follow)
 		require.Equal(t, slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return s == "commands" }), feedScopes)
 		require.NotContains(t, scopes, "mpim:history")
+		for _, scope := range scopes {
+			require.False(t, strings.HasPrefix(scope, "search:"), "an install asks for no search scope: %s", scope)
+		}
 		require.NotContains(t, events, "message.mpim")
 		require.Len(t, slices.Compact(sorted(events)), len(events), "no event twice")
 		scopes[0], events[0], feedScopes[0] = "changed", "changed", "changed"
