@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderOpen, Shapes } from "lucide-react";
 import type {
   OntologyEdit,
@@ -47,7 +47,7 @@ import {
 } from "./model";
 import { LoadButton } from "./loads";
 import { MakeCurrent, sourceLabel } from "./parts";
-import { ontologyQueries } from "./queries";
+import { isLive, ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
 import {
@@ -369,6 +369,8 @@ function VersionTabs({
   setSubgraph: (name: subgraphs.SubgraphName | null) => void;
 }) {
   const { id: ws, role } = useWorkspace(),
+    { id: o } = useOntology(),
+    qc = useQueryClient(),
     preview = usePreview();
   // This owner stays mounted when a tab panel is hidden, so the staged
   // edits, a running revision and the base of a staged Enrich people try
@@ -381,7 +383,7 @@ function VersionTabs({
   // Create. One revision carries edits or a split, so each tab holds its
   // Create back while the other has something staged.
   // The split also outlives a reload: this tab keeps it (sessionStorage)
-  // until it is created or discarded, read back without trust.
+  // until its Create is sent or it is discarded, read back without trust.
   const stageable = r.format === "agent_bundle" && canStage(v, canManage(role)),
     draftKey = draftStorageKey(ws, v.id);
   const [draft, setDraft] = useState<PlanDraft | null>(() => {
@@ -394,6 +396,29 @@ function VersionTabs({
     }
   });
   const [splitRun, setSplitRun] = useState<SplitRun | null>(null);
+  // The split's Check or Create, read here rather than in the editor, so it
+  // ends the draft whichever tab is open when it ends.
+  const splitQuery = useQuery({
+    ...ontologyQueries.generation(ws, o, splitRun?.id || ""),
+    enabled: !!splitRun,
+  });
+  const splitGen = splitRun ? splitQuery.data?.generation : undefined;
+  // A Create sent and not refused: the version holds the split, or soon
+  // will, so neither a reload nor a return to this page brings it back.
+  const creating =
+    splitGen?.revision?.dryRun === false &&
+    (isLive(splitGen) || !!splitGen.resultVersionId);
+  useEffect(() => {
+    if (!splitGen || isLive(splitGen)) return;
+    void qc.invalidateQueries({
+      queryKey: ontologyQueries.versions(ws, o).queryKey,
+    });
+    void qc.invalidateQueries({
+      queryKey: ontologyQueries.generations(ws, o).queryKey,
+    });
+    // The version holds the split now: nothing is left staged.
+    if (creating) setDraft(null);
+  }, [splitGen?.status, splitGen?.id]);
   // A split counts as staged only while this viewer can still make it: one
   // on a version that can no longer be split is dropped, so the Edit tab is
   // never blocked by a draft no tab can discard.
@@ -407,17 +432,19 @@ function VersionTabs({
     r.format === "agent_bundle" &&
     !!draft &&
     isStaged(draft, r.bundle);
-  // Kept while it is staged; cleared once it is created or discarded, and,
-  // unread, on a version this viewer can't split (splitting went off).
+  // Kept while it is staged; cleared once its Create is sent or it is
+  // discarded, and, unread, on a version this viewer can't split (splitting
+  // went off). A refused Create keeps it again.
   useEffect(() => {
     if (preview) return;
     try {
-      if (splitStaged) sessionStorage.setItem(draftKey, storeDraft(draft));
+      if (splitStaged && !creating)
+        sessionStorage.setItem(draftKey, storeDraft(draft));
       else sessionStorage.removeItem(draftKey);
     } catch {
       // Storage blocked or full: the page works without it.
     }
-  }, [draft, splitStaged]);
+  }, [draft, splitStaged, creating]);
   const items = tabsOf(r, shown, v.splitAvailable === true);
   const [tab, setTab] = useTabParam(items.map((t) => t.id));
   const graph = useMemo(() => (shown ? agentGraph(shown) : undefined), [shown]);

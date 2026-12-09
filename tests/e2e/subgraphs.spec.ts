@@ -416,6 +416,68 @@ test("the flag going off mid-session drops the split", async ({ page }) => {
   await expect(page.getByText("Finish or discard the split")).toHaveCount(0);
 });
 
+/** Checks the cut, then sends its Create and waits until it is accepted. */
+async function createSplit(page: Page) {
+  await check(page).click();
+  await expect(
+    page.getByText("Checked. Version 4 can be created."),
+  ).toBeVisible();
+  const sent = page.waitForResponse(
+    (r) => r.url().endsWith(":revise") && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Create version 4" }).click();
+  expect((await sent).status()).toBe(200);
+}
+
+test("a split's Create ends its draft even when the page is reloaded before it ends", async ({
+  page,
+}) => {
+  await mock.configure({ ontologyStepMs: 1500 });
+  await signIn(page);
+  await cutContracts(page);
+  await createSplit(page);
+  await page.reload();
+  // The Create still runs, and the draft didn't come back with the page.
+  await page.getByRole("tab", { name: "Edit" }).click();
+  await expect(
+    page.getByText("Finish or discard the split on the Subgraphs tab first."),
+  ).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        ((await getFromWfe(page, `${B}/versions`)).versions as unknown[])
+          .length,
+      { timeout: 15_000 },
+    )
+    .toBe(4);
+  await page.goto(`${O}/versions/ver_seed_3?tab=subgraphs&split=edit`);
+  // The editor starts afresh: one subgraph, nothing to Create twice.
+  await expect(page.locator("#on-split-name-s1")).toHaveValue("core");
+  await expect(page.locator("#on-split-name-s2")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /^Create version/ }),
+  ).toBeDisabled();
+});
+
+test("a split's Create ends its draft while another tab is open", async ({
+  page,
+}) => {
+  await mock.configure({ ontologyStepMs: 1500 });
+  await signIn(page);
+  await cutContracts(page);
+  await createSplit(page);
+  await page.getByRole("tab", { name: "Edit" }).click();
+  await expect(
+    page.getByText("Finish or discard the split on the Subgraphs tab first."),
+  ).toBeVisible();
+  // Version 4 made, the Edit tab is free without a look at the editor.
+  await expect(
+    page.getByText("Finish or discard the split on the Subgraphs tab first."),
+  ).toHaveCount(0, { timeout: 15_000 });
+  await page.getByRole("tab", { name: /Subgraphs/ }).click();
+  await expect(page.getByText("Version 4 created")).toBeVisible();
+});
+
 test("a cut that divides a mapping is refused, with a move that fixes it", async ({
   page,
 }) => {

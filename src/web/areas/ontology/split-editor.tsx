@@ -1,5 +1,5 @@
 import "./split.css";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Plus, Trash2 } from "lucide-react";
 import type * as wfe from "../../../shared/wfe";
@@ -120,18 +120,8 @@ export function SplitEditor({
     Math.max(0, ...(versions.data?.versions || []).map((v) => v.version || 0)) +
     1;
   const g = run ? query.data?.generation : undefined;
+  // The version page ends the draft once a Create made a version.
   const created = !!g?.resultVersionId && !g.revision?.dryRun;
-  useEffect(() => {
-    if (!g || isLive(g)) return;
-    void qc.invalidateQueries({
-      queryKey: ontologyQueries.versions(ws, o).queryKey,
-    });
-    void qc.invalidateQueries({
-      queryKey: ontologyQueries.generations(ws, o).queryKey,
-    });
-    // The version holds the split now: nothing is left staged.
-    if (created) setDraft(null);
-  }, [g?.status, g?.id]);
 
   const own = useMemo(() => editorProblems(current), [current]),
     instant = useMemo(() => planProblems(bundle, current), [bundle, current]),
