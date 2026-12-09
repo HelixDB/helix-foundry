@@ -397,6 +397,20 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 		}) {
 			t.Fatalf("unavailable = %+v", d.Unavailable)
 		}
+		// A history the settings name is read as chosen, so a connector
+		// that chose one, or follows one by cursor, keeps discovering.
+		for _, settings := range []map[string]any{
+			{"database": database, "tables": []string{"prices_history"}},
+			{"database": database, "cursor_columns": map[string]string{"prices_history": "valid_to"}},
+		} {
+			d, err := kind.Discover(ctx, sqlserverSource(t, kind, addr, settings))
+			if err != nil {
+				t.Fatalf("Discover with %v: %v", settings, err)
+			}
+			if !slices.Contains(tableNames(d), "prices_history") {
+				t.Fatalf("Discover with %v: tables = %v", settings, tableNames(d))
+			}
+		}
 	})
 
 	t.Run("syncs an empty table", func(t *testing.T) {

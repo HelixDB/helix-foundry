@@ -251,7 +251,7 @@ func TestPostgresConnector(t *testing.T) {
 	// did before PostgreSQL 14: unknown, never "about 0 rows". A partitioned
 	// table sums its leaf partitions' estimates, at any depth, leaving out
 	// the ones never analyzed, and is unknown while none is known. Its
-	// partitions, whose rows it reads, are listed only when chosen by name.
+	// partitions, whose rows it reads, are listed only when the settings name them.
 	t.Run("estimates partitioned tables from their partitions, and no pages as unknown", func(t *testing.T) {
 		schema := postgresFixture(t)
 		seedPostgres(t, schema, `CREATE TABLE events (id INT PRIMARY KEY) PARTITION BY RANGE (id);
@@ -285,6 +285,17 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 		high, later := findTable(t, d, "events_high"), findTable(t, d, "events_later")
 		if high.EstimatedRows == nil || *high.EstimatedRows != 75 || later.EstimatedRows != nil || slices.Contains(tableNames(d), "events_low") {
 			t.Fatalf("chosen partitions: %v, events_high %v, events_later %v", tableNames(d), high.EstimatedRows, later.EstimatedRows)
+		}
+		// A partition a cursor column names is listed under every table, so
+		// a connector that follows one keeps discovering.
+		settings = base(schema)
+		settings["cursor_columns"] = map[string]string{"events_later": "id"}
+		d, err = discoverDatabase(t, kindOf(t, local, "postgres"), settings, "helix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNames(d); !slices.Equal(got, []string{"customers", "events", "events_later", "fresh", "notes", "orders"}) {
+			t.Fatalf("tables with a partition's cursor column = %v", got)
 		}
 	})
 	// The server's own refusal is worded by its SQLSTATE.
@@ -330,6 +341,10 @@ func TestPostgresConnectFailure(t *testing.T) {
 		{"28000", `no pg_hba.conf entry for host "203.0.113.9", user "reader", database "shop", no encryption`,
 			"the server refused a connection without TLS; require TLS"},
 		{"28000", `no pg_hba.conf entry for host "203.0.113.9", user "reader", database "shop", SSL off`, "a connection without TLS"},
+		{"28000", `pg_hba.conf rejects connection for host "203.0.113.9", user "reader", database "shop", SSL encryption`,
+			"allow Helix's outbound addresses"},
+		{"28000", `role "raeder" does not exist`, "authentication failed; check the username, password and that the role may log in"},
+		{"28000", `role "reader" is not permitted to log in`, "that the role may log in"},
 		{"28P01", `password authentication failed for user "tls_user"`, "authentication failed; check the username, password"},
 		{"3D000", `database "ssl_db" does not exist`, "the server has no such database"},
 		{"42501", `permission denied for table orders`, "the user lacks a privilege it needs"},

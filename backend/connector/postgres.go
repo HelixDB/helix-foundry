@@ -104,8 +104,9 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	// no pages, so 0 over no pages is unknown too. A partitioned table counts
 	// nothing itself (autovacuum never analyzes one): its estimate is its leaf
 	// partitions' known ones summed, at any depth, unknown when none is known.
-	// A partition is listed only when chosen by name: its parent reads its
-	// rows already, so every table read would copy each row twice.
+	// A partition is listed only when the settings name it (a chosen table
+	// or a cursor column's): its parent reads its rows already, so every
+	// table read would copy each row twice.
 	tables := newTableSet()
 	if err := pgRows(ctx, conn, `SELECT t.table_name, COALESCE(c.relispartition, false), (CASE
   WHEN c.relkind = 'p' THEN (
@@ -126,7 +127,7 @@ WHERE t.table_schema=$1 AND t.table_type='BASE TABLE'`, []any{s.Schema}, func(r 
 		if err := r.Scan(&name, &partition, &estimate); err != nil {
 			return err
 		}
-		if partition && !slices.Contains(s.Tables, name) {
+		if partition && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "" {
 			return nil
 		}
 		tables.table(name).EstimatedRows = estimate
