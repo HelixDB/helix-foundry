@@ -1466,6 +1466,20 @@ func TestSlackDocuments(t *testing.T) {
 			t.Fatalf("#design = %q, want it to end %q", doc, want)
 		}
 	})
+	// A plain_text object's text, a header's, a field's or a context's
+	// element's, is as typed too; a mrkdwn one is already escaped.
+	t.Run("escapes plain text as a message's text is", func(t *testing.T) {
+		var blocks []slackBlock
+		if err := json.Unmarshal([]byte(`[{"type":"header","text":{"type":"plain_text","text":"Latency <p99> over SLO & rising"}},`+
+			`{"type":"section","text":{"type":"mrkdwn","text":"*db-1* &lt;ok&gt; <@U1>"},"fields":[{"type":"plain_text","text":"a<b"},{"type":"mrkdwn","text":"<!here>"}]},`+
+			`{"type":"context","elements":[{"type":"plain_text","text":"x>y"},{"type":"mrkdwn","text":"<@U2>"}]}]`), &blocks); err != nil {
+			t.Fatal(err)
+		}
+		want := "Latency &lt;p99&gt; over SLO &amp; rising\n*db-1* &lt;ok&gt; <@U1>\na&lt;b\n<!here>\nx&gt;y\n<@U2>"
+		if got := slackBlocksText(blocks); got != want {
+			t.Fatalf("text = %q, want %q", got, want)
+		}
+	})
 	// A kept message holds its text and what its blocks, attachments and
 	// files say as text, never their decoded trees, and the read's budget
 	// counts all of it.

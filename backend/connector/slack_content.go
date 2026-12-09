@@ -42,8 +42,10 @@ type slackBlock struct {
 	Name      string           `json:"name,omitempty"`
 }
 
-// slackBlockText is a block's text: a text object ({"type", "text"}) in a
-// section, header or field, a string in a rich text element. It encodes
+// slackBlockText is a block's text in mrkdwn: a text object ({"type",
+// "text"}) in a section, header or field, a string in a rich text element
+// or a context's text element. A plain_text object's text is as typed, so
+// it reads escaped (slackEscape), as a mrkdwn one already is. It encodes
 // as the string. Any other shape reads as no text, so an integration's odd
 // block never fails its message.
 type slackBlockText string
@@ -55,9 +57,13 @@ func (t *slackBlockText) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	var object struct {
+		Type string `json:"type"`
 		Text string `json:"text"`
 	}
 	if json.Unmarshal(b, &object) == nil {
+		if object.Type == "plain_text" {
+			object.Text = slackEscape.Replace(object.Text)
+		}
 		*t = slackBlockText(object.Text)
 	}
 	return nil
@@ -177,9 +183,10 @@ func slackBlockWrite(out *strings.Builder, b slackBlock) {
 	switch b.Type {
 	case "image", "divider", "actions", "input", "file", "video":
 		return
-	case "text":
-		// A rich text element's text is as typed, where a message's text
-		// escapes &, < and > (slackUnescape), which mrkdwn reads it by.
+	case "text", "plain_text":
+		// A rich text element's text, and a context's plain_text element's,
+		// is as typed, where a message's text escapes &, < and >
+		// (slackUnescape), which mrkdwn reads it by.
 		out.WriteString(slackEscape.Replace(string(b.Text)))
 		return
 	case "link":
