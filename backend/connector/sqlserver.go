@@ -289,6 +289,10 @@ func (k *sqlserverKind) Sync(ctx context.Context, src Source, table Table, w Row
 	if err := json.Unmarshal(src.Settings, &s); err != nil {
 		return table, invalid("database settings are malformed")
 	}
+	query, err := sqlserverSelect(s.Schema, table)
+	if err != nil {
+		return table, err
+	}
 	db, conn, err := k.conn(ctx, s, src.Secret)
 	if err != nil {
 		return table, err
@@ -300,7 +304,29 @@ func (k *sqlserverKind) Sync(ctx context.Context, src Source, table Table, w Row
 		return table, err
 	}
 	defer func() { _ = tx.Rollback() }() // the read changed nothing
-	return table, sqlserverRows(ctx, tx, "SELECT * FROM "+sqlserverName(s.Schema, table.Name), nil, w.WriteJSON)
+	return table, sqlserverRows(ctx, tx, query, nil, w.WriteJSON)
+}
+
+// sqlserverSelect is the statement that reads table's columns, in the
+// table's order, each as sqlserverValue reads it. The driver hands a CLR
+// type over as its serialized bytes, so geography, geometry and hierarchyid
+// are read as the text their ToString() writes: WKT for the spatial types
+// (POINT (-122.34 47.65)), a path for hierarchyid (/1/2/). Full and change
+// reads both select here, so a row's bytes match.
+func sqlserverSelect(schema string, table Table) (string, error) {
+	if len(table.Columns) == 0 {
+		return "", invalid("table %s has no column Helix can read", table.Name)
+	}
+	list := make([]string, len(table.Columns))
+	for i, c := range table.Columns {
+		col := "t." + sqlserverIdentifier(c.Name)
+		switch strings.ToLower(c.Type) {
+		case "geography", "geometry", "hierarchyid":
+			col += ".ToString() AS " + sqlserverIdentifier(c.Name)
+		}
+		list[i] = col
+	}
+	return "SELECT " + strings.Join(list, ", ") + " FROM " + sqlserverName(schema, table.Name) + " t", nil
 }
 
 // sqlserverBegin starts the read's transaction: snapshot isolation when the
@@ -368,8 +394,10 @@ func sqlserverRows(ctx context.Context, q queryer, query string, args []any, wri
 // the column's type: exact numbers (decimal, numeric, money) as their
 // digits in a string, never a float; uniqueidentifier as its canonical
 // text; times as ISO 8601, with an offset only for datetimeoffset; binary
-// (varbinary, rowversion, CLR types such as geography) as base64; bit as a
-// boolean; integers and floats as numbers; text and xml as strings.
+// (varbinary, rowversion, and a CLR type sqlserverSelect doesn't read as
+// text, such as a user-defined one) as base64; bit as a boolean; integers
+// and floats as numbers; text, xml and the CLR types sqlserverSelect reads
+// as text as strings.
 func sqlserverValue(typ string, v any) any {
 	switch v := v.(type) {
 	case nil:

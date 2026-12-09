@@ -211,23 +211,31 @@ func TestSQLServerConnector(t *testing.T) {
 
 	// Each type is read without loss: exact numbers as their digits, never
 	// a float; times in ISO 8601 with an offset only where the column keeps
-	// one; binary as base64; the columns in the table's order.
+	// one; binary as base64; geography, geometry and hierarchyid as their
+	// text (WKT, a path), null as null; the columns in the table's order.
 	t.Run("maps every column type to JSON", func(t *testing.T) {
 		addr, database := sqlserverFixture(t)
 		seedSQLServer(t, addr, database, `CREATE TABLE kinds (id INT PRIMARY KEY, guid UNIQUEIDENTIFIER, dt DATETIME, dt2 DATETIME2(7),
   dto DATETIMEOFFSET(7), d DATE, tm TIME(7), sdt SMALLDATETIME, m MONEY, sm SMALLMONEY, dec DECIMAL(38,10), num NUMERIC(5,2),
-  b BIT, vb VARBINARY(MAX), x XML, txt NVARCHAR(MAX), f FLOAT, r REAL, big BIGINT, tiny TINYINT, ch CHAR(3), nul NVARCHAR(10), rv ROWVERSION);
-INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x, txt, f, r, big, tiny, ch, nul) VALUES
+  b BIT, vb VARBINARY(MAX), x XML, txt NVARCHAR(MAX), f FLOAT, r REAL, big BIGINT, tiny TINYINT, ch CHAR(3), nul NVARCHAR(10),
+  geo GEOGRAPHY, geom GEOMETRY, h HIERARCHYID, geo_nul GEOGRAPHY, rv ROWVERSION);
+INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x, txt, f, r, big, tiny, ch, nul, geo, geom, h, geo_nul) VALUES
  (1, '6F9619FF-8B86-D011-B42D-00C04FC964FF', '2024-01-02T03:04:05.123', '2024-01-02T03:04:05.1234567', '2024-01-02T03:04:05.1234567+05:30',
   '2024-01-02', '03:04:05.1234567', '2024-01-02T03:04:00', 922337203685477.5807, 214748.3647, 1234567890123456789012345678.0123456789,
-  123.45, 1, 0x0102FF, '<a b="1">x</a>', N'héllo ☃', 1.5, 2.5, 9223372036854775807, 255, 'abc', NULL)`)
+  123.45, 1, 0x0102FF, '<a b="1">x</a>', N'héllo ☃', 1.5, 2.5, 9223372036854775807, 255, 'abc', NULL,
+  geography::Point(47.65, -122.34, 4326), geometry::STGeomFromText('LINESTRING (0 0, 1 1)', 0), hierarchyid::Parse('/1/2/'), NULL)`)
 		src := sqlserverSource(t, kind, addr, map[string]any{"database": database})
+		d, err := kind.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
 		rows := &mysqlRawRows{}
-		if _, err := kind.Sync(ctx, src, Table{Name: "kinds"}, rows); err != nil || len(rows.rows) != 1 {
+		if _, err := kind.Sync(ctx, src, findTable(t, d, "kinds"), rows); err != nil || len(rows.rows) != 1 {
 			t.Fatalf("Sync = (%q, %v)", rows.rows, err)
 		}
 		row := rows.rows[0]
-		if !bytes.HasPrefix(row, []byte(`{"id":1,"guid":"6F9619FF-8B86-D011-B42D-00C04FC964FF","dt":"2024-01-02T03:04:05.123",`)) {
+		if !bytes.HasPrefix(row, []byte(`{"id":1,"guid":"6F9619FF-8B86-D011-B42D-00C04FC964FF","dt":"2024-01-02T03:04:05.123",`)) ||
+			!bytes.Contains(row, []byte(`"nul":null,"geo":"POINT (-122.34 47.65)","geom":"LINESTRING (0 0, 1 1)","h":"/1/2/","geo_nul":null,"rv":"`)) {
 			t.Fatalf("row = %s", row)
 		}
 		dec := json.NewDecoder(bytes.NewReader(row))
@@ -244,6 +252,7 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 			"sdt": "2024-01-02T03:04:00", "m": "922337203685477.5807", "sm": "214748.3647", "dec": "1234567890123456789012345678.0123456789",
 			"num": "123.45", "b": true, "vb": "AQL/", "x": `<a b="1">x</a>`, "txt": "héllo ☃", "f": json.Number("1.5"), "r": json.Number("2.5"),
 			"big": json.Number("9223372036854775807"), "tiny": json.Number("255"), "ch": "abc", "nul": nil,
+			"geo": "POINT (-122.34 47.65)", "geom": "LINESTRING (0 0, 1 1)", "h": "/1/2/", "geo_nul": nil,
 		}
 		if !maps.EqualFunc(got, want, func(a, b any) bool { return fmt.Sprint(a) == fmt.Sprint(b) }) || len(rv) != 12 {
 			t.Fatalf("row = %v, rowversion = %q", got, rv)
@@ -255,8 +264,12 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 		addr, database := sqlserverFixture(t)
 		seedSQLServer(t, addr, database, "ALTER DATABASE "+database+" SET ALLOW_SNAPSHOT_ISOLATION ON", sqlserverCustomersAndOrders)
 		src := sqlserverSource(t, kind, addr, map[string]any{"database": database})
+		d, err := kind.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
 		rows := &mysqlRawRows{}
-		if _, err := kind.Sync(ctx, src, Table{Name: "orders"}, rows); err != nil || len(rows.rows) != 3 ||
+		if _, err := kind.Sync(ctx, src, findTable(t, d, "orders"), rows); err != nil || len(rows.rows) != 3 ||
 			string(rows.rows[0]) != `{"id":1,"customer_id":1,"total":"5.10"}` {
 			t.Fatalf("Sync = (%q, %v)", rows.rows, err)
 		}
@@ -266,8 +279,12 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 		addr, database := sqlserverFixture(t)
 		seedSQLServer(t, addr, database, "CREATE TABLE empty (id INT PRIMARY KEY)")
 		src := sqlserverSource(t, kind, addr, map[string]any{"database": database})
+		d, err := kind.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
 		rows := &mysqlRawRows{}
-		if _, err := kind.Sync(ctx, src, Table{Name: "empty"}, rows); err != nil || len(rows.rows) != 0 {
+		if _, err := kind.Sync(ctx, src, findTable(t, d, "empty"), rows); err != nil || len(rows.rows) != 0 {
 			t.Fatalf("Sync = (%q, %v)", rows.rows, err)
 		}
 	})
@@ -389,7 +406,7 @@ func TestSQLServerCursorColumns(t *testing.T) {
 	kind := sqlserverKindOf(t)
 	reader := kind.(ChangeReader)
 	const eventsTable = `CREATE TABLE events (id INT PRIMARY KEY, name NVARCHAR(50), amount DECIMAL(10,2), version BIGINT NOT NULL,
-  updated_at DATETIME2 NOT NULL, updated_dt DATETIME NOT NULL, changed_at DATETIMEOFFSET NOT NULL, rv ROWVERSION);
+  updated_at DATETIME2 NOT NULL, updated_dt DATETIME NOT NULL, changed_at DATETIMEOFFSET NOT NULL, place GEOGRAPHY, node HIERARCHYID, rv ROWVERSION);
 INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_at) VALUES
   (1, N'first', 1.00, 1, DATEADD(day, -1, SYSUTCDATETIME()), DATEADD(day, -1, GETUTCDATE()), DATEADD(day, -1, SYSDATETIMEOFFSET())),
   (2, N'second', 2.00, 2, DATEADD(day, -1, SYSUTCDATETIME()), DATEADD(day, -1, GETUTCDATE()), DATEADD(day, -1, SYSDATETIMEOFFSET()));`
@@ -403,7 +420,8 @@ INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_a
 	}
 
 	// Each cursor type reads the changed rows as a full read encodes them,
-	// and a second read from the new cursor finds nothing the first missed.
+	// geography and hierarchyid as their text, and a second read from the
+	// new cursor finds nothing the first missed.
 	for _, column := range []string{"rv", "version", "updated_at", "updated_dt", "changed_at"} {
 		t.Run("reads rows past a "+column+" cursor as a full read encodes them", func(t *testing.T) {
 			addr, database := sqlserverFixture(t)
@@ -416,7 +434,8 @@ INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_a
 			}
 			seedSQLServer(t, addr, database, `UPDATE events SET name = N'renamed', version = 10, updated_at = SYSUTCDATETIME(),
   updated_dt = GETUTCDATE(), changed_at = SYSDATETIMEOFFSET() WHERE id = 1;
-INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_at) VALUES (3, N'third', 3.50, 11, SYSUTCDATETIME(), GETUTCDATE(), SYSDATETIMEOFFSET())`)
+INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_at, place, node) VALUES
+  (3, N'third', 3.50, 11, SYSUTCDATETIME(), GETUTCDATE(), SYSDATETIMEOFFSET(), geography::Point(51.5, -0.12, 4326), hierarchyid::Parse('/1/2/'))`)
 			log := &mysqlChangeLog{}
 			next, err := reader.Changes(ctx, src, []Table{events}, start.Cursor, log)
 			if err != nil {
@@ -438,6 +457,9 @@ INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_a
 				if row != full[key] {
 					t.Fatalf("upsert %s = %s, full read has %s", key, row, full[key])
 				}
+			}
+			if !strings.Contains(got["[3]"], `"place":"POINT (-0.12 51.5)","node":"/1/2/"`) || !strings.Contains(got["[1]"], `"place":null,"node":null`) {
+				t.Fatalf("upserts 1 and 3 = %s, %s", got["[1]"], got["[3]"])
 			}
 			// Rowversion and integer cursors are exact; a time cursor
 			// reads back over its overlap.
@@ -563,4 +585,29 @@ INSERT INTO events (id, name, amount, version, updated_at, updated_dt, changed_a
 			t.Fatalf("a sync's Discover = (%v, %v), want no warnings", d.Warnings, err)
 		}
 	})
+}
+
+// The select list names the table's columns in its order, brackets doubled,
+// and reads the three CLR types the driver can't decode as their text; any
+// other type, a user-defined CLR one included, is read as it is.
+func TestSQLServerSelect(t *testing.T) {
+	got, err := sqlserverSelect("sa]les", Table{Name: "or]ders", Columns: []Column{
+		{Name: "id", Type: "int"}, {Name: "place", Type: "geography"}, {Name: "sha]pe", Type: "geometry"},
+		{Name: "node", Type: "hierarchyid"}, {Name: "bytes", Type: "varbinary"}, {Name: "rv", Type: "timestamp"},
+		{Name: "own", Type: "my_udt"}, {Name: "upper", Type: "GEOGRAPHY"},
+	}})
+	want := "SELECT t.[id], t.[place].ToString() AS [place], t.[sha]]pe].ToString() AS [sha]]pe], t.[node].ToString() AS [node], " +
+		"t.[bytes], t.[rv], t.[own], t.[upper].ToString() AS [upper] FROM [sa]]les].[or]]ders] t"
+	if err != nil || got != want {
+		t.Fatalf("sqlserverSelect = (%s, %v), want %s", got, err, want)
+	}
+	// A table listed without its columns (one Discover didn't describe)
+	// is refused, never read with SELECT *.
+	var invalidErr *InvalidError
+	if _, err := sqlserverSelect("dbo", Table{Name: "bare"}); !errors.As(err, &invalidErr) || !strings.Contains(invalidErr.Message, "table bare has no column") {
+		t.Fatalf("sqlserverSelect of no columns = %v", err)
+	}
+	if _, err := sqlserverKindOf(t).Sync(context.Background(), Source{Settings: json.RawMessage(`{"host":"db.example.com"}`)}, Table{Name: "bare"}, &mysqlRawRows{}); !errors.As(err, &invalidErr) {
+		t.Fatalf("Sync of no columns = %v, want it refused before dialing", err)
+	}
 }
