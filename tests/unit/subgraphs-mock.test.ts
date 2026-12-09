@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -227,9 +228,12 @@ describe("a partition on :revise", () => {
     expect(after.parent_version_id).toBe(PARENT);
     expect(after.mappings_toml).toBe(before.mappings_toml);
     expect(after.rules).toEqual(before.rules);
-    // Every line of the parent's file is still there, in place; the lines
-    // added are the subgraphs' tables and one `subgraph` line an item.
-    const was = String(before.ontology_toml).split("\n");
+    // Every line of the parent's file, as the engine renders it, is still
+    // there, in place; the lines added are the subgraphs' tables and one
+    // `subgraph` line an item.
+    const was = subgraphs
+      .canonicalOntology(String(before.ontology_toml))
+      .split("\n");
     let at = 0;
     const added = String(after.ontology_toml)
       .split("\n")
@@ -670,6 +674,52 @@ describe("the mock's Revise on a partition", () => {
       ],
     });
   });
+
+  // The engine's case table (contract 3.6): the mock answers every plan as
+  // the engine's Revise does, the finding codes included.
+  const cases = (
+    JSON.parse(
+      readFileSync(
+        new URL("./__fixtures__/subgraph-cases.json", import.meta.url),
+        "utf8",
+      ),
+    ) as {
+      plans: {
+        name: string;
+        ontology_toml: string;
+        mappings_toml: string;
+        partition: wfe.OntologyPartition;
+        ontology_toml_after: string | null;
+        findings: wfe.OntologyReviseFinding[];
+      }[];
+    }
+  ).plans;
+  it.each(cases.map((c) => [c.name, c] as const))(
+    "answers the case table's plan %s as the engine does",
+    (_, c) => {
+      const r = splitDefinition(
+        { ontology_toml: c.ontology_toml, mappings_toml: c.mappings_toml },
+        c.partition,
+      );
+      if (c.ontology_toml_after === null) {
+        expect(r).toEqual({
+          status: "refused",
+          cards: [],
+          findings: c.findings,
+        });
+        return;
+      }
+      expect(r).toMatchObject({
+        status: "revised",
+        findings: [],
+        cards: [],
+        definition: {
+          ontology_toml: c.ontology_toml_after,
+          mappings_toml: c.mappings_toml,
+        },
+      });
+    },
+  );
 });
 
 describe("edits on a split version", () => {

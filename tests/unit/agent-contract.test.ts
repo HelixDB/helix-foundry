@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_CONTRACT_VERSION,
@@ -21,6 +22,8 @@ import {
   splitDefinition,
 } from "../../mock/routes/ontology-revise";
 import type * as wfe from "@/shared/wfe";
+import { readAgentBundle } from "@/web/areas/ontology/model";
+import * as splitModel from "@/web/areas/ontology/split-model";
 
 // The ontology agent's Read and Ask JSON, held to the schemas vendored in
 // contract/ontology_agent, and its Probe result, whose
@@ -299,5 +302,69 @@ describe("the mock's Revise results", () => {
         put: { item_id: "rule.r", toml: "" },
       }),
     ).toEqual([]);
+  });
+});
+
+describe("the partitions the site and the mock send", () => {
+  it("fit revise_request.json's Plan: the fixtures, and what the editor builds from each start", () => {
+    for (const plan of [ACME_SPLIT, ACME_REFUSED, CONTRACTS_SPLIT])
+      expect(contractErrors("revise_request#/$defs/Plan", plan)).toEqual([]);
+    const cut = splitDefinition(contracts, CONTRACTS_SPLIT);
+    if (cut.status !== "revised") throw new Error("refused");
+    for (const definition of [acme, contracts, cut.definition!]) {
+      const draft = splitModel.named(
+        splitModel.startDraft(readAgentBundle(definition)),
+      );
+      if (!draft) throw new Error("a start draft with a name problem");
+      expect(
+        contractErrors(
+          "revise_request#/$defs/Plan",
+          splitModel.toPartition(draft),
+        ),
+      ).toEqual([]);
+    }
+    expect(
+      contractErrors("revise_request#/$defs/Plan", {
+        ...CONTRACTS_SPLIT,
+        bridges: [],
+      }),
+    ).not.toEqual([]);
+  });
+});
+
+describe("the synced WFE contract", () => {
+  const swagger = JSON.parse(
+    readFileSync("contract/foundry.swagger.json", "utf8"),
+  ) as {
+    definitions: Record<
+      string,
+      { properties?: Record<string, unknown>; enum?: string[] }
+    >;
+  };
+  it.each([
+    ["v1OntologyVersion", "subgraphs"],
+    ["v1OntologyVersion", "splitAvailable"],
+    ["v1FoundryOntology", "subgraphs"],
+    ["v1FoundryOntologyCurrentLoad", "versionId"],
+    ["FoundryServiceReviseOntologyVersionBody", "partition"],
+    ["v1OntologyVersionResponse", "loadMove"],
+    ["v1OntologyRevision", "split"],
+    ["v1FoundryLoadMove", "moved"],
+    ["v1FoundryLoadMove", "kept"],
+  ])("has %s.%s, which wfe.ts names", (definition, field) => {
+    expect(swagger.definitions[definition]?.properties).toHaveProperty(field);
+  });
+
+  it("keeps a load for the reasons wfe.ts names", () => {
+    const reasons: NonNullable<
+      NonNullable<wfe.FoundryLoadMove["kept"]>["reason"]
+    >[] = [
+      "FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD",
+      "FOUNDRY_LOAD_KEPT_REASON_BUSY",
+    ];
+    expect(swagger.definitions.v1FoundryLoadKeptReason?.enum).toEqual([
+      "FOUNDRY_LOAD_KEPT_REASON_UNSPECIFIED",
+      ...reasons,
+    ]);
   });
 });

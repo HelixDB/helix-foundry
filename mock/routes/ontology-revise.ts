@@ -56,16 +56,6 @@ const lintFinding = (
     : [];
 };
 
-/** ontology.toml as data, without its subgraphs and every `subgraph` key. */
-function bare(ontologyToml: string): unknown {
-  const doc = toml.parse(ontologyToml) as Record<string, any>;
-  delete doc.subgraphs;
-  for (const kind of ["types", "relations", "rules", "constraints"])
-    for (const item of Object.values<any>(doc[kind] || {}))
-      if (item && typeof item === "object") delete item.subgraph;
-  return doc;
-}
-
 /**
  * The mock's Revise for a partition (contract 3.3): the version split into
  * the plan's subgraphs, or the plan refused with every boundary finding.
@@ -108,10 +98,12 @@ export function splitDefinition(
   if (layout.kind !== "split")
     throw new Error("a partition left the version whole");
   // Asserted before answering, as the engine does: the split changed
-  // nothing but membership.
+  // nothing but membership, from the parent as the engine renders it.
   if (
-    JSON.stringify(bare(ontology_toml)) !==
-    JSON.stringify(bare(bundle.ontologyToml))
+    subgraphs.withoutMembership(ontology_toml) !==
+    subgraphs.withoutMembership(
+      subgraphs.canonicalOntology(bundle.ontologyToml),
+    )
   )
     throw new Error("the split changed more than subgraphs");
   const draft = structuredClone(

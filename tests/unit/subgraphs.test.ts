@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { parse } from "smol-toml";
 import { describe, expect, it } from "vitest";
 import acme from "../../backend/sample/acme.json";
@@ -7,16 +8,18 @@ import {
   ACME_SPLIT,
   CONTRACTS_SPLIT,
 } from "../../mock/fixtures/subgraphs";
+import { AGENT_CONTRACT_VERSION } from "../../mock/agent-contract";
 import { readAgentBundle } from "@/web/areas/ontology/model";
 import * as subgraphs from "@/web/areas/ontology/subgraphs";
-import type { OntologyPartition } from "@/shared/wfe";
+import type { BoundaryCode, OntologyPartition } from "@/shared/wfe";
 
 // The site's port of the engine's subgraph grammar (contract 4.40.0),
 // against cases written by hand from the contract: the worked ontology (the
 // sample company's draft, split in three), one file per structural error
 // with the engine's exact sentence, and how a partition places what it
-// leaves out. The engine's own case table replaces these when it is copied
-// in (tests/unit/__fixtures__/subgraph-cases.json).
+// leaves out; then the engine's own case table (contract 3.6,
+// tests/unit/__fixtures__/subgraph-cases.json), which the port must
+// reproduce exactly.
 
 const BEFORE = acme.ontology_toml,
   MAPPINGS = acme.mappings_toml;
@@ -448,7 +451,8 @@ describe("the structural errors, each with the engine's sentence", () => {
         boundaries(
           `[subgraphs.${reserved}]\ndescription = "x"\n\n[types.A]\nsubgraph = "${reserved}"\n`,
         ),
-      ).toEqual(["subgraph_name"]);
+        // A table that names no subgraph declares none: nothing may name it.
+      ).toEqual(["subgraph_name", "unknown_subgraph"]);
   });
 
   it("too_many_subgraphs", () => {
@@ -1065,10 +1069,77 @@ describe("rendering", () => {
     expect(
       split(text, contracts.mappings_toml).subgraphs.map((s) => s.description),
     ).toEqual(Object.values(plan.subgraphs).map((s) => s.description));
-    expect(subgraphs.withoutMembership(text)).toBe(contracts.ontology_toml);
+    expect(subgraphs.withoutMembership(text)).toBe(
+      subgraphs.canonicalOntology(contracts.ontology_toml),
+    );
   });
 
-  it("writes a file the engine did not render from its parsed form: valid, not canonical", () => {
+  it("writes a file as the engine renders a draft: its tables and keys in order, no comment, no default", () => {
+    // Every file the engine renders comes back byte for byte.
+    expect(subgraphs.canonicalOntology(BEFORE)).toBe(BEFORE);
+    expect(subgraphs.canonicalOntology(AFTER)).toBe(AFTER);
+    const written = [
+      'version = "draft"',
+      "# a comment",
+      "[relations.near]",
+      'description = "Near."',
+      "symmetric = true",
+      "transitive = false",
+      "[links.in]",
+      'to = "B"',
+      'from = "A"',
+      'description = "In."',
+      'cardinality = "many"',
+      "required = false",
+      'implies = ["near", "close"]',
+      'chain = [["b", "c"], ["a", "z"]]',
+      "props = {}",
+      "[types.B]",
+      'description = "B."',
+      'props = { to = "string", amount = "decimal", "two words" = "string" }',
+      "names = []",
+      'key = ["to"]',
+      "[types.A]",
+      'description = "A."',
+      "",
+    ].join("\n");
+    expect(subgraphs.canonicalOntology(written)).toBe(
+      [
+        'version = "draft"',
+        "",
+        "[types.A]",
+        'description = "A."',
+        "",
+        "[types.B]",
+        'description = "B."',
+        'props = { to = "string", amount = "decimal", "two words" = "string" }',
+        'key = ["to"]',
+        "",
+        "[links.in]",
+        'from = "A"',
+        'to = "B"',
+        'description = "In."',
+        'implies = ["close", "near"]',
+        'chain = [["a", "z"], ["b", "c"]]',
+        "",
+        "[relations.near]",
+        'description = "Near."',
+        "symmetric = true",
+        "",
+      ].join("\n"),
+    );
+    // A table of tables at a table's top is a line each; anything else
+    // inline, in order.
+    expect(
+      subgraphs.canonicalOntology(
+        '[rules.r]\ndatalog = "r(x) :- A(x)."\nwhen = [{ b = 1, a = true }]\ndescription = "R."\nlimits = [1, 2.5]\nnone = [{}]\n',
+      ),
+    ).toBe(
+      '\n[rules.r]\ndescription = "R."\ndatalog = "r(x) :- A(x)."\nlimits = [1, 2.5]\nnone = [\n  {},\n]\nwhen = [\n  { a = true, b = 1 },\n]\n',
+    );
+  });
+
+  it("writes a file the engine did not render as the engine renders it", () => {
     // Inline tables: no `[types.Order]` header to put the line under.
     const inline =
       'version = "draft"\ntypes = { Order = { description = "A purchase." } }\n';
@@ -1081,6 +1152,9 @@ describe("rendering", () => {
           homes: { types: { Order: "core" } },
         },
       ),
+    );
+    expect(text).toBe(
+      'version = "draft"\n\n[subgraphs.core]\ndescription = "Orders."\n\n[types.Order]\nsubgraph = "core"\ndescription = "A purchase."\n',
     );
     const layout = split(text, "");
     expect(layout.problems).toEqual([]);
@@ -2010,9 +2084,10 @@ describe("checking a partition", () => {
   it("changes nothing but membership, on a re-cut too", () => {
     const first = subgraphs.checkPlan(contractsFiles, CONTRACTS_SPLIT);
     if ("problems" in first) throw new Error("refused");
-    expect(subgraphs.withoutMembership(first.ontologyToml)).toBe(
-      contracts.ontology_toml,
-    );
+    // The parent as the engine renders it: the fixture states defaults.
+    const parent = subgraphs.canonicalOntology(contracts.ontology_toml);
+    expect(parent).not.toBe(contracts.ontology_toml);
+    expect(subgraphs.withoutMembership(first.ontologyToml)).toBe(parent);
     // Its own plan, read back, writes the same file: every rule keeps the
     // home placement gave it.
     if (first.layout.kind !== "split") throw new Error("whole");
@@ -2049,9 +2124,7 @@ describe("checking a partition", () => {
       },
     );
     if ("problems" in one) throw new Error("refused");
-    expect(subgraphs.withoutMembership(one.ontologyToml)).toBe(
-      contracts.ontology_toml,
-    );
+    expect(subgraphs.withoutMembership(one.ontologyToml)).toBe(parent);
     expect(one.layout).toMatchObject({ bridges: [], problems: [] });
   });
 
@@ -2313,5 +2386,167 @@ describe("the corners of the derived rules", () => {
       ],
       problems: [],
     });
+  });
+});
+
+// The engine's own case table (contract 3.6), copied from
+// crates/agent/tests/fixtures/subgraph_cases.json: the port reproduces it
+// exactly, layouts, written files, finding codes and sentences included.
+// Copy it again when it changes; it is never edited to fit the site.
+type CaseFinding = {
+  code: "Validation" | "InvalidEdit";
+  boundary: string;
+  item_id: string | null;
+  message: string;
+};
+type CaseLayout = {
+  subgraphs: {
+    name: string;
+    description: string;
+    uses: string[];
+    exports: string[];
+    types: number;
+  }[];
+  homes: Record<
+    | "types"
+    | "links"
+    | "relations"
+    | "rules"
+    | "constraints"
+    | "mappings"
+    | "extractions"
+    | "enrichments",
+    Record<string, string | null>
+  >;
+  bridges: string[];
+};
+type Cases = {
+  contract: string;
+  files: {
+    name: string;
+    ontology_toml: string;
+    mappings_toml: string;
+    layout: CaseLayout | null;
+    findings: CaseFinding[];
+  }[];
+  plans: {
+    name: string;
+    ontology_toml: string;
+    mappings_toml: string;
+    partition: OntologyPartition;
+    ontology_toml_after: string | null;
+    findings: CaseFinding[];
+  }[];
+};
+const CASES = JSON.parse(
+  readFileSync(
+    new URL("./__fixtures__/subgraph-cases.json", import.meta.url),
+    "utf8",
+  ),
+) as Cases;
+
+/** A problem as the engine writes a finding. */
+const asFinding = (p: subgraphs.BoundaryProblem): CaseFinding => ({
+  code: p.code,
+  boundary: p.boundary,
+  item_id: p.itemId,
+  message: p.message,
+});
+
+/** A split layout as the case table writes one. */
+const asCaseLayout = (layout: subgraphs.Layout): CaseLayout | null => {
+  if (layout.kind === "whole") return null;
+  const { homes } = layout;
+  return {
+    subgraphs: layout.subgraphs.map((s) => ({
+      ...s,
+      types: [...homes.types.values()].filter((h) => h === s.name).length,
+    })),
+    homes: {
+      types: map(homes.types),
+      links: map(homes.links),
+      relations: map(homes.relations),
+      rules: map(homes.rules),
+      constraints: map(homes.constraints),
+      mappings: map(homes.mappings),
+      extractions: map(homes.routes),
+      enrichments: map(homes.enrichments),
+    },
+    bridges: [...layout.bridges],
+  };
+};
+
+describe("the engine's case table", () => {
+  it("is contract 4.40.0's, as the vendored schemas are", () => {
+    expect(CASES.contract).toBe("4.40.0");
+    expect(AGENT_CONTRACT_VERSION.split(" ")[0]).toBe(CASES.contract);
+  });
+
+  it.each(CASES.files.map((c) => [c.name, c] as const))(
+    "file %s: the same layout and findings",
+    (_, c) => {
+      expect(
+        subgraphs.checkFile(c.ontology_toml, c.mappings_toml).map(asFinding),
+      ).toEqual(c.findings);
+      const layout = subgraphs.layoutOf(c.ontology_toml, c.mappings_toml);
+      if (c.findings.length) {
+        // A split carries them; a file that declares no subgraph reads whole.
+        if (layout.kind === "split")
+          expect(layout.problems.map(asFinding)).toEqual(c.findings);
+        return;
+      }
+      expect(asCaseLayout(layout)).toEqual(c.layout);
+    },
+  );
+
+  it.each(CASES.plans.map((c) => [c.name, c] as const))(
+    "plan %s: the same file written, or the same findings",
+    (_, c) => {
+      const checked = subgraphs.checkPlan(
+        { ontologyToml: c.ontology_toml, mappingsToml: c.mappings_toml },
+        c.partition,
+      );
+      if ("problems" in checked) {
+        expect(checked.problems.map(asFinding)).toEqual(c.findings);
+        expect(c.ontology_toml_after).toBeNull();
+        return;
+      }
+      expect(c.findings).toEqual([]);
+      expect(checked.ontologyToml).toBe(c.ontology_toml_after);
+      // What it wrote reads back as a clean split.
+      expect(checked.layout.kind).toBe("split");
+      expect(
+        subgraphs.checkFile(checked.ontologyToml, c.mappings_toml),
+      ).toEqual([]);
+    },
+  );
+
+  it("has a case for every boundary code, with the code the engine gives it", () => {
+    const found = [...CASES.files, ...CASES.plans].flatMap((c) => c.findings);
+    expect(
+      subgraphs.BOUNDARY_CODES.filter(
+        (b) => !found.some((f) => f.boundary === b),
+      ),
+    ).toEqual([]);
+    // A plan's 17 subgraphs refuse the request, not the file it would write.
+    const code = (f: CaseFinding, plan: boolean) =>
+      plan && f.boundary === "too_many_subgraphs"
+        ? "InvalidEdit"
+        : subgraphs.CODES[f.boundary as BoundaryCode];
+    for (const [cases, plan] of [
+      [CASES.files, false],
+      [CASES.plans, true],
+    ] as const)
+      for (const f of cases.flatMap((c) => c.findings))
+        expect([f.boundary, f.code]).toEqual([f.boundary, code(f, plan)]);
+  });
+
+  it("names the codes revise_result.json lists, in its order", () => {
+    const schema = JSON.parse(
+      readFileSync("contract/ontology_agent/revise_result.json", "utf8"),
+    ) as { $defs: { Boundary: { oneOf: { const: string }[] } } };
+    expect(subgraphs.BOUNDARY_CODES).toEqual(
+      schema.$defs.Boundary.oneOf.map((o) => o.const),
+    );
   });
 });

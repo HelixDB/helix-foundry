@@ -1,4 +1,5 @@
 import type { OntologyPartition } from "../../src/shared/wfe";
+import { canonicalOntology } from "../../src/web/areas/ontology/subgraphs";
 import { seedTenant } from "../routes/databases";
 import { ACME_GENERAL } from "../routes/documents";
 import { ontologyById, seedOntology } from "../routes/ontologies";
@@ -142,9 +143,13 @@ export function seedSubgraphFixture() {
     createdAt: "2026-09-21T09:30:00.000Z",
     deletedAt: null,
   });
+  // Its file as the engine stores a draft's, with its four rules and
+  // constraint all evaluated.
+  const ontology_toml = canonicalOntology(contractsBundle.ontology_toml);
   const whole = {
     ...structuredClone(contractsBundle),
-    // Its four rules and constraint, all evaluated.
+    ontology_toml,
+    draft: { ...structuredClone(contractsBundle.draft), ontology_toml },
     rules: { count: 5, evaluated: 5 },
   };
   // As the mock's Revise stores a split of it.

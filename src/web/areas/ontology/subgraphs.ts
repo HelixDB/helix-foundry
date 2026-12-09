@@ -1,4 +1,4 @@
-import { parse, stringify } from "smol-toml";
+import { parse } from "smol-toml";
 import { isRecord } from "../../../shared/json";
 import type {
   BoundaryCode,
@@ -618,6 +618,11 @@ function structure(
 ): Explained[] {
   const found: Explained[] = [];
   const all = names(declared);
+  // A table whose name is no subgraph's has that error alone: it declares
+  // nothing, so nothing of it is checked, and nothing may name it.
+  const valid = new Map(
+    all.filter((s) => subgraphName(s)).map((s) => [s, declared.get(s)!]),
+  );
   if (all.length > MAX_SUBGRAPHS)
     found.push(
       problem(
@@ -627,12 +632,12 @@ function structure(
         fromPlan ? "InvalidEdit" : "Validation",
       ),
     );
-  const usesOf = (s: string) => sortedSet(texts(declared.get(s)!.uses));
-  for (const s of all) {
-    const t = declared.get(s)!,
-      item = `subgraph.${s}`;
-    if (!subgraphName(s))
-      found.push(problem("subgraph_name", item, { name: s }));
+  const usesOf = (s: string) => sortedSet(texts(valid.get(s)!.uses));
+  for (const s of all)
+    if (!valid.has(s))
+      found.push(problem("subgraph_name", `subgraph.${s}`, { name: s }));
+  for (const [s, t] of valid) {
+    const item = `subgraph.${s}`;
     const bytes = new TextEncoder().encode(text(t.description).trim()).length;
     if (!bytes)
       found.push(problem("subgraph_description_empty", item, { subgraph: s }));
@@ -645,7 +650,7 @@ function structure(
       );
     for (const use of usesOf(s))
       if (use === s) found.push(problem("uses_itself", item, { subgraph: s }));
-      else if (!declared.has(use))
+      else if (!valid.has(use))
         found.push(problem("unknown_use", item, { subgraph: s, use }));
     for (const name of sortedSet(texts(t.exports))) {
       if (!doc.types.has(name)) {
@@ -654,7 +659,7 @@ function structure(
       }
       // A type whose own home is missing or undeclared has its own error.
       const other = text(judged.types.get(name));
-      if (other !== s && declared.has(other))
+      if (other !== s && valid.has(other))
         found.push(
           problem("export_elsewhere", item, { subgraph: s, type: name, other }),
         );
@@ -668,7 +673,7 @@ function structure(
         // A subgraph that uses itself has its own error.
         if (next === at) continue;
         if (next === start) return [...path, start];
-        if (!declared.has(next) || seen.has(next)) continue;
+        if (!valid.has(next) || seen.has(next)) continue;
         seen.add(next);
         const through = walk(next, [...path, next]);
         if (through) return through;
@@ -677,7 +682,7 @@ function structure(
     };
     return walk(start, [start]);
   };
-  for (const s of all) {
+  for (const s of valid.keys()) {
     const through = loop(s);
     if (!through) continue;
     found.push(problem("uses_cycle", `subgraph.${s}`, { loop: through }));
@@ -690,13 +695,13 @@ function structure(
         home = judged[kind].get(name);
       if (typeof home !== "string")
         found.push(problem("no_subgraph", item, { what, name }));
-      else if (!declared.has(home))
+      else if (!valid.has(home))
         found.push(
           problem("unknown_subgraph", item, {
             what,
             name,
             subgraph: home,
-            declared: all,
+            declared: [...valid.keys()],
           }),
         );
     }
@@ -1925,60 +1930,179 @@ export function renderItem(toml: string, home: string | undefined): string {
   return lines.join("\n");
 }
 
+// Each table's keys in the order the engine writes them, the rest after
+// them by name (engine:crates/agent/src/snippet.rs KEY_ORDER), and an
+// inline table's (INLINE_ORDER).
+const KEY_ORDER: Record<string, readonly string[]> = {
+  subgraphs: ["description", "uses", "exports"],
+  types: ["subgraph", "description", "props", "key", "names", "identifiers"],
+  links: [
+    "from",
+    "to",
+    "description",
+    "cardinality",
+    "required",
+    "props",
+    "identity",
+    "implies",
+    "inverse_of",
+    "symmetric",
+    "transitive",
+    "chain",
+  ],
+  relations: [
+    "subgraph",
+    "description",
+    "implies",
+    "inverse_of",
+    "symmetric",
+    "transitive",
+    "chain",
+  ],
+  rules: ["subgraph", "description", "datalog"],
+  constraints: ["subgraph", "description", "severity", "datalog"],
+};
+const INLINE_ORDER = [
+  "link",
+  "match",
+  "from",
+  "to",
+  "mapping",
+  "on",
+  "field",
+  "parse",
+  "transform",
+  "format",
+  "tz",
+  "props",
+];
+// What a table states that its item's shape leaves out: an empty list or
+// table, and a link part or declaration at its default.
+const DEFAULTS: Record<string, unknown> = {
+  cardinality: "many",
+  required: false,
+  symmetric: false,
+  transitive: false,
+};
+const SKIPPED_EMPTY = [
+  "uses",
+  "exports",
+  "props",
+  "names",
+  "identifiers",
+  "identity",
+  "implies",
+  "chain",
+];
+const ordered = (t: Table, order: readonly string[]) => {
+  const at = (k: string) =>
+    order.includes(k) ? order.indexOf(k) : order.length;
+  return Object.entries(t).sort(([a], [b]) => at(a) - at(b) || byText(a, b));
+};
+const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : tomlString(k));
+
+/** A value on one line, but an array of tables at a table's top: a line each. */
+function inline(value: unknown, top: boolean): string {
+  if (typeof value === "string") return tomlString(value);
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value))
+    return top && value.length && value.every(isRecord)
+      ? `[\n${value.map((v) => `  ${inline(v, false)},\n`).join("")}]`
+      : `[${value.map((v) => inline(v, false)).join(", ")}]`;
+  if (isRecord(value)) {
+    const entries = ordered(value, INLINE_ORDER);
+    return entries.length
+      ? `{ ${entries.map(([k, v]) => `${tomlKey(k)} = ${inline(v, false)}`).join(", ")} }`
+      : "{}";
+  }
+  return String(value);
+}
+
+/** A list of names as one item each writes it: once, in name order. */
+const byName = (v: unknown) =>
+  Array.isArray(v) && v.every((x) => typeof x === "string") ? sortedSet(v) : v;
+/** Chains as their items write them: in step order. */
+const bySteps = (v: unknown) =>
+  Array.isArray(v) && v.every((c) => Array.isArray(c))
+    ? [...v].sort((a: unknown[], b: unknown[]) => {
+        for (let i = 0; i < Math.min(a.length, b.length); i++) {
+          const d = byText(String(a[i]), String(b[i]));
+          if (d) return d;
+        }
+        return a.length - b.length;
+      })
+    : v;
+
+/**
+ * ontology.toml as the engine renders a draft's items (contract 1.2,
+ * engine:crates/agent/src/snippet.rs `Files::render`): `version`, then each
+ * `[subgraphs.*]`, `[types.*]`, `[links.*]`, `[relations.*]`, `[rules.*]`
+ * and `[constraints.*]` table in name order, a blank line before each, its
+ * keys in the engine's order, without the comments and the defaults it
+ * drops. A file the engine rendered comes back byte for byte.
+ *
+ * @example
+ * canonicalOntology('version = "draft"\n[links.in]\nto = "B"\nfrom = "A"\ndescription = "In."\ncardinality = "many"\n');
+ * // 'version = "draft"\n\n[links.in]\nfrom = "A"\nto = "B"\ndescription = "In."\n'
+ */
+export const canonicalOntology = (ontologyToml: string): string =>
+  renderDoc(tomlOf(ontologyToml));
+
+function renderDoc(doc: Table): string {
+  let out =
+    typeof doc.version === "string"
+      ? `version = ${tomlString(doc.version)}\n`
+      : "";
+  for (const ns of Object.keys(KEY_ORDER)) {
+    const tables = tablesOf(doc[ns]);
+    for (const name of names(tables)) {
+      const kept = Object.entries(tables.get(name)!)
+        .filter(
+          ([k, v]) =>
+            !(Object.hasOwn(DEFAULTS, k) && v === DEFAULTS[k]) &&
+            !(
+              SKIPPED_EMPTY.includes(k) &&
+              (Array.isArray(v)
+                ? !v.length
+                : isRecord(v) && !Object.keys(v).length)
+            ),
+        )
+        .map(([k, v]): [string, unknown] => [
+          k,
+          ["uses", "exports", "implies"].includes(k)
+            ? byName(v)
+            : k === "chain"
+              ? bySteps(v)
+              : v,
+        ]);
+      out += `\n[${tomlKey(ns)}.${tomlKey(name)}]\n`;
+      for (const [k, v] of ordered(Object.fromEntries(kept), KEY_ORDER[ns]!))
+        out += `${tomlKey(k)} = ${inline(v, true)}\n`;
+    }
+  }
+  return out;
+}
+
 /**
  * ontology.toml with a cut written into it, as the engine renders it
- * (contract 1.2): the `[subgraphs.*]` tables after the file's header, in
- * name order (`description`, then `uses`, then `exports`, an empty list not
- * written), and `subgraph` as the first key of each type, relation, rule
- * and constraint that has a home. Every other byte stays. A file whose
- * tables aren't each under a `[kind.name]` header of their own (the engine
- * writes them so) is written from its parsed form instead: valid, not
- * canonical.
+ * (contract 1.2, canonicalOntology): the cut's `[subgraphs.*]` tables, and
+ * `subgraph` as the first key of each type, relation, rule and constraint
+ * that has a home, none on one that has none.
  */
 export function renderSplit(ontologyToml: string, cut: Resolved): string {
-  const tables = cut.subgraphs.map(renderSubgraph);
-  const homes: Record<string, ReadonlyMap<string, string>> = cut.homes;
-  const bare = withoutMembership(ontologyToml);
-  const lines = bare.split("\n");
-  const found = new Set<string>();
-  const out: string[] = [];
-  let headed = false;
-  for (const line of lines) {
-    const [, kind, name] = HEADER.exec(line) || [];
-    // The subgraphs go between the file's header and its first table.
-    if (!headed && /^\s*\[/.test(line)) {
-      headed = true;
-      out.push(...tables.flatMap((t) => [...t.split("\n"), ""]));
-    }
-    out.push(line);
-    const home = kind && name ? homes[kind]?.get(name) : undefined;
-    if (home === undefined) continue;
-    found.add(`${kind}.${name}`);
-    out.push(`subgraph = ${tomlString(home)}`);
-  }
-  const all = HOMED.flatMap((kind) =>
-    [...homes[kind]!.keys()].map((name) => `${kind}.${name}`),
-  );
-  if (headed && all.every((item) => found.has(item)) && !DECLARES.test(bare))
-    return out.join("\n");
-  // No table to put the subgraphs before, an item with no header line, or
-  // subgraphs declared some other way than in tables of their own.
   const doc = tomlOf(ontologyToml);
   doc.subgraphs = Object.fromEntries(
     cut.subgraphs.map((s) => [
       s.name,
-      {
-        description: s.description,
-        ...(s.uses.length ? { uses: s.uses } : {}),
-        ...(s.exports.length ? { exports: s.exports } : {}),
-      },
+      { description: s.description, uses: s.uses, exports: s.exports },
     ]),
   );
+  const homes: Record<string, ReadonlyMap<string, string>> = cut.homes;
   for (const kind of HOMED)
     for (const [name, table] of tablesOf(doc[kind]))
       if (homes[kind]!.has(name)) table.subgraph = homes[kind]!.get(name);
       else delete table.subgraph;
-  return stringify(doc);
+  return renderDoc(doc);
 }
 
 // ---------------------------------------------------------------- Views
