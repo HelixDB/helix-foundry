@@ -573,8 +573,17 @@ const (
 		`"usage":{"input":1000,"cache_read":200,"cache_write":300,"output":400,"usd":0.031}}`
 	cannotResult = `{"status":"cannot_answer","reason":"No link says who signed.","gap":"A signed_by link.","kind":"undeclared_relation","queries":[],` +
 		`"usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0.002}}`
-	budgetResult = `{"status":"budget_exhausted","queries":[],"usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0.5}}`
+	budgetResult = `{"status":"budget_exhausted","limit":"steps","queries":[],"usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0.5}}`
 )
+
+// budgetResultOf is a question the cap limit ended; an empty limit leaves it
+// out, as a result of a contract before 4.39.0 did.
+func budgetResultOf(limit ontologyagent.AskLimit) string {
+	if limit == ontologyagent.AskLimitUnnamed {
+		return `{"status":"budget_exhausted","queries":[],"usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0.5}}`
+	}
+	return strings.Replace(budgetResult, `"limit":"steps"`, `"limit":"`+string(limit)+`"`, 1)
+}
 
 // failedResult is a question that failed for reason.
 func failedResult(reason ontologyagent.AskFailure) string {
@@ -932,8 +941,26 @@ func TestAnswer(t *testing.T) {
 			if len(settled) != 1 || settled[0].Status != want || string(settled[0].Result) != result {
 				t.Fatalf("%s: settled %+v", result, settled)
 			}
-			if want == model.FoundryQuestionFailed && !strings.Contains(settled[0].Error, "$0.50, 20 steps or 240 seconds") {
-				t.Fatalf("error = %q", settled[0].Error)
+		}
+	})
+
+	// A budget stop says which cap ended it, with the cap's value as the
+	// request sent it; one that names none lists them all.
+	t.Run("words a budget stop by its limit", func(t *testing.T) {
+		for limit, want := range map[ontologyagent.AskLimit]string{
+			ontologyagent.AskLimitSpend:    "the question reached its spending limit of $0.50 before an answer; ask something narrower",
+			ontologyagent.AskLimitSteps:    "the question used its 20 steps before an answer; ask something narrower",
+			ontologyagent.AskLimitWallTime: "the question ran past its 240-second limit before an answer; ask something narrower",
+			ontologyagent.AskLimitContext:  "the question grew too long for the model's context window before an answer; ask something narrower",
+			ontologyagent.AskLimitUnnamed:  "the question reached its limit of $0.50, 20 steps or 240 seconds before an answer; ask something narrower",
+		} {
+			h := newHarness(t)
+			result := budgetResultOf(limit)
+			h.agent.ask = answer(result)
+			settled := h.run(t, question(1))
+			if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].RetryAt != nil ||
+				string(settled[0].Result) != result || settled[0].Error != want || settled[0].Spend.USDMicros != 500_000 {
+				t.Fatalf("%q: settled %+v", limit, settled)
 			}
 		}
 	})

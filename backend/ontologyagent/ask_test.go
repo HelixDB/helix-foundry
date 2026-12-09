@@ -352,15 +352,36 @@ func TestDecodeAskResult(t *testing.T) {
 		}
 	})
 
-	// A cap that ended the question first leaves only what it spent.
-	t.Run("reads budget_exhausted", func(t *testing.T) {
-		raw := `{"status":"budget_exhausted","queries":[],` + askUsage + `}`
-		if err := contracttest.Validate(t, contracttest.Schema(t, "ask_result.json"), []byte(raw)); err != nil {
-			t.Fatalf("the fixture does not match ask_result.json: %v", err)
+	// A cap that ended the question first leaves only what it spent, and
+	// names which cap it was (contract 4.39.0).
+	t.Run("reads budget_exhausted with its limit", func(t *testing.T) {
+		schema := contracttest.Schema(t, "ask_result.json")
+		for _, limit := range AskLimitsNamed {
+			raw := `{"status":"budget_exhausted","limit":"` + string(limit) + `","queries":[],` + askUsage + `}`
+			if err := contracttest.Validate(t, schema, []byte(raw)); err != nil {
+				t.Fatalf("the fixture does not match ask_result.json: %v", err)
+			}
+			got, err := DecodeAskResult([]byte(raw))
+			if err != nil || got.Status != AskBudgetExhausted || got.Limit != limit || got.Usage.Output != 5 {
+				t.Fatalf("%s: result = %+v, %v", limit, got, err)
+			}
 		}
-		got, err := DecodeAskResult([]byte(raw))
-		if err != nil || got.Status != AskBudgetExhausted || got.Usage.Output != 5 {
-			t.Fatalf("result = %+v, %v", got, err)
+	})
+
+	// A result stored before contract 4.39.0, which the contract now refuses,
+	// still reads: it names no limit, as one whose limit is null.
+	t.Run("reads a stored budget_exhausted without its limit", func(t *testing.T) {
+		for _, raw := range []string{
+			`{"status":"budget_exhausted","queries":[],` + askUsage + `}`,
+			`{"status":"budget_exhausted","limit":null,"queries":[],` + askUsage + `}`,
+		} {
+			if err := contracttest.Validate(t, contracttest.Schema(t, "ask_result.json"), []byte(raw)); err == nil {
+				t.Fatalf("the contract takes %s", raw)
+			}
+			got, err := DecodeAskResult([]byte(raw))
+			if err != nil || got.Status != AskBudgetExhausted || got.Limit != AskLimitUnnamed || got.Usage.Output != 5 {
+				t.Fatalf("%s: result = %+v, %v", raw, got, err)
+			}
 		}
 	})
 
@@ -624,7 +645,13 @@ func TestDecodeAskResult(t *testing.T) {
 			"a query not an object":    `{"status":"budget_exhausted","queries":[{"evidence_id":"e1","query":"count"}],` + askUsage + `}`,
 			"two queries of one evidence": `{"status":"budget_exhausted","queries":[{"evidence_id":"e1","query":{}},{"evidence_id":"e1","query":{}}],` +
 				askUsage + `}`,
-			"not json": `nope`,
+			"an unknown limit":           `{"status":"budget_exhausted","limit":"patience",` + tail,
+			"an empty limit":             `{"status":"budget_exhausted","limit":"",` + tail,
+			"a limit not a string":       `{"status":"budget_exhausted","limit":3,` + tail,
+			"a limit on an answer":       strings.Replace(answered(citeEveryTarget), `{"status":"answered",`, `{"status":"answered","limit":"steps",`, 1),
+			"a limit on a cannot_answer": `{"status":"cannot_answer","reason":"r","gap":"g","limit":"steps",` + tail,
+			"a limit on a failure":       `{"status":"failed","reason":"no_answer","limit":"spend",` + tail,
+			"not json":                   `nope`,
 		} {
 			if _, err := DecodeAskResult([]byte(raw)); err == nil {
 				t.Errorf("%s: decoded %s", name, raw)

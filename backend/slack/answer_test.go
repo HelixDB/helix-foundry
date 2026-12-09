@@ -62,7 +62,12 @@ func TestAnswer(t *testing.T) {
 			`{"status":"cannot_answer","reason":"No renewal dates.","gap":"Contracts need a renewal date.","queries":[],`+askUsage+`}`))),
 		"cannot answer without a gap": s.Answer(asked(model.FoundryQuestionCannotAnswer, json.RawMessage(
 			`{"status":"cannot_answer","reason":"No renewal dates.","gap":" ","queries":[],`+askUsage+`}`))),
-		"budget exhausted": s.Answer(asked(model.FoundryQuestionFailed, json.RawMessage(`{"status":"budget_exhausted","queries":[],`+askUsage+`}`))),
+		// A result stored before contract 4.39.0 names no limit.
+		"budget exhausted":              s.Answer(asked(model.FoundryQuestionFailed, json.RawMessage(`{"status":"budget_exhausted","queries":[],`+askUsage+`}`))),
+		"budget exhausted by spend":     s.Answer(asked(model.FoundryQuestionFailed, budgetResult("spend"))),
+		"budget exhausted by steps":     s.Answer(asked(model.FoundryQuestionFailed, budgetResult("steps"))),
+		"budget exhausted by wall time": s.Answer(asked(model.FoundryQuestionFailed, budgetResult("wall_time"))),
+		"budget exhausted by context":   s.Answer(asked(model.FoundryQuestionFailed, budgetResult("context"))),
 		"failed with a result": s.Answer(asked(model.FoundryQuestionFailed, json.RawMessage(
 			`{"status":"failed","reason":"model_rate_limited","queries":[],`+askUsage+`}`))),
 		"failed with an error": s.Answer(slack.Question{QuestionPage: askPage, OntologyName: "Sales", Status: model.FoundryQuestionFailed,
@@ -77,6 +82,11 @@ func TestAnswer(t *testing.T) {
 		"unnamed ontology":      s.Answer(slack.Question{QuestionPage: askPage, Status: model.FoundryQuestionCancelled}),
 	})
 	require.Len(t, s.Answer(asked(model.FoundryQuestionAnswered, long)), 2)
+}
+
+// budgetResult is a question the cap limit ended (contract 4.39.0).
+func budgetResult(limit string) json.RawMessage {
+	return json.RawMessage(`{"status":"budget_exhausted","limit":"` + limit + `","queries":[],` + askUsage + `}`)
 }
 
 func TestFormatNumberFigures(t *testing.T) {

@@ -1288,7 +1288,7 @@
           },
           "error": {
             "type": "string",
-            "description": "Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or the month's budget). Absent while an attempt claimed from the queue runs."
+            "description": "Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or the month's budget). For a budget stop, it names the cap that ended it (result.limit) and its value. Absent while an attempt claimed from the queue runs."
           },
           "content_trust": {
             "type": "string"
@@ -1325,7 +1325,7 @@
           "result": {
             "type": "object",
             "additionalProperties": true,
-            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations, queries and usage when available. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with include_outputs=true for the rows its visuals showed (visual_outputs). POSTing a query (queries[].query) to reads with the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since, so it can differ from what the answer read."
+            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations, queries and usage when available. A question that ran out of its caps has status failed and a result whose status is budget_exhausted, with limit naming the cap that ended it: spend, steps, wall_time or context (the model's context window); limit is absent for a question that ended before it was recorded. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with include_outputs=true for the rows its visuals showed (visual_outputs). POSTing a query (queries[].query) to reads with the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since, so it can differ from what the answer read."
           },
           "visual_outputs": {
             "type": "object",
