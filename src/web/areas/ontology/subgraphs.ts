@@ -2137,7 +2137,8 @@ export function stubsOf(
     if (ends && ends.home === name && ends.far !== name)
       stubs.set(ends.type, ends.far);
   }
+  // Each type once, so no two compare equal.
   return [...stubs]
     .map(([type, subgraph]) => ({ type, subgraph }))
-    .sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
+    .sort((a, b) => (a.type < b.type ? -1 : 1));
 }

@@ -1318,6 +1318,52 @@ describe("a split version drawn by subgraph", () => {
     expect(subgraphs.stubsOf(bundle, name("core"))).toEqual([]);
   });
 
+  it("lists the types a subgraph reaches once each, by name", () => {
+    // Tickets in a subgraph of their own: ticket_for ends at Account,
+    // requested_by at Contact, and discussed starts at Conversation, all
+    // core's.
+    const support = readAgentBundle({
+      ...acme,
+      ontology_toml: subgraphs.renderSplit(
+        BEFORE,
+        cut(acmeFiles, {
+          subgraphs: {
+            core: {
+              description: "Everything but tickets.",
+              exports: ["Contact", "Account"],
+            },
+            support: { description: "Tickets.", uses: ["core"] },
+          },
+          homes: {
+            types: {
+              ...Object.fromEntries(
+                Object.keys(ACME_SPLIT.homes.types).map((t) => [t, "core"]),
+              ),
+              Ticket: "support",
+            },
+          },
+        }),
+      ),
+    });
+    expect(
+      subgraphs.stubsOf(
+        support,
+        subgraphs.subgraphParam(support.layout, "support")!,
+      ),
+    ).toEqual([
+      { type: "Account", subgraph: "core" },
+      { type: "Contact", subgraph: "core" },
+      { type: "Conversation", subgraph: "core" },
+    ]);
+    expect(subgraphs.subgraphGraph(support)?.edges).toEqual([
+      {
+        from: "support",
+        to: "core",
+        bridges: ["discussed", "requested_by", "ticket_for"],
+      },
+    ]);
+  });
+
   it("has nothing to draw by subgraph for a whole version", () => {
     const whole = readAgentBundle(acme);
     expect(subgraphs.subgraphGraph(whole)).toBeNull();
