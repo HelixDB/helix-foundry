@@ -774,8 +774,8 @@ func TestNotionChanges(t *testing.T) {
 		})
 	}
 	// More pages edited since the cursor than Notion's search lists: a full
-	// read lists them from both ends and walks for the rest. A search that
-	// reaches back before its cut needs none.
+	// read lists them from both ends, or fails. A search that reaches back
+	// before its cut needs none.
 	for name, trash := range map[string]bool{"pages": false, "trash": true} {
 		t.Run("asks for a full read when Notion cuts the search of "+name+" before it reaches back", func(t *testing.T) {
 			e := workspace(t, map[string]notionEdit{"pg_2": {edited: after, properties: title("Busy"), trashed: trash}})

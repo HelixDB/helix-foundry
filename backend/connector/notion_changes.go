@@ -201,7 +201,7 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 			return nil
 		case err == nil && cut:
 			// More pages were edited since the cursor than Notion's search
-			// lists: a full read finds them as far as it can.
+			// lists: a full read lists them from both ends, or fails.
 			return fmt.Errorf("notion: the search of pages edited since %s was cut at its result limit: %w", back.Format(time.RFC3339), ErrCursorExpired)
 		}
 		return err
