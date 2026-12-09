@@ -397,6 +397,17 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 		}) {
 			t.Fatalf("unavailable = %+v", d.Unavailable)
 		}
+		// A sync leaves a history out quietly: one a connection read
+		// before must not fail every later sync.
+		sync := sqlserverSource(t, kind, addr, map[string]any{"database": database})
+		sync.ForSync = true
+		d, err = kind.Discover(ctx, sync)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNames(d); !slices.Equal(got, []string{"accounts", "prices"}) || len(d.Unavailable) != 0 {
+			t.Fatalf("sync: tables = %v, unavailable = %+v", got, d.Unavailable)
+		}
 		// A history the settings name is read as chosen, so a connector
 		// that chose one, or follows one by cursor, keeps discovering.
 		for _, settings := range []map[string]any{

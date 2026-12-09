@@ -202,7 +202,9 @@ func (k *sqlserverKind) Discover(ctx context.Context, src Source) (Discovery, er
 	// table's history (another table's history_table_id) has no key and
 	// only grows, so a sync would read all of it every time: the table
 	// itself is read instead, unless the settings name the history (a
-	// chosen table or a cursor column's).
+	// chosen table or a cursor column's). A Test names it unavailable; a
+	// sync leaves it out quietly, so a connection that read it before
+	// drops it rather than failing every sync.
 	tables := newTableSet()
 	var unavailable []Unavailable
 	if err := sqlRows(ctx, conn, `SELECT t.name, (SELECT SUM(p.rows) FROM sys.partitions p
@@ -219,7 +221,9 @@ WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows
 		}
 		switch {
 		case history && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "":
-			unavailable = append(unavailable, Unavailable{Name: name, Reason: "a temporal or ledger table's history; Helix reads the table itself"})
+			if !src.ForSync {
+				unavailable = append(unavailable, Unavailable{Name: name, Reason: "a temporal or ledger table's history; Helix reads the table itself"})
+			}
 			return nil
 		case !readable:
 			unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it"})
