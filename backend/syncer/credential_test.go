@@ -63,7 +63,7 @@ func (k *expiringKind) SyncPass(ctx context.Context, src connector.Source, table
 			if src.Renew == nil {
 				return tables, &connector.RefusedError{Message: "Fake rejected this token", Err: &connector.AuthError{Provider: "Fake"}}
 			}
-			token, err := src.Renew(ctx)
+			token, err := src.Renew.Renew(ctx, src.Secret)
 			if err != nil {
 				return tables, err
 			}
@@ -241,6 +241,11 @@ func TestSignedInSyncs(t *testing.T) {
 		}
 		if !slices.Equal(secrets, []string{"token-acct-1-1", "token-acct-1-1", "token-acct-1-2"}) {
 			t.Fatalf("read with %v: want one discovery and one pass", secrets)
+		}
+		// Every copy of the read's source shares the renewal: a client made
+		// from the discovery's after it starts at the fresh token.
+		if renew := kind.sources[0].Renew; renew == nil || renew.Token() != "token-acct-1-2" {
+			t.Fatalf("the discovery's source holds %v after the renewal", renew)
 		}
 
 		// A key connector has no broker to ask.

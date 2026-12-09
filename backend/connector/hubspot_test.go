@@ -870,10 +870,10 @@ func TestHubSpotSync(t *testing.T) {
 		renewals := 0
 		src := hsSource()
 		src.SignIn = true
-		src.Renew = func(context.Context) (string, error) {
+		src.Renew = NewRenewal(src.Secret, func(context.Context) (string, error) {
 			renewals++
 			return " hs-oauth-fake-renewed\n", nil
-		}
+		})
 		names := []string{"contacts", "companies", "deals", "notes", "owners"}
 		var tables []Table
 		sinks := map[string]*rowSink{}
@@ -889,6 +889,11 @@ func TestHubSpotSync(t *testing.T) {
 		if renewals != 1 || a.rejected != 1 || len(sinks["contacts"].rows) != 3 || len(sinks["notes"].rows) != 3 || len(sinks["owners"].rows) != 3 {
 			t.Fatalf("renewals = %d, rejected = %d, rows = %v", renewals, a.rejected, sinks)
 		}
+		// A later client of the same read starts at the renewed token: it is
+		// neither rejected nor renewed again.
+		if _, err := k.SyncPass(ctx, src, tables, writers, &hsDocs{}); err != nil || renewals != 1 || a.rejected != 1 {
+			t.Fatalf("err = %v, renewals = %d, rejected = %d", err, renewals, a.rejected)
+		}
 
 		// A fresh token that is refused too, the same token again, no token
 		// or a broker that can't give one is a rejection, for the sync's own
@@ -902,7 +907,7 @@ func TestHubSpotSync(t *testing.T) {
 			a.mu.Lock()
 			a.token, a.next, a.expires, a.rejected = "hs-oauth-fake-renewed", "hs-oauth-fake-third", 2, 0
 			a.mu.Unlock()
-			src.Secret, src.Renew = "hs-oauth-fake-renewed", renew
+			src.Secret, src.Renew = "hs-oauth-fake-renewed", NewRenewal("hs-oauth-fake-renewed", renew)
 			_, err := k.SyncPass(ctx, src, tables, writers, &hsDocs{})
 			var authErr *AuthError
 			if !errors.As(err, &authErr) || name == "refused" && a.rejected != 2 || name != "refused" && a.rejected != 1 {

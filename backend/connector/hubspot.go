@@ -818,8 +818,8 @@ func (c *hubspotClient) listing(ctx context.Context) (hubspotListing, error) {
 type hubspotClient struct {
 	k     *hubspotKind
 	token string
-	// renew asks for a fresh token of a signed-in connector (Source.Renew).
-	renew            func(context.Context) (string, error)
+	// renew is a signed-in connector's token through the read (Source.Renew).
+	renew            *Renewal
 	pace, searchPace *rate.Limiter
 	acct             *hubspotAccount
 	listed           *hubspotListing
@@ -827,8 +827,14 @@ type hubspotClient struct {
 	names            map[string]string
 }
 
+// client starts at the read's newest token: one an earlier client of the
+// same read renewed, rather than the one it found rejected.
 func (k *hubspotKind) client(src Source) *hubspotClient {
-	return &hubspotClient{k: k, token: strings.TrimSpace(src.Secret), renew: src.Renew, pace: rate.NewLimiter(hubspotPace, 1),
+	token := strings.TrimSpace(src.Secret)
+	if src.Renew != nil {
+		token = src.Renew.Token()
+	}
+	return &hubspotClient{k: k, token: token, renew: src.Renew, pace: rate.NewLimiter(hubspotPace, 1),
 		searchPace: rate.NewLimiter(hubspotSearchPace, 1), names: map[string]string{}}
 }
 
@@ -884,8 +890,8 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 		}
 		switch {
 		case res.StatusCode == http.StatusUnauthorized && c.renew != nil && !renewed:
-			token, err := c.renew(ctx)
-			if token = strings.TrimSpace(token); err != nil || token == "" || token == c.token {
+			token, err := c.renew.Renew(ctx, c.token)
+			if err != nil {
 				return 0, nil, hubspotRejected()
 			}
 			c.token, renewed = token, true
