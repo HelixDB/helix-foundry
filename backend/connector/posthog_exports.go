@@ -67,7 +67,7 @@ func (k *posthogKind) prepareExports(b *S3Settings) error {
 
 // discoverExports lists the export files of each model and reports the
 // tables query mode reports, with the same keys.
-func (k *posthogKind) discoverExports(ctx context.Context, src Source, s PostHogSettings, groupsReadable bool) (Discovery, error) {
+func (k *posthogKind) discoverExports(ctx context.Context, src Source, s PostHogSettings, groupsReadable bool, groupsReason string) (Discovery, error) {
 	if k.files == nil || s.ExportBucket == nil {
 		return Discovery{}, invalid(msgNoRole)
 	}
@@ -120,6 +120,9 @@ func (k *posthogKind) discoverExports(ctx context.Context, src Source, s PostHog
 	d.MaxBytes = k.files.opts.MaxConnectorBytes
 	for i, u := range d.Unavailable {
 		d.Unavailable[i].Reason = reasons[posthogModels[u.Name]]
+		if u.Name == "groups" {
+			d.Unavailable[i].Reason = groupsReason
+		}
 	}
 	shapePostHogTables(d.Tables)
 	var stored int64

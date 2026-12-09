@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -271,6 +272,62 @@ func TestPostHogSync(t *testing.T) {
 		}
 		if sink.rows[0]["group_type"] != "company" || sink.rows[0]["name"] != "Acme" || sink.rows[1]["group_type"] != "group_3" {
 			t.Fatalf("rows = %v", sink.rows)
+		}
+	})
+	// group_type is part of the key, so a read that cannot name the types
+	// fails before writing a row rather than key every group group_<index>.
+	t.Run("fails groups whose types it cannot read", func(t *testing.T) {
+		noBackoff(t)
+		for name, tc := range map[string]struct {
+			statuses []int
+			want     string
+		}{
+			"a rate limit, retried":   {[]int{http.StatusTooManyRequests, http.StatusOK}, ""},
+			"an outage":               {[]int{http.StatusServiceUnavailable}, "PostHog returned HTTP 503 for its group types; Helix will retry"},
+			"a key without the scope": {[]int{http.StatusForbidden}, msgPostHogGroupRead},
+		} {
+			t.Run(name, func(t *testing.T) {
+				var mu sync.Mutex
+				calls := 0
+				url := routeServer(t, map[string]func(*http.Request) (int, string){
+					"/api/projects/7/query/": func(*http.Request) (int, string) {
+						return http.StatusOK, `{"results":[["2024-01-01","{}",0,"acme"]]}`
+					},
+					"/api/projects/7/groups_types/": func(*http.Request) (int, string) {
+						mu.Lock()
+						defer mu.Unlock()
+						status := tc.statuses[min(calls, len(tc.statuses)-1)]
+						calls++
+						if status != http.StatusOK {
+							return status, `{"detail":"no"}`
+						}
+						return status, `[{"group_type_index":0,"group_type":"company"}]`
+					},
+				})
+				sink := &rowSink{}
+				_, err := kindOf(t, catalogFor(url), "posthog").Sync(context.Background(), Source{Secret: "phx_abc", Settings: settings(30)}, Table{Name: "groups"}, sink)
+				if tc.want == "" {
+					if err != nil || len(sink.rows) != 1 || sink.rows[0]["group_type"] != "company" {
+						t.Fatalf("rows = %v, err = %v", sink.rows, err)
+					}
+					return
+				}
+				var refusedErr *RefusedError
+				if !errors.As(err, &refusedErr) || refusedErr.Message != tc.want || len(sink.rows) != 0 {
+					t.Fatalf("rows = %v, err = %v", sink.rows, err)
+				}
+			})
+		}
+	})
+	// A project without groups reads none, so a key without Group Read
+	// syncs it.
+	t.Run("reads no group types without groups", func(t *testing.T) {
+		url := routeServer(t, map[string]func(*http.Request) (int, string){
+			"/api/projects/7/query/": func(*http.Request) (int, string) { return http.StatusOK, `{"results":[]}` },
+		})
+		sink := &rowSink{}
+		if _, err := kindOf(t, catalogFor(url), "posthog").Sync(context.Background(), Source{Secret: "phx_abc", Settings: settings(30)}, Table{Name: "groups"}, sink); err != nil || len(sink.rows) != 0 {
+			t.Fatalf("rows = %v, err = %v", sink.rows, err)
 		}
 	})
 }

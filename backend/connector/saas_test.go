@@ -295,6 +295,43 @@ func TestPostHogConnector(t *testing.T) {
 			}
 		}
 	})
+	// Groups are keyed by their type's name: a project holding groups needs
+	// Group Read, and a key without it gets groups unavailable, saying so.
+	t.Run("needs group types only when there are groups", func(t *testing.T) {
+		noBackoff(t)
+		settings := json.RawMessage(`{"region":"us","project_id":"42","event_days":30}`)
+		for name, tc := range map[string]struct {
+			groups      string
+			typesStatus int
+			unavailable []Unavailable
+			refusal     string
+		}{
+			"groups, Group Read":       {`{"results":[[1]]}`, http.StatusOK, nil, ""},
+			"groups, no Group Read":    {`{"results":[[1]]}`, http.StatusForbidden, []Unavailable{{"groups", msgPostHogGroupRead}}, ""},
+			"groups, types unreadable": {`{"results":[[1]]}`, http.StatusBadGateway, nil, "PostHog returned HTTP 502 for its group types; Helix will retry"},
+			"no groups, no Group Read": {`{"results":[]}`, http.StatusForbidden, nil, ""},
+		} {
+			t.Run(name, func(t *testing.T) {
+				api := newAPIServer(t, map[string]int{"/api/projects/42/groups_types/": tc.typesStatus},
+					map[string]string{"SELECT 1 FROM groups LIMIT 1": tc.groups, "/api/projects/42/groups_types/": `[]`})
+				d, err := kindOf(t, catalogFor(api.url), "posthog").Discover(context.Background(), Source{Secret: "phx_abc", Settings: settings})
+				if tc.refusal != "" {
+					var refusedErr *RefusedError
+					if !errors.As(err, &refusedErr) || refusedErr.Message != tc.refusal {
+						t.Fatalf("Discover error = %v", err)
+					}
+					return
+				}
+				if err != nil || !slices.Equal(d.Unavailable, tc.unavailable) {
+					t.Fatalf("unavailable = %v, err = %v", d.Unavailable, err)
+				}
+				asked := slices.ContainsFunc(api.requests, func(r *http.Request) bool { return r.URL.Path == "/api/projects/42/groups_types/" })
+				if asked != (tc.groups != `{"results":[]}`) {
+					t.Fatalf("asked for group types: %v", asked)
+				}
+			})
+		}
+	})
 	t.Run("asks which project when the key sees several", func(t *testing.T) {
 		api := newAPIServer(t, nil, map[string]string{"/api/projects/": `{"results":[{"id":1,"name":"Web"},{"id":2,"name":"App"}]}`})
 		kind := kindOf(t, catalogFor(api.url), "posthog")
