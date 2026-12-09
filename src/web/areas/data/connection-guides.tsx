@@ -1564,6 +1564,7 @@ DROP TABLE #PRIVILEGES;`}</pre>
             <strong>Add key</strong> › <strong>Create new key</strong> ›{" "}
             <strong>JSON</strong>, and paste the file it downloads here. If key
             creation is off (the{" "}
+            <code>iam.disableServiceAccountKeyCreation</code> or{" "}
             <code>iam.managed.disableServiceAccountKeyCreation</code> policy,
             enforced by default in organizations made since May 3, 2024), an
             organization policy admin must allow it for this project in{" "}

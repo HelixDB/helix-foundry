@@ -824,7 +824,7 @@ describe("database guides", () => {
     expect(own).not.toContain(connections);
   });
 
-  it("BigQuery's links open the project, and name the managed key policy", async () => {
+  it("BigQuery's links open the project, and name both key policies", async () => {
     const t = await load();
     const markup = t.guide(
       t.form("bigquery", {
@@ -840,8 +840,10 @@ describe("database guides", () => {
         "https://console.cloud.google.com/apis/library/bigquery.googleapis.com?project=acme-data",
       ]),
     );
+    // Organizations from 2024 enforce the legacy constraint, later ones the
+    // managed one.
     expect(text(markup)).toContain(
-      "iam.managed.disableServiceAccountKeyCreation",
+      "iam.disableServiceAccountKeyCreation or iam.managed.disableServiceAccountKeyCreation policy",
     );
     // A project typed wins over the key's.
     expect(hrefs(t.guide(t.form("bigquery", { project: "other" })))).toContain(
