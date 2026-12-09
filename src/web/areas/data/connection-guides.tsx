@@ -1049,14 +1049,23 @@ db.createUser({
         apart. Each collection becomes a table keyed by <code>_id</code>, its
         columns the top-level fields of 1,000 of its documents (nested documents
         and arrays are JSON). The user is made in <code>admin</code>, which
-        Atlas’s string names (<code>authSource=admin</code>). On Foundry Max, on
-        a replica set or sharded cluster, as Atlas always is, syncs read only
-        what changed through change streams, which the <code>read</code> role
-        allows. On Pro, or on a standalone server, which has none, name a field
-        the application sets on every write under Connection options › Cursor
-        fields, or each sync reads every collection in full. A cursor field sees
-        no deletes: they are found when Helix next reads the collection in full,
-        once a day.
+        Atlas’s string names. On your own server, add{" "}
+        <code>authSource=admin</code> to a string that names a database (
+        <code>…/app?authSource=admin</code>), or MongoDB signs in to that
+        database instead (
+        <External href="https://www.mongodb.com/docs/manual/reference/connection-string-options/#mongodb-urioption-urioption.authSource">
+          MongoDB’s reference
+        </External>
+        ).
+      </p>
+      <p>
+        On Foundry Max, on a replica set or sharded cluster, as Atlas always is,
+        syncs read only what changed through change streams, which the{" "}
+        <code>read</code> role allows. On Pro, or on a standalone server, which
+        has none, name a field the application sets on every write under
+        Connection options › Cursor fields, or each sync reads every collection
+        in full. A cursor field sees no deletes: they are found when Helix next
+        reads the collection in full, once a day.
       </p>
       {LOCAL ? (
         <p>

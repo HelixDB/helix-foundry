@@ -620,6 +620,14 @@ describe("database guides", () => {
         h.startsWith("https://cloud.mongodb.com/go?l="),
       ),
     ).toHaveLength(3);
+    // A string of your own that names a database signs in there unless it
+    // says authSource=admin.
+    expect(text(markup)).toContain(
+      "add authSource=admin to a string that names a database",
+    );
+    expect(hrefs(markup)).toContain(
+      "https://www.mongodb.com/docs/manual/reference/connection-string-options/#mongodb-urioption-urioption.authSource",
+    );
   });
 
   it("Snowflake grants dynamic and Iceberg tables, and says where the account is", async () => {
