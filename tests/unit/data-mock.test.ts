@@ -2753,11 +2753,15 @@ describe("testing and creating", () => {
     expect(
       test(hana({ cursorColumns: { "sales.orders": "status" } })).message,
     ).toBe(
-      "cursor column STATUS of table SALES.ORDERS is NVARCHAR; choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)",
+      "cursor column STATUS of table SALES.ORDERS is NVARCHAR(32); choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)",
     );
-    // A fixed-point DECIMAL, such as an ABAP time stamp, is a cursor.
+    // A fixed-point DECIMAL, such as an ABAP time stamp, is a cursor, as is
+    // an ABAP DATS date, an NVARCHAR(8).
     expect(
       test(hana({ cursorColumns: { "sales.orders": "total" } })).status,
+    ).toBe(200);
+    expect(
+      test(hana({ cursorColumns: { "sales.orders": "aedat" } })).status,
     ).toBe(200);
     expect(
       test(hana({ cursorColumns: { "SALES.NOPE": "ID" } })).message,
@@ -2777,6 +2781,9 @@ describe("testing and creating", () => {
     expect(
       tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
     ).toContainEqual({ name: "TOTAL", type: "DECIMAL(12,2)", nullable: false });
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
+    ).toContainEqual({ name: "AEDAT", type: "NVARCHAR(8)", nullable: false });
     expect(tested.unavailable).toEqual([
       `FINANCE: no table the user can read; GRANT SELECT ON SCHEMA "FINANCE" TO the user, or check the name's case`,
     ]);

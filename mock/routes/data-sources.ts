@@ -4977,27 +4977,33 @@ const databricksShop = (catalog: string): DbTable[] =>
     ]),
   }));
 
-// A PostgreSQL column type as SAP HANA's SYS.TABLE_COLUMNS names it, a
-// DECIMAL with its precision and scale (connector/sap_hana.go).
-const sapHanaType = (pg: string) => {
+// A column's type as SAP HANA's SYS.TABLE_COLUMNS names it, from its
+// PostgreSQL and MySQL types (connector/sap_hana.go): a DECIMAL with its
+// precision and scale, and text an NVARCHAR with its length (the MySQL
+// type's, else 5000), which tells an ABAP DATS date, NVARCHAR(8), apart.
+const sapHanaType = (pg: string, my: string) => {
   const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  const length = /^(?:var)?char\((\d+)\)$/.exec(my)?.[1] ?? "5000";
   return numeric
     ? `DECIMAL(${numeric[1]},${numeric[2]})`
     : {
-        uuid: "NVARCHAR",
-        text: "NVARCHAR",
         integer: "INTEGER",
         bigint: "BIGINT",
         boolean: "BOOLEAN",
         date: "DATE",
         "timestamp with time zone": "TIMESTAMP",
         "timestamp without time zone": "TIMESTAMP",
-      }[pg] || "NVARCHAR";
+      }[pg] || `NVARCHAR(${length})`;
 };
 
 // The Shop database as an SAP HANA database holds it: its tables in the
-// SALES schema, named SCHEMA.TABLE, in upper case.
-const sapHanaShop: DbTable[] = snowflakeShop;
+// SALES schema, named SCHEMA.TABLE, in upper case, its orders with the
+// day each was last changed as an ABAP DATS (AEDAT, YYYYMMDD).
+const sapHanaShop: DbTable[] = snowflakeShop.map((t): DbTable =>
+  t.name === "SALES.ORDERS"
+    ? { ...t, columns: [...t.columns, ["AEDAT", "text", "char(8)"]] }
+    : t,
+);
 
 // A PostgreSQL column type as BigQuery's INFORMATION_SCHEMA.COLUMNS names it
 // (connector/bigquery.go).
@@ -5030,8 +5036,18 @@ const bigqueryShop: DbTable[] = shop.map((t) => ({
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate. Unity Catalog's
 // information_schema keeps no estimate.
-// Each kind's name for a PostgreSQL column type, as its catalog writes it.
-const columnTypes = {
+// Each kind's name for a column's PostgreSQL and MySQL types, as its
+// catalog writes it.
+type ColumnKind =
+  | "postgres"
+  | "sqlserver"
+  | "snowflake"
+  | "oracle"
+  | "redshift"
+  | "databricks"
+  | "sap_hana"
+  | "bigquery";
+const columnTypes: Record<ColumnKind, (pg: string, my: string) => string> = {
   postgres: (pg: string) => pg,
   sqlserver: sqlserverType,
   snowflake: snowflakeType,
@@ -5041,10 +5057,7 @@ const columnTypes = {
   sap_hana: sapHanaType,
   bigquery: bigqueryType,
 };
-function dbTable(
-  t: DbTable,
-  kind: keyof typeof columnTypes | "mysql",
-): ConnectorTable {
+function dbTable(t: DbTable, kind: ColumnKind | "mysql"): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 && kind !== "databricks"
@@ -5053,7 +5066,7 @@ function dbTable(
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "mysql" ? my : columnTypes[kind](pg),
+        type: kind === "mysql" ? my : columnTypes[kind](pg, my),
         ...(nullable ? { nullable } : {}),
       }),
     ),

@@ -1557,7 +1557,7 @@ test("connects SAP HANA Cloud from its tile with a cursor column, refusing No TL
     .fill("sales.orders status");
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "cursor column STATUS of table SALES.ORDERS is NVARCHAR",
+    "cursor column STATUS of table SALES.ORDERS is NVARCHAR(32)",
   );
   await form
     .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
