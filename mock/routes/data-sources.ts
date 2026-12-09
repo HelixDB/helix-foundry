@@ -6729,7 +6729,7 @@ export function s3Setup(workspaceId: string): S3ConnectorSetup | undefined {
 }
 
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
-const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
+const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,3}$/;
 const ROLE_ARN = /^arn:aws:iam::(\d{12}):role\/[\w+=,.@/-]{1,512}$/;
 const M9 =
   "Helix can only reach public storage outside Helix; check the endpoint";
@@ -8269,7 +8269,7 @@ export function discover(
         : {
             tables,
             unavailable: [
-              "users: turn on Read user information in the integration's capabilities",
+              "users: choose User information with email addresses on the connection's Configuration tab",
             ],
           },
       settings: s,

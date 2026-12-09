@@ -332,7 +332,7 @@ func TestNotionConnector(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !slices.Equal(tableNames(d), []string{"pages"}) || len(d.Tables[0].ForeignKeys) != 0 ||
-			!slices.Equal(d.Unavailable, []Unavailable{{Name: "users", Reason: "turn on Read user information in the integration's capabilities"}}) {
+			!slices.Equal(d.Unavailable, []Unavailable{{Name: "users", Reason: "choose User information with email addresses on the connection's Configuration tab"}}) {
 			t.Fatalf("tables = %v, unavailable = %v", d.Tables, d.Unavailable)
 		}
 	})

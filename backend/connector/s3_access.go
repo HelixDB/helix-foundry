@@ -180,8 +180,9 @@ func (k *s3Kind) open(ctx context.Context, s S3Settings, src Source, probe bool)
 	default:
 		sess.creds = credentials.NewStaticCredentialsProvider(s.Keys.AccessKeyID, src.Secret, "")
 	}
-	// A custom endpoint without a region signs for us-east-1, which every
-	// S3-compatible store accepts; AWS says where a bucket lives.
+	// A custom endpoint without a region signs for us-east-1, which most
+	// S3-compatible stores accept (Backblaze B2 and Wasabi outside it need
+	// theirs); AWS says where a bucket lives.
 	if sess.region == "" && (s.Keys == nil || s.Keys.Endpoint == "") {
 		region, err := sess.bucketRegion(ctx)
 		if err != nil {

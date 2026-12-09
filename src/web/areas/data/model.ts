@@ -3744,13 +3744,14 @@ export function redshiftEndpoint(host: string): {
 
 /**
  * The database user Redshift maps an IAM role to, IAMR:<role name>, quoted
- * as a GRANT names it; a placeholder until the ARN names a role.
+ * as a GRANT names it; a placeholder until the ARN names a role in IAM's
+ * characters (letters, digits and +=,.@_-), so no quote ends the name.
  *
  * @example
  * redshiftRoleUser("arn:aws:iam::123456789012:role/helix-foundry"); // '"IAMR:helix-foundry"'
  */
 export function redshiftRoleUser(roleArn: string) {
-  const name = /^arn:aws:iam::\d{12}:role\/(?:.*\/)?([^/]+)$/.exec(
+  const name = /^arn:aws:iam::\d{12}:role\/(?:.*\/)?([\w+=,.@-]+)$/.exec(
     roleArn.trim(),
   )?.[1];
   return `"IAMR:${name || "<role name>"}"`;
