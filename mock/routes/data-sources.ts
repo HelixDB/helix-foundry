@@ -6168,7 +6168,7 @@ const clickhouseShop: DbTable[] = shop.map((t) => ({
   foreignKeys: [],
 }));
 const CLICKHOUSE_UNREADABLE = [
-  "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+  "shop.daily_orders: a materialized view with a TO table; Helix reads the table it writes to",
 ];
 
 // ClickHouse's words (connector/clickhouse.go): a password containing "bad"

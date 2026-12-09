@@ -3,6 +3,7 @@ package connector
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -493,24 +494,51 @@ type clickhouseTable struct {
 	Name      string  `json:"name"`
 	Engine    string  `json:"engine"`
 	TotalRows *string `json:"total_rows"`
+	UUID      string  `json:"uuid"`
+}
+
+// clickhouseViews leaves out the inner tables of materialized views and
+// gives a materialized view without a TO table its inner table's engine,
+// so it reads as that table does (FINAL where it merges rows). Its inner
+// table is .inner_id.<uuid> in an Atomic or Replicated database and
+// .inner.<view> in an Ordinary one. A materialized view with a TO table
+// keeps its engine: that table holds its rows and is read on its own.
+func clickhouseViews(rows []clickhouseTable) []clickhouseTable {
+	inner := map[string]string{}
+	for _, t := range rows {
+		if strings.HasPrefix(t.Name, ".inner") {
+			inner[t.fullName()] = t.Engine
+		}
+	}
+	var out []clickhouseTable
+	for _, t := range rows {
+		if strings.HasPrefix(t.Name, ".inner") {
+			continue
+		}
+		if t.Engine == "MaterializedView" {
+			t.Engine = cmp.Or(inner[t.Database+"..inner_id."+t.UUID], inner[t.Database+"..inner."+t.Name], t.Engine)
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 func (t clickhouseTable) fullName() string { return t.Database + "." + t.Name }
 
 // clickhouseReads is how the kind reads a table of engine: "final" with
 // FINAL, which merges the rows a merge would; "plain" as it is; "" not at
-// all, with why.
+// all, with why. A view reads as its SELECT gives it, in full unless key
+// columns name a key; a materialized view without a TO table reads as its
+// inner table (clickhouseViews).
 func clickhouseReads(engine string) (string, string) {
 	switch {
 	case strings.HasSuffix(engine, "MergeTree") && slices.ContainsFunc([]string{"Replacing", "Collapsing", "Summing", "Aggregating", "Coalescing"},
 		func(merge string) bool { return strings.Contains(engine, merge) }):
 		return "final", ""
-	case strings.HasSuffix(engine, "MergeTree"), slices.Contains([]string{"Log", "TinyLog", "StripeLog", "Memory", "Distributed"}, engine):
+	case strings.HasSuffix(engine, "MergeTree"), slices.Contains([]string{"Log", "TinyLog", "StripeLog", "Memory", "Distributed", "View"}, engine):
 		return "plain", ""
-	case engine == "View":
-		return "", "a view; Helix reads tables"
 	case engine == "MaterializedView":
-		return "", "a materialized view; Helix reads the table it writes to (its TO table)"
+		return "", "a materialized view with a TO table; Helix reads the table it writes to"
 	}
 	return "", "a " + engine + " table, which Helix doesn't read"
 }
@@ -569,26 +597,28 @@ func (k *clickhouseKind) Discover(ctx context.Context, src Source) (Discovery, e
 
 	// system.tables lists the tables the user holds any grant on;
 	// total_rows is the rows a MergeTree table's parts hold, before FINAL.
+	// A materialized view's inner table is never listed: the view reads it.
 	scope, params := s.clickhouseScope("database")
 	listed := map[string]clickhouseTable{}
 	var unavailable []Unavailable
 	seen := map[string]bool{}
-	if err := c.query(ctx, `SELECT database, name, engine, toString(total_rows) AS total_rows FROM system.tables
-WHERE `+scope+` AND NOT is_temporary AND NOT startsWith(name, '.inner')
+	var rows []clickhouseTable
+	if err := c.query(ctx, `SELECT database, name, engine, toString(total_rows) AS total_rows, toString(uuid) AS uuid FROM system.tables
+WHERE `+scope+` AND NOT is_temporary
 ORDER BY database, name FORMAT JSONEachRow`, params, func(row []byte) error {
 		t, err := clickhouseRow[clickhouseTable](row)
-		if err != nil {
-			return err
-		}
+		rows = append(rows, t)
+		return err
+	}); err != nil {
+		return Discovery{}, clickhouseSystemRefusal(err)
+	}
+	for _, t := range clickhouseViews(rows) {
 		seen[t.Database] = true
 		if reads, why := clickhouseReads(t.Engine); reads == "" {
 			unavailable = append(unavailable, Unavailable{Name: t.fullName(), Reason: why})
-			return nil
+			continue
 		}
 		listed[t.fullName()] = t
-		return nil
-	}); err != nil {
-		return Discovery{}, clickhouseSystemRefusal(err)
 	}
 	// A table's key under FINAL is the columns its sorting and partition
 	// keys read: rows that agree on them agree on the keys' expressions, so
@@ -736,16 +766,22 @@ func clickhouseSelect(t clickhouseTable, columns []Column) string {
 }
 
 // tablesNamed reads system.tables for the tables named DATABASE.TABLE: a
-// database's name may hold dots, so ClickHouse matches the whole name.
+// database's name may hold dots, so ClickHouse matches the whole name. It
+// reads their databases' inner tables too, for clickhouseViews.
 func (c *clickhouseClient) tablesNamed(ctx context.Context, names []string) (map[string]clickhouseTable, error) {
-	out := map[string]clickhouseTable{}
-	err := c.query(ctx, `SELECT database, name, engine FROM system.tables
-WHERE concat(database, '.', name) IN {names:Array(String)} AND NOT is_temporary FORMAT JSONEachRow`,
+	var rows []clickhouseTable
+	err := c.query(ctx, `SELECT database, name, engine, toString(uuid) AS uuid FROM system.tables
+WHERE NOT is_temporary AND (concat(database, '.', name) IN {names:Array(String)} OR startsWith(name, '.inner')
+  AND database IN (SELECT database FROM system.tables WHERE concat(database, '.', name) IN {names:Array(String)})) FORMAT JSONEachRow`,
 		map[string]string{"names": clickhouseArray(names)}, func(row []byte) error {
 			t, err := clickhouseRow[clickhouseTable](row)
-			out[t.fullName()] = t
+			rows = append(rows, t)
 			return err
 		})
+	out := map[string]clickhouseTable{}
+	for _, t := range clickhouseViews(rows) {
+		out[t.fullName()] = t
+	}
 	return out, clickhouseSystemRefusal(err)
 }
 

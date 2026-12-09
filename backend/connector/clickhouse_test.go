@@ -89,9 +89,13 @@ func (f *fakeClickHouse) handler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.Contains(statement, "FROM system.tables") && strings.Contains(statement, "concat(database"):
 		names := fakeArray(q.Get("param_names"))
+		dbs := map[string]bool{}
 		for _, t := range f.tables {
-			if slices.Contains(names, t.fullName()) {
-				line(map[string]any{"database": t.Database, "name": t.Name, "engine": t.Engine})
+			dbs[t.Database] = dbs[t.Database] || slices.Contains(names, t.fullName())
+		}
+		for _, t := range f.tables {
+			if slices.Contains(names, t.fullName()) || strings.HasPrefix(t.Name, ".inner") && dbs[t.Database] {
+				line(map[string]any{"database": t.Database, "name": t.Name, "engine": t.Engine, "uuid": t.UUID})
 			}
 		}
 	case strings.Contains(statement, "FROM system.tables"):
@@ -189,6 +193,19 @@ func shopClickHouse() *fakeClickHouse {
 		highest: map[string]*string{},
 		now:     "1796652349525384",
 	}
+}
+
+// viewsClickHouse is shopClickHouse with a view, recent, and daily, a
+// materialized view without a TO table, whose rows its inner table, a
+// SummingMergeTree, holds; orders_mv writes to a TO table.
+func viewsClickHouse() *fakeClickHouse {
+	f := shopClickHouse()
+	f.tables = append(f.tables, clickhouseTable{Database: "shop", Name: "daily", Engine: "MaterializedView", UUID: "u-1"},
+		clickhouseTable{Database: "shop", Name: ".inner_id.u-1", Engine: "SummingMergeTree", UUID: "u-2"})
+	f.columns = append(f.columns, clickhouseColumn{Database: "shop", Table: "recent", Name: "id", Type: "UInt64"},
+		clickhouseColumn{Database: "shop", Table: "daily", Name: "day", Type: "Date"},
+		clickhouseColumn{Database: "shop", Table: ".inner_id.u-1", Name: "day", Type: "Date", Sorting: 1})
+	return f
 }
 
 func chSource(t *testing.T, k Kind, settings map[string]any, change map[string]any) Source {
@@ -307,8 +324,8 @@ func TestClickHouseTarget(t *testing.T) {
 
 func TestClickHouseDiscover(t *testing.T) {
 	ctx := context.Background()
-	t.Run("lists tables, keys, columns and what it can't read", func(t *testing.T) {
-		f := shopClickHouse()
+	t.Run("lists tables, views, keys, columns and what it can't read", func(t *testing.T) {
+		f := viewsClickHouse()
 		f.tables = append(f.tables, clickhouseTable{Database: "shop", Name: "secret", Engine: "MergeTree"})
 		f.columns = append(f.columns, clickhouseColumn{Database: "shop", Table: "secret", Name: "id", Type: "UInt64"},
 			clickhouseColumn{Database: "shop", Table: "unlisted", Name: "id", Type: "UInt64"})
@@ -322,10 +339,15 @@ func TestClickHouseDiscover(t *testing.T) {
 		for _, tbl := range d.Tables {
 			names = append(names, tbl.Name)
 		}
-		if !slices.Equal(names, []string{"shop.events", "shop.orders"}) {
+		if !slices.Equal(names, []string{"shop.daily", "shop.events", "shop.orders", "shop.recent"}) {
 			t.Fatalf("tables = %v", names)
 		}
-		events, orders := d.Tables[0], d.Tables[1]
+		daily, events, orders, recent := d.Tables[0], d.Tables[1], d.Tables[2], d.Tables[3]
+		// A view's rows have no key; a materialized view's are its inner
+		// table's, read under FINAL, whose key ClickHouse keeps on that table.
+		if len(daily.PrimaryKey) != 0 || len(recent.PrimaryKey) != 0 || !slices.Equal(daily.Columns, []Column{{Name: "day", Type: "Date"}}) {
+			t.Fatalf("views = %+v, %+v", daily, recent)
+		}
 		// A MergeTree's ORDER BY is no key; a ReplacingMergeTree's sorting
 		// and partition key columns are, under FINAL.
 		if len(events.PrimaryKey) != 0 || !slices.Equal(orders.PrimaryKey, []string{"id", "region", "updated_at"}) {
@@ -343,8 +365,7 @@ func TestClickHouseDiscover(t *testing.T) {
 			{Name: "missing", Reason: "no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `missing`.* TO …)"},
 			{Name: "shop.events.totals", Reason: "an aggregate function's state, which holds no value until merged"},
 			{Name: "shop.feed", Reason: "a Kafka table, which Helix doesn't read"},
-			{Name: "shop.orders_mv", Reason: "a materialized view; Helix reads the table it writes to (its TO table)"},
-			{Name: "shop.recent", Reason: "a view; Helix reads tables"},
+			{Name: "shop.orders_mv", Reason: "a materialized view with a TO table; Helix reads the table it writes to"},
 			{Name: "shop.secret", Reason: "the user may not SELECT from it"},
 		}
 		if !slices.Equal(d.Unavailable, wantUnavailable) {
@@ -381,7 +402,7 @@ func TestClickHouseDiscover(t *testing.T) {
 		change map[string]any
 		want   string
 	}{
-		{"a chosen table it can't read", map[string]any{"tables": []string{"shop.recent"}}, `table "shop.recent" is not in this database, or the user cannot read it`},
+		{"a chosen table it can't read", map[string]any{"tables": []string{"shop.orders_mv"}}, `table "shop.orders_mv" is not in this database, or the user cannot read it`},
 		{"keys of a missing table", map[string]any{"key_columns": map[string][]string{"shop.nope": {"id"}}}, "key columns name table shop.nope"},
 		{"a missing key column", map[string]any{"key_columns": map[string][]string{"shop.events": {"nope"}}}, "table shop.events has no column nope to use in its key"},
 		{"a cursor of a missing table", map[string]any{"cursor_columns": map[string]string{"shop.nope": "at"}}, "cursor column at names table shop.nope"},
@@ -558,6 +579,25 @@ func TestClickHouseSync(t *testing.T) {
 			t.Fatalf("Sync = %v, reads = %+v", err, f.reads)
 		}
 	})
+	t.Run("reads a view as it is, and a materialized view as its inner table", func(t *testing.T) {
+		f := viewsClickHouse()
+		k, settings := f.serve(t)
+		src := chSource(t, k, settings, nil)
+		d, err := k.Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.reads = nil
+		for _, table := range []Table{d.Tables[0], d.Tables[3]} {
+			if _, err := k.Sync(ctx, src, table, &mysqlRawRows{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(f.reads) != 2 || f.reads[0].statement != "SELECT `day` FROM `shop`.`daily` FINAL FORMAT JSONEachRow" ||
+			f.reads[1].statement != "SELECT `id` FROM `shop`.`recent` FORMAT JSONEachRow" {
+			t.Fatalf("reads = %+v", f.reads)
+		}
+	})
 	t.Run("a table gone since its discovery", func(t *testing.T) {
 		f := shopClickHouse()
 		k, settings := f.serve(t)
@@ -615,7 +655,7 @@ func TestClickHouseHelpers(t *testing.T) {
 		"MergeTree": "plain", "ReplicatedMergeTree": "plain", "SharedMergeTree": "plain", "Distributed": "plain", "Log": "plain", "Memory": "plain",
 		"ReplacingMergeTree": "final", "SharedReplacingMergeTree": "final", "VersionedCollapsingMergeTree": "final",
 		"SummingMergeTree": "final", "ReplicatedAggregatingMergeTree": "final", "CoalescingMergeTree": "final",
-		"View": "", "MaterializedView": "", "Kafka": "", "Dictionary": "", "Replacing": "",
+		"View": "plain", "MaterializedView": "", "Kafka": "", "Dictionary": "", "Replacing": "",
 	} {
 		if got, _ := clickhouseReads(engine); got != want {
 			t.Errorf("clickhouseReads(%s) = %q, want %q", engine, got, want)
