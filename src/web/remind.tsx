@@ -184,7 +184,10 @@ export function Remind({ inApp }: { inApp: InApp | "none" }) {
         <p
           ref={status}
           className="hf-remind-status"
-          role="status"
+          // A failure is said where the field keeps focus; the confirmation
+          // takes focus, which reads it, so as a live region too it would be
+          // read twice.
+          role={state.kind === "sent" ? undefined : "status"}
           tabIndex={-1}
           data-failed={state.kind === "failed" || undefined}
         >

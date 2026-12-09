@@ -77,10 +77,12 @@ test.describe("on a phone", () => {
     await email.fill(" Ada.L@Example.com ");
     await expect(consent).toBeVisible();
     await form.getByRole("button", { name: "Remind me" }).click();
-    await expect(form.getByRole("status")).toHaveText(SENT);
+    await expect(form.getByText(SENT)).toBeVisible();
     await expect(email).toBeHidden();
-    // The field and its button are gone: focus is on what replaced them.
-    await expect(form.getByRole("status")).toBeFocused();
+    // The field and its button are gone: focus is on what replaced them,
+    // which focus reads, so it is no live region to be read twice.
+    await expect(form.getByText(SENT)).toBeFocused();
+    await expect(form.getByRole("status")).toHaveCount(0);
     expect(await mock.reminders()).toEqual([
       expect.objectContaining({
         email: "ada.l@example.com",
@@ -93,9 +95,11 @@ test.describe("on a phone", () => {
     // Asking again keeps the schedule it has.
     await form.getByRole("button", { name: "Use another address" }).click();
     await expect(email).toBeFocused();
+    // A failure, said where the field keeps focus, is a live region again.
+    await expect(form.getByRole("status")).toHaveText("");
     await email.fill("ada.l@example.com");
     await form.getByRole("button", { name: "Remind me" }).click();
-    await expect(form.getByRole("status")).toHaveText(SENT);
+    await expect(form.getByText(SENT)).toBeVisible();
     const kept = await mock.reminders();
     expect(kept).toHaveLength(1);
     expect(kept[0]!.nextSendAt).toBe(nextSendAt);
@@ -130,7 +134,7 @@ test.describe("on a phone", () => {
       .getByRole("textbox", { name: "Your email" })
       .fill("ada@example.com");
     await form.getByRole("button", { name: "Remind me" }).click();
-    await expect(form.getByRole("status")).toHaveText(SENT);
+    await expect(form.getByText(SENT)).toBeVisible();
 
     await signIn(page);
     await expect
@@ -198,7 +202,7 @@ test.describe("in an app's built-in browser", () => {
       .getByRole("textbox", { name: "Your email" })
       .fill("grace@example.com");
     await form.getByRole("button", { name: "Remind me" }).click();
-    await expect(form.getByRole("status")).toHaveText(SENT);
+    await expect(form.getByText(SENT)).toBeVisible();
     expect(await mock.reminders()).toEqual([
       expect.objectContaining({ email: "grace@example.com" }),
     ]);
