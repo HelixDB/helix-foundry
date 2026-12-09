@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestOwnRetryLoopsStopAtLongWaits: a kind with a retry loop of its own
@@ -23,4 +24,5 @@ func TestOwnRetryLoopsStopAtLongWaits(t *testing.T) {
 	if !strings.Contains(m365Refusal(err), "Microsoft Graph is throttling this app; try again after ") || calls != 1 || len(*waits) != 0 {
 		t.Fatalf("err = %v after %d calls, waits %v", err, calls, *waits)
 	}
+	liftsIn(t, err, 10*time.Minute)
 }

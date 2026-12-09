@@ -272,20 +272,24 @@ func TestRateLimitOf(t *testing.T) {
 	}
 }
 
+// liftsIn checks err refuses a rate limit that lifts in about want, which
+// the sync worker waits for.
+func liftsIn(t *testing.T, err error, want time.Duration) {
+	t.Helper()
+	var refusedErr *RefusedError
+	var limit *RateLimitError
+	if !errors.As(err, &refusedErr) || !errors.As(err, &limit) {
+		t.Fatalf("err = %v, want a refused rate limit", err)
+	}
+	if got := time.Until(limit.Until); got < want-2*time.Second || got > want+time.Second {
+		t.Fatalf("lifts in %v, want %v", got, want)
+	}
+}
+
 // TestRefusedRateLimitsSayWhenTheyLift: a rate limit too long to wait out
 // is refused at once, carrying when it lifts for the sync worker.
 func TestRefusedRateLimitsSayWhenTheyLift(t *testing.T) {
-	lifts := func(t *testing.T, err error, want time.Duration) {
-		t.Helper()
-		var refusedErr *RefusedError
-		var limit *RateLimitError
-		if !errors.As(err, &refusedErr) || !errors.As(err, &limit) {
-			t.Fatalf("err = %v, want a refused rate limit", err)
-		}
-		if got := time.Until(limit.Until); got < want-2*time.Second || got > want+time.Second {
-			t.Fatalf("lifts in %v, want %v", got, want)
-		}
-	}
+	lifts := liftsIn
 	t.Run("GitHub's spent limit", func(t *testing.T) {
 		s := newLimitServer(t, func(_ int, w http.ResponseWriter) {
 			w.Header().Set("X-RateLimit-Remaining", "0")
@@ -325,6 +329,37 @@ func TestRefusedRateLimitsSayWhenTheyLift(t *testing.T) {
 			t.Fatalf("%d calls while limited, want 1", s.calls)
 		}
 	})
+	// Kinds that word a spent limit in their refusal of the answer still say when it lifts.
+	for _, c := range []struct {
+		kind     string
+		discover func(t *testing.T, url string) error
+	}{
+		{"hubspot", func(t *testing.T, url string) error {
+			_, err := hsKind(t, url).Discover(context.Background(), hsSource())
+			return err
+		}},
+		{"attio", func(t *testing.T, url string) error {
+			k := kindOf(t, NewCatalog(Endpoints{Attio: url}, Guard{}, S3Options{}, EventsOptions{}), "attio")
+			_, err := k.Discover(context.Background(), attioTestSource(true))
+			return err
+		}},
+		{"databuddy", func(t *testing.T, url string) error {
+			k := kindOf(t, NewCatalog(Endpoints{Databuddy: url}, Guard{}, S3Options{}, EventsOptions{}), "databuddy")
+			_, err := k.Discover(context.Background(), databuddySource(`{}`))
+			return err
+		}},
+	} {
+		t.Run(c.kind+"'s limit", func(t *testing.T) {
+			s := newLimitServer(t, func(_ int, w http.ResponseWriter) {
+				w.Header().Set("Retry-After", "600")
+				w.WriteHeader(http.StatusTooManyRequests)
+			})
+			lifts(t, c.discover(t, s.url), 10*time.Minute)
+			if s.calls != 1 {
+				t.Fatalf("%d calls while limited, want 1", s.calls)
+			}
+		})
+	}
 	t.Run("Cal.com's block", func(t *testing.T) {
 		waits := recordWaits(t)
 		calcomNoPacing(t)

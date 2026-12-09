@@ -574,7 +574,8 @@ func (k *databuddyKind) query(ctx context.Context, key, site string, req databud
 }
 
 // do sends one request with the key, retrying rate limits and server errors.
-// A rejected key is refused here.
+// A rejected key, and a rate limit that outlasts the retries, are refused
+// here, the limit with when it lifts (rateLimitOf).
 func (k *databuddyKind) do(ctx context.Context, key, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := k.base + path
 	if len(query) > 0 {
@@ -587,7 +588,7 @@ func (k *databuddyKind) do(ctx context.Context, key, method, path string, query 
 			return 0, nil, err
 		}
 	}
-	status, out, err := fetch(ctx, k.http, func() (*http.Request, error) {
+	status, header, out, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
 		req, err := http.NewRequest(method, target, bytes.NewReader(payload))
 		if err == nil {
 			req.Header = http.Header{"X-Api-Key": {strings.TrimSpace(key)}}
@@ -601,8 +602,11 @@ func (k *databuddyKind) do(ctx context.Context, key, method, path string, query 
 	if err != nil {
 		return 0, nil, refused(err, "could not reach Databuddy; try again")
 	}
-	if status == http.StatusUnauthorized {
+	switch status {
+	case http.StatusUnauthorized:
 		return 0, nil, rejectedCredential("Databuddy", nil, "Databuddy rejected this key; check it and enter it again")
+	case http.StatusTooManyRequests:
+		return 0, nil, refused(rateLimitOf(header), "this Databuddy key has used up its rate limit; Helix will retry")
 	}
 	return status, out, nil
 }
@@ -620,8 +624,6 @@ func databuddyRefusal(status int, body []byte, path string) error {
 	switch {
 	case status == http.StatusForbidden:
 		return refused(nil, "this Databuddy key may not read %s; give it the read:data scope (%s)", path, why)
-	case status == http.StatusTooManyRequests:
-		return refused(nil, "this Databuddy key has used up its rate limit; Helix will retry")
 	case why == "":
 		return refused(nil, "Databuddy returned HTTP %d for %s; try again", status, path)
 	}

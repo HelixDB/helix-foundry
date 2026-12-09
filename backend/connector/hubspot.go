@@ -828,7 +828,8 @@ func (k *hubspotKind) client(src Source) *hubspotClient {
 // body a POST of it as JSON. A rate limit of the 10-second window, and an
 // outage, are retried (retryBackoff); the account's daily limit is not,
 // since it lasts until midnight in the account's time zone. A rejected
-// token is refused here.
+// token, and a rate limit that outlasts the retries, are refused here, the
+// limit with when it lifts (rateLimitOf).
 func (c *hubspotClient) do(ctx context.Context, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := c.k.base + path
 	if len(query) > 0 {
@@ -880,6 +881,8 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 			case <-time.After(retryBackoff(attempt, res.Header.Get("Retry-After"))):
 			}
 			continue
+		case res.StatusCode == http.StatusTooManyRequests:
+			return 0, nil, refused(rateLimitOf(res.Header), "this HubSpot token has used up its rate limit; Helix will retry")
 		}
 		return res.StatusCode, out, nil
 	}
@@ -945,8 +948,6 @@ func hubspotRefusal(status int, body []byte, path string) error {
 		return refused(denied, "HubSpot refused the token %s: %s", path, denied.message)
 	case status == http.StatusBadRequest && strings.HasPrefix(why, "Paging through deleted objects is not yet supported"):
 		return refused(errHubSpotNoRecycleBin, "HubSpot returned HTTP %d for %s: %s", status, path, why)
-	case status == http.StatusTooManyRequests:
-		return refused(nil, "this HubSpot token has used up its rate limit; Helix will retry")
 	case why == "":
 		return refused(nil, "HubSpot returned HTTP %d for %s; try again", status, path)
 	}

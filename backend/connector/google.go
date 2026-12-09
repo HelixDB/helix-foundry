@@ -586,7 +586,7 @@ func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, 
 			if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, refused(nil, "%s has used up its Google rate limit; try again %s", c.credential(), when)
+			return 0, nil, refused(rateLimitOf(header), "%s has used up its Google rate limit; try again %s", c.credential(), when)
 		}
 		return status, body, nil
 	}

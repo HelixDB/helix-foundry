@@ -378,13 +378,14 @@ func (c *m365Client) send(ctx context.Context, method, target string, payload []
 }
 
 // m365Throttled is a rate limit that outlasted the retries, refused with
-// when to try again, so the sync retries rather than failing for good.
+// when to try again, so the sync retries rather than failing for good, and
+// once it lifts (rateLimitOf).
 func m365Throttled(retryAfter string) error {
 	when := "in a few minutes"
 	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
 		when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 	}
-	return refused(nil, "Microsoft Graph is throttling this app; try again %s", when)
+	return refused(rateLimitOf(http.Header{"Retry-After": {retryAfter}}), "Microsoft Graph is throttling this app; try again %s", when)
 }
 
 // status says what an answer other than a success means for what, an
@@ -539,7 +540,7 @@ func (c *m365Client) batch(ctx context.Context, targets []string, each func(i, s
 					retryAfter = cmp.Or(a.Headers["Retry-After"], a.Headers["retry-after"], retryAfter)
 					continue
 				case a.Status == http.StatusTooManyRequests:
-					return m365Throttled(a.Headers["Retry-After"])
+					return m365Throttled(cmp.Or(a.Headers["Retry-After"], a.Headers["retry-after"]))
 				}
 				if err := each(i, a.Status, a.Body); err != nil {
 					return err

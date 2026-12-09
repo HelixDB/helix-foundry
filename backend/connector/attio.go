@@ -450,8 +450,9 @@ func (k *attioKind) client(secret string) *attioClient {
 
 // do sends one request with the token: a GET of path with query, or with
 // body a POST of it as JSON. fetch retries a rate limit and an outage;
-// Attio's Retry-After is an HTTP date (retryBackoff). A rejected token is
-// refused here.
+// Attio's Retry-After is an HTTP date (retryBackoff). A rejected token, and
+// a rate limit that outlasts the retries, are refused here, the limit with
+// when it lifts (rateLimitOf).
 func (c *attioClient) do(ctx context.Context, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := c.k.base + path
 	if len(query) > 0 {
@@ -465,7 +466,7 @@ func (c *attioClient) do(ctx context.Context, method, path string, query url.Val
 		}
 	}
 	paced := path == "/v2/notes"
-	status, out, err := fetch(ctx, c.k.http, func() (*http.Request, error) {
+	status, header, out, err := fetchWithHeader(ctx, c.k.http, func() (*http.Request, error) {
 		if paced {
 			if err := c.notePace.Wait(ctx); err != nil {
 				return nil, err
@@ -484,8 +485,11 @@ func (c *attioClient) do(ctx context.Context, method, path string, query url.Val
 	if err != nil {
 		return 0, nil, refused(err, "could not reach Attio; try again")
 	}
-	if status == http.StatusUnauthorized {
+	switch status {
+	case http.StatusUnauthorized:
 		return 0, nil, attioRejected()
+	case http.StatusTooManyRequests:
+		return 0, nil, refused(rateLimitOf(header), "this Attio token has used up its rate limit; Helix will retry")
 	}
 	return status, out, nil
 }
@@ -517,8 +521,6 @@ func attioRefusal(status int, body []byte, path string) error {
 	case status == http.StatusForbidden && (e.Type == "auth_error" || e.Type == "billing_error" || e.Code == "billing_error"):
 		why = cmp.Or(why, "Attio refused the token access")
 		return refused(&attioDenied{message: why}, "this Attio token may not read %s: %s", path, why)
-	case status == http.StatusTooManyRequests:
-		return refused(nil, "this Attio token has used up its rate limit; Helix will retry")
 	case why == "":
 		return refused(nil, "Attio returned HTTP %d for %s; try again", status, path)
 	}
