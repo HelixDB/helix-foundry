@@ -3,6 +3,7 @@ package connector
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -43,7 +44,8 @@ type slackBlock struct {
 
 // slackBlockText is a block's text: a text object ({"type", "text"}) in a
 // section, header or field, a string in a rich text element. It encodes
-// as the string.
+// as the string. Any other shape reads as no text, so an integration's odd
+// block never fails its message.
 type slackBlockText string
 
 func (t *slackBlockText) UnmarshalJSON(b []byte) error {
@@ -55,10 +57,9 @@ func (t *slackBlockText) UnmarshalJSON(b []byte) error {
 	var object struct {
 		Text string `json:"text"`
 	}
-	if err := json.Unmarshal(b, &object); err != nil {
-		return err
+	if json.Unmarshal(b, &object) == nil {
+		*t = slackBlockText(object.Text)
 	}
-	*t = slackBlockText(object.Text)
 	return nil
 }
 
@@ -71,14 +72,26 @@ type slackFile struct {
 	Mode  string `json:"mode,omitempty"`
 }
 
-// content is m as its document shows it, in Slack's mrkdwn: its text, or
-// its blocks' text when that says more (an app's message whose text is only
-// its notification), then each attachment and file, a line each. extra is
-// what of it isn't its text: empty for a message that is only text.
-func (m slackMessage) content() (shown, extra string) {
+// attach reads what a message says beyond its text from raw, its JSON in
+// Slack's pages, into m: its blocks' text when that says more than its text
+// (an app's message whose text is only its notification), and each
+// attachment and file, a line each. The decoded trees are not kept, only
+// their text, which the read's budgets count. Each attachment, block and
+// file is read on its own: one of a shape Slack's docs don't give is left
+// out, never the message.
+func (m *slackMessage) attach(raw json.RawMessage) {
+	var parts struct {
+		Attachments []json.RawMessage `json:"attachments"`
+		Blocks      []json.RawMessage `json:"blocks"`
+		Files       []json.RawMessage `json:"files"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return
+	}
 	var more []string
-	for _, a := range m.Attachments {
-		if a.FromURL != "" && !a.IsMsgUnfurl && !a.IsShare {
+	for _, part := range parts.Attachments {
+		var a slackAttachment
+		if json.Unmarshal(part, &a) != nil || a.FromURL != "" && !a.IsMsgUnfurl && !a.IsShare {
 			continue
 		}
 		var said []string
@@ -97,19 +110,48 @@ func (m slackMessage) content() (shown, extra string) {
 		}
 		more = append(more, said...)
 	}
-	for _, f := range m.Files {
+	for _, part := range parts.Files {
+		var f slackFile
+		if json.Unmarshal(part, &f) != nil {
+			continue
+		}
 		if name := strings.TrimSpace(cmp.Or(f.Title, f.Name)); name != "" && f.Mode != "tombstone" {
 			more = append(more, "[File: "+name+"]")
 		}
 	}
-	body, extras := m.Text, more
-	if blocks := slackBlocksText(m.Blocks); len(blocks) > len(strings.TrimSpace(m.Text)) {
-		body, extras = blocks, append([]string{blocks}, more...)
+	var blocks []slackBlock
+	for _, part := range parts.Blocks {
+		var b slackBlock
+		if json.Unmarshal(part, &b) == nil {
+			blocks = append(blocks, b)
+		}
 	}
-	if strings.TrimSpace(body) != "" {
-		more = append([]string{body}, more...)
+	m.blocks, m.more = "", strings.Join(more, "\n")
+	if text := slackBlocksText(blocks); len(text) > len(strings.TrimSpace(m.Text)) {
+		m.blocks = text
 	}
-	return strings.Join(more, "\n"), strings.Join(extras, "\n")
+}
+
+// content is m as its document shows it, in Slack's mrkdwn: its text, or
+// its blocks' text when that says more, then what its attachments and
+// files say (attach). extra is what of it isn't its text: empty for a
+// message that is only text, as every message of the app's mirror is.
+func (m slackMessage) content() (shown, extra string) {
+	join := func(parts ...string) string {
+		return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n")
+	}
+	body := cmp.Or(m.blocks, m.Text)
+	if strings.TrimSpace(body) == "" {
+		body = ""
+	}
+	return join(body, m.more), join(m.blocks, m.more)
+}
+
+// size is how many bytes m holds as a read keeps it, its text, its blocks'
+// text and its attachments' and files' with slackMessageOverhead for the
+// rest, which the read's budgets count.
+func (m slackMessage) size() int {
+	return len(m.Text) + len(m.blocks) + len(m.more) + slackMessageOverhead
 }
 
 // slackBlocksText is blocks' text in mrkdwn: a block or rich text section
@@ -126,16 +168,25 @@ func slackBlocksText(blocks []slackBlock) string {
 	return strings.Join(lines, "\n")
 }
 
+// slackEscape escapes text as Slack escapes a message's text, the reverse of
+// slackUnescape.
+var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 // slackBlockWrite writes one block or element's text to out.
 func slackBlockWrite(out *strings.Builder, b slackBlock) {
 	switch b.Type {
 	case "image", "divider", "actions", "input", "file", "video":
 		return
+	case "text":
+		// A rich text element's text is as typed, where a message's text
+		// escapes &, < and > (slackUnescape), which mrkdwn reads it by.
+		out.WriteString(slackEscape.Replace(string(b.Text)))
+		return
 	case "link":
 		if b.Text != "" {
-			out.WriteString("<" + b.URL + "|" + string(b.Text) + ">")
+			out.WriteString("<" + slackEscape.Replace(b.URL) + "|" + slackEscape.Replace(string(b.Text)) + ">")
 		} else {
-			out.WriteString("<" + b.URL + ">")
+			out.WriteString("<" + slackEscape.Replace(b.URL) + ">")
 		}
 		return
 	case "user":

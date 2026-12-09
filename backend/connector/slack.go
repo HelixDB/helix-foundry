@@ -1235,11 +1235,9 @@ type slackDay struct {
 func (d *slackDay) keep(m slackMessage) int {
 	before := d.bytes
 	d.messages = append(d.messages, m)
-	shown, _ := m.content()
-	d.bytes += len(shown) + slackMessageOverhead
+	d.bytes += m.size()
 	for len(d.messages) > 1 {
-		latestShown, _ := d.messages[0].content()
-		latest := len(latestShown) + slackMessageOverhead
+		latest := d.messages[0].size()
 		if d.bytes-latest <= slackDayBytes {
 			break
 		}
@@ -1388,18 +1386,17 @@ type slackMessage struct {
 	} `json:"bot_profile,omitzero"`
 	Subtype string `json:"subtype,omitempty"`
 	Text    string `json:"text"`
-	// Attachments, Blocks and Files say what an integration's, a bot's or a
-	// file share's text often doesn't (content).
-	Attachments []slackAttachment `json:"attachments,omitempty"`
-	Blocks      []slackBlock      `json:"blocks,omitempty"`
-	Files       []slackFile       `json:"files,omitempty"`
-	Edited      struct {
+	Edited  struct {
 		TS string `json:"ts,omitempty"`
 	} `json:"edited,omitzero"`
 	ReplyCount      int    `json:"reply_count,omitempty"`
 	ReplyUsersCount int    `json:"reply_users_count,omitempty"`
 	LatestReply     string `json:"latest_reply,omitempty"`
 	at              time.Time
+	// blocks and more are what an integration's, a bot's or a file share's
+	// text often doesn't say, as text (attach): its blocks' text when that
+	// says more than its text, and its attachments' and files' lines.
+	blocks, more string
 }
 
 // slackOurs reports a message of Helix Foundry's own bot: its bot id,
@@ -1543,7 +1540,9 @@ func (c *slackClient) history(ctx context.Context, channel string, oldest, lates
 			return nil
 		}
 		if c.ours(m) {
-			m.Text, m.Attachments, m.Blocks, m.Files = "", nil, nil, nil
+			m.Text = ""
+		} else {
+			m.attach(raw)
 		}
 		return each(m)
 	})
@@ -1569,11 +1568,12 @@ func (c *slackClient) replies(ctx context.Context, channel, parent string, room 
 				return fmt.Errorf("slack conversations.replies: thread %s in channel %s lists a reply without a valid ts", parent, channel)
 			case m.TS != parent && !slackSkipped[m.Subtype]:
 				if c.ours(m) {
-					m.Text, m.Attachments, m.Blocks, m.Files = "", nil, nil, nil
+					m.Text = ""
+				} else {
+					m.attach(raw)
 				}
 				replies = append(replies, m)
-				shown, _ := m.content()
-				if size += len(shown) + slackMessageOverhead; size > room {
+				if size += m.size(); size > room {
 					return errStopPaging
 				}
 			}

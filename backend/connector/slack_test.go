@@ -1413,6 +1413,76 @@ func TestSlackDocuments(t *testing.T) {
 			t.Fatalf("#design = %q", got)
 		}
 	})
+	// Integrations post blocks and attachments of every shape: one Slack's
+	// docs don't give leaves out only itself, never its message or the read.
+	t.Run("leaves out a block, attachment or file of an unexpected shape", func(t *testing.T) {
+		w := newSlackWorkspace()
+		w.history["C2"] = []string{fmt.Sprintf(`{"user":"U1","text":"Deploy","ts":%q,"blocks":[`+
+			`{"type":"section","text":{"type":"mrkdwn","text":5}},{"type":"section","elements":"none"},`+
+			`{"type":"header","text":{"type":"plain_text","text":"Release 1.2 is out today"}},{"type":"section","text":[1]}],`+
+			`"attachments":[{"title":"Good card"},{"fields":[{"title":"n","value":5}]},"odd"],`+
+			`"files":[{"name":7},{"name":"notes.txt"}]}`, slackTS("2026-10-29T14:00:00Z"))}
+		kind, _ := slackAt(t, w.routes())
+		docs := &granolaDocs{want: map[string]bool{"conversations": true}}
+		sinks, err := slackRead(t, kind, slackTables, docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const attached = "Release 1.2 is out today\nGood card\n[File: notes.txt]"
+		var got []any
+		for _, row := range sinks["messages"].rows {
+			if row["channel_id"] == "C2" {
+				got = append(got, row["text"], row["attached_text"])
+			}
+		}
+		if !slices.Equal(got, []any{"Deploy", attached}) {
+			t.Fatalf("#design rows = %q", got)
+		}
+		if doc := texts(docs)["C2:2026-10-29"]; !strings.HasSuffix(doc, "**Ada Lovelace** 14:00: "+attached+"\n") {
+			t.Fatalf("#design = %q", doc)
+		}
+	})
+	// A rich text element's text is as typed, where a message's text escapes
+	// &, < and >: written as a message's, a < or > in it is no token.
+	t.Run("escapes rich text as a message's text is", func(t *testing.T) {
+		w := newSlackWorkspace()
+		w.history["C2"] = []string{fmt.Sprintf(`{"user":"U1","text":"short","ts":%q,"blocks":[{"type":"rich_text","elements":[`+
+			`{"type":"rich_text_section","elements":[{"type":"text","text":"if a<b and c>d & ping <@U2> "},`+
+			`{"type":"link","url":"https://example.com/?a=1&b=2","text":"x>y"},{"type":"text","text":" cc "},{"type":"user","user_id":"U2"}]}]}]}`,
+			slackTS("2026-10-29T14:00:00Z"))}
+		kind, _ := slackAt(t, w.routes())
+		docs := &granolaDocs{want: map[string]bool{"conversations": true}}
+		sinks, err := slackRead(t, kind, slackTables, docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range sinks["messages"].rows {
+			if want := "if a&lt;b and c&gt;d &amp; ping &lt;@U2&gt; <https://example.com/?a=1&amp;b=2|x&gt;y> cc <@U2>"; row["channel_id"] == "C2" && row["attached_text"] != want {
+				t.Fatalf("attached_text = %q, want %q", row["attached_text"], want)
+			}
+		}
+		want := "**Ada Lovelace** 14:00: if a<b and c>d & ping <@U2> [x>y](https://example.com/?a=1&b=2) cc @Grace Hopper\n"
+		if doc := texts(docs)["C2:2026-10-29"]; !strings.HasSuffix(doc, want) {
+			t.Fatalf("#design = %q, want it to end %q", doc, want)
+		}
+	})
+	// A kept message holds its text and what its blocks, attachments and
+	// files say as text, never their decoded trees, and the read's budget
+	// counts all of it.
+	t.Run("counts all a kept message holds", func(t *testing.T) {
+		raw := json.RawMessage(`{"ts":"1700000000.000100","text":"hi there","blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section",` +
+			`"elements":[{"type":"text","text":"hi there, and much more"}]}]}],"attachments":[{"title":"A card"}],"files":[{"name":"a.pdf"}]}`)
+		var m slackMessage
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		m.attach(raw)
+		d := &slackDay{}
+		want := len("hi there") + len("hi there, and much more") + len("A card\n[File: a.pdf]") + slackMessageOverhead
+		if grew := d.keep(m); grew != want || d.bytes != want {
+			t.Fatalf("keep grew %d to %d, want %d", grew, d.bytes, want)
+		}
+	})
 	// The messages a read keeps are bounded; a day dropped is read again, by itself, if wanted.
 	t.Run("reads a day whose messages were dropped again", func(t *testing.T) {
 		for budget, reread := range map[int][]string{0: {"C1:2026-10-28", "C1:2026-10-27", "C2:2026-10-29"}, 1500: {"C1:2026-10-28", "C1:2026-10-27"}} {
