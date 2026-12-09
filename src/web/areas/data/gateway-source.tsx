@@ -178,9 +178,9 @@ export function GatewaySetup({ source }: { source: Connector }) {
         <ol className="dc-gateway-steps" aria-label="Gateway setup steps">
           <li>
             Install the Helix Gateway on that server (Helix sends it with its
-            setup guide: ask your Helix contact), run its <code>init</code>,
-            which writes <code>config.json</code> and <code>secrets.env</code>{" "}
-            in the gateway’s folder beside its <code>compose.yaml</code>, and
+            setup guide: ask your Helix contact), run its <code>init</code> in
+            the gateway’s folder, beside its <code>compose.yaml</code>, where it
+            writes <code>config.json</code> and <code>secrets.env</code>, and
             check it with its <code>doctor</code> command.
           </li>
           <li>

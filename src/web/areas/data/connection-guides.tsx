@@ -1726,7 +1726,8 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
             Wasabi
           </External>
           : <strong>Access Keys</strong> › <strong>Create Access Key</strong>,
-          for a sub-user. The endpoint is the{" "}
+          for a sub-user with a read-only policy, such as{" "}
+          <strong>WasabiReadOnlyAccess</strong>, attached. The endpoint is the{" "}
           <External href="https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions">
             service URL of the bucket’s region
           </External>

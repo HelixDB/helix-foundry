@@ -416,7 +416,7 @@ describe("Microsoft guides", () => {
     expect(out).toContain("login.microsoftonline.us");
     // Its first step says what makes the files the last steps fill in.
     expect(out).toContain(
-      "run its init, which writes config.json and secrets.env in the gateway’s folder",
+      "run its init in the gateway’s folder, beside its compose.yaml, where it writes config.json and secrets.env",
     );
     expect(hrefs(markup)).toContain(
       "https://learn.microsoft.com/en-us/graph/deployments",
@@ -948,6 +948,9 @@ describe("database guides", () => {
     expect(out).toContain("us-west-004, goes under Advanced › Region");
     expect(out).toContain("eu-central-1, goes under Advanced › Region");
     expect(out).toContain("S3 API address over HTTPS (not its console’s)");
+    expect(out).toContain(
+      "for a sub-user with a read-only policy, such as WasabiReadOnlyAccess, attached",
+    );
   });
 });
 
