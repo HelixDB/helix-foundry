@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/url"
@@ -100,13 +101,12 @@ func (s *Service) GetFoundrySlackUserSearch(ctx context.Context, req *foundryv1.
 	case role == ports.RoleNone:
 		return nil, status.Error(codes.PermissionDenied, "only the workspace's members sign in to Slack for Founder")
 	}
-	return s.slackUserSearchResponse(ctx, ws, userID, nil)
+	return s.slackUserSearchResponse(ctx, ws, userID)
 }
 
-// slackUserSearchResponse is userID's sign-in in workspaceID. Their Slack
-// name is known's when given (a sign-in just finished), else read from
-// Slack with the install's bot (users.info), "" when Slack can't say.
-func (s *Service) slackUserSearchResponse(ctx context.Context, workspaceID, userID string, known *slack.User) (
+// slackUserSearchResponse is userID's sign-in in workspaceID, from the store
+// alone: their Slack name is the one kept at the sign-in.
+func (s *Service) slackUserSearchResponse(ctx context.Context, workspaceID, userID string) (
 	*foundryv1.FoundrySlackUserSearchResponse, error) {
 	out := &foundryv1.FoundrySlackUserSearch{}
 	install, err := s.deps.DB.GetFoundrySlackInstall(ctx, workspaceID)
@@ -124,24 +124,9 @@ func (s *Service) slackUserSearchResponse(ctx context.Context, workspaceID, user
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "read your Slack sign-in: %v", err)
 	}
-	out.Connected, out.SlackUserId, out.Scopes, out.ConnectedAt = true, t.SlackUserID, t.Scopes, timestamppb.New(t.UpdatedAt)
+	out.Connected, out.SlackUserId, out.SlackName, out.Scopes, out.ConnectedAt = true, t.SlackUserID, t.SlackName, t.Scopes, timestamppb.New(t.UpdatedAt)
 	for _, c := range slack.ChannelTypesFor(t.Scopes) {
 		out.ConversationTypes = append(out.ConversationTypes, slackConversationTypes[c])
-	}
-	if known == nil {
-		if client, bot, err := s.slackAs(ctx, install); err == nil {
-			callCtx, cancel := context.WithTimeout(ctx, slackCallTimeout)
-			user, err := client.UserInfo(callCtx, bot, t.SlackUserID)
-			cancel()
-			if err == nil {
-				known = &user
-			} else {
-				log.From(ctx).Warn("slack users.info of a signed-in member failed", "install_id", install.ID, "err", err)
-			}
-		}
-	}
-	if known != nil {
-		out.SlackName = known.Shown()
 	}
 	return &foundryv1.FoundrySlackUserSearchResponse{Search: out}, nil
 }
@@ -190,9 +175,12 @@ func (s *Service) StartFoundrySlackUserSearch(ctx context.Context, req *foundryv
 // of conversation. The store keeps it sealed under the install and Slack
 // user (model.SlackUserTokenContext) with the scopes granted, and links that
 // Slack user to the caller unless one of them is linked to someone else
-// (FOUNDRY_SLACK_USER_TAKEN, FOUNDRY_SLACK_LINKED_ELSEWHERE). A token not
-// kept is revoked at Slack. Slack's error in place of a code (a cancel)
-// spends the state and refuses FOUNDRY_SLACK_CANCELLED.
+// (FOUNDRY_SLACK_USER_TAKEN, FOUNDRY_SLACK_LINKED_ELSEWHERE), with their
+// Slack name as users.info says it. A token not kept is revoked at Slack,
+// unless Foundry keeps that very token already: Slack gives a person who
+// signs in again the token it gave them before, so a sign-in again that
+// fails leaves the one kept working. Slack's error in place of a code (a
+// cancel) spends the state and refuses FOUNDRY_SLACK_CANCELLED.
 func (s *Service) FinishFoundrySlackUserSearch(ctx context.Context, req *foundryv1.FinishFoundrySlackUserSearchRequest) (
 	*foundryv1.FoundrySlackUserSearchResponse, error) {
 	ws := req.GetWorkspaceId()
@@ -245,13 +233,28 @@ func (s *Service) FinishFoundrySlackUserSearch(ctx context.Context, req *foundry
 		log.From(ctx).Warn("slack oauth.v2.access of a sign-in failed", "err", err)
 		return nil, status.Error(codes.Unavailable, "Slack couldn't be reached to finish the sign-in; connect your Slack again")
 	}
-	// From here a token Slack gave that isn't kept is revoked.
+	// From here a token Slack gave that isn't kept is revoked, unless it is
+	// the token kept for that Slack user already (whoever's it is). Any
+	// doubt keeps it: a token left live at Slack is the lesser harm.
 	person := slack.Person{InstallID: install.ID, SlackUserID: grant.UserID, Token: grant.Token}
 	kept := false
 	defer func() {
-		if !kept {
-			s.revokeSlackUser(ctx, person)
+		if kept {
+			return
 		}
+		held, err := s.deps.DB.GetFoundrySlackUserTokenBySlackUser(context.WithoutCancel(ctx), install.ID, grant.UserID)
+		switch {
+		case errors.Is(err, foundrystore.ErrNotFound):
+		case err != nil:
+			log.From(ctx).Warn("whether a Slack user token is kept couldn't be read; it isn't revoked", "install_id", install.ID, "err", err)
+			return
+		default:
+			raw, err := s.deps.ConnectorKeys.Open(held.Token.Sealed, held.Token.KeyID, model.SlackUserTokenContext(held.InstallID, held.SlackUserID))
+			if err == nil && subtle.ConstantTimeCompare(raw, []byte(grant.Token)) == 1 {
+				return
+			}
+		}
+		s.revokeSlackUser(ctx, person)
 	}()
 	switch {
 	case grant.AppID != cfg.AppID:
@@ -285,7 +288,8 @@ func (s *Service) FinishFoundrySlackUserSearch(ctx context.Context, req *foundry
 		return nil, status.Errorf(codes.Internal, "seal your Slack token: %v", err)
 	}
 	stored, err := s.deps.DB.ConnectFoundrySlackUser(ctx, ws, &model.SlackUserToken{
-		InstallID: install.ID, SlackUserID: grant.UserID, UserID: userID, Token: model.SlackSealedToken{Sealed: sealed, KeyID: keyID}, Scopes: grant.Scopes,
+		InstallID: install.ID, SlackUserID: grant.UserID, UserID: userID, SlackName: truncateUTF8(user.Shown(), 255),
+		Token: model.SlackSealedToken{Sealed: sealed, KeyID: keyID}, Scopes: grant.Scopes,
 	})
 	var refusal model.SlackRefusal
 	switch {
@@ -307,13 +311,13 @@ func (s *Service) FinishFoundrySlackUserSearch(ctx context.Context, req *foundry
 	}
 	kept = true
 	log.From(ctx).Info("foundry slack member signed in for search", "workspace_id", ws, "install_id", install.ID, "scopes", strings.Join(stored.Scopes, ","))
-	return s.slackUserSearchResponse(ctx, ws, userID, &user)
+	return s.slackUserSearchResponse(ctx, ws, userID)
 }
 
 // DeleteFoundrySlackUserSearch removes the caller's sign-in: it asks Slack to
 // revoke the token (auth.revoke), then deletes it whatever Slack says,
 // keeping their link. Anyone signed in may remove their own, wherever
-// foundry.slack.user_search is.
+// foundry.slack.user_search is. A sign-in that replaced it meanwhile stays.
 func (s *Service) DeleteFoundrySlackUserSearch(ctx context.Context, req *foundryv1.DeleteFoundrySlackUserSearchRequest) (
 	*foundryv1.FoundrySlackUserSearchResponse, error) {
 	ws := req.GetWorkspaceId()
@@ -340,14 +344,14 @@ func (s *Service) DeleteFoundrySlackUserSearch(ctx context.Context, req *foundry
 		return nil, status.Errorf(codes.Internal, "read your Slack sign-in: %v", err)
 	}
 	s.revokeSlackUserToken(ctx, t)
-	switch err := s.deps.DB.DeleteFoundrySlackUserToken(ctx, install.ID, userID); {
+	switch err := s.deps.DB.DeleteFoundrySlackUserToken(ctx, t); {
 	case errors.Is(err, foundrystore.ErrNotFound):
-		// Another removal, or Slack's revocation, came first.
+		// Another removal, Slack's revocation or a new sign-in came first.
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "remove your Slack sign-in: %v", err)
 	}
 	log.From(ctx).Info("foundry slack member signed out of search", "workspace_id", ws, "install_id", install.ID)
-	return s.slackUserSearchResponse(ctx, ws, userID, nil)
+	return s.slackUserSearchResponse(ctx, ws, userID)
 }
 
 // revokeSlackUserToken opens a kept user token and asks Slack to revoke it.

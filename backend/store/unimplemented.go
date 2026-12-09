@@ -2006,12 +2006,17 @@ func (u Unimplemented) GetFoundrySlackUserToken(context.Context, string, string)
 	return nil, nil
 }
 
-func (u Unimplemented) DeleteFoundrySlackUserToken(context.Context, string, string) error {
+func (u Unimplemented) GetFoundrySlackUserTokenBySlackUser(context.Context, string, string) (*model.SlackUserToken, error) {
+	u.unimplemented("GetFoundrySlackUserTokenBySlackUser")
+	return nil, nil
+}
+
+func (u Unimplemented) DeleteFoundrySlackUserToken(context.Context, *model.SlackUserToken) error {
 	u.unimplemented("DeleteFoundrySlackUserToken")
 	return nil
 }
 
-func (u Unimplemented) DeleteFoundrySlackUserTokens(context.Context, string, []string) (int64, error) {
+func (u Unimplemented) DeleteFoundrySlackUserTokens(context.Context, string, []string, time.Time) (int64, error) {
 	u.unimplemented("DeleteFoundrySlackUserTokens")
 	return 0, nil
 }

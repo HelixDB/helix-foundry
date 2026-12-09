@@ -732,8 +732,8 @@ WHERE install_id=? AND user_id=? AND access='full' AND slack_user_id<>? LIMIT 1`
 			args []any
 		}{
 			{`DELETE FROM foundry_slack_user_tokens WHERE install_id=? AND (slack_user_id=? OR user_id=?)`, []any{t.InstallID, t.SlackUserID, t.UserID}},
-			{`INSERT INTO foundry_slack_user_tokens (install_id, slack_user_id, user_id, token_sealed, key_id, scopes) VALUES (?, ?, ?, ?, ?, ?)`,
-				[]any{t.InstallID, t.SlackUserID, t.UserID, t.Token.Sealed, t.Token.KeyID, strings.Join(t.Scopes, ",")}},
+			{`INSERT INTO foundry_slack_user_tokens (install_id, slack_user_id, user_id, slack_name, token_sealed, key_id, scopes)
+VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{t.InstallID, t.SlackUserID, t.UserID, t.SlackName, t.Token.Sealed, t.Token.KeyID, strings.Join(t.Scopes, ",")}},
 		}
 		if held == nil {
 			stmts = append(stmts, []struct {
@@ -759,13 +759,27 @@ WHERE install_id=? AND user_id=? AND access='full' AND slack_user_id<>? LIMIT 1`
 // install, while their Slack user's full link names them; ErrNotFound
 // otherwise.
 func (s *mysqlDB) GetFoundrySlackUserToken(ctx context.Context, installID, userID string) (*model.SlackUserToken, error) {
-	var t model.SlackUserToken
-	var scopes string
-	err := s.db.QueryRowContext(ctx, `SELECT k.install_id, k.slack_user_id, k.user_id, k.token_sealed, k.key_id, k.scopes, k.created_at, k.updated_at
+	return scanFoundrySlackUserToken(s.db.QueryRowContext(ctx, `SELECT `+foundrySlackUserTokenColumns+`
 FROM foundry_slack_user_tokens k
 JOIN foundry_slack_links l ON l.install_id=k.install_id AND l.slack_user_id=k.slack_user_id AND l.user_id=k.user_id AND l.access='full'
-WHERE k.install_id=? AND k.user_id=?`, installID, userID).
-		Scan(&t.InstallID, &t.SlackUserID, &t.UserID, &t.Token.Sealed, &t.Token.KeyID, &scopes, &t.CreatedAt, &t.UpdatedAt)
+WHERE k.install_id=? AND k.user_id=?`, installID, userID))
+}
+
+// GetFoundrySlackUserTokenBySlackUser returns the user token kept for the
+// install's Slack user slackUserID, whoever's it is and whatever their link
+// says now; ErrNotFound when none is. It answers whether a token Slack gave
+// is one Foundry keeps, never for a search.
+func (s *mysqlDB) GetFoundrySlackUserTokenBySlackUser(ctx context.Context, installID, slackUserID string) (*model.SlackUserToken, error) {
+	return scanFoundrySlackUserToken(s.db.QueryRowContext(ctx, `SELECT `+foundrySlackUserTokenColumns+`
+FROM foundry_slack_user_tokens k WHERE k.install_id=? AND k.slack_user_id=?`, installID, slackUserID))
+}
+
+const foundrySlackUserTokenColumns = `k.install_id, k.slack_user_id, k.user_id, k.slack_name, k.token_sealed, k.key_id, k.scopes, k.created_at, k.updated_at`
+
+func scanFoundrySlackUserToken(scanner rowScanner) (*model.SlackUserToken, error) {
+	var t model.SlackUserToken
+	var scopes string
+	err := scanner.Scan(&t.InstallID, &t.SlackUserID, &t.UserID, &t.SlackName, &t.Token.Sealed, &t.Token.KeyID, &scopes, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -776,24 +790,31 @@ WHERE k.install_id=? AND k.user_id=?`, installID, userID).
 	return &t, nil
 }
 
-// DeleteFoundrySlackUserToken deletes the member userID's user token for the
-// install, keeping their link; ErrNotFound when they had none.
-func (s *mysqlDB) DeleteFoundrySlackUserToken(ctx context.Context, installID, userID string) error {
-	return execOrNotFound(ctx, s.db, `DELETE FROM foundry_slack_user_tokens WHERE install_id=? AND user_id=?`, installID, userID)
+// DeleteFoundrySlackUserToken deletes t, a user token read from the store,
+// keeping its link: only while the row still holds that very token (its
+// install, Foundry user, Slack user, key and sealed bytes, which a new
+// sign-in's seal never repeats), so a sign-in that replaced it meanwhile
+// stays. ErrNotFound when it is gone or was replaced.
+func (s *mysqlDB) DeleteFoundrySlackUserToken(ctx context.Context, t *model.SlackUserToken) error {
+	return execOrNotFound(ctx, s.db, `DELETE FROM foundry_slack_user_tokens
+WHERE install_id=? AND user_id=? AND slack_user_id=? AND key_id=? AND token_sealed=?`, t.InstallID, t.UserID, t.SlackUserID, t.Token.KeyID, t.Token.Sealed)
 }
 
 // DeleteFoundrySlackUserTokens deletes the user tokens of the install's
-// Slack users slackUserIDs (Slack revoked them), keeping their links, and
-// returns how many it deleted.
-func (s *mysqlDB) DeleteFoundrySlackUserTokens(ctx context.Context, installID string, slackUserIDs []string) (int64, error) {
+// Slack users slackUserIDs that Slack revoked at revokedAt (its event's
+// time, in whole seconds), keeping their links, and returns how many it
+// deleted. A token kept in a later second (a sign-in since, which Slack gave
+// a new token) stays; one kept in the same second goes, as an uninstall
+// event of that second ends the install (UninstallFoundrySlackTeam).
+func (s *mysqlDB) DeleteFoundrySlackUserTokens(ctx context.Context, installID string, slackUserIDs []string, revokedAt time.Time) (int64, error) {
 	if len(slackUserIDs) == 0 {
 		return 0, nil
 	}
-	args := []any{installID}
+	args := []any{installID, revokedAt.UTC().Truncate(time.Second).Add(time.Second)}
 	for _, id := range slackUserIDs {
 		args = append(args, id)
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM foundry_slack_user_tokens WHERE install_id=? AND slack_user_id IN (?`+
+	res, err := s.db.ExecContext(ctx, `DELETE FROM foundry_slack_user_tokens WHERE install_id=? AND updated_at < ? AND slack_user_id IN (?`+
 		strings.Repeat(", ?", len(slackUserIDs)-1)+`)`, args...)
 	if err != nil {
 		return 0, err

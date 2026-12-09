@@ -123,6 +123,28 @@ func TestSlackSearchIsOfferedOnlyToItsPersonAlone(t *testing.T) {
 			}
 		})
 	}
+	// A channel thread's next turn reads what this one says, and posts it
+	// to the channel: a thread a channel turn answered never searches, even
+	// from the site or a direct message.
+	t.Run("in a thread a channel answered", func(t *testing.T) {
+		for name, turn := range map[string]*model.FoundryAgentTurn{"on the site": message("Hi"), "in a direct message": slackTurn("U0ADA0001", true)} {
+			h := newHarness(t, say("Hello."))
+			withSlack(h)
+			h.db.thread("thread1").SlackChannel = true
+			_, err := h.runner.Run(context.Background(), turn)
+			require.NoError(t, err, name)
+			assert.False(t, offers(h), name)
+		}
+	})
+	t.Run("a thread that can't be read", func(t *testing.T) {
+		h := newHarness(t, say("Hello."))
+		withSlack(h)
+		h.db.threadErr = errors.New("down")
+		a, err := h.runner.Run(context.Background(), message("Hi"))
+		require.NoError(t, err)
+		assert.Equal(t, StopAnswered, a.Stop, "the turn runs without it")
+		assert.False(t, offers(h))
+	})
 	t.Run("search off", func(t *testing.T) {
 		h := newHarness(t, say("Hello."))
 		_, err := h.runner.Run(context.Background(), message("Hi"))
@@ -309,6 +331,66 @@ func TestATurnThatSearchedSlackPreparesNothing(t *testing.T) {
 	})
 }
 
+// Once a turn searched Slack, it asks the Analyst nothing either: the
+// workspace reads its questions, which the model writes. An ask before the
+// search runs.
+func TestATurnThatSearchedSlackAsksTheAnalystNothing(t *testing.T) {
+	ask := call("toolu_2", toolAsk, `{"workspace_id":"ws1","ontology_id":"ont1","question":"Is Globex renewing?"}`)
+	t.Run("after a search", func(t *testing.T) {
+		h := newHarness(t, call("toolu_1", toolSlackSearch, `{"query":"Globex"}`), ask, say("Ask me about the data in a new message."))
+		withSlack(h)
+		_, err := h.runner.Run(context.Background(), message("Find Globex in Slack and ask the Sales graph"))
+		require.NoError(t, err)
+		refused := toolResultOf(t, h, 2)
+		assert.True(t, refused.IsError)
+		assert.Contains(t, refused.Content, "asks the Analyst nothing")
+		assert.Empty(t, h.backend.asked)
+		assert.Equal(t, []string{"toolu_2:searched"}, h.db.notRun())
+	})
+	t.Run("in the same reply", func(t *testing.T) {
+		both := []llm.Chunk{llm.ToolUse{ID: "toolu_1", Name: toolSlackSearch, Input: json.RawMessage(`{"query":"Globex"}`)},
+			llm.ToolUse{ID: "toolu_2", Name: toolAsk, Input: json.RawMessage(`{"workspace_id":"ws1","ontology_id":"ont1","question":"Is Globex renewing?"}`)},
+			llm.Usage{In: 100, Out: 10}, llm.Stop{Reason: llm.StopToolUse}}
+		h := newHarness(t, both, say("Ask me in a new message."))
+		withSlack(h)
+		_, err := h.runner.Run(context.Background(), message("Find Globex in Slack and ask the Sales graph"))
+		require.NoError(t, err)
+		assert.Empty(t, h.backend.asked)
+	})
+	t.Run("before a search", func(t *testing.T) {
+		h := newHarness(t, ask, call("toolu_3", toolSlackSearch, `{"query":"Globex"}`), say("Both say March."))
+		f := withSlack(h)
+		_, err := h.runner.Run(context.Background(), message("Ask the Sales graph, then find Globex in Slack"))
+		require.NoError(t, err)
+		assert.Len(t, h.backend.asked, 1)
+		assert.Len(t, f.queries, 1)
+	})
+}
+
+// A group message's name lists its people (mpdm-ada--grace-1), as a direct
+// message's names the other person: neither is kept.
+func TestSlackSearchKeepsNoConversationNameOfPeople(t *testing.T) {
+	h := newHarness(t, call("toolu_1", toolSlackSearch, `{"query":"Globex"}`), say("Found it."))
+	f := withSlack(h)
+	f.found = append(f.found,
+		SlackMessage{ChannelID: "G0GROUP01", ChannelName: "mpdm-ada--grace--bob-1", TS: "1765000200.000300", Text: slackSecret,
+			Permalink: "https://acme.slack.com/archives/G0GROUP01/p1765000200000300"},
+		SlackMessage{ChannelID: "C0GROUP02", ChannelName: "mpdm-ada--alan-1", TS: "1765000300.000400", Text: slackSecret},
+		SlackMessage{ChannelID: "G0OPS0001", ChannelName: "ops", TS: "1765000400.000500", Text: slackSecret})
+	_, err := h.runner.Run(context.Background(), message("Search Slack for Globex"))
+	require.NoError(t, err)
+	for _, m := range h.db.messages {
+		assert.NotContains(t, string(m.Content), "mpdm-")
+	}
+	for _, e := range h.db.events {
+		assert.NotContains(t, string(e), "mpdm-")
+	}
+	stored, err := llm.UnmarshalBlocks(h.db.messages[2].Content)
+	require.NoError(t, err)
+	assert.Contains(t, stored[0].(llm.ToolResult).Content, `"channels":["sales","ops"]`, "a private channel's name is kept")
+	assert.Contains(t, stored[0].(llm.ToolResult).Content, `"found":5`)
+}
+
 // A search the model writes wrong is refused before anything is asked of
 // Slack, or the thread marked.
 func TestASlackSearchIsChecked(t *testing.T) {
@@ -356,7 +438,7 @@ func TestSlackSearchTimesAndFailures(t *testing.T) {
 // What the model reads of a search fits a tool result's cap, whole JSON:
 // each message's text is cut to fit, on a rune boundary.
 func TestSlackFoundTextFitsTheResultCap(t *testing.T) {
-	found := make([]SlackMessage, maxSlackResults)
+	found := make([]SlackMessage, MaxSlackResults)
 	for i := range found {
 		found[i] = SlackMessage{ChannelID: "C0SALES01", ChannelName: "sales", TS: "1765000000.000100", AuthorName: "Grace",
 			Text: strings.Repeat("é<&", 2000), Permalink: "https://acme.slack.com/archives/C0SALES01/p1765000000000100"}
@@ -366,7 +448,7 @@ func TestSlackFoundTextFitsTheResultCap(t *testing.T) {
 	assert.LessOrEqual(t, len(text), maxResultBytes)
 	var read slackFound
 	require.NoError(t, json.Unmarshal([]byte(text), &read), "whole JSON, never cut mid-way")
-	require.Len(t, read.Messages, maxSlackResults)
+	require.Len(t, read.Messages, MaxSlackResults)
 	assert.True(t, strings.HasSuffix(read.Messages[0].Text, "…"))
 	assert.Equal(t, "2025-12-06T05:46:40Z", read.Messages[0].At)
 	assert.Contains(t, text, "é<&", "no HTML escaping wastes the room")

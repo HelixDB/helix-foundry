@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 // userToken is Slack user slackUser's token for Foundry user user in the
 // install, sealed as tag.
 func userToken(installID, slackUser, user, tag string) *model.SlackUserToken {
-	return &model.SlackUserToken{InstallID: installID, SlackUserID: slackUser, UserID: user,
+	return &model.SlackUserToken{InstallID: installID, SlackUserID: slackUser, UserID: user, SlackName: "Name of " + slackUser,
 		Token:  model.SlackSealedToken{Sealed: []byte(tag), KeyID: "k1"},
 		Scopes: []string{"search:read.public", "search:read.im", "users:read"}}
 }
@@ -104,6 +105,10 @@ func TestFoundrySlackUserTokens(t *testing.T) {
 		"a scope with a ,":  {InstallID: i.ID, SlackUserID: "UADA", UserID: agentUser, Token: model.SlackSealedToken{Sealed: []byte("x"), KeyID: "k1"}, Scopes: []string{"a,b"}},
 		"an empty scope":    {InstallID: i.ID, SlackUserID: "UADA", UserID: agentUser, Token: model.SlackSealedToken{Sealed: []byte("x"), KeyID: "k1"}, Scopes: []string{""}},
 		"a too long sealed": {InstallID: i.ID, SlackUserID: "UADA", UserID: agentUser, Token: model.SlackSealedToken{Sealed: make([]byte, 513), KeyID: "k1"}, Scopes: []string{"users:read"}},
+		"a too long name": {InstallID: i.ID, SlackUserID: "UADA", UserID: agentUser, SlackName: strings.Repeat("é", 256),
+			Token: model.SlackSealedToken{Sealed: []byte("x"), KeyID: "k1"}, Scopes: []string{"users:read"}},
+		"a name not UTF-8": {InstallID: i.ID, SlackUserID: "UADA", UserID: agentUser, SlackName: "\xff",
+			Token: model.SlackSealedToken{Sealed: []byte("x"), KeyID: "k1"}, Scopes: []string{"users:read"}},
 	} {
 		_, err := f.db.ConnectFoundrySlackUser(ctx, f.workspaceID, bad)
 		assert.Error(t, err, name)
@@ -121,7 +126,7 @@ func TestFoundrySlackUserTokens(t *testing.T) {
 	require.NoError(t, err)
 	got, err := f.db.ConnectFoundrySlackUser(ctx, f.workspaceID, userToken(i.ID, "UADA", agentUser, "xoxp-1"))
 	require.NoError(t, err)
-	assert.Equal(t, model.SlackUserToken{InstallID: i.ID, SlackUserID: "UADA", UserID: agentUser,
+	assert.Equal(t, model.SlackUserToken{InstallID: i.ID, SlackUserID: "UADA", UserID: agentUser, SlackName: "Name of UADA",
 		Token: model.SlackSealedToken{Sealed: []byte("xoxp-1"), KeyID: "k1"}, Scopes: []string{"search:read.public", "search:read.im", "users:read"},
 		CreatedAt: got.CreatedAt, UpdatedAt: got.UpdatedAt}, *got)
 	link, err := f.db.GetFoundrySlackLink(ctx, i.ID, "UADA")
@@ -132,11 +137,33 @@ func TestFoundrySlackUserTokens(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, requests)
 
-	// Signing in again replaces the token and keeps the link.
+	longest := userToken(i.ID, "UADA", agentUser, "xoxp-1")
+	longest.SlackName = strings.Repeat("é", 255)
+	got, err = f.db.ConnectFoundrySlackUser(ctx, f.workspaceID, longest)
+	require.NoError(t, err)
+	assert.Equal(t, longest.SlackName, got.SlackName, "255 characters, whatever their bytes")
+
+	// Signing in again replaces the token and keeps the link: a delete of
+	// the token read before deletes nothing.
+	before, err := f.db.GetFoundrySlackUserToken(ctx, i.ID, agentUser)
+	require.NoError(t, err)
 	again, err := f.db.ConnectFoundrySlackUser(ctx, f.workspaceID, userToken(i.ID, "UADA", agentUser, "xoxp-2"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte("xoxp-2"), again.Token.Sealed)
 	assert.True(t, dbTrue(t, `SELECT COUNT(*)=1 FROM foundry_slack_user_tokens WHERE install_id=?`, i.ID))
+	assert.ErrorIs(t, f.db.DeleteFoundrySlackUserToken(ctx, before), store.ErrNotFound, "replaced since it was read")
+	for name, other := range map[string]func(t *model.SlackUserToken){
+		"another key":        func(t *model.SlackUserToken) { t.Token.KeyID = "k2" },
+		"another member":     func(t *model.SlackUserToken) { t.UserID = "user-grace" },
+		"another Slack user": func(t *model.SlackUserToken) { t.SlackUserID = "UGRACE" },
+		"another install":    func(t *model.SlackUserToken) { t.InstallID = f.installID(9) },
+	} {
+		stale := *again
+		other(&stale)
+		assert.ErrorIs(t, f.db.DeleteFoundrySlackUserToken(ctx, &stale), store.ErrNotFound, name)
+	}
+	_, err = f.db.GetFoundrySlackUserToken(ctx, i.ID, agentUser)
+	require.NoError(t, err, "the sign-in since stays")
 
 	// Grace signs in as Ada's Slack user, and Ada as Grace's: both refused.
 	_, err = f.db.ConnectFoundrySlackUser(ctx, f.workspaceID, userToken(i.ID, "UADA", "user-grace", "x"))
@@ -155,6 +182,20 @@ func TestFoundrySlackUserTokens(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.db.ConnectFoundrySlackUser(ctx, f.workspaceID, userToken(i.ID, "UBEA", "user-grace", "x"))
 	assert.Equal(t, model.SlackUserTaken, slackRefusal(t, err))
+
+	// By Slack user, the token kept is read whoever's it is, whatever its
+	// link: whether a token Slack gave is one Foundry keeps.
+	bySlack, err := f.db.GetFoundrySlackUserTokenBySlackUser(ctx, i.ID, "UADA")
+	require.NoError(t, err)
+	assert.Equal(t, again, bySlack)
+	dbExec(t, `UPDATE foundry_slack_links SET access='read' WHERE install_id=? AND slack_user_id='UADA'`, i.ID)
+	_, err = f.db.GetFoundrySlackUserTokenBySlackUser(ctx, i.ID, "UADA")
+	require.NoError(t, err)
+	dbExec(t, `UPDATE foundry_slack_links SET access='full' WHERE install_id=? AND slack_user_id='UADA'`, i.ID)
+	_, err = f.db.GetFoundrySlackUserTokenBySlackUser(ctx, i.ID, "UNOBODY")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.db.GetFoundrySlackUserTokenBySlackUser(ctx, f.installID(9), "UADA")
+	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	// Grace, linked already, signs in as herself: her link stays as it was.
 	require.NoError(t, f.db.CreateFoundrySlackLinkToken(ctx, i.ID, "UGRACE", sha("g"), time.Minute))
@@ -175,25 +216,36 @@ func TestFoundrySlackUserTokens(t *testing.T) {
 	require.NoError(t, err)
 
 	// Disconnecting deletes the token and keeps the link.
-	require.NoError(t, f.db.DeleteFoundrySlackUserToken(ctx, i.ID, "user-grace"))
-	assert.ErrorIs(t, f.db.DeleteFoundrySlackUserToken(ctx, i.ID, "user-grace"), store.ErrNotFound)
+	grace, err := f.db.GetFoundrySlackUserToken(ctx, i.ID, "user-grace")
+	require.NoError(t, err)
+	require.NoError(t, f.db.DeleteFoundrySlackUserToken(ctx, grace))
+	assert.ErrorIs(t, f.db.DeleteFoundrySlackUserToken(ctx, grace), store.ErrNotFound)
 	_, err = f.db.GetFoundrySlackLink(ctx, i.ID, "UGRACE")
 	require.NoError(t, err)
 
-	// Slack revoking tokens deletes the listed Slack users' only.
+	// Slack revoking tokens deletes the listed Slack users' only, kept
+	// before the event's second or in it: a sign-in since stays.
 	_, err = f.db.ConnectFoundrySlackUser(ctx, f.workspaceID, userToken(i.ID, "UGRACE", "user-grace", "xoxp-g"))
 	require.NoError(t, err)
-	n, err := f.db.DeleteFoundrySlackUserTokens(ctx, i.ID, nil)
+	revoked := time.Now().Add(time.Minute)
+	n, err := f.db.DeleteFoundrySlackUserTokens(ctx, i.ID, nil, revoked)
 	require.NoError(t, err)
 	assert.Zero(t, n)
-	n, err = f.db.DeleteFoundrySlackUserTokens(ctx, i.ID, []string{"UGRACE", "UNOBODY"})
+	n, err = f.db.DeleteFoundrySlackUserTokens(ctx, i.ID, []string{"UGRACE"}, time.Now().Add(-time.Minute))
+	require.NoError(t, err)
+	assert.Zero(t, n, "kept after the revocation")
+	dbExec(t, `UPDATE foundry_slack_user_tokens SET updated_at='2026-12-01 09:00:00.900000' WHERE install_id=? AND slack_user_id='UGRACE'`, i.ID)
+	n, err = f.db.DeleteFoundrySlackUserTokens(ctx, i.ID, []string{"UGRACE"}, time.Date(2026, 12, 1, 8, 59, 59, 0, time.UTC))
+	require.NoError(t, err)
+	assert.Zero(t, n, "kept in a later second")
+	n, err = f.db.DeleteFoundrySlackUserTokens(ctx, i.ID, []string{"UGRACE", "UNOBODY"}, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
 	_, err = f.db.GetFoundrySlackUserToken(ctx, i.ID, "user-grace")
 	assert.ErrorIs(t, err, store.ErrNotFound)
 	_, err = f.db.GetFoundrySlackUserToken(ctx, i.ID, agentUser)
 	require.NoError(t, err, "Ada's stays")
-	n, err = f.db.DeleteFoundrySlackUserTokens(ctx, f.installID(9), []string{"UADA"})
+	n, err = f.db.DeleteFoundrySlackUserTokens(ctx, f.installID(9), []string{"UADA"}, revoked)
 	require.NoError(t, err)
 	assert.Zero(t, n, "another install's Slack users")
 }
@@ -366,4 +418,66 @@ func TestFoundryAgentThreadSlackSearched(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, threads, 1)
 	assert.True(t, threads[0].SlackSearched)
+}
+
+// A thread says whether a Slack turn of it wasn't private (a channel
+// thread's), and a thread that searched Slack takes no such turn after:
+// that channel would read what the search found.
+func TestFoundryAgentThreadSlackChannel(t *testing.T) {
+	ctx := context.Background()
+	f := newSlackFixture(t, "slackchannel")
+	turn := func(n, thread int, asker *model.FoundryAgentTurnSlack) *model.FoundryAgentTurn {
+		surface := model.FoundryAgentSurfaceSlack
+		if asker == nil {
+			surface = model.FoundryAgentSurfaceSite
+		}
+		return &model.FoundryAgentTurn{ID: f.turnID(n), WorkspaceID: f.workspaceID, ThreadID: f.threadID(thread), Principal: agentPerson,
+			Kind: model.FoundryAgentTurnMessage, Surface: surface, Slack: asker, Input: "hi", MaxUSDMicros: 500_000}
+	}
+	newThread := func(n int) *model.FoundryAgentThread {
+		return &model.FoundryAgentThread{ID: f.threadID(n), WorkspaceID: f.workspaceID, Principal: agentPerson, Title: "Hi", Runtime: model.FoundryAgentRuntimeAPI}
+	}
+	channel := func(n int) bool {
+		t.Helper()
+		thread, err := f.db.GetFoundryAgentThread(ctx, f.workspaceID, f.threadID(n))
+		require.NoError(t, err)
+		return thread.SlackChannel
+	}
+	private, public := &model.FoundryAgentTurnSlack{UserID: "UADA", Private: true}, &model.FoundryAgentTurnSlack{UserID: "UADA"}
+
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, turn(1, 1, nil), newThread(1), f.limits(), nil))
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, turn(2, 2, private), newThread(2), f.limits(), nil))
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, turn(3, 3, public), newThread(3), f.limits(), nil))
+	bot := turn(4, 4, nil)
+	bot.Surface = model.FoundryAgentSurfaceSlack
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, bot, newThread(4), f.limits(), nil))
+	assert.False(t, channel(1), "the site")
+	assert.False(t, channel(2), "a direct message")
+	assert.True(t, channel(3), "a channel thread")
+	assert.True(t, channel(4), "a Slack turn naming no asker")
+	threads, _, err := f.db.ListFoundryAgentThreads(ctx, f.workspaceID, agentPerson, nil, "", 10)
+	require.NoError(t, err)
+	for _, thread := range threads {
+		assert.Equal(t, thread.ID == f.threadID(3) || thread.ID == f.threadID(4), thread.SlackChannel, thread.ID)
+	}
+
+	// Threads 1 and 2 searched: a channel's turn is refused there, the
+	// site's and a direct message's aren't.
+	for range 4 {
+		f.settle(t, f.claimed(t))
+	}
+	for _, n := range []int{1, 2} {
+		require.NoError(t, f.db.MarkFoundryAgentThreadSlackSearched(ctx, f.workspaceID, f.threadID(n)))
+	}
+	for n, thread := range map[int]int{5: 1, 6: 2} {
+		var refusal model.FoundryAgentRefusal
+		require.ErrorAs(t, f.db.CreateFoundryAgentTurn(ctx, turn(n, thread, public), nil, f.limits(), nil), &refusal, "thread %d", thread)
+		assert.Equal(t, model.FoundryAgentSlackSearched, refusal.Reason)
+	}
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, turn(7, 2, private), nil, f.limits(), nil))
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, turn(8, 1, nil), nil, f.limits(), nil))
+	assert.False(t, channel(1))
+	assert.False(t, channel(2))
+	// A thread that never searched takes a channel's turn.
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, turn(9, 3, public), nil, f.limits(), nil))
 }

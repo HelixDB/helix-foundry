@@ -119,6 +119,11 @@ type FoundryAgentThread struct {
 	// read by GetFoundryAgentThread and ListFoundryAgentThreads only.
 	Surface FoundryAgentSurface
 	Live    bool
+	// SlackChannel is that a Slack turn of it wasn't private: it answers in
+	// a channel thread, which the whole channel reads, so Founder never
+	// searches anyone's own Slack in it. Read by GetFoundryAgentThread and
+	// ListFoundryAgentThreads only.
+	SlackChannel bool
 	// SlackSearched is that a turn of it searched Slack as its person
 	// (MarkFoundryAgentThreadSlackSearched): what reads other people's
 	// threads leaves it out, since Slack's terms forbid copying what the
@@ -538,6 +543,9 @@ const (
 	// FoundryAgentTurnNotHeld: the turn edited is no longer held: it was
 	// queued, or cancelled.
 	FoundryAgentTurnNotHeld FoundryAgentRefusalReason = "turn_not_held"
+	// FoundryAgentSlackSearched: a Slack turn that posts to a channel, in a
+	// thread a turn of which searched someone's own Slack.
+	FoundryAgentSlackSearched FoundryAgentRefusalReason = "slack_searched"
 )
 
 // FoundryAgentRefusal is a write the Assistant's rules refuse now.

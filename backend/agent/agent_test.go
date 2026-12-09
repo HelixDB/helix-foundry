@@ -101,6 +101,8 @@ type memStore struct {
 	continued *model.FoundryAgentTurn
 	first     json.RawMessage
 	live      bool
+	// threadErr fails every read of a thread.
+	threadErr error
 }
 
 // thread is the thread id, as a restricted member made it unless a test
@@ -121,6 +123,9 @@ func (s *memStore) thread(id string) *model.FoundryAgentThread {
 func (s *memStore) GetFoundryAgentThread(_ context.Context, _, id string) (*model.FoundryAgentThread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.threadErr != nil {
+		return nil, s.threadErr
+	}
 	t := *s.thread(id)
 	return &t, nil
 }

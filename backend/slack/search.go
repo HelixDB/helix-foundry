@@ -128,19 +128,6 @@ func (c *Client) RevokeToken(ctx context.Context, p Person) error {
 	return c.call(ctx, request{method: AuthRevoke, person: &p, form: url.Values{}}, nil)
 }
 
-// SearchSort is the order a search's results come in: a closed set.
-type SearchSort struct{ s string }
-
-// The orders a search takes; the zero SearchSort is Slack's default, by
-// relevance.
-var (
-	SortRelevance = SearchSort{"score"}
-	SortNewest    = SearchSort{"timestamp"}
-)
-
-// String is the order as Slack names it.
-func (s SearchSort) String() string { return s.s }
-
 // MaxSearchLimit is the most results one search asks for (Slack's cap), and
 // MaxSearchQuery the longest query, in characters.
 const (
@@ -148,7 +135,8 @@ const (
 	MaxSearchQuery = 500
 )
 
-// SearchQuery is one Real-time Search of messages.
+// SearchQuery is one Real-time Search of messages, its results in Slack's
+// order (by relevance).
 type SearchQuery struct {
 	Query string
 	// ChannelTypes are the kinds of conversation to search: at least one,
@@ -158,7 +146,6 @@ type SearchQuery struct {
 	After, Before time.Time
 	// Limit is how many results, 1 to MaxSearchLimit.
 	Limit int
-	Sort  SearchSort
 }
 
 // check refuses a query Slack would, or one that names a kind twice.
@@ -188,7 +175,6 @@ type SearchMessage struct {
 	ChannelID   string
 	ChannelName string
 	TS          string
-	AuthorID    string
 	AuthorName  string
 	AuthorIsBot bool
 	Content     string
@@ -216,9 +202,6 @@ func (c *Client) SearchContext(ctx context.Context, p Person, q SearchQuery) ([]
 		"content_types": {"messages"},
 		"limit":         {strconv.Itoa(q.Limit)},
 	}
-	if q.Sort != (SearchSort{}) {
-		form.Set("sort", q.Sort.s)
-	}
 	if !q.After.IsZero() {
 		form.Set("after", strconv.FormatInt(q.After.Unix(), 10))
 	}
@@ -228,14 +211,13 @@ func (c *Client) SearchContext(ctx context.Context, p Person, q SearchQuery) ([]
 	var out struct {
 		Results struct {
 			Messages []struct {
-				AuthorUserID string `json:"author_user_id"`
-				AuthorName   string `json:"author_name"`
-				ChannelID    string `json:"channel_id"`
-				ChannelName  string `json:"channel_name"`
-				MessageTS    string `json:"message_ts"`
-				Content      string `json:"content"`
-				IsAuthorBot  bool   `json:"is_author_bot"`
-				Permalink    string `json:"permalink"`
+				AuthorName  string `json:"author_name"`
+				ChannelID   string `json:"channel_id"`
+				ChannelName string `json:"channel_name"`
+				MessageTS   string `json:"message_ts"`
+				Content     string `json:"content"`
+				IsAuthorBot bool   `json:"is_author_bot"`
+				Permalink   string `json:"permalink"`
 			} `json:"messages"`
 		} `json:"results"`
 	}
@@ -247,12 +229,8 @@ func (c *Client) SearchContext(ctx context.Context, p Person, q SearchQuery) ([]
 		if !idRE.MatchString(m.ChannelID) || !tsRE.MatchString(m.MessageTS) {
 			continue
 		}
-		author := m.AuthorUserID
-		if !idRE.MatchString(author) {
-			author = ""
-		}
 		link, _ := ParsePermalink(m.Permalink)
-		found = append(found, SearchMessage{ChannelID: m.ChannelID, ChannelName: m.ChannelName, TS: m.MessageTS, AuthorID: author,
+		found = append(found, SearchMessage{ChannelID: m.ChannelID, ChannelName: m.ChannelName, TS: m.MessageTS,
 			AuthorName: m.AuthorName, AuthorIsBot: m.IsAuthorBot, Content: m.Content, Permalink: link})
 	}
 	return found, nil

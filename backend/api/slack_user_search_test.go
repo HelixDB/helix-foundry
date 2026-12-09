@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,23 +91,37 @@ func (s *slackStore) GetFoundrySlackUserToken(_ context.Context, installID, user
 	return nil, foundrystore.ErrNotFound
 }
 
-func (s *slackStore) DeleteFoundrySlackUserToken(_ context.Context, installID, userID string) error {
-	for key, t := range s.userTokens {
-		if t.InstallID == installID && t.UserID == userID {
-			delete(s.userTokens, key)
-			return nil
-		}
+func (s *slackStore) GetFoundrySlackUserTokenBySlackUser(_ context.Context, installID, slackUserID string) (*model.SlackUserToken, error) {
+	if s.fail != nil {
+		return nil, s.fail
 	}
-	return foundrystore.ErrNotFound
+	t, ok := s.userTokens[installID+"/"+slackUserID]
+	if !ok {
+		return nil, foundrystore.ErrNotFound
+	}
+	out := *t
+	return &out, nil
 }
 
-func (s *slackStore) DeleteFoundrySlackUserTokens(_ context.Context, installID string, slackUserIDs []string) (int64, error) {
+// DeleteFoundrySlackUserToken deletes t only while its row holds that very
+// token, as the store does.
+func (s *slackStore) DeleteFoundrySlackUserToken(_ context.Context, t *model.SlackUserToken) error {
+	key := t.InstallID + "/" + t.SlackUserID
+	held, ok := s.userTokens[key]
+	if !ok || held.UserID != t.UserID || held.Token.KeyID != t.Token.KeyID || !bytes.Equal(held.Token.Sealed, t.Token.Sealed) {
+		return foundrystore.ErrNotFound
+	}
+	delete(s.userTokens, key)
+	return nil
+}
+
+func (s *slackStore) DeleteFoundrySlackUserTokens(_ context.Context, installID string, slackUserIDs []string, revokedAt time.Time) (int64, error) {
 	if s.fail != nil {
 		return 0, s.fail
 	}
 	var n int64
 	for _, id := range slackUserIDs {
-		if _, ok := s.userTokens[installID+"/"+id]; ok {
+		if t, ok := s.userTokens[installID+"/"+id]; ok && !t.UpdatedAt.Truncate(time.Second).After(revokedAt) {
 			delete(s.userTokens, installID+"/"+id)
 			n++
 		}
@@ -121,7 +136,7 @@ func (f slackFixture) signedIn(t *testing.T, scopes ...string) {
 	sealed, keyID, err := f.keys.Seal([]byte("xoxp-grace"), model.SlackUserTokenContext("inst-1", slackGrace))
 	require.NoError(t, err)
 	f.db.links = append(f.db.links, &model.SlackLink{InstallID: "inst-1", SlackUserID: slackGrace, UserID: "user-2", Access: model.SlackFullAccess{}})
-	f.db.userTokens["inst-1/"+slackGrace] = &model.SlackUserToken{InstallID: "inst-1", SlackUserID: slackGrace, UserID: "user-2",
+	f.db.userTokens["inst-1/"+slackGrace] = &model.SlackUserToken{InstallID: "inst-1", SlackUserID: slackGrace, UserID: "user-2", SlackName: "Grace",
 		Token: model.SlackSealedToken{Sealed: sealed, KeyID: keyID}, Scopes: scopes,
 		CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), UpdatedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}
 }
@@ -261,6 +276,7 @@ func TestFinishFoundrySlackUserSearch(t *testing.T) {
 		held := f.db.userTokens["inst-1/"+slackGrace]
 		require.NotNil(t, held)
 		assert.Equal(t, "user-2", held.UserID)
+		assert.Equal(t, "Grace", held.SlackName, "kept, so Get asks Slack nothing")
 		token, err := f.keys.Open(held.Token.Sealed, held.Token.KeyID, model.SlackUserTokenContext("inst-1", slackGrace))
 		require.NoError(t, err)
 		assert.Equal(t, "xoxp-grace", string(token))
@@ -299,6 +315,55 @@ func TestFinishFoundrySlackUserSearch(t *testing.T) {
 		token, err := f.keys.Open(held.Token.Sealed, held.Token.KeyID, model.SlackUserTokenContext("inst-1", slackGrace))
 		require.NoError(t, err)
 		assert.Equal(t, "xoxp-grace-2", string(token))
+	})
+	t.Run("a sign-in again that fails leaves the token kept working", func(t *testing.T) {
+		// Slack gives the same token to a person who authorizes again.
+		for name, c := range map[string]struct {
+			userInfo func(f slackFixture)
+			refusal  error
+		}{
+			"users.info down":   {userInfo: func(f slackFixture) { f.slack.answer("users.info", http.StatusBadGateway, `{}`) }},
+			"the store refuses": {refusal: model.SlackRefusal{Reason: model.SlackLinkedElsewhere}},
+			"the store down":    {refusal: errors.New("down")},
+		} {
+			f := userSearchFixture(t)
+			f.signedIn(t, "search:read.public")
+			f.slack.answer("oauth.v2.access", http.StatusOK, userGrantJSON(nil))
+			if c.userInfo != nil {
+				c.userInfo(f)
+			}
+			state := started(t, f, "user-2")
+			f.db.refusal = c.refusal
+			_, err := finish(f, "user-2", state)
+			require.Error(t, err, name)
+			assert.NotContains(t, f.slack.called(), "auth.revoke", name)
+			assert.Contains(t, f.db.userTokens, "inst-1/"+slackGrace, name)
+		}
+		// Someone else signing in as a Slack user whose token is kept
+		// leaves that person's token working too.
+		f := userSearchFixture(t)
+		f.signedIn(t, "search:read.public")
+		f.slack.answer("oauth.v2.access", http.StatusOK, userGrantJSON(nil))
+		_, err := finish(f, "user-3", started(t, f, "user-3"))
+		assert.Equal(t, "FOUNDRY_SLACK_USER_TAKEN", reasonOf(err))
+		assert.NotContains(t, f.slack.called(), "auth.revoke")
+		// A different token than the one kept is revoked.
+		f = userSearchFixture(t)
+		f.signedIn(t, "search:read.public")
+		f.slack.answer("oauth.v2.access", http.StatusOK, userGrantJSON(func(_, u map[string]any) { u["access_token"] = "xoxp-grace-2" }))
+		f.slack.answer("users.info", http.StatusBadGateway, `{}`)
+		_, err = finish(f, "user-2", started(t, f, "user-2"))
+		require.Error(t, err)
+		assert.Equal(t, "Bearer xoxp-grace-2", f.slack.call("auth.revoke").auth)
+		// Whether it is kept can't be read: left live at Slack.
+		f = userSearchFixture(t)
+		f.slack.answer("oauth.v2.access", http.StatusOK, userGrantJSON(nil))
+		f.slack.answer("users.info", http.StatusBadGateway, `{}`)
+		state := started(t, f, "user-2")
+		f.s.deps.DB = keptUnreadable{f.db}
+		_, err = finish(f, "user-2", state)
+		require.Error(t, err)
+		assert.NotContains(t, f.slack.called(), "auth.revoke")
 	})
 	t.Run("inside a Grid org, a member of the installed workspace signed in to another of its workspaces", func(t *testing.T) {
 		f := userSearchFixture(t)
@@ -496,11 +561,7 @@ func TestGetFoundrySlackUserSearch(t *testing.T) {
 		mine, err := get(f, "user-1")
 		require.NoError(t, err)
 		assert.False(t, mine.GetConnected(), "another's sign-in is theirs")
-		f.slack.answer("users.info", http.StatusBadGateway, `{}`)
-		got, err = get(f, "user-2")
-		require.NoError(t, err)
-		assert.True(t, got.GetConnected())
-		assert.Empty(t, got.GetSlackName(), "Slack can't say just now")
+		assert.Empty(t, f.slack.called(), "the name kept at the sign-in: Slack isn't asked")
 	})
 	t.Run("a sign-in kept while it isn't offered", func(t *testing.T) {
 		f := userSearchFixture(t)
@@ -594,9 +655,10 @@ func TestDeleteFoundrySlackUserSearch(t *testing.T) {
 		_, err = f.s.DeleteFoundrySlackUserSearch(as("user-2"), &foundryv1.DeleteFoundrySlackUserSearchRequest{})
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 		f.signedIn(t, "search:read.public")
-		f.s.deps.DB = userTokenDeleteRaces{f.db}
-		_, err = remove(f, "user-2")
-		require.NoError(t, err, "removed meanwhile")
+		f.s.deps.DB = userTokenReplaced{f.db}
+		got, err := remove(f, "user-2")
+		require.NoError(t, err, "signed in again meanwhile")
+		assert.True(t, got.GetConnected(), "the new sign-in stays")
 		f.s.deps.DB = userTokenDeleteFails{f.db}
 		_, err = remove(f, "user-2")
 		assert.Equal(t, codes.Internal, status.Code(err))
@@ -617,16 +679,26 @@ func (spendFails) SpendFoundrySlackInstallState(context.Context, string, string,
 	return nil, errors.New("down")
 }
 
-type userTokenDeleteRaces struct{ *slackStore }
-
-func (userTokenDeleteRaces) DeleteFoundrySlackUserToken(context.Context, string, string) error {
-	return foundrystore.ErrNotFound
-}
-
 type userTokenDeleteFails struct{ *slackStore }
 
-func (userTokenDeleteFails) DeleteFoundrySlackUserToken(context.Context, string, string) error {
+func (userTokenDeleteFails) DeleteFoundrySlackUserToken(context.Context, *model.SlackUserToken) error {
 	return errors.New("down")
+}
+
+// userTokenReplaced is a sign-in again landing just before the delete.
+type userTokenReplaced struct{ *slackStore }
+
+func (s userTokenReplaced) DeleteFoundrySlackUserToken(ctx context.Context, t *model.SlackUserToken) error {
+	renewed := *s.userTokens[t.InstallID+"/"+t.SlackUserID]
+	renewed.Token.Sealed = append([]byte("renewed"), renewed.Token.Sealed...)
+	s.userTokens[t.InstallID+"/"+t.SlackUserID] = &renewed
+	return s.slackStore.DeleteFoundrySlackUserToken(ctx, t)
+}
+
+type keptUnreadable struct{ *slackStore }
+
+func (keptUnreadable) GetFoundrySlackUserTokenBySlackUser(context.Context, string, string) (*model.SlackUserToken, error) {
+	return nil, errors.New("down")
 }
 
 // Unlinking someone revokes the token of their sign-in at Slack, and the
@@ -657,6 +729,8 @@ func TestSlackUserTokensRevoked(t *testing.T) {
 		require.NoError(t, json.Unmarshal(fixture(t, "events/tokens_revoked_user.json"), &e))
 		inner := e["event"].(map[string]any)
 		inner["tokens"] = map[string]any{"oauth": []string{slackGrace, "U0NOONE01", "not an id"}}
+		// After signedIn's sign-in.
+		e["event_time"] = time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC).Unix()
 		if mutate != nil {
 			mutate(e)
 		}
@@ -680,6 +754,12 @@ func TestSlackUserTokensRevoked(t *testing.T) {
 		assert.Len(t, f.db.links, 1, "the link stays")
 		assert.Empty(t, f.db.uninstalls)
 		assert.Empty(t, f.slack.called(), "no call to Slack")
+	})
+	t.Run("a sign-in since the revocation stays", func(t *testing.T) {
+		f := userSearchFixture(t)
+		f.signedIn(t, "search:read.public")
+		receive(t, f, event(t, func(e map[string]any) { e["event_time"] = time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC).Unix() }))
+		assert.Len(t, f.db.userTokens, 1, "kept after the event: Slack gave it after revoking the one before")
 	})
 	t.Run("a Grid user's token of another of the org's workspaces", func(t *testing.T) {
 		f := userSearchFixture(t)

@@ -37,7 +37,7 @@ var (
 type Store interface {
 	GetFoundrySlackInstall(ctx context.Context, workspaceID string) (*model.SlackInstall, error)
 	GetFoundrySlackUserToken(ctx context.Context, installID, userID string) (*model.SlackUserToken, error)
-	DeleteFoundrySlackUserToken(ctx context.Context, installID, userID string) error
+	DeleteFoundrySlackUserToken(ctx context.Context, t *model.SlackUserToken) error
 }
 
 // Token is a member's opened user token and the kinds of conversation its
@@ -46,11 +46,15 @@ type Store interface {
 type Token struct {
 	Person       slack.Person
 	ChannelTypes []slack.ChannelType
+	// stored is the row it was opened from, which a refusal deletes only
+	// while it still holds this token.
+	stored *model.SlackUserToken
 }
 
 // Open returns userID's user token for workspaceID's own install (never a
 // relayed one), asking people whether they are still a member: a token of
-// someone who isn't is deleted, and Open answers ErrNotMember. ErrNotConnected
+// someone who isn't is deleted (that token: a sign-in since stays), and
+// Open answers ErrNotMember. ErrNotConnected
 // when there is no token to use. Any doubt refuses: with no one to ask
 // (people nil), or no keyring, it fails rather than opening the token.
 func Open(ctx context.Context, db Store, people ports.People, keys *secretbox.Keyring, workspaceID, userID string) (Token, error) {
@@ -76,7 +80,7 @@ func Open(ctx context.Context, db Store, people ports.People, keys *secretbox.Ke
 		return Token{}, fmt.Errorf("read the workspace's members: %w", err)
 	}
 	if m.Role == ports.RoleNone {
-		if err := db.DeleteFoundrySlackUserToken(ctx, install.ID, userID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := db.DeleteFoundrySlackUserToken(ctx, t); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return Token{}, fmt.Errorf("delete a former member's Slack user token: %w", err)
 		}
 		return Token{}, ErrNotMember
@@ -88,6 +92,7 @@ func Open(ctx context.Context, db Store, people ports.People, keys *secretbox.Ke
 	return Token{
 		Person:       slack.Person{InstallID: t.InstallID, SlackUserID: t.SlackUserID, Token: string(raw)},
 		ChannelTypes: slack.ChannelTypesFor(t.Scopes),
+		stored:       t,
 	}, nil
 }
 
@@ -135,7 +140,7 @@ func (s Search) Connected(ctx context.Context, workspaceID, userID string) (stri
 // slackUserID's, in the kinds of conversation q names, each one their
 // token's scopes cover, or every kind those cover when q names none. Slack
 // refusing the token (revoked, expired, its account deactivated) deletes
-// it. An agent.SlackRefusal says why a search didn't run, for Founder.
+// it, never a token a sign-in kept while the search ran. An agent.SlackRefusal says why a search didn't run, for Founder.
 func (s Search) Search(ctx context.Context, workspaceID, userID, slackUserID string, q agent.SlackQuery) ([]agent.SlackMessage, error) {
 	tok, err := Open(ctx, s.DB, s.People, s.Keys, workspaceID, userID)
 	switch {
@@ -167,7 +172,7 @@ func (s Search) Search(ctx context.Context, workspaceID, userID, slackUserID str
 	var limited *slack.RateLimitedError
 	switch {
 	case slack.IsCode(err, "invalid_auth", "account_inactive", "token_revoked", "token_expired", "not_authed"):
-		if err := s.DB.DeleteFoundrySlackUserToken(ctx, tok.Person.InstallID, userID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := s.DB.DeleteFoundrySlackUserToken(ctx, tok.stored); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("delete a Slack user token Slack refused: %w", err)
 		}
 		return nil, agent.SlackRefusal{Message: reconnect}

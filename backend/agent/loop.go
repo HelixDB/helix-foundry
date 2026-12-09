@@ -959,7 +959,8 @@ func checkFailure(check ai.AssistantCheck, provider, model string) string {
 // runTools runs the model's calls, in order, and commits their results as one
 // message. A tool the model wasn't offered isn't called, nor are the calls
 // past maxCallsPerReply, an ask past maxAsksPerTurn, a Slack search past
-// maxSlackSearchesPerTurn, a prepare once the turn searched Slack, anything
+// maxSlackSearchesPerTurn, a prepare or an Analyst question once the turn
+// searched Slack (each keeps what the model wrote where others read it), anything
 // once the turn's wall time is up, or anything but toolAskPerson once the
 // turn asked its person (a second ask is the tool's to refuse): each is
 // answered with why. A Slack search's result is the model's for this attempt
@@ -1008,6 +1009,9 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 		case use.Name == toolPrepare && searched:
 			why, told = NotRunSearched, "Not run: this turn searched Slack, and nothing may keep what Slack returned, so it prepares nothing. "+
 				"Answer the person, and tell them to ask for the change in a new message."
+		case use.Name == toolAsk && searched:
+			why, told = NotRunSearched, "Not run: this turn searched Slack, and the workspace reads Analyst questions, so it asks the Analyst nothing. "+
+				"Answer with what you found, and tell the person to ask about the data in a new message."
 		}
 		switch use.Name {
 		case toolAsk:

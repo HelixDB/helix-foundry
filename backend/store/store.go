@@ -319,6 +319,7 @@ type ReadStore interface {
 	GetFoundrySlackInstallByID(ctx context.Context, id string) (*model.SlackInstall, error)
 	GetFoundrySlackInstallToken(ctx context.Context, installID string) (model.SlackSealedToken, error)
 	GetFoundrySlackUserToken(ctx context.Context, installID, userID string) (*model.SlackUserToken, error)
+	GetFoundrySlackUserTokenBySlackUser(ctx context.Context, installID, slackUserID string) (*model.SlackUserToken, error)
 	ListFoundrySlackUninstalls(ctx context.Context, limit int) ([]*model.SlackInstall, error)
 	GetFoundrySlackLink(ctx context.Context, installID, slackUserID string) (*model.SlackLink, error)
 	ListFoundrySlackLinks(ctx context.Context, installID string) ([]*model.SlackLink, error)
@@ -702,8 +703,8 @@ type Store interface {
 	CreateFoundrySlackConnectState(ctx context.Context, workspaceID, userID, stateHash string, ttl time.Duration) error
 	SpendFoundrySlackInstallState(ctx context.Context, stateHash, userID string, purpose model.SlackStatePurpose) (*model.SlackInstallState, error)
 	ConnectFoundrySlackUser(ctx context.Context, workspaceID string, t *model.SlackUserToken) (*model.SlackUserToken, error)
-	DeleteFoundrySlackUserToken(ctx context.Context, installID, userID string) error
-	DeleteFoundrySlackUserTokens(ctx context.Context, installID string, slackUserIDs []string) (int64, error)
+	DeleteFoundrySlackUserToken(ctx context.Context, t *model.SlackUserToken) error
+	DeleteFoundrySlackUserTokens(ctx context.Context, installID string, slackUserIDs []string, revokedAt time.Time) (int64, error)
 	CreateFoundrySlackLinkToken(ctx context.Context, installID, slackUserID, tokenHash string, ttl time.Duration) error
 	LinkFoundrySlackUser(ctx context.Context, workspaceID, tokenHash, userID string) (*model.SlackLink, error)
 	DeleteFoundrySlackLink(ctx context.Context, installID, slackUserID string) error

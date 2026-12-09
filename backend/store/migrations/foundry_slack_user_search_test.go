@@ -49,11 +49,15 @@ VALUES ('state-before', 'ws1', 'user-ada', NOW(6) + INTERVAL 1 MINUTE)`,
 	}
 
 	token := func(install, slackUser, user string) error {
-		return exec(`INSERT INTO foundry_slack_user_tokens (install_id, slack_user_id, user_id, token_sealed, key_id, scopes)
-VALUES (?, ?, ?, 'sealed', 'k1', 'search:read.public')`, install, slackUser, user)
+		return exec(`INSERT INTO foundry_slack_user_tokens (install_id, slack_user_id, user_id, slack_name, token_sealed, key_id, scopes)
+VALUES (?, ?, ?, 'Ada', 'sealed', 'k1', 'search:read.public')`, install, slackUser, user)
 	}
 	if err := token("i1", "UADA", "user-ada"); err != nil {
 		t.Fatal(err)
+	}
+	if err := exec(`INSERT INTO foundry_slack_user_tokens (install_id, slack_user_id, user_id, token_sealed, key_id, scopes)
+VALUES ('i3', 'UBEA', 'user-bea', 'sealed', 'k1', 'search:read.public')`); err == nil {
+		t.Fatal("a token was stored without its Slack name")
 	}
 	for name, args := range map[string][3]string{
 		"a second token of the Slack user":   {"i1", "UADA", "user-grace"},

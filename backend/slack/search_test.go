@@ -60,7 +60,6 @@ func TestChannelTypes(t *testing.T) {
 	}
 	_, err := slack.ParseChannelType("channel")
 	require.Error(t, err)
-	require.Equal(t, "timestamp", slack.SortNewest.String())
 }
 
 func ExampleChannelTypesFor() {
@@ -157,21 +156,21 @@ func TestSearchContext(t *testing.T) {
 	]},"response_metadata":{"next_cursor":"abc"}}`)
 	after, before := time.Unix(1794000000, 0), time.Unix(1795000100, 0)
 	found, err := client.SearchContext(ctx, adaPerson, slack.SearchQuery{Query: "renewal acme", ChannelTypes: []slack.ChannelType{slack.PublicChannels,
-		slack.DirectMessages}, After: after, Before: before, Limit: 10, Sort: slack.SortNewest})
+		slack.DirectMessages}, After: after, Before: before, Limit: 10})
 	require.NoError(t, err)
 	require.Equal(t, []slack.SearchMessage{
-		{ChannelID: "C0SALES", ChannelName: "sales", TS: "1795000000.000100", AuthorID: "U0GRACE", AuthorName: "Grace", Content: "Renewal is on track",
+		{ChannelID: "C0SALES", ChannelName: "sales", TS: "1795000000.000100", AuthorName: "Grace", Content: "Renewal is on track",
 			Permalink: "https://acme.slack.com/archives/C0SALES/p1795000000000100"},
-		{ChannelID: "G0OPS", ChannelName: "ops", TS: "1795000001.000200", AuthorID: "B0BOT", AuthorName: "Deploys", AuthorIsBot: true, Content: "deployed"},
+		{ChannelID: "G0OPS", ChannelName: "ops", TS: "1795000001.000200", AuthorName: "Deploys", AuthorIsBot: true, Content: "deployed"},
 		{ChannelID: "D0DM", TS: "1795000003.000400", AuthorName: "x", Content: "dm", Permalink: "https://acme.slack.com/archives/D0DM/p1795000003000400"},
 	}, found)
 	c := fake.last()
 	require.Equal(t, "assistant.search.context", c.method)
 	require.Equal(t, "Bearer xoxp-ada", c.auth)
 	require.Equal(t, url.Values{"query": {"renewal acme"}, "channel_types": {"public_channel,im"}, "content_types": {"messages"}, "limit": {"10"},
-		"sort": {"timestamp"}, "after": {"1794000000"}, "before": {"1795000100"}}, c.form)
+		"after": {"1794000000"}, "before": {"1795000100"}}, c.form)
 
-	// Unbounded, by relevance: none of those sent.
+	// Unbounded: neither bound sent.
 	*now = now.Add(time.Minute)
 	found, err = client.SearchContext(ctx, adaPerson, slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PrivateChannels}, Limit: 20})
 	require.NoError(t, err)

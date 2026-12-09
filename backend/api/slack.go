@@ -170,8 +170,9 @@ func (s *Service) receiveSlackEvent(ctx context.Context, body []byte) (*foundryv
 			return slackOK(), "ignored", nil
 		}
 		// People's own tokens, of their sign-ins for search: deleted, their
-		// links kept. A Grid user's token may be of another of the org's
-		// workspaces than the install's.
+		// links kept, unless kept after the event (a sign-in since). A Grid
+		// user's token may be of another of the org's workspaces than the
+		// install's.
 		install, err := s.deps.DB.GetFoundrySlackInstallByTeam(ctx, e.TeamID)
 		if errors.Is(err, foundrystore.ErrNotFound) && e.EnterpriseID != "" {
 			install, err = s.deps.DB.GetFoundrySlackInstallByEnterprise(ctx, e.EnterpriseID)
@@ -182,7 +183,7 @@ func (s *Service) receiveSlackEvent(ctx context.Context, body []byte) (*foundryv
 		case err != nil:
 			return nil, "", err
 		}
-		deleted, err := s.deps.DB.DeleteFoundrySlackUserTokens(ctx, install.ID, e.Users)
+		deleted, err := s.deps.DB.DeleteFoundrySlackUserTokens(ctx, install.ID, e.Users, e.EventTime)
 		if err != nil {
 			return nil, "", err
 		}

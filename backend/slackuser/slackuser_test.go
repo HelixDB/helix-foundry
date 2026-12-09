@@ -51,15 +51,19 @@ func (s *tokens) GetFoundrySlackUserToken(_ context.Context, installID, userID s
 	return t, nil
 }
 
-func (s *tokens) DeleteFoundrySlackUserToken(_ context.Context, installID, userID string) error {
+// DeleteFoundrySlackUserToken deletes t only while the row holds that very
+// token, as the store does.
+func (s *tokens) DeleteFoundrySlackUserToken(_ context.Context, t *model.SlackUserToken) error {
 	if s.deleteFail != nil {
 		return s.deleteFail
 	}
-	if _, ok := s.held[userID]; !ok {
+	held, ok := s.held[t.UserID]
+	if !ok || held.InstallID != t.InstallID || held.SlackUserID != t.SlackUserID || held.Token.KeyID != t.Token.KeyID ||
+		!bytes.Equal(held.Token.Sealed, t.Token.Sealed) {
 		return store.ErrNotFound
 	}
-	delete(s.held, userID)
-	s.deleted = append(s.deleted, installID+"/"+userID)
+	delete(s.held, t.UserID)
+	s.deleted = append(s.deleted, t.InstallID+"/"+t.UserID)
 	return nil
 }
 
@@ -149,17 +153,35 @@ func TestOpen(t *testing.T) {
 }
 
 // searcher is Slack's search: it answers found, or err, and records what
-// it was asked.
+// it was asked; during runs while it searches.
 type searcher struct {
-	found []slack.SearchMessage
-	err   error
-	asked []slack.SearchQuery
-	as    []slack.Person
+	found  []slack.SearchMessage
+	err    error
+	asked  []slack.SearchQuery
+	as     []slack.Person
+	during func()
 }
 
 func (s *searcher) SearchContext(_ context.Context, p slack.Person, q slack.SearchQuery) ([]slack.SearchMessage, error) {
 	s.asked, s.as = append(s.asked, q), append(s.as, p)
+	if s.during != nil {
+		s.during()
+	}
 	return s.found, s.err
+}
+
+// The agent's search checks what it asks as Slack's would: its caps and
+// the kinds it names are Slack's.
+func TestAgentLimitsAreSlacks(t *testing.T) {
+	assert.Equal(t, slack.MaxSearchLimit, agent.MaxSlackResults)
+	assert.Equal(t, slack.MaxSearchQuery, agent.MaxSlackQueryChars)
+	kinds := make([]slack.ChannelType, len(agent.SlackChannelKinds))
+	for i, name := range agent.SlackChannelKinds {
+		kind, err := slack.ParseChannelType(name)
+		require.NoError(t, err, name)
+		kinds[i] = kind
+	}
+	assert.ElementsMatch(t, slack.ChannelTypesFor(slack.UserSearchScopes), kinds, "every kind a full sign-in grants, and only those")
 }
 
 func TestConnected(t *testing.T) {
@@ -186,7 +208,7 @@ func TestSearch(t *testing.T) {
 	q := agent.SlackQuery{Query: "Globex", Limit: 5, After: time.Unix(1765000000, 0)}
 	open := func(t *testing.T) (*tokens, *searcher, slackuser.Search) {
 		db, p, keys := fixture(t)
-		slackAPI := &searcher{found: []slack.SearchMessage{{ChannelID: "C0SALES01", ChannelName: "sales", TS: "1765000000.000100", AuthorID: "U0ADA0001",
+		slackAPI := &searcher{found: []slack.SearchMessage{{ChannelID: "C0SALES01", ChannelName: "sales", TS: "1765000000.000100",
 			AuthorName: "Ada", Content: "Globex renews in March", Permalink: "https://acme.slack.com/archives/C0SALES01/p1765000000000100"}}}
 		return db, slackAPI, slackuser.Search{DB: db, People: p, Keys: keys, Slack: slackAPI}
 	}
@@ -250,8 +272,21 @@ func TestSearch(t *testing.T) {
 		}
 		db, slackAPI, s := open(t)
 		slackAPI.err = &slack.APIError{Method: "assistant.search.context", Code: "token_revoked"}
-		db.deleteFail = errors.New("down")
+		// The member signs in again while the search runs: Slack's refusal
+		// was of the token before, and the new one stays.
+		renewed := *db.held["user-2"]
+		renewed.Token.Sealed = append([]byte(nil), renewed.Token.Sealed...)
+		renewed.Token.Sealed[0] ^= 1
+		slackAPI.during = func() { db.held["user-2"] = &renewed }
 		_, err := s.Search(context.Background(), "ws-1", "user-2", "U0GRACE01", q)
+		assert.Contains(t, refusal(t, err), "connect it again")
+		assert.Empty(t, db.deleted, "a sign-in since stays")
+		assert.Same(t, &renewed, db.held["user-2"])
+
+		db, slackAPI, s = open(t)
+		slackAPI.err = &slack.APIError{Method: "assistant.search.context", Code: "token_revoked"}
+		db.deleteFail = errors.New("down")
+		_, err = s.Search(context.Background(), "ws-1", "user-2", "U0GRACE01", q)
 		var r agent.SlackRefusal
 		assert.False(t, errors.As(err, &r), "a token that couldn't be deleted fails the call")
 	})

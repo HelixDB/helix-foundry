@@ -16,12 +16,15 @@
 -- (model.SlackUserTokenContext), never the bare install id the bot token's
 -- seal uses. One per Slack user and one per Foundry user of an install; the
 -- store keeps it only while that Slack user's full link names that Foundry
--- user. scopes are the user scopes Slack granted, comma-separated as
--- oauth.v2.access names them: a person may decline some.
+-- user. slack_name is the Slack user's name as users.info said it at the
+-- sign-in, which Foundry shows them. scopes are the user scopes Slack
+-- granted, comma-separated as oauth.v2.access names them: a person may
+-- decline some.
 CREATE TABLE foundry_slack_user_tokens (
   install_id    CHAR(26)       NOT NULL,
   slack_user_id VARCHAR(32)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   user_id       VARCHAR(64)    NOT NULL,
+  slack_name    VARCHAR(255)   NOT NULL,
   token_sealed  VARBINARY(512) NOT NULL,
   key_id        VARCHAR(64)    NOT NULL,
   scopes        VARCHAR(1024)  NOT NULL,

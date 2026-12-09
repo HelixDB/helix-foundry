@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Helix Foundry for Slack: the store's rows for installs of Helix's "Helix
@@ -250,12 +251,16 @@ type SlackLink struct {
 // SlackUserToken is a member's own Slack user token for an install, which
 // Founder searches Slack with as them: sealed under KeyID with
 // SlackUserTokenContext as its context, kept only while SlackUserID's full
-// link names UserID. Scopes are the user scopes Slack granted, which may be
-// fewer than asked: a person may decline some.
+// link names UserID. SlackName is the Slack user's name at the sign-in,
+// at most 255 characters (slack.User.Shown: their id when Slack named
+// none). Scopes are the user
+// scopes Slack granted, which may be fewer than asked: a person may decline
+// some.
 type SlackUserToken struct {
 	InstallID   string
 	SlackUserID string
 	UserID      string
+	SlackName   string
 	Token       SlackSealedToken
 	Scopes      []string
 	CreatedAt   time.Time
@@ -268,6 +273,8 @@ func (t *SlackUserToken) Validate() error {
 	switch {
 	case t.InstallID == "" || t.UserID == "" || len(t.UserID) > 64 || !ValidSlackID(t.SlackUserID):
 		return fmt.Errorf("a Slack user token names its install, its Foundry user and its Slack user")
+	case !utf8.ValidString(t.SlackName) || utf8.RuneCountInString(t.SlackName) > 255:
+		return fmt.Errorf("a Slack user's name is at most 255 characters of UTF-8")
 	case len(t.Token.Sealed) == 0 || len(t.Token.Sealed) > 512 || t.Token.KeyID == "" || len(t.Token.KeyID) > 64:
 		return fmt.Errorf("a Slack user token is sealed, at most 512 bytes, under a key id")
 	case len(t.Scopes) == 0 || len(strings.Join(t.Scopes, ",")) > 1024:

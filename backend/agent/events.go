@@ -112,8 +112,10 @@ const (
 	NotRunAsked NotRunReason = "asked"
 	// NotRunSearches is a Slack search past a turn's maxSlackSearchesPerTurn.
 	NotRunSearches NotRunReason = "searches"
-	// NotRunSearched is a prepare after the turn searched Slack, whose
-	// results nothing may keep, as an action keeps its payload.
+	// NotRunSearched is a prepare or an Analyst question after the turn
+	// searched Slack, whose results nothing may keep where others read
+	// them, as an action keeps its payload and the workspace reads its
+	// questions.
 	NotRunSearched NotRunReason = "searched"
 )
 

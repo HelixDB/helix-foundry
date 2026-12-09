@@ -4237,7 +4237,8 @@ export type AgentStopReason =
  * calls past its first 8, a turn's asks past its 3, a call after the turn's
  * time ran out, one the reply was writing at its length limit, one whose
  * input isn't JSON, one after the turn asked its person, a turn's Slack
- * searches past its 5, or a prepare after the turn searched Slack.
+ * searches past its 5, or a prepare or Analyst question after the turn
+ * searched Slack.
  */
 export type AgentNotRunReason =
   | "calls"

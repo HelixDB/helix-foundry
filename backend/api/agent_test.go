@@ -701,6 +701,7 @@ func TestSendFoundryAgentMessage(t *testing.T) {
 	t.Run("refusals keep their reasons", func(t *testing.T) {
 		for reason, want := range map[foundrymodel.FoundryAgentRefusalReason]string{
 			foundrymodel.FoundryAgentThreadBusy: "FOUNDRY_AGENT_THREAD_BUSY", foundrymodel.FoundryAgentBudget: "FOUNDRY_AGENT_BUDGET",
+			foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
 		} {
 			f := newAgentFixture(t)
 			f.store.refusal = foundrymodel.FoundryAgentRefusal{Reason: reason, Detail: "no"}

@@ -24,16 +24,19 @@ import (
 // with the user token they connected on Founder in Slack: toolSlackSearch.
 // Slack's terms forbid keeping or copying what a search returns, so:
 //   - it is offered only where no one else reads the turn or its results
-//     (slackSearcher.register): a person's own turn on the site, or in a
-//     direct message with the app, never the shared bot, an automation, a
-//     channel thread or a helper (whose CLI keeps tool results on disk);
+//     (offeredSlackSearch): a person's own turn on the site, or in a direct
+//     message with the app, in a thread never answered in a channel, never
+//     the shared bot, an automation or a helper (whose CLI keeps tool
+//     results on disk), and a thread that searched is never answered in a
+//     channel after (the store's CreateFoundryAgentTurn);
 //   - the model reads the messages in memory, for the attempt running only:
 //     the transcript and the event keep what the tool's structured output
 //     holds (SlackSearchSummary: how many, the channels' names and the
-//     permalinks), never a message's text (runTools);
+//     permalinks), never a message's text or who wrote it (runTools);
 //   - its thread is marked (model.FoundryAgentThread.SlackSearched) before
-//     the search runs, and the rest of its turn prepares nothing
-//     (NotRunSearched), as an action keeps its payload.
+//     the search runs, and the rest of its turn writes nothing others read
+//     (NotRunSearched): it prepares no action, which keeps its payload, and
+//     asks the Analyst nothing, whose questions the workspace reads.
 
 // toolSlackSearch searches Slack as the turn's person.
 const toolSlackSearch = "helix_foundry_slack_search"
@@ -43,11 +46,14 @@ const toolSlackSearch = "helix_foundry_slack_search"
 const maxSlackSearchesPerTurn = 5
 
 // defaultSlackResults is how many messages a search asks for when the model
-// names no limit, and maxSlackResults the most (Slack's cap).
+// names no limit. MaxSlackResults is the most and MaxSlackQueryChars the
+// longest query, Slack's caps (slack.MaxSearchLimit, slack.MaxSearchQuery,
+// which package slack can't give here: it imports this one; slackuser's
+// tests hold them equal).
 const (
 	defaultSlackResults = 10
-	maxSlackResults     = 20
-	maxSlackQueryChars  = 500
+	MaxSlackResults     = 20
+	MaxSlackQueryChars  = 500
 )
 
 // slackResultsNotKept stands in, in the stored transcript, for what a
@@ -55,7 +61,7 @@ const (
 const slackResultsNotKept = "[Slack's results aren't kept: search again if you need them. What the search found:]"
 
 // SlackChannelKinds are the kinds of conversation a search reads, as Slack
-// names them.
+// names them (slack.ChannelType; slackuser's tests hold them equal).
 var SlackChannelKinds = []string{"public_channel", "private_channel", "mpim", "im"}
 
 // ErrSlackNotConnected is a person with no Slack user token to search with.
@@ -118,8 +124,9 @@ type SlackSearchInput struct {
 
 // SlackSearchSummary is what toolSlackSearch's structured output holds,
 // which the transcript and the event keep: how many messages it found, the
-// channels they are in by name (direct messages by none) and their
-// permalinks. Never a message's words or author.
+// channels they are in by name (direct and group messages by none: their
+// names are their people's) and their permalinks. Never a message's words
+// or author.
 type SlackSearchSummary struct {
 	Found      int      `json:"found"`
 	Channels   []string `json:"channels,omitempty"`
@@ -141,10 +148,12 @@ type slackSearcher struct {
 // one reading it; for anyone but a person (a Slack install's shared bot);
 // in Slack anywhere but a direct message with the app (a channel thread's
 // answer posts to the channel), or for a turn that doesn't say who in
-// Slack asked; and for a person who connected no Slack account, or, in
-// Slack, connected one other than the asker's, whose full link must name
-// the turn's person: a standalone install's colleagues, who ask as its
-// owner through read links, never get the owner's token. A store that
+// Slack asked; in a thread a channel turn answered, even from the site
+// (that channel's next turn reads what this one says); and for a person
+// who connected no Slack account, or, in Slack, connected one other than
+// the asker's, whose full link must name the turn's person: a standalone
+// install's colleagues, who ask as its owner through read links, never get
+// the owner's token. A store that
 // can't tell offers none: the turn runs without it.
 func offeredSlackSearch(ctx context.Context, search SlackSearch, db Store, turn *model.FoundryAgentTurn) *slackSearcher {
 	person, ok := turn.Principal.(model.AgentPerson)
@@ -152,6 +161,13 @@ func offeredSlackSearch(ctx context.Context, search SlackSearch, db Store, turn 
 		return nil
 	}
 	if turn.Surface == model.FoundryAgentSurfaceSlack && (turn.Slack == nil || !turn.Slack.Private) {
+		return nil
+	}
+	switch thread, err := db.GetFoundryAgentThread(ctx, turn.WorkspaceID, turn.ThreadID); {
+	case err != nil:
+		log.From(ctx).Warn("where the thread is answered couldn't be read; the turn runs without Slack's search", "turn", turn.ID, "err", err)
+		return nil
+	case thread.SlackChannel:
 		return nil
 	}
 	connected, err := search.Connected(ctx, turn.WorkspaceID, person.UserID)
@@ -202,8 +218,10 @@ func (s *slackSearcher) register(server *mcp.Server) {
 			}
 			summary := SlackSearchSummary{Found: len(found)}
 			for _, m := range found {
-				// A direct message's name is the other person's: left out.
-				if name := strings.TrimSpace(m.ChannelName); name != "" && !strings.HasPrefix(m.ChannelID, "D") && !slices.Contains(summary.Channels, name) {
+				// A direct message's name is the other person's, a group
+				// message's (mpdm-ada--grace-1) its people's: left out.
+				name := strings.TrimSpace(m.ChannelName)
+				if name != "" && !strings.HasPrefix(m.ChannelID, "D") && !strings.HasPrefix(name, "mpdm-") && !slices.Contains(summary.Channels, name) {
 					summary.Channels = append(summary.Channels, name)
 				}
 				if m.Permalink != "" {
@@ -218,10 +236,10 @@ func (s *slackSearcher) register(server *mcp.Server) {
 func slackQueryOf(in SlackSearchInput) (SlackQuery, error) {
 	q := SlackQuery{Query: strings.TrimSpace(in.Query), Limit: cmp.Or(in.Limit, defaultSlackResults)}
 	switch {
-	case q.Query == "" || !utf8.ValidString(q.Query) || utf8.RuneCountInString(q.Query) > maxSlackQueryChars:
-		return SlackQuery{}, fmt.Errorf("query is 1 to %d characters", maxSlackQueryChars)
-	case q.Limit < 1 || q.Limit > maxSlackResults:
-		return SlackQuery{}, fmt.Errorf("limit is 1 to %d", maxSlackResults)
+	case q.Query == "" || !utf8.ValidString(q.Query) || utf8.RuneCountInString(q.Query) > MaxSlackQueryChars:
+		return SlackQuery{}, fmt.Errorf("query is 1 to %d characters", MaxSlackQueryChars)
+	case q.Limit < 1 || q.Limit > MaxSlackResults:
+		return SlackQuery{}, fmt.Errorf("limit is 1 to %d", MaxSlackResults)
 	}
 	for _, kind := range in.ChannelTypes {
 		if !slices.Contains(SlackChannelKinds, kind) || slices.Contains(q.Kinds, kind) {
