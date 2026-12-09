@@ -956,11 +956,18 @@ describe("mock questions", () => {
       later(10_000);
       return (await call("GET", `${Q}/${q.id}`)).body.question;
     };
+    const narrower = " before an answer; ask something narrower";
     for (const [limit, error] of [
-      ["spend", "the question reached its spending limit of $0.50"],
-      ["steps", "the question used its 20 steps"],
-      ["wall_time", "the question ran past its 240-second limit"],
-      ["context", "the question grew too long for the model's context window"],
+      ["spend", `the question reached its spending limit of $0.50${narrower}`],
+      ["steps", `the question used its 20 steps${narrower}`],
+      [
+        "wall_time",
+        "the question ran past its 240-second limit before an answer; the model or the database may have been slow, so ask again or ask something narrower",
+      ],
+      [
+        "context",
+        `the question grew too long for the model's context window${narrower}`,
+      ],
     ] as const) {
       const stopped = await stop(limit);
       await fitsContract(stopped.id);
@@ -968,9 +975,7 @@ describe("mock questions", () => {
         status: "budget_exhausted",
         limit,
       });
-      expect(stopped.error).toBe(
-        `${error} before an answer; ask something narrower`,
-      );
+      expect(stopped.error).toBe(error);
     }
     // A result stored before 4.39.0 names none, which the contract now
     // refuses: the worker words every cap.

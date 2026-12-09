@@ -155,20 +155,21 @@ const STEP_MS = 700,
  * How the ask worker words the cap that ended a question (budgetMessage in
  * backend/workers/foundry-ask-worker/run.go), at the mock's caps.
  */
-function budgetStopped(limit: AskLimit | undefined): string {
+function budgetMessage(limit: AskLimit | undefined): string {
   const { questionUsdMicros, maxSteps, maxWallSecs } = ASK_LIMITS,
-    usd = "$" + (questionUsdMicros / 1e6).toFixed(2);
+    usd = "$" + (questionUsdMicros / 1e6).toFixed(2),
+    narrower = " before an answer; ask something narrower";
   switch (limit) {
     case "spend":
-      return `the question reached its spending limit of ${usd}`;
+      return `the question reached its spending limit of ${usd}${narrower}`;
     case "steps":
-      return `the question used its ${maxSteps} steps`;
+      return `the question used its ${maxSteps} steps${narrower}`;
     case "wall_time":
-      return `the question ran past its ${maxWallSecs}-second limit`;
+      return `the question ran past its ${maxWallSecs}-second limit before an answer; the model or the database may have been slow, so ask again or ask something narrower`;
     case "context":
-      return "the question grew too long for the model's context window";
+      return `the question grew too long for the model's context window${narrower}`;
     case undefined:
-      return `the question reached its limit of ${usd}, ${maxSteps} steps or ${maxWallSecs} seconds`;
+      return `the question reached its limit of ${usd}, ${maxSteps} steps or ${maxWallSecs} seconds${narrower}`;
   }
 }
 
@@ -1041,7 +1042,7 @@ function answer(
         queries: [recordOf(3, query, signedOutput)],
         usage: usage({ input: 61_000, output: 9_800, usd: 0.5 }),
       },
-      error: `${budgetStopped(limit)} before an answer; ask something narrower`,
+      error: budgetMessage(limit),
       usdMicros: ASK_LIMITS.questionUsdMicros,
     };
   const quote: CitationTarget = {

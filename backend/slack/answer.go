@@ -93,7 +93,7 @@ var budgetStops = map[ontologyagent.AskLimit]string{
 	ontologyagent.AskLimitUnnamed:  "The Analyst stopped at one of its limits before it could answer. Ask something narrower.",
 	ontologyagent.AskLimitSpend:    "The Analyst stopped at its spending limit before it could answer. Ask something narrower.",
 	ontologyagent.AskLimitSteps:    "The Analyst used all its steps before it could answer. Ask something narrower.",
-	ontologyagent.AskLimitWallTime: "The Analyst ran out of time before it could answer. Ask something narrower.",
+	ontologyagent.AskLimitWallTime: "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
 	ontologyagent.AskLimitContext:  "The Analyst’s work grew too long for the model’s context window before it could answer. Ask something narrower.",
 }
 

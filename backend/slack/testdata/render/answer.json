@@ -252,7 +252,7 @@
   ],
   "budget exhausted by wall time": [
     {
-      "text": "The Analyst ran out of time before it could answer. Ask something narrower.",
+      "text": "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
       "blocks": [
         {
           "type": "context",
@@ -268,7 +268,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "The Analyst ran out of time before it could answer. Ask something narrower.",
+            "text": "The Analyst ran out of time before it could answer. The model or the database may have been slow: ask again, or ask something narrower.",
             "verbatim": true
           }
         }
