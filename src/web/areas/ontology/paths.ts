@@ -22,13 +22,6 @@ export const EVENT_SOURCE_MODE_WORDS: Record<FoundryEventSourceMode, string> = {
 const enc = encodeURIComponent;
 const at = (ontologyId: string) => "/ontology/" + enc(ontologyId),
   explorer = (ontologyId: string) => "/explore/" + enc(ontologyId);
-/**
- * An ontology's overview reading one subgraph of its current version. It is
- * merged into `paths` beside ontologyPaths, which the MCP Apps views bundle
- * whole (src/mcp-apps) and which no view opens a subgraph from.
- */
-export const ontologySubgraph = (ontologyId: string, name: string) =>
-  at(ontologyId) + "?subgraph=" + enc(name);
 export const ontologyPaths = {
   // The workspace's ontologies, and creating one.
   ontologies: () => "/ontology",
@@ -40,6 +33,9 @@ export const ontologyPaths = {
   // An ontology: its current version, drawn, then its schema versions and
   // data loads, each a section of the page.
   ontology: (ontologyId: string) => at(ontologyId),
+  // The same, reading one subgraph of its current version.
+  ontologySubgraph: (ontologyId: string, name: string) =>
+    at(ontologyId) + "?subgraph=" + enc(name),
   versions: (ontologyId: string) => at(ontologyId) + "#versions",
   // A version; `tab` is one of its viewer's tabs, and `item` the item its
   // Edit tab opens ("type.Person").

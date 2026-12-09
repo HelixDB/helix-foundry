@@ -3,7 +3,7 @@
 import { automationPaths } from "./areas/automations/paths";
 import { dashboardPaths } from "./areas/dashboards/paths";
 import { dataPaths } from "./areas/data/paths";
-import { ontologyPaths, ontologySubgraph } from "./areas/ontology/paths";
+import { ontologyPaths } from "./areas/ontology/paths";
 import { workspacePaths } from "./areas/workspace/paths";
 
 export const paths = {
@@ -13,6 +13,5 @@ export const paths = {
   ...dashboardPaths,
   ...dataPaths,
   ...ontologyPaths,
-  ontologySubgraph,
   ...workspacePaths,
 };
