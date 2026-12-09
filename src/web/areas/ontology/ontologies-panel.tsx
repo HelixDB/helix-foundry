@@ -17,6 +17,7 @@ import {
   plural,
   useStoredState,
 } from "../../kit";
+import { trackEvent } from "../../analytics";
 import { paths } from "../../paths";
 import { childActive } from "../../shell/nav";
 import type { NavChild } from "../../shell/types";
@@ -269,7 +270,12 @@ export function OntologiesPanel({ onNavigate }: { onNavigate?: () => void }) {
                                 <li key={s.name}>
                                   <Link
                                     to={paths.ontologySubgraph(open, s.name)}
-                                    onClick={onNavigate}
+                                    onClick={() => {
+                                      trackEvent("subgraph_opened", {
+                                        from: "panel",
+                                      });
+                                      onNavigate?.();
+                                    }}
                                     className={cx(
                                       "hf-subnav-link",
                                       reading === s.name && "is-active",

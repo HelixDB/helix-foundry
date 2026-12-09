@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import { trackEvent } from "../../analytics";
 import { FilterSelect, Segmented } from "../../kit";
 import * as subgraphs from "./subgraphs";
 
@@ -70,8 +71,10 @@ export function SubgraphFilter({
       .map((s) => ({ value: s.name, label: s.name, count: s.types })),
   ];
   // A value is "" or one of the layout's names, so subgraphParam reads it.
-  const choose = (v: string) =>
+  const choose = (v: string) => {
+    if (v) trackEvent("subgraph_opened", { from: "filter" });
     onChange(subgraphs.subgraphParam(layout, v || null));
+  };
   return layout.subgraphs.length <= SEGMENTED_MAX ? (
     <Segmented
       label="Subgraph"

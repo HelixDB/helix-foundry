@@ -56,7 +56,9 @@ vi.mock("@/web/api", async (actual) => ({
   ...(await actual<typeof import("@/web/api")>()),
   api: vi.fn(),
 }));
-vi.mock("@/web/analytics", () => ({
+vi.mock("@/web/analytics", async (actual) => ({
+  // What a call reports is its own: only the reporting is watched.
+  sizeBucket: (await actual<typeof import("@/web/analytics")>()).sizeBucket,
   founderAsked: vi.fn(),
   jobSeen: vi.fn(),
   jobStarted: vi.fn(),
@@ -164,6 +166,14 @@ describe("custom events of API calls", () => {
     expect(trackEvent).not.toHaveBeenCalled();
   });
 
+  // A cut in two subgraphs; an event carries their number, never a name.
+  const PARTITION = {
+    subgraphs: {
+      core: { description: "Customers." },
+      billing: { description: "Invoices.", uses: ["core"] },
+    },
+    homes: { types: { Customer: "core", Invoice: "billing" } },
+  };
   const jobs: [string, () => Promise<unknown>, unknown[], string | null][] = [
     [
       "a sync, with where it was queued",
@@ -188,6 +198,22 @@ describe("custom events of API calls", () => {
       () => reviseOntologyVersion("ws", "o", "v", { edits: [] }),
       [{ job: "revision", mode: "save" }, "gen_1"],
       "revision_refused",
+    ],
+    [
+      "a split's check, with how many subgraphs",
+      () =>
+        reviseOntologyVersion("ws", "o", "v", {
+          partition: PARTITION,
+          dryRun: true,
+        }),
+      [{ job: "split", mode: "preview", subgraphs: "2-9" }, "gen_1"],
+      "split_refused",
+    ],
+    [
+      "a split that creates its version",
+      () => reviseOntologyVersion("ws", "o", "v", { partition: PARTITION }),
+      [{ job: "split", mode: "save", subgraphs: "2-9" }, "gen_1"],
+      "split_refused",
     ],
     [
       "a load",
@@ -301,6 +327,67 @@ describe("custom events of API calls", () => {
       ["generation_answer_refused", { reason: "refused" }],
     ]);
     expect(jobStarted).not.toHaveBeenCalled();
+  });
+
+  it("says a split was refused because splitting is off, apart from other refusals", async () => {
+    call.mockRejectedValueOnce(
+      new ApiError(
+        "splitting an ontology into subgraphs is off in this deployment",
+        400,
+        9,
+        [{ reason: "FOUNDRY_SUBGRAPH_SPLIT_OFF" }],
+      ),
+    );
+    await expect(
+      reviseOntologyVersion("ws", "o", "v", {
+        partition: PARTITION,
+        dryRun: true,
+      }),
+    ).rejects.toThrow("is off in this deployment");
+    // The same reason on an edit is no split's refusal.
+    call.mockRejectedValueOnce(
+      new ApiError("refused", 400, 9, [
+        { reason: "FOUNDRY_SUBGRAPH_SPLIT_OFF" },
+      ]),
+    );
+    await expect(
+      reviseOntologyVersion("ws", "o", "v", { edits: [] }),
+    ).rejects.toThrow("refused");
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["split_refused", { reason: "off" }],
+      ["revision_refused", { reason: "refused" }],
+    ]);
+    expect(jobStarted).not.toHaveBeenCalled();
+  });
+
+  it("reports what a set-current did with the load, only when the WFE says", async () => {
+    const made = async (loadMove: unknown) => {
+      vi.mocked(trackEvent).mockClear();
+      call.mockResolvedValueOnce({ version: { id: "v2" }, loadMove });
+      await setCurrentVersion("ws", "o", { versionId: "v2" });
+      return vi.mocked(trackEvent).mock.calls;
+    };
+    expect(
+      await made({ loadId: "l1", fromVersionId: "v1", moved: {} }),
+    ).toEqual([["version_made_current"], ["load_move", { outcome: "moved" }]]);
+    expect(
+      await made({
+        loadId: "l1",
+        kept: { reason: "FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD", message: "m" },
+      }),
+    ).toEqual([
+      ["version_made_current"],
+      ["load_move", { outcome: "needs_load" }],
+    ]);
+    expect(
+      await made({
+        loadId: "l1",
+        kept: { reason: "FOUNDRY_LOAD_KEPT_REASON_BUSY", message: "m" },
+      }),
+    ).toEqual([["version_made_current"], ["load_move", { outcome: "busy" }]]);
+    // An ontology nobody split: no word of its load, so no event of it.
+    for (const none of [undefined, null, {}, { moved: {} }, "moved"])
+      expect(await made(none)).toEqual([["version_made_current"]]);
   });
 
   it("leaves a generation already live unreported: callers follow it", async () => {

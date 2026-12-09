@@ -960,11 +960,14 @@ export function OntologySchema({
   entities,
   links,
   entityHref,
+  onOpen,
   cards = "types",
 }: {
   entities: SchemaEntity[];
   links: SchemaLink[];
   entityHref?: (e: SchemaEntity) => string | undefined;
+  // A card's link was followed.
+  onOpen?: (e: SchemaEntity) => void;
   // Subgraphs: the cards' own words, and no line of tables and sources.
   cards?: Cards;
 }) {
@@ -1117,7 +1120,11 @@ export function OntologySchema({
                     <div className="so-node-head">
                       <h3>
                         {href ? (
-                          <Link className="so-name" to={href}>
+                          <Link
+                            className="so-name"
+                            to={href}
+                            onClick={onOpen && (() => onOpen(e))}
+                          >
                             <span title={e.name}>{e.name}</span>
                           </Link>
                         ) : (

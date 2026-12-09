@@ -9,6 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { OntologyGeneration, OntologyVersion } from "../../../shared/wfe";
+import { trackEvent } from "../../analytics";
 import { capitalised, sentence } from "../../api";
 import { Button, DataGrid, EmptyState, Section, Tag } from "../../kit";
 import { useWorkspace } from "../../ui";
@@ -69,13 +70,18 @@ export function VersionSubgraphs({
 }) {
   const [params, setParams] = useSearchParams();
   const { layout } = bundle;
-  const edit = (open: boolean) =>
+  const edit = (open: boolean) => {
+    if (open)
+      trackEvent("split_opened", {
+        from: layout.kind === "whole" ? "whole" : "split",
+      });
     setParams((p) => {
       const next = new URLSearchParams(p);
       if (open) next.set("split", "edit");
       else next.delete("split");
       return next;
     });
+  };
   if (split && params.get("split") === "edit")
     return (
       <SplitEditor
@@ -176,14 +182,15 @@ export function VersionSubgraphs({
         rowHeight={44}
         maxHeight={640}
         emptyText="This version declares no subgraphs."
-        onRowClick={(r) =>
+        onRowClick={(r) => {
+          trackEvent("subgraph_opened", { from: "tab" });
           setParams((p) => {
             const next = new URLSearchParams(p);
             next.set("subgraph", r.name);
             next.set("tab", "types");
             return next;
-          })
-        }
+          });
+        }}
         columns={[
           {
             key: "name",

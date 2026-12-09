@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { andList } from "../documents/model";
+import { trackEvent } from "../../analytics";
 import { plural } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -188,6 +189,11 @@ export function GraphView({
         entities={entities}
         links={links}
         cards={drawn.kind}
+        // A subgraph's card, or a type of another subgraph: it opens one.
+        onOpen={(e) => {
+          if (drawn.kind === "subgraphs" || drawn.stubs.has(e.id))
+            trackEvent("subgraph_opened", { from: "graph" });
+        }}
         entityHref={
           drawn.kind === "subgraphs"
             ? (e) => subgraphHref(e.id)

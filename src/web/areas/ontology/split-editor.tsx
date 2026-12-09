@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Plus, Trash2 } from "lucide-react";
 import type * as wfe from "../../../shared/wfe";
+import { sizeBucket, trackEvent } from "../../analytics";
 import { capitalised, sentence } from "../../api";
 import {
   Button,
@@ -629,7 +630,12 @@ export function SplitEditor({
                   size="sm"
                   onClick={() => {
                     const fixed = fixAll(bundle, current);
-                    if (fixed.applied) setDraft(fixed.draft);
+                    if (!fixed.applied) return;
+                    trackEvent("split_fix_applied", {
+                      boundary: "all",
+                      fixes: sizeBucket(fixed.applied),
+                    });
+                    setDraft(fixed.draft);
                   }}
                 >
                   Fix all
@@ -660,14 +666,20 @@ export function SplitEditor({
                     <Button
                       key={offer.label}
                       size="sm"
-                      onClick={() =>
+                      onClick={() => {
+                        // A fix is offered only for a rule the cut breaks.
+                        if (p.boundary)
+                          trackEvent("split_fix_applied", {
+                            boundary: p.boundary,
+                            fixes: "1",
+                          });
                         setDraft(
                           offer.fixes.reduce(
                             (d, fix) => reduce(d, { kind: "fix", fix }),
                             current,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     >
                       {offer.label}
                     </Button>

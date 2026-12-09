@@ -30,10 +30,12 @@ import type {
 import {
   jobSeen,
   jobStarted,
+  sizeBucket,
   trackEvent,
   type SampleJob,
 } from "../../analytics";
 import { api, ApiError, refusalOf } from "../../api";
+import { isSplitOff, readLoadMove } from "./split-model";
 import { watchJob } from "./watched-jobs";
 
 // The Ontology area's WFE calls, as TanStack Query options keyed by
@@ -171,6 +173,7 @@ export const ontologyQueries = {
       );
       jobSeen("generation", r.generations || []);
       jobSeen("revision", r.generations || []);
+      jobSeen("split", r.generations || []);
       return r;
     },
     refetchInterval: (q: {
@@ -190,6 +193,7 @@ export const ontologyQueries = {
       );
       jobSeen("generation", [r.generation]);
       jobSeen("revision", [r.generation]);
+      jobSeen("split", [r.generation]);
       return r;
     },
     // Only while it is live, slowly while it waits for answers: a refused
@@ -351,6 +355,12 @@ export const setCurrentVersion = async (
     body,
   );
   trackEvent("version_made_current");
+  // Only an ontology split into subgraphs is told what became of its load.
+  const move = readLoadMove(r.loadMove);
+  if (move.kind !== "none")
+    trackEvent("load_move", {
+      outcome: move.kind === "moved" ? "moved" : move.reason,
+    });
   return r;
 };
 
@@ -441,17 +451,27 @@ export const reviseOntologyVersion = async (
   versionId: string,
   body: ReviseOntologyVersionRequest,
 ) => {
+  // A partition is a split, a job of its own, with how many subgraphs.
+  const mode = body.dryRun ? "preview" : "save",
+    started = body.partition
+      ? ({
+          job: "split",
+          mode,
+          subgraphs: sizeBucket(Object.keys(body.partition.subgraphs).length),
+        } as const)
+      : ({ job: "revision", mode } as const);
   const r = await api<OntologyGenerationResponse>(
     `${at(ws, o)}/versions/${enc(versionId)}:revise`,
     body,
   ).catch((e: unknown) => {
-    trackEvent("revision_refused", { reason: refusalOf(e) });
+    if (started.job === "split")
+      trackEvent("split_refused", {
+        reason: isSplitOff(e) ? "off" : refusalOf(e),
+      });
+    else trackEvent("revision_refused", { reason: refusalOf(e) });
     throw e;
   });
-  jobStarted(
-    { job: "revision", mode: body.dryRun ? "preview" : "save" },
-    r.generation?.id,
-  );
+  jobStarted(started, r.generation?.id);
   // A preview is waited for where it was asked; a save may be left.
   if (!body.dryRun && r.generation?.id)
     watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
