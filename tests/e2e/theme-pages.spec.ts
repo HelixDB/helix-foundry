@@ -403,6 +403,16 @@ test("every main page in both themes", async ({ page }, info) => {
   await shoot("billing-switch");
   await page.keyboard.press("Escape");
 
+  // An ontology split into subgraphs: a version's Subgraphs tab, and its
+  // split editor.
+  await mock.configure({ subgraphFixture: true });
+  const areas = "/ontology/ont_acme_areas/versions/ver_areas_2";
+  await visit("version-subgraphs", `${areas}?tab=subgraphs`);
+  await page.getByRole("button", { name: "Edit split" }).click();
+  await expect(page).toHaveURL(/[?&]split=edit/);
+  await settle(page);
+  await shoot("version-split-editor");
+
   await visit("palette", "/");
   await page.keyboard.press("ControlOrMeta+k");
   await page
