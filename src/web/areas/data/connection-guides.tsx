@@ -354,7 +354,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
           Give it the <strong>Query</strong>, <strong>Project</strong> and{" "}
           <strong>Group</strong> read scopes only (<code>query:read</code>,{" "}
           <code>project:read</code>, <code>group:read</code>), limited to the
-          project you want to import. Without Group, groups aren’t read.
+          project you want to import. Without Group, groups are read but their
+          types show as <code>group_0</code>, <code>group_1</code>….
         </li>
         <li>
           Copy the <code>phx_…</code> key and paste it below. If the key can see

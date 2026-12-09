@@ -171,9 +171,14 @@ describe("SaaS guides", () => {
       expect(out).toContain(id);
   });
 
-  it("PostHog asks for the group scope", async () => {
+  it("PostHog asks for the group scope, which only names groups' types", async () => {
     const t = await load();
-    expect(text(t.guide(t.form("posthog")))).toContain("group:read");
+    const out = text(t.guide(t.form("posthog")));
+    expect(out).toContain("group:read");
+    expect(out).toContain(
+      "Without Group, groups are read but their types show as group_0, group_1",
+    );
+    expect(out).not.toContain("groups aren’t read");
   });
 
   it("GitHub opens a filled-in fine-grained token for a year, and says SSO's step", async () => {
