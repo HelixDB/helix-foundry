@@ -51,8 +51,9 @@ const (
 	// lease renewal in flight and the loop's return.
 	stopMargin = 5 * time.Second
 	// retryBackoff is the first retry's wait, which doubles with each failed
-	// attempt. An attempt the worker stopped itself is retried after it, as
-	// the graph worker retries one after its own.
+	// attempt. An attempt the worker stopped itself is retried after it when
+	// its turn had not begun, as the graph worker retries one after its own;
+	// one whose turn began waits the doubling backoff as any failure.
 	retryBackoff = time.Minute
 	// stoppedMessage is the error of an attempt the worker stopped itself.
 	stoppedMessage = "Helix restarted during the attempt; Helix will retry"

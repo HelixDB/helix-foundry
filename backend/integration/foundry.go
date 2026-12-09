@@ -561,7 +561,7 @@ type FoundryGenerationOutput struct {
 	Files           []FoundryFileRefOutput `json:"files"`
 	ResultVersionID string                 `json:"result_version_id,omitempty"`
 	Error           string                 `json:"error,omitempty" jsonschema:"Why it failed. While it is queued, why its last attempt ended: Helix runs it again at next_attempt_at. While it is running, set only when the attempt before it stopped without finishing."`
-	Attempts        int32                  `json:"attempts" jsonschema:"How many attempts have started since it was created or last answered. One Helix stopped itself, for a restart, is given back. 0 while it waits its turn."`
+	Attempts        int32                  `json:"attempts" jsonschema:"How many attempts have started since it was created or last answered. One Helix stopped itself, for a restart, is given back only when it stopped before the agent's turn began. 0 while it waits its turn."`
 	CreatedAt       string                 `json:"created_at"`
 	StartedAt       string                 `json:"started_at,omitempty" jsonschema:"When its first attempt began; absent while it has never started."`
 	FinishedAt      string                 `json:"finished_at,omitempty"`

@@ -1400,7 +1400,8 @@ func TestToolsSayWhatAJobsPhaseAndErrorMean(t *testing.T) {
 				"While it is queued, why its last attempt ended: Helix runs it again at next_attempt_at.",
 				"While it is running, set only when the attempt before it stopped without finishing.",
 				"How many attempts have started since it was created or last answered.",
-				"One Helix stopped itself, for a restart, is given back. 0 while it waits its turn.",
+				"One Helix stopped itself, for a restart, is given back only when it stopped before the agent's turn began.",
+				"0 while it waits its turn.",
 			},
 		},
 	}
