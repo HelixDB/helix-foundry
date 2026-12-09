@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -73,6 +74,11 @@ type mysqlColumnCursor struct {
 	// After is the value the next read starts past, as MySQL prints it; empty
 	// while an integer column holds no value.
 	After string `json:"after,omitempty"`
+	// Highest is an integer column's highest value in the last read's
+	// snapshot, which the read after next starts past: InnoDB takes an
+	// AUTO_INCREMENT value at insert, not at commit, so a row committed after
+	// a higher one is read by the next read instead of missed.
+	Highest string `json:"highest,omitempty"`
 }
 
 // cursorChanges reads every row whose cursor column moved past prev, in one
@@ -81,7 +87,9 @@ type mysqlColumnCursor struct {
 //  1. Take the time cutoff before the snapshot opens, so a row written in
 //     between is read now and again next time.
 //  2. Per table: an integer cursor moves to the column's highest value in the
-//     snapshot; a time cursor to the cutoff.
+//     last read's snapshot, one read behind, so a row whose transaction
+//     committed after a higher value's is read once it has; a time cursor
+//     to the cutoff.
 //  3. A table that is new to the cursor, or whose column changed, is read in full.
 func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src Source, tables []Table,
 	prev mysqlCursors, w ChangeWriter) (json.RawMessage, error) {
@@ -128,16 +136,21 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 			return nil, invalid("cursor column %s of table %s is missing or holds neither a time nor an integer", column, t.Name)
 		}
 		cursor := mysqlColumnCursor{Column: column, After: cutoff}
+		old, seen := prev.Tables[t.Name]
 		if kind == mysqlCursorInt {
 			var highest sql.NullString
 			if err := conn.QueryRowContext(ctx, "SELECT MAX("+mysqlIdentifier(column)+") FROM "+mysqlIdentifier(t.Name)).Scan(&highest); err != nil {
 				return nil, fmt.Errorf("read the highest %s of %s: %w", column, t.Name, err)
 			}
-			cursor.After = highest.String
-		}
-		old, seen := prev.Tables[t.Name]
-		if kind == mysqlCursorInt && cursor.After == "" {
-			cursor.After = old.After
+			// A table read in full from here starts past its highest value;
+			// one followed starts past the last read's (a cursor from before
+			// Highest, its After), keeping the highest while the table holds
+			// none.
+			cursor.After, cursor.Highest = highest.String, highest.String
+			if seen && old.Column == column {
+				cursor.After = cmp.Or(old.Highest, old.After)
+				cursor.Highest = cmp.Or(highest.String, cursor.After)
+			}
 		}
 		next.Tables[t.Name] = cursor
 		switch {

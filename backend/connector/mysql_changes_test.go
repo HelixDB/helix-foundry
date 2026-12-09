@@ -3,6 +3,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -231,7 +232,9 @@ INSERT INTO events VALUES (3, 'third', 3.50, 3, NOW(6));`)
 			}
 		}
 	})
-	// A version or sequence column moves only forward, so the cursor is the highest value read, with no overlap.
+	// A version or sequence column moves only forward, so the cursor is the
+	// highest value read, one read behind: the next read reads the last
+	// read's rows again, and the one after that nothing.
 	t.Run("reads rows above an integer cursor", func(t *testing.T) {
 		database := mysqlFixture(t)
 		seedMySQL(t, database, eventsTable)
@@ -250,11 +253,64 @@ INSERT INTO events VALUES (3, 'third', 3.50, 3, NOW(6));`)
 			t.Fatalf("upserted keys = %v, want [2]", got)
 		}
 		again := &mysqlChangeLog{}
-		if _, err := reader.Changes(ctx, src, []Table{events}, next, again); err != nil {
+		next, err = reader.Changes(ctx, src, []Table{events}, next, again)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if len(again.changes) != 0 {
-			t.Fatalf("a read past the highest version wrote %d changes", len(again.changes))
+		if got := slices.Sorted(maps.Keys(again.upserts(t, "events", "id"))); !slices.Equal(got, []string{"[2]"}) {
+			t.Fatalf("the read after upserted keys %v, want the last read's [2] again", got)
+		}
+		idle := &mysqlChangeLog{}
+		if _, err := reader.Changes(ctx, src, []Table{events}, next, idle); err != nil {
+			t.Fatal(err)
+		}
+		if len(idle.changes) != 0 {
+			t.Fatalf("a read past the highest version of the last two wrote %d changes", len(idle.changes))
+		}
+	})
+	// InnoDB takes an AUTO_INCREMENT value at insert, not at commit: a row
+	// whose transaction commits after a higher id's is read by the next read.
+	t.Run("reads a row committed after a higher id", func(t *testing.T) {
+		database := mysqlFixture(t)
+		seedMySQL(t, database, `CREATE TABLE ledger (id BIGINT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(50));
+INSERT INTO ledger (note) VALUES ('first')`)
+		ledger := Table{Name: "ledger", PrimaryKey: []string{"id"}}
+		src := mysqlSource(t, kind, map[string]any{"database": database, "cursor_columns": map[string]string{"ledger": "id"}}, "")
+		start, err := reader.Start(ctx, src, []Table{ledger})
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("mysql", "root:helix@tcp("+testMySQLAddr+")/"+database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		late, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = late.Rollback() }()
+		if _, err := late.ExecContext(ctx, "INSERT INTO ledger (note) VALUES ('late')"); err != nil {
+			t.Fatal(err)
+		}
+		seedMySQL(t, database, `INSERT INTO ledger (note) VALUES ('early')`)
+		log := &mysqlChangeLog{}
+		next, err := reader.Changes(ctx, src, []Table{ledger}, start.Cursor, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Sorted(maps.Keys(log.upserts(t, "ledger", "id"))); !slices.Equal(got, []string{"[3]"}) {
+			t.Fatalf("upserted keys = %v, want [3], the committed row", got)
+		}
+		if err := late.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		log = &mysqlChangeLog{}
+		if _, err := reader.Changes(ctx, src, []Table{ledger}, next, log); err != nil {
+			t.Fatal(err)
+		}
+		if got := log.upserts(t, "ledger", "id"); !strings.Contains(got["[2]"], `"late"`) {
+			t.Fatalf("upserts = %v, want [2], the row committed after [3]", got)
 		}
 	})
 	// The old cursor holds another column's values, which say nothing about the new one.
