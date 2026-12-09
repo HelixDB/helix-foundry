@@ -2251,7 +2251,11 @@ const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
   supabase: (form) => (
     <ol>
       <li>
-        In the project’s <strong>SQL Editor</strong>, make a read-only role:
+        In the project’s{" "}
+        <External href="https://supabase.com/dashboard/project/_/sql/new">
+          SQL Editor
+        </External>
+        , make a read-only role:
         <pre>{readOnlyUser(form)}</pre>
       </li>
       {form.cdc ? (
@@ -2300,7 +2304,10 @@ const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
       )}
       <li>
         Supabase signs its certificates with its own CA. In{" "}
-        <strong>Database Settings › SSL Configuration</strong>, click{" "}
+        <External href="https://supabase.com/dashboard/project/_/database/settings">
+          Database Settings
+        </External>{" "}
+        › <strong>SSL Configuration</strong>, click{" "}
         <strong>Download certificate</strong> and paste it under Connection
         options › CA certificate. You can turn on{" "}
         <strong>Enforce SSL on incoming connections</strong> there too (
@@ -2310,15 +2317,20 @@ const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
         ).
       </li>
       <li>
-        If the project has <strong>Network Restrictions</strong> (Database
-        Settings), allow <HelixAddresses cidr />
+        If the project has <strong>Network Restrictions</strong> (
+        <External href="https://supabase.com/dashboard/project/_/database/settings">
+          Database Settings
+        </External>
+        ), allow <HelixAddresses cidr />
       </li>
     </ol>
   ),
   neon: (form) => (
     <ol>
       <li>
-        In the <strong>SQL Editor</strong>, on the branch and database to
+        In the{" "}
+        <External href="https://console.neon.tech">Neon Console</External>, open
+        the <strong>SQL Editor</strong> and, on the branch and database to
         import, make a read-only role. Neon refuses a password of under 60 bits
         of entropy: use 12 or more mixed characters.
         <pre>{readOnlyUser(form, "Choose-a-l0ng-Passw0rd")}</pre>
@@ -2558,7 +2570,8 @@ const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
         </li>
       )}
       <li>
-        The host is the <strong>Server name</strong> on the server’s Overview (
+        The host is the <strong>Server name</strong> on the server’s Overview in
+        the <External href="https://portal.azure.com/">Azure portal</External> (
         <code>
           ….{form.kind === "postgres" ? "postgres" : "mysql"}
           .database.azure.com
@@ -2569,8 +2582,17 @@ const providerGuides: Record<DatabaseProvider, (form: SqlForm) => ReactNode> = {
         Under <strong>Settings › Networking</strong>, with public access
         (allowed IP addresses), add a firewall rule per address, the address
         both its <strong>Start IP address</strong> and{" "}
-        <strong>End IP address</strong>, then click <strong>Save</strong>. The
-        addresses: <HelixAddresses />
+        <strong>End IP address</strong>, then click <strong>Save</strong> (
+        <External
+          href={
+            form.kind === "postgres"
+              ? "https://learn.microsoft.com/en-us/azure/postgresql/network/how-to-networking-servers-deployed-public-access-add-firewall-rules"
+              : "https://learn.microsoft.com/en-us/azure/mysql/security/security-how-to-manage-firewall-portal"
+          }
+        >
+          Microsoft’s guide
+        </External>
+        ). The addresses: <HelixAddresses />
       </li>
       <li>
         Azure requires TLS, with certificates from public roots (DigiCert Global

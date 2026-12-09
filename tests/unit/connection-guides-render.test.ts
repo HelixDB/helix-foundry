@@ -560,6 +560,12 @@ describe("database guides", () => {
     expect(hrefs(direct)).toContain(
       "https://supabase.com/docs/guides/database/postgres/setup-replication-external",
     );
+    expect(hrefs(direct)).toEqual(
+      expect.arrayContaining([
+        "https://supabase.com/dashboard/project/_/sql/new",
+        "https://supabase.com/dashboard/project/_/database/settings",
+      ]),
+    );
   });
 
   it("Neon turns logical replication on in its settings", async () => {
@@ -567,8 +573,11 @@ describe("database guides", () => {
     const markup = t.guide(t.form("postgres", { cdc: true }), "neon");
     expect(text(markup)).toContain("Logical replication");
     expect(text(markup)).toContain("GRANT CONNECT ON DATABASE neondb");
-    expect(hrefs(markup)).toContain(
-      "https://neon.com/docs/guides/logical-replication-neon",
+    expect(hrefs(markup)).toEqual(
+      expect.arrayContaining([
+        "https://neon.com/docs/guides/logical-replication-neon",
+        "https://console.neon.tech",
+      ]),
     );
   });
 
@@ -607,6 +616,22 @@ describe("database guides", () => {
     );
     expect(text(t.guide(t.form("mysql", { cdc: true }), "azure"))).toContain(
       "binlog_expire_logs_seconds",
+    );
+  });
+
+  it("Azure Database links the portal and its engine's firewall guide", async () => {
+    const t = await load();
+    expect(hrefs(t.guide(t.form("postgres"), "azure"))).toEqual(
+      expect.arrayContaining([
+        "https://portal.azure.com/",
+        "https://learn.microsoft.com/en-us/azure/postgresql/network/how-to-networking-servers-deployed-public-access-add-firewall-rules",
+      ]),
+    );
+    expect(hrefs(t.guide(t.form("mysql"), "azure"))).toEqual(
+      expect.arrayContaining([
+        "https://portal.azure.com/",
+        "https://learn.microsoft.com/en-us/azure/mysql/security/security-how-to-manage-firewall-portal",
+      ]),
     );
   });
 
