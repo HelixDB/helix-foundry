@@ -46,6 +46,10 @@ type stripeEvent struct {
 			ID     string `json:"id"`
 			// Invoice is an invoice item's invoice, whose lines the item's events change.
 			Invoice any `json:"invoice"`
+			// Customer and Subscription are what a discount is applied to:
+			// its events change them without events of their own.
+			Customer     any `json:"customer"`
+			Subscription any `json:"subscription"`
 		} `json:"object"`
 	} `json:"data"`
 }
@@ -140,13 +144,28 @@ type stripeChanged struct {
 
 func (c *stripeChanged) add(e stripeEvent) {
 	object := e.Data.Object
-	table, id := stripeEventTables[object.Object], object.ID
-	// customer.subscription.deleted is a subscription that ended; it can still be read.
-	gone := strings.HasSuffix(e.Type, ".deleted") && table != "subscriptions"
-	if object.Object == "invoiceitem" {
-		table, gone = "invoices", false
-		id, _ = object.Invoice.(string)
+	switch object.Object {
+	case "invoiceitem":
+		invoice, _ := object.Invoice.(string)
+		c.mark("invoices", invoice, false)
+	case "discount":
+		// customer.discount.* names the discount, and Stripe sends no event
+		// for the customer or subscription it changes: both are read again,
+		// and a deleted discount leaves them in place.
+		customer, _ := object.Customer.(string)
+		c.mark("customers", customer, false)
+		subscription, _ := object.Subscription.(string)
+		c.mark("subscriptions", subscription, false)
+	default:
+		table := stripeEventTables[object.Object]
+		// customer.subscription.deleted is a subscription that ended; it can still be read.
+		c.mark(table, object.ID, strings.HasSuffix(e.Type, ".deleted") && table != "subscriptions")
 	}
+}
+
+// mark records that an event changed id in table, or that it is gone; an
+// object in no table the read follows, directly or through its children, is skipped.
+func (c *stripeChanged) mark(table, id string, gone bool) {
 	child, _, _ := stripeChildOf(table)
 	if table == "" || id == "" || (!c.follow[table] && !c.follow[child]) {
 		return
