@@ -128,7 +128,8 @@ func TestSAPHanaUnreadableCursor(t *testing.T) {
 // An ABAP change stamp ties and commits late: many rows share one second,
 // and an update task commits after it stamped the row. A row sharing a
 // read's highest stamp, or stamped below it, that commits after that read
-// is read by the next one.
+// is read by the next one, and one that commits after a full read by the
+// read after it.
 func TestSAPHanaDecimalCursorReadsLateCommits(t *testing.T) {
 	const typ = "DECIMAL(15,0)"
 	table := Table{Name: "S.T", PrimaryKey: []string{"ID"}, Columns: []Column{{Name: "ID", Type: "NVARCHAR(10)"}, {Name: "STAMP", Type: typ}}}
@@ -166,14 +167,15 @@ func TestSAPHanaDecimalCursorReadsLateCommits(t *testing.T) {
 	}
 	committed["a"] = 20260102030405
 	cursor, _ := read(sapHanaColumnCursor{}, false)
-	if cursor != (sapHanaColumnCursor{Column: "STAMP", After: "20260102030405", Highest: "20260102030405"}) {
+	if cursor != (sapHanaColumnCursor{Column: "STAMP", Highest: "20260102030405"}) {
 		t.Fatalf("start cursor = %+v", cursor)
 	}
-	// b shares a's second and commits after the start; c is later.
-	committed["b"], committed["c"] = 20260102030405, 20260102030409
+	// z was stamped before a and commits after the full read; b shares
+	// a's second and commits after it too; c is later.
+	committed["z"], committed["b"], committed["c"] = 20260102030401, 20260102030405, 20260102030409
 	cursor, rows := read(cursor, true)
-	if !slices.Contains(rows, "b") || !slices.Contains(rows, "c") {
-		t.Fatalf("read after a tie committed late = %v, want b and c", rows)
+	if !slices.Contains(rows, "z") || !slices.Contains(rows, "b") || !slices.Contains(rows, "c") {
+		t.Fatalf("read after the full read = %v, want z, b and c", rows)
 	}
 	// d is stamped below c, the last read's highest, and commits after it.
 	committed["d"] = 20260102030407

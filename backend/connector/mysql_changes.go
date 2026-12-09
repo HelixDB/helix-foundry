@@ -71,8 +71,9 @@ type mysqlCursors struct {
 
 type mysqlColumnCursor struct {
 	Column string `json:"column"`
-	// After is the value the next read starts past, as MySQL prints it; empty
-	// while an integer column holds no value.
+	// After is the value the next read starts past, as MySQL prints it; for
+	// an integer column empty after a full read, or while it holds no
+	// value, so the next read reads every row.
 	After string `json:"after,omitempty"`
 	// Highest is an integer column's highest value in the last read's
 	// snapshot, which the read after next starts past: InnoDB takes an
@@ -89,7 +90,8 @@ type mysqlColumnCursor struct {
 //  2. Per table: an integer cursor moves to the column's highest value in the
 //     last read's snapshot, one read behind, so a row whose transaction
 //     committed after a higher value's is read once it has; a time cursor
-//     to the cutoff.
+//     to the cutoff. A full read is behind nothing: the read after it
+//     reads every row once, which catches a row its snapshot missed.
 //  3. A table that is new to the cursor, or whose column changed, is read in full.
 func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src Source, tables []Table,
 	prev mysqlCursors, w ChangeWriter) (json.RawMessage, error) {
@@ -142,11 +144,12 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 			if err := conn.QueryRowContext(ctx, "SELECT MAX("+mysqlIdentifier(column)+") FROM "+mysqlIdentifier(t.Name)).Scan(&highest); err != nil {
 				return nil, fmt.Errorf("read the highest %s of %s: %w", column, t.Name, err)
 			}
-			// A table read in full from here starts past its highest value;
-			// one followed starts past the last read's (a cursor from before
-			// Highest, its After), keeping the highest while the table holds
-			// none.
-			cursor.After, cursor.Highest = highest.String, highest.String
+			// A table read in full from here starts past nothing next time,
+			// so a row with a lower value that commits after the full read
+			// is read then; one followed starts past the last read's (a
+			// cursor from before Highest, its After), keeping the highest
+			// while the table holds none.
+			cursor.After, cursor.Highest = "", highest.String
 			if seen && old.Column == column {
 				cursor.After = cmp.Or(old.Highest, old.After)
 				cursor.Highest = cmp.Or(highest.String, cursor.After)

@@ -40,7 +40,8 @@ type sapHanaColumnCursor struct {
 	Column string `json:"column"`
 	// After is where the next read starts: a time as sapHanaTimeFormat
 	// writes it, or a number as TO_VARCHAR prints it; empty while a number
-	// column holds no value.
+	// column holds no value, or (a DECIMAL's) after a full read, so the next
+	// read reads every row.
 	After string `json:"after,omitempty"`
 	// Highest is a DECIMAL column's highest value in the last read, which
 	// the read after next starts from (sapHanaDecimalCursor).
@@ -207,12 +208,13 @@ func (k *sapHanaKind) cursorChanges(ctx context.Context, src Source, tables []Ta
 // a row. So a read starts at, not past, the highest value of the read
 // before the last: a row sharing the last read's highest stamp, or stamped
 // between the two, that commits after the last read is read by the next.
-// Rows read twice merge as no change. A table read in full from here
-// starts at its highest value; one followed keeps its bound while it holds
-// none.
+// Rows read twice merge as no change. A full read is behind nothing: the
+// read after a table's full read reads every row once, so a row stamped
+// below its highest that commits after it is read then. One followed keeps
+// its bound while it holds none.
 func sapHanaDecimalCursor(old sapHanaColumnCursor, followed bool, column, highest string) sapHanaColumnCursor {
 	if !followed {
-		return sapHanaColumnCursor{Column: column, After: highest, Highest: highest}
+		return sapHanaColumnCursor{Column: column, Highest: highest}
 	}
 	after := cmp.Or(old.Highest, old.After)
 	return sapHanaColumnCursor{Column: column, After: after, Highest: cmp.Or(highest, after)}

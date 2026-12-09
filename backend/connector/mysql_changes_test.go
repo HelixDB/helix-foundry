@@ -233,8 +233,9 @@ INSERT INTO events VALUES (3, 'third', 3.50, 3, NOW(6));`)
 		}
 	})
 	// A version or sequence column moves only forward, so the cursor is the
-	// highest value read, one read behind: the next read reads the last
-	// read's rows again, and the one after that nothing.
+	// highest value read, one read behind: the read after a full read reads
+	// every row once, the next the last read's rows again, and the one
+	// after that nothing.
 	t.Run("reads rows above an integer cursor", func(t *testing.T) {
 		database := mysqlFixture(t)
 		seedMySQL(t, database, eventsTable)
@@ -249,8 +250,8 @@ INSERT INTO events VALUES (3, 'third', 3.50, 3, NOW(6));`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := slices.Sorted(maps.Keys(log.upserts(t, "events", "id"))); !slices.Equal(got, []string{"[2]"}) {
-			t.Fatalf("upserted keys = %v, want [2]", got)
+		if got := slices.Sorted(maps.Keys(log.upserts(t, "events", "id"))); !slices.Equal(got, []string{"[1]", "[2]"}) {
+			t.Fatalf("upserted keys = %v, want every row once after the full read", got)
 		}
 		again := &mysqlChangeLog{}
 		next, err = reader.Changes(ctx, src, []Table{events}, next, again)
@@ -299,8 +300,8 @@ INSERT INTO ledger (note) VALUES ('first')`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := slices.Sorted(maps.Keys(log.upserts(t, "ledger", "id"))); !slices.Equal(got, []string{"[3]"}) {
-			t.Fatalf("upserted keys = %v, want [3], the committed row", got)
+		if got := slices.Sorted(maps.Keys(log.upserts(t, "ledger", "id"))); !slices.Equal(got, []string{"[1]", "[3]"}) {
+			t.Fatalf("upserted keys = %v, want [1] and [3], the committed rows", got)
 		}
 		if err := late.Commit(); err != nil {
 			t.Fatal(err)
@@ -311,6 +312,47 @@ INSERT INTO ledger (note) VALUES ('first')`)
 		}
 		if got := log.upserts(t, "ledger", "id"); !strings.Contains(got["[2]"], `"late"`) {
 			t.Fatalf("upserts = %v, want [2], the row committed after [3]", got)
+		}
+	})
+	// A full read's snapshot misses a row whose transaction is open while
+	// a higher id commits: the read after it reads every row, so the row
+	// is read once it commits.
+	t.Run("reads a row its full read missed", func(t *testing.T) {
+		database := mysqlFixture(t)
+		seedMySQL(t, database, `CREATE TABLE ledger (id BIGINT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(50));
+INSERT INTO ledger (note) VALUES ('first')`)
+		ledger := Table{Name: "ledger", PrimaryKey: []string{"id"}}
+		src := mysqlSource(t, kind, map[string]any{"database": database, "cursor_columns": map[string]string{"ledger": "id"}}, "")
+		db, err := sql.Open("mysql", "root:helix@tcp("+testMySQLAddr+")/"+database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		late, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = late.Rollback() }()
+		if _, err := late.ExecContext(ctx, "INSERT INTO ledger (note) VALUES ('late')"); err != nil {
+			t.Fatal(err)
+		}
+		seedMySQL(t, database, `INSERT INTO ledger (note) VALUES ('early')`)
+		start, err := reader.Start(ctx, src, []Table{ledger})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if full := mysqlFullRead(t, kind, src, "ledger", "id"); len(full) != 2 {
+			t.Fatalf("full read = %v, want [1] and [3]", full)
+		}
+		if err := late.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		log := &mysqlChangeLog{}
+		if _, err := reader.Changes(ctx, src, []Table{ledger}, start.Cursor, log); err != nil {
+			t.Fatal(err)
+		}
+		if got := log.upserts(t, "ledger", "id"); !strings.Contains(got["[2]"], `"late"`) {
+			t.Fatalf("upserts = %v, want [2], the row the full read missed", got)
 		}
 	})
 	// The old cursor holds another column's values, which say nothing about the new one.
