@@ -988,8 +988,8 @@ GRANT SELECT ON SCHEMA::${sqlForm(form).schema} TO foundry_readonly;`}</pre>
                 ? "the RDS CA bundle"
                 : "your region’s RDS CA bundle"}
             </External>{" "}
-            and paste it under Connection options › CA certificate. An RDS
-            Proxy endpoint has a public certificate and needs none.
+            and paste it under Connection options › CA certificate. An RDS Proxy
+            endpoint has a public certificate and needs none.
           </p>
         ) : mi ? (
           <p>
