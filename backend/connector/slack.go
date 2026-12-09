@@ -1489,7 +1489,7 @@ func (k *slackKind) appClient(app *SlackApp) *slackClient {
 				return 0, nil, nil, err
 			}
 			status, header, body, err := app.Caller.Call(ctx, method, query)
-			if err != nil || status != http.StatusTooManyRequests && status < 500 || attempt >= maxRetries {
+			if err != nil || status != http.StatusTooManyRequests && status < 500 || attempt >= maxRetries || longWait(header.Get("Retry-After")) {
 				return status, header, body, err
 			}
 			select {

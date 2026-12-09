@@ -273,7 +273,7 @@ func (c *powerbiClient) send(ctx context.Context, app *entraApp, pace *rate.Limi
 		case status == http.StatusUnauthorized && rejected == "":
 			rejected = token
 			continue
-		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries:
+		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, nil, ctx.Err()

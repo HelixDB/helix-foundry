@@ -96,12 +96,13 @@ func (a *entraApp) tokenFor(ctx context.Context, rejected string) (string, error
 			return "", ctx.Err()
 		case answered && answer.Response.StatusCode != http.StatusTooManyRequests && answer.Response.StatusCode < 500:
 			return "", a.refusal(answer)
-		case attempt == maxRetries:
-			return "", refused(err, "could not reach Microsoft's sign-in service; try again")
 		}
 		retryAfter := ""
 		if answered {
 			retryAfter = answer.Response.Header.Get("Retry-After")
+		}
+		if attempt == maxRetries || longWait(retryAfter) {
+			return "", refused(err, "could not reach Microsoft's sign-in service; try again")
 		}
 		select {
 		case <-ctx.Done():
