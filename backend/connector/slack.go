@@ -1039,9 +1039,16 @@ func (p *slackPass) message(ch slackChannel, m slackMessage) error {
 	if active.After(d.active) {
 		d.active = active
 	}
-	// Every column of its row is in it, so a day whose digest is the same has the same rows.
-	digest := sha256.Sum256([]byte(strings.Join([]string{m.TS, m.Edited.TS, m.Text, strconv.Itoa(m.ReplyCount), strconv.Itoa(m.ReplyUsersCount),
-		m.LatestReply, m.ThreadTS, m.Subtype, m.User, m.BotID, m.Username, m.BotProfile.Name}, "\x00")))
+	// Every column of its row is in it, so a day whose digest is the same
+	// has the same rows. What a message says beyond its text joins only when
+	// it says something, so a day of text alone keeps its digest.
+	shown, extra := m.content()
+	said := []string{m.TS, m.Edited.TS, m.Text, strconv.Itoa(m.ReplyCount), strconv.Itoa(m.ReplyUsersCount),
+		m.LatestReply, m.ThreadTS, m.Subtype, m.User, m.BotID, m.Username, m.BotProfile.Name}
+	if extra != "" {
+		said = append(said, extra)
+	}
+	digest := sha256.Sum256([]byte(strings.Join(said, "\x00")))
 	for i := range d.sum {
 		d.sum[i] ^= digest[i]
 	}
@@ -1049,7 +1056,7 @@ func (p *slackPass) message(ch slackChannel, m slackMessage) error {
 	if m.User != "" {
 		d.users[m.User] = true
 	}
-	for _, span := range slackTokenSpan.FindAllStringSubmatch(m.Text, -1) {
+	for _, span := range slackTokenSpan.FindAllStringSubmatch(shown, -1) {
 		switch target := slackUnescape.Replace(span[1]); {
 		case strings.HasPrefix(target, "@"):
 			d.users[target[1:]] = true
@@ -1150,7 +1157,8 @@ func (p *slackPass) line(b *strings.Builder, bullet, indent string, m slackMessa
 		who = cmp.Or(p.people[m.User], m.User)
 	}
 	b.WriteString(bullet + "**" + who + "** " + when + ":")
-	if said := strings.TrimSpace(p.mrkdwn(m.Text)); said != "" {
+	shown, _ := m.content()
+	if said := strings.TrimSpace(p.mrkdwn(shown)); said != "" {
 		b.WriteString(" " + strings.ReplaceAll(said, "\n", "\n"+indent))
 	}
 	b.WriteString("\n")
@@ -1227,9 +1235,11 @@ type slackDay struct {
 func (d *slackDay) keep(m slackMessage) int {
 	before := d.bytes
 	d.messages = append(d.messages, m)
-	d.bytes += len(m.Text) + slackMessageOverhead
+	shown, _ := m.content()
+	d.bytes += len(shown) + slackMessageOverhead
 	for len(d.messages) > 1 {
-		latest := len(d.messages[0].Text) + slackMessageOverhead
+		latestShown, _ := d.messages[0].content()
+		latest := len(latestShown) + slackMessageOverhead
 		if d.bytes-latest <= slackDayBytes {
 			break
 		}
@@ -1243,7 +1253,8 @@ func (d *slackDay) id() string { return d.channel.ID + ":" + d.day }
 // version is d's document's version, "2|<content>|<people>": a render
 // revision, to bump whenever its text changes for the same messages and
 // names; 40 hex digits of a SHA-256 of the channel's name, what
-// conversations.history says of each message (its ts, edit, text, thread,
+// conversations.history says of each message (its ts, edit, text, what its
+// blocks, attachments and files add to it, thread,
 // reply count, reply users count, latest reply, subtype and author) and
 // the names of the channels they mention without a label; then "ids" when
 // people are named by id, else 16 hex digits of a SHA-256 of the name of
@@ -1377,7 +1388,12 @@ type slackMessage struct {
 	} `json:"bot_profile,omitzero"`
 	Subtype string `json:"subtype,omitempty"`
 	Text    string `json:"text"`
-	Edited  struct {
+	// Attachments, Blocks and Files say what an integration's, a bot's or a
+	// file share's text often doesn't (content).
+	Attachments []slackAttachment `json:"attachments,omitempty"`
+	Blocks      []slackBlock      `json:"blocks,omitempty"`
+	Files       []slackFile       `json:"files,omitempty"`
+	Edited      struct {
 		TS string `json:"ts,omitempty"`
 	} `json:"edited,omitzero"`
 	ReplyCount      int    `json:"reply_count,omitempty"`
@@ -1398,12 +1414,15 @@ func slackOurs(app SlackApp, helixAppID string) func(slackMessage) bool {
 	}
 }
 
+// row is m's messages row: text is Slack's, and attached_text what its
+// blocks, attachments and files say beyond it (content).
 func (m slackMessage) row(channel string) map[string]any {
 	day := m.at.Format(time.DateOnly)
+	_, extra := m.content()
 	return map[string]any{
 		"message_id": channel + ":" + m.TS, "channel_id": channel, "day": day, "channel_day_id": channel + ":" + day,
-		"ts": m.TS, "thread_ts": orNull(m.ThreadTS), "user_id": orNull(m.User), "bot_id": orNull(m.BotID), "subtype": orNull(m.Subtype), "text": m.Text,
-		"sent_at": m.at.Format(time.RFC3339), "edited_at": slackStamp(m.Edited.TS), "reply_count": m.ReplyCount,
+		"ts": m.TS, "thread_ts": orNull(m.ThreadTS), "user_id": orNull(m.User), "bot_id": orNull(m.BotID), "subtype": orNull(m.Subtype),
+		"text": m.Text, "attached_text": orNull(extra), "sent_at": m.at.Format(time.RFC3339), "edited_at": slackStamp(m.Edited.TS), "reply_count": m.ReplyCount,
 		"reply_users_count": m.ReplyUsersCount, "latest_reply_at": slackStamp(m.LatestReply),
 	}
 }
@@ -1524,7 +1543,7 @@ func (c *slackClient) history(ctx context.Context, channel string, oldest, lates
 			return nil
 		}
 		if c.ours(m) {
-			m.Text = ""
+			m.Text, m.Attachments, m.Blocks, m.Files = "", nil, nil, nil
 		}
 		return each(m)
 	})
@@ -1550,10 +1569,11 @@ func (c *slackClient) replies(ctx context.Context, channel, parent string, room 
 				return fmt.Errorf("slack conversations.replies: thread %s in channel %s lists a reply without a valid ts", parent, channel)
 			case m.TS != parent && !slackSkipped[m.Subtype]:
 				if c.ours(m) {
-					m.Text = ""
+					m.Text, m.Attachments, m.Blocks, m.Files = "", nil, nil, nil
 				}
 				replies = append(replies, m)
-				if size += len(m.Text) + slackMessageOverhead; size > room {
+				shown, _ := m.content()
+				if size += len(shown) + slackMessageOverhead; size > room {
 					return errStopPaging
 				}
 			}

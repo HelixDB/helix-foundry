@@ -457,7 +457,7 @@ func (f *slackFolding) apply(ctx context.Context, row model.SlackFeedRow) (bool,
 			return true, nil
 		}
 		if f.ours(m) {
-			m.Text = ""
+			m.Text, m.Attachments, m.Blocks, m.Files = "", nil, nil, nil
 		}
 		authoritative := row.Kind == model.SlackRowChanged || row.Source == model.SlackFeedFromBackfill
 		return true, f.upsert(ctx, row.ChannelID, m, slackRank{Edited: m.Edited.TS, Event: row.Source == model.SlackFeedFromEvent, Seq: row.Seq},
