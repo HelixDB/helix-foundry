@@ -550,9 +550,10 @@ func (c *notionClient) list(ctx context.Context, path string, query url.Values, 
 // (notionOneRefused). Notion lists no trashed object unless the filter
 // asks for the trash (in_trash), but its search is eventually consistent:
 // an object whose in_trash is not what the filter asked, just trashed or
-// restored, is left out. Notion says when it cut a search at its result
-// limit, which fails the read: what it left out would go.
-func (c *notionClient) search(ctx context.Context, filter map[string]any, direction string, query url.Values, each func(item map[string]any) error) error {
+// restored, is left out. cut says Notion stopped the search at its result
+// limit, which its docs give no number for (about 10,000 results): what it
+// left out is the caller's to find.
+func (c *notionClient) search(ctx context.Context, filter map[string]any, direction string, query url.Values, each func(item map[string]any) error) (cut bool, _ error) {
 	object, _ := filter["value"].(string)
 	trash := filter["in_trash"] == true
 	listed := func(item map[string]any) error {
@@ -561,7 +562,7 @@ func (c *notionClient) search(ctx context.Context, filter map[string]any, direct
 		}
 		return each(item)
 	}
-	cut, err := c.list(ctx, "/v1/search", query, map[string]any{
+	return c.list(ctx, "/v1/search", query, map[string]any{
 		"filter": filter,
 		"sort":   map[string]any{"timestamp": "last_edited_time", "direction": direction},
 	}, func(item map[string]any) error {
@@ -572,31 +573,68 @@ func (c *notionClient) search(ctx context.Context, filter map[string]any, direct
 		if _, full := item["properties"]; full {
 			return listed(item)
 		}
-		path := "/v1/" + object + "s/" + url.PathEscape(id)
-		status, raw, err := c.do(ctx, path, query, nil)
-		switch {
-		case err != nil:
+		whole, ok, err := c.object(ctx, object, id, query)
+		if err != nil || !ok {
 			return err
-		case notionOneRefused(status):
-			return nil
-		}
-		if err := notionStatus(status, path); err != nil {
-			return err
-		}
-		var whole map[string]any
-		if json.Unmarshal(raw, &whole) != nil || whole["id"] != id {
-			return fmt.Errorf("notion %s: the response is not the %s", path, strings.ReplaceAll(object, "_", " "))
 		}
 		return listed(whole)
 	})
+}
+
+// object reads one page or data source (object) whole by id, with query
+// (filter_properties): ok is false when Notion refuses it (notionOneRefused).
+func (c *notionClient) object(ctx context.Context, object, id string, query url.Values) (_ map[string]any, ok bool, _ error) {
+	path := "/v1/" + object + "s/" + url.PathEscape(id)
+	status, raw, err := c.do(ctx, path, query, nil)
 	switch {
 	case err != nil:
-		return err
-	case cut:
-		return invalid("Notion stopped listing the %ss shared with this integration at its result limit; share fewer with it",
-			strings.ReplaceAll(object, "_", " "))
+		return nil, false, err
+	case notionOneRefused(status):
+		return nil, false, nil
 	}
-	return nil
+	if err := notionStatus(status, path); err != nil {
+		return nil, false, err
+	}
+	var whole map[string]any
+	if json.Unmarshal(raw, &whole) != nil || whole["id"] != id {
+		return nil, false, fmt.Errorf("notion %s: the response is not the %s", path, strings.ReplaceAll(object, "_", " "))
+	}
+	return whole, true, nil
+}
+
+// everything lists every object filter names (search) by last edit,
+// ascending. When Notion cuts that at its result limit, it searches again
+// descending, from the newest edit back to the last one the first search
+// listed, so a workspace of up to twice the limit is listed whole. complete
+// is false when Notion cut the second search too before the two met: what
+// was last edited between them is not listed. An object edited while they
+// are paged may come twice.
+func (c *notionClient) everything(ctx context.Context, filter map[string]any, query url.Values, each func(item map[string]any) error) (complete bool, _ error) {
+	var last time.Time // the latest edit the ascending search listed
+	cut, err := c.search(ctx, filter, "ascending", query, func(item map[string]any) error {
+		if edited, err := notionTime(item["last_edited_time"]); err == nil && edited.After(last) {
+			last = edited
+		}
+		return each(item)
+	})
+	if err != nil || !cut {
+		return err == nil, err
+	}
+	cut, err = c.search(ctx, filter, "descending", query, func(item map[string]any) error {
+		// Notion keeps an edit to the minute, so the minute of last may hold
+		// objects the ascending search didn't reach: only an earlier edit meets it.
+		if edited, err := notionTime(item["last_edited_time"]); err == nil && edited.Before(last) {
+			return errNotionEnough
+		}
+		return each(item)
+	})
+	switch {
+	case errors.Is(err, errNotionEnough):
+		return true, nil
+	case err != nil:
+		return false, err
+	}
+	return !cut, nil
 }
 
 // users writes the users table. Notion lists the workspace's people and
@@ -751,26 +789,98 @@ var notionPagesRead = promauto.NewCounterVec(prometheus.CounterOpts{
 
 // pages adds every page a search lists to ps but the rows of the data
 // sources the read queried, which their queries listed, then offers their
-// documents. listed is the ids the search passed, so a page it lists twice
-// is added once, at its first listing; its next sync reads the edit that
-// moved it.
+// documents. listed is the ids passed, so a page listed twice is added
+// once, at its first listing; its next sync reads the edit that moved it.
+// A workspace of more pages than Notion's searches list (everything) is
+// read as far as they and a walk of the pages they listed (walk) reach:
+// the pages table and the stream go without the pages neither reached, as
+// a read that failed would publish no table at all. The newest pages are
+// always listed, and the stream keeps the newest (notionOrder).
 func (c *notionClient) pages(ctx context.Context, ps *notionPages, queried map[string]bool, docs DocumentWriter) error {
 	listed := map[string]bool{}
-	err := c.search(ctx, map[string]any{"property": "object", "value": "page"}, "ascending", url.Values{"filter_properties": {"title"}}, func(item map[string]any) error {
-		p, err := notionPageOf("/v1/search", item)
-		switch {
-		case err != nil:
-			return err
-		case queried[p.dataSourceID] || listed[p.id]:
+	add := func(p notionPage) error {
+		if queried[p.dataSourceID] || listed[p.id] {
 			return nil
 		}
 		listed[p.id] = true
 		return ps.add(p)
+	}
+	complete, err := c.everything(ctx, map[string]any{"property": "object", "value": "page"}, url.Values{"filter_properties": {"title"}}, func(item map[string]any) error {
+		p, err := notionPageOf("/v1/search", item)
+		if err != nil {
+			return err
+		}
+		return add(p)
 	})
 	if err != nil {
 		return err
 	}
+	if !complete {
+		notionSearchesCut.Inc()
+		if err := c.walk(ctx, listed, add); err != nil {
+			return err
+		}
+	}
 	return c.offer(ctx, ps, docs)
+}
+
+// notionSearchesCut counts the full reads whose searches of pages Notion
+// cut at its result limit before they met, so a walk looked for the rest.
+var notionSearchesCut = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "foundry_connector_notion_searches_cut_total",
+	Help: "Full reads of Notion pages whose searches Notion cut at its result limit, so the read walked the pages it listed for the rest.",
+})
+
+// maxNotionWalk is the most blocks a walk reads the children of. Tests lower it.
+var maxNotionWalk = 10_000
+
+// walk looks for the pages known (the ids listed) leaves out under the
+// pages it holds: it reads the children of each, in id order, and of each
+// block in them that has children of its own (a toggle, a column), and
+// passes each child page not known, read whole as a search lists it, to
+// each, then walks it too. It reads the children of at most maxNotionWalk
+// blocks: a page under none it reached stays unlisted. A data source's rows
+// are its query's, so neither a database nor a row is walked; children
+// Notion refuses (notionOneRefused), or a page in the trash, are passed over.
+func (c *notionClient) walk(ctx context.Context, known map[string]bool, each func(p notionPage) error) error {
+	queue := slices.Sorted(maps.Keys(known))
+	titles := url.Values{"filter_properties": {"title"}}
+	for walked := 0; len(queue) > 0 && walked < maxNotionWalk; walked++ {
+		id := queue[0]
+		queue = queue[1:]
+		enqueue := func(id string) {
+			if walked+len(queue) < maxNotionWalk-1 {
+				queue = append(queue, id)
+			}
+		}
+		_, err := c.list(ctx, "/v1/blocks/"+url.PathEscape(id)+"/children", nil, nil, func(block map[string]any) error {
+			child, _ := block["id"].(string)
+			kind, _ := block["type"].(string)
+			switch {
+			case child == "" || block["in_trash"] == true || known[child]:
+				return nil
+			case kind == "child_page":
+				whole, ok, err := c.object(ctx, "page", child, titles)
+				if err != nil || !ok {
+					return err
+				}
+				p, err := notionPageOf("/v1/pages/"+child, whole)
+				if err != nil || p.trashed {
+					return err
+				}
+				enqueue(child)
+				return each(p)
+			case kind != "child_database" && block["has_children"] == true:
+				enqueue(child)
+			}
+			return nil
+		})
+		var status notionHTTPError
+		if err != nil && !(errors.As(err, &status) && notionOneRefused(int(status))) {
+			return err
+		}
+	}
+	return nil
 }
 
 // offer offers each candidate's document to docs in notionOrder (document)
@@ -918,11 +1028,12 @@ func notionListedOf(item map[string]any) notionListed {
 }
 
 // listSources lists every shared data source; one listed twice keeps its
-// last listing.
+// last listing. Past what Notion's searches list (everything), the rest
+// are not listed: a change read reads those its cursor has by id.
 func (c *notionClient) listSources(ctx context.Context) ([]notionListed, error) {
 	var all []notionListed
 	at := map[string]int{}
-	err := c.search(ctx, map[string]any{"property": "object", "value": "data_source"}, "ascending", nil, func(item map[string]any) error {
+	_, err := c.everything(ctx, map[string]any{"property": "object", "value": "data_source"}, nil, func(item map[string]any) error {
 		l := notionListedOf(item)
 		if i, ok := at[l.id]; ok {
 			all[i] = l

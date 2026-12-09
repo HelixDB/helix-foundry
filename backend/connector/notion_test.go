@@ -389,16 +389,26 @@ func TestNotionConnector(t *testing.T) {
 			t.Fatalf("Discover error = %v", err)
 		}
 	})
-	t.Run("fails a data source list Notion cut short", func(t *testing.T) {
-		_, err := notionAt(t, notionShared(t, pages, []string{accounts}, notionRoutes{
+	t.Run("lists the rest of a data source list Notion cut short from the newest edit back", func(t *testing.T) {
+		deals := notionTestSource("ds_2", "Deals", "2026-01-02T00:00:00.000Z", notionAccountsSchema)
+		d, err := notionAt(t, notionShared(t, pages, []string{accounts}, notionRoutes{
 			"/v1/search": func(r *http.Request) (int, string) {
-				if body := notionBody(t, r); body["page_size"] == float64(1) {
-					return http.StatusOK, notionResults(accounts)
+				body := notionBody(t, r)
+				if order, _ := body["sort"].(map[string]any); order["direction"] == "descending" {
+					return http.StatusOK, notionCut(deals, accounts)
 				}
 				return http.StatusOK, notionCut(accounts)
 			},
-		})).Discover(ctx, Source{Secret: notionTestSecret})
-		notionInvalid(t, err, "Notion stopped listing the data sources shared with this integration at its result limit; share fewer with it")
+			"/v1/data_sources/ds_1/query": accountRows(1),
+			"/v1/data_sources/ds_2/query": accountRows(1),
+		})).Discover(ctx, Source{Secret: notionTestSecret, ForSync: true})
+		var names []string
+		for _, table := range d.Tables {
+			names = append(names, table.Name)
+		}
+		if err != nil || fmt.Sprint(names) != "[users pages customer_accounts deals]" {
+			t.Fatalf("Discover = (%v, %v)", names, err)
+		}
 	})
 	t.Run("refuses a test Notion could not be reached for", func(t *testing.T) {
 		server := httptest.NewServer(http.NotFoundHandler())
@@ -1015,18 +1025,137 @@ func TestNotionSync(t *testing.T) {
 			}
 		})
 	}
-	t.Run("fails a search Notion cut short", func(t *testing.T) {
-		kind := notionAt(t, notionRoutes{"/v1/search": func(r *http.Request) (int, string) {
-			if filter, _ := notionBody(t, r)["filter"].(map[string]any); filter["value"] == "data_source" {
-				return http.StatusOK, notionResults()
-			}
-			return http.StatusOK, notionCut(notionTestPage("pg_1", "Roadmap", "2026-01-06T10:00:00.000Z", notionWorkspace))
-		}})
-		rows, err := read(t, kind, "pages")
-		notionInvalid(t, err, "Notion stopped listing the pages shared with this integration at its result limit; share fewer with it")
-		if len(rows) != 0 {
-			t.Fatalf("rows = %v", rows)
+	// Notion's search stops at about 10,000 results. A cut search fails no
+	// table: users and every data source's table are read as ever, and the
+	// pages are read descending too, from the newest back to where the
+	// ascending search stopped, so up to twice the limit is listed whole.
+	t.Run("lists the rest of a search Notion cut short from the newest edit back, failing no table", func(t *testing.T) {
+		at := func(id, edited string) string { return notionTestPage(id, id, edited, notionWorkspace) }
+		var asked []string
+		kind := notionAt(t, notionShared(t, nil, nil, notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				body := notionBody(t, r)
+				if filter, _ := body["filter"].(map[string]any); filter["value"] == "data_source" {
+					return http.StatusOK, notionResults(notionTestSource("ds_1", "Deals", "2026-01-01T00:00:00.000Z", notionAccountsSchema))
+				}
+				order, _ := body["sort"].(map[string]any)
+				asked = append(asked, fmt.Sprint(order["direction"]))
+				if order["direction"] == "ascending" {
+					return http.StatusOK, notionCut(at("pg_1", "2026-01-06T10:00:00.000Z"), at("pg_2", "2026-01-07T10:00:00.000Z"),
+						notionTestRow("row_1", "2026-01-05T09:00:00.000Z", notionAccountValues))
+				}
+				// It stops at the first page edited before pg_2, which a
+				// lagging index may list late, and lists pg_2's minute again.
+				return http.StatusOK, notionCut(at("pg_4", "2026-01-09T10:00:00.000Z"), at("pg_3", "2026-01-08T10:00:00.000Z"),
+					at("pg_2", "2026-01-07T10:00:00.000Z"), at("pg_1", "2026-01-06T10:00:00.000Z"), at("pg_0", "2026-01-05T10:00:00.000Z"))
+			},
+			"/v1/data_sources/ds_1/query": func(*http.Request) (int, string) {
+				return http.StatusOK, notionResults(notionTestRow("row_1", "2026-01-05T09:00:00.000Z", notionAccountValues))
+			},
+		}))
+		users, pages, deals := &rowSink{}, &rowSink{}, &rowSink{}
+		_, err := kind.SyncPass(ctx, src, []Table{{Name: "users"}, {Name: "pages"}, {Name: "deals"}},
+			map[string]RowWriter{"users": users, "pages": pages, "deals": deals}, noDocuments{})
+		var ids []string
+		for _, row := range pages.rows {
+			ids = append(ids, fmt.Sprint(row["page_id"]))
 		}
+		slices.Sort(ids)
+		if err != nil || fmt.Sprint(ids) != "[pg_1 pg_2 pg_3 pg_4 row_1]" || len(users.rows) != 3 || len(deals.rows) != 1 ||
+			fmt.Sprint(asked) != "[ascending descending]" {
+			t.Fatalf("SyncPass = %v, pages = %v, users = %d, deals = %d, searches = %v", err, ids, len(users.rows), len(deals.rows), asked)
+		}
+	})
+	// Past twice the limit, the read walks the pages listed for those under
+	// them: the children of each page, and of each block with children of
+	// its own, but no database's; a page it finds is read whole and walked.
+	// A page neither the searches nor the walk reach is left out, with its
+	// document, rather than failing the read.
+	walked := func(t *testing.T, extra notionRoutes) (*notionKind, *[]string) {
+		var asked []string
+		var mu sync.Mutex
+		ask := func(what string) {
+			mu.Lock()
+			defer mu.Unlock()
+			asked = append(asked, what)
+		}
+		block := func(id, kind string, children bool) string {
+			return fmt.Sprintf(`{"object":"block","id":%q,"type":%q,"has_children":%t,"in_trash":false,%q:{}}`, id, kind, children, kind)
+		}
+		children := map[string][]string{
+			"pg_1":  {block("pg_2", "child_page", true), block("blk_1", "toggle", true), block("db_1", "child_database", true),
+				block("pg_4", "child_page", false), block("blk_2", "paragraph", false)},
+			"blk_1": {block("pg_3", "child_page", false), block("pg_5", "child_page", false)},
+			"pg_2":  {strings.Replace(block("pg_6", "child_page", false), `"in_trash":false`, `"in_trash":true`, 1)},
+			"pg_3":  {},
+		}
+		routes := notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				body := notionBody(t, r)
+				if filter, _ := body["filter"].(map[string]any); filter["value"] == "data_source" {
+					return http.StatusOK, notionResults()
+				}
+				if order, _ := body["sort"].(map[string]any); order["direction"] == "ascending" {
+					return http.StatusOK, notionCut(notionTestPage("pg_1", "Wiki", "2026-01-06T10:00:00.000Z", notionWorkspace))
+				}
+				return http.StatusOK, notionCut(notionTestPage("pg_4", "Newest", "2026-01-09T10:00:00.000Z", notionUnder("page_id", "pg_1")))
+			},
+			// pg_4's children Notion refuses: the walk goes on.
+			"/v1/blocks/pg_4/children": func(*http.Request) (int, string) {
+				ask("children pg_4")
+				return http.StatusNotFound, `{"object":"error","status":404,"code":"object_not_found"}`
+			},
+			"/v1/pages/pg_5": func(*http.Request) (int, string) {
+				ask("page pg_5")
+				return http.StatusOK, strings.Replace(notionTestPage("pg_5", "Trashed", "2026-01-07T10:00:00.000Z", notionUnder("block_id", "blk_1")),
+					`"in_trash":false`, `"in_trash":true`, 1)
+			},
+		}
+		for id, items := range children {
+			routes["/v1/blocks/"+id+"/children"] = func(r *http.Request) (int, string) {
+				ask("children " + id + " " + r.URL.Query().Get("page_size"))
+				return http.StatusOK, notionResults(items...)
+			}
+		}
+		for id, parent := range map[string]string{"pg_2": notionUnder("page_id", "pg_1"), "pg_3": notionUnder("block_id", "blk_1")} {
+			routes["/v1/pages/"+id] = func(r *http.Request) (int, string) {
+				ask("page " + id + " " + r.URL.RawQuery)
+				return http.StatusOK, notionTestPage(id, "Under", "2026-01-07T10:00:00.000Z", parent)
+			}
+		}
+		maps.Copy(routes, extra)
+		return notionAt(t, routes), &asked
+	}
+	t.Run("walks the pages a cut search listed for those under them", func(t *testing.T) {
+		kind, asked := walked(t, nil)
+		rows, err := read(t, kind, "pages")
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, fmt.Sprintf("%v<%v", row["page_id"], row["parent_id"]))
+		}
+		want := []string{"children pg_1 100", "page pg_2 filter_properties=title", "children pg_4", "children pg_2 100",
+			"children blk_1 100", "page pg_3 filter_properties=title", "page pg_5", "children pg_3 100"}
+		if err != nil || fmt.Sprint(ids) != "[pg_4<pg_1 pg_2<pg_1 pg_3<blk_1 pg_1<<nil>]" || !slices.Equal(*asked, want) {
+			t.Fatalf("Sync = (%v, %v), asked = %q", ids, err, *asked)
+		}
+	})
+	t.Run("walks the children of at most maxNotionWalk blocks", func(t *testing.T) {
+		saved := maxNotionWalk
+		maxNotionWalk = 3
+		t.Cleanup(func() { maxNotionWalk = saved })
+		kind, asked := walked(t, nil)
+		rows, err := read(t, kind, "pages")
+		// pg_1, pg_4 and pg_2: blk_1, and pg_3 under it, are past the walk.
+		want := []string{"children pg_1 100", "page pg_2 filter_properties=title", "children pg_4", "children pg_2 100"}
+		if err != nil || len(rows) != 3 || !slices.Equal(*asked, want) {
+			t.Fatalf("Sync = (%v, %v), asked = %q", rows, err, *asked)
+		}
+	})
+	t.Run("fails a walk Notion fails", func(t *testing.T) {
+		noBackoff(t)
+		kind, _ := walked(t, notionRoutes{"/v1/blocks/pg_1/children": func(*http.Request) (int, string) { return http.StatusBadGateway, `{}` }})
+		_, err := read(t, kind, "pages")
+		notionRefusal(t, err, "could not reach Notion; try again")
 	})
 	// A search may list an object by its id alone: it is read whole, and
 	// left out if Notion no longer finds it.
