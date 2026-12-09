@@ -1176,7 +1176,7 @@ func TestHubSpotPaceOf(t *testing.T) {
 	}{
 		"Free and Starter":          {http.Header{"X-Hubspot-Ratelimit-Max": {"100"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 9, true},
 		"Professional":              {http.Header{"X-Hubspot-Ratelimit-Max": {"190"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 17.1, true},
-		"a per-second limit too":    {http.Header{"X-Hubspot-Ratelimit-Max": {"250"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}, "X-Hubspot-Ratelimit-Secondly": {"10"}}, 9, true},
+		"Secondly, not enforced":    {http.Header{"X-Hubspot-Ratelimit-Max": {"250"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}, "X-Hubspot-Ratelimit-Secondly": {"10"}}, 22.5, true},
 		"a search, which says none": {http.Header{}, 0, false},
 		"a window of nothing":       {http.Header{"X-Hubspot-Ratelimit-Max": {"100"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"0"}}, 0, false},
 		"a limit that isn't one":    {http.Header{"X-Hubspot-Ratelimit-Max": {"many"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 0, false},

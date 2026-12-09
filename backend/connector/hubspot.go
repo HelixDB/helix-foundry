@@ -908,20 +908,16 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 
 // hubspotPaceOf is the pace a token's limit allows, from an answer's
 // headers: hubspotHeadroom of the requests in its window
-// (X-HubSpot-RateLimit-Max per -Interval-Milliseconds), and of its
-// requests a second where HubSpot says those (-Secondly). ok is false for
-// an answer that says neither, as searches' don't.
+// (X-HubSpot-RateLimit-Max per -Interval-Milliseconds). ok is false for
+// an answer that doesn't say it, as searches' don't. -Secondly is left
+// alone: HubSpot no longer enforces the limit it names.
 func hubspotPaceOf(h http.Header) (limit rate.Limit, ok bool) {
 	most, err := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Max"))
 	window, werr := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Interval-Milliseconds"))
 	if err != nil || werr != nil || most <= 0 || window <= 0 {
 		return 0, false
 	}
-	limit = rate.Limit(hubspotHeadroom * float64(most) * 1000 / float64(window))
-	if second, err := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Secondly")); err == nil && second > 0 {
-		limit = min(limit, rate.Limit(hubspotHeadroom*float64(second)))
-	}
-	return limit, true
+	return rate.Limit(hubspotHeadroom * float64(most) * 1000 / float64(window)), true
 }
 
 // hubspotDailyLimit says a 429's body is the account's daily limit.
