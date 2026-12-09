@@ -1417,9 +1417,24 @@ export const ontologyRoutes: MockRoute[] = [
       );
       if (!g) return fail("NOT_FOUND", "ontology generation not found");
       advance(g);
-      return ok({
-        generation: generationOut(g),
-      } satisfies OntologyGenerationResponse);
+      const generation = generationOut(g);
+      // Only this read says where a queued one stands in the worker's
+      // queue, every workspace's, as the WFE counts it
+      // (CountOntologyGenerationsAhead): those running, and those queued to
+      // start earlier, by nextAttemptAt, then id.
+      if (g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED") {
+        state.generations.forEach(advance);
+        const due = (x: StoredGeneration) =>
+          Date.parse(x.nextAttemptAt || x.createdAt!);
+        generation.queueAhead = state.generations.filter(
+          (x) =>
+            x.id !== g.id &&
+            (x.status === "ONTOLOGY_GENERATION_STATUS_RUNNING" ||
+              (x.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&
+                (due(x) < due(g) || (due(x) === due(g) && x.id < g.id)))),
+        ).length;
+      }
+      return ok({ generation } satisfies OntologyGenerationResponse);
     },
   },
 ];

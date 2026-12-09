@@ -322,6 +322,36 @@ describe("mock ontology generations", () => {
     expect(done.resultVersionId).toBeTruthy();
   });
 
+  it("counts the generations ahead of a queued one", async () => {
+    Object.assign(config, { ontologyStepMs: 100 });
+    const renewals =
+      "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_renewals";
+    const first = (await call("POST", `${ws}:generate`, {})).body.generation;
+    const t0 = Date.parse(first.createdAt);
+    vi.setSystemTime(t0 + 10);
+    const second = (await call("POST", `${renewals}:generate`, {})).body
+      .generation;
+    const get = async (base: string, id: string) =>
+      (await call("GET", `${base}/generations/${id}`)).body.generation;
+    // Queued earlier, the first goes first; the second waits behind it.
+    expect((await get(ws, first.id)).queueAhead).toBe(0);
+    expect((await get(renewals, second.id)).queueAhead).toBe(1);
+    // Running, the first is still ahead; a running one says nothing.
+    vi.setSystemTime(t0 + 105);
+    const running = await get(ws, first.id);
+    expect(running.status).toBe("ONTOLOGY_GENERATION_STATUS_RUNNING");
+    expect(running).not.toHaveProperty("queueAhead");
+    expect((await get(renewals, second.id)).queueAhead).toBe(1);
+    // Lists never say it.
+    const listed = (await call("GET", `${renewals}/generations`)).body
+      .generations[0];
+    expect(listed.id).toBe(second.id);
+    expect(listed).not.toHaveProperty("queueAhead");
+    // One that ended is no longer ahead.
+    await call("POST", `${ws}/generations/${first.id}:cancel`, {});
+    expect((await get(renewals, second.id)).queueAhead).toBe(0);
+  });
+
   it("clears a retry's error when the generation is cancelled", async () => {
     Object.assign(config, { ontologyStepMs: 100, ontologyOutcome: "retry" });
     const g = (await call("POST", `${ws}:generate`, {})).body.generation;
