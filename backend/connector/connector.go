@@ -39,6 +39,14 @@ type Source struct {
 	// skips the key's format checks (and takes no Secret at all, to check
 	// settings alone), and the kind sends it as the OAuth token it is.
 	SignIn bool
+	// Renew, for a signed-in connector, is its token through the read,
+	// starting at Secret, which asks its host's broker for another once a
+	// provider rejects it: a token vended for a sync may run out before a
+	// long read does (HubSpot's live 30 minutes). Every copy of the Source
+	// shares it, so a client made after a renewal reads with the fresh
+	// token. Nil for a key a person entered, and wherever nothing vends
+	// tokens.
+	Renew *Renewal
 	// SlackApp is the workspace's install of Helix's Slack app a Slack
 	// connector reads through (SlackCredentialApp), set by the host for its
 	// sync and Test; nil for every other source.
@@ -423,7 +431,9 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
 		newDatabricksKind(endpoints.Databricks, guard),
 		&sapHanaKind{guard: guard},
-		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
+		// Salesforce runs a query for up to 120 seconds before it answers.
+		&salesforceKind{org: endpoints.Salesforce,
+			http: &http.Client{Transport: guard.Transport(), Timeout: salesforceTimeout, CheckRedirect: noRedirects}},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
 		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},

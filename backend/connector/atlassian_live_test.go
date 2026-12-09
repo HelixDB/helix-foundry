@@ -428,12 +428,14 @@ func TestAtlassianLive(t *testing.T) {
 				return false, fmt.Sprintf("documents %v", w.puts)
 			case pages[trashed.ID] != nil:
 				return false, fmt.Sprintf("trashed page in the change read: %v", pages[trashed.ID])
+			case !slices.Contains(w.log, fmt.Sprintf("delete pages map[page_id:%s]", trashed.ID)):
+				return false, fmt.Sprintf("the change read didn't delete the trashed page: %v", w.log)
 			}
 			checkLiveDocument(t, *doc)
 			return true, ""
 		})
 
-		// A deleted issue and a trashed page go at the reconcile's full read.
+		// A deleted issue goes at the reconcile's full read, and the trashed page stays gone.
 		live.must(t, http.StatusNoContent, http.MethodDelete, "/rest/api/3/issue/"+issue.ID, nil, nil)
 		issueGone = true
 		atlassianEventually(t, "the deletions in a full read", func() (bool, string) {
