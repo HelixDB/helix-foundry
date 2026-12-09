@@ -62,7 +62,8 @@ import { layout, type Listed } from "./data-files";
 //   holds the folders Sales (Deals under it) and Board in My Drive and the
 //   shared drive Legal (`googleFolders`): Only these Drive folders keeps
 //   the files of the folders named and those under them, and a folder id
-//   containing "denied" is one the user can't read, which fails the test. A
+//   containing "denied" is one the user can't read, which fails the test
+//   (a sync leaves it out and reads the rest, as google.go's does). A
 //   Databuddy key reads the websites web_acme and web_docs; one containing
 //   "nocustom" lacks website permission, so custom_events,
 //   custom_events_daily, custom_event_occurrences and profiles can't be
@@ -8086,9 +8087,12 @@ export function prepare(
 /**
  * Proves the credential and lists what it reads, as the kind's Discover
  * does. It may complete the settings (the PostHog project, the S3 region).
+ * `forSync` is a sync's discovery (the Source's ForSync), which skips what
+ * only a test checks.
  */
 export function discover(
   src: Source,
+  forSync = false,
 ): { discovery: ConnectorDiscovery; settings: ConnectorConfig } | SourceError {
   const s = src.settings;
   if ("s3" in s) return discoverS3(src, s.s3);
@@ -8344,11 +8348,12 @@ export function discover(
       return refused(
         `Google has no user ${subject}, or the service account may not act as them; check the email`,
       );
-    // A Drive folder whose id contains "denied" is one the user can't read.
+    // A Drive folder whose id contains "denied" is one the user can't read:
+    // a test refuses it, and a sync reads the others.
     const denied = s.google.driveFolders?.folderIds?.find((id) =>
       id.includes("denied"),
     );
-    if (denied)
+    if (denied && !forSync)
       return refused(
         src.signIn
           ? `this sign-in cannot read Drive folder ${denied} as the signed-in user; check its id and that it is shared with them`
@@ -8604,7 +8609,7 @@ export function syncTables(
     captures: readonly ("cursor" | "log")[];
   } = { tables: new Set(), captures: [] },
 ): SyncedSnapshot[] | SyncFailure | SyncPartial {
-  const found = discover(src);
+  const found = discover(src, true);
   if ("code" in found)
     return {
       error: found.message,

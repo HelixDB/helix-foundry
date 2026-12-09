@@ -6,7 +6,11 @@ import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
 import { layout, type Listed } from "../../mock/routes/data-files";
-import { documentStreams, keyHint } from "../../mock/routes/data-sources";
+import {
+  documentStreams,
+  keyHint,
+  syncTables,
+} from "../../mock/routes/data-sources";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Data routes behave as the WFE's connector and sync RPCs
@@ -1662,6 +1666,21 @@ describe("testing and creating", () => {
     expect(folders(["1AbC", "1deniedXyz"])).toBe(
       "this service account cannot read Drive folder 1deniedXyz as ada@example.com; check its id and that it is shared with them",
     );
+    // A sync reads on without it: a folder gone since the test fails
+    // neither Drive's other folders nor Calendar and the Directory.
+    const synced = syncTables({
+      kind: "google",
+      settings: {
+        google: {
+          serviceAccountKey: "",
+          subject,
+          driveFolders: { folderIds: ["1AbC", "1deniedXyz"] },
+        },
+      },
+      secret: googleKey(),
+      workspaceId: "ws_acme",
+    });
+    expect("error" in synced ? synced.error : "").toBe("");
     // Trimmed, each once, and given back.
     const scoped = ok<any>(
       call("POST", `${base()}/connectors:test`, {
