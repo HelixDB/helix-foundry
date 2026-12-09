@@ -1,0 +1,685 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
+import type * as wfe from "@/shared/wfe";
+import type { ConnectionForm, CredentialKind } from "@/web/areas/data/model";
+
+// The setup guides as they render: every link to a vendor's page opens in a
+// new tab that can't reach this one, steps link the exact page (filled in from
+// the form where its address takes the customer's own project, region or
+// ID), and each guide's copy says what the vendor and Helix need today.
+
+afterEach(() => vi.unstubAllEnvs());
+
+// The form of a kind: its own variant, or the database form it shares.
+type FormOf<K extends CredentialKind> = ConnectionForm extends infer F
+  ? F extends { kind: infer FK }
+    ? K extends FK
+      ? F
+      : never
+    : never
+  : never;
+
+async function load() {
+  vi.resetModules();
+  vi.stubEnv("NEXT_PUBLIC_HELIX_EGRESS_IPS", "192.0.2.10");
+  vi.stubEnv("NEXT_PUBLIC_HELIX_EVENTS_URL", "https://ingest.example.com");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { QueryClient, QueryClientProvider } = await import(
+    "@tanstack/react-query"
+  );
+  const { WorkspaceContext } = await import("@/web/ui");
+  const guides = await import("@/web/areas/data/connection-guides");
+  const model = await import("@/web/areas/data/model");
+  const { isSignInKind } = await import("@/web/areas/data/sign-ins");
+  const { GatewaySetup } = await import("@/web/areas/data/gateway-source");
+  const { S3Fields } = await import("@/web/areas/data/connection-s3");
+  const { RedshiftFields } = await import(
+    "@/web/areas/data/connection-redshift"
+  );
+  const html = (el: ReactElement) =>
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(
+          WorkspaceContext.Provider,
+          {
+            value: {
+              id: "ws_1",
+              slug: "acme",
+              name: "Acme",
+              role: "owner",
+              user: { id: "usr_1", name: "Ada", email: "ada@example.com" },
+              onboarding: false,
+              grantee: false,
+              granted: [],
+              partial: [],
+              workflows: true,
+              notify: () => {},
+            },
+          },
+          el,
+        ),
+      ),
+    );
+  const guide = (
+    form: ConnectionForm,
+    provider?: Parameters<typeof guides.ConnectionGuide>[0]["provider"],
+  ) => html(createElement(guides.ConnectionGuide, { form, provider }));
+  const form = <K extends CredentialKind>(
+    kind: K,
+    patch: Partial<FormOf<K>> = {},
+  ) => ({ ...model.emptyForm(kind), ...patch }) as FormOf<K>;
+  return {
+    createElement,
+    html,
+    guide,
+    form,
+    guides,
+    model,
+    signInKinds: model.KINDS.filter(isSignInKind),
+    GatewaySetup,
+    S3Fields,
+    RedshiftFields,
+  };
+}
+
+// Every <a> in the markup, with its attributes.
+const links = (markup: string) =>
+  [...markup.matchAll(/<a ([^>]*)>(.*?)<\/a>/g)].map(([, attrs, text]) => ({
+    href: /href="([^"]*)"/.exec(attrs!)?.[1]?.replace(/&amp;/g, "&") ?? "",
+    target: /target="([^"]*)"/.exec(attrs!)?.[1],
+    rel: /rel="([^"]*)"/.exec(attrs!)?.[1],
+    text: text!.replace(/<[^>]+>/g, ""),
+  }));
+const hrefs = (markup: string) => links(markup).map((l) => l.href);
+// The markup's text, entities decoded, tags dropped.
+const text = (markup: string) =>
+  markup
+    .replace(/<[^>]+>/g, "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+
+describe("every guide's links", () => {
+  it("open in a new tab with noopener noreferrer, to an https page", async () => {
+    const t = await load();
+    const pages: string[] = [];
+    for (const kind of t.model.KINDS)
+      if (kind !== "events" && kind !== "sharepoint_server")
+        pages.push(t.guide(t.model.emptyForm(kind)));
+    for (const provider of Object.keys(
+      t.model.DATABASE_PROVIDERS,
+    ) as (keyof typeof t.model.DATABASE_PROVIDERS)[])
+      for (const kind of t.model.DATABASE_PROVIDERS[provider].kinds)
+        for (const cdc of [false, true])
+          pages.push(t.guide(t.form(kind, { cdc }), provider));
+    for (const kind of t.signInKinds)
+      pages.push(
+        t.html(
+          t.createElement(t.guides.SignInGuide, {
+            kind,
+            installUrl:
+              "https://github.com/apps/helix-foundry/installations/new",
+          }),
+        ),
+      );
+    pages.push(
+      t.html(t.createElement(t.guides.TeamsGuide, { clientId: "" })),
+      t.guide(
+        t.form("microsoft365", { sites: "contoso.sharepoint.com/sites/x" }),
+      ),
+      t.guide(t.form("postgres", { cdc: true })),
+      t.guide(t.form("mysql", { cdc: true })),
+      t.guide(t.form("mysql", { host: "aws.connect.psdb.cloud" })),
+      t.guide(t.form("sqlserver", { host: "acme.database.windows.net" })),
+    );
+    const all = pages.flatMap(links);
+    expect(all.length).toBeGreaterThan(100);
+    for (const l of all) {
+      expect(l, l.href).toMatchObject({
+        target: "_blank",
+        rel: "noopener noreferrer",
+      });
+      expect(l.href, l.text).toMatch(/^https:\/\/[^\s<>]+$/);
+    }
+  });
+});
+
+describe("SaaS guides", () => {
+  it("Stripe names every permission a sync reads, by its id", async () => {
+    const t = await load();
+    const out = text(t.guide(t.form("stripe")));
+    for (const id of [
+      "customer_read",
+      "product_read",
+      "plan_read",
+      "coupon_read",
+      "promotion_code_read",
+      "subscription_read",
+      "invoice_read",
+      "charge_read",
+      "payment_intent_read",
+      "dispute_read",
+      "payout_read",
+      "balance_read",
+      "event_read",
+    ])
+      expect(out).toContain(id);
+  });
+
+  it("PostHog asks for the group scope", async () => {
+    const t = await load();
+    expect(text(t.guide(t.form("posthog")))).toContain("group:read");
+  });
+
+  it("GitHub opens a filled-in fine-grained token for a year, and says SSO's step", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("github", { repos: "acme/api\nacme/web" }));
+    const token = new URL(
+      hrefs(markup).find((h) => h.includes("personal-access-tokens/new"))!,
+    );
+    expect(Object.fromEntries(token.searchParams)).toMatchObject({
+      target_name: "acme",
+      expires_in: "366",
+      issues: "read",
+      pull_requests: "read",
+    });
+    expect(hrefs(markup)).toContain(
+      "https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on",
+    );
+    expect(text(markup)).toContain("GitHub’s default is 30");
+    // With no repository yet, the token names no owner.
+    const blank = new URL(
+      hrefs(t.guide(t.form("github"))).find((h) =>
+        h.includes("personal-access-tokens/new"),
+      )!,
+    );
+    expect(blank.searchParams.has("target_name")).toBe(false);
+  });
+
+  it("Linear says the key's access and where admins allow member keys", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("linear"));
+    expect(text(markup)).toContain("Member API keys");
+    expect(text(markup)).toContain("Read");
+    expect(hrefs(markup)).toContain("https://linear.app/docs/api-and-webhooks");
+  });
+
+  it("Databuddy links its API keys", async () => {
+    const t = await load();
+    expect(hrefs(t.guide(t.form("databuddy")))).toContain(
+      "https://app.databuddy.cc/organizations/settings#api-keys",
+    );
+  });
+
+  it("HubSpot offers a service key, not a new private app", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("hubspot"));
+    expect(hrefs(markup).some((h) => h.includes("private-apps"))).toBe(false);
+    expect(hrefs(markup)).toContain(
+      "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys",
+    );
+    expect(text(markup)).toContain("no longer creates private apps");
+  });
+
+  it("Granola offers a workspace key first, linking both keys' pages", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("granola"));
+    expect(hrefs(markup)).toEqual(
+      expect.arrayContaining([
+        "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fworkspace-api-keys",
+        "https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fapi-keys",
+      ]),
+    );
+    expect(text(markup)).toContain("Workspace API keys");
+  });
+
+  it("Slack's app is made from a manifest with the scopes a sync reads", async () => {
+    const t = await load();
+    const manifest = hrefs(t.guide(t.form("slack"))).find((h) =>
+      h.startsWith("https://api.slack.com/apps?new_app=1&manifest_json="),
+    )!;
+    const json = JSON.parse(
+      new URL(manifest).searchParams.get("manifest_json")!,
+    ) as { oauth_config: { scopes: { bot: string[] } } };
+    expect(json.oauth_config.scopes.bot).toEqual([
+      "channels:read",
+      "channels:history",
+      "groups:read",
+      "groups:history",
+      "users:read",
+      "users:read.email",
+    ]);
+  });
+
+  it("Notion goes through its developer portal's connections", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("notion"));
+    expect(hrefs(markup)).toContain(
+      "https://app.notion.com/developers/connections",
+    );
+    expect(text(markup)).toContain("User information with email addresses");
+  });
+
+  it("Google links the create page, each API and delegation, with the key's client ID", async () => {
+    const t = await load();
+    const markup = t.guide(
+      t.form("google", {
+        serviceAccountKey: JSON.stringify({
+          type: "service_account",
+          client_id: "112233445566778899",
+        }),
+      }),
+    );
+    expect(hrefs(markup)).toEqual(
+      expect.arrayContaining([
+        "https://console.cloud.google.com/projectselector/iam-admin/serviceaccounts/create",
+        "https://console.cloud.google.com/flows/enableapi?apiid=drive.googleapis.com",
+        "https://console.cloud.google.com/flows/enableapi?apiid=calendar-json.googleapis.com",
+        "https://console.cloud.google.com/flows/enableapi?apiid=admin.googleapis.com",
+        "https://admin.google.com/ac/owl/domainwidedelegation",
+      ]),
+    );
+    expect(text(markup)).toContain("112233445566778899");
+  });
+
+  it("Atlassian links the global permissions and token policy docs", async () => {
+    const t = await load();
+    expect(hrefs(t.guide(t.form("atlassian")))).toEqual(
+      expect.arrayContaining([
+        "https://support.atlassian.com/jira-cloud-administration/docs/view-grant-revoke-global-permissions-in-jira/",
+        "https://support.atlassian.com/security-and-access-policies/docs/set-api-token-access",
+      ]),
+    );
+  });
+});
+
+describe("Microsoft guides", () => {
+  it("asks for Sites.Selected with a site grant when sites are listed, and Files.Read.All only for OneDrive", async () => {
+    const t = await load();
+    const all = text(t.guide(t.form("microsoft365")));
+    expect(all).toContain("Sites.Read.All");
+    expect(all).not.toContain("Files.Read.All");
+
+    const selected = t.guide(
+      t.form("microsoft365", {
+        sites: "contoso.sharepoint.com/sites/sales",
+        clientId: "11111111-2222-3333-4444-555555555555",
+      }),
+    );
+    const out = text(selected);
+    expect(out).toContain("Sites.Selected");
+    expect(out).toContain("/sites/{site-id}/permissions");
+    expect(out).toContain('"id": "11111111-2222-3333-4444-555555555555"');
+    expect(hrefs(selected)).toContain(
+      "https://learn.microsoft.com/en-us/graph/api/site-post-permissions?view=graph-rest-1.0",
+    );
+
+    const onedrive = text(
+      t.guide(
+        t.form("microsoft365", {
+          sites: "contoso.sharepoint.com/sites/sales",
+          oneDrive: true,
+        }),
+      ),
+    );
+    expect(onedrive).toContain("Files.Read.All");
+  });
+
+  it("Teams says when a group owner's consent is blocked", async () => {
+    const t = await load();
+    const markup = t.html(
+      t.createElement(t.guides.TeamsGuide, { clientId: "" }),
+    );
+    expect(hrefs(markup)).toContain(
+      "https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/rsc/resource-specific-consent",
+    );
+  });
+
+  it("Power BI links each workspace typed and says to rotate the secret", async () => {
+    const t = await load();
+    const markup = t.guide(
+      t.form("powerbi", {
+        workspaces:
+          "https://app.powerbi.com/groups/AAAAAAAA-1111-2222-3333-444444444444/list",
+      }),
+    );
+    expect(hrefs(markup)).toContain(
+      "https://app.powerbi.com/groups/aaaaaaaa-1111-2222-3333-444444444444/list",
+    );
+    expect(text(markup)).toContain("Before it expires");
+  });
+
+  it("the SharePoint gateway allows Graph's sign-in host and its national clouds", async () => {
+    const t = await load();
+    const markup = t.html(
+      t.createElement(t.GatewaySetup, {
+        source: { id: "con_1", name: "SharePoint" } as wfe.Connector,
+      }),
+    );
+    const out = text(markup);
+    expect(out).toContain("login.microsoftonline.com");
+    expect(out).toContain("graph.microsoft.com");
+    expect(out).toContain("login.microsoftonline.us");
+    expect(hrefs(markup)).toContain(
+      "https://learn.microsoft.com/en-us/graph/deployments",
+    );
+    for (const l of links(markup))
+      expect(l).toMatchObject({ target: "_blank", rel: "noopener noreferrer" });
+  });
+});
+
+describe("database guides", () => {
+  it("PostgreSQL grants later tables too, in the form's schema", async () => {
+    const t = await load();
+    const out = text(
+      t.guide(t.form("postgres", { database: "shop", schema: "sales" })),
+    );
+    expect(out).toContain(
+      "GRANT CONNECT ON DATABASE shop TO foundry_readonly;",
+    );
+    expect(out).toContain(
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA sales GRANT SELECT ON TABLES TO foundry_readonly;",
+    );
+    expect(out).not.toContain("CREATE PUBLICATION");
+  });
+
+  it("PostgreSQL's change data capture says the log, the grant and the publication", async () => {
+    const t = await load();
+    const out = text(
+      t.guide(t.form("postgres", { cdc: true, publication: "orders_pub" })),
+    );
+    expect(out).toContain("wal_level = logical");
+    expect(out).toContain("ALTER ROLE foundry_readonly WITH REPLICATION;");
+    expect(out).toContain("CREATE PUBLICATION orders_pub FOR TABLE public.");
+    expect(out).toContain("max_slot_wal_keep_size");
+  });
+
+  it("MySQL's change data capture grants the binary log", async () => {
+    const t = await load();
+    expect(text(t.guide(t.form("mysql")))).not.toContain("REPLICATION");
+    const out = text(t.guide(t.form("mysql", { cdc: true, database: "shop" })));
+    expect(out).toContain("GRANT SELECT ON shop.* TO 'foundry'@'%';");
+    expect(out).toContain(
+      "GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'foundry'@'%';",
+    );
+    expect(out).toContain("binlog_row_image = FULL");
+  });
+
+  it("PlanetScale makes a read-only password in its dashboard, not a user in SQL", async () => {
+    const t = await load();
+    const markup = t.guide(
+      t.form("mysql", { host: "aws.connect.psdb.cloud", cdc: true }),
+    );
+    expect(text(markup)).not.toContain("CREATE USER");
+    expect(text(markup)).toContain("Read-only");
+    expect(text(markup)).toContain("Create password");
+    expect(hrefs(markup)).toContain(
+      "https://planetscale.com/docs/vitess/connecting/connection-strings",
+    );
+  });
+
+  it("Azure SQL Database makes a contained user, with no USE", async () => {
+    const t = await load();
+    const azure = text(
+      t.guide(t.form("sqlserver", { host: "acme.database.windows.net" })),
+    );
+    expect(azure).toContain(
+      "CREATE USER foundry_readonly WITH PASSWORD = 'Choose-a-passw0rd';",
+    );
+    expect(azure).not.toMatch(/\bUSE /);
+    expect(azure).toContain("GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;");
+    const own = text(
+      t.guide(
+        t.form("sqlserver", { host: "sql.example.com", database: "sales" }),
+      ),
+    );
+    expect(own).toContain("USE sales;");
+    expect(own).toContain("CREATE LOGIN foundry_readonly");
+  });
+
+  it("Supabase's change data capture uses the direct connection, not the pooler", async () => {
+    const t = await load();
+    const pooled = text(t.guide(t.form("postgres"), "supabase"));
+    expect(pooled).toContain("Session pooler");
+    const direct = t.guide(t.form("postgres", { cdc: true }), "supabase");
+    expect(text(direct)).toContain("Direct connection");
+    expect(text(direct)).not.toContain("Session pooler");
+    expect(text(direct)).toContain("GRANT CONNECT ON DATABASE postgres");
+    expect(hrefs(direct)).toContain(
+      "https://supabase.com/docs/guides/database/postgres/setup-replication-external",
+    );
+  });
+
+  it("Neon turns logical replication on in its settings", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("postgres", { cdc: true }), "neon");
+    expect(text(markup)).toContain("Logical replication");
+    expect(text(markup)).toContain("GRANT CONNECT ON DATABASE neondb");
+    expect(hrefs(markup)).toContain(
+      "https://neon.com/docs/guides/logical-replication-neon",
+    );
+  });
+
+  it("RDS sets its parameter for PostgreSQL and the binlog's retention for MySQL", async () => {
+    const t = await load();
+    const pg = t.guide(t.form("postgres", { cdc: true }), "rds");
+    expect(text(pg)).toContain("rds.logical_replication");
+    expect(text(pg)).toContain("GRANT rds_replication TO foundry_readonly;");
+    const my = text(t.guide(t.form("mysql", { cdc: true }), "rds"));
+    expect(my).toContain("binlog retention hours");
+    expect(my).toContain("only the writer keeps the log");
+    expect(my).not.toContain("either reads the same data");
+  });
+
+  it("Cloud SQL sets its flag, or point-in-time recovery, and links its engine's CA docs", async () => {
+    const t = await load();
+    expect(
+      text(t.guide(t.form("postgres", { cdc: true }), "cloudsql")),
+    ).toContain("cloudsql.logical_decoding");
+    const my = t.guide(t.form("mysql", { cdc: true }), "cloudsql");
+    expect(hrefs(my)).toEqual(
+      expect.arrayContaining([
+        "https://docs.cloud.google.com/sql/docs/mysql/backup-recovery/configure-pitr",
+        "https://docs.cloud.google.com/sql/docs/mysql/customer-managed-ca",
+        "https://docs.cloud.google.com/sql/docs/mysql/custom-dns-name",
+      ]),
+    );
+  });
+
+  it("Azure Database sets its server parameters", async () => {
+    const t = await load();
+    expect(
+      hrefs(t.guide(t.form("postgres", { cdc: true }), "azure")),
+    ).toContain(
+      "https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/concepts-logical",
+    );
+    expect(text(t.guide(t.form("mysql", { cdc: true }), "azure"))).toContain(
+      "binlog_expire_logs_seconds",
+    );
+  });
+
+  it("MongoDB says change streams are Max's, and links Atlas's pages", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("mongodb"));
+    expect(text(markup)).toContain("On Foundry Max");
+    expect(text(markup)).toContain("On Pro");
+    expect(
+      hrefs(markup).filter((h) =>
+        h.startsWith("https://cloud.mongodb.com/go?l="),
+      ),
+    ).toHaveLength(3);
+  });
+
+  it("Snowflake grants dynamic and Iceberg tables, and says where the account is", async () => {
+    const t = await load();
+    const out = text(t.guide(t.form("snowflake")));
+    expect(out).toContain(
+      "GRANT SELECT ON FUTURE DYNAMIC TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;",
+    );
+    expect(out).toContain(
+      "GRANT SELECT ON ALL ICEBERG TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;",
+    );
+    expect(out).toContain("View account details");
+  });
+
+  it("Oracle grants READ, not SELECT", async () => {
+    const t = await load();
+    const out = text(t.guide(t.form("oracle")));
+    expect(out).toContain("GRANT READ ANY TABLE ON SCHEMA app TO foundry;");
+    expect(out).toContain(`'GRANT READ ON APP."'`);
+    expect(out).not.toContain("GRANT SELECT");
+  });
+
+  it("SAP HANA grants an HDI container's schema through its API, and says the cursor's time", async () => {
+    const t = await load();
+    const out = text(t.guide(t.form("sap_hana")));
+    expect(out).toContain("GRANT_CONTAINER_SCHEMA_PRIVILEGES");
+    expect(out).toContain("in the server’s time or UTC");
+  });
+
+  it("BigQuery's links open the project, and name the managed key policy", async () => {
+    const t = await load();
+    const markup = t.guide(
+      t.form("bigquery", {
+        serviceAccountKey: JSON.stringify({ project_id: "acme-data" }),
+      }),
+    );
+    expect(hrefs(markup)).toEqual(
+      expect.arrayContaining([
+        "https://console.cloud.google.com/iam-admin/serviceaccounts/create?project=acme-data",
+        "https://console.cloud.google.com/bigquery?project=acme-data",
+        "https://console.cloud.google.com/iam-admin/serviceaccounts?project=acme-data",
+        "https://console.cloud.google.com/apis/library/bigquery.googleapis.com?project=acme-data",
+      ]),
+    );
+    expect(text(markup)).toContain(
+      "iam.managed.disableServiceAccountKeyCreation",
+    );
+    // A project typed wins over the key's.
+    expect(hrefs(t.guide(t.form("bigquery", { project: "other" })))).toContain(
+      "https://console.cloud.google.com/bigquery?project=other",
+    );
+  });
+
+  it("ClickHouse links its console and IP filters", async () => {
+    const t = await load();
+    expect(hrefs(t.guide(t.form("clickhouse")))).toEqual(
+      expect.arrayContaining([
+        "https://console.clickhouse.cloud",
+        "https://clickhouse.com/docs/cloud/security/setting-ip-filters",
+      ]),
+    );
+  });
+
+  it("Redshift says a cursor holds UTC and links the region's query editor", async () => {
+    const t = await load();
+    const markup = t.guide(
+      t.form("redshift", {
+        host: "acme.c7tj4example.eu-west-2.redshift.amazonaws.com",
+      }),
+    );
+    expect(text(markup)).toContain("must hold UTC");
+    expect(hrefs(markup)).toContain(
+      "https://eu-west-2.console.aws.amazon.com/sqlworkbench/home",
+    );
+  });
+
+  it("Databricks grants each catalog the form names", async () => {
+    const t = await load();
+    const out = text(
+      t.guide(t.form("databricks", { catalogs: "sales, `ops`\nsales" })),
+    );
+    expect(out).toContain("GRANT SELECT ON CATALOG `sales` TO");
+    expect(out).toContain("GRANT USE CATALOG ON CATALOG `ops` TO");
+    expect(out).not.toContain("CATALOG `main`");
+    expect(out.match(/GRANT SELECT ON CATALOG `sales`/g)).toHaveLength(1);
+    expect(text(t.guide(t.form("databricks")))).toContain(
+      "GRANT SELECT ON CATALOG `main` TO",
+    );
+  });
+
+  it("S3 says which tables read only new files, its limits and archived files", async () => {
+    const t = await load();
+    const out = text(t.guide(t.form("s3")));
+    expect(out).not.toContain("every sync reads them all again");
+    expect(out).toContain("reads only its new files");
+    expect(out).toContain("10,000 files and 200 tables");
+    expect(out).toContain("Glacier");
+  });
+});
+
+describe("IAM steps", () => {
+  const setup = {
+    principalArn: "arn:aws:iam::111122223333:role/foundry-connector",
+    externalId: "ext-123",
+  };
+  // Where the inline policy goes: on the role's (or user's) Permissions tab
+  // once it exists, not in Create role's Add permissions, which only attaches
+  // managed policies.
+  const inline = "Add permissions › Create inline policy › JSON";
+
+  it("S3's role is created with the trust policy, then given its inline policy", async () => {
+    const t = await load();
+    const markup = t.html(
+      t.createElement(t.S3Fields, {
+        form: t.form("s3", { access: "role", bucket: "acme-data" }),
+        setup,
+        editing: false,
+        storedKey: false,
+        onChange: () => {},
+      }),
+    );
+    const out = text(markup);
+    expect(out).toContain("Roles › Create role");
+    expect(out).toContain("create the role with no permissions");
+    expect(out).toContain(`On the role’s Permissions tab, click ${inline}`);
+    expect(hrefs(markup)).toContain("https://console.aws.amazon.com/iam/");
+    for (const l of links(markup))
+      expect(l).toMatchObject({ target: "_blank", rel: "noopener noreferrer" });
+  });
+
+  it("S3's IAM user gets its inline policy, then an access key, where IAM has them", async () => {
+    const t = await load();
+    const out = text(
+      t.html(
+        t.createElement(t.S3Fields, {
+          form: t.form("s3", { access: "keys", bucket: "acme-data" }),
+          setup,
+          editing: false,
+          storedKey: false,
+          onChange: () => {},
+        }),
+      ),
+    );
+    expect(out).toContain("Users › Create user");
+    expect(out).toContain(inline);
+    expect(out).toContain("Security credentials tab, click Create access key");
+    expect(out).toContain("Third-party service");
+  });
+
+  it("Redshift's role gets its inline policy once created", async () => {
+    const t = await load();
+    const markup = t.html(
+      t.createElement(t.RedshiftFields, {
+        form: t.form("redshift", {
+          access: "role",
+          host: "acme.c7tj4example.eu-west-2.redshift.amazonaws.com",
+        }),
+        setup,
+        editing: false,
+        storedPassword: false,
+        keyFocus: {},
+        onChange: () => {},
+      }),
+    );
+    expect(text(markup)).toContain(
+      `On the role’s Permissions tab, click ${inline}`,
+    );
+    expect(hrefs(markup)).toContain("https://console.aws.amazon.com/iam/");
+  });
+});
