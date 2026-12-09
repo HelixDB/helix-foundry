@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 
 	"github.com/helixdb/helix-foundry/backend/document"
@@ -348,10 +349,20 @@ func (s *Service) PrepareFoundryOperation(
 	if err != nil {
 		return confirmationOutput{}, 0, FoundryError(err)
 	}
-	return confirmationOutput{
+	out := confirmationOutput{
 		ConfirmationID: prepared.ID, ConfirmationToken: prepared.Token, PayloadHash: payloadHash,
 		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano),
-	}, 1, nil
+	}
+	if noted, ok := operation.(notedOperation); ok {
+		out.Note = noted.note(ctx, s)
+	}
+	return out, 1, nil
+}
+
+// notedOperation is an operation whose confirmation tells the user something before they run
+// it: read when it is prepared, never when it runs.
+type notedOperation interface {
+	note(ctx context.Context, s *Service) string
 }
 
 func (s *Service) ExecuteFoundryOperation(
@@ -1068,6 +1079,60 @@ type SetCurrentVersionOperation struct {
 }
 
 func (o SetCurrentVersionOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// maxNotedItems is how many items a note names; the rest it counts.
+const maxNotedItems = 30
+
+// note names what the version lacks that the expected current version defines, which new loads
+// stop writing once it is current: nothing when nothing is current, when either can't be read
+// or the two can't be compared (ontologyagent.VersionDefinitionChanges), or when it lacks
+// nothing.
+func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string {
+	if o.payload.ExpectedCurrentVersionID == "" || o.payload.ExpectedCurrentVersionID == o.payload.VersionID {
+		return ""
+	}
+	read := func(id string) *foundryv1.OntologyVersion {
+		response, err := s.Foundry.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{
+			WorkspaceId: o.req.GetWorkspaceId(), OntologyId: o.req.GetOntologyId(), Id: id,
+		})
+		if err != nil {
+			return nil
+		}
+		return response.GetVersion()
+	}
+	next, current := read(o.payload.VersionID), read(o.payload.ExpectedCurrentVersionID)
+	if next == nil || current == nil {
+		return ""
+	}
+	changes, ok := ontologyagent.VersionDefinitionChanges(storedVersion(current), storedVersion(next))
+	if !ok || len(changes.Removed) == 0 {
+		return ""
+	}
+	removed := changes.Removed
+	words := make([]string, 0, min(len(removed), maxNotedItems)+1)
+	for _, item := range removed[:min(len(removed), maxNotedItems)] {
+		words = append(words, item.Words())
+	}
+	if rest := len(removed) - len(words); rest > 0 {
+		words = append(words, fmt.Sprintf("%d more", rest))
+	}
+	things := "1 thing"
+	if len(removed) > 1 {
+		things = fmt.Sprintf("%d things", len(removed))
+	}
+	return fmt.Sprintf("Version %d lacks %s that version %d, the current version, defines: %s. "+
+		"Once it is current, new loads no longer write them. Tell the user before they run it; to keep them, keep version %d current "+
+		"(a new generation builds on the current version).",
+		next.GetVersion(), things, current.GetVersion(), andJoin(words), current.GetVersion())
+}
+
+// andJoin is words as a list: "a", "a and b", "a, b and c".
+func andJoin(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
 func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SetCurrentOntologyVersion(ctx, o.req)
 	if err != nil {
