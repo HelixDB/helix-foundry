@@ -60,20 +60,36 @@ func (k *m365Kind) Start(ctx context.Context, src Source, tables []Table) (Start
 		if err != nil {
 			return Start{}, err
 		}
+		// A drive whose changes Graph refuses, or an admin locked, is one
+		// the full read leaves out too: the cursor holds none of it.
+		skipping := m365Skipping{what: "drives"}
 		for _, d := range drives {
-			link, err := c.pages(ctx, "/drives/"+m365Escape(d.ID)+"/root/delta?token=latest", "the files of drive "+d.ID, m365FilesPermission,
-				func(json.RawMessage) error { return nil })
+			link, err := c.latest(ctx, d)
 			switch {
+			case skipping.skip(err):
 			case err != nil:
 				return Start{}, err
-			case link == "":
-				return Start{}, fmt.Errorf("microsoft365 drive %s: the latest delta has no link", d.ID)
+			default:
+				cursor.Drives[d.ID] = link
 			}
-			cursor.Drives[d.ID] = link
+		}
+		if err := skipping.done(ctx, len(drives)); err != nil {
+			return Start{}, err
 		}
 	}
 	b, err := json.Marshal(cursor)
 	return Start{Cursor: b}, err
+}
+
+// latest is drive's delta link as of now: a delta query with token=latest
+// answers its link and no items.
+func (c *m365Client) latest(ctx context.Context, d m365Drive) (string, error) {
+	link, err := c.pages(ctx, "/drives/"+m365Escape(d.ID)+"/root/delta?token=latest", "the files of drive "+d.ID, m365FilesPermission,
+		func(json.RawMessage) error { return nil })
+	if err == nil && link == "" {
+		return "", fmt.Errorf("microsoft365 drive %s: the latest delta has no link", d.ID)
+	}
+	return link, err
 }
 
 // allDrives lists the drives a full read lists: each site's document
@@ -104,7 +120,7 @@ func (c *m365Client) allDrives(ctx context.Context) ([]m365Drive, error) {
 //
 // The cursor expires, and every table is read in full, when it was taken
 // under other settings, or without the Teams tables it is now asked for, when the drives changed (a site, library or OneDrive
-// added or gone: a full read lists them as they are), when Graph no longer
+// added or gone, or one that Graph now refuses or an admin locked: a full read lists them as they are), when Graph no longer
 // takes a delta link (410 Gone, resyncRequired), and when a folder is
 // deleted, whose items' deletions Graph may not report one by one.
 //
@@ -145,16 +161,28 @@ func (k *m365Kind) Changes(ctx context.Context, src Source, tables []Table, curs
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, len(drives))
-	for i, d := range drives {
-		ids[i] = d.ID
+	// A drive the cursor lacks is new, unless Start left it out as one
+	// whose changes are unreadable, and still is.
+	var followed []m365Drive
+	for _, d := range drives {
+		if _, held := prev.Drives[d.ID]; held {
+			followed = append(followed, d)
+			continue
+		}
+		switch _, err := c.latest(ctx, d); {
+		case m365Unreadable(err):
+		case err != nil:
+			return nil, err
+		default:
+			return nil, fmt.Errorf("the tenant's drives changed since the cursor: %w", ErrCursorExpired)
+		}
 	}
-	if !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(maps.Keys(prev.Drives))) {
+	if len(followed) != len(prev.Drives) {
 		return nil, fmt.Errorf("the tenant's drives changed since the cursor: %w", ErrCursorExpired)
 	}
 	// pending are the documents to offer, by file id, as last shown.
 	pending := map[string][]m365Doc{}
-	for _, drive := range drives {
+	for _, drive := range followed {
 		if next.Drives[drive.ID], err = c.driveChanges(ctx, drive, prev.Drives[drive.ID], w, pending); err != nil {
 			return nil, err
 		}
@@ -193,7 +221,8 @@ func (c *m365Client) driveChanges(ctx context.Context, drive m365Drive, link str
 		return nil
 	})
 	switch {
-	case errors.Is(err, errM365DeltaGone), errors.Is(err, errM365Gone):
+	// A drive refused or locked since: the full read leaves it out.
+	case errors.Is(err, errM365DeltaGone), errors.Is(err, errM365Gone), m365Unreadable(err):
 		return "", fmt.Errorf("microsoft365 drive %s: %w", drive.ID, ErrCursorExpired)
 	case err != nil:
 		return "", err

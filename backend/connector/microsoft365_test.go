@@ -582,6 +582,25 @@ func TestMicrosoft365Tokens(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	// An app whose permissions were added but never consented to gets a
+	// token without roles, which Graph refuses on every call.
+	t.Run("a token without roles asks for admin consent", func(t *testing.T) {
+		f := &m365Fake{}
+		k := m365At(t, f)
+		m365Tenant(f)
+		noRoles := func(*http.Request) m365Reply {
+			return m365Reply{status: http.StatusUnauthorized,
+				body: `{"error":{"code":"InvalidAuthenticationToken","message":"Either scp or roles claim need to be present in the token."}}`}
+		}
+		for path := range f.routes {
+			f.routes[path] = noRoles
+		}
+		_, err := k.Discover(context.Background(), m365Source(false))
+		if msg := m365Refusal(err); !strings.Contains(msg, "no Microsoft Graph application permission with admin consent") ||
+			!strings.Contains(msg, "Grant admin consent") {
+			t.Fatalf("err = %v", err)
+		}
+	})
 }
 
 func TestMicrosoft365RateLimits(t *testing.T) {
@@ -843,6 +862,101 @@ func TestMicrosoft365Sync(t *testing.T) {
 		docs = &googleDocs{}
 		if _, err := m365Sync(t, k, m365Source(true), docs, "files"); err != nil || !slices.Equal(docs.drops, []string{"b!sales:i-docx"}) {
 			t.Fatalf("drops = %v, %v", docs.drops, err)
+		}
+	})
+}
+
+// A OneDrive restricted to a group (403), or a site or library an admin
+// locked (423), is left out of the read, so one can't fail every sync;
+// only when every one is refused does the read fail, for the permission.
+func TestMicrosoft365UnreadableDrives(t *testing.T) {
+	const site2 = "contoso.sharepoint.com,33333333-3333-3333-3333-333333333333,44444444-4444-4444-4444-444444444444"
+	// tenant is m365Tenant with a second site, Legal, that an admin locked:
+	// its libraries and lists answer 423.
+	tenant := func(f *m365Fake) {
+		m365Tenant(f)
+		f.routes["/sites/getAllSites"] = m365OK(`{"value":[{"id":"` + m365TestSite + `","displayName":"Sales"},{"id":"` + site2 + `","displayName":"Legal"}]}`)
+		f.routes["/sites/"+site2+"/drives"] = m365Fail(http.StatusLocked, "resourceLocked")
+		f.routes["/sites/"+site2+"/lists"] = m365Fail(http.StatusLocked, "resourceLocked")
+	}
+	fileIDs := func(sinks map[string]*rowSink) []string {
+		var ids []string
+		for _, row := range sinks["files"].rows {
+			ids = append(ids, row["file_id"].(string))
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	t.Run("one left out", func(t *testing.T) {
+		f := &m365Fake{}
+		k := m365At(t, f)
+		tenant(f)
+		f.routes["/users/u2/drive"] = m365Fail(http.StatusForbidden, "accessDenied")
+		f.routes["/drives/b!sales/root/delta"] = m365Fail(http.StatusLocked, "resourceLocked")
+		skipped := testutil.ToFloat64(m365DrivesSkipped)
+		docs := &googleDocs{}
+		sinks, err := m365Sync(t, k, m365Source(true), docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fileIDs(sinks); !slices.Equal(got, []string{"b!ada:i-plan"}) || len(sinks["drives"].rows) != 2 || len(docs.puts) != 1 {
+			t.Fatalf("files = %v, drives = %v, documents = %d", got, sinks["drives"].rows, len(docs.puts))
+		}
+		// Legal's libraries and Grace's OneDrive are left out of the
+		// drives, and the Sales library's files out of the files.
+		if got := testutil.ToFloat64(m365DrivesSkipped) - skipped; got != 3 {
+			t.Fatalf("skipped %v, want 3", got)
+		}
+	})
+	t.Run("all refused", func(t *testing.T) {
+		for name, refuse := range map[string][]string{
+			"every library's files": {"/drives/b!sales/root/delta", "/drives/b!ada/root/delta"},
+			"every OneDrive":        {"/users/u1/drive", "/users/u2/drive"},
+			"every site":            {"/sites/" + m365TestSite + "/drives"},
+		} {
+			f := &m365Fake{}
+			k := m365At(t, f)
+			tenant(f)
+			for _, path := range refuse {
+				f.routes[path] = m365Fail(http.StatusForbidden, "accessDenied")
+			}
+			// Discover still lists the tables; their read fails.
+			if _, err := m365Sync(t, k, m365Source(true), &googleDocs{}, "drives", "files"); !errors.Is(err, errM365Denied) ||
+				!strings.Contains(m365Refusal(err), "application permission with admin consent") {
+				t.Errorf("%s: err = %v", name, err)
+			}
+		}
+	})
+	t.Run("changes", func(t *testing.T) {
+		f := &m365Fake{}
+		k := m365At(t, f)
+		m365ChangeTenant(f, []string{m365TestFile("i-new", "brief.md", "root", 20, "2026-11-11T00:00:00Z")}, nil)
+		f.routes["/drives/b!sales/items/i-new/content"] = m365OK("Brief")
+		f.routes["/drives/b!sales/items/root"] = m365OK(`{"id":"root","root":{}}`)
+		latest := f.routes["/drives/b!ada/root/delta"]
+		f.routes["/drives/b!ada/root/delta"] = m365Fail(http.StatusLocked, "resourceLocked")
+		// The start leaves out a drive whose changes are unreadable, and a
+		// change read with it still unreadable reads the others'.
+		start, err := k.Start(context.Background(), m365Source(true), []Table{{Name: "files"}})
+		want := `{"tenant_id":"contoso.onmicrosoft.com","sites":[],"one_drive":true,"drives":{"b!sales":"` + f.url + `/v1.0/drives/b!sales/root/delta?token=d1"}}`
+		if err != nil || string(start.Cursor) != want {
+			t.Fatalf("start = %s, %v", start.Cursor, err)
+		}
+		w := &googleChanges{}
+		next, err := k.Changes(context.Background(), m365Source(true), []Table{{Name: "files"}}, start.Cursor, w)
+		if err != nil || !strings.Contains(string(next), "token=d2") || strings.Join(w.log, "; ") != "upsert files b!sales:i-new" {
+			t.Fatalf("next = %s, log = %v, %v", next, w.log, err)
+		}
+		// Readable again, it is new: the cursor expires for a full read.
+		f.routes["/drives/b!ada/root/delta"] = latest
+		if _, err := k.Changes(context.Background(), m365Source(true), []Table{{Name: "files"}}, start.Cursor, &googleChanges{}); !errors.Is(err, ErrCursorExpired) {
+			t.Fatalf("err = %v, want the cursor expired", err)
+		}
+		// A followed drive whose changes are refused since expires it too.
+		f.routes["/drives/b!sales/root/delta"] = m365Fail(http.StatusForbidden, "accessDenied")
+		if _, err := k.Changes(context.Background(), m365Source(false), []Table{{Name: "files"}},
+			m365Cursorf(`"b!sales":"`+f.url+`/v1.0/drives/b!sales/root/delta?token=d1"`), &googleChanges{}); !errors.Is(err, ErrCursorExpired) {
+			t.Fatalf("err = %v, want the cursor expired", err)
 		}
 	})
 }

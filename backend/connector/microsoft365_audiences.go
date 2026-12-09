@@ -139,6 +139,7 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 		doc   m365Doc
 	}
 	var files []file
+	skipping := m365Skipping{what: "drives"}
 	for _, drive := range drives {
 		_, err := c.driveItems(ctx, drive, func(it m365Item, path any) error {
 			if doc := m365DocOf(drive, it, path); doc != nil && !doc.withheld {
@@ -146,9 +147,12 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, errM365Gone) {
+		if err != nil && !errors.Is(err, errM365Gone) && !skipping.skip(err) {
 			return Audiences{}, err
 		}
+	}
+	if err := skipping.done(ctx, len(drives)); err != nil {
+		return Audiences{}, err
 	}
 	slices.SortStableFunc(files, func(a, b file) int { return b.doc.modified.Compare(a.doc.modified) })
 	kept := map[string]int{}

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"golang.org/x/time/rate"
@@ -94,6 +95,11 @@ var m365DocsSkipped = promauto.NewCounter(prometheus.CounterOpts{
 	Help: "Microsoft 365 files a sync left as their sets hold them because Graph failed to give them; the next sync tries again.",
 })
 
+var m365DrivesSkipped = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "foundry_connector_microsoft365_drives_skipped_total",
+	Help: "Microsoft 365 sites, OneDrives and document libraries a read left out because Graph refused (403) or locked (423) them.",
+})
+
 var (
 	// m365SiteIDRE is a site's Graph id: its host, site collection id and web id.
 	m365SiteIDRE = regexp.MustCompile(`^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$`)
@@ -149,6 +155,8 @@ var (
 	errM365Denied = errors.New("microsoft365: denied")
 	// errM365Gone is a 404: the object is gone, or never was.
 	errM365Gone = errors.New("microsoft365: not found")
+	// errM365Locked is a 423: an admin locked the site or OneDrive.
+	errM365Locked = errors.New("microsoft365: locked")
 	// errM365Unreachable is a request Graph gave no answer to, or a server
 	// error after the retries.
 	errM365Unreachable = errors.New("microsoft365: no answer")
@@ -389,8 +397,8 @@ func m365Throttled(retryAfter string) error {
 
 // status says what an answer other than a success means for what, an
 // object the app reads under the permission need: a 403 is errM365Denied,
-// worded as the permission to grant; a 404 errM365Gone; a 410
-// errM365DeltaGone.
+// worded as the permission to grant; a 404 errM365Gone; a 423
+// errM365Locked; a 410 errM365DeltaGone.
 func (c *m365Client) status(status int, body []byte, what, need string) error {
 	if status < 300 {
 		return nil
@@ -400,12 +408,20 @@ func (c *m365Client) status(status int, body []byte, what, need string) error {
 	}
 	_ = json.Unmarshal(body, &answer) // an answer without one is judged by its status
 	switch {
+	case status == http.StatusUnauthorized && strings.Contains(answer.Error.Message, "roles claim"):
+		// Entra issues a token without roles to an app whose permissions
+		// were added but never consented to, and Graph refuses it: "Either
+		// scp or roles claim need to be present in the token."
+		return refused(nil, "the app has no Microsoft Graph application permission with admin consent; in Microsoft Entra, open the app's "+
+			"API permissions, click Grant admin consent for your organization, then test again")
 	case status == http.StatusUnauthorized:
 		return refused(nil, "Microsoft Graph refused the app's access token for %s; try again", what)
 	case status == http.StatusForbidden:
 		return refused(errM365Denied, "the app may not read %s; grant it the %s application permission with admin consent, then test again", what, need)
 	case status == http.StatusNotFound:
 		return refused(errM365Gone, "Microsoft Graph has no %s", what)
+	case status == http.StatusLocked:
+		return refused(errM365Locked, "an admin locked %s in Microsoft 365, so it can't be read", what)
 	case status == http.StatusGone:
 		return refused(errM365DeltaGone, "Microsoft Graph no longer holds the changes of %s; try again", what)
 	case status >= 500:
@@ -451,7 +467,7 @@ func (c *m365Client) pagesWith(ctx context.Context, target, what, need string, e
 			return "", err
 		}
 		if err := c.status(status, body, what, need); err != nil {
-			if page > 0 && (errors.Is(err, errM365Denied) || errors.Is(err, errM365Gone)) {
+			if page > 0 && (m365Unreadable(err) || errors.Is(err, errM365Gone)) {
 				return "", refused(nil, "Microsoft Graph stopped listing %s part way through; try again", what)
 			}
 			return "", err
@@ -853,8 +869,8 @@ func (c *m365Client) sites(ctx context.Context) ([]m365Site, string, error) {
 // neither document libraries nor hidden nor SharePoint's own, with their
 // columns, as tables named list_<name>__<digest of site and list id>, which
 // no other list's takes. Lists past m365MaxLists, in site then name order,
-// are left without columns, in overLists. A site whose lists are refused,
-// or gone since it was listed, has none.
+// are left without columns, in overLists. A site whose lists are refused
+// or locked, or gone since it was listed, has none.
 func (c *m365Client) listing(ctx context.Context, withLists bool) (m365Listing, error) {
 	var l m365Listing
 	var err error
@@ -888,7 +904,7 @@ func (c *m365Client) listing(ctx context.Context, withLists bool) (m365Listing, 
 				return nil
 			})
 		switch {
-		case errors.Is(err, errM365Denied), errors.Is(err, errM365Gone):
+		case m365Unreadable(err), errors.Is(err, errM365Gone):
 			continue
 		case err != nil:
 			return m365Listing{}, err
@@ -959,7 +975,7 @@ func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error)
 			return nil
 		})
 	switch {
-	case errors.Is(err, errM365Denied), errors.Is(err, errM365Gone):
+	case m365Unreadable(err), errors.Is(err, errM365Gone):
 		return li, nil // its items are refused too; a sync says so
 	}
 	return li, err
@@ -1217,7 +1233,8 @@ func (c *m365Client) users(ctx context.Context) ([]m365User, error) {
 
 // drives are each site's document libraries, then each enabled member's
 // OneDrive when on (a user without one, never signed in or unlicensed, has
-// none), each once, read in batches.
+// none), each once, read in batches. A site or OneDrive Graph refuses or
+// an admin locked is left out (m365Skipping), unless every one is.
 func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365User) ([]m365Drive, error) {
 	var drives []m365Drive
 	seen := map[string]bool{}
@@ -1227,6 +1244,7 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 			drives = append(drives, d)
 		}
 	}
+	skipping := m365Skipping{what: "sites"}
 	for _, s := range sites {
 		_, err := c.pages(ctx, "/sites/"+s.ID+"/drives?$select="+m365DriveFields, "the document libraries of site "+s.ID, m365SitesPermission,
 			func(raw json.RawMessage) error {
@@ -1238,9 +1256,12 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 				add(d)
 				return nil
 			})
-		if err != nil && !errors.Is(err, errM365Gone) {
+		if err != nil && !errors.Is(err, errM365Gone) && !skipping.skip(err) {
 			return nil, err
 		}
+	}
+	if err := skipping.done(ctx, len(sites)); err != nil {
+		return nil, err
 	}
 	if !c.settings.OneDrive {
 		return drives, nil
@@ -1252,9 +1273,10 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 		}
 	}
 	found := make([]*m365Drive, len(targets))
+	oneDrives := m365Skipping{what: "OneDrives"}
 	err := c.batch(ctx, targets, func(i, status int, body json.RawMessage) error {
 		switch err := c.status(status, body, "a user's OneDrive", m365FilesPermission); {
-		case errors.Is(err, errM365Gone):
+		case errors.Is(err, errM365Gone), oneDrives.skip(err):
 			return nil
 		case err != nil:
 			return err
@@ -1271,7 +1293,52 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 			add(*d)
 		}
 	}
+	if err == nil {
+		err = oneDrives.done(ctx, len(targets))
+	}
 	return drives, err
+}
+
+// m365Unreadable is a site, drive or OneDrive Graph refused (403: one
+// whose access an admin restricted to a group) or that an admin locked (423).
+func m365Unreadable(err error) bool {
+	return errors.Is(err, errM365Denied) || errors.Is(err, errM365Locked)
+}
+
+// m365Skipping counts the sites or drives a read leaves out because each is
+// unreadable, so that one can't fail the read of every other. When every
+// one is, the app itself lacks the permission, and the first refusal fails
+// the read.
+type m365Skipping struct {
+	what    string
+	skipped int
+	first   error
+}
+
+// skip reports whether err leaves its site or drive out, and counts it.
+func (s *m365Skipping) skip(err error) bool {
+	if !m365Unreadable(err) {
+		return false
+	}
+	if s.skipped++; s.first == nil {
+		s.first = err
+	}
+	return true
+}
+
+// done is the first refusal when all of the read's total were refused,
+// else nil, logging those left out.
+func (s *m365Skipping) done(ctx context.Context, total int) error {
+	switch {
+	case s.skipped == 0:
+		return nil
+	case s.skipped == total:
+		return s.first
+	}
+	m365DrivesSkipped.Add(float64(s.skipped))
+	log.From(ctx).Warn("microsoft365: left out what Graph refused or an admin locked", "what", s.what, "skipped", s.skipped, "of", total,
+		"err", s.first)
+	return nil
 }
 
 // driveItems lists every item of drive with a delta query from its start,
@@ -1355,6 +1422,7 @@ func (p m365Paths) folder(id string, depth int) any {
 // keeps the first it is offered up to its cap.
 func (c *m365Client) files(ctx context.Context, drives []m365Drive, w RowWriter, docs DocumentWriter) error {
 	var listed []m365Doc
+	skipping := m365Skipping{what: "drives"}
 	for _, drive := range drives {
 		_, err := c.driveItems(ctx, drive, func(it m365Item, path any) error {
 			row, doc := m365File(drive, it, path)
@@ -1363,12 +1431,15 @@ func (c *m365Client) files(ctx context.Context, drives []m365Drive, w RowWriter,
 			}
 			return w.Write(row)
 		})
-		if errors.Is(err, errM365Gone) {
-			continue // deleted since the drives were listed
+		if errors.Is(err, errM365Gone) || skipping.skip(err) {
+			continue // deleted since the drives were listed, or unreadable
 		}
 		if err != nil {
 			return err
 		}
+	}
+	if err := skipping.done(ctx, len(drives)); err != nil {
+		return err
 	}
 	slices.SortStableFunc(listed, func(a, b m365Doc) int { return b.modified.Compare(a.modified) })
 	fetcher := m365Fetcher{c: c, docs: docs}
