@@ -135,8 +135,13 @@ export async function readCapped(
  * holds whole and can walk to dodge the cap. "" when the request names no
  * address, as off Vercel.
  *
- * helix-website's landing form derives its key the same way, so one visitor
- * is one key on both: change them together.
+ * helix-website's landing form must derive its key the same way for one
+ * visitor to be one key on both, and does not yet: it hashes the address
+ * as it came, so an IPv6 visitor is a different key on each site until it
+ * changes. The HMAC's input is `foundry-reminders-client\0` and then the
+ * IPv4 address (an IPv4-mapped one's too, as plain IPv4) or the /64's four
+ * groups, lower-case hex without leading zeros or `::`, and `::/64`
+ * (`2001:db8:0:0::/64`). Change them together.
  */
 export function clientKey(request: Request, secret: string): string {
   const ip = (

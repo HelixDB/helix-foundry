@@ -517,8 +517,9 @@ describe("clientKey", () => {
     expect(key("::ffff:203.0.113.10")).toBe(key("203.0.113.10"));
   });
 
-  // helix-website's landing form keys a visitor the same way: one visitor
-  // is one key on both. These pin the derivation.
+  // helix-website's landing form must key a visitor the same way for one
+  // visitor to be one key on both (it doesn't yet: it hashes the address as
+  // it came). These pin the exact input it has to hash.
   it("hashes the address, or the /64's prefix, under the secret", () => {
     const hmac = (text: string) =>
       createHmac("sha256", SECRET)
@@ -528,6 +529,13 @@ describe("clientKey", () => {
     expect(key("203.0.113.9")).toBe(hmac("203.0.113.9"));
     expect(key("::ffff:203.0.113.9")).toBe(hmac("203.0.113.9"));
     expect(key("2001:0DB8:0:a::1")).toBe(hmac("2001:db8:0:a::/64"));
+    // The prefix's zero groups are written out, never folded into `::`.
+    expect(key("2001:db8::1")).toBe(hmac("2001:db8:0:0::/64"));
+    expect(key("2001:db8::1")).not.toBe(hmac("2001:db8::/64"));
+    expect(key("::1")).toBe(hmac("0:0:0:0::/64"));
+    // Not the address as it came, as helix-website hashes it today.
+    expect(key("2001:db8:1:2::1")).not.toBe(hmac("2001:db8:1:2::1"));
+    expect(key("::ffff:203.0.113.9")).not.toBe(hmac("::ffff:203.0.113.9"));
   });
 });
 
