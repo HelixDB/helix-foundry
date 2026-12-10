@@ -449,7 +449,7 @@ func TestCompatibleDefault(t *testing.T) {
 			t.Fatalf("a keyed Responses default = %+v, %v", d, err)
 		}
 		r, err := (&Resolver{DB: activeConfigs{}, Deployment: d}).Resolve(context.Background(), "ws-1")
-		if err != nil || r.Source != SourceDefault || r.Key.Reveal() != "sk-local-gateway-0123456789" || r.Turn().Endpoint.MaxCallsInFlight != DefaultCallsInFlight {
+		if err != nil || r.Source != SourceInstall || r.Key.Reveal() != "sk-local-gateway-0123456789" || r.Turn().Endpoint.MaxCallsInFlight != DefaultCallsInFlight {
 			t.Fatalf("Resolve() = %+v, %v", r, err)
 		}
 	})

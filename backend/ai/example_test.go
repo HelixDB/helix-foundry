@@ -105,7 +105,7 @@ func ExampleHint() {
 }
 
 func ExampleDraftFailure() {
-	house := ai.Resolved{Source: ai.SourceDefault, Settings: ai.Settings{Provider: ai.Anthropic{}}}
+	house := ai.Resolved{Source: ai.SourceHelix, Settings: ai.Settings{Provider: ai.Anthropic{}}}
 	fmt.Printf("%+v\n", ai.DraftFailure(house, ontologyagent.ModelAuth))
 	own := ai.Resolved{Source: ai.SourceWorkspace, Settings: ai.Settings{Provider: ai.Anthropic{}}}
 	fmt.Printf("%+v\n", ai.DraftFailure(own, ontologyagent.ModelAuth))

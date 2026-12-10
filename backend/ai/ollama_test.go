@@ -347,7 +347,7 @@ func TestOllamaFailure(t *testing.T) {
 	// An install's own Ollama default is its owner's to fix, as a saved
 	// one is: never Helix's, never raised with on-call.
 	installed := saved
-	installed.Source = SourceDefault
+	installed.Source = SourceInstall
 
 	// A model the server lacks is one not pulled yet; a prompt too long for
 	// the window may fit a larger one; a model pulled again since its test
@@ -419,7 +419,7 @@ func TestOllamaFailure(t *testing.T) {
 	// Helix's Claude keeps its own copy: only an Ollama default is worded
 	// for an owner.
 	t.Run("keeps Helix's Claude's copy", func(t *testing.T) {
-		house := Resolved{Source: SourceDefault, Settings: claude}
+		house := Resolved{Source: SourceHelix, Settings: claude}
 		if got := DraftFailure(house, ontologyagent.ModelNotFound); got != (Copy{Message: houseUnavailable, Ops: true}) {
 			t.Fatalf("DraftFailure(house) = %+v", got)
 		}
@@ -453,7 +453,7 @@ func TestOllamaLocalDefault(t *testing.T) {
 	}
 	want := ontologyagent.Endpoint{Provider: ontologyagent.Ollama{BaseURL: "http://127.0.0.1:11434"}, CallTimeoutSecs: 1800, MaxCallsInFlight: 1}
 	turn := r.Turn()
-	if r.Source != SourceDefault || !r.Key.IsZero() || turn.Endpoint != want ||
+	if r.Source != SourceInstall || !r.Key.IsZero() || turn.Endpoint != want ||
 		turn.Draft != (ontologyagent.ModelSpec{Name: "qwen3:8b", Price: ontologyagent.PriceFree{}, Reasoning: true, ContextTokens: 131072}) {
 		t.Fatalf("Resolve() = %+v, Turn() = %+v", r, turn)
 	}
@@ -489,7 +489,7 @@ func ExampleProbeReport_Usable() {
 }
 
 func ExampleDraftFailure_ollama() {
-	r := Resolved{Source: SourceDefault, Settings: Settings{
+	r := Resolved{Source: SourceInstall, Settings: Settings{
 		Provider: Ollama{BaseURL: "http://127.0.0.1:11434", ContextTokens: DefaultContextTokens},
 		Models:   Roles{Draft: Model{Name: "qwen3:8b", Price: PriceFree{}}},
 	}}

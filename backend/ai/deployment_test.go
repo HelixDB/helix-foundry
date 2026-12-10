@@ -195,7 +195,7 @@ func TestDetectedDefault(t *testing.T) {
 	}
 	// A workspace without a setting of its own runs on it.
 	r := &Resolver{DB: activeConfigs{}, Deployment: d}
-	if got, err := r.Resolve(context.Background(), "ws-1"); err != nil || got.Source != SourceDefault || got.Key.Reveal() != sentinel {
+	if got, err := r.Resolve(context.Background(), "ws-1"); err != nil || got.Source != SourceFound || got.Key.Reveal() != sentinel {
 		t.Fatalf("Resolve() = %+v, %v", got, err)
 	}
 	// One that doesn't check is none, as is none found.
@@ -260,7 +260,7 @@ func TestCurrentReadsTheDefaultsTest(t *testing.T) {
 	cfg.Host.DefaultTest.Store([]byte(`{"checks":[{"role":"draft","passed":true,"reasoning":false,"seconds":2,"max_output_tokens":16384}]}`))
 	r := Resolver{Deployment: d, DB: activeConfigs{}}
 	got, err := r.Resolve(context.Background(), "ws")
-	if err != nil || got.Source != SourceDefault || got.Turn().Draft.MaxOutputTokens != 16384 || got.Turn().Draft.Reasoning || !got.Turn().Verify.Reasoning {
+	if err != nil || got.Source != SourceInstall || got.Turn().Draft.MaxOutputTokens != 16384 || got.Turn().Draft.Reasoning || !got.Turn().Verify.Reasoning {
 		t.Fatalf("tested: %+v, %v", got.Turn(), err)
 	}
 	// The configured default itself is never changed.
@@ -269,6 +269,15 @@ func TestCurrentReadsTheDefaultsTest(t *testing.T) {
 	}
 	if d.Current().Failed != nil {
 		t.Fatalf("a passed test failed: %+v", d.Current().Failed)
+	}
+	// A failed check reaches the default's runs, whose failure copy quotes
+	// what the provider said.
+	cfg.Host.DefaultTest.Store([]byte(`{"checks":[{"role":"draft","passed":false,"reasoning":true,"seconds":1,"provider_message":"invalid api key"}],` +
+		`"failed":{"role":"draft","failure":"auth","provider_message":"invalid api key"}}`))
+	got, err = r.Resolve(context.Background(), "ws")
+	if want := (DefaultFailure{Role: "draft", Failure: ontologyagent.ModelAuth, ProviderMessage: "invalid api key"}); err != nil ||
+		got.Source != SourceInstall || got.Failed == nil || *got.Failed != want {
+		t.Fatalf("a failed test: %+v, %v", got.Failed, err)
 	}
 	cfg.Host.DefaultTest.Store([]byte(`not json`))
 	if len(d.Current().Report.Checks) != 0 {

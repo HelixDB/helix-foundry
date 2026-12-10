@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -37,7 +38,9 @@ const settingsLink = "Settings › AI models"
 // DraftFailure words a draft whose model calls failed with f, on r. Helix's
 // Claude says what generations always said: a refusal is final, and every
 // other failure is retried as unavailable, its key's, account's and refused
-// requests raised with on-call too, since no owner can fix them.
+// requests raised with on-call too, since no owner can fix them. Any other
+// provider's key, account or models refused is its owner's to fix, said so
+// and never retried (own).
 func DraftFailure(r Resolved, f ontologyagent.ModelFailure) Copy {
 	p := r.Label()
 	switch {
@@ -46,7 +49,7 @@ func DraftFailure(r Resolved, f ontologyagent.ModelFailure) Copy {
 	case r.houseCopy():
 		return house(p+" is unavailable; Helix will retry", f)
 	}
-	if c, ok := own(r, r.Settings.Models.Draft.Name, f); ok {
+	if c, ok := own(r, f, RoleDraft); ok {
 		return c
 	}
 	return Copy{Message: p + " is unavailable; Helix will retry"}
@@ -73,7 +76,7 @@ func AskFailure(r Resolved, f ontologyagent.ModelFailure) Copy {
 	case f == ontologyagent.ModelTimeout:
 		return Copy{Message: r.Label() + " stopped responding; ask again."}
 	}
-	if c, ok := own(r, r.Settings.Models.Ask.Name, f); ok {
+	if c, ok := own(r, f, RoleAsk); ok {
 		return c
 	}
 	return Copy{Message: unavailable}
@@ -111,7 +114,7 @@ func AssessFailure(r Resolved, f ontologyagent.ModelFailure) Copy {
 	case r.houseCopy():
 		return house(assessCopy(f), f)
 	}
-	if c, ok := own(r, r.Settings.Models.Ask.Name, f); ok {
+	if c, ok := own(r, f, RoleAsk); ok {
 		return c
 	}
 	return Copy{Message: unavailable}
@@ -135,8 +138,9 @@ func assessCopy(f ontologyagent.ModelFailure) string {
 
 // DocumentFailure words a document whose extraction failed with f, on r.
 // Stop says every other document of the load would fail the same way, so
-// the load stops with Message: the workspace's own provider refused its key,
-// its account, its models or its endpoint. Any other failure is the
+// the load stops with Message: the owner's provider (the workspace's, or a
+// local install's default) refused its key, its account, its models or its
+// endpoint. Any other failure is the
 // document's alone, which its recorded code says, and has no Message.
 // Helix's Claude never stops a load; its key's and account's failures are
 // raised with on-call (Ops).
@@ -150,12 +154,7 @@ func DocumentFailure(r Resolved, f ontologyagent.ModelFailure) (c Copy, stop boo
 	default:
 		return Copy{}, false
 	}
-	m := r.Settings.Models
-	model := m.Extract.Name
-	if m.Verify.Name != model {
-		model += " or " + m.Verify.Name
-	}
-	c, _ = own(r, model, f)
+	c, _ = own(r, f, RoleExtract, RoleVerify)
 	return c, true
 }
 
@@ -169,13 +168,9 @@ func TitleFailure(r Resolved, f ontologyagent.ModelFailure) Copy {
 }
 
 // houseCopy reports whether r's failures are worded as Helix's Claude's
-// are: the deployment's default, but for an Ollama server, which only a
-// local install's default can be (hosted never offers Ollama) and which
-// its owner runs and fixes, so its failures are worded as a saved one's.
-func (r Resolved) houseCopy() bool {
-	_, ollama := r.Settings.Provider.(Ollama)
-	return r.Source == SourceDefault && !ollama
-}
+// are, Helix's to fix: a hosted deployment's default. A local install's
+// default is its owner's, as a saved setting is.
+func (r Resolved) houseCopy() bool { return r.Source == SourceHelix }
 
 // accountFailures are a provider refusing the key, the account or the
 // models a call names: on Helix's Claude, on-call's to fix.
@@ -194,10 +189,20 @@ func house(msg string, f ontologyagent.ModelFailure) Copy {
 	return Copy{Message: msg, Ops: true}
 }
 
-// own words the failures of a workspace's own provider that say more than
-// that it is unavailable, for a call to model; false for the rest.
-func own(r Resolved, model string, f ontologyagent.ModelFailure) (Copy, bool) {
+// own words the failures of a provider its owner fixes (a workspace's, or a
+// local install's default) that say more than that it is unavailable, for a
+// call to roles' models; false for the rest. Each says where the owner
+// fixes it (fixes), with what the provider said when the install's test of
+// its default at start saw the same failure (said).
+func own(r Resolved, f ontologyagent.ModelFailure, roles ...Role) (Copy, bool) {
 	p := r.Label()
+	var names []string
+	for _, m := range r.Settings.Models.Each() {
+		if slices.Contains(roles, m.Role) && !slices.Contains(names, m.Model.Name) {
+			names = append(names, m.Model.Name)
+		}
+	}
+	model := strings.Join(names, " or ")
 	msg := map[ontologyagent.ModelFailure]string{
 		ontologyagent.ModelAuth:           p + " refused the API key. An owner can enter a new one in " + settingsLink + ".",
 		ontologyagent.ModelPermission:     p + " refused access to " + model + ". An owner can choose another model in " + settingsLink + ".",
@@ -210,7 +215,9 @@ func own(r Resolved, model string, f ontologyagent.ModelFailure) (Copy, bool) {
 			settingsLink + ".",
 		ontologyagent.ModelPrivateHost: "The endpoint resolves to a private address.",
 	}[f]
-	if _, ok := r.Settings.Provider.(Ollama); ok {
+	_, ollama := r.Settings.Provider.(Ollama)
+	switch fix := fixes(r, f, p, model, roles); {
+	case ollama:
 		// An Ollama server's models are the ones its owner pulled, loaded in
 		// the context window the owner chose.
 		switch f {
@@ -221,12 +228,54 @@ func own(r Resolved, model string, f ontologyagent.ModelFailure) (Copy, bool) {
 			msg = "This was too long for " + model + " in its context window. An owner can raise the window, or choose a model with a larger one, in " +
 				settingsLink + "."
 		}
+	case fix != "":
+		msg = fix
 	}
 	if msg == "" {
 		// unavailable, rate_limited, malformed and timeout pass with time.
 		return Copy{}, false
 	}
-	return Copy{Message: msg, Permanent: true}, true
+	return Copy{Message: msg + said(r, f, p, roles), Permanent: true}, true
+}
+
+// fixes words a local install's default refusing its key or roles' models
+// (f) as where its owner set them: local/.env for the install's own, where
+// Foundry was started for a key it found there. Choosing a provider in
+// Settings › AI models fixes either. "" for any other source or failure,
+// which own words as a saved setting's.
+func fixes(r Resolved, f ontologyagent.ModelFailure, p, model string, roles []Role) string {
+	const again = " and run docker compose up -d again, or an owner can choose another provider in " + settingsLink + "."
+	switch r.Source {
+	case SourceInstall:
+		vars := make([]string, len(roles))
+		for i, role := range roles {
+			vars[i] = "FOUNDRY_AI_" + strings.ToUpper(string(role)) + "_MODEL"
+		}
+		set := ", set as " + strings.Join(vars, " or ") + " in local/.env."
+		return map[ontologyagent.ModelFailure]string{
+			ontologyagent.ModelAuth:       p + " refused the API key set as FOUNDRY_AI_API_KEY in local/.env. Set a working key there" + again,
+			ontologyagent.ModelPermission: p + " refused access to " + model + set + " Set another model there" + again,
+			ontologyagent.ModelNotFound:   p + " has no model " + model + set + " Set another model there" + again,
+		}[f]
+	case SourceFound:
+		found := map[Kind]string{KindAnthropic: "ANTHROPIC_API_KEY", KindOpenAI: "OPENAI_API_KEY"}[r.Settings.Provider.Kind()]
+		if f != ontologyagent.ModelAuth || found == "" {
+			return ""
+		}
+		return p + " refused the " + found + " Foundry found where it was started. Set a working one there" + again
+	}
+	return ""
+}
+
+// said is what the provider said of f, as a sentence to follow the copy:
+// known only for a local install's default whose test at start failed the
+// same way, for one of roles (or for its key, which every role shares).
+func said(r Resolved, f ontologyagent.ModelFailure, p string, roles []Role) string {
+	t := r.Failed
+	if t == nil || t.Failure != f || t.ProviderMessage == "" || f != ontologyagent.ModelAuth && !slices.Contains(roles, Role(t.Role)) {
+		return ""
+	}
+	return " " + p + " said: “" + t.ProviderMessage + "”."
 }
 
 // ResolveFailure words an error of Resolver.Resolve for the user.

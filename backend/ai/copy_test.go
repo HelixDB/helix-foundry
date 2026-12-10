@@ -29,7 +29,7 @@ var claude = Settings{Provider: Anthropic{}, Models: Roles{
 }}
 
 func TestDraftFailure(t *testing.T) {
-	house := Resolved{Source: SourceDefault, Settings: claude}
+	house := Resolved{Source: SourceHelix, Settings: claude}
 	own := Resolved{Source: SourceWorkspace, Settings: claude}
 
 	// Helix's Claude says exactly what generations said before providers:
@@ -86,7 +86,7 @@ func TestDraftFailure(t *testing.T) {
 }
 
 func TestAskFailure(t *testing.T) {
-	house := Resolved{Source: SourceDefault, Settings: claude}
+	house := Resolved{Source: SourceHelix, Settings: claude}
 	const (
 		busy    = "the model provider is busy; try again in a minute"
 		bug     = "Helix sent the model a request it rejected. That's a bug in Helix, not your question; on-call has been told"
@@ -157,7 +157,7 @@ func TestAskFailure(t *testing.T) {
 }
 
 func TestAssessFailure(t *testing.T) {
-	house := Resolved{Source: SourceDefault, Settings: claude}
+	house := Resolved{Source: SourceHelix, Settings: claude}
 	// An assessment is retried, so Helix's Claude's copy says what failed and
 	// that Helix will retry it; a rejected request is Helix's bug, raised
 	// with on-call.
@@ -203,7 +203,7 @@ func TestDocumentFailure(t *testing.T) {
 	// load, and raises its key's failures with on-call.
 	t.Run("leaves other failures to the document", func(t *testing.T) {
 		own := Resolved{Source: SourceWorkspace, Settings: claude}
-		house := Resolved{Source: SourceDefault, Settings: claude}
+		house := Resolved{Source: SourceHelix, Settings: claude}
 		for _, f := range ontologyagent.ModelFailures {
 			if c, stop := DocumentFailure(house, f); stop || c.Message != "" {
 				t.Errorf("DocumentFailure(house, %s) = %+v, %v", f, c, stop)
@@ -227,7 +227,7 @@ func TestDocumentFailure(t *testing.T) {
 // refusing its key, account or models is on-call's, and a truncated answer
 // is no one's.
 func TestTitleFailure(t *testing.T) {
-	house := Resolved{Source: SourceDefault, Settings: claude}
+	house := Resolved{Source: SourceHelix, Settings: claude}
 	own := Resolved{Source: SourceWorkspace, Settings: claude}
 	for _, f := range ontologyagent.ModelFailures {
 		want := Copy{}
@@ -383,5 +383,89 @@ func TestBedrockCopy(t *testing.T) {
 	}
 	if got := TitleFailure(bedrock, ontologyagent.ModelAuth); got != (Copy{}) {
 		t.Errorf("a Bedrock title = %+v: the owner's provider is no one's on-call", got)
+	}
+}
+
+// A local install's default is its owner's, as a saved setting is: a key or
+// model it refuses is never Helix's, never raised with on-call, never
+// retried, and says where the owner set it, with what the provider said when
+// the install's test of it at start saw the same.
+func TestLocalDefaultCopy(t *testing.T) {
+	const again = " and run docker compose up -d again, or an owner can choose another provider in Settings › AI models."
+	install := Resolved{Source: SourceInstall, Settings: claude}
+	tested := func(role string, f ontologyagent.ModelFailure, said string) Resolved {
+		r := install
+		r.Failed = &DefaultFailure{Role: role, Failure: f, ProviderMessage: said}
+		return r
+	}
+	found := Resolved{Source: SourceFound, Settings: claude}
+	foundOpenAI := Resolved{Source: SourceFound, Settings: Settings{Provider: OpenAI{}, Models: every(Model{Name: "gpt-5", Price: PriceTable{}})}}
+	studio := Resolved{Source: SourceFound, Settings: Settings{Provider: Compatible{BaseURL: "http://host.docker.internal:1234/v1", API: CompatChatCompletions},
+		Models: every(Model{Name: "qwen3-32b", Price: PriceFree{}})}}
+
+	for _, tc := range []struct {
+		name string
+		got  Copy
+		want string
+	}{
+		{"the install's key", DraftFailure(install, ontologyagent.ModelAuth),
+			"Claude refused the API key set as FOUNDRY_AI_API_KEY in local/.env. Set a working key there" + again},
+		{"the install's key, as its test saw", DraftFailure(tested("extract", ontologyagent.ModelAuth, "invalid x-api-key"), ontologyagent.ModelAuth),
+			"Claude refused the API key set as FOUNDRY_AI_API_KEY in local/.env. Set a working key there" + again + " Claude said: “invalid x-api-key”."},
+		{"the install's model", DraftFailure(tested("draft", ontologyagent.ModelPermission, "no access to this model"), ontologyagent.ModelPermission),
+			"Claude refused access to claude-opus-5-5, set as FOUNDRY_AI_DRAFT_MODEL in local/.env. Set another model there" + again +
+				" Claude said: “no access to this model”."},
+		{"another task's model's refusal", DraftFailure(tested("ask", ontologyagent.ModelPermission, "no access to this model"), ontologyagent.ModelPermission),
+			"Claude refused access to claude-opus-5-5, set as FOUNDRY_AI_DRAFT_MODEL in local/.env. Set another model there" + again},
+		{"another failure at start", AskFailure(tested("ask", ontologyagent.ModelNotFound, "no such model"), ontologyagent.ModelAuth),
+			"Claude refused the API key set as FOUNDRY_AI_API_KEY in local/.env. Set a working key there" + again},
+		{"a test that said nothing", AskFailure(tested("ask", ontologyagent.ModelNotFound, ""), ontologyagent.ModelNotFound),
+			"Claude has no model claude-sonnet-5-5, set as FOUNDRY_AI_ASK_MODEL in local/.env. Set another model there" + again},
+		{"the install's account", AssessFailure(tested("ask", ontologyagent.ModelQuota, "credit balance is too low"), ontologyagent.ModelQuota),
+			"The Claude account is out of credit or quota. Claude said: “credit balance is too low”."},
+		{"a key found where Foundry started", DraftFailure(found, ontologyagent.ModelAuth),
+			"Claude refused the ANTHROPIC_API_KEY Foundry found where it was started. Set a working one there" + again},
+		{"an OpenAI key found there", AskFailure(foundOpenAI, ontologyagent.ModelAuth),
+			"OpenAI refused the OPENAI_API_KEY Foundry found where it was started. Set a working one there" + again},
+		{"a found model", DraftFailure(found, ontologyagent.ModelPermission),
+			"Claude refused access to claude-opus-5-5. An owner can choose another model in Settings › AI models."},
+		{"a found server that wants a key", DraftFailure(studio, ontologyagent.ModelAuth),
+			"host.docker.internal refused the API key. An owner can enter a new one in Settings › AI models."},
+	} {
+		if want := (Copy{Message: tc.want, Permanent: true}); tc.got != want {
+			t.Errorf("%s = %+v, want %+v", tc.name, tc.got, want)
+		}
+	}
+
+	// A load stops on the first such document, naming both reading tasks.
+	c, stop := DocumentFailure(tested("verify", ontologyagent.ModelNotFound, "model not found"), ontologyagent.ModelNotFound)
+	if want := "Claude has no model claude-haiku-5-5 or claude-sonnet-5-5, set as FOUNDRY_AI_EXTRACT_MODEL or FOUNDRY_AI_VERIFY_MODEL in local/.env. " +
+		"Set another model there" + again + " Claude said: “model not found”."; !stop || c != (Copy{Message: want, Permanent: true}) {
+		t.Errorf("DocumentFailure(install) = %+v, %v", c, stop)
+	}
+
+	// A passing failure is retried as a saved setting's is, and nothing a
+	// local default does is on-call's.
+	if got := DraftFailure(install, ontologyagent.ModelUnavailable); got != (Copy{Message: houseUnavailable}) {
+		t.Errorf("an unavailable install default = %+v", got)
+	}
+	for _, r := range []Resolved{install, tested("draft", ontologyagent.ModelAuth, "invalid"), found, studio} {
+		for _, f := range ontologyagent.ModelFailures {
+			doc, _ := DocumentFailure(r, f)
+			for name, c := range map[string]Copy{"draft": DraftFailure(r, f), "ask": AskFailure(r, f), "assess": AssessFailure(r, f),
+				"document": doc, "title": TitleFailure(r, f)} {
+				if c.Ops {
+					t.Errorf("%s(%v, %s) = %+v: a local default is its owner's", name, r.Source, f, c)
+				}
+				if f == ontologyagent.ModelAuth && name != "title" && !c.Permanent {
+					t.Errorf("%s(%v, %s) = %+v: a refused key is never retried", name, r.Source, f, c)
+				}
+			}
+		}
+	}
+
+	// Hosted, the same failure is Helix's.
+	if got := DraftFailure(Resolved{Source: SourceHelix, Settings: claude}, ontologyagent.ModelAuth); got != (Copy{Message: houseUnavailable, Ops: true}) {
+		t.Errorf("Helix's Claude = %+v", got)
 	}
 }
