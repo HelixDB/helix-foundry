@@ -2250,7 +2250,7 @@ describe("operations", () => {
       kind: "resolve",
       entity_key: "cus_GLOBEX01",
     });
-    expect(ran.said).toMatch(/applies from the next load/);
+    expect(ran.said).toMatch(/The current load applies it now/);
 
     expect(
       (await card("Settle the review about Hooli in Customer contracts")).said,
@@ -2281,6 +2281,80 @@ describe("operations", () => {
       400,
       expect.stringMatching(/^the current load holds no review/),
     ]);
+  });
+
+  it("prepares no approval of a statement whose place another shares, and its reject", async () => {
+    Object.assign(config, { documentHeld: "differs" });
+    await uploaded(
+      "variant.md",
+      "# Hedged deal\n\nGlobex Corporation may have signed.\n",
+    );
+    await loaded("first");
+    const approve = await card(
+      "Settle the review about Globex in Customer contracts",
+    );
+    // The list says no approval is taken of it, and still that a release
+    // decision (its reject) settles it.
+    const listed = approve.events.find(
+      (e) =>
+        e.type === "tool_result" && e.name === "helix_foundry_list_reviews",
+    ) as { output: { reviews: Record<string, unknown>[] } };
+    expect(listed.output.reviews).toContainEqual(
+      expect.objectContaining({
+        reason: "low_confidence",
+        settle: "release",
+        not_approvable: "two_readings",
+      }),
+    );
+    // Founder refuses the approval before a card, as the backend's
+    // describeSettle does.
+    expect(approve.action).toBeUndefined();
+    expect(
+      approve.events.find(
+        (e) =>
+          e.type === "tool_result" &&
+          e.name === "helix_foundry_prepare_operation",
+      ),
+    ).toMatchObject({
+      is_error: true,
+      error: expect.stringMatching(
+        /^this statement can't be approved: another held statement shares its claim and place in the document.*A reject rejects every statement of the claim at that place$/,
+      ),
+    });
+    const reject = await card(
+      "Settle the review about Globex in Customer contracts: reject",
+    );
+    expect(reject.display).toMatchObject({
+      review: { settle: "release", not_approvable: "two_readings" },
+      decision: { kind: "reject" },
+    });
+    expect((await runCard(reject.action)).result).toMatchObject({
+      kind: "reject",
+    });
+  });
+
+  it("lists a conflict as a release only on a link that holds one value", async () => {
+    Object.assign(config, { documentHeld: "conflict" });
+    await uploaded(
+      "variant.md",
+      "# Hedged deal\n\nInitech LLC signed. Globex Corporation may have signed.\n",
+    );
+    await loaded("first");
+    const conflict = async () => {
+      const c = await card(
+        "Settle the review about Globex in Customer contracts",
+      );
+      const listed = c.events.find(
+        (e) =>
+          e.type === "tool_result" && e.name === "helix_foundry_list_reviews",
+      ) as { output: { reviews: Record<string, unknown>[] } };
+      return listed.output.reviews.find((r) => r.reason === "conflict");
+    };
+    // On a link that holds many it is a property that differs from the
+    // fact the graph holds, which no decision settles (the backend's list).
+    expect(await conflict()).toMatchObject({ settle: "none" });
+    Object.assign(config, { oneValuedLinks: ["signed_with"] });
+    expect(await conflict()).toMatchObject({ settle: "release" });
   });
 
   it("says nothing waits for review without a current load", async () => {

@@ -2022,6 +2022,12 @@ describe("mock documents and loads", () => {
       phase: "ingest",
       error: "the database is still indexing its data; Helix will retry",
     });
+    // Claimed again, the attempt that runs shows none of that error.
+    expect(await at(300)).toMatchObject({
+      status: "running",
+      phase: "ingest",
+      error: "",
+    });
     expect(await at(10_000)).toMatchObject({
       status: "succeeded",
       error: "",
@@ -3901,6 +3907,62 @@ describe("review decisions", () => {
     expect(reviews(next).filter((n) => n.props.reason === "conflict")).toEqual(
       [],
     );
+  });
+
+  it("refuses an approval of a statement whose place another shares, and takes its reject", async () => {
+    Object.assign(config, { documentHeld: "differs" });
+    await uploaded(
+      "variant.md",
+      Buffer.from("# Hedged deal\n\nGlobex Corporation may have signed.\n"),
+    );
+    const g = await loaded("first");
+    const rv = reviews(g).find((n) => n.props.reason === "low_confidence")!;
+    // Another review of its claim, at its place, states something else.
+    expect(
+      reviews(g).filter(
+        (n) =>
+          n.props.claim_key === rv.props.claim_key &&
+          n.props.start === rv.props.start &&
+          n.props.statement !== rv.props.statement,
+      ),
+    ).toHaveLength(1);
+    const statementHash = createHash("sha256")
+      .update(`signed_with\u001f${String(rv.props.statement)}`)
+      .digest("hex");
+    const settle = (decision: object) =>
+      call("POST", `${O}/reviews/${rv.props.review_key}:settle`, { decision });
+    // An approval names the place, not the statement: refused as the
+    // backend refuses it, in its words, and nothing is saved or sent.
+    expect(refusal(await settle({ release: { statementHash } }))).toEqual([
+      400,
+      "another held statement shares this one's claim and place in its document, and an approval names the place, not the statement: " +
+        "none of them can be approved in this load, and a reject rejects every statement of the claim at this place",
+    ]);
+    const batch = await call("POST", `${O}/reviews:batchSettle`, {
+      loadId: g.load,
+      items: [
+        {
+          reviewId: rv.props.review_key,
+          decision: { release: { statementHash } },
+        },
+      ],
+    });
+    expect(batch.body.results[0].refused).toMatchObject({
+      reason: "FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_INVALID",
+      message: expect.stringContaining("none of them can be approved"),
+    });
+    expect((await call("GET", `${O}/review-decisions`)).body.decisions).toEqual(
+      [],
+    );
+    // A reading that no longer reads as the person saw it is stale first.
+    expect(
+      refusal(await settle({ release: { statementHash: "0".repeat(64) } }))[1],
+    ).toMatch(/reads differently now/);
+    // A reject is taken: it rejects every statement of the claim there.
+    expect((await settle({ reject: { statementHash } })).status).toBe(200);
+    expect(
+      (await call("GET", `${O}/review-decisions`)).body.decisions,
+    ).toMatchObject([{ kind: "reject", claimKey: rv.props.claim_key }]);
   });
 
   it("ranks one link's approvals by when each was first approved, in place as in a new load", async () => {

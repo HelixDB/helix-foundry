@@ -931,6 +931,31 @@ func TestGenerator(t *testing.T) {
 		}
 	})
 
+	// Began tells the worker whether the model ran: a turn turned away before
+	// any event did nothing, one that sent an event or its result is paid for.
+	t.Run("says whether the turn began", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			script script
+			began  bool
+		}{
+			"refused before any event": {refuse(codes.Unavailable), false},
+			"busy before any event":    {refuse(codes.ResourceExhausted), false},
+			"ended after an event":     {func(stream agentv1.Agent_TurnServer) error { return send(stream, testEvents[:1], "") }, true},
+			"internal after an event": {func(stream agentv1.Agent_TurnServer) error {
+				if err := send(stream, testEvents[:1], ""); err != nil {
+					return err
+				}
+				return status.Error(codes.Internal, "boom")
+			}, true},
+			"finished": {respond(`"done"`), true},
+		} {
+			h := newHarness(t, tc.script)
+			if result, _ := h.generator.Run(ctx, generation()); result.Began != tc.began {
+				t.Fatalf("%s: began = %v, want %v", name, result.Began, tc.began)
+			}
+		}
+	})
+
 	t.Run("fails what a retry cannot fix", func(t *testing.T) {
 		for name, s := range map[string]script{
 			"refusal":          respond(`{"model_failed":{"reason":"refused"}}`),

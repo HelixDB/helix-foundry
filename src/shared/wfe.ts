@@ -1236,7 +1236,9 @@ export type ConnectorSync = {
   connectorId?: string;
   status?: ConnectorSyncStatus;
   attempts?: number;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued sync,
+  // why it waits to be tried again. Unset while an attempt claimed from the
+  // queue runs.
   error?: string;
   // The rows the connector's tables held once the sync ended (the sum of
   // their snapshots), not the rows it changed.
@@ -1759,7 +1761,9 @@ export type OntologyGeneration = {
   // it. Unset for a revision, whose parent is revision.parentVersionId.
   baseVersionId?: string;
   attempts?: number;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued
+  // generation, why it waits to be tried again. Unset while an attempt
+  // claimed from the queue runs.
   error?: string;
   // The draft it stored, once succeeded; it is not made current.
   resultVersionId?: string;
@@ -1770,6 +1774,10 @@ export type OntologyGeneration = {
   finishedAt?: string | null;
   // When a queued generation runs next; later than now while a retry waits.
   nextAttemptAt?: string | null;
+  // How many other generations and revisions, of any workspace, the worker
+  // takes before this one: those running and those queued to start earlier.
+  // Only the GET of one generation sets it, while it is queued.
+  queueAhead?: number;
   // The document sets it drafts from, its version's scope; empty: none.
   documentSetIds?: string[];
   // The table files of those sets it drafts from beside the tables, each a
@@ -2809,7 +2817,9 @@ export type GraphJob = {
   progress?: JobProgress | null;
   // int64: what reading documents has cost, in millionths of a dollar.
   usdMicros?: string;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued job,
+  // why it waits to be tried again. Unset while an attempt claimed from the
+  // queue runs.
   error?: string;
   createdAt?: string | null;
   startedAt?: string | null;
@@ -2976,12 +2986,19 @@ export type FoundryQuestion = {
   // The engine's AskResult JSON (snake_case): set once answered or
   // cannot_answer, and for a failed question whose agent sent one.
   resultJson?: string;
-  // Why it failed or is being retried, for the user (lowercase, no period).
+  // Why it failed, or on a queued one why it waits to be retried, for the
+  // user (lowercase, no period). Unset while an attempt claimed from the
+  // queue runs.
   error?: string;
   // Attempts claimed so far: a queued question with attempts above 0 is
-  // waiting to be retried, and `error` says why.
+  // waiting to be retried, and `error` says why; so is one with an `error`
+  // and attempts 0, whose attempt was given back: its worker stopped, or the
+  // agent was too busy, before the agent began. Every other attempt is
+  // counted, so each attempt that is charged is.
   attempts?: number;
-  // int64 millionths of a dollar: what its attempts spent, and what a
+  // int64 millionths of a dollar: what its attempts were charged (an attempt
+  // that began and stopped before its result its cap, since what it spent is
+  // unknown, so this can be more than the result's usage), and what a
   // running question holds back of the month's budget (its cap).
   usdMicros?: string;
   reservedMicros?: string;
@@ -3627,6 +3644,32 @@ export type AgentReview = {
   // The entities it concerns as the load holds them: its candidates, its
   // property's entity.
   entities?: AgentReviewEntity[];
+  // Why no approval of a held statement is taken: `two_readings` when
+  // another held statement shares its claim and place (a reject is, and
+  // rejects every statement there).
+  not_approvable?: string;
+  // Set for a review of a table row, which no decision settles: its reason
+  // starts `row_`. Its values are the source's, untrusted.
+  row?: AgentReviewRow;
+};
+/**
+ * What a table row's review says of its row
+ * (integration.FoundryReviewRowOutput): its table by the id mappings read it
+ * by, its mapping and key, the entity whose arrival or change lets a later
+ * load write it, and a fact's link and ends or a property and the value the
+ * row gave.
+ */
+export type AgentReviewRow = {
+  kind?: string;
+  source_id?: string;
+  mapping?: string;
+  row_key?: string;
+  waits_for?: AgentReviewEntity;
+  link?: string;
+  subject?: AgentReviewEntity;
+  object?: AgentReviewEntity;
+  prop?: string;
+  value?: unknown;
 };
 /**
  * An entity a review concerns, by the stored identity its candidates and
@@ -4574,8 +4617,9 @@ export type FoundryAutomationRun = {
   id: string;
   automationId?: string;
   status?: AutomationRunStatus;
-  // Why it failed, was cancelled or skipped, or why a queued one retries:
-  // for its owner, and owners and admins, alone.
+  // Why it failed, was cancelled or skipped, or why a queued one retries
+  // (unset while an attempt claimed from the queue runs): for its owner, and
+  // owners and admins, alone.
   error?: string;
   triggerEventJson?: string;
   // int64.

@@ -3925,7 +3925,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "The name is this entity in every load from the next one.",
+            "text": "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads.",
             "verbatim": true
           }
         },
@@ -4017,7 +4017,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "The name is this entity in every load from the next one.",
+            "text": "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads.",
             "verbatim": true
           }
         },
@@ -4030,6 +4030,98 @@
               "verbatim": true
             }
           ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Link",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "settle_review 10": [
+    {
+      "text": "Link “globex” to Globex",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Link “globex” to Globex",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Document*\n`msa.md`",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Links to*\nGlobex",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Suggested*\nGlobex, scus_2",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "*Quote*\n_Globex Ltd signs for \u0026lt;`acme.com`\u0026gt;._",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "This load keeps its link; the choice applies from the next load, in other documents too where nothing else links the name.",
+            "verbatim": true
+          }
         },
         {
           "type": "actions",

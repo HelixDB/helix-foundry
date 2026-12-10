@@ -858,6 +858,59 @@ func TestFoundryGraphJobQueue(t *testing.T) {
 		assert.Equal(t, 1, again.Attempts, "the next attempt is the job's first again")
 	})
 
+	// A retry's error says why the attempt before failed and that the job
+	// waits to be tried again: neither is true of the attempt a claim starts.
+	t.Run("a claim from the queue clears the retry's error", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "Q13")
+		jobID := f.load(t, "L1")
+		_, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		require.NoError(t, err)
+		retryAt := time.Now().Add(-time.Minute)
+		_, err = f.db.FinishFoundryGraphJob(ctx, jobID, "w1", model.FoundryGraphJobOutcome{
+			RetryAt: &retryAt, Error: "the agent is unavailable",
+		})
+		require.NoError(t, err)
+		waiting := f.liveJob(t)
+		require.NotNil(t, waiting)
+		require.NotNil(t, waiting.Error, "a queued retry says why it waits")
+		assert.Equal(t, "the agent is unavailable", *waiting.Error)
+
+		again, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		require.Equal(t, jobID, again.ID)
+		assert.Equal(t, model.FoundryGraphJobRunning, again.Status)
+		assert.Nil(t, again.Error, "the claimed job says what the row says")
+		stored := f.liveJob(t)
+		require.NotNil(t, stored)
+		assert.Equal(t, model.FoundryGraphJobRunning, stored.Status)
+		assert.Nil(t, stored.Error, "a running attempt shows no earlier attempt's error")
+	})
+
+	// Only a row taken from the queue is cleared: what a running row holds
+	// when its lease runs out is not a retry's, and the claim leaves it.
+	t.Run("a running job claimed after its lease ran out keeps its error", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "Q14")
+		jobID := f.load(t, "L1")
+		_, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Millisecond)
+		require.NoError(t, err)
+		_, err = testDB.ExecContext(ctx, `UPDATE foundry_load_jobs SET error='written while it ran' WHERE id=?`, jobID)
+		require.NoError(t, err)
+		time.Sleep(10 * time.Millisecond)
+		again, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		require.Equal(t, jobID, again.ID)
+		require.NotNil(t, again.Error)
+		assert.Equal(t, "written while it ran", *again.Error)
+		stored := f.liveJob(t)
+		require.NotNil(t, stored)
+		require.NotNil(t, stored.Error)
+		assert.Equal(t, "written while it ran", *stored.Error)
+	})
+
 	// When an attempt first found an index still building is kept for the
 	// next attempt's claim, and an outcome without it clears it.
 	t.Run("keeps when an index was first found building until an outcome clears it", func(t *testing.T) {

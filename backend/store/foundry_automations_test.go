@@ -583,6 +583,53 @@ func TestFoundryAutomationRunSteps(t *testing.T) {
 	require.Len(t, nodes, 4)
 }
 
+// A retry's error says why the attempt before failed and that the run waits
+// to be tried again: neither is true of the attempt a claim starts, nor of a
+// run that attempt then yields to wait on a step. Only a row taken from the
+// queue is cleared.
+func TestFoundryAutomationRunClaimClearsARetrysError(t *testing.T) {
+	f := newAutomationFixture(t, "retry")
+	ctx := context.Background()
+	f.active(t, 1, "manual", nil)
+	_, err := f.db.RunFoundryAutomationNow(ctx, f.run(1, 1, "manual:a"), "start", nil, automationLimits)
+	require.NoError(t, err)
+	run, err := f.db.ClaimFoundryAutomationRun(ctx, "w1", time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, f.db.RetryFoundryAutomationRun(ctx, run.ID, "w1", time.Now().Add(-time.Minute), "the store was busy"))
+	stored, err := f.db.GetFoundryAutomationRun(ctx, f.workspaceID, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, model.FoundryAutomationRunQueued, stored.Status)
+	require.Equal(t, ptr("the store was busy"), stored.Error, "a queued retry says why it waits")
+
+	run, err = f.db.ClaimFoundryAutomationRun(ctx, "w2", time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, run)
+	require.Equal(t, model.FoundryAutomationRunRunning, run.Status)
+	require.Nil(t, run.Error, "the claimed run says what the row says")
+	stored, err = f.db.GetFoundryAutomationRun(ctx, f.workspaceID, run.ID)
+	require.NoError(t, err)
+	require.Nil(t, stored.Error, "a running attempt shows no earlier attempt's error")
+
+	require.NoError(t, f.db.YieldFoundryAutomationRun(ctx, run.ID, "w2", time.Now().Add(-time.Minute)))
+	stored, err = f.db.GetFoundryAutomationRun(ctx, f.workspaceID, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, model.FoundryAutomationRunQueued, stored.Status)
+	require.Nil(t, stored.Error, "waiting on a step, it waits for no failure")
+
+	run, err = f.db.ClaimFoundryAutomationRun(ctx, "w3", -time.Second)
+	require.NoError(t, err)
+	require.NotNil(t, run)
+	_, err = testDB.ExecContext(ctx, `UPDATE foundry_automation_runs SET error='written while it ran' WHERE id=?`, run.ID)
+	require.NoError(t, err)
+	run, err = f.db.ClaimFoundryAutomationRun(ctx, "w4", time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, run)
+	require.Equal(t, ptr("written while it ran"), run.Error, "a running run claimed after its lease ran out keeps its error")
+	stored, err = f.db.GetFoundryAutomationRun(ctx, f.workspaceID, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, ptr("written while it ran"), stored.Error)
+}
+
 func TestFoundryAutomationFailuresPause(t *testing.T) {
 	f := newAutomationFixture(t, "fail")
 	ctx := context.Background()

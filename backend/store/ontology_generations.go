@@ -95,6 +95,26 @@ func (s *mysqlDB) GetOntologyGeneration(ctx context.Context, ontologyID, id stri
 FROM foundry_ontology_generations WHERE id=? AND ontology_id=?`, id, ontologyID))
 }
 
+// CountOntologyGenerationsAhead is how many other generations the claim takes
+// before gen while gen is queued: those running, and those queued whose turn
+// comes earlier in ClaimOntologyGeneration's own order (next_attempt_at, then
+// id), of every workspace. One waiting for answers is never due, so never
+// ahead. It reads live rows only, by the claim's index.
+//
+// gen was read by an earlier statement, so it may have been claimed since:
+// it is never counted ahead of itself.
+func (s *mysqlDB) CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration) (int, error) {
+	due := gen.NextAttemptAt.UTC()
+	var ahead int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ontology_generations
+WHERE (status='running' AND id <> ?)
+   OR (status='queued' AND (next_attempt_at < ? OR (next_attempt_at = ? AND id < ?)))`, gen.ID, due, due, gen.ID).Scan(&ahead)
+	if err != nil {
+		return 0, fmt.Errorf("count ontology generations ahead: %w", err)
+	}
+	return ahead, nil
+}
+
 // ontologyGenerationListColumns are ontologyGenerationColumns without what
 // can run to megabytes: a revision's edits (up to 1 MiB of TOML) and its
 // result (up to 3 MiB of cards). Lists poll, a hundred generations at a time,
@@ -118,6 +138,12 @@ FROM foundry_ontology_generations WHERE ontology_id=? ORDER BY created_at DESC, 
 // queued one whose retry time has come, or a running one whose lease expired.
 // Nil means none is due. One that was answered comes with its TurnState.
 // One waiting for answers is never due.
+//
+// A running one it takes back recorded no outcome of the attempt before (its
+// worker was killed, or the store refused what it ended with), so the claim
+// says so as the row's error (model.OntologyGenerationLapsed): an attempt
+// always leaves a word. One taken from the queue has no error while it runs
+// (claimLease).
 func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration) (*model.OntologyGeneration, error) {
 	columns := strings.TrimSuffix(ontologyGenerationColumns, ", NULL") + generationStateColumn
 	return claimLease(ctx, s.root, "ontology generation", "foundry_ontology_generations", workerID, lease, func(tx *sql.Tx) (*model.OntologyGeneration, string, error) {
@@ -130,7 +156,16 @@ LIMIT 1 FOR UPDATE SKIP LOCKED`))
 			return nil, "", err
 		}
 		return gen, gen.ID, nil
-	}, func(_ *sql.Tx, gen *model.OntologyGeneration, now, leaseUntil time.Time) error {
+	}, func(tx *sql.Tx, gen *model.OntologyGeneration, now, leaseUntil time.Time) error {
+		gen.Error = retryErrorCleared(gen.Status == model.OntologyGenerationQueued, gen.Error)
+		if gen.Status == model.OntologyGenerationRunning {
+			if _, err := tx.ExecContext(ctx, `UPDATE foundry_ontology_generations SET error=? WHERE id=?`,
+				model.OntologyGenerationLapsed, gen.ID); err != nil {
+				return fmt.Errorf("record the lapsed ontology generation attempt: %w", err)
+			}
+			lapsed := model.OntologyGenerationLapsed
+			gen.Error = &lapsed
+		}
 		gen.Status, gen.LeaseOwner, gen.LeaseUntil = model.OntologyGenerationRunning, &workerID, &leaseUntil
 		gen.Attempts++
 		if gen.StartedAt == nil {
@@ -153,6 +188,11 @@ WHERE id=? AND status='running' AND lease_owner=?`, time.Now().UTC().Add(lease),
 // and cards, and those of refused edits, are kept in ReviseResult.
 // ErrNotFound means the lease was lost and nothing was stored, as when the
 // ontology was deleted meanwhile (DeleteFoundryOntology ends its generation).
+// ErrInvalidOutcome means the outcome itself can't be stored, whenever it is
+// sent: nothing was stored, and sending it again is refused the same.
+//
+// An Uncounted retry gives its attempt back, and an Unrun failure the claim
+// that ran nothing, so attempts counts the attempts that ran and failed.
 //
 // A first draft's success (Load) also makes the draft current and queues
 // its load in that transaction, as SetCurrentOntologyVersion then
@@ -165,26 +205,35 @@ func (s *mysqlDB) FinishOntologyGeneration(ctx context.Context, id, workerID str
 		v := outcome.Result
 		switch {
 		case outcome.RetryAt != nil || outcome.Status != model.OntologyGenerationSucceeded || v == nil:
-			return fmt.Errorf("a first draft's load comes only with the draft a success stores")
+			return invalidOutcome("a first draft's load comes only with the draft a success stores")
 		case load.Kind != model.FoundryGraphJobLoad || load.Phase != model.FoundryGraphJobProvisioning || load.LoadID != load.ID ||
 			load.ClientToken == nil || load.VersionID != v.ID || load.OntologyID != v.OntologyID || load.WorkspaceID != v.WorkspaceID:
-			return fmt.Errorf("a first draft's load is a load job of the draft at provisioning that creates its load with its own id and a token")
+			return invalidOutcome("a first draft's load is a load job of the draft at provisioning that creates its load with its own id and a token")
 		}
 	}
 	const owned = ` WHERE id=? AND status='running' AND lease_owner=?`
 	usage := `model=COALESCE(NULLIF(?, ''), model), model_provider=COALESCE(NULLIF(?, ''), model_provider),
     input_tokens=COALESCE(input_tokens, 0)+?, output_tokens=COALESCE(output_tokens, 0)+?`
 	if (outcome.Status == model.OntologyGenerationNeedsInput) != (outcome.Asked != nil) || outcome.Asked != nil && outcome.RetryAt != nil {
-		return fmt.Errorf("an ontology generation needs input exactly when its outcome says what it asked")
+		return invalidOutcome("an ontology generation needs input exactly when its outcome says what it asked")
+	}
+	if outcome.Uncounted && outcome.RetryAt == nil || outcome.Unrun && (outcome.RetryAt != nil || outcome.Status != model.OntologyGenerationFailed) {
+		return invalidOutcome("an ontology generation gives an attempt back only with a retry (uncounted) or a failure (unrun)")
+	}
+	// What the outcome gives back of attempts: the attempt a worker stopped
+	// itself, or the claim that gave up without running one.
+	givenBack := 0
+	if outcome.Uncounted || outcome.Unrun {
+		givenBack = 1
 	}
 	if outcome.RetryAt != nil {
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL, `+usage+owned,
-			outcome.RetryAt.UTC(), outcome.Error, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
+SET status='queued', next_attempt_at=?, attempts=GREATEST(attempts-?, 0), error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL, `+usage+owned,
+			outcome.RetryAt.UTC(), givenBack, outcome.Error, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
 	}
 	if asked := outcome.Asked; asked != nil {
 		if len(asked.State) == 0 || !slices.ContainsFunc(asked.Questions, func(q model.OntologyQuestion) bool { return q.Blocking }) {
-			return fmt.Errorf("an ontology generation waits on state and at least one blocking question")
+			return invalidOutcome("an ontology generation waits on state and at least one blocking question")
 		}
 		questions, err := json.Marshal(asked.Questions)
 		if err != nil {
@@ -208,10 +257,10 @@ SET status='succeeded', error=NULL, revise_result=CAST(? AS JSON), active_key=NU
 			report, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
 	case outcome.Status == model.OntologyGenerationFailed:
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='failed', error=NULLIF(?, ''), revise_result=CAST(? AS JSON), active_key=NULL, turn_state=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6), `+usage+owned,
-			outcome.Error, report, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
+SET status='failed', attempts=GREATEST(attempts-?, 0), error=NULLIF(?, ''), revise_result=CAST(? AS JSON), active_key=NULL, turn_state=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6), `+usage+owned,
+			givenBack, outcome.Error, report, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
 	case outcome.Status != model.OntologyGenerationSucceeded || outcome.Result == nil:
-		return fmt.Errorf("ontology generation outcome %q is not terminal or has no result", outcome.Status)
+		return invalidOutcome("ontology generation outcome %q is not terminal or has no result", outcome.Status)
 	}
 	if s.root == nil {
 		return fmt.Errorf("ontology generation result requires a root database connection")
@@ -283,11 +332,13 @@ WHERE id=? AND ontology_id=? AND status='needs_input' AND draft_rev=?`, string(e
 // CancelOntologyGeneration ends a live generation (queued, running or
 // waiting for answers) as cancelled, storing no draft and dropping its
 // session state, so its ontology may generate again. A worker running it
-// loses its lease at its next renewal and stores nothing. ErrNotFound means
+// loses its lease at its next renewal and stores nothing. Its error goes:
+// while it was live that said why its last attempt ended and that Helix
+// would run it again, which a cancelled one never is. ErrNotFound means
 // it is not live: it ended, or there is no such generation of the ontology.
 func (s *mysqlDB) CancelOntologyGeneration(ctx context.Context, ontologyID, id string) error {
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='cancelled', active_key=NULL, turn_state=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
+SET status='cancelled', error=NULL, active_key=NULL, turn_state=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
 WHERE id=? AND ontology_id=? AND active_key=1`, id, ontologyID)
 }
 

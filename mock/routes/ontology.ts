@@ -624,11 +624,14 @@ function advance(g: StoredGeneration) {
     elapsed = Date.now() - from,
     // A time `ms` into its plan.
     stamp = (ms: number) => new Date(from + ms).toISOString();
+  // An attempt taken from the queue loses the error the one before left, as
+  // the backend's claim clears it.
   const run = (attempts: number, start: number) => {
     if (elapsed >= start && (g.attempts || 0) < attempts)
       Object.assign(g, {
         status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
         attempts,
+        error: "",
         startedAt: g.startedAt || stamp(start),
       });
   };
@@ -1390,8 +1393,11 @@ export const ontologyRoutes: MockRoute[] = [
       advance(g);
       if (!holds(g))
         return fail("FAILED_PRECONDITION", "this generation already ended");
+      // A retry's error said Helix would run it again, which a cancelled
+      // one never is: the backend's cancel clears it.
       Object.assign(g, {
         status: "ONTOLOGY_GENERATION_STATUS_CANCELLED",
+        error: "",
         finishedAt: now(),
       });
       state.plans.delete(g.id);
@@ -1411,9 +1417,24 @@ export const ontologyRoutes: MockRoute[] = [
       );
       if (!g) return fail("NOT_FOUND", "ontology generation not found");
       advance(g);
-      return ok({
-        generation: generationOut(g),
-      } satisfies OntologyGenerationResponse);
+      const generation = generationOut(g);
+      // Only this read says where a queued one stands in the worker's
+      // queue, every workspace's, as the WFE counts it
+      // (CountOntologyGenerationsAhead): those running, and those queued to
+      // start earlier, by nextAttemptAt, then id.
+      if (g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED") {
+        state.generations.forEach(advance);
+        const due = (x: StoredGeneration) =>
+          Date.parse(x.nextAttemptAt || x.createdAt!);
+        generation.queueAhead = state.generations.filter(
+          (x) =>
+            x.id !== g.id &&
+            (x.status === "ONTOLOGY_GENERATION_STATUS_RUNNING" ||
+              (x.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&
+                (due(x) < due(g) || (due(x) === due(g) && x.id < g.id)))),
+        ).length;
+      }
+      return ok({ generation } satisfies OntologyGenerationResponse);
     },
   },
 ];

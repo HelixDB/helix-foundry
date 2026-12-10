@@ -144,3 +144,27 @@ func TestConfirmMessageShowsThePayload(t *testing.T) {
 	assert.Equal(t, "Run it?\n\n{\n  \"goal\": \"Customers\"\n}", ConfirmMessage("Run it?", map[string]any{"goal": "Customers"}))
 	assert.Equal(t, "Run it?", ConfirmMessage("Run it?", func() {}), "a payload that isn't JSON is left out")
 }
+
+// The ask before a resolve that chooses an entity says how far it reaches: the person sees
+// what prepare told the agent, not only the payload.
+func TestExecuteAskShowsAResolvesReach(t *testing.T) {
+	b := &decisionsBackend{}
+	w := newWire(t, decisionsService(b), jobsIdentity(), formClient)
+	ask := func(decision map[string]any) string {
+		args := map[string]any{"operation": "settle_review", "target": decisionsTarget, "payload": map[string]any{"review_id": "r-1", "decision": decision}}
+		prepared := w.tool(toolPrepareFoundry, args, nil)["structuredContent"].(map[string]any)
+		require.NotEmpty(t, prepared["confirmation_id"])
+		args["confirmation_id"], args["confirmation_token"] = prepared["confirmation_id"], prepared["confirmation_token"]
+		asked := w.tool(toolExecuteFoundry, args, nil)
+		require.Equal(t, "input_required", asked["resultType"])
+		return asked["inputRequests"].(map[string]any)[confirmInput].(map[string]any)["params"].(map[string]any)["message"].(string)
+	}
+	link := ask(map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}})
+	assert.True(t, strings.HasPrefix(link, "Run the Helix Foundry action settle_review on "+decisionsTarget+"?\n\n"+resolveReachNote+"\n\n{"), link)
+	assert.Contains(t, link, `"entity_key": "scus_1"`, "the payload still follows")
+	assert.Less(t, len(link), maxConfirmMessage)
+
+	unlinked := ask(map[string]any{"resolve": map[string]any{"not_in_data": true}})
+	assert.True(t, strings.HasPrefix(unlinked, "Run the Helix Foundry action settle_review on "+decisionsTarget+"?\n\n{"), unlinked)
+	assert.Zero(t, b.settles, "asking runs nothing")
+}

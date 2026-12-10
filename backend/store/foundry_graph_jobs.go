@@ -145,6 +145,7 @@ LIMIT 1 FOR UPDATE SKIP LOCKED`))
 		if refreshes.Valid {
 			job.RefreshesLoadID = &refreshes.String
 		}
+		job.Error = retryErrorCleared(job.Status == model.FoundryGraphJobQueued, job.Error)
 		job.Status, job.LeaseOwner, job.LeaseUntil = model.FoundryGraphJobRunning, &workerID, &leaseUntil
 		job.Attempts++
 		if job.StartedAt == nil {

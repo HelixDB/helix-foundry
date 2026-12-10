@@ -18,8 +18,9 @@ import (
 )
 
 // batchGraph answers a load's reviews by key, newest first (so a settle maps
-// them back by key, never by order), the entities it holds, and a name's
-// asking reviews; it counts each kind of read.
+// them back by key, never by order), the reviews of a claim key (what is
+// stated at claims' places), the entities it holds, and a name's asking
+// reviews; it counts each kind of read.
 type batchGraph struct {
 	reviews  map[string]map[string]any
 	entities []string
@@ -40,6 +41,18 @@ func (g *batchGraph) ReadQuery(_ context.Context, _ string, query []byte) (int, 
 		g.reads["asking"]++
 		for _, doc := range g.asking {
 			items = append(items, map[string]any{"doc_id": doc, "reason": "unresolved"})
+		}
+	case strings.Contains(q, placesRead):
+		g.reads["places"]++
+		keys := make([]string, 0, len(g.reviews))
+		for key := range g.reviews {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			if claim, _ := g.reviews[key]["claim_key"].(string); claim != "" && strings.Contains(q, `{"string":"`+claim+`"}`) {
+				items = append(items, g.reviews[key])
+			}
 		}
 	case strings.Contains(q, `"FoundryReview"`):
 		g.reads["reviews"]++
@@ -144,6 +157,7 @@ func TestBatchSettleRefusals(t *testing.T) {
 		"an entity not loaded":   {nameReview, resolveChoice("customer-9"), nil, codes.InvalidArgument, foundryv1.FoundryReviewSettleRefusalReason_FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_INVALID},
 		"a value of other type":  {valueReview, propChoice(propNumber(3)), nil, codes.InvalidArgument, foundryv1.FoundryReviewSettleRefusalReason_FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_INVALID},
 		"no identity":            {`{"reason":"unresolved"}`, noneChoice(), nil, codes.FailedPrecondition, foundryv1.FoundryReviewSettleRefusalReason_FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_INVALID},
+		"a table row's review":   {`{"chunk_key":"c1","kind":"prop"}`, propChoice(propText("x")), nil, codes.FailedPrecondition, foundryv1.FoundryReviewSettleRefusalReason_FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_INVALID},
 		"a type the version lacks": {`{"reason":"unresolved","type":"Other","doc_id":"doc-a","norm_name":"x"}`, noneChoice(), nil, codes.FailedPrecondition,
 			foundryv1.FoundryReviewSettleRefusalReason_FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_STALE},
 		"a claim that reads otherwise": {heldAt(40), releaseChoice(strings.Repeat("0", 64)), nil, codes.FailedPrecondition,
@@ -231,7 +245,7 @@ func TestBatchSettleSaves(t *testing.T) {
 	if out.Results[0].GetDecision().GetKind() != "release" || out.Results[1].GetDecision().GetKind() != "prop" || out.Results[2].GetDecision().GetDocId() != "doc-0" {
 		t.Fatalf("out of order: %+v", out.Results[:3])
 	}
-	if g.reads["reviews"] != 1 || g.reads["entities"] != 1 || g.reads["asking"] != 1 {
+	if g.reads["reviews"] != 1 || g.reads["places"] != 1 || g.reads["entities"] != 1 || g.reads["asking"] != 1 {
 		t.Fatalf("reads %v", g.reads)
 	}
 	if db.readsAtSave != len(*g.queries) {
@@ -278,7 +292,8 @@ func TestBatchSettleReadsInChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.reads["reviews"] != 2 || g.reads["entities"] != 0 || !slices.Equal(g.limits, []int{51, 51}) || len(db.saved) != 100 {
+	// The claims share a key: one read says what is stated at their places.
+	if g.reads["reviews"] != 2 || g.reads["places"] != 1 || g.reads["entities"] != 0 || !slices.Equal(g.limits, []int{51, 51}) || len(db.saved) != 100 {
 		t.Fatalf("reads %v limits %v saved %d", g.reads, g.limits, len(db.saved))
 	}
 	for i, r := range out.Results {
@@ -336,7 +351,7 @@ func TestBatchSettleRefusedWhole(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, db, g := batchService(t, map[string]string{"a": nameReview, "b": nameReview, "c": heldAt(10), "d": heldAt(10)}, "customer-1")
 			_, err := s.BatchSettleFoundryReviews(ctx, batchRequest(true, items...))
-			if status.Code(err) != codes.InvalidArgument || len(db.batches) != 0 || g.reads["entities"] != 0 || g.reads["asking"] != 0 {
+			if status.Code(err) != codes.InvalidArgument || len(db.batches) != 0 || g.reads["places"] != 0 || g.reads["entities"] != 0 || g.reads["asking"] != 0 {
 				t.Fatalf("%v, batches %v, reads %v", err, db.batches, g.reads)
 			}
 		})

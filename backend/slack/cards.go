@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 )
 
 // cards.go draws an action Founder prepared as a card in the thread, in the
@@ -533,7 +534,7 @@ func settleView(d agent.SettleDisplay) cardView {
 	case agent.DecisionLink:
 		linked := named(d.Decision.EntityKey)
 		out.title, out.run = "Link “"+name+"” to "+linked, "Link"
-		out.does = "The name is this entity in every load from the next one."
+		out.does = linkDoes(r.Reason)
 		out.facts = append(out.facts, fact{"Links to", linked})
 		if !d.Decision.Candidate {
 			out.caution = "This entity isn’t one the review suggested."
@@ -573,6 +574,17 @@ func valueText(v map[string]any) string {
 		}
 	}
 	return "a value"
+}
+
+// linkDoes is what linking a review's name to an entity does, by whether the
+// load still asks about the name: a link reaches every document that asks
+// about it, never its own alone. The site's card says the same
+// (src/web/areas/agent/model.ts linkDoes).
+func linkDoes(reason string) string {
+	if ontologyagent.AsksAboutName(reason) {
+		return "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads."
+	}
+	return "This load keeps its link; the choice applies from the next load, in other documents too where nothing else links the name."
 }
 
 // statementText is a held statement as words, "Contract “MSA” signed_with

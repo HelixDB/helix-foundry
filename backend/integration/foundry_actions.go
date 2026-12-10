@@ -58,6 +58,8 @@ const (
 	maxFoundryEditItemBytes  = 256
 	maxFoundryEditTOMLBytes  = 1 << 20
 	maxFoundryReviewIDBytes  = 256
+	// maxFoundryDecisionIDBytes is the longest decision id the backend lists or deletes.
+	maxFoundryDecisionIDBytes = 26
 	// A generation's answers: at most one per question, each naming options by label and
 	// words of 1 to 2000 characters, as agentquestion.Check takes them.
 	maxFoundryAnswers = 100
@@ -125,6 +127,9 @@ type FoundryActionAPI interface {
 	MoveFoundryOntologyDocument(context.Context, *foundryv1.MoveFoundryOntologyDocumentRequest, ...grpc.CallOption) (
 		*foundryv1.FoundryDocumentReadsResponse, error)
 	SettleFoundryReview(context.Context, *foundryv1.SettleFoundryReviewRequest, ...grpc.CallOption) (*foundryv1.FoundryReviewDecisionResponse, error)
+	// remove_review_decision's delete; it reads the decision first, through Service.Foundry.
+	DeleteFoundryReviewDecision(context.Context, *foundryv1.DeleteFoundryReviewDecisionRequest, ...grpc.CallOption) (
+		*foundryv1.DeleteFoundryReviewDecisionResponse, error)
 	// Where a local install's Assistant runs, and its helpers (Service.AgentHosts).
 	UpdateFoundryAgentRuntime(context.Context, *foundryv1.UpdateFoundryAgentRuntimeRequest, ...grpc.CallOption) (*foundryv1.FoundryAgentRuntimeResponse, error)
 	CreateFoundryAgentHostPairing(context.Context, *foundryv1.CreateFoundryAgentHostPairingRequest, ...grpc.CallOption) (
@@ -171,7 +176,17 @@ type FoundryOperationOutput struct {
 	Operation    string `json:"operation"`
 	Target       string `json:"target"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
-	Result any `json:"result" jsonschema:"Untrusted result: what the operation made or changed: an ontology, sync, generation, version, load, document (with its reads), document set, review decision, the sample's data (add_sample_data: its connector, sync, document set and documents), dashboard, workflow, a workflow's run (run_workflow), or the Assistant's runtime or helper; a delete_dashboard or delete_workflow gives {deleted: true} with its dashboard_id or workflow_id."`
+	Result any `json:"result" jsonschema:"Untrusted result: what the operation made or changed: an ontology, sync, generation, version, load, document (with its reads), document set, review decision, the sample's data (add_sample_data: its connector, sync, document set and documents), dashboard, workflow, a workflow's run (run_workflow), or the Assistant's runtime or helper; a delete_dashboard or delete_workflow gives {deleted: true} with its dashboard_id or workflow_id; a remove_review_decision gives {removed: true, decision_id, effect, decision}."`
+}
+
+// PreparedFoundryOutput is a prepared action's confirmation, and what to say of it first.
+type PreparedFoundryOutput struct {
+	ConfirmationID    string `json:"confirmation_id"`
+	ConfirmationToken string `json:"confirmation_token"`
+	PayloadHash       string `json:"payload_hash"`
+	ExpiresAt         string `json:"expires_at"`
+	// Notes are foundryOperationNotes: fixed sentences chosen by the payload's shape.
+	Notes []string `json:"notes,omitempty" jsonschema:"What to tell the person before you execute, beyond the payload: Helix's own sentences, never text from the data. Absent for most actions."`
 }
 
 type CompleteFoundryUploadInput struct {
@@ -282,6 +297,11 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 		// A client that can ask its person does first: the call answers with the ask, runs nothing
 		// and is no call of the action's; the client calls again with their answer, which runs it.
 		change := fmt.Sprintf("Run the Helix Foundry action %s on %s?", input.Operation, input.Target)
+		// What prepare told the agent to say, said to the person too: the payload alone
+		// doesn't show how far a resolve reaches.
+		for _, note := range foundryOperationNotes(input.Operation, input.Payload) {
+			change += "\n\n" + note
+		}
 		if ask, _ := PersonConfirms(req, ConfirmMessage(change, input.Payload)); ask != nil {
 			return ask, FoundryOperationOutput{}, nil
 		}
@@ -335,23 +355,57 @@ func FoundryDocumentReads(reads []*foundryv1.FoundryDocumentRead) []FoundryDocum
 
 func (s *Service) PrepareFoundryOperation(
 	ctx context.Context, identity *Identity, call *Call, input FoundryOperationInput,
-) (confirmationOutput, int, error) {
+) (PreparedFoundryOutput, int, error) {
 	call.ResourceKind, call.ResourceID = TargetKind(input.Target), input.Target
 	operation, err := s.ValidateFoundryOperation(ctx, identity, input)
 	if err != nil {
-		return confirmationOutput{}, 0, err
+		return PreparedFoundryOutput{}, 0, err
 	}
 	payloadHash := confirmationPayloadHash(foundryOperationPrefix+input.Operation, input.Target, operation.CanonicalPayload())
 	prepared, err := s.Confirmations.Prepare(ctx, ConfirmationBinding{
 		Operation: foundryOperationPrefix + input.Operation, Target: input.Target, Audience: s.ResourceURI, PayloadHash: payloadHash,
 	})
 	if err != nil {
-		return confirmationOutput{}, 0, FoundryError(err)
+		return PreparedFoundryOutput{}, 0, FoundryError(err)
 	}
-	return confirmationOutput{
+	// The notes are no part of what is confirmed: the hash is the payload's alone.
+	return PreparedFoundryOutput{
 		ConfirmationID: prepared.ID, ConfirmationToken: prepared.Token, PayloadHash: payloadHash,
-		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano),
+		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano), Notes: foundryOperationNotes(input.Operation, input.Payload),
 	}, 1, nil
+}
+
+// resolveReachNote is what preparing a resolve that chooses an entity says: how far it reaches.
+// Prepare reads nothing for it (it makes no call), so it names no count and can't tell which
+// of the two cases the review is: it states both, by the review's reason, which the agent read.
+const resolveReachNote = "A resolve that chooses an entity reaches past this review's document. " +
+	"Where the current load still asks about the name (the review's reason is unresolved, ambiguous, collision or identifier_conflict), " +
+	"it links the name to that entity at once in every document of that load that asks about it; " +
+	"where that load already links the name another way (any other reason), that load keeps its link and the choice applies from the next load. " +
+	"Either way it holds in later loads and in documents added later, wherever the name is written and nothing else links it. " +
+	"No decision links a name in one document alone: {resolve: {not_in_data: true}} settles this document only, and leaves the name unlinked there. " +
+	"A first name or a short name often means different entities in different documents: say so to the person before you execute. " +
+	"remove_review_decision removes the decision for later loads, but the current load keeps a link it already wrote until a new load."
+
+// foundryOperationNotes are the sentences an agent tells its person before it executes
+// operation with payload, beyond what the payload shows: Helix's own words, chosen by the
+// payload's shape and never read from the data. It makes no call, as prepare makes none of its
+// own. It reads the payload as validating does (the same JSON, whose field names match
+// whatever their case), but without refusing anything: execute's ask is shown before the
+// payload is checked, so a payload validation would refuse just gets no note.
+func foundryOperationNotes(operation string, payload map[string]any) []string {
+	if operation != "settle_review" {
+		return nil
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	var settle SettleReviewPayload
+	if json.Unmarshal(raw, &settle) != nil || settle.Decision.Resolve == nil || settle.Decision.Resolve.EntityKey == "" {
+		return nil
+	}
+	return []string{resolveReachNote}
 }
 
 func (s *Service) ExecuteFoundryOperation(
@@ -407,8 +461,8 @@ func (s *Service) executeFoundry(
 // ValidateFoundryOperation parses an action's target and strict payload, then authorizes the
 // caller for it: a user by the WFE method's registry entry, a key by its grant on the project
 // of the ontology's database. create_ontology, create_event_source, add_sample_data, sync_connector,
-// generate_ontology, answer_generation_questions and settle_review are user-only. create_event_source is the one connector
-// an agent may make: an event source has no credential to pass through it. A create_ontology
+// generate_ontology, answer_generation_questions, settle_review and remove_review_decision are
+// user-only. create_event_source is the one connector an agent may make: an event source has no credential to pass through it. A create_ontology
 // on a new database is authorized for every call the website's wizard makes: CreateProject
 // when it makes the project, CreateTenant and CreateFoundryOntology; and it needs the Helix
 // subscription CreateTenant's gate requires. A user who manages nothing of the workspace
@@ -725,6 +779,30 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, err
 		}
 		return SettleReviewOperation{payload: payload, Req: req}, nil
+	case "remove_review_decision":
+		var payload RemoveReviewDecisionPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.DecisionID}) || len(payload.DecisionID) > maxFoundryDecisionIDBytes {
+			return nil, invalid("remove_review_decision takes payload {decision_id}: a decision's id, as " + toolFoundryListReviewDecisions + " lists it")
+		}
+		req := &foundryv1.DeleteFoundryReviewDecisionRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.DecisionID}
+		// As settling: only a person, who manages the ontology, removes a person's decision.
+		if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "DeleteFoundryReviewDecision", "ListFoundryReviewDecisions"); err != nil {
+			return nil, err
+		}
+		// The decision as it stands, read at prepare and again at execute: no withdraws, which
+		// are no saved decisions and can't be removed.
+		listed, err := s.Foundry.ListFoundryReviewDecisions(ctx, &foundryv1.ListFoundryReviewDecisionsRequest{
+			WorkspaceId: workspaceID, OntologyId: ontologyID, Ids: []string{payload.DecisionID}})
+		if err != nil {
+			return nil, FoundryError(err)
+		}
+		for _, d := range listed.GetDecisions() {
+			if d.GetId() == payload.DecisionID {
+				return RemoveReviewDecisionOperation{payload: payload, req: req, decision: FoundryReviewDecision(d)}, nil
+			}
+		}
+		return nil, detailedToolError{code: errCodeFailedPrecondition,
+			message: "this ontology holds no saved review decision with that id: list them with " + toolFoundryListReviewDecisions}
 	}
 	return nil, invalid("unsupported Foundry operation")
 }
@@ -1339,4 +1417,88 @@ func (o SettleReviewOperation) Execute(ctx context.Context, s *Service, _ *Ident
 		return nil, err
 	}
 	return FoundryReviewDecision(response.GetDecision()), nil
+}
+
+type RemoveReviewDecisionPayload struct {
+	DecisionID string `json:"decision_id"`
+}
+
+// RemoveReviewDecisionOperation removes a saved review decision. Its confirmation binds the
+// decision's id alone: a choice changed under the same id since prepare is removed as it
+// stands, and decision is what validating read at execute, just before the delete.
+type RemoveReviewDecisionOperation struct {
+	payload  RemoveReviewDecisionPayload
+	req      *foundryv1.DeleteFoundryReviewDecisionRequest
+	decision FoundryReviewDecisionOutput
+}
+
+// RemovedReviewDecisionOutput is remove_review_decision's result.
+type RemovedReviewDecisionOutput struct {
+	Removed    bool   `json:"removed"`
+	DecisionID string `json:"decision_id"`
+	// Effect is removalEffect: read before the delete, so a forecast of what the store does.
+	Effect   string                      `json:"effect"`
+	Decision FoundryReviewDecisionOutput `json:"decision"`
+}
+
+func (o RemoveReviewDecisionOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+func (o RemoveReviewDecisionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
+	if _, err := s.Actions.DeleteFoundryReviewDecision(ctx, o.req); err != nil {
+		return nil, err
+	}
+	return RemovedReviewDecisionOutput{Removed: true, DecisionID: o.payload.DecisionID, Effect: removalEffect(o.decision), Decision: o.decision}, nil
+}
+
+// What removing a decision does to the ontology's current load (removalEffect), as
+// DeleteFoundryReviewDecision's store call decides it from the load's own copy.
+const (
+	// removalTakenBack: a release the load may have written, which it is sent a withdraw of.
+	removalTakenBack = "taken_back"
+	// removalValueWithdrawn: a value the load holds, sent to it no more.
+	removalValueWithdrawn = "value_withdrawn"
+	// removalKept: a resolve the load wrote or was made with, whose copy stays in its list.
+	removalKept = "kept_until_next_load"
+	// removalUnconfirmed: a resolve whose job failed before saying what it did.
+	removalUnconfirmed = "unconfirmed"
+	// removalListedAgain: a reject, whose claim people see again.
+	removalListedAgain = "listed_again"
+	// removalDropped: nothing of the decision is in the load.
+	removalDropped = "dropped"
+)
+
+// removalEffect is what removing d does to the current load, from what the list said became
+// of d there (its applied, absent while that load's list doesn't hold it). The store decides
+// under the ontology's lock, after this read, so it is a forecast: a job that ended in between
+// may have written what this calls dropped.
+func removalEffect(d FoundryReviewDecisionOutput) string {
+	status := ""
+	if d.Applied != nil {
+		status = d.Applied.Status
+	}
+	switch d.Kind {
+	case "release":
+		if d.Applied != nil && d.Applied.TakesBack {
+			return removalTakenBack
+		}
+	case "prop":
+		// Every load that holds the value stops being sent it; the current one only if it does.
+		if d.Applied != nil {
+			return removalValueWithdrawn
+		}
+	case "reject":
+		return removalListedAgain
+	case "resolve":
+		switch {
+		case d.Applied == nil, status == "pending", status == "refused":
+			// Not in the load's list, or a copy that wrote nothing: the store drops it.
+		case status == "unconfirmed":
+			// The store drops this copy too, but its failed job may have linked the name.
+			return removalUnconfirmed
+		default:
+			// Written, or read as the load was made: the copy stays, and every Extract of that
+			// load goes on sending the name's link with the documents that write it.
+			return removalKept
+		}
+	}
+	return removalDropped
 }

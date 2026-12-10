@@ -41,6 +41,24 @@ var ErrConflict = errors.New("store: conflict")
 // mistake, unlike every other error a list returns.
 var ErrInvalidPageToken = errors.New("store: invalid page token")
 
+// ErrInvalidOutcome is what a write refuses before it stores anything
+// because of what it was given (an outcome that doesn't hold together, a
+// version of no known format), not of the database's state: the same write
+// is refused the same whenever it is sent, so its caller records a failure
+// rather than try it again. errors.Is finds it; the error says which rule.
+var ErrInvalidOutcome = errors.New("store: invalid outcome")
+
+// invalidOutcome is an ErrInvalidOutcome whose text is only the rule broken.
+func invalidOutcome(format string, args ...any) error {
+	return &invalidOutcomeError{msg: fmt.Sprintf(format, args...)}
+}
+
+type invalidOutcomeError struct{ msg string }
+
+func (e *invalidOutcomeError) Error() string { return e.msg }
+
+func (e *invalidOutcomeError) Is(target error) bool { return target == ErrInvalidOutcome }
+
 // Executor is the query surface shared by *sql.DB and *sql.Tx, so the same
 // statements run directly or inside a transaction.
 type Executor interface {
@@ -131,6 +149,7 @@ type ReadStore interface {
 	ListDueFoundryRefreshes(ctx context.Context, afterDue time.Time, afterID string, limit int) ([]*model.FoundryOntology, error)
 	ListFoundryRereads(ctx context.Context, classes []string, afterID string, limit int) ([]*model.FoundryOntology, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
+	CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration) (int, error)
 	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
 
 	ListFoundryLoadDecisions(ctx context.Context, loadID, afterID string, documentIDs []string, limit int) ([]*model.FoundryReviewDecision, error)
@@ -863,6 +882,13 @@ func (s *mysqlDB) WithTx(ctx context.Context, fn func(Store) error) (err error) 
 // workerID until now+lease; claimed sets the same on the returned value, and
 // may read more in the transaction, before it commits. what names the row in
 // errors.
+//
+// A row taken from the queue loses its error: a retry wrote why the attempt
+// before failed and that the row waited, and neither is true while the next
+// attempt runs. A running row whose lease ran out keeps what it has. claimed
+// does the same on the value it returns (retryErrorCleared), checking the
+// status pick read before it sets the new one. Every table claimed here has
+// an error column.
 func claimLease[T any](ctx context.Context, root *sql.DB, what, table, workerID string, lease time.Duration,
 	pick func(*sql.Tx) (T, string, error), claimed func(tx *sql.Tx, row T, now, leaseUntil time.Time) error) (_ T, err error) {
 	var none T
@@ -890,7 +916,8 @@ func claimLease[T any](ctx context.Context, root *sql.DB, what, table, workerID 
 	leaseUntil := now.Add(lease)
 	if _, err = tx.ExecContext(ctx, `
 UPDATE `+table+`
-SET status='running', attempts=attempts+1, lease_owner=?, lease_until=?, started_at=COALESCE(started_at, NOW(6))
+SET error=IF(status='queued', NULL, error), status='running', attempts=attempts+1, lease_owner=?, lease_until=?,
+    started_at=COALESCE(started_at, NOW(6))
 WHERE id=?`, workerID, leaseUntil, id); err != nil {
 		return none, fmt.Errorf("claim %s: %w", what, err)
 	}
@@ -901,6 +928,16 @@ WHERE id=?`, workerID, leaseUntil, id); err != nil {
 		return none, fmt.Errorf("commit %s claim: %w", what, err)
 	}
 	return row, nil
+}
+
+// retryErrorCleared is the error of a row a claim took, as claimLease's
+// statement left it: none when the row was picked from the queue, the stored
+// one when it was running under a lease that ran out.
+func retryErrorCleared(queued bool, stored *string) *string {
+	if queued {
+		return nil
+	}
+	return stored
 }
 
 // WorkspaceDeleting reports whether a workspace is deleted or being deleted:
