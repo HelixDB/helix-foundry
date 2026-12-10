@@ -5058,6 +5058,56 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions/{id}:rate": {
+      "post": {
+        "operationId": "FoundryService_RateFoundryQuestion",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryQuestionResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceRateFoundryQuestionBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/review-cards": {
       "get": {
         "summary": "The review walk's cards of the ontology's current load, a page at a\ntime in the walk's order: names, held claims and values to decide, or\nfor information.",
@@ -7840,6 +7890,10 @@
         "loadWhenReady": {
           "type": "boolean",
           "description": "Once the draft is stored, while the ontology still has no current\nversion, make it current and load it, as set-current then create-load\nwould, and email the requester when that load ends; for an ontology's\nfirst draft. The caller must be able to write the ontology's database,\nas create-load needs (PERMISSION_DENIED otherwise); an ontology that\nalready has a current version is FAILED_PRECONDITION, and a sample\nINVALID_ARGUMENT. A draft a load would refuse, or one drafted once the\nworkspace's month of loads is spent, waits for review as without it,\nand the email says so; so does a draft that fails."
+        },
+        "continueGenerationId": {
+          "type": "string",
+          "description": "A stopped-early generation of this ontology (continuable) to go on\nfrom: the new generation reads the same sources toward the same goal\nand continues the agent's turn from its draft, with a fresh budget.\nEvery other field but workspace_id, ontology_id and load_when_ready\nmust be empty (INVALID_ARGUMENT otherwise); a generation that isn't\ncontinuable is FAILED_PRECONDITION."
         }
       }
     },
@@ -7932,6 +7986,21 @@
         }
       },
       "description": "PutFoundryDataLayoutRequest replaces the layout the caller read:\nFAILED_PRECONDITION when expected_revision is no longer the workspace's."
+    },
+    "FoundryServiceRateFoundryQuestionBody": {
+      "type": "object",
+      "properties": {
+        "rating": {
+          "type": "integer",
+          "format": "int32",
+          "description": "1 to 5."
+        },
+        "note": {
+          "type": "string",
+          "description": "What was right or wrong, at most 2,000 characters; empty for none."
+        }
+      },
+      "description": "RateFoundryQuestionRequest grades an answer: the caller's own rating of an\nanswered or cannot_answer question, 1 (poor) to 5 (excellent), with an\noptional note. A person has one rating per question; rating again replaces\nit. A question still running, failed or cancelled is FAILED_PRECONDITION,\nand a caller who is no person (a service key) INVALID_ARGUMENT."
     },
     "FoundryServiceReadFoundryGraphBody": {
       "type": "object",
@@ -9750,6 +9819,10 @@
         "detected": {
           "$ref": "#/definitions/v1FoundryAIDetected",
           "description": "How a local install that names no default provider found one on its\nmachine (default, when it found one); unset hosted, and in an install\nwhose FOUNDRY_AI_PROVIDER names its default."
+        },
+        "defaultProblem": {
+          "type": "string",
+          "description": "Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)\ncan't be used, so default is unset: model work waits for an owner's\nchoice. Empty when it can, and hosted."
         }
       },
       "description": "FoundryAI is a workspace's AI setting."
@@ -9872,6 +9945,14 @@
         "assistantCheck": {
           "$ref": "#/definitions/v1FoundryAIAssistantCheck",
           "description": "Whether the Assistant can run on it: its ask model's tool check on the\nAssistant's own wire, run once the probe passed while the Assistant is\non. A failed check never fails the setting: the rest of Foundry's model\nwork runs on it, and the Assistant refuses its turns, saying why."
+        },
+        "probeRole": {
+          "type": "string",
+          "description": "The task whose check failed first (draft, ask, extract, verify or\ntitle), with probe_failure; empty otherwise."
+        },
+        "probeMessage": {
+          "type": "string",
+          "description": "What the provider said of that failure, trimmed to 400 characters and\nnever holding the key; empty when it said nothing."
         }
       },
       "description": "FoundryAIConfig is a provider an owner saved."
@@ -9886,6 +9967,19 @@
           "$ref": "#/definitions/v1FoundryAIModels"
         },
         "label": {
+          "type": "string"
+        },
+        "probeRole": {
+          "type": "string",
+          "description": "A local install's configured default (local/.env) is tested once as\nfoundry starts; when that test failed: the task whose check failed\nfirst (draft, ask, extract, verify or title), the agent ModelFailure\nand the check's ProbeDetail, and what the provider said, as a saved\nsetting's probe_* say them. Empty when it passed, hasn't ended, or\ndidn't run; the default still runs."
+        },
+        "probeFailure": {
+          "type": "string"
+        },
+        "probeDetail": {
+          "type": "string"
+        },
+        "probeMessage": {
           "type": "string"
         }
       },
@@ -13146,6 +13240,10 @@
         "validAt": {
           "type": "string",
           "description": "The day it is answered as of, YYYY-MM-DD; empty for when it was asked."
+        },
+        "myRating": {
+          "$ref": "#/definitions/v1FoundryQuestionRating",
+          "description": "The caller's own rating of its answer (RateFoundryQuestion); unset until\nthey rate it."
         }
       },
       "description": "FoundryQuestion is one question asked of one load of an ontology. The\nfoundry-ask-worker answers it with the ontology agent's read-only Ask; its\nrun streams events (ListFoundryQuestionEvents), then it ends with a result."
@@ -13208,6 +13306,26 @@
         }
       },
       "description": "FoundryQuestionEvent is one event of a question's run, in order from seq 1."
+    },
+    "v1FoundryQuestionRating": {
+      "type": "object",
+      "properties": {
+        "rating": {
+          "type": "integer",
+          "format": "int32",
+          "description": "1 (poor) to 5 (excellent)."
+        },
+        "note": {
+          "type": "string",
+          "description": "What was right or wrong; empty for none."
+        },
+        "ratedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When they last rated it."
+        }
+      },
+      "description": "FoundryQuestionRating is one person's grade of a question's answer."
     },
     "v1FoundryQuestionResponse": {
       "type": "object",
@@ -16169,6 +16287,18 @@
           "type": "integer",
           "format": "int32",
           "description": "Which round of questions questions are, from 1 (0 without questions):\neach answer lets the agent ask again. AnswerOntologyGeneration names it."
+        },
+        "progress": {
+          "$ref": "#/definitions/v1OntologyGenerationProgress",
+          "description": "What an AI draft's agent has done so far, written every few seconds\nwhile it runs and kept once it ends; unset for a sample, a revision,\nand a generation from before progress."
+        },
+        "continuable": {
+          "type": "boolean",
+          "description": "Whether GenerateOntologyRequest.continue_generation_id may name it: its\ndraft stopped early (progress.stopped) and the agent's turn is kept to\ngo on from. A newer generation of the ontology, or deleting it, lets\nthe turn go."
+        },
+        "continuedFromGenerationId": {
+          "type": "string",
+          "description": "The stopped-early generation this one goes on from\n(GenerateOntologyRequest.continue_generation_id); empty otherwise."
         }
       },
       "description": "OntologyGeneration is one request to draft a version of an ontology."
@@ -16184,6 +16314,88 @@
         }
       },
       "description": "OntologyGenerationDocument is a table file a generation drafts from, and\nthe set it was in then."
+    },
+    "v1OntologyGenerationPhase": {
+      "type": "string",
+      "enum": [
+        "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED",
+        "ONTOLOGY_GENERATION_PHASE_PREPARING",
+        "ONTOLOGY_GENERATION_PHASE_READING",
+        "ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS",
+        "ONTOLOGY_GENERATION_PHASE_WRITING",
+        "ONTOLOGY_GENERATION_PHASE_DRY_RUN",
+        "ONTOLOGY_GENERATION_PHASE_PREVIEWING",
+        "ONTOLOGY_GENERATION_PHASE_EVALUATING",
+        "ONTOLOGY_GENERATION_PHASE_CHECKING",
+        "ONTOLOGY_GENERATION_PHASE_FINISHING"
+      ],
+      "default": "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED",
+      "description": "OntologyGenerationPhase is what the agent is doing, from its last tool.\n\n - ONTOLOGY_GENERATION_PHASE_PREPARING: Reading the sources before the agent's turn starts.\n - ONTOLOGY_GENERATION_PHASE_READING: Reading tables and documents.\n - ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS: Checking keys and joins.\n - ONTOLOGY_GENERATION_PHASE_WRITING: Writing the draft's items.\n - ONTOLOGY_GENERATION_PHASE_DRY_RUN: Trying the draft's mappings on the data.\n - ONTOLOGY_GENERATION_PHASE_PREVIEWING: Trying the draft's extraction on documents.\n - ONTOLOGY_GENERATION_PHASE_EVALUATING: Evaluating the draft's rules on the data.\n - ONTOLOGY_GENERATION_PHASE_CHECKING: Checking the whole draft."
+    },
+    "v1OntologyGenerationProgress": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "$ref": "#/definitions/v1OntologyGenerationPhase"
+        },
+        "steps": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Model calls made, of at most max_steps."
+        },
+        "maxSteps": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "usd": {
+          "type": "number",
+          "format": "double",
+          "description": "What the model calls cost, in US dollars, of at most max_usd."
+        },
+        "maxUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "elapsedSecs": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Seconds the generation's turns have run, the current one's so far\nincluded, of at most max_wall_secs, which its turns share."
+        },
+        "maxWallSecs": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "tablesRead": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The tables (synced and table files) the agent has looked at, of tables."
+        },
+        "tables": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "continues": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "maxContinues": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "wrappingUp": {
+          "type": "boolean",
+          "description": "The agent is near a cap and finishing what it has."
+        },
+        "stopped": {
+          "$ref": "#/definitions/v1OntologyGenerationStop",
+          "description": "Why the draft stopped early; unspecified while it runs and when it\nfinished. A stopped draft lists what it left out in its definition."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "OntologyGenerationProgress is what a draft's agent turn has done against\nits caps, which the generation's turns share. A turn that stops for the\nmodel's context, evidence still being gathered, an unfinished draft or a\nmodel failure another try may clear goes on by itself, up to\nmax_continues times, while a tenth of the generation's spend, steps and\ntime is left: continues counts them. A turn stopped by its spend, steps\nor time has used what the generation had left, so it doesn't."
     },
     "v1OntologyGenerationQuestion": {
       "type": "object",
@@ -16254,6 +16466,21 @@
       ],
       "default": "ONTOLOGY_GENERATION_STATUS_UNSPECIFIED",
       "description": " - ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT: The ontology agent asked questions only the user can answer: the\ngeneration waits, still the ontology's live one, until they are answered\n(AnswerOntologyGeneration), it is cancelled (CancelOntologyGeneration),\nor answers_due_at passes and Helix answers each with the agent's\ndefault. questions lists them.\n - ONTOLOGY_GENERATION_STATUS_CANCELLED: Cancelled (CancelOntologyGeneration) before it stored a draft."
+    },
+    "v1OntologyGenerationStop": {
+      "type": "string",
+      "enum": [
+        "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+        "ONTOLOGY_GENERATION_STOP_WALL",
+        "ONTOLOGY_GENERATION_STOP_STEPS",
+        "ONTOLOGY_GENERATION_STOP_USD",
+        "ONTOLOGY_GENERATION_STOP_CONTEXT",
+        "ONTOLOGY_GENERATION_STOP_PENDING",
+        "ONTOLOGY_GENERATION_STOP_MODEL",
+        "ONTOLOGY_GENERATION_STOP_UNFINISHED"
+      ],
+      "default": "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+      "description": "OntologyGenerationStop is why a draft stopped early.\n\n - ONTOLOGY_GENERATION_STOP_WALL: Its turns ran out of time.\n - ONTOLOGY_GENERATION_STOP_STEPS: It made max_steps model calls.\n - ONTOLOGY_GENERATION_STOP_USD: It spent max_usd.\n - ONTOLOGY_GENERATION_STOP_CONTEXT: The conversation grew past the model's context.\n - ONTOLOGY_GENERATION_STOP_PENDING: Evidence for its rules was still being gathered.\n - ONTOLOGY_GENERATION_STOP_MODEL: The model failed in a way another try may clear.\n - ONTOLOGY_GENERATION_STOP_UNFINISHED: The model stopped before its draft accounted for every source."
     },
     "v1OntologyGenerationTable": {
       "type": "object",

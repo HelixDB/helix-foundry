@@ -2,6 +2,14 @@
 # Claude Code, a fake Codex and a fake Foundry), the isolation against the
 # real CLIs, and build, then the built helper against the real backend's
 # front end (cmd/foundry TestFrontWithTheHelper).
+#
+#   workflow_dispatch  the same; with publish, then publish the tested helper
+#                      to npm, with provenance, at the version its package
+#                      names, from the default branch, refusing a version
+#                      already published or one the backend doesn't pin
+#                      (agent.HelperPackage; a unit test keeps the site's and
+#                      the package's equal to it). Needs the NPM_TOKEN secret,
+#                      a token that may publish the package's scope.
 name: Agent host
 on:
   push:
@@ -18,6 +26,13 @@ on:
       - backend/local/**
       - backend/cmd/foundry/**
       - .github/workflows/agent-host.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the tested helper to npm at agent-host/package.json's version"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -64,3 +79,50 @@ jobs:
         env:
           HELIX_TEST_ROOT_DSN: root:helix@tcp(127.0.0.1:3307)/
           FOUNDRY_HELPER_E2E: ${{ github.workspace }}/agent-host
+
+  publish:
+    name: Publish to npm
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # npm's provenance: the package says which workflow run built it.
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: agent-host/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+          cache-dependency-path: agent-host/pnpm-lock.yaml
+      - name: Check the source and version
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "The helper is published from the default branch" >&2; exit 1; }
+          package="$(jq -er .name package.json)@$(jq -er .version package.json)"
+          pinned=$(sed -n 's/^const HelperPackage = "\(.*\)"$/\1/p' ../backend/agent/host.go)
+          [[ "$pinned" == "$package" ]] || { echo "backend/agent/host.go pins $pinned, not $package" >&2; exit 1; }
+          [[ -z "$(npm view "$package" version 2>/dev/null || true)" ]] || { echo "$package is already published" >&2; exit 1; }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Check it resolves
+        run: |
+          set -euo pipefail
+          package="$(jq -er .name package.json)@$(jq -er .version package.json)"
+          for _ in $(seq 30); do
+            [[ "$(npm view "$package" version 2>/dev/null || true)" == "$(jq -er .version package.json)" ]] && exit 0
+            sleep 10
+          done
+          echo "$package was published but doesn't resolve yet" >&2
+          exit 1

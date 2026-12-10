@@ -42,8 +42,9 @@ import (
 const (
 	// maxOutput is the most one call may write.
 	maxOutput = llm.MaxOutput
-	// toolTimeout bounds one tool call; ask waits 25 s of it.
-	toolTimeout = 30 * time.Second
+	// waitSlack is how long past a question's wait its call may run: the
+	// server ends the wait before the turn's wall time, and answers.
+	waitSlack = 10 * time.Second
 	// maxResultBytes is the most of one tool's result the model reads, and
 	// the event shows.
 	maxResultBytes = 16 << 10
@@ -62,6 +63,10 @@ const (
 	// hold beside the system prompt, the tools and the answer.
 	minContextTokens = 4000
 )
+
+// toolTimeout bounds one tool call but ask's and get_question's, which wait
+// for the question until the turn's wall time; a var so tests can shorten it.
+var toolTimeout = 30 * time.Second
 
 // Store is what a turn reads and records of Foundry's store.
 type Store interface {
@@ -518,6 +523,11 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	sink.reach = reach
 	// A card is drawn as its person reads the workspace.
 	sink.cards = SessionCards(r.DB, r.Databases, session, turn.WorkspaceID)
+	// A question's wait (ForAgent's MaxQuestionWait) ends with the turn's wall time, on the clock
+	// the wait reads: the in-process server never sees callTool's deadline.
+	waits := *session.Service
+	waits.WaitDeadline = time.Now().Add(time.Duration(r.Cfg.MaxWallSecs) * time.Second)
+	session.Service = &waits
 	t := &turnRun{r: r, turn: turn, session: session, reach: reach, automation: step, model: bound.Model, pricer: bound.Pricer, started: r.Now(), out: out,
 		asked: turn.Asked != nil}
 	if step != nil {
@@ -1029,7 +1039,7 @@ func (t *turnRun) notRun(ctx context.Context, use llm.ToolUse, why NotRunReason)
 	return t.event(ctx, ToolReturned{ToolUseID: use.ID, Name: use.Name, IsError: true, NotRun: why})
 }
 
-// callTool runs one call within toolTimeout: what the model reads of its
+// callTool runs one call within toolTimeout (a question's, within its wait): what the model reads of its
 // result (cut at maxResultBytes), its structured output, and whether it failed.
 func (t *turnRun) callTool(ctx context.Context, use llm.ToolUse, offered bool) (string, any, bool) {
 	if !offered {
@@ -1054,7 +1064,13 @@ func (t *turnRun) callTool(ctx context.Context, use llm.ToolUse, offered bool) (
 	} else if err := t.uses.Called(ctx, use.Name, args); err != nil {
 		log.From(ctx).Warn("automation workflows: a use of an ontology went unrecorded", "turn", t.turn.ID, "tool", use.Name, "err", err)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, toolTimeout)
+	timeout := toolTimeout
+	if use.Name == toolAsk || use.Name == toolGetQuestion {
+		// The server's wait ends waitDeadlineMargin before WaitDeadline: a call
+		// cut before it answers would lose a running question's ID.
+		timeout = max(toolTimeout, time.Until(t.session.Service.WaitDeadline)+waitSlack)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, err := t.client.CallTool(callCtx, &mcp.CallToolParams{Name: use.Name, Arguments: args})
 	if err != nil {

@@ -213,7 +213,7 @@ func TestAgentModels(t *testing.T) {
 				{Role: ontologyagent.ProbeExtract, Passed: true, Seconds: 1, Reasoning: false},
 			},
 			Ollama: &ontologyagent.OllamaInfo{Digest: "sha256:ab", ContextLength: 1 << 40, Capabilities: []string{"tools"}},
-		})
+		}, ontologyagent.ModelKey{})
 		raw, _ := json.Marshal(report)
 		const want = `{"checks":[{"role":"draft","passed":true,"reasoning":true,"seconds":3},{"role":"extract","passed":true,"reasoning":false,"seconds":1}],` +
 			`"ollama":{"digest":"sha256:ab","context_length":4294967295}}`
@@ -222,6 +222,58 @@ func TestAgentModels(t *testing.T) {
 		}
 		if !report.Reasoning(RoleDraft) || report.Reasoning(RoleExtract) || !report.Reasoning(RoleVerify) {
 			t.Fatalf("reasoning = %+v", report)
+		}
+		if report.Failed() != nil || report.MaxOutputTokens(RoleDraft) != 0 {
+			t.Fatalf("a passing report = %+v", report)
+		}
+	})
+
+	// An output bound the probe had to lower is kept and run under; what the
+	// provider said of a failure is kept, unless it holds the key.
+	t.Run("keeps a lowered output bound and the provider's words", func(t *testing.T) {
+		key := ontologyagent.NewModelKey("azure-0123456789abcdef")
+		report := ReportOf(ontologyagent.ProbeResult{Checks: []ontologyagent.ProbeCheckResult{
+			{Role: ontologyagent.ProbeDraft, Passed: true, Seconds: 3, Reasoning: false, MaxOutputTokens: 16384},
+			{Role: ontologyagent.ProbeAsk, Failure: ontologyagent.ModelAuth, Detail: ontologyagent.ProbeKeyAuthDisabled,
+				ProviderMessage: "Key based authentication is disabled for this resource."},
+			{Role: ontologyagent.ProbeExtract, Failure: ontologyagent.ModelAuth, Detail: ontologyagent.ProbeNoDetail,
+				ProviderMessage: "Access denied for key azure-0123456789abcdef."},
+		}}, key)
+		raw, _ := json.Marshal(report)
+		const want = `{"checks":[{"role":"draft","passed":true,"reasoning":false,"seconds":3,"max_output_tokens":16384},` +
+			`{"role":"ask","passed":false,"reasoning":false,"seconds":0,"provider_message":"Key based authentication is disabled for this resource."},` +
+			`{"role":"extract","passed":false,"reasoning":false,"seconds":0}]}`
+		if string(raw) != want {
+			t.Fatalf("report = %s", raw)
+		}
+		if f := report.Failed(); f == nil || f.Role != "ask" || report.MaxOutputTokens(RoleDraft) != 16384 || report.MaxOutputTokens(RoleAsk) != 0 {
+			t.Fatalf("Failed() = %+v, bounds %d", f, report.MaxOutputTokens(RoleDraft))
+		}
+		// The draft runs under it, as Cohere's ceiling would be lowered too.
+		azure := Settings{Provider: AzureOpenAI{Endpoint: "https://acme.openai.azure.com/openai/v1"},
+			Models: every(Model{Name: "prod-gpt", Price: PriceTableAs{Model: "gpt-6-luna"}})}
+		turn := Resolved{Settings: azure, Report: report}.Turn()
+		if turn.Draft.MaxOutputTokens != 16384 || turn.Draft.Reasoning || turn.Extract.MaxOutputTokens != 0 {
+			t.Fatalf("turn = %+v", turn)
+		}
+		// A message is cut to its bound only after the whole was checked
+		// for the key: one the key straddles the cut of is dropped whole,
+		// and a long one without it is cut.
+		pad := strings.Repeat("é", ontologyagent.MaxProviderMessage-10)
+		long := ReportOf(ontologyagent.ProbeResult{Checks: []ontologyagent.ProbeCheckResult{
+			{Role: ontologyagent.ProbeAsk, Failure: ontologyagent.ModelAuth, ProviderMessage: pad + "azure-0123456789abcdef was refused."},
+			{Role: ontologyagent.ProbeDraft, Failure: ontologyagent.ModelAuth, ProviderMessage: pad + strings.Repeat("x", 30)},
+		}}, key)
+		if said := long.Checks[0].ProviderMessage; said != "" {
+			t.Fatalf("a message the key straddles the cut of = %q", said)
+		}
+		if said := long.Checks[1].ProviderMessage; said != pad+"xxxxxxxxxx" {
+			t.Fatalf("a long message = %q (%d characters)", said, len([]rune(said)))
+		}
+		cohere := Settings{Provider: Cohere{}, Models: every(Model{Name: "command-a-03-2025", Price: PriceRates{Input: 1, Output: 2}})}
+		lower := ProbeReport{Checks: []ProbeCheck{{Role: "draft", Passed: true, MaxOutputTokens: 1000}, {Role: "ask", Passed: true, MaxOutputTokens: 1 << 20}}}
+		if got := (Resolved{Settings: cohere, Report: lower}); got.Turn().Draft.MaxOutputTokens != 1000 || got.Ask().Ask.MaxOutputTokens == 1<<20 {
+			t.Fatalf("Cohere's bounds = %d, %d", got.Turn().Draft.MaxOutputTokens, got.Ask().Ask.MaxOutputTokens)
 		}
 	})
 

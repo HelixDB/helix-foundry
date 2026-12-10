@@ -21,6 +21,7 @@ import type {
   OntologyResponse,
   OntologyVersionResponse,
   QuestionResponse,
+  RateQuestionRequest,
   ResearchCompanyResponse,
   SetCurrentOntologyVersionRequest,
   StopLoadEnrichmentResponse,
@@ -507,5 +508,28 @@ export const cancelQuestion = async (ws: string, o: string, id: string) => {
     {},
   );
   trackEvent("question_cancelled");
+  return r;
+};
+
+/**
+ * Sets the caller's grade of an answered (or cannot_answer) question,
+ * replacing the one they gave before; the question comes back with it as
+ * `myRating`. The analytics event says the grade and whether a note came
+ * with it, never the note.
+ */
+export const rateQuestion = async (
+  ws: string,
+  o: string,
+  id: string,
+  body: RateQuestionRequest,
+) => {
+  const r = await api<QuestionResponse>(
+    `${questions(ws, o)}/${enc(id)}:rate`,
+    body,
+  );
+  trackEvent("answer_rated", {
+    rating: body.rating,
+    note: !!body.note?.trim(),
+  });
   return r;
 };

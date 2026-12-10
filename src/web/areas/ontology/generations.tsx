@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -7,12 +7,14 @@ import {
   CircleX,
   History,
   Mail,
+  Play,
   RotateCcw,
   TriangleAlert,
 } from "lucide-react";
 import type { OntologyGeneration } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import {
+  Button,
   ButtonLink,
   EmptyState,
   KeyValue,
@@ -29,8 +31,16 @@ import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
+import { andList } from "../documents/model";
 import { SettingsLinked } from "../workspace/ai-gate";
-import { generationPicks, generationTitle } from "./model";
+import {
+  generationPicks,
+  generationTitle,
+  leftOutSetText,
+  readAgentBundle,
+  splitSourceText,
+} from "./model";
+import { agentStats, draftStage, stoppedText } from "./progress";
 import { RevisionEvidence } from "./version-edit";
 import { ProgressBar, useGenerationProgress } from "./job-progress";
 import { DataFeed, type FeedItem, type FeedStep } from "./ontology-scene";
@@ -42,6 +52,7 @@ import {
   sourcesText,
 } from "./parts";
 import {
+  generateOntology,
   isLive,
   isRetrying,
   isUnderWay,
@@ -62,7 +73,11 @@ import { useSources } from "./sources";
 // generation's own page. A first draft (loadWhenReady) follows the load it
 // queued (the oldest of its version's, from the loads list the scope polls):
 // loading, then its one-click questions once it is ready (./ask-start.tsx),
-// or why it failed.
+// or why it failed. An AI draft's steps follow what its agent says it is
+// doing (progress.ts), with its steps, spend, time and tables read against
+// their caps; one that stopped early says why and what it left unchecked,
+// and offers owners and admins to continue it from its draft (once, until
+// the ontology's next generation) or to generate again from scratch.
 
 const duration = (g: OntologyGeneration, now: number) => {
   if (!g.startedAt) return "";
@@ -111,6 +126,9 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     ? loads.data?.loads?.findLast((l) => l.versionId === g.resultVersionId)
     : undefined;
   const [askedHere, setAskedHere] = useState<string | null>(null);
+  const navigate = useNavigate(),
+    [continuing, setContinuing] = useState(false),
+    [continueError, setContinueError] = useState<unknown>(null);
   // A generation that just finished changes the versions and the list.
   const wasLive = useRef(false);
   useEffect(() => {
@@ -219,18 +237,30 @@ export function GenerationPage({ generationId }: { generationId: string }) {
   });
   const running = g.status === "ONTOLOGY_GENERATION_STATUS_RUNNING",
     retrying = isRetrying(g),
+    p = g.progress,
+    continued = !!g.continuedFromGenerationId || !!p?.continues,
     waiting =
       g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&
       !retrying &&
-      !answered;
-  // A running draft reads its tables for its first few seconds, then
-  // drafts; one carried on from answers drafts at once, once a worker has
-  // picked it up again (until then, it waits for the agent).
-  const resuming =
-      answered && g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" && !retrying,
+      !answered &&
+      !continued;
+  // An AI draft's agent says what it is doing: reading, drafting, then
+  // checking its draft on the data. Without that (the sample, or a draft
+  // from before progress), a running draft reads its tables for its first
+  // few seconds, then drafts. One carried on from answers, or continuing
+  // from its draft, drafts at once once a worker has picked it up again
+  // (until then, it waits for the agent).
+  const stage = p ? draftStage(p.phase) : undefined,
+    resuming =
+      (answered || continued) &&
+      g.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&
+      !retrying,
     drafting =
-      (answered && running) ||
-      (running && now - Date.parse(g.startedAt || g.createdAt || "") >= 4000);
+      running &&
+      (stage === undefined
+        ? answered || now - Date.parse(g.startedAt || g.createdAt || "") >= 4000
+        : stage >= 1),
+    checking = running && stage === 2;
   const steps: FeedStep[] = [
     step(
       waiting ? "Waiting for the agent" : "Picked up by the agent",
@@ -238,12 +268,13 @@ export function GenerationPage({ generationId }: { generationId: string }) {
         succeeded ||
         retrying ||
         asked ||
+        continued ||
         ((failed || cancelled) && !!g.startedAt),
       waiting,
     ),
     step(
-      `Reading ${sourcesText(g)}`,
-      succeeded || drafting || asked,
+      `Reading ${sourcesText(g)}${p?.tables ? ` · ${p.tablesRead || 0} of ${p.tables} read` : ""}`,
+      succeeded || drafting || asked || resuming,
       running && !drafting,
     ),
     ...(asked
@@ -261,9 +292,10 @@ export function GenerationPage({ generationId }: { generationId: string }) {
       : []),
     step(
       resuming ? "Waiting for the agent" : "Drafting types, links and mappings",
-      succeeded,
-      drafting || resuming,
+      succeeded || checking,
+      (drafting && !checking) || resuming,
     ),
+    ...(p ? [step("Checking the draft on the data", succeeded, checking)] : []),
     step(
       succeeded && result.data?.version
         ? `Stored as version ${result.data.version.version}`
@@ -272,6 +304,48 @@ export function GenerationPage({ generationId }: { generationId: string }) {
       false,
     ),
   ];
+  // A draft that stopped early: why, and the sources it hadn't checked yet,
+  // from its version's left_out.
+  const stopped = succeeded ? stoppedText(p) : "",
+    bundle =
+      stopped && result.data?.version
+        ? readAgentBundle(result.data.version.definition)
+        : undefined,
+    unchecked = (bundle?.leftOut || [])
+      .filter((l) => l.because?.kind === "not_assessed")
+      .map((l) => {
+        const { sourceId, rest } = splitSourceText(l.what),
+          info = sourceId ? sources.byAgentId(sourceId) : undefined;
+        return info
+          ? `${info.table}${rest ? `.${rest}` : ""}`
+          : leftOutSetText(l.what, sets.data || []);
+      });
+  const continueDraft = async () => {
+    setContinuing(true);
+    setContinueError(null);
+    try {
+      // A first draft (loadWhenReady) that stopped early still owes its
+      // load: its continue asks for it while no version is current, and
+      // without it when the person may not write the database.
+      const continueWith = (loadWhenReady: boolean) =>
+        generateOntology(id, o, {
+          continueGenerationId: g.id,
+          ...(loadWhenReady && { loadWhenReady }),
+        });
+      const load = !!g.loadWhenReady && !ontology.currentVersionId;
+      const r = await continueWith(load).catch((e: unknown) => {
+        if (load && e instanceof ApiError && e.status === 403)
+          return continueWith(false);
+        throw e;
+      });
+      await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
+      navigate(paths.generation(o, r.generation!.id));
+    } catch (e) {
+      setContinueError(e);
+    } finally {
+      setContinuing(false);
+    }
+  };
   return (
     <Page>
       <PageHeader
@@ -292,6 +366,11 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             </span>
             <span>{sourcesText(g)}</span>
             {(g.attempts || 0) > 1 && <span>{g.attempts} attempts</span>}
+            {g.continuedFromGenerationId && (
+              <Link to={paths.generation(o, g.continuedFromGenerationId)}>
+                Continues an earlier draft
+              </Link>
+            )}
           </>
         }
         actions={
@@ -355,6 +434,71 @@ export function GenerationPage({ generationId }: { generationId: string }) {
               ) : (
                 "The agent stopped without saying why."
               )
+            }
+          />
+        )}
+        {stopped && (
+          <Callout
+            icon={TriangleAlert}
+            title="Stopped early"
+            text={[
+              stopped,
+              result.data?.version
+                ? `Version ${result.data.version.version} is the last complete draft it made.`
+                : "",
+              unchecked.length
+                ? `It hadn’t checked ${andList(unchecked.length > 3 ? [...unchecked.slice(0, 3), `${unchecked.length - 3} more`] : unchecked)} yet.`
+                : "",
+              g.continuable && canManage(role)
+                ? "Continue picks up from that draft with a fresh budget; generating again starts over."
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            action={
+              canManage(role) && (
+                <>
+                  {g.continuable && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={Play}
+                      pending={continuing}
+                      onClick={() => void continueDraft()}
+                    >
+                      Continue
+                    </Button>
+                  )}
+                  {connectors.data && sets.data && (
+                    <ButtonLink
+                      size="sm"
+                      icon={RotateCcw}
+                      to={paths.generate(o, {
+                        goal: g.goal ?? "",
+                        ...generationPicks(
+                          g,
+                          connectors.data.connectors || [],
+                          sets.data,
+                        ),
+                      })}
+                    >
+                      Regenerate
+                    </ButtonLink>
+                  )}
+                </>
+              )
+            }
+          />
+        )}
+        {!!continueError && (
+          <Callout
+            icon={TriangleAlert}
+            tone="danger"
+            title="Couldn’t continue the draft"
+            text={
+              continueError instanceof Error
+                ? sentence(continueError.message)
+                : "Try again."
             }
           />
         )}
@@ -437,6 +581,11 @@ export function GenerationPage({ generationId }: { generationId: string }) {
           />
         )}
         <DataFeed items={items} steps={steps} />
+        {p && (
+          <Panel title="The agent">
+            <KeyValue columns={2} items={agentStats(p)} />
+          </Panel>
+        )}
         {g.goal?.trim() && <Goal goal={g.goal.trim()} />}
         {!needsInput && <AnsweredQuestions generation={g} />}
         <Panel title="Details">

@@ -35,13 +35,22 @@ var (
 	ErrNotServed = errors.New("ai: the ontology agent doesn't call this provider")
 )
 
-// Source is whose provider a call runs on.
+// Source is whose provider a call runs on, and so who fixes it when the
+// provider refuses its key, account or models.
 type Source int
 
 const (
-	// SourceDefault is the deployment's: Helix's Claude when hosted.
-	SourceDefault Source = iota
-	// SourceWorkspace is the provider the workspace's owner saved.
+	// SourceHelix is a hosted deployment's default, Helix's Claude: Helix's
+	// on-call fixes it.
+	SourceHelix Source = iota
+	// SourceInstall is a local install's default as local/.env sets it
+	// (foundry.ai.default): its owner fixes it there.
+	SourceInstall
+	// SourceFound is the default a local install that sets none found on
+	// its machine (ai/detect): its owner fixes it where it was found.
+	SourceFound
+	// SourceWorkspace is the provider the workspace's owner saved, in
+	// Settings › AI models.
 	SourceWorkspace
 )
 
@@ -52,8 +61,13 @@ type Resolved struct {
 	Key      ontologyagent.ModelKey
 	// ConfigID is the workspace's config; "" for the default.
 	ConfigID string
-	// Report is what the config's probe found; empty for the default.
+	// Report is what the config's probe found; for the default, what a
+	// local install's test of it at start found (Default.Report), if any.
 	Report ProbeReport
+	// Failed is the check of that test that failed first (Default.Failed),
+	// with what the provider said; nil for any other source, and when it
+	// passed, hasn't ended, or didn't run.
+	Failed *DefaultFailure
 	// CallTimeout bounds each JSON or text call's attempt (foundry.ai.call_timeout).
 	CallTimeout time.Duration
 	// Rules are the deployment's for the provider's endpoint: a call dials
@@ -134,6 +148,12 @@ type ProbeCheck struct {
 	// model that refused it passed with it off.
 	Reasoning bool    `json:"reasoning"`
 	Seconds   float64 `json:"seconds"`
+	// MaxOutputTokens is the output bound a passed check found the model
+	// takes, where the probe had to lower the task's; 0 is the model's own.
+	MaxOutputTokens uint32 `json:"max_output_tokens,omitempty"`
+	// ProviderMessage is what the provider said of a failed check, never
+	// the key; "" when it said nothing.
+	ProviderMessage string `json:"provider_message,omitempty"`
 }
 
 // OllamaReport is the Ollama model's digest and context length at its probe.
@@ -151,6 +171,27 @@ func (p ProbeReport) Reasoning(role Role) bool {
 		}
 	}
 	return true
+}
+
+// MaxOutputTokens is the output bound role's passing check found its model
+// takes, or 0 where the task's own works (or no check passed).
+func (p ProbeReport) MaxOutputTokens(role Role) uint32 {
+	for _, c := range p.Checks {
+		if c.Role == string(role) && c.Passed {
+			return c.MaxOutputTokens
+		}
+	}
+	return 0
+}
+
+// Failed is the first check that failed, or nil when none did.
+func (p ProbeReport) Failed() *ProbeCheck {
+	for i := range p.Checks {
+		if !p.Checks[i].Passed {
+			return &p.Checks[i]
+		}
+	}
+	return nil
 }
 
 // ActiveConfigs reads a workspace's setting.
@@ -183,7 +224,17 @@ func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, e
 		if def == nil {
 			return Resolved{}, ErrNotConfigured
 		}
-		return Resolved{Source: SourceDefault, Settings: def.Settings, Key: def.Key, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}, nil
+		source := SourceHelix
+		switch {
+		case r.Deployment.Local && r.Deployment.Default != nil:
+			source = SourceInstall
+		case r.Deployment.Local:
+			source = SourceFound
+		}
+		return Resolved{
+			Source: source, Settings: def.Settings, Key: def.Key, Report: def.Report, Failed: def.Failed,
+			CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules,
+		}, nil
 	case err != nil:
 		return Resolved{}, fmt.Errorf("read the workspace's AI setting: %w", err)
 	}

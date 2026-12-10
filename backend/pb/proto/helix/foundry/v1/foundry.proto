@@ -566,6 +566,12 @@ service FoundryService {
       body: "*"
     };
   }
+  rpc RateFoundryQuestion(RateFoundryQuestionRequest) returns (FoundryQuestionResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/questions/{id}:rate"
+      body: "*"
+    };
+  }
   rpc StopFoundryLoadEnrichment(StopFoundryLoadEnrichmentRequest) returns (FoundryLoadResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:stop-enrichment"
@@ -1554,6 +1560,13 @@ message GenerateOntologyRequest {
   // workspace's month of loads is spent, waits for review as without it,
   // and the email says so; so does a draft that fails.
   bool load_when_ready = 9;
+  // A stopped-early generation of this ontology (continuable) to go on
+  // from: the new generation reads the same sources toward the same goal
+  // and continues the agent's turn from its draft, with a fresh budget.
+  // Every other field but workspace_id, ontology_id and load_when_ready
+  // must be empty (INVALID_ARGUMENT otherwise); a generation that isn't
+  // continuable is FAILED_PRECONDITION.
+  string continue_generation_id = 10;
 }
 message OntologyGenerationResponse {
   OntologyGeneration generation = 1;
@@ -2070,6 +2083,21 @@ message CancelFoundryQuestionRequest {
   string workspace_id = 1;
   string ontology_id = 2;
   string id = 3;
+}
+
+// RateFoundryQuestionRequest grades an answer: the caller's own rating of an
+// answered or cannot_answer question, 1 (poor) to 5 (excellent), with an
+// optional note. A person has one rating per question; rating again replaces
+// it. A question still running, failed or cancelled is FAILED_PRECONDITION,
+// and a caller who is no person (a service key) INVALID_ARGUMENT.
+message RateFoundryQuestionRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string id = 3;
+  // 1 to 5.
+  int32 rating = 4;
+  // What was right or wrong, at most 2,000 characters; empty for none.
+  string note = 5;
 }
 
 // DeleteFoundryLoadRequest deletes a ready, partial, failed or delete_failed

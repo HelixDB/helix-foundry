@@ -276,7 +276,7 @@ var errNotAdvisable = errors.New("review advice runs on Helix's model hosted, an
 // Helix's own; anywhere, Ollama or an OpenAI-compatible server taking one
 // call at a time, whose calls this process queues behind people's.
 func advisable(r ai.Resolved, local bool) error {
-	if !local && r.Source != ai.SourceDefault {
+	if !local && r.Source != ai.SourceHelix {
 		return errNotAdvisable
 	}
 	switch p := r.Settings.Provider.(type) {

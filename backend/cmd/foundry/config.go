@@ -35,6 +35,9 @@ type Config struct {
 	// detectedAI is the default found on this machine, set when
 	// foundry.ai.default names no provider (load).
 	detectedAI *foundryconfig.LiveAIDefault
+	// defaultTest is what testing the named default at start found, set
+	// when foundry.ai.default names one (load).
+	defaultTest *foundryconfig.LiveAIReport
 }
 
 // noAI is the foundry.ai.default.provider that means none, and no look for
@@ -150,7 +153,7 @@ func (c *Config) foundry() *foundryconfig.Config {
 	f.Slack.SiteURL = c.Local.SiteOrigin
 	return &foundryconfig.Config{
 		Foundry: f, Billing: c.Billing.Autumn.Foundry, Read: c.Backend.FoundryRead,
-		Host: foundryconfig.Host{Local: true, DetectedAI: c.detectedAI},
+		Host: foundryconfig.Host{Local: true, DetectedAI: c.detectedAI, DefaultTest: c.defaultTest},
 	}
 }
 
@@ -158,8 +161,8 @@ func (c *Config) foundry() *foundryconfig.Config {
 // the YAML file at path (if any), then HELIX_ environment variables. A
 // variable names a key by its segments joined with "_" (HELIX_DB_DSN is
 // db.dsn) or, for keys with underscores of their own, with "__"
-// (HELIX_LOCAL__SITE_TOKEN is local.site_token). Secrets it still lacks come
-// from local.secrets_dir. A foundry.ai.default with no provider is one found
+// (HELIX_LOCAL__SITE_TOKEN is local.site_token); an empty one is unset.
+// Secrets it still lacks come from local.secrets_dir. A foundry.ai.default with no provider is one found
 // on this machine as the install starts (package ai/detect); "none" is none.
 func load(path string) (*Config, error) {
 	k := koanf.New(".")
@@ -171,15 +174,20 @@ func load(path string) (*Config, error) {
 			return nil, fmt.Errorf("load %s: %w", path, err)
 		}
 	}
-	single := env.Provider("HELIX_", ".", func(s string) string {
-		return strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(s, "HELIX_")), "_", ".")
-	})
-	nested := env.Provider("HELIX_", ".", func(s string) string {
-		s = strings.TrimPrefix(s, "HELIX_")
-		if !strings.Contains(s, "__") {
-			return ""
+	// An empty variable is unset, as the compose file passes every one it
+	// takes from local/.env: the file's value, or the default, holds.
+	single := env.ProviderWithValue("HELIX_", ".", func(s, v string) (string, any) {
+		if v == "" {
+			return "", nil
 		}
-		return strings.ToLower(strings.ReplaceAll(s, "__", "."))
+		return strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(s, "HELIX_")), "_", "."), v
+	})
+	nested := env.ProviderWithValue("HELIX_", ".", func(s, v string) (string, any) {
+		s = strings.TrimPrefix(s, "HELIX_")
+		if v == "" || !strings.Contains(s, "__") {
+			return "", nil
+		}
+		return strings.ToLower(strings.ReplaceAll(s, "__", ".")), v
 	})
 	for _, p := range []*env.Env{single, nested} {
 		if err := k.Load(p, nil); err != nil {
@@ -210,6 +218,8 @@ func load(path string) (*Config, error) {
 		cfg.detectedAI = &foundryconfig.LiveAIDefault{}
 	case noAI:
 		cfg.Foundry.AI.Default = foundryconfig.AIDefault{}
+	default:
+		cfg.defaultTest = &foundryconfig.LiveAIReport{}
 	}
 	if err := validator.New().Struct(cfg); err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)

@@ -20,6 +20,8 @@ import {
   messageQueue,
   pageContext,
   parseAgentEvent,
+  parsePendingSwitch,
+  pendingSwitchKey,
   planName,
   promptHeight,
   payloadText,
@@ -1790,6 +1792,13 @@ describe("where Founder runs", () => {
     expect(
       threadRuntime("claude_code", { runtime: "api", online: ["claude_code"] }),
     ).toEqual({ runtime: "claude_code", state: "ready" });
+    // Once the workspace runs on its AI model again, a thread whose helper
+    // isn't running goes on there, paired or not (the WFE moves it).
+    for (const hosts of [[], paired.hosts])
+      for (const runtime of ["api" as const, undefined])
+        expect(
+          threadRuntime("claude_code", { runtime, online: [], hosts }),
+        ).toEqual({ runtime: "api", state: "ready" });
     // A new thread takes the workspace's.
     expect(threadRuntime(undefined, paired)).toEqual({
       runtime: "claude_code",
@@ -1806,11 +1815,19 @@ describe("where Founder runs", () => {
     });
   });
 
-  it("names the helper's package as the backend and the helper pin it", () => {
+  it("names the helper's package as the backend, the helper and the mock pin it", () => {
+    // They move together: one that drifts gives people a command for a
+    // helper that isn't the one Foundry pairs with.
     const go = readFileSync("backend/agent/host.go", "utf8");
     expect(go).toContain(`const HelperPackage = "${HELPER_PACKAGE}"`);
     const pkg = JSON.parse(readFileSync("agent-host/package.json", "utf8"));
     expect(HELPER_PACKAGE).toBe(`${pkg.name}@${pkg.version}`);
+    expect(readFileSync("agent-host/src/version.ts", "utf8")).toContain(
+      `export const VERSION = "${pkg.version}";`,
+    );
+    expect(readFileSync("mock/routes/agent-hosts.ts", "utf8")).toContain(
+      `npx -y ${HELPER_PACKAGE} pair`,
+    );
     expect(HELPER_COMMANDS).toEqual({
       run: `npx -y ${HELPER_PACKAGE} run`,
       install: `npx -y ${HELPER_PACKAGE} install`,
@@ -2132,5 +2149,38 @@ describe("the composer's queue", () => {
     ]);
     expect(messageQueue(undefined, [])).toEqual([]);
     expect(messageQueue(turns.slice(0, 2), [])).toEqual([]);
+  });
+});
+
+describe("a pending switch to a subscription", () => {
+  it("is kept per workspace", () => {
+    expect(pendingSwitchKey("ws-1")).toBe("foundry.agent.switch.v1:ws-1");
+  });
+  it("reads a helper's runtime, with whether Codex was confirmed", () => {
+    expect(parsePendingSwitch('{"to":"claude_code"}')).toEqual({
+      to: "claude_code",
+      confirmCodex: false,
+    });
+    expect(parsePendingSwitch('{"to":"codex","confirmCodex":true}')).toEqual({
+      to: "codex",
+      confirmCodex: true,
+    });
+    expect(
+      parsePendingSwitch('{"to":"codex","confirmCodex":"yes"}')?.confirmCodex,
+    ).toBe(false);
+  });
+  it("reads anything else as none", () => {
+    for (const raw of [
+      null,
+      "",
+      "not json",
+      "[]",
+      "null",
+      '"codex"',
+      '{"to":"api"}',
+      '{"to":"gpt"}',
+      "{}",
+    ])
+      expect(parsePendingSwitch(raw)).toBeUndefined();
   });
 });

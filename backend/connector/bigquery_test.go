@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -589,7 +590,7 @@ func TestBigQueryDiscover(t *testing.T) {
 			t.Fatalf("tables = %v, unavailable = %v", names, d.Unavailable)
 		}
 		customers, orders, events := d.Tables[1], d.Tables[3], d.Tables[2]
-		if !slices.Equal(customers.Columns, []Column{{Name: "id", Type: "INT64"}, {Name: "name", Type: "STRING", Nullable: true},
+		if !reflect.DeepEqual(customers.Columns, []Column{{Name: "id", Type: "INT64"}, {Name: "name", Type: "STRING", Nullable: true},
 			{Name: "updated_at", Type: "TIMESTAMP", Nullable: true}, {Name: "tags", Type: "ARRAY<STRING>", Nullable: true},
 			{Name: "address", Type: "STRUCT<city STRING, zip STRING>", Nullable: true}, {Name: "balance", Type: "NUMERIC(12, 2)", Nullable: true}}) {
 			t.Fatalf("customers columns = %+v", customers.Columns)

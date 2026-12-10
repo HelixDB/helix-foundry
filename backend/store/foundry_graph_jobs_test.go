@@ -888,6 +888,43 @@ func TestFoundryGraphJobQueue(t *testing.T) {
 		assert.Nil(t, cleared.IndexesPendingSince)
 	})
 
+	// Workers claiming at once never take one job twice, and each job is of
+	// an ontology of its own (one live job an ontology). The claim's sort
+	// locks every due row it reads, so a claimer racing another may get none
+	// and claims again at its next poll: rounds of claimers take them all. A
+	// claim InnoDB rolls back as a deadlock's victim is tried again, never
+	// an error.
+	t.Run("hands each of several claimers its own job", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "Q14")
+		want := map[string]bool{}
+		for i := range 4 {
+			o := foundryFixture{db: f.db, ontology: sampleOntology(t, f.db, f.ontology.WorkspaceID, fmt.Sprintf("Q14-%d", i))}
+			want[o.load(t, fmt.Sprintf("L%d", i))] = true
+		}
+		claimed := map[string]bool{}
+		for round := 0; len(claimed) < len(want) && round < 20; round++ {
+			var wg sync.WaitGroup
+			got := make(chan string, 8)
+			for i := range 8 {
+				wg.Go(func() {
+					job, err := f.db.ClaimFoundryGraphJob(ctx, fmt.Sprintf("w%d-%d", round, i), time.Minute)
+					assert.NoError(t, err)
+					if job != nil {
+						got <- job.ID
+					}
+				})
+			}
+			wg.Wait()
+			close(got)
+			for id := range got {
+				assert.False(t, claimed[id], "%s claimed twice", id)
+				claimed[id] = true
+			}
+		}
+		assert.Equal(t, want, claimed)
+	})
+
 	// An outcome the provider can't act on is refused before anything is written.
 	t.Run("refuses an outcome it can't act on", func(t *testing.T) {
 		ctx := context.Background()

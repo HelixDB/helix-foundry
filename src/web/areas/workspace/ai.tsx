@@ -18,7 +18,14 @@ import type {
   FoundryAiRole,
   FoundryOllamaServer,
 } from "../../../shared/wfe";
-import { Button, ConfirmDialog, Panel, Select, SkeletonText } from "../../kit";
+import {
+  Button,
+  ConfirmDialog,
+  Panel,
+  Select,
+  SkeletonText,
+  useNow,
+} from "../../kit";
 import { trackEvent } from "../../analytics";
 import { sentence } from "../../api";
 import { paths } from "../../paths";
@@ -207,16 +214,49 @@ function Status({ ai }: { ai: FoundryAi }) {
 }
 
 /**
- * For owners, above their choice: no provider yet, a pause, a save under
- * test, the last save's failed test, and Founder's failed tool check
- * of the setting in force.
+ * For owners, above their choice: no provider yet (and why the .env's
+ * can't be used), a pause, a save under test (and why it may be waiting),
+ * the last save's failed test with what its provider said, and Founder's
+ * failed tool check of the setting in force.
  */
 function Notices({ ai }: { ai: FoundryAi }) {
+  const now = useNow(5_000),
+    wait = ai.pending && AI.testWait(ai.pending, now),
+    failed = ai.lastFailed,
+    current = AI.inForce(ai),
+    // The .env's default, tested as foundry started, failed: it still runs.
+    untested =
+      current.source === "default" && current.default.probeFailure
+        ? current.default
+        : undefined;
   return (
     <>
-      {AI.inForce(ai).source === "none" && (
-        // A local install that looked for one says what it looked for.
-        <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
+      {current.source === "none" &&
+        (ai.defaultProblem ? (
+          <p role="alert" className="hf-form-error">
+            The AI provider .env names (FOUNDRY_AI_PROVIDER) can’t be used:{" "}
+            {ai.defaultProblem}. Choose one below, or fix .env and restart
+            Foundry.
+          </p>
+        ) : (
+          // A local install that looked for one says what it looked for.
+          <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
+        ))}
+      {untested && (
+        <div role="alert" className="hf-form-error wk-failed">
+          <p>
+            The AI provider .env names failed its test as Foundry started:{" "}
+            {AI.testFailureText({ id: "default", ...untested })} It still runs,
+            so its tasks may fail as the test did: fix .env and restart Foundry,
+            or choose one below.
+          </p>
+          {/* The provider's own words, as text: never markup. */}
+          {untested.probeMessage && (
+            <p className="wk-note">
+              {untested.label || "The provider"} said: “{untested.probeMessage}”
+            </p>
+          )}
+        </div>
       )}
       {AI.paused(ai) && (
         <p role="alert" className="hf-form-error">
@@ -230,10 +270,17 @@ function Notices({ ai }: { ai: FoundryAi }) {
           model and one structured answer…
         </p>
       )}
-      {ai.lastFailed && (
-        <p role="alert" className="hf-form-error">
-          {AI.testFailureText(ai.lastFailed)} Your current settings stay active.
-        </p>
+      {AI.testing(ai) && wait && <p className="wk-note">{wait}</p>}
+      {failed && (
+        <div role="alert" className="hf-form-error wk-failed">
+          <p>{AI.testFailureText(failed)} Your current settings stay active.</p>
+          {/* The provider's own words, as text: never markup. */}
+          {failed.probeMessage && (
+            <p className="wk-note">
+              {failed.label || "The provider"} said: “{failed.probeMessage}”
+            </p>
+          )}
+        </div>
       )}
       {ai.active && AI.assistantCheckText(ai.active) && (
         <p role="note" className="hf-form-error">
@@ -343,6 +390,8 @@ function OwnerForm({
         ? now.config.provider?.azureOpenai?.endpoint || ""
         : "",
     ),
+    // The deployment the endpoint last named into the form (editEndpoint).
+    endpointNamed = useRef<string>(undefined),
     [server, setServer] = useState(
       activeKind === COMPAT && now.source === "workspace"
         ? AI.compatFields(now.config.provider)
@@ -446,25 +495,36 @@ function OwnerForm({
     kind === AZURE && endpoint.trim()
       ? AI.endpointProblem(kind, endpoint, LOCAL)
       : undefined;
-  // A custom server's key belongs to its base URL: another one clears the key
-  // typed, and the setting's key stays with the setting's server.
-  const editServer = (s: AI.CompatFields) => {
-    if (AI.baseUrl(s.baseUrl) !== AI.baseUrl(server.baseUrl)) setApiKey("");
-    setServer(s);
-  };
   const keptElsewhere =
     kind === COMPAT &&
     activeKind === COMPAT &&
     !!ai.active?.hasKey &&
     !reuse &&
     ai.active?.label;
-  // An Azure key belongs to its resource and draft deployment: another one
-  // clears the key typed, and needs one.
+  // A key typed here stays as the endpoint or deployments change: the WFE
+  // keeps a saved key only for its own resource and draft deployment
+  // (canReuseKey), so none crosses to another.
   const editModels = (m: Picks) => {
-    if (kind === AZURE && m.draft.name.trim() !== models.draft.name.trim())
-      setApiKey("");
     if (kind === OLLAMA) setAuto(false);
     setModels(m);
+  };
+  // A pasted Target URI names its deployment: every task's, or the draft's
+  // when each task has its own, while that is empty or still the one the
+  // endpoint last named, so a URI typed or edited keeps it in step, and
+  // one named by hand stays.
+  const editEndpoint = (raw: string) => {
+    const t = AI.azureTarget(raw);
+    const named = "deployment" in t ? t.deployment : undefined,
+      draft = models.draft.name.trim();
+    if (named && (!draft || draft === endpointNamed.current)) {
+      endpointNamed.current = named;
+      setModels(
+        perTask
+          ? { ...models, draft: { ...models.draft, name: named } }
+          : all({ ...models.draft, name: named }),
+      );
+    }
+    setEndpoint(raw);
   };
   const gated = !!kind && !!ai.proRequired;
 
@@ -680,18 +740,13 @@ function OwnerForm({
                     placeholder="https://<resource>.openai.azure.com"
                     value={endpoint}
                     aria-invalid={!!endpointError}
-                    onChange={(e) => {
-                      if (
-                        AI.azureEndpoint(e.target.value) !==
-                        AI.azureEndpoint(endpoint)
-                      )
-                        setApiKey("");
-                      setEndpoint(e.target.value);
-                    }}
+                    onChange={(e) => editEndpoint(e.target.value)}
                   />
                   <small>
                     {endpointError ??
-                      "The resource’s endpoint, from Keys and Endpoint in the Azure portal."}
+                      (AI.azureEndpoint(endpoint)
+                        ? `Foundry calls ${AI.azureEndpoint(endpoint)}.`
+                        : "The resource’s endpoint or a deployment’s Target URI, from the Azure or Foundry portal.")}
                   </small>
                 </label>
               )}
@@ -699,7 +754,12 @@ function OwnerForm({
                 <CompatServer
                   server={server}
                   disabled={pending}
-                  onServer={editServer}
+                  onServer={
+                    // A key typed stays as the base URL is typed or pasted:
+                    // the WFE keeps a saved key only for its own server (the
+                    // same normalized base URL), so none crosses to another.
+                    setServer
+                  }
                 />
               )}
               {kind === OLLAMA && (

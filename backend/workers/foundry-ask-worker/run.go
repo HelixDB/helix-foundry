@@ -341,7 +341,8 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 		// The cap is the question's own, reserved and charged by it: config may have moved since it was asked.
 		Limits: ontologyagent.AskLimits{
 			MaxUSD: float64(q.MaxUSDMicros) / 1e6, MaxSteps: uint32(cfg.MaxSteps), MaxWallSecs: uint64(cfg.MaxWallSecs),
-			Read: ontologyagent.AskReadLimits{WallMS: uint64(cfg.ReadWallMS), ScanEntities: uint64(cfg.ReadScanEntities)},
+			MaxReads: uint32(cfg.MaxReads),
+			Read:     ontologyagent.AskReadLimits{WallMS: uint64(cfg.ReadWallMS), ScanEntities: uint64(cfg.ReadScanEntities)},
 		},
 	}
 	if q.ValidAt != nil {

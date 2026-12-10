@@ -1358,6 +1358,91 @@ message OntologyGeneration {
   // Which round of questions questions are, from 1 (0 without questions):
   // each answer lets the agent ask again. AnswerOntologyGeneration names it.
   int32 question_round = 26;
+  // What an AI draft's agent has done so far, written every few seconds
+  // while it runs and kept once it ends; unset for a sample, a revision,
+  // and a generation from before progress.
+  OntologyGenerationProgress progress = 27;
+  // Whether GenerateOntologyRequest.continue_generation_id may name it: its
+  // draft stopped early (progress.stopped) and the agent's turn is kept to
+  // go on from. A newer generation of the ontology, or deleting it, lets
+  // the turn go.
+  bool continuable = 28;
+  // The stopped-early generation this one goes on from
+  // (GenerateOntologyRequest.continue_generation_id); empty otherwise.
+  string continued_from_generation_id = 29;
+}
+
+// OntologyGenerationProgress is what a draft's agent turn has done against
+// its caps, which the generation's turns share. A turn that stops for the
+// model's context, evidence still being gathered, an unfinished draft or a
+// model failure another try may clear goes on by itself, up to
+// max_continues times, while a tenth of the generation's spend, steps and
+// time is left: continues counts them. A turn stopped by its spend, steps
+// or time has used what the generation had left, so it doesn't.
+message OntologyGenerationProgress {
+  OntologyGenerationPhase phase = 1;
+  // Model calls made, of at most max_steps.
+  int32 steps = 2;
+  int32 max_steps = 3;
+  // What the model calls cost, in US dollars, of at most max_usd.
+  double usd = 4;
+  double max_usd = 5;
+  // Seconds the generation's turns have run, the current one's so far
+  // included, of at most max_wall_secs, which its turns share.
+  int32 elapsed_secs = 6;
+  int32 max_wall_secs = 7;
+  // The tables (synced and table files) the agent has looked at, of tables.
+  int32 tables_read = 8;
+  int32 tables = 9;
+  int32 continues = 10;
+  int32 max_continues = 11;
+  // The agent is near a cap and finishing what it has.
+  bool wrapping_up = 12;
+  // Why the draft stopped early; unspecified while it runs and when it
+  // finished. A stopped draft lists what it left out in its definition.
+  OntologyGenerationStop stopped = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// OntologyGenerationPhase is what the agent is doing, from its last tool.
+enum OntologyGenerationPhase {
+  ONTOLOGY_GENERATION_PHASE_UNSPECIFIED = 0;
+  // Reading the sources before the agent's turn starts.
+  ONTOLOGY_GENERATION_PHASE_PREPARING = 1;
+  // Reading tables and documents.
+  ONTOLOGY_GENERATION_PHASE_READING = 2;
+  // Checking keys and joins.
+  ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS = 3;
+  // Writing the draft's items.
+  ONTOLOGY_GENERATION_PHASE_WRITING = 4;
+  // Trying the draft's mappings on the data.
+  ONTOLOGY_GENERATION_PHASE_DRY_RUN = 5;
+  // Trying the draft's extraction on documents.
+  ONTOLOGY_GENERATION_PHASE_PREVIEWING = 6;
+  // Evaluating the draft's rules on the data.
+  ONTOLOGY_GENERATION_PHASE_EVALUATING = 7;
+  // Checking the whole draft.
+  ONTOLOGY_GENERATION_PHASE_CHECKING = 8;
+  ONTOLOGY_GENERATION_PHASE_FINISHING = 9;
+}
+
+// OntologyGenerationStop is why a draft stopped early.
+enum OntologyGenerationStop {
+  ONTOLOGY_GENERATION_STOP_UNSPECIFIED = 0;
+  // Its turns ran out of time.
+  ONTOLOGY_GENERATION_STOP_WALL = 1;
+  // It made max_steps model calls.
+  ONTOLOGY_GENERATION_STOP_STEPS = 2;
+  // It spent max_usd.
+  ONTOLOGY_GENERATION_STOP_USD = 3;
+  // The conversation grew past the model's context.
+  ONTOLOGY_GENERATION_STOP_CONTEXT = 4;
+  // Evidence for its rules was still being gathered.
+  ONTOLOGY_GENERATION_STOP_PENDING = 5;
+  // The model failed in a way another try may clear.
+  ONTOLOGY_GENERATION_STOP_MODEL = 6;
+  // The model stopped before its draft accounted for every source.
+  ONTOLOGY_GENERATION_STOP_UNFINISHED = 7;
 }
 
 message OntologyGenerationTable {
@@ -2091,6 +2176,19 @@ message FoundryQuestion {
   int64 reserved_micros = 17;
   // The day it is answered as of, YYYY-MM-DD; empty for when it was asked.
   string valid_at = 18;
+  // The caller's own rating of its answer (RateFoundryQuestion); unset until
+  // they rate it.
+  FoundryQuestionRating my_rating = 19;
+}
+
+// FoundryQuestionRating is one person's grade of a question's answer.
+message FoundryQuestionRating {
+  // 1 (poor) to 5 (excellent).
+  int32 rating = 1;
+  // What was right or wrong; empty for none.
+  string note = 2;
+  // When they last rated it.
+  google.protobuf.Timestamp rated_at = 3;
 }
 
 // FoundryQuestionBudget is a workspace's questions budget this calendar
@@ -2852,6 +2950,12 @@ message FoundryAIConfig {
   // on. A failed check never fails the setting: the rest of Foundry's model
   // work runs on it, and the Assistant refuses its turns, saying why.
   FoundryAIAssistantCheck assistant_check = 13;
+  // The task whose check failed first (draft, ask, extract, verify or
+  // title), with probe_failure; empty otherwise.
+  string probe_role = 14;
+  // What the provider said of that failure, trimmed to 400 characters and
+  // never holding the key; empty when it said nothing.
+  string probe_message = 15;
 }
 
 // FoundryAIAssistantCheck is what the Assistant's tool check of a setting
@@ -2876,6 +2980,16 @@ message FoundryAIDefault {
   FoundryAIKind kind = 1;
   FoundryAIModels models = 2;
   string label = 3;
+  // A local install's configured default (local/.env) is tested once as
+  // foundry starts; when that test failed: the task whose check failed
+  // first (draft, ask, extract, verify or title), the agent ModelFailure
+  // and the check's ProbeDetail, and what the provider said, as a saved
+  // setting's probe_* say them. Empty when it passed, hasn't ended, or
+  // didn't run; the default still runs.
+  string probe_role = 4;
+  string probe_failure = 5;
+  string probe_detail = 6;
+  string probe_message = 7;
 }
 
 // FoundryAIKey is whether a kind's calls carry an API key.
@@ -2919,6 +3033,10 @@ message FoundryAI {
   // machine (default, when it found one); unset hosted, and in an install
   // whose FOUNDRY_AI_PROVIDER names its default.
   FoundryAIDetected detected = 8;
+  // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
+  // can't be used, so default is unset: model work waits for an owner's
+  // choice. Empty when it can, and hosted.
+  string default_problem = 9;
 }
 
 // FoundryAIDetected is how a local install found its default, looking in

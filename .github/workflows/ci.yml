@@ -38,8 +38,12 @@ jobs:
       - run: pnpm exec eslint . --max-warnings 0 --cache --cache-strategy content --cache-location .eslintcache
       - run: pnpm exec prettier --check . --cache --cache-strategy content --cache-location .prettiercache
       # One worker per vCPU: Vitest's default leaves one idle, which is half
-      # of a 2-vCPU runner.
+      # of a 2-vCPU runner. Into main, local/compose.yaml's release images
+      # must speak the agent contract the code vendors (RELEASE_PINS,
+      # tests/unit/local-compose.test.ts).
       - run: pnpm test --maxWorkers=100%
+        env:
+          RELEASE_PINS: ${{ github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
   # The suite runs serially within one server set (playwright.config.ts: the
   # mock WFE holds one shared state), so it is split across machines instead:
   # each shard starts its own mock and app servers.

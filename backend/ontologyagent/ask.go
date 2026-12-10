@@ -87,6 +87,10 @@ type AskLimits struct {
 	MaxUSD      float64 `json:"max_usd"`
 	MaxSteps    uint32  `json:"max_steps"`
 	MaxWallSecs uint64  `json:"max_wall_secs"`
+	// MaxReads caps the question's reads of the graph, counted per read tool
+	// call; reads of the documents (search_sections, read_section) aren't
+	// counted (contract 4.39.0). Foundry always sends its configured cap.
+	MaxReads uint32 `json:"max_reads"`
 	// Read is always sent: the agent reads with the caps Foundry is
 	// configured with, never defaults of its own.
 	Read AskReadLimits `json:"read"`

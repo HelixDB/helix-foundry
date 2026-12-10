@@ -15,10 +15,27 @@ import (
 )
 
 // ontologyGenerationColumns leave out the agent's session state, which only
-// ClaimOntologyGeneration reads (generationStateColumn).
+// ClaimOntologyGeneration reads (generationStateColumn), and say only
+// whether a succeeded generation holds one (Continuable).
 const ontologyGenerationColumns = `id, workspace_id, ontology_id, status, goal, title, input, lease_owner, lease_until, attempts, next_attempt_at,
        error, result_version_id, model, input_tokens, output_tokens, requested_by_user_id, created_at, started_at, finished_at, revise_result,
-       rounds, draft_rev, questions, asked_at, answers, NULL`
+       rounds, draft_rev, questions, asked_at, answers, progress, ` + generationContinuable + `, NULL`
+
+// generationContinuable is a succeeded generation that kept its stopped-early
+// draft's state for a continue.
+const generationContinuable = `(status='succeeded' AND turn_state IS NOT NULL)`
+
+// ErrNotContinuable is a generation that holds no stopped-early draft to
+// continue: it didn't stop early, or its state was taken or dropped.
+var ErrNotContinuable = errors.New("store: the generation holds no draft to continue")
+
+// dropResume is the progress a generation keeps once it holds no turn state:
+// $.resume describes only a state held.
+const dropResume = `JSON_REMOVE(COALESCE(CAST(? AS JSON), progress), '$.resume')`
+
+// keepResume is the progress ? (twice) with the $.resume the row holds, if
+// any: only an outcome that holds a state says where to resume it.
+const keepResume = `IF(JSON_CONTAINS_PATH(progress, 'one', '$.resume'), JSON_SET(CAST(? AS JSON), '$.resume', JSON_EXTRACT(progress, '$.resume')), CAST(? AS JSON))`
 
 // generationStateColumn replaces ontologyGenerationColumns' last NULL for the
 // claim: the session state the answering attempt carries on from.
@@ -42,6 +59,11 @@ const generationStateColumn = `, turn_state`
 // ErrConflict that the ontology already has a live one
 // (GetActiveOntologyGeneration returns it); ErrNotFound that the workspace or
 // the ontology is gone (or the ontology is another workspace's).
+//
+// A draft that continues another generation's (Input.ContinueFrom) takes
+// that one's turn state under the ontology's lock (ErrNotContinuable when it
+// holds none). Every draft queued drops the states the ontology's other
+// stopped-early drafts kept.
 func (s *mysqlDB) EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error {
 	if perHour < 1 {
 		return fmt.Errorf("ontology generations per hour must be positive")
@@ -68,14 +90,61 @@ WHERE workspace_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR AND JSON_EXTRACT
 		if _, err := tx.lockLiveFoundryOntology(ctx, gen.WorkspaceID, gen.OntologyID); err != nil {
 			return err
 		}
+		var state, progress []byte
+		if from := gen.Input.ContinueFrom; from != "" {
+			if gen.Input.Revise != nil {
+				return fmt.Errorf("a revision continues no draft")
+			}
+			var err error
+			if state, progress, err = tx.takeStoppedDraft(ctx, gen.OntologyID, from); err != nil {
+				return err
+			}
+		}
 		_, err := tx.db.ExecContext(ctx, `
-INSERT INTO foundry_ontology_generations (id, workspace_id, ontology_id, status, active_key, goal, title, input, requested_by_user_id)
-VALUES (?, ?, ?, 'queued', 1, ?, ?, CAST(? AS JSON), ?)`, gen.ID, gen.WorkspaceID, gen.OntologyID, gen.Goal, gen.Title, string(input), gen.RequestedByUserID)
+INSERT INTO foundry_ontology_generations (id, workspace_id, ontology_id, status, active_key, goal, title, input, requested_by_user_id, turn_state, progress)
+VALUES (?, ?, ?, 'queued', 1, ?, ?, CAST(? AS JSON), ?, ?, CAST(? AS JSON))`, gen.ID, gen.WorkspaceID, gen.OntologyID, gen.Goal, gen.Title, string(input),
+			gen.RequestedByUserID, state, nullJSON(progress))
 		if isDuplicateKey(err) {
 			return ErrConflict
 		}
+		if err != nil || gen.Input.Revise != nil {
+			return err
+		}
+		// A new draft drops the states the ontology's stopped-early drafts kept,
+		// so an ontology holds at most the one it continues.
+		_, err = tx.db.ExecContext(ctx, `UPDATE foundry_ontology_generations SET turn_state=NULL, progress=JSON_REMOVE(progress, '$.resume')
+WHERE ontology_id=? AND active_key IS NULL AND turn_state IS NOT NULL`, gen.OntologyID)
 		return err
 	})
+}
+
+// takeStoppedDraft is the turn state of from, a succeeded generation of the
+// ontology that kept its stopped-early draft's, and the progress a
+// generation continuing it starts with: the draft revision and tables read
+// carried over, its caps its own (no steps or spend carried). The caller
+// holds the ontology's lock and drops from's state after.
+// ErrNotContinuable means from holds none.
+func (s *mysqlDB) takeStoppedDraft(ctx context.Context, ontologyID, from string) ([]byte, []byte, error) {
+	var state []byte
+	var raw sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT turn_state, progress FROM foundry_ontology_generations
+WHERE id=? AND ontology_id=? AND `+generationContinuable+` FOR UPDATE`, from, ontologyID).Scan(&state, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, ErrNotContinuable
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var kept model.OntologyGenerationProgress
+	if !raw.Valid || json.Unmarshal([]byte(raw.String), &kept) != nil || kept.Resume == nil {
+		// The check keeps a state only beside its resume.
+		return nil, nil, fmt.Errorf("generation %s holds a state without where to resume it", from)
+	}
+	progress, err := json.Marshal(model.OntologyGenerationProgress{
+		Phase: model.GenerationPreparing, Tables: kept.Tables, TablesRead: len(kept.Resume.Read), UpdatedAt: time.Now().UTC(),
+		Resume: &model.OntologyGenerationResume{DraftRev: kept.Resume.DraftRev, Read: kept.Resume.Read},
+	})
+	return state, progress, err
 }
 
 // SetOntologyGenerationTitle titles a queued generation. GenerateOntology
@@ -97,11 +166,13 @@ FROM foundry_ontology_generations WHERE id=? AND ontology_id=?`, id, ontologyID)
 
 // ontologyGenerationListColumns are ontologyGenerationColumns without what
 // can run to megabytes: a revision's edits (up to 1 MiB of TOML) and its
-// result (up to 3 MiB of cards). Lists poll, a hundred generations at a time,
+// result (up to 3 MiB of cards), and without the tables a held turn read
+// (progress' $.resume). Lists poll, a hundred generations at a time,
 // so they stay small; GetOntologyGeneration has both.
 const ontologyGenerationListColumns = `id, workspace_id, ontology_id, status, goal, title, JSON_REMOVE(input, '$.revise.edits'), lease_owner,
        lease_until, attempts, next_attempt_at, error, result_version_id, model, input_tokens, output_tokens, requested_by_user_id,
-       created_at, started_at, finished_at, NULL, rounds, draft_rev, questions, asked_at, answers, NULL`
+       created_at, started_at, finished_at, NULL, rounds, draft_rev, questions, asked_at, answers, JSON_REMOVE(progress, '$.resume'), ` +
+	generationContinuable + `, NULL`
 
 // ListOntologyGenerations returns an ontology's generations, newest first,
 // without a revision's edits or result (ontologyGenerationListColumns).
@@ -114,18 +185,21 @@ FROM foundry_ontology_generations WHERE ontology_id=? ORDER BY created_at DESC, 
 	return scanAll(rows, scanOntologyGeneration)
 }
 
-// ClaimOntologyGeneration leases the oldest due generation to workerID: a
-// queued one whose retry time has come, or a running one whose lease expired.
-// Nil means none is due. One that was answered comes with its TurnState.
-// One waiting for answers is never due.
-func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration) (*model.OntologyGeneration, error) {
+// ClaimOntologyGeneration leases the oldest due generation of lane (of
+// either kind for model.OntologyAnyLane) to
+// workerID: a queued one whose retry time has come, or a running one whose
+// lease expired. Nil means none is due. One that was answered, or continues
+// a turn, comes with its TurnState. One waiting for answers is never due.
+func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane) (
+	*model.OntologyGeneration, error) {
 	columns := strings.TrimSuffix(ontologyGenerationColumns, ", NULL") + generationStateColumn
 	return claimLease(ctx, s.root, "ontology generation", "foundry_ontology_generations", workerID, lease, func(tx *sql.Tx) (*model.OntologyGeneration, string, error) {
 		gen, err := scanOntologyGeneration(tx.QueryRowContext(ctx, "SELECT "+columns+`
 FROM foundry_ontology_generations
-WHERE (status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6))
+WHERE ((status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6)))
+  AND (? OR (JSON_EXTRACT(input, '$.revise') IS NOT NULL) = ?)
 ORDER BY next_attempt_at, id
-LIMIT 1 FOR UPDATE SKIP LOCKED`))
+LIMIT 1 FOR UPDATE SKIP LOCKED`, lane == model.OntologyAnyLane, lane == model.OntologyRevisionLane))
 		if err != nil {
 			return nil, "", err
 		}
@@ -146,9 +220,31 @@ func (s *mysqlDB) RenewOntologyGenerationLease(ctx context.Context, id, workerID
 WHERE id=? AND status='running' AND lease_owner=?`, time.Now().UTC().Add(lease), id, workerID)
 }
 
+// SetOntologyGenerationProgress replaces the progress of workerID's running
+// attempt, keeping where the turn it runs resumes from (progress.Resume must
+// be nil: only FinishOntologyGeneration says it). ErrNotFound means
+// workerID lost it.
+func (s *mysqlDB) SetOntologyGenerationProgress(ctx context.Context, id, workerID string, progress model.OntologyGenerationProgress) error {
+	if progress.Resume != nil {
+		return fmt.Errorf("a running attempt's progress keeps where its turn resumes from")
+	}
+	raw, err := json.Marshal(progress)
+	if err != nil {
+		return fmt.Errorf("encode ontology generation progress: %w", err)
+	}
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations SET progress=`+keepResume+`
+WHERE id=? AND status='running' AND lease_owner=?`, string(raw), string(raw), id, workerID)
+}
+
 // FinishOntologyGeneration ends workerID's attempt: requeued for RetryAt,
 // waiting for answers to what it asked (needs_input, still live), or
-// terminal and no longer live, its session state dropped. A success stores
+// terminal and no longer live, its session state dropped. A retry keeps the
+// state of the turn it retries and gives its attempt back when Uncounted;
+// one with State continues that turn, its attempts starting again. A
+// success with State keeps it beside its stopped-early draft for a later
+// continue (EnqueueOntologyGeneration). Progress, when set, replaces the
+// generation's; its Resume is set exactly with State, a retry keeping the
+// one held, and $.resume is dropped with the state. A success stores
 // its draft version in the same transaction. Revision previews succeed without a version; their findings
 // and cards, and those of refused edits, are kept in ReviseResult.
 // ErrNotFound means the lease was lost and nothing was stored, as when the
@@ -177,10 +273,46 @@ func (s *mysqlDB) FinishOntologyGeneration(ctx context.Context, id, workerID str
 	if (outcome.Status == model.OntologyGenerationNeedsInput) != (outcome.Asked != nil) || outcome.Asked != nil && outcome.RetryAt != nil {
 		return fmt.Errorf("an ontology generation needs input exactly when its outcome says what it asked")
 	}
+	held := outcome.State != nil
+	switch {
+	case held != (outcome.Progress != nil && outcome.Progress.Resume != nil):
+		return fmt.Errorf("an ontology generation holds a turn's state exactly when its progress says where to resume it")
+	case held && !(outcome.RetryAt != nil && !outcome.Uncounted || outcome.Status == model.OntologyGenerationSucceeded && outcome.Result != nil):
+		return fmt.Errorf("an ontology generation holds a turn's state only to continue it or beside its stopped-early draft")
+	case outcome.Uncounted && outcome.RetryAt == nil:
+		return fmt.Errorf("only a retry gives its attempt back")
+	}
+	var progress any
+	if outcome.Progress != nil {
+		raw, err := json.Marshal(outcome.Progress)
+		if err != nil {
+			return fmt.Errorf("encode ontology generation progress: %w", err)
+		}
+		progress = string(raw)
+	}
+	// What the generation keeps of the turn: the state and where to resume
+	// it, or neither.
+	keep, keepArgs := `turn_state=NULL, progress=`+dropResume+`, `, []any{progress}
+	if held {
+		keep, keepArgs = `turn_state=?, progress=CAST(? AS JSON), `, []any{[]byte(outcome.State), progress}
+	}
 	if outcome.RetryAt != nil {
+		if held {
+			// A continue is a new turn: its attempts start again.
+			return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
+SET status='queued', next_attempt_at=?, error=NULL, attempts=0, lease_owner=NULL, lease_until=NULL, `+keep+usage+owned,
+				append(append([]any{outcome.RetryAt.UTC()}, keepArgs...), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)...)
+		}
+		uncounted := 0
+		if outcome.Uncounted {
+			uncounted = 1
+		}
+		// A retry keeps the state of the turn it retries, and where to resume it.
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), lease_owner=NULL, lease_until=NULL, `+usage+owned,
-			outcome.RetryAt.UTC(), outcome.Error, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
+SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), attempts=GREATEST(attempts-?, 0), progress=COALESCE(`+keepResume+`, progress),
+    lease_owner=NULL, lease_until=NULL, `+usage+owned,
+			outcome.RetryAt.UTC(), outcome.Error, uncounted, progress, progress, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens,
+			id, workerID)
 	}
 	if asked := outcome.Asked; asked != nil {
 		if len(asked.State) == 0 || !slices.ContainsFunc(asked.Questions, func(q model.OntologyQuestion) bool { return q.Blocking }) {
@@ -190,11 +322,13 @@ SET status='queued', next_attempt_at=?, error=NULLIF(?, ''), lease_owner=NULL, l
 		if err != nil {
 			return fmt.Errorf("encode ontology generation questions: %w", err)
 		}
-		// A new round of questions replaces the last, and its answers.
+		// A new round of questions replaces the last, and its answers; the
+		// asking turn's state is the answers', no continue's.
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='needs_input', error=NULL, turn_state=?, rounds=rounds+1, draft_rev=?, questions=CAST(? AS JSON), asked_at=NOW(6), answers=NULL,
-    lease_owner=NULL, lease_until=NULL, `+usage+owned,
-			[]byte(asked.State), asked.DraftRev, string(questions), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
+SET status='needs_input', error=NULL, turn_state=?, progress=`+dropResume+`, rounds=rounds+1, draft_rev=?, questions=CAST(? AS JSON), asked_at=NOW(6),
+    answers=NULL, lease_owner=NULL, lease_until=NULL, `+usage+owned,
+			[]byte(asked.State), progress, asked.DraftRev, string(questions), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens,
+			id, workerID)
 	}
 	var report any
 	if len(outcome.ReviseResult) > 0 {
@@ -204,12 +338,14 @@ SET status='needs_input', error=NULL, turn_state=?, rounds=rounds+1, draft_rev=?
 	case outcome.Status == model.OntologyGenerationSucceeded && outcome.Result == nil:
 		// Only an actual preview may succeed without a version.
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='succeeded', error=NULL, revise_result=CAST(? AS JSON), active_key=NULL, turn_state=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6), `+usage+owned+` AND JSON_EXTRACT(input, '$.revise.dry_run') = true`,
-			report, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
+SET status='succeeded', error=NULL, revise_result=CAST(? AS JSON), active_key=NULL, `+keep+`lease_owner=NULL, lease_until=NULL, finished_at=NOW(6), `+
+			usage+owned+` AND JSON_EXTRACT(input, '$.revise.dry_run') = true`,
+			append(append([]any{report}, keepArgs...), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)...)
 	case outcome.Status == model.OntologyGenerationFailed:
 		return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='failed', error=NULLIF(?, ''), revise_result=CAST(? AS JSON), active_key=NULL, turn_state=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6), `+usage+owned,
-			outcome.Error, report, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
+SET status='failed', error=NULLIF(?, ''), revise_result=CAST(? AS JSON), active_key=NULL, `+keep+`lease_owner=NULL, lease_until=NULL, finished_at=NOW(6), `+
+			usage+owned,
+			append(append([]any{outcome.Error, report}, keepArgs...), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)...)
 	case outcome.Status != model.OntologyGenerationSucceeded || outcome.Result == nil:
 		return fmt.Errorf("ontology generation outcome %q is not terminal or has no result", outcome.Status)
 	}
@@ -235,9 +371,9 @@ SET status='failed', error=NULLIF(?, ''), revise_result=CAST(? AS JSON), active_
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE foundry_ontology_generations
-SET status='succeeded', error=NULL, result_version_id=?, revise_result=CAST(? AS JSON), active_key=NULL, turn_state=NULL, lease_owner=NULL,
+SET status='succeeded', error=NULL, result_version_id=?, revise_result=CAST(? AS JSON), active_key=NULL, `+keep+`lease_owner=NULL,
     lease_until=NULL, finished_at=NOW(6), `+usage+owned,
-		outcome.Result.ID, report, outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)
+		append(append([]any{outcome.Result.ID, report}, keepArgs...), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)...)
 	if err != nil {
 		return fmt.Errorf("finish ontology generation: %w", err)
 	}
@@ -287,7 +423,8 @@ WHERE id=? AND ontology_id=? AND status='needs_input' AND draft_rev=?`, string(e
 // it is not live: it ended, or there is no such generation of the ontology.
 func (s *mysqlDB) CancelOntologyGeneration(ctx context.Context, ontologyID, id string) error {
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
-SET status='cancelled', active_key=NULL, turn_state=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6)
+SET status='cancelled', active_key=NULL, turn_state=NULL, progress=JSON_REMOVE(progress, '$.resume'), lease_owner=NULL, lease_until=NULL,
+    finished_at=NOW(6)
 WHERE id=? AND ontology_id=? AND active_key=1`, id, ontologyID)
 }
 
@@ -347,9 +484,10 @@ func scanOntologyGeneration(scanner rowScanner) (*model.OntologyGeneration, erro
 	var draftRev sql.Null[uint64]
 	var questions, answers sql.NullString
 	var state []byte
+	var progress sql.NullString
 	if err := scanner.Scan(&gen.ID, &gen.WorkspaceID, &gen.OntologyID, &status, &goal, &title, &input, &leaseOwner, &leaseUntil, &gen.Attempts,
 		&gen.NextAttemptAt, &errText, &resultVersion, &modelName, &inputTokens, &outputTokens, &requestedBy,
-		&gen.CreatedAt, &startedAt, &finishedAt, &reviseResult, &rounds, &draftRev, &questions, &askedAt, &answers, &state,
+		&gen.CreatedAt, &startedAt, &finishedAt, &reviseResult, &rounds, &draftRev, &questions, &askedAt, &answers, &progress, &gen.Continuable, &state,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
@@ -370,6 +508,12 @@ func scanOntologyGeneration(scanner rowScanner) (*model.OntologyGeneration, erro
 	}
 	if state != nil {
 		gen.TurnState = json.RawMessage(state)
+	}
+	if progress.Valid {
+		gen.Progress = &model.OntologyGenerationProgress{}
+		if err := json.Unmarshal([]byte(progress.String), gen.Progress); err != nil {
+			return nil, fmt.Errorf("decode ontology generation %s progress: %w", gen.ID, err)
+		}
 	}
 	if reviseResult.Valid {
 		gen.ReviseResult = json.RawMessage(reviseResult.String)

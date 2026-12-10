@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -511,7 +512,7 @@ func TestMongoDBSchema(t *testing.T) {
 	want := []Column{{Name: "_id", Type: "objectId"}, {Name: "name", Type: "string"}, {Name: "n", Type: "long"}, {Name: "price", Type: "double"},
 		{Name: "status", Type: "string"}, {Name: "gone", Type: "null", Nullable: true}, {Name: "uid", Type: "string"},
 		{Name: "total", Type: "decimal", Nullable: true}}
-	if !slices.Equal(cols, want) {
+	if !reflect.DeepEqual(cols, want) {
 		t.Fatalf("columns = %+v", cols)
 	}
 	if !slices.Equal(widened, []string{"shop.people.status holds string, int, object", "shop.people.uid holds uuid, binData"}) {

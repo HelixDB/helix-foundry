@@ -217,17 +217,17 @@ func TestOllamaDeployment(t *testing.T) {
 			want string
 		}{
 			"a small window": {config.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434", ContextTokens: 8192, Models: models("qwen3:8b")},
-				"provider.context_tokens"},
+				"FOUNDRY_AI_CONTEXT_TOKENS must be"},
 			"the OpenAI-compatible path": {config.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: models("qwen3:8b")},
-				"provider.base_url"},
-			"no server": {config.AIDefault{Provider: "ollama", Models: models("qwen3:8b")}, "provider.base_url"},
+				"FOUNDRY_AI_BASE_URL must be the Ollama server's address"},
+			"no server": {config.AIDefault{Provider: "ollama", Models: models("qwen3:8b")}, "FOUNDRY_AI_BASE_URL must be"},
 			"a window for Claude": {config.AIDefault{Provider: "anthropic", APIKey: "sk-ant-local", ContextTokens: 65536, Models: models("claude-opus-5-5")},
-				"context_tokens is not used by anthropic"},
+				"FOUNDRY_AI_CONTEXT_TOKENS is not used by anthropic"},
 		} {
 			cfg := hostedConfig("")
 			local(tc.def, true)(cfg)
-			if _, err := NewDeployment(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("%s: NewDeployment() = %v, want %q", name, err, tc.want)
+			if d, err := NewDeployment(cfg); err != nil || d.Default != nil || !strings.Contains(d.Problem, tc.want) {
+				t.Errorf("%s: NewDeployment() = %+v, %v, want a problem naming %q", name, d, err, tc.want)
 			}
 		}
 	})
@@ -347,7 +347,7 @@ func TestOllamaFailure(t *testing.T) {
 	// An install's own Ollama default is its owner's to fix, as a saved
 	// one is: never Helix's, never raised with on-call.
 	installed := saved
-	installed.Source = SourceDefault
+	installed.Source = SourceInstall
 
 	// A model the server lacks is one not pulled yet; a prompt too long for
 	// the window may fit a larger one; a model pulled again since its test
@@ -419,7 +419,7 @@ func TestOllamaFailure(t *testing.T) {
 	// Helix's Claude keeps its own copy: only an Ollama default is worded
 	// for an owner.
 	t.Run("keeps Helix's Claude's copy", func(t *testing.T) {
-		house := Resolved{Source: SourceDefault, Settings: claude}
+		house := Resolved{Source: SourceHelix, Settings: claude}
 		if got := DraftFailure(house, ontologyagent.ModelNotFound); got != (Copy{Message: houseUnavailable, Ops: true}) {
 			t.Fatalf("DraftFailure(house) = %+v", got)
 		}
@@ -453,7 +453,7 @@ func TestOllamaLocalDefault(t *testing.T) {
 	}
 	want := ontologyagent.Endpoint{Provider: ontologyagent.Ollama{BaseURL: "http://127.0.0.1:11434"}, CallTimeoutSecs: 1800, MaxCallsInFlight: 1}
 	turn := r.Turn()
-	if r.Source != SourceDefault || !r.Key.IsZero() || turn.Endpoint != want ||
+	if r.Source != SourceInstall || !r.Key.IsZero() || turn.Endpoint != want ||
 		turn.Draft != (ontologyagent.ModelSpec{Name: "qwen3:8b", Price: ontologyagent.PriceFree{}, Reasoning: true, ContextTokens: 131072}) {
 		t.Fatalf("Resolve() = %+v, Turn() = %+v", r, turn)
 	}
@@ -489,7 +489,7 @@ func ExampleProbeReport_Usable() {
 }
 
 func ExampleDraftFailure_ollama() {
-	r := Resolved{Source: SourceDefault, Settings: Settings{
+	r := Resolved{Source: SourceInstall, Settings: Settings{
 		Provider: Ollama{BaseURL: "http://127.0.0.1:11434", ContextTokens: DefaultContextTokens},
 		Models:   Roles{Draft: Model{Name: "qwen3:8b", Price: PriceFree{}}},
 	}}

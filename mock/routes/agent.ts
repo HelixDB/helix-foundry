@@ -86,6 +86,7 @@ import {
   helperById,
   helperFailure,
   hostOffline,
+  leaveHelper,
   runtimeOf,
   workspaceRuntime,
 } from "./agent-hosts";
@@ -4748,9 +4749,10 @@ function execute(req: MockRequest, userId: string) {
     a.status = "failed";
     a.error = why(reply);
   }
-  // A helper's thread goes on only while a helper runs it (the backend's
-  // agentContinues): a turn queued for none would only wait.
-  if (thread.runtime !== "api" && hostOffline(ws, thread.runtime)) {
+  // A helper's thread goes on only while a helper runs it, or once it moved
+  // to the workspace's AI model (the backend's agentContinues): a turn
+  // queued for no helper would only wait.
+  if (!leaveHelper(ws, thread) && hostOffline(ws, thread.runtime)) {
     // The thread is free again: a message held meanwhile goes on.
     wake(thread);
     return ok({ action: toAction(a) } satisfies AgentActionResponse);
@@ -4970,8 +4972,10 @@ export const agentRoutes: MockRoute[] = [
         : undefined;
       if (body.threadId && !thread)
         return fail("NOT_FOUND", "thread not found");
-      // A thread keeps its runtime; a new one takes the workspace's. A
-      // helper's runs on its owner's subscription, not the workspace's model.
+      // A thread keeps its runtime (unless it leaves a helper that isn't
+      // online, leaveHelper); a new one takes the workspace's. A helper's
+      // runs on its owner's subscription, not the workspace's model.
+      if (thread) leaveHelper(ws, thread);
       const runtime = thread?.runtime ?? workspaceRuntime(ws);
       const offline = hostOffline(ws, runtime);
       if (offline) return offline;

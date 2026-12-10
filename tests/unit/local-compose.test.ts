@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 // whatever .env still sets; empty, foundry finds one (the shell's
 // ANTHROPIC_API_KEY and OPENAI_API_KEY pass to it), and "none" is none.
 // tests/stack/run.sh's "none" and its Claude empty every other kind's field,
-// which foundry refuses for Claude ("foundry.ai.default.base_url is not used
+// which foundry refuses for Claude ("FOUNDRY_AI_BASE_URL is not used
 // by anthropic"). Needs Docker Compose, which reads the file without a
 // daemon.
 
@@ -279,6 +279,43 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     expect(aiDefault(example())).toEqual(NONE);
   });
 
+  // The reads and steps foundry.yaml's while local/.env leaves them out,
+  // never empty (an older foundry reads an empty cap as 0 and won't start),
+  // the matches a read holds the install's own; set, as it is.
+  it("passes the question caps from FOUNDRY_ASK_*, foundry.yaml's when unset", () => {
+    const caps = (env: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(
+          composed(env).services.foundry.environment as Record<string, string>,
+        ).filter(([k]) =>
+          [
+            "HELIX_FOUNDRY__ASK__MAX_READS",
+            "HELIX_FOUNDRY__ASK__MAX_STEPS",
+            "HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES",
+          ].includes(k),
+        ),
+      );
+    expect(caps({})).toEqual({
+      HELIX_FOUNDRY__ASK__MAX_READS: "12",
+      HELIX_FOUNDRY__ASK__MAX_STEPS: "20",
+      HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: "1000000",
+    });
+    expect(
+      caps({
+        FOUNDRY_ASK_MAX_READS: "8",
+        FOUNDRY_ASK_MAX_STEPS: "16",
+        FOUNDRY_ASK_READ_SCAN_ENTITIES: "500000",
+      }),
+    ).toEqual({
+      HELIX_FOUNDRY__ASK__MAX_READS: "8",
+      HELIX_FOUNDRY__ASK__MAX_STEPS: "16",
+      HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: "500000",
+    });
+    expect(readFileSync("local/.env.example", "utf8")).toMatch(
+      /^# FOUNDRY_ASK_MAX_READS=12$/m,
+    );
+  });
+
   it("passes the shell's API keys to foundry, which finds its default", () => {
     const environment = composed({}, undefined, {
       ANTHROPIC_API_KEY: "sk-ant-shell",
@@ -455,6 +492,8 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
     });
     expect(services.helix.environment).toEqual({
       HELIX_DATA_DIR: "/var/lib/helix",
+      // Writes wait 10 ms for the WAL's flush, each flush still fsynced.
+      HELIX_WAL_FLUSH_INTERVAL_MS: "10",
       HELIX_TELEMETRY_LEVEL: "basic",
       DO_NOT_TRACK: "",
     });
@@ -503,7 +542,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     expect(services.helix.image).toBe("helix-foundry/helix:local");
   });
 
-  it("passes the secrets directory, the API keys, the AI default and review advice, nothing else", () => {
+  it("passes the secrets directory, the API keys, the AI default, review advice, the question caps and the limits, nothing else", () => {
     const { services } = composed(SECRETS);
     const foundry = services.foundry;
     const environment = foundry.environment as Record<string, string>;
@@ -518,6 +557,31 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     ).toEqual([
       "ANTHROPIC_API_KEY",
       "HELIX_DB_DSN",
+      "HELIX_FOUNDRY__AGENT__MONTHLY_USD",
+      "HELIX_FOUNDRY__ASK__HELIX_TIMEOUT_SECS",
+      "HELIX_FOUNDRY__ASK__LEASE",
+      "HELIX_FOUNDRY__ASK__MAX_READS",
+      "HELIX_FOUNDRY__ASK__MAX_STEPS",
+      "HELIX_FOUNDRY__ASK__MAX_USD",
+      "HELIX_FOUNDRY__ASK__MONTHLY_USD",
+      "HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES",
+      "HELIX_FOUNDRY__ASK__READ_WALL_MS",
+      "HELIX_FOUNDRY__AUTOMATIONS__MONTHLY_USD",
+      "HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES",
+      "HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES",
+      "HELIX_FOUNDRY__GRAPH__CONCURRENCY",
+      "HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT",
+      "HELIX_FOUNDRY__GRAPH__MAX_JOB_USD",
+      "HELIX_FOUNDRY__GRAPH__MONTHLY_USD",
+      "HELIX_FOUNDRY__GRAPH__TIMEOUT",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES",
+      "HELIX_FOUNDRY__SYNC__CONCURRENCY",
+      "HELIX_FOUNDRY__SYNC__MAX_ROWS_PER_TABLE",
+      "HELIX_FOUNDRY__SYNC__MAX_RUNNING_PER_WORKSPACE",
+      "HELIX_FOUNDRY__SYNC__MAX_TABLE_BYTES",
+      "HELIX_FOUNDRY__SYNC__TIMEOUT",
       "HELIX_LOCAL__MCP_PORT",
       "HELIX_LOCAL__SECRETS_DIR",
       "HELIX_LOCAL__SITE_ORIGIN",
@@ -583,6 +647,22 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     const ports = composed({}).services.pod.ports as Port[];
     expect(ports.map((port) => port.target).sort()).toEqual([8081, 8333]);
     expect(ports.every((port) => port.host_ip === "127.0.0.1")).toBe(true);
+  });
+});
+
+// HelixDB: the release local/README.md tells an upgrading install about is
+// the one Compose runs, since its first start changes the volume for good.
+describe.skipIf(!compose)("local/compose.yaml's HelixDB", () => {
+  it("runs the release local/README.md names", () => {
+    const image = composed({}).services.helix.image as string;
+    const release =
+      /^ghcr\.io\/helixdb\/helixdb:(v\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$/.exec(
+        image,
+      )?.[1];
+    expect(release, image).toBeDefined();
+    const readme = readFileSync("local/README.md", "utf8");
+    expect(readme).toContain(`with HelixDB ${release}.`);
+    expect(readme).toContain(`HelixDB ${release} moves the \`helix\` volume`);
   });
 });
 
@@ -723,4 +803,39 @@ describe.skipIf(!compose)("local/compose.yaml's ollama profile", () => {
     // And nothing more, without the profile.
     expect(Object.keys(composed({}, files).services)).not.toContain("ollama");
   });
+});
+
+// The release images local/compose.yaml pins, as local/README.md names
+// them, and the agent contract their pair speaks. On main (RELEASE_PINS,
+// which CI sets for pull requests into main and pushes to it) that must be
+// the contract this checkout vendors: foundry refuses an agent of another,
+// so a compose file shipped with stale pins fails every draft, load and
+// question for good. Read from the file, so it needs no Docker.
+describe("local/compose.yaml's release pins", () => {
+  const file = readFileSync("local/compose.yaml", "utf8"),
+    readme = readFileSync("local/README.md", "utf8");
+  const tag = (image: string) =>
+    file.match(
+      new RegExp(`ghcr\\.io/helixdb/${image}:(\\d+\\.\\d+\\.\\d+)@`),
+    )?.[1];
+
+  it("are the images local/README.md names", () => {
+    expect(readme).toContain(
+      `\`foundry-site\` ${tag("foundry-site")}, \`foundry\` ${tag("foundry")} and \`ontology-agent\` ${tag("ontology-agent")}`,
+    );
+  });
+
+  it.runIf(process.env.RELEASE_PINS === "true")(
+    "speak the agent contract this checkout vendors",
+    () => {
+      const pinned = readme.match(
+        /on one agent contract \((\d+\.\d+\.\d+) for these\)/,
+      )?.[1];
+      const vendored = readFileSync(
+        "contract/ontology_agent/VERSION",
+        "utf8",
+      ).split(" ")[0];
+      expect(pinned).toBe(vendored);
+    },
+  );
 });

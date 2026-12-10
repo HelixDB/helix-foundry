@@ -712,7 +712,7 @@ func TestAnswer(t *testing.T) {
 			t.Fatalf("question = %+v", req)
 		case len(req.History) != 1 || req.History[0] != (ontologyagent.AskTurn{Question: "Who are our customers?", Answer: "Acme signed [c1].\n\n- Globex [c2]"}):
 			t.Fatalf("history = %+v", req.History)
-		case req.Limits != (ontologyagent.AskLimits{MaxUSD: 0.5, MaxSteps: 20, MaxWallSecs: 240, Read: ontologyagent.AskReadLimits{WallMS: 5000, ScanEntities: 20000}}):
+		case req.Limits != (ontologyagent.AskLimits{MaxUSD: 0.5, MaxSteps: 20, MaxWallSecs: 240, MaxReads: 12, Read: ontologyagent.AskReadLimits{WallMS: 5000, ScanEntities: 20000}}):
 			t.Fatalf("limits = %+v", req.Limits)
 		case !strings.HasPrefix(req.Helix.URL, "http://127.0.0.1:") || req.Helix.Token == "" || req.Helix.TimeoutSecs != 30:
 			t.Fatalf("helix = %+v", req.Helix)

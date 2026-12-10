@@ -151,9 +151,13 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	case codes.OK:
 	case codes.InvalidArgument, codes.Unimplemented:
 		return out, permanent("the ontology agent refused the revision call", err)
-	case codes.Unavailable, codes.ResourceExhausted:
-		// The agent shutting down or at its two revisions, or reading the load
-		// failed in a way a retry may clear: no result, so the attempts retry it.
+	case codes.ResourceExhausted:
+		// The agent at its two revisions did nothing: retried in seconds,
+		// the attempt given back.
+		return out, &ontologygen.Failure{Message: "the ontology agent is busy; Helix will retry", Uncounted: true, Err: err}
+	case codes.Unavailable:
+		// The agent shutting down, or reading the load failed in a way a
+		// retry may clear: no result, so the attempts retry it.
 		return out, &ontologygen.Failure{Message: "the ontology agent could not finish the revision; Helix will retry", Err: err}
 	case codes.Internal:
 		// The agent's own bug on this input: retried within

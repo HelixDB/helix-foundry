@@ -98,6 +98,11 @@ type Call struct{ ResourceKind, ResourceID, QuestionID string }
 type Invocation func(context.Context, *Call) (any, int, error)
 type Runner func(context.Context, string, Invocation) (*mcp.CallToolResult, any, error)
 
+// MaxQuestionWait is the longest one attempt of a question can run (config.AskConfig's
+// AttemptTimeout at the most foundry.ask.max_wall_secs allows): a wait this long ends with the
+// question, unless it waits queued or is retried.
+const MaxQuestionWait = config.AskReadyWait + config.AskWallSecsLimit*time.Second + config.AskAttemptMargin
+
 type Service struct {
 	Foundry FoundryBackendAPI
 	Actions FoundryActionAPI
@@ -109,10 +114,22 @@ type Service struct {
 	FoundryURL, ResourceURI string
 	EventsURL               *url.URL
 	Events                  bool
-	Wait                    time.Duration
-	Polls                   []time.Duration
-	RunTool                 Runner
-	Logger                  *slog.Logger
+	// Wait bounds a call's wait for a question or a sign-in (0 is defaultFoundryWait), and JobWait
+	// one for a generation, load or sync (0 is Wait): a local install's MCP waits on jobs longer,
+	// since an agent there has nothing else to do while a draft runs.
+	Wait, JobWait time.Duration
+	Polls         []time.Duration
+	// QuestionWait is how long ask and get_question wait for a question to end; zero is Wait.
+	// A host whose clients wait as long as a question runs sets MaxQuestionWait: the install's
+	// MCP and HTTP Ask, and Founder's tools (ForAgent), so an agent asks once rather than
+	// polling get_question.
+	QuestionWait time.Duration
+	// WaitDeadline, when set, ends every wait waitDeadlineMargin before it, as a deadline on the
+	// call's context does: the in-process Assistant sets its turn's wall time here, since a
+	// client's deadline doesn't cross the MCP transport to its server's handlers.
+	WaitDeadline time.Time
+	RunTool      Runner
+	Logger       *slog.Logger
 	// SampleDatabase is where the host serves the sample company's tables, for add_sample_data;
 	// nil where it serves none.
 	SampleDatabase *SampleDatabase

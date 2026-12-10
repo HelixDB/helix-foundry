@@ -1,7 +1,7 @@
 package ontologyagent
 
 import (
-	"compress/gzip"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -112,8 +113,8 @@ type DocumentStore interface {
 }
 
 // Generator drafts a generation's ontology with the agent, a turn per
-// attempt, for the foundry-ontology-worker, which runs one generation at a
-// time.
+// attempt, for the foundry-ontology-worker, which runs up to
+// foundry.ontology.concurrency drafts at once.
 type Generator struct {
 	DB        store
 	Snapshots snapshot.Store
@@ -128,11 +129,17 @@ type Generator struct {
 	Limits  Limits
 	// MaxWorkBytes caps the snapshots unpacked into WorkDir for one attempt.
 	MaxWorkBytes int64
+	// CacheKeepBytes is what the cache keeps of snapshots no attempt uses
+	// (SnapshotCache.KeepBytes).
+	CacheKeepBytes int64
 	// Enrichment is Helix's People enrichment flag (foundry.enrichment.enabled):
 	// with it on and the workspace's consent, the turn may draft an
 	// [enrichments] item.
 	Enrichment bool
 	Now        func() time.Time
+	// ReportEvery is how often a running turn's progress is reported
+	// (ProgressEvery for the worker); it must be positive.
+	ReportEvery time.Duration
 }
 
 // Definition is what an agent generation stores as its version, in format
@@ -231,12 +238,42 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 //
 // Every failure is an ontologygen.Failure; tokens are set even then, from the
 // agent's last usage event.
-func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error) {
-	return g.run(ctx, gen, true)
+//
+// Progress. Once the agent answers GetInfo, report gets the attempt's
+// progress (Progress), then, while the turn runs, every g.ReportEvery,
+// events or not (one model call may run for minutes): the phase from the
+// tool the agent last called, the steps and spend against the generation's
+// caps, the turn's time against its own, the tables read. The result
+// carries the attempt's last progress.
+//
+// Continues. A generation whose last turn stopped short holds that turn's
+// state with where to resume it (gen.Progress.Resume): its turn sends a
+// continue from that draft revision with the state, as request id
+// "<generation>.continue.<n>", capped at the generation's spend and steps
+// less what the turns before spent. A turn that ends budget_exhausted short
+// of the spending cap (its time, its steps, a conversation too long for the
+// model, rule evidence still pending) or with a model failure that passes
+// with time (unavailable, rate limited, timed out, malformed) returns its
+// state with where to resume it, and no version, to be continued
+// (Progress.Continues: at most MaxContinues times, with a tenth of the
+// caps left; after a model failure, in modelContinueWait). Past that, a
+// budget_exhausted draft is stored as it stopped, its state kept for a
+// later generation to continue, and a model failure fails the attempt as
+// before.
+func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration, report Report) (ontologygen.Result, error) {
+	return g.run(ctx, gen, true, report)
 }
 
+// Report records an attempt's progress; a failure to is the reporter's to
+// log, and never stops the attempt.
+type Report func(context.Context, model.OntologyGenerationProgress)
+
+// passing are the model failures that pass with time, which a continue may
+// get past.
+var passing = []ModelFailure{ModelUnavailable, ModelRateLimited, ModelTimeout, ModelMalformed}
+
 // run is Run, building on gen's base version only when extend is set.
-func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, extend bool) (ontologygen.Result, error) {
+func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, extend bool, report Report) (ontologygen.Result, error) {
 	result := ontologygen.Result{Format: model.OntologyFormatAgentBundle}
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
 	info, err := g.Agent.Info(infoCtx)
@@ -260,11 +297,43 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, err
 	}
 	result.Model, result.ModelProvider = draft.Models.Draft.Name, string(draft.Models.Endpoint.Provider.Kind())
+	// A held turn to continue: one that stopped short, with where to resume.
+	// before is what the generation's turns so far spent, which this one's
+	// caps leave out: the held turn's, or, for answers to a generation that
+	// has continued, what its turns spent before asking (a generation's
+	// continues share its caps, asking or not). A first turn's answers get
+	// caps of their own, as before continues.
+	var resume, before *model.OntologyGenerationResume
+	continues := 0
+	if p := gen.Progress; p != nil {
+		continues = p.Continues
+		if len(gen.TurnState) > 0 {
+			resume = p.Resume
+		}
+		before = resume
+		if before == nil && p.Continues > 0 {
+			before = &model.OntologyGenerationResume{Steps: p.Steps, USD: p.USD, WallSecs: p.ElapsedSecs}
+		}
+	}
+	tables := make([]string, 0, len(gen.Input.Tables)+len(gen.Input.Documents))
+	for _, t := range gen.Input.Tables {
+		tables = append(tables, TableSourceID(t.ConnectorID, t.Table))
+	}
+	for _, d := range gen.Input.Documents {
+		tables = append(tables, d.ID)
+	}
+	progress := NewProgress(g.Limits, tables, before, continues)
+	current := func() *model.OntologyGenerationProgress {
+		v := progress.View(g.Now())
+		return &v
+	}
+	report(ctx, *current())
 	files, _, err := ResolveDocumentTables(ctx, g.DB, gen.WorkspaceID, gen.Input.Documents, gen.Input.DocumentSetIDs)
 	if err != nil {
 		return result, &ontologygen.Failure{Message: "could not read the documents; Helix will retry", Err: err}
 	}
-	cache := &SnapshotCache{DB: g.DB, Snapshots: g.Snapshots, WorkDir: g.WorkDir, Dir: GenerationCache, MaxBytes: g.MaxWorkBytes, Now: g.Now}
+	cache := &SnapshotCache{DB: g.DB, Snapshots: g.Snapshots, WorkDir: g.WorkDir, Dir: GenerationCache, MaxBytes: g.MaxWorkBytes,
+		KeepBytes: g.CacheKeepBytes, Now: g.Now}
 	sources, err := cache.Sources(ctx, gen.WorkspaceID, gen.Input.Tables, files)
 	if err != nil {
 		return result, err
@@ -284,8 +353,18 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, err
 	}
 	sources = append(sources, profiles...)
-	request := TurnRequest{SessionID: gen.ID, RequestID: gen.ID, Sources: sources, Limits: g.Limits, Models: draft.Models}
-	if asked := gen.Questions; asked != nil && asked.Answers != nil {
+	tables = tables[:0]
+	for _, s := range sources {
+		if s.Kind == SourceTable {
+			tables = append(tables, s.ID)
+		}
+	}
+	progress.SetTables(tables)
+	request := TurnRequest{SessionID: gen.ID, RequestID: gen.ID, Sources: sources, Limits: progress.TurnLimits(), Models: draft.Models}
+	if resume != nil {
+		request.RequestID = fmt.Sprintf("%s.continue.%d", gen.ID, continues)
+		request.State, request.Input = gen.TurnState, Continue{DraftRev: resume.DraftRev}
+	} else if asked := gen.Questions; asked != nil && asked.Answers != nil {
 		if len(gen.TurnState) == 0 {
 			return result, &ontologygen.Failure{Permanent: true, Message: "the ontology agent's session for these answers was lost; generate again"}
 		}
@@ -313,10 +392,34 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 
 	var events int
 	var spent Usage
-	turnCtx, cancelTurn := context.WithTimeout(ctx, time.Duration(g.Limits.MaxWallSecs)*time.Second+TurnTail)
+	turnCtx, cancelTurn := context.WithTimeout(ctx, time.Duration(progress.TurnLimits().MaxWallSecs)*time.Second+TurnTail)
 	defer cancelTurn()
+	// The stream's events move the progress and a ticker reports it, so a
+	// long model call, which sends none, still moves its time on; mu
+	// serializes the two until the ticker has stopped.
+	var mu sync.Mutex
+	progress.Start(g.Now())
+	stopTicker := make(chan struct{})
+	var ticker sync.WaitGroup
+	ticker.Go(func() {
+		tick := time.NewTicker(g.ReportEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stopTicker:
+				return
+			case <-tick.C:
+				mu.Lock()
+				report(ctx, progress.View(g.Now()))
+				mu.Unlock()
+			}
+		}
+	})
 	raw, err := g.Agent.Turn(turnCtx, body, draft.Key, func(e json.RawMessage) {
 		events++
+		mu.Lock()
+		progress.Event(e)
+		mu.Unlock()
 		var line struct {
 			Event string    `json:"event"`
 			Usage *Usage    `json:"usage"`
@@ -332,6 +435,9 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 			result.Model, result.ModelProvider = line.Model.Name, string(line.Model.Provider)
 		}
 	})
+	close(stopTicker)
+	ticker.Wait()
+	result.Progress = current()
 	if err != nil {
 		tokens(&result, spent)
 		return result, turnFailure(err, events > 0)
@@ -342,8 +448,36 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, &ontologygen.Failure{Message: "the ontology agent returned a result Helix can't read", Permanent: true, Err: err}
 	}
 	tokens(&result, turn.Usage)
+	progress.Ended(turn.Usage)
+	result.Progress = current()
+	// stopped is a turn that stopped short with stop: continued, its state
+	// held with where to resume, while Continues allows and the state fits;
+	// otherwise not.
+	stopped := func(stop model.OntologyGenerationStop) bool {
+		if len(turn.State) == 0 || len(turn.State) > maxStateBytes || !progress.Continues(g.Now(), stop) {
+			return false
+		}
+		p := progress.Stopped(g.Now(), stop, turn.DraftRev, true)
+		result.State, result.Progress = turn.State, &p
+		log.From(ctx).Info("ontology generation turn stopped short; continuing it", "generation", gen.ID, "stop", stop, "continue", p.Continues)
+		return true
+	}
 	switch turn.Status.Kind {
-	case StatusDone, StatusBudgetExhausted:
+	case StatusDone:
+	case StatusBudgetExhausted:
+		stop := progress.Stop(turn.Usage)
+		if stopped(stop) {
+			return result, nil
+		}
+		// Stored as it stopped, its state kept for a later generation to
+		// continue when it fits.
+		p := progress.Stopped(g.Now(), stop, turn.DraftRev, false)
+		result.Progress = &p
+		if n := len(turn.State); n > 0 && n <= maxStateBytes {
+			result.State = turn.State
+		} else {
+			result.Progress.Resume = nil
+		}
 	case StatusNeedsInput:
 		// Each question is read as agentquestion takes it, its ids unique.
 		var questions []model.OntologyQuestion
@@ -365,13 +499,20 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		result.Asked = &model.OntologyGenerationAsked{State: turn.State, DraftRev: turn.DraftRev, Questions: questions}
 		return result, nil
 	case StatusStaleDraft:
+		if resume != nil {
+			return result, &ontologygen.Failure{Message: "the draft to continue changed in the ontology agent's session; generate again", Permanent: true}
+		}
 		return result, &ontologygen.Failure{Message: "the answers were for an earlier draft of the ontology agent's; generate again", Permanent: true}
 	case StatusModelFailed:
+		if slices.Contains(passing, turn.Status.Failure) && stopped(model.GenerationStopModel) {
+			result.ContinueAfter = modelContinueWait
+			return result, nil
+		}
 		return result, draft.Failure(ctx, turn.Status.Failure)
 	case StatusSourceUnavailable:
-		// The next attempt downloads every file again. Only this generation
-		// reads them: the worker runs one at a time.
-		cache.Forget(sources)
+		// The next attempt downloads the file again. Drafts running beside
+		// this one (foundry.ontology.concurrency) share the cache.
+		cache.Forget(sources, turn.Status.Source)
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
 	case StatusInvalidInput:
@@ -380,7 +521,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 			// from the sources, as before bases, and say why in the logs.
 			log.From(ctx).Error("the ontology agent refused the base version; drafting from the sources alone",
 				"generation", gen.ID, "base", gen.Input.BaseVersionID, "invalid", turn.Status.Invalid)
-			return g.run(ctx, gen, false)
+			return g.run(ctx, gen, false, report)
 		}
 		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true,
 			Err: fmt.Errorf("invalid_input: %s", turn.Status.Invalid)}
@@ -653,11 +794,13 @@ func InternalMessage(what string) string {
 // turnFailure classifies a failed call. A result past the agent's 32 MiB
 // limit is OUT_OF_RANGE: the agent (tonic) refuses to encode it and ends the
 // stream with that status. The client's own limit gives RESOURCE_EXHAUSTED
-// after events; the agent's busy refusal comes before any event. INTERNAL,
-// before or after events, is the agent's own bug: retried within
-// InternalAttempts.
+// after events; the agent's busy refusal (at its turns at once) comes before
+// any event, did nothing, and is retried uncounted. INTERNAL, before or
+// after events, is the agent's own bug: retried within InternalAttempts.
 func turnFailure(err error, afterEvents bool) error {
 	switch code := status.Code(err); {
+	case code == codes.ResourceExhausted && !afterEvents:
+		return &ontologygen.Failure{Message: "the ontology agent is busy; Helix will retry", Uncounted: true, Err: err}
 	case code == codes.OutOfRange, code == codes.ResourceExhausted && afterEvents:
 		return &ontologygen.Failure{Message: fmt.Sprintf("the ontology agent's draft is larger than %d MiB", MaxMessageBytes>>20), Permanent: true, Err: err}
 	case code == codes.InvalidArgument:
@@ -670,15 +813,16 @@ func turnFailure(err error, afterEvents bool) error {
 	case code == codes.Internal:
 		return &ontologygen.Failure{Message: InternalMessage("draft this ontology"), Internal: true, Err: err}
 	}
-	// UNAVAILABLE, RESOURCE_EXHAUSTED before any event, a dropped stream, a
-	// deadline: another attempt may get through.
+	// UNAVAILABLE, a dropped stream, a deadline: another attempt may get
+	// through.
 	return &ontologygen.Failure{Message: "the ontology agent is unavailable; Helix will retry", Err: err}
 }
 
-// The cache directories under the agent's files root: one per worker, since
-// each prunes what its own attempt doesn't use. In the cloud each worker has
-// a pod and a files root of its own; in local mode the ontology and graph
-// workers share one process and one files root, and run at once.
+// The cache directories under the agent's files root, one per worker: each
+// keeps, within its worker's work budget, the files its attempts used last.
+// In the cloud each worker has a pod and a files root of its own; in local
+// mode the ontology and graph workers share one process and one files root,
+// and run at once.
 const (
 	GenerationCache = "cache"
 	GraphCache      = "graph-cache"
@@ -686,20 +830,29 @@ const (
 
 // SnapshotCache gives the agent the tables as local files: each synced
 // table's newest snapshot, and each table file's read, decompressed into
-// WorkDir/Dir once per key. Generations and graph loads read through it,
-// each worker one attempt at a time.
+// WorkDir/Dir once per key, and shared by every attempt that reads it: the
+// graph worker's slots, and the generation worker's attempts. A file a live
+// attempt uses stays; the others are evicted, the least recently used first,
+// once the directory holds more than KeepBytes.
 type SnapshotCache struct {
 	DB        TableStore
 	Snapshots snapshot.Store
 	// WorkDir is the agent's files root.
 	WorkDir string
 	// Dir is this worker's cache directory under WorkDir, GenerationCache or
-	// GraphCache: the only one its Sources prunes.
+	// GraphCache: the only one its calls evict from.
 	Dir string
 	// MaxBytes caps the cache files one attempt uses, decompressed: the
-	// volume holding WorkDir is only so big.
+	// volume holding WorkDir is only so big. Attempts at once may each use
+	// MaxBytes.
 	MaxBytes int64
-	Now      func() time.Time
+	// KeepBytes is what the directory keeps of files no attempt uses, for
+	// the next ones: past it they are evicted, the least recently used
+	// first. Every sync writes new snapshots, so without it the replaced
+	// ones would pile up. The directory holds at most the larger of
+	// KeepBytes and what live attempts use; 0 keeps nothing unused.
+	KeepBytes int64
+	Now       func() time.Time
 }
 
 // Sources resolves each table to its newest snapshot, and makes sure the
@@ -708,9 +861,10 @@ type SnapshotCache struct {
 // Lines unless it is a JSON document. An event source's table carries the
 // source's description. Tables no longer synced are left out; with no table
 // synced and no file left, asking for some fails for good.
-// Cache files this call does not use are
-// removed first, so what it unpacks has the volume; more than MaxBytes in
-// all fails for good. Every failure is an ontologygen.Failure.
+// The files stay pinned until ctx ends, which must be when the attempt
+// that hands them to the agent ends: no other call evicts them meanwhile.
+// More than MaxBytes in all fails for good. Every failure is an
+// ontologygen.Failure.
 func (c *SnapshotCache) Sources(ctx context.Context, workspaceID string, tables []model.OntologyGenerationTable, documents []DocumentTable) (
 	[]Source, error) {
 	sources, _, err := c.Pinned(ctx, workspaceID, tables, documents, nil, nil)
@@ -736,9 +890,6 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		panic(fmt.Sprintf("ontologyagent: SnapshotCache.Dir is %q, not GenerationCache or GraphCache", c.Dir))
 	}
 	cacheDir := filepath.Join(c.WorkDir, c.Dir)
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		return nil, nil, retry(err)
-	}
 	connectors, err := c.DB.ListConnectors(ctx, workspaceID)
 	if err != nil {
 		return nil, nil, retry(fmt.Errorf("list connectors: %w", err))
@@ -762,6 +913,20 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			descriptions[conn.ID] = *settings.Description
 		}
 	}
+	// database is a database connector's database, as a key into another of
+	// its schemas reaches it: a Postgres database's schemas, or a MySQL
+	// server's databases. where is each declaring connector's database and
+	// schema (a MySQL database).
+	type database struct {
+		kind, host string
+		port       int
+		name       string
+	}
+	type place struct {
+		db     database
+		schema string
+	}
+	where := map[string]place{}
 	synced := map[[2]string]table{}
 	for _, pin := range pins {
 		synced[[2]string{pin.ConnectorID, pin.Table}] = table{names[pin.ConnectorID], pin, nil}
@@ -775,6 +940,15 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			return nil, nil, retry(fmt.Errorf("list connector %s tables: %w", conn.ID, err))
 		}
 		declares := record == nil && (conn.Kind == "postgres" || conn.Kind == "mysql")
+		if declares {
+			var settings connector.DatabaseSettings
+			_ = json.Unmarshal(conn.Config, &settings) // prepared settings: a Postgres schema is set, and MySQL has its database only
+			db := database{conn.Kind, strings.ToLower(settings.Host), settings.Port, settings.Database}
+			if conn.Kind == "mysql" {
+				db.name = "" // a MySQL database is a schema of its server
+			}
+			where[conn.ID] = place{db, cmp.Or(settings.Schema, settings.Database)}
+		}
 		for _, row := range rows {
 			t := table{conn.Name, model.FoundryLoadSource{
 				ConnectorID: conn.ID, Table: row.TableName, S3Key: row.S3Key,
@@ -788,8 +962,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	}
 	out := []Source{} // never nil: the contract takes an array, empty for a version drafted from documents alone
 	var read []model.FoundryLoadSource
-	discovered := map[string][]*model.ConnectorTable{} // the sent tables' rows, by connector
-	keys := map[string]string{}                        // cache file name to the key of the object it copies
+	discovered := map[database][]DeclaringTable{} // the sent tables' rows, by database
+	keys := map[string]string{}                   // cache file name to the key of the object it copies
 	for _, t := range tables {
 		found, ok := synced[[2]string{t.ConnectorID, t.Table}]
 		if !ok {
@@ -797,7 +971,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		}
 		read = append(read, found.pin)
 		if found.row != nil {
-			discovered[t.ConnectorID] = append(discovered[t.ConnectorID], found.row)
+			at := where[t.ConnectorID]
+			discovered[at.db] = append(discovered[at.db], DeclaringTable{ConnectorID: t.ConnectorID, Schema: at.schema, Row: found.row})
 		}
 		keySum := sha256.Sum256([]byte(found.pin.S3Key))
 		keyHash := hex.EncodeToString(keySum[:])
@@ -814,8 +989,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		})
 	}
 	declared := map[string]*Declared{}
-	for connectorID, rows := range discovered {
-		maps.Copy(declared, DeclaredSchemas(connectorID, rows))
+	for _, sending := range discovered {
+		maps.Copy(declared, DeclaredSchemas(sending))
 	}
 	for i := range out {
 		out[i].Declared = declared[out[i].ID]
@@ -843,122 +1018,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			return nil, nil, err
 		}
 	}
-	c.removeUnused(ctx, cacheDir, keys)
-	// Files already here count first, so a download cannot take their room.
-	var used int64
-	var missing []string
-	for name := range keys {
-		info, err := os.Stat(filepath.Join(cacheDir, name))
-		if err != nil {
-			missing = append(missing, name)
-			continue
-		}
-		used += info.Size()
-		now := c.Now()
-		if err := os.Chtimes(filepath.Join(cacheDir, name), now, now); err != nil {
-			return nil, nil, retry(err)
-		}
-	}
-	tooBig := &ontologygen.Failure{Permanent: true,
-		Message: fmt.Sprintf("the tables chosen hold more than %s once unpacked; choose fewer tables", connector.FormatBytes(c.MaxBytes))}
-	if used > c.MaxBytes {
-		return nil, nil, tooBig
-	}
-	slices.Sort(missing)
-	for _, name := range missing {
-		n, err := c.cache(ctx, keys[name], filepath.Join(cacheDir, name), c.MaxBytes-used)
-		switch {
-		case errors.Is(err, errOverBudget):
-			return nil, nil, tooBig
-		case errors.Is(err, snapshot.ErrMissing) && len(pins) > 0:
-			return nil, nil, &ontologygen.Failure{Permanent: true, Err: err,
-				Message: "the tables this load started from were synced again and are gone; start a new load"}
-		case err != nil:
-			return nil, nil, retry(err)
-		}
-		used += n
+	if err := c.use(ctx, cacheDir, keys, len(pins) > 0); err != nil {
+		return nil, nil, err
 	}
 	return out, read, nil
-}
-
-// removeUnused deletes the cache files, leftovers of a crashed download
-// included, that are not keep's: the directory is this worker's, and the
-// worker runs one attempt at a time, so no other attempt reads them.
-func (c *SnapshotCache) removeUnused(ctx context.Context, dir string, keep map[string]string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		log.From(ctx).Warn("list ontology agent cache failed", "err", err)
-		return
-	}
-	for _, e := range entries {
-		if _, ok := keep[e.Name()]; ok {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-			log.From(ctx).Warn("remove ontology agent cache file failed", "file", e.Name(), "err", err)
-		}
-	}
-}
-
-// Forget removes the tables' files, so the next attempt downloads them again.
-// A document set's files are the attempt's own, staged afresh each time.
-func (c *SnapshotCache) Forget(sources []Source) {
-	for _, s := range sources {
-		if s.Kind != SourceTable {
-			continue
-		}
-		_ = os.Remove(filepath.Join(c.WorkDir, s.Path)) // best-effort: a missing file is downloaded anyway
-	}
-}
-
-// errOverBudget is a snapshot larger, decompressed, than the room left.
-var errOverBudget = errors.New("ontologyagent: snapshot over the work budget")
-
-// cache makes path a copy of the object at key, decompressed when its key
-// ends .gz (a snapshot, a table file's converted rows) and as it is
-// otherwise (a JSON or JSON Lines original), at most room bytes, and returns
-// its size. A rename puts each copy in place whole, and every object cached
-// is immutable, so a file named for its key never goes stale.
-func (c *SnapshotCache) cache(ctx context.Context, key, path string, room int64) (_ int64, err error) {
-	body, err := c.Snapshots.Open(ctx, key)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = body.Close() }() // best-effort: only read
-	var data io.Reader = body
-	if strings.HasSuffix(key, ".gz") {
-		gz, err := gzip.NewReader(body)
-		if err != nil {
-			return 0, fmt.Errorf("read snapshot %s: %w", key, err)
-		}
-		data = gz
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp.Name()) // best-effort: the next attempt removes leftovers
-		}
-	}()
-	n, err := io.Copy(tmp, io.LimitReader(data, max(room, 0)+1))
-	if err == nil && n > room {
-		err = errOverBudget
-	}
-	if err != nil {
-		_ = tmp.Close()
-		if errors.Is(err, errOverBudget) {
-			return 0, err
-		}
-		return 0, fmt.Errorf("decompress snapshot %s: %w", key, err)
-	}
-	if err = tmp.Close(); err != nil {
-		return 0, err
-	}
-	now := c.Now()
-	if err = os.Chtimes(tmp.Name(), now, now); err != nil {
-		return 0, err
-	}
-	return n, os.Rename(tmp.Name(), path)
 }

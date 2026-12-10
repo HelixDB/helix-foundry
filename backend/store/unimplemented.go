@@ -332,7 +332,7 @@ func (u Unimplemented) EnqueueConnectorSync(context.Context, *model.ConnectorSyn
 	u.unimplemented("EnqueueConnectorSync")
 	return nil
 }
-func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration) (*model.ConnectorSync, error) {
+func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration, int) (*model.ConnectorSync, error) {
 	u.unimplemented("ClaimConnectorSync")
 	return nil, nil
 }
@@ -569,9 +569,13 @@ func (u Unimplemented) SetOntologyGenerationTitle(context.Context, string, strin
 	u.unimplemented("SetOntologyGenerationTitle")
 	return nil
 }
-func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration) (*model.OntologyGeneration, error) {
+func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration, model.OntologyGenerationLane) (*model.OntologyGeneration, error) {
 	u.unimplemented("ClaimOntologyGeneration")
 	return nil, nil
+}
+func (u Unimplemented) SetOntologyGenerationProgress(context.Context, string, string, model.OntologyGenerationProgress) error {
+	u.unimplemented("SetOntologyGenerationProgress")
+	return nil
 }
 func (u Unimplemented) RenewOntologyGenerationLease(context.Context, string, string, time.Duration) error {
 	u.unimplemented("RenewOntologyGenerationLease")
@@ -873,6 +877,14 @@ func (u Unimplemented) SettleFoundryQuestion(context.Context, string, string, mo
 }
 func (u Unimplemented) CancelFoundryQuestion(context.Context, string, string) (*model.FoundryQuestion, error) {
 	u.unimplemented("CancelFoundryQuestion")
+	return nil, nil
+}
+func (u Unimplemented) RateFoundryQuestion(context.Context, model.FoundryQuestionRating) (model.FoundryQuestionRating, error) {
+	u.unimplemented("RateFoundryQuestion")
+	return model.FoundryQuestionRating{}, nil
+}
+func (u Unimplemented) ListFoundryQuestionRatings(context.Context, string, []string) (map[string]model.FoundryQuestionRating, error) {
+	u.unimplemented("ListFoundryQuestionRatings")
 	return nil, nil
 }
 func (u Unimplemented) ListDueFoundryRefreshes(context.Context, time.Time, string, int) ([]*model.FoundryOntology, error) {

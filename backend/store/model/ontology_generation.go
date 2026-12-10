@@ -56,8 +56,124 @@ type OntologyGeneration struct {
 	// TurnState is the agent's session state the asking turn returned,
 	// opaque and sensitive (it may hold data excerpts): only
 	// ClaimOntologyGeneration reads it, for the attempt that answers, and the
-	// generation's end drops it. It never leaves the backend.
+	// generation's end drops it. It never leaves the backend. It also holds
+	// a turn that stopped short (Progress.Resume): one the generation
+	// continues, or a stopped-early draft's, which a later generation
+	// continues (Input.ContinueFrom).
 	TurnState json.RawMessage
+	// Progress is what its turns have done so far, nil before its first
+	// attempt reached the agent; it stays once the generation ends.
+	Progress *OntologyGenerationProgress
+	// Continuable is a succeeded generation whose draft stopped early and
+	// still holds its turn's state, which a generation of the ontology may
+	// continue (Input.ContinueFrom).
+	Continuable bool
+}
+
+// OntologyGenerationLane is which of the ontology worker's queues a claim
+// takes a generation from: with foundry.ontology.revision_lane, drafts and
+// revisions apart, so an edit's preview or save never waits behind drafts;
+// without it, both in one.
+type OntologyGenerationLane int
+
+const (
+	// OntologyDraftLane is drafts from a brief, answers or a continue.
+	OntologyDraftLane OntologyGenerationLane = iota
+	// OntologyRevisionLane is revisions (Input.Revise).
+	OntologyRevisionLane
+	// OntologyAnyLane is drafts and revisions together, the one due longest
+	// first.
+	OntologyAnyLane
+)
+
+// OntologyGenerationPhase is what a generation's turn is doing, from the
+// tool the agent last called.
+type OntologyGenerationPhase string
+
+const (
+	// GenerationPreparing is the attempt before its turn: the snapshots and
+	// documents being staged for the agent.
+	GenerationPreparing    OntologyGenerationPhase = "preparing"
+	GenerationReading      OntologyGenerationPhase = "reading"
+	GenerationCheckingKeys OntologyGenerationPhase = "checking_keys"
+	// GenerationWriting is writing the draft's types, links and mappings.
+	GenerationWriting    OntologyGenerationPhase = "writing"
+	GenerationDryRun     OntologyGenerationPhase = "dry_run"
+	GenerationPreviewing OntologyGenerationPhase = "previewing"
+	GenerationEvaluating OntologyGenerationPhase = "evaluating"
+	GenerationChecking   OntologyGenerationPhase = "checking"
+	GenerationFinishing  OntologyGenerationPhase = "finishing"
+)
+
+// OntologyGenerationStop is why a turn stopped short of a finished draft.
+type OntologyGenerationStop string
+
+const (
+	// GenerationStopWall is the turn's time cap.
+	GenerationStopWall OntologyGenerationStop = "wall"
+	// GenerationStopSteps is the generation's cap on model calls.
+	GenerationStopSteps OntologyGenerationStop = "steps"
+	// GenerationStopUSD is the generation's spending cap, which no turn
+	// continues past.
+	GenerationStopUSD OntologyGenerationStop = "usd"
+	// GenerationStopContext is a conversation too long for the model; a
+	// continue resumes in a fresh one.
+	GenerationStopContext OntologyGenerationStop = "context"
+	// GenerationStopPending is a draft that finished with rule evidence
+	// still pending.
+	GenerationStopPending OntologyGenerationStop = "pending"
+	// GenerationStopModel is a model failure that passes with time: the
+	// provider unavailable, rate limited, timed out or answering malformed.
+	GenerationStopModel OntologyGenerationStop = "model"
+	// GenerationStopUnfinished is a draft the model left without finishing
+	// that doesn't yet account for every source.
+	GenerationStopUnfinished OntologyGenerationStop = "unfinished"
+)
+
+// OntologyGenerationProgress is what a generation's turns have done, as the
+// worker summarizes the agent's events every few seconds. Steps, USD and
+// ElapsedSecs count every turn of the generation, against its caps (the
+// time cap the generation's, which its turns share). Stored as its JSON.
+type OntologyGenerationProgress struct {
+	Phase    OntologyGenerationPhase `json:"phase"`
+	Steps    uint32                  `json:"steps"`
+	MaxSteps uint32                  `json:"max_steps"`
+	USD      float64                 `json:"usd"`
+	MaxUSD   float64                 `json:"max_usd"`
+	// ElapsedSecs is how long the generation's turns have run, the current
+	// one's so far included; a first turn's 0 while preparing.
+	ElapsedSecs uint64 `json:"elapsed_secs"`
+	MaxWallSecs uint64 `json:"max_wall_secs"`
+	// TablesRead are how many of Tables, the tables and table files the
+	// generation drafts from, the agent has read.
+	TablesRead int `json:"tables_read"`
+	Tables     int `json:"tables"`
+	// Continues is how many times the generation continued a turn that
+	// stopped short, at most MaxContinues.
+	Continues    int `json:"continues"`
+	MaxContinues int `json:"max_continues"`
+	// WrappingUp is a turn near one of its caps, which the agent was told
+	// to finish within.
+	WrappingUp bool `json:"wrapping_up"`
+	// Stopped is why the last turn stopped short; "" while it runs and once
+	// a turn finished.
+	Stopped   OntologyGenerationStop `json:"stopped,omitempty"`
+	UpdatedAt time.Time              `json:"updated_at"`
+	// Resume is set exactly while TurnState holds a turn that stopped short.
+	Resume *OntologyGenerationResume `json:"resume,omitempty"`
+}
+
+// OntologyGenerationResume is where a turn that stopped short is continued
+// from: the draft revision, and what the turns before spent, which the
+// next turn's caps leave out.
+type OntologyGenerationResume struct {
+	DraftRev uint64  `json:"draft_rev"`
+	Steps    uint32  `json:"steps"`
+	USD      float64 `json:"usd"`
+	// WallSecs is how long the turns before ran.
+	WallSecs uint64 `json:"wall_secs,omitempty"`
+	// Read are the source ids of the tables the turns before read.
+	Read []string `json:"read"`
 }
 
 // OntologyQuestion is a question the agent asked about its draft, as the
@@ -195,6 +311,11 @@ type OntologyGenerationInput struct {
 	// and loaded once stored (OntologyGenerationOutcome.Load), and its
 	// requester emailed when that ends (FoundryNotifyOntologyReady).
 	LoadWhenReady bool `json:"load_when_ready,omitempty"`
+	// ContinueFrom is the succeeded generation whose stopped-early draft
+	// this one continues: queuing it moves that one's turn state here, and
+	// its first turn carries on from it (Progress.Resume) with caps of its
+	// own. Empty for a draft from the brief.
+	ContinueFrom string `json:"continue_from,omitempty"`
 }
 
 // FirstDraftLoadTokenPrefix, then the generation's id, is the client token
@@ -228,8 +349,19 @@ type OntologyGenerationOutcome struct {
 	Asked   *OntologyGenerationAsked
 	Error   string
 	RetryAt *time.Time
-	Result  *OntologyVersion
-	Model   string
+	// Uncounted gives a retry's attempt back: the agent was too busy to
+	// start it.
+	Uncounted bool
+	// Progress replaces the generation's when set. Its Resume is set exactly
+	// with State.
+	Progress *OntologyGenerationProgress
+	// State is the session state of a turn that stopped short: with
+	// RetryAt, the generation continues it, its attempts starting again;
+	// with a succeeded Result (a draft that stopped early), it is kept for a
+	// later generation to continue.
+	State  json.RawMessage
+	Result *OntologyVersion
+	Model  string
 	// ModelProvider is the provider kind that served Model (anthropic, ...).
 	ModelProvider string
 	InputTokens   int

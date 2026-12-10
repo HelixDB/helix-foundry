@@ -1248,8 +1248,12 @@ func discoveryToProto(d connector.Discovery, maxRows int64) *foundryv1.Connector
 			pt.Columns = append(pt.Columns, &foundryv1.ConnectorColumn{Name: c.Name, Type: c.Type, Nullable: c.Nullable})
 		}
 		for _, fk := range t.ForeignKeys {
+			referenced := fk.ReferencedTable // a table of another schema is named with it, never as one of the connection's
+			if fk.ReferencedSchema != "" {
+				referenced = fk.ReferencedSchema + "." + referenced
+			}
 			pt.ForeignKeys = append(pt.ForeignKeys, &foundryv1.ConnectorForeignKey{
-				Column: fk.Column, ReferencedTable: fk.ReferencedTable, ReferencedColumn: fk.ReferencedColumn,
+				Column: fk.Column, ReferencedTable: referenced, ReferencedColumn: fk.ReferencedColumn,
 			})
 		}
 		out.Tables = append(out.Tables, pt)

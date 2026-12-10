@@ -55,9 +55,13 @@ describe("every kind and failure the contracts declare", () => {
     const failures = constants("probe_result", "ModelFailure"),
       details = constants("probe_result", "ProbeDetail");
     expect(Object.keys(AI.FAILURE_COPY).sort()).toEqual([...failures].sort());
-    expect(Object.keys(AI.PROBE_DETAIL_COPY).sort()).toEqual(
-      [...details].sort(),
-    );
+    // Each detail is worded once: after its failure, or whole.
+    expect(
+      [
+        ...Object.keys(AI.PROBE_DETAIL_COPY),
+        ...Object.keys(AI.WHOLE_DETAIL_COPY),
+      ].sort(),
+    ).toEqual([...details].sort());
     for (const f of failures)
       for (const model of ["claude-x", undefined])
         expect(
@@ -66,10 +70,11 @@ describe("every kind and failure the contracts declare", () => {
             model,
           }),
         ).toMatch(/^[A-Za-z].*\.$/);
-    for (const d of details.filter((d) => d !== "none"))
-      expect(AI.PROBE_DETAIL_COPY[d as wfe.AgentProbeDetail]).toMatch(
-        /^[A-Z].*\.$/,
-      );
+    for (const copy of Object.values(AI.PROBE_DETAIL_COPY).filter(Boolean))
+      expect(copy).toMatch(/^[A-Z].*\.$/);
+    for (const whole of Object.values(AI.WHOLE_DETAIL_COPY))
+      for (const model of ["claude-x", undefined])
+        expect(whole({ model })).toMatch(/^[A-Za-z].*\.$/);
   });
 
   it("has copy for each way a question fails", () => {
@@ -751,6 +756,28 @@ describe("Ollama", () => {
     expect(AI.testFailureText(failed("unsupported", "tools_rejected"))).toBe(
       "qwen3.5:4b can’t call tools on Ollama. Choose a model whose Ollama page lists tools, like qwen3.5:4b.",
     );
+    // A deployment's default names its kind, not a provider or its server.
+    const ollamaDefault: wfe.FoundryAiConfig = {
+      ...failed(""),
+      id: "default",
+      kind: OLLAMA,
+      provider: undefined,
+      probeRole: "draft",
+    };
+    expect(
+      AI.testFailureText({
+        ...ollamaDefault,
+        probeFailure: "unsupported",
+        probeDetail: "context_too_small",
+      }),
+    ).toBe(
+      "The context window is too small for Foundry’s tasks: drafting needs 65,536 tokens, questions 32,768 and the others 16,384. Choose a model that takes one that large, or raise the window.",
+    );
+    expect(
+      AI.testFailureText({ ...ollamaDefault, probeFailure: "unavailable" }),
+    ).toBe(
+      "Foundry couldn’t reach the Ollama server or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.",
+    );
     // Others read as for any provider.
     expect(AI.testFailureText(failed("malformed", "json_invalid"))).toBe(
       "Ollama’s answer couldn’t be read. Its answer didn’t fit the JSON schema.",
@@ -1083,30 +1110,39 @@ describe("endpointProblem", () => {
     expect(hosted("FOUNDRY_AI_KIND_OPENAI", "anything")).toBeUndefined();
   });
 
-  it("takes an Azure OpenAI resource's https endpoint, its path empty or /openai/v1", () => {
-    for (const ok of [
-      "https://acme.openai.azure.com",
-      "https://acme.openai.azure.com/openai/v1/",
-      "https://acme.cognitiveservices.azure.com",
-      "https://acme.services.ai.azure.com",
-    ])
-      expect(hosted("FOUNDRY_AI_KIND_AZURE_OPENAI", ok), ok).toBeUndefined();
-    for (const bad of [
-      "http://acme.openai.azure.com",
-      "https://openai.azure.com",
-      "https://acme.example.com",
-      "https://acme.openai.azure.com:8443",
-      "https://user@acme.openai.azure.com",
-      "https://acme.openai.azure.com/other",
-      "https://acme.openai.azure.com?x=1",
-      "not a url",
-    ])
-      expect(hosted("FOUNDRY_AI_KIND_AZURE_OPENAI", bad), bad).toBe(
-        "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+  // One table for the WFE's ai.parseAzure and this side's azureTarget.
+  it("reads every Azure URL of the shared table as the WFE does", () => {
+    const { vectors } = read(
+      "../../backend/ai/testdata/azure_endpoints.json",
+    ) as {
+      vectors: {
+        input: string;
+        endpoint?: string;
+        deployment?: string;
+        refusal?: AI.AzureRefusal;
+      }[];
+    };
+    const refusals = new Set<string>();
+    for (const v of vectors) {
+      const want: AI.AzureTarget = v.refusal
+        ? { refusal: v.refusal }
+        : {
+            endpoint: v.endpoint!,
+            ...(v.deployment && { deployment: v.deployment }),
+          };
+      expect(AI.azureTarget(v.input), v.input).toEqual(want);
+      expect(AI.azureEndpoint(v.input), v.input).toBe(v.endpoint);
+      expect(hosted("FOUNDRY_AI_KIND_AZURE_OPENAI", v.input), v.input).toBe(
+        v.refusal && AI.AZURE_REFUSAL_COPY[v.refusal],
       );
-    expect(AI.azureEndpoint("https://Acme.openai.azure.com/")).toBe(
-      "https://acme.openai.azure.com/openai/v1",
+      if (v.refusal) refusals.add(v.refusal);
+    }
+    // Every refusal is in the table, and worded as a sentence.
+    expect([...refusals].sort()).toEqual(
+      Object.keys(AI.AZURE_REFUSAL_COPY).sort(),
     );
+    for (const copy of Object.values(AI.AZURE_REFUSAL_COPY))
+      expect(copy).toMatch(/^[A-Z].*\.$/);
   });
 
   it("takes an AWS region for Bedrock", () => {
@@ -1296,6 +1332,194 @@ describe("a failed test", () => {
       "The test failed.",
     );
     expect(AI.testFailureText({ id: "c" })).toBe("The test failed.");
+  });
+
+  it("names the task that failed, and its model, when the tasks differ", () => {
+    const mixed = { ...ROLE_MODELS("a"), ask: "b" };
+    expect(
+      AI.testFailureText({
+        ...config("not_found", "", mixed),
+        probeRole: "ask",
+      }),
+    ).toBe("Questions: Claude has no model b.");
+    expect(
+      AI.testFailureText({
+        ...config("unsupported", "tools_rejected", mixed),
+        probeRole: "extract",
+      }),
+    ).toBe(
+      "Reading documents: a can’t do what Foundry needs (tool calls or structured answers). It refused a request with Foundry’s tools.",
+    );
+    // A title's check names no task's model.
+    expect(
+      AI.testFailureText({
+        ...config("not_found", "", mixed),
+        probeRole: "title",
+      }),
+    ).toBe("Titles: Claude doesn’t have one of the models chosen.");
+    // The key's, the account's or the provider's failure is every task's.
+    for (const f of ["auth", "quota", "unavailable", "timeout", "private_host"])
+      expect(
+        AI.testFailureText({ ...config(f, "", mixed), probeRole: "draft" }),
+        f,
+      ).not.toMatch(/^Drafting/);
+    expect(
+      AI.testFailureText({
+        ...config("new_failure", "", mixed),
+        probeRole: "ask",
+      }),
+    ).toBe("The test failed.");
+    // One model for every task: the task adds nothing.
+    expect(
+      AI.testFailureText({ ...config("not_found"), probeRole: "verify" }),
+    ).toBe("Claude has no model claude-x.");
+    // A task this site doesn't know is left out.
+    expect(
+      AI.testFailureText({
+        ...config("not_found", "", mixed),
+        probeRole: "summarize",
+      }),
+    ).toBe("Claude doesn’t have one of the models chosen.");
+    expect(AI.TEST_TASKS).toEqual({ ...AI.ROLES, title: "Titles" });
+  });
+
+  it("says what to fix in an Azure resource", () => {
+    const azure = (
+      probeFailure: string,
+      probeDetail = "",
+      endpoint = "https://acme.openai.azure.com/openai/v1",
+    ): wfe.FoundryAiConfig => ({
+      ...config(probeFailure, probeDetail, ROLE_MODELS("prod-gpt")),
+      label: "Azure OpenAI",
+      provider: { azureOpenai: { endpoint } },
+    });
+    expect(AI.testFailureText(azure("auth", "none"))).toBe(
+      "Azure refused the key for acme.openai.azure.com: use key 1 or 2 of this resource.",
+    );
+    expect(AI.testFailureText(azure("auth", "none", "not a url"))).toBe(
+      "Azure refused the key for the resource: use key 1 or 2 of this resource.",
+    );
+    // A check that says the whole of why: that alone, never the line of
+    // the failure it came with, whichever the engine pairs it with.
+    const whole = (d: keyof typeof AI.WHOLE_DETAIL_COPY, model?: string) =>
+      AI.WHOLE_DETAIL_COPY[d]({ model });
+    for (const f of ["auth", "permission", "unavailable"])
+      expect(AI.testFailureText(azure(f, "key_auth_disabled"))).toBe(
+        whole("key_auth_disabled"),
+      );
+    expect(whole("key_auth_disabled")).toMatch(
+      /^This Azure resource accepts only Microsoft Entra ID sign-in\. Turn on key access/,
+    );
+    // A private-endpoint-only resource: its network rules, not the key.
+    for (const f of ["auth", "permission"])
+      expect(AI.testFailureText(azure(f, "network_restricted"))).toBe(
+        "The resource’s network rules refuse Foundry’s calls: public network access is off, or only a private endpoint reaches it. Allow Foundry’s calls in its Networking settings, or use a resource open to them.",
+      );
+    for (const f of ["unsupported", "not_found"])
+      expect(AI.testFailureText(azure(f, "api_unsupported"))).toBe(
+        "prod-gpt doesn’t serve the API Foundry calls (on Azure, the v1 API at /openai/v1). Use the resource’s own endpoint and a chat model’s deployment.",
+      );
+    // A per-call TPM limit no retry clears: no "try again".
+    expect(AI.testFailureText(azure("rate_limited", "tpm_too_low"))).toBe(
+      "prod-gpt has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal).",
+    );
+    for (const f of ["context_too_long", "unsupported", "truncated"])
+      expect(AI.testFailureText(azure(f, "output_too_large"))).toBe(
+        "prod-gpt won’t write answers as long as Foundry’s tasks need, even with the length lowered. Choose a model that writes longer answers.",
+      );
+    // A deployment's own limit names its task; the resource's names none.
+    const mixed = (probeFailure: string, probeDetail: string) => ({
+      ...azure(probeFailure, probeDetail),
+      models: { draft: { name: "gpt-a" }, extract: { name: "gpt-b" } },
+      probeRole: "extract",
+    });
+    expect(AI.testFailureText(mixed("rate_limited", "tpm_too_low"))).toBe(
+      `Reading documents: ${whole("tpm_too_low", "gpt-b")}`,
+    );
+    expect(AI.testFailureText(mixed("unsupported", "api_unsupported"))).toBe(
+      `Reading documents: ${whole("api_unsupported", "gpt-b")}`,
+    );
+    expect(AI.testFailureText(mixed("permission", "network_restricted"))).toBe(
+      whole("network_restricted"),
+    );
+    expect(AI.testFailureText(mixed("permission", "key_auth_disabled"))).toBe(
+      whole("key_auth_disabled"),
+    );
+    // Another kind's refused key reads as before.
+    expect(AI.AZURE_FAILURE_COPY.not_found).toBeUndefined();
+    expect(AI.testFailureText(config("auth"))).toBe(
+      "Claude refused the API key.",
+    );
+  });
+});
+
+describe("a test that takes long", () => {
+  const at = "2026-01-01T00:00:00Z",
+    t0 = Date.parse(at);
+  const running = (
+    probeState: wfe.FoundryAiProbeState,
+    more: Partial<wfe.FoundryAiConfig> = {},
+  ): wfe.FoundryAiConfig => ({ id: "c", probeState, createdAt: at, ...more });
+
+  it("says a provider's API may be limiting its calls, a minute after the save", () => {
+    const run = running("FOUNDRY_AI_PROBE_STATE_RUNNING", {
+      label: "Azure OpenAI",
+      provider: { azureOpenai: { endpoint: "https://acme.openai.azure.com" } },
+    });
+    expect(AI.testWait(run, t0 + AI.TEST_WAIT_MS - 1)).toBeUndefined();
+    expect(AI.testWait(run, t0 + AI.TEST_WAIT_MS)).toBe(
+      "Still testing 1 minute after the save. Azure OpenAI may be limiting its calls (429), so the test waits and tries again before it gives up.",
+    );
+    expect(AI.testWait(run, t0 + 190_000)).toMatch(
+      /^Still testing 3 minutes after the save\. Azure OpenAI may/,
+    );
+    // A kind it can't tell names no provider.
+    expect(
+      AI.testWait(running("FOUNDRY_AI_PROBE_STATE_RUNNING"), t0 + 60_000),
+    ).toMatch(
+      /^Still testing 1 minute after the save\. The provider may be limiting its calls \(429\)/,
+    );
+  });
+
+  it("says a model on this computer may just be slow, and a server either", () => {
+    expect(
+      AI.testWait(
+        running("FOUNDRY_AI_PROBE_STATE_RUNNING", {
+          label: "Ollama",
+          provider: { ollama: { baseUrl: "http://127.0.0.1:11434" } },
+        }),
+        t0 + 125_000,
+      ),
+    ).toBe(
+      "Still testing 2 minutes after the save. A model on this computer can take minutes to load and answer each of the test’s calls; the test waits for it.",
+    );
+    const compat = AI.testWait(
+      running("FOUNDRY_AI_PROBE_STATE_RUNNING", {
+        label: "llm.example.com",
+        provider: {
+          openaiCompatible: { baseUrl: "https://llm.example.com/v1" },
+        },
+      }),
+      t0 + 60_000,
+    );
+    expect(compat).toBe(
+      "Still testing 1 minute after the save. The server may be slow to answer, or limiting its calls (429); the test waits for it and tries again before it gives up.",
+    );
+  });
+
+  it("says nothing of a queued or ended test, or one without a time", () => {
+    for (const state of [
+      "FOUNDRY_AI_PROBE_STATE_QUEUED",
+      "FOUNDRY_AI_PROBE_STATE_PASSED",
+      "FOUNDRY_AI_PROBE_STATE_FAILED",
+    ] as const)
+      expect(AI.testWait(running(state), t0 + 600_000)).toBeUndefined();
+    expect(
+      AI.testWait(
+        { id: "c", probeState: "FOUNDRY_AI_PROBE_STATE_RUNNING" },
+        t0 + 600_000,
+      ),
+    ).toBeUndefined();
   });
 });
 

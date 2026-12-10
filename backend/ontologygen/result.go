@@ -6,6 +6,7 @@ package ontologygen
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -26,6 +27,16 @@ type Result struct {
 	ModelProvider string
 	InputTokens   int
 	OutputTokens  int
+	// Progress is what the attempt's turn did, nil for an attempt that never
+	// reached the agent; set even when the attempt fails. Its Resume is set
+	// exactly with State.
+	Progress *model.OntologyGenerationProgress
+	// State is the session state of a turn that stopped short. Without
+	// Definition, the generation continues it after ContinueAfter; beside a
+	// stopped-early Definition, it is kept for a later generation to
+	// continue.
+	State         json.RawMessage
+	ContinueAfter time.Duration
 }
 
 // Failure is a failed attempt with a message for the customer. Permanent
@@ -36,7 +47,10 @@ type Failure struct {
 	// Internal is the ontology agent's own error (gRPC INTERNAL): retried,
 	// within ontologyagent.InternalAttempts attempts in all.
 	Internal bool
-	Err      error
+	// Uncounted is an attempt the agent was too busy to start: it did
+	// nothing, so it is retried in seconds and its attempt given back.
+	Uncounted bool
+	Err       error
 }
 
 func (f *Failure) Error() string {

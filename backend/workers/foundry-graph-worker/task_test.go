@@ -922,6 +922,13 @@ func (s *memStore) RecordFoundryDocumentExtraction(_ context.Context, _, _ strin
 	return nil
 }
 
+// unclaimed is how many of the claims are left.
+func (s *memStore) unclaimed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.claims)
+}
+
 func (s *memStore) ClaimFoundryGraphJob(context.Context, string, time.Duration) (*model.FoundryGraphJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1197,12 +1204,13 @@ func newHarness(t *testing.T) *harness {
 	task := &Task{
 		cfg: cfg.Foundry.Graph, queue: store, boosts: store, workerID: "w1", closeFn: func() error { return nil },
 		now: func() time.Time { return time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC) }, refreshLag: &observed{},
+		slots: make(chan struct{}, 1),
 	}
 	task.runner = &runner{
 		db: store, dbs: store, boosts: store, agent: startAgent(t, agent), ai: resolver, documents: b, cfg: &cfg, bucket: "foundry-data", workerID: "w1",
 		now: time.Now, gateway: g, syncWait: time.Minute, syncPoll: time.Millisecond, maxRequestBytes: ontologyagent.MaxRequestBytes,
 		snapshots: &ontologyagent.SnapshotCache{
-			DB: store, Snapshots: b, WorkDir: cfg.Foundry.Graph.Agent.WorkDir, Dir: ontologyagent.GraphCache, MaxBytes: 1 << 20, Now: time.Now,
+			DB: store, Snapshots: b, WorkDir: cfg.Foundry.Graph.Agent.WorkDir, Dir: ontologyagent.GraphCache, MaxBytes: 1 << 20, KeepBytes: 1 << 20, Now: time.Now,
 		},
 		enrichment: &enrichment.Load{DB: store, Files: &enrichment.Files{Store: b}, Cfg: cfg.Foundry.Enrichment, Pro: proPlans(true), Now: time.Now},
 	}
@@ -1968,7 +1976,7 @@ func TestLoadOutcomes(t *testing.T) {
 		"a busy database":          {func(h *harness) { h.agent.ingest = refuseIngest(codes.Aborted) }, retried, "another job"},
 		"a refused request":        {func(h *harness) { h.agent.ingest = refuseIngest(codes.InvalidArgument) }, failed, "refused"},
 		"an agent that can't load": {func(h *harness) { h.agent.ingest = refuseIngest(codes.Unimplemented) }, failed, ontologyagent.ContractVersion},
-		"a full agent":             {func(h *harness) { h.agent.ingest = refuseIngest(codes.ResourceExhausted) }, retried, "unavailable"},
+		"a busy agent":             {func(h *harness) { h.agent.ingest = refuseIngest(codes.ResourceExhausted) }, retried, "busy"},
 		"an agent's internal error": {func(h *harness) { h.agent.ingest = refuseIngest(codes.Internal) }, retried,
 			"the ontology agent failed to load the tables on this input; Helix will retry once"},
 		"models the agent can't run": {func(h *harness) {
@@ -2053,19 +2061,28 @@ func TestLoadOutcomes(t *testing.T) {
 
 	// The cap sent is what is left of the job's and the month's budget,
 	// whichever is less. Work no person started has the month less a job's
-	// cap ($80 of the default $100), which a person's load may spend.
+	// cap ($80 of the default $100), which a person's load may spend. What
+	// another load holds of the month counts only once the month can't cover
+	// both.
 	t.Run("sends what is left of the budget", func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			requester *string
 			spent     int64
 			maxUSD    float64
+			// held is what another load of the workspace holds of the month.
+			held int64
 		}{
-			"a person's load":     {new("user-1"), 95_500_000, 4.5},
-			"work no one started": {nil, 75_500_000, 4.5},
-			"a person's load past what work no one started may use": {new("user-1"), 80_000_000, 18},
+			"a person's load":     {new("user-1"), 95_500_000, 4.5, 0},
+			"work no one started": {nil, 75_500_000, 4.5, 0},
+			"a person's load past what work no one started may use": {new("user-1"), 80_000_000, 18, 0},
+			"a person's load beside another the month covers too":   {new("user-1"), 0, 18, 20_000_000},
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newHarness(t)
+				if tc.held > 0 {
+					release, _ := h.task.runner.grants.take("ws-1", tc.held, 100_000_000-tc.spent)
+					defer release()
+				}
 				h.store.spent = tc.spent
 				job := loadJob()
 				job.RequestedByUserID = tc.requester
@@ -2080,14 +2097,61 @@ func TestLoadOutcomes(t *testing.T) {
 		}
 	})
 
+	// Two loads of one workspace at once never spend past its month together:
+	// while another holds what the month can't spare, a load waits for it,
+	// and once that one gives its grant back the load extracts with all that
+	// is left, never ending budget_exhausted for money the month still has.
+	t.Run("waits for the month another load holds", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.spent = 95_500_000
+		release, _ := h.task.runner.grants.take("ws-1", 4_000_000, 4_500_000)
+		job := loadJob()
+		job.RequestedByUserID = new("user-1")
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.task.process(context.Background(), job)
+		}()
+		select {
+		case <-done:
+			t.Fatal("the load ran while another held the month")
+		case <-time.After(200 * time.Millisecond):
+		}
+		if _, extracts := h.agent.calls(); len(extracts) != 0 {
+			t.Fatalf("%d extracts sent while another load held the month", len(extracts))
+		}
+		release()
+		<-done
+		outcome := h.store.finished[len(h.store.finished)-1]
+		if outcome.Status != model.FoundryGraphJobSucceeded || outcome.RetryAt != nil {
+			t.Fatalf("outcome = %+v, want succeeded", outcome)
+		}
+		_, extracts := h.agent.calls()
+		if extract := decodeExtract(t, extracts[0]); extract.Limits.MaxUSD != 4.5 {
+			t.Fatalf("max_usd = %v, want 4.5", extract.Limits.MaxUSD)
+		}
+		// The load gave its grant back as it ended.
+		if again, _ := h.task.runner.grants.take("ws-1", 4_500_000, 4_500_000); again == nil {
+			t.Fatal("the month is still held after the load ended")
+		}
+	})
+
 	// A source the agent could not read is downloaded afresh next time.
+	// It goes once the attempt lets go of it, which ending does on a
+	// goroutine of its own.
 	t.Run("forgets the cached snapshot a source failed on", func(t *testing.T) {
 		h := newHarness(t)
-		h.agent.ingest = ingestResult(`{"status":"source_unavailable","source":"src_1"}`)
+		source := ontologyagent.TableSourceID(firstPin.ConnectorID, firstPin.Table)
+		h.agent.ingest = ingestResult(`{"status":"source_unavailable","source":"` + source + `"}`)
 		h.run(t, loadJob())
-		entries, err := os.ReadDir(filepath.Join(h.workDir, ontologyagent.GraphCache))
-		if err != nil || len(entries) != 0 {
-			t.Fatalf("cache holds %d files, err %v; want it there and empty", len(entries), err)
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			entries, err := os.ReadDir(filepath.Join(h.workDir, ontologyagent.GraphCache))
+			if err == nil && len(entries) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cache holds %d files, err %v; want it there and empty", len(entries), err)
+			}
 		}
 	})
 
@@ -2105,6 +2169,71 @@ func TestLoadOutcomes(t *testing.T) {
 		outcome = h.run(t, job)
 		if outcome.Status != model.FoundryGraphJobFailed || !strings.Contains(outcome.Error, "gave up after 5 attempts") {
 			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
+	// An agent with every call taken turns a call away before it starts, as
+	// it does one of a job whose ontology's database another job writes (one
+	// it preempted, still running in another slot until it finds its lease
+	// gone): the call did nothing, so whichever call it was, the attempt is
+	// given back and tried again in seconds, at any attempt, and a streak of
+	// indexes still building goes on. The same codes after an event are a
+	// counted retry: a message past the client's limit, like any dropped
+	// stream, or a write that may have begun.
+	t.Run("retries a busy agent soon, uncounted", func(t *testing.T) {
+		since := time.Date(2026, 10, 18, 11, 0, 0, 0, time.UTC)
+		for code, says := range map[codes.Code][2]string{
+			codes.ResourceExhausted: {"the ontology agent is busy; Helix will retry", "the ontology agent is unavailable; Helix will retry"},
+			codes.Aborted:           {"another job is writing this database; Helix will retry", "another job is writing this database; Helix will retry"},
+		} {
+			busy := status.Error(code, "turned away")
+			for name, tc := range map[string]struct {
+				job   func() *model.FoundryGraphJob
+				setup func(*harness)
+			}{
+				"ingest": {loadJob, func(h *harness) {
+					h.agent.ingest = func(string, agentv1.Agent_IngestServer) error { return busy }
+				}},
+				"extract": {extractJob, func(h *harness) {
+					h.agent.extract = func(string, agentv1.Agent_ExtractServer) error { return busy }
+				}},
+				"delete load": {deleteJob, func(h *harness) {
+					h.agent.deleteLoad = func(string, agentv1.Agent_DeleteLoadServer) error { return busy }
+				}},
+			} {
+				t.Run(code.String()+"/"+name, func(t *testing.T) {
+					h := newHarness(t)
+					tc.setup(h)
+					job := tc.job()
+					job.Attempts, job.IndexesPendingSince = h.task.cfg.MaxAttempts, &since
+					before := testutil.ToFloat64(busyRetries)
+					outcome := h.run(t, job)
+					if want := h.task.now().Add(busyRetry); outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || !outcome.Uncounted ||
+						outcome.Status != "" || outcome.Error != says[0] ||
+						outcome.IndexesPendingSince == nil || !outcome.IndexesPendingSince.Equal(since) {
+						t.Fatalf("outcome = %+v", outcome)
+					}
+					if got := testutil.ToFloat64(busyRetries) - before; got != 1 {
+						t.Fatalf("busy retries counted %v", got)
+					}
+				})
+			}
+			t.Run(code.String()+"/after an event", func(t *testing.T) {
+				h := newHarness(t)
+				h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+					if err := ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`}, ""); err != nil {
+						return err
+					}
+					return busy
+				}
+				job := loadJob()
+				job.Attempts = 2
+				outcome := h.run(t, job)
+				if want := h.task.now().Add(2 * h.task.cfg.RetryBackoff); outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted ||
+					outcome.Error != says[1] {
+					t.Fatalf("outcome = %+v, want a counted retry", outcome)
+				}
+			})
 		}
 	})
 
@@ -2178,7 +2307,7 @@ func TestLoadOutcomes(t *testing.T) {
 
 		// A stopping worker's attempt is given back, internal error or not.
 		job.Attempts = 2
-		if outcome := h.task.outcome(context.Background(), job, &attempt{}, callFailure("load the tables", panicked), true); outcome.RetryAt == nil ||
+		if outcome := h.task.outcome(context.Background(), job, &attempt{}, callFailure("load the tables", panicked, false), true); outcome.RetryAt == nil ||
 			!outcome.Uncounted || outcome.Error != "the ontology agent failed to load the tables on this input; Helix will retry once" {
 			t.Fatalf("outcome = %+v, want an uncounted retry", outcome)
 		}
@@ -3181,11 +3310,64 @@ func TestDrain(t *testing.T) {
 	h := newHarness(t)
 	h.store.claims = []*model.FoundryGraphJob{loadJob()}
 	h.task.drain(context.Background())
+	h.task.running.Wait()
 	if len(h.store.finished) != 1 || h.store.finished[0].Status != model.FoundryGraphJobSucceeded {
 		t.Fatalf("finished = %+v", h.store.finished)
 	}
 	if _, err := New(Deps{Cfg: &config.Config{}}); err == nil || !strings.Contains(err.Error(), "db") {
 		t.Fatalf("New without a db = %v", err)
+	}
+}
+
+// With foundry.graph.concurrency slots, the task runs that many jobs at
+// once, each on its own goroutine, and claims no more until one ends.
+func TestDrainSlots(t *testing.T) {
+	h := newHarness(t)
+	h.task.slots = make(chan struct{}, 2)
+	var mu sync.Mutex
+	now, most := 0, 0
+	release := make(chan struct{})
+	h.agent.deleteLoad = func(req string, stream agentv1.Agent_DeleteLoadServer) error {
+		mu.Lock()
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		defer func() { mu.Lock(); now--; mu.Unlock() }()
+		<-release
+		return deleteDone(req, stream)
+	}
+	var jobs []*model.FoundryGraphJob
+	for _, id := range []string{"job-a", "job-b", "job-c"} {
+		job := deleteJob()
+		job.ID = id
+		jobs = append(jobs, job)
+	}
+	h.store.claims = jobs
+	h.task.drain(context.Background())
+	if left := h.store.unclaimed(); left != 1 {
+		t.Fatalf("%d jobs left unclaimed; two slots take two", left)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		mu.Lock()
+		running := now
+		mu.Unlock()
+		if running == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d jobs running", running)
+		}
+	}
+	h.task.drain(context.Background())
+	if left := h.store.unclaimed(); left != 1 {
+		t.Fatal("a drain claimed with no slot free")
+	}
+	close(release)
+	h.task.running.Wait()
+	h.task.drain(context.Background())
+	h.task.running.Wait()
+	if h.store.unclaimed() != 0 || len(h.store.finished) != 3 || most != 2 {
+		t.Fatalf("%d unclaimed, %d finished, at most %d at once", h.store.unclaimed(), len(h.store.finished), most)
 	}
 }
 
@@ -3261,7 +3443,7 @@ func TestDeleteLoad(t *testing.T) {
 			"a store refusal":    {result(`{"status":"store_failed","error":"no"}`), true, "refused a delete"},
 			"a busy database":    {refuse(codes.Aborted), true, "another job"},
 			"a shutting agent":   {refuse(codes.Unavailable), true, "unavailable"},
-			"a full agent":       {refuse(codes.ResourceExhausted), true, "unavailable"},
+			"a busy agent":       {refuse(codes.ResourceExhausted), true, "busy"},
 			"a refused request":  {refuse(codes.InvalidArgument), false, "refused the request to delete a load"},
 			"an older agent":     {refuse(codes.Unimplemented), false, ontologyagent.ContractVersion},
 			"an unreadable done": {result(`{"status":"done"}`), false, "can't read"},

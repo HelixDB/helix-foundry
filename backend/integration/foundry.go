@@ -116,8 +116,8 @@ const (
 	// foundryListLimit is how many versions and generations get_ontology returns.
 	foundryListLimit = 20
 	// defaultFoundryWait is how long ask and get_question wait for a question to finish, and
-	// the get tools asked to wait for a generation, load or sync, from the call's start: well
-	// inside the clients' tool-call timeouts.
+	// the get tools asked to wait for a generation, load or sync (unless Service.JobWait says
+	// otherwise), from the call's start: well inside the clients' tool-call timeouts.
 	defaultFoundryWait = 25 * time.Second
 	// waitDeadlineMargin ends a wait this long before a deadline the caller's context has, leaving
 	// time to answer with what the wait last read.
@@ -945,6 +945,15 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 	}
 	user := !identity.ServiceKey
 	reads := identity.HasPermission(PermissionDatabaseQueryRead) || identity.FoundryGrants
+	// How long the get tools wait on a generation, load or sync, as their descriptions and wait
+	// arguments say it: "25 s", the text hosted Helix lists, unless Service.JobWait says otherwise.
+	jobWait := fmt.Sprintf("%d s", int(s.jobWait().Seconds()))
+	waitsFor := func(t *mcp.Tool, schema *jsonschema.Schema) *mcp.Tool {
+		wait := schema.Properties["wait"]
+		wait.Description = strings.Replace(wait.Description, "25 s", jobWait, 1)
+		t.InputSchema = schema
+		return t
+	}
 	browse := reads
 	if user {
 		browse = identity.HasPermission(PermissionWorkspaceRead)
@@ -982,15 +991,15 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"An agent bundle's schema is its ontology.toml; a Definition v1 version's is its definition. With source grants that cover part of the load, it describes that part."), s.GetFoundryContext)
 		addFoundryTool(s, server, identity, tool(toolFoundryReadGuide,
 			"Describe the reads helix_foundry_read_graph takes: without kind, each kind and what it reads; with kind, the JSON Schema of a read of it. Read the kind of each read you send."), s.FoundryReadGuide)
-		addFoundryTool(s, server, identity, tool(toolFoundryGetGeneration,
-			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to 25 s while it runs; call again until it ends. "+
-				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), s.GetFoundryGeneration)
-		addFoundryTool(s, server, identity, tool(toolFoundryGetLoad,
+		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetGeneration,
+			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to "+jobWait+" while it runs; call again until it ends. "+
+				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), schemaFor[GetFoundryGenerationInput]()), s.GetFoundryGeneration)
+		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetLoad,
 			"Get one load of a Foundry ontology with its newest jobs (the load that writes it, and extracts that add documents to it): their status, phase, progress, error and spend. "+
 				"documents counts what it made of its documents, in all and by document set: how many a model read, how many its version does not read (not_read_by_version: stored and searchable, nothing in the graph), their fact writes, "+
 				"the reviews they left (left_for_review: counted as each document was written, so not the number still open) and names matched to no one record (names_unresolved, which overlaps the reviews). "+
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
-				"documents can be absent though the load holds documents: its description says when. With wait, waits up to 25 s while it runs; call again until it ends."), s.GetFoundryLoad)
+				"documents can be absent though the load holds documents: its description says when. With wait, waits up to "+jobWait+" while it runs; call again until it ends."), schemaFor[GetFoundryLoadInput]()), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,
 			"List the documents a Foundry ontology reads, with what extracting each into the current load made of it; or every document of one of the workspace's document sets. "+
 				"A document with source is a connector's, the text of one row of its table: it can't be renamed, moved or deleted, and new text at the source replaces it with a new document."), s.ListFoundryDocuments)
@@ -1020,8 +1029,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			"List the kinds of connector Foundry offers a workspace, and whether its plan includes each: a Foundry Pro kind is unavailable without Pro. "+toolFoundryConnect+" connects one"+
 				signingIn(", a kind with sign_in by signing in at its provider and any other through its form")+
 				apiSources(eventsKind)+"."), s.ListFoundryConnectorKinds)
-		addFoundryTool(s, server, identity, tool(toolFoundryGetSync,
-			"Get one sync of a Foundry connector, with its status, rows and error. With wait, waits up to 25 s while it runs; call again until it ends."), s.GetFoundrySync)
+		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetSync,
+			"Get one sync of a Foundry connector, with its status, rows and error. With wait, waits up to "+jobWait+" while it runs; call again until it ends."), schemaFor[GetFoundrySyncInput]()), s.GetFoundrySync)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetAISettings,
 			"Get where a workspace's model calls go: the provider and models its generations, loads, questions and Founder, Foundry's own agent, run on (in_force), "+
 				"a saved provider waiting for its test (pending) or whose test failed (last_failed, with why), and whether Founder can run on each (assistant). "+
@@ -1068,11 +1077,11 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryAsk,
 			Description: "Answer a question about a business from its Foundry ontology, with every claim citing the entities, facts, rows or document quotes it read: " +
 				"use it, in plain language, for questions about the user's customers, accounts, people, deals, documents or anything else their connected data holds. " +
-				"Waits up to 25 seconds; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget.",
+				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until it is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
-		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish.")
+		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to "+waitWords(s.questionWait())+" for it to finish.")
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
@@ -1709,7 +1718,7 @@ func (s *Service) GetFoundryQuestion(
 // WaitForQuestion waits for the question to be done, or hands it to a task when the call's client
 // takes tasks.
 func (s *Service) WaitForQuestion(ctx context.Context, started time.Time, req *foundryv1.GetFoundryQuestionRequest, question *foundryv1.FoundryQuestion) (*foundryv1.FoundryQuestion, error) {
-	return waitOrTask(ctx, s, started, question, func(q *foundryv1.FoundryQuestion) bool { return !QuestionDone(q.GetStatus()) },
+	return waitOrTask(ctx, s, started, s.questionWait(), question, func(q *foundryv1.FoundryQuestion) bool { return !QuestionDone(q.GetStatus()) },
 		func(ctx context.Context) (*foundryv1.FoundryQuestion, error) {
 			response, err := s.Foundry.GetFoundryQuestion(ctx, req)
 			return response.GetQuestion(), err
@@ -1718,29 +1727,58 @@ func (s *Service) WaitForQuestion(ctx context.Context, started time.Time, req *f
 		func(q *foundryv1.FoundryQuestion) string { return "Question " + q.GetStatus() })
 }
 
+// questionWait is how long ask and get_question wait for a question to end: QuestionWait, else
+// Wait, else defaultFoundryWait.
+func (s *Service) questionWait() time.Duration {
+	return cmp.Or(s.QuestionWait, s.Wait, defaultFoundryWait)
+}
+
+// waitWords is a wait in words, for a tool's description: "25 seconds", "6 minutes".
+func waitWords(d time.Duration) string {
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	}
+	return fmt.Sprintf("%d seconds", d/time.Second)
+}
+
+// jobWait is how long the get tools asked to wait on a generation, load or sync wait: JobWait,
+// else Wait, else defaultFoundryWait.
+func (s *Service) jobWait() time.Duration {
+	return cmp.Or(s.JobWait, s.Wait, defaultFoundryWait)
+}
+
 // waitWhile gets what it waits on again while live holds of it, after each of s.Polls in
 // turn (the last repeating), and returns it as it last stood once live no longer holds or
-// s.Wait has passed since started, the call's start. That bound is hard: the looks run
-// under its deadline, so one in flight at it is cut. A look that fails, cut or not, leaves the
-// last one read, which the agent reads again by calling again. A deadline on ctx ends the wait
-// too, waitDeadlineMargin early so there is time to answer with what was read; only the caller
-// hanging up is an error, since it is the deadline's error that would lose a running question's
-// ID. Ask and get_question always wait; the get tools of a generation, load or sync when asked
-// to.
-func waitWhile[T any](ctx context.Context, s *Service, started time.Time, current T, live func(T) bool, get func(context.Context) (T, error)) (T, error) {
-	duration, polls := s.Wait, s.Polls
-	if duration == 0 {
-		duration = defaultFoundryWait
-	}
+// bound (s.Wait when 0, else defaultFoundryWait) has passed since started, the call's start.
+// That bound is hard: the looks run under its deadline, so one in flight at it is cut. A look
+// that fails, cut or not, leaves the last one read, which the agent reads again by calling again.
+// A deadline on ctx, or s.WaitDeadline, ends the wait too, waitDeadlineMargin early so there is
+// time to answer with what was read; only the caller hanging up is an error, since it is the deadline's error that
+// would lose a running question's ID. After each look, a client that asked for progress (a
+// progressToken) is told what say makes of it, so one that resets its timeout on progress keeps
+// waiting. Ask and get_question always wait; the get tools of a generation, load or sync when
+// asked to.
+func waitWhile[T any](ctx context.Context, s *Service, started time.Time, bound time.Duration, current T, live func(T) bool,
+	get func(context.Context) (T, error), say func(T) string) (T, error) {
+	duration, polls := cmp.Or(bound, s.Wait, defaultFoundryWait), s.Polls
 	if len(polls) == 0 {
 		polls = defaultFoundryPolls
 	}
 	end := started.Add(duration)
-	if deadline, ok := ctx.Deadline(); ok && deadline.Add(-waitDeadlineMargin).Before(end) {
+	deadline, bounded := ctx.Deadline()
+	if !s.WaitDeadline.IsZero() && (!bounded || s.WaitDeadline.Before(deadline)) {
+		deadline, bounded = s.WaitDeadline, true
+	}
+	if bounded && deadline.Add(-waitDeadlineMargin).Before(end) {
 		end = deadline.Add(-waitDeadlineMargin)
 	}
 	wait, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
+	req, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
+	var token any
+	if req != nil && req.Session != nil && req.Params != nil {
+		token = req.Params.GetProgressToken()
+	}
 	var zero T
 	for look := 0; live(current); look++ {
 		select {
@@ -1759,6 +1797,12 @@ func waitWhile[T any](ctx context.Context, s *Service, started time.Time, curren
 			return current, nil
 		}
 		current = next
+		if token != nil {
+			// Progress is a courtesy: a client that can't take it still gets the answer.
+			_ = req.Session.NotifyProgress(wait, &mcp.ProgressNotificationParams{
+				ProgressToken: token, Progress: float64(look + 1), Message: say(current),
+			})
+		}
 	}
 	return current, nil
 }
@@ -1791,7 +1835,7 @@ func (s *Service) GetFoundryGeneration(
 	}
 	generation, err := get(ctx)
 	if err == nil && input.Wait {
-		generation, err = waitOrTask(ctx, s, started, generation, func(g *foundryv1.OntologyGeneration) bool {
+		generation, err = waitOrTask(ctx, s, started, s.jobWait(), generation, func(g *foundryv1.OntologyGeneration) bool {
 			return g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED ||
 				g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_RUNNING
 		}, get, generationTask{input.WorkspaceID, input.OntologyID, input.GenerationID},
@@ -1832,7 +1876,7 @@ func (s *Service) GetFoundryLoad(
 	load, err := get(ctx)
 	if err == nil && input.Wait {
 		// A ready load still changes while an extract adds documents to it.
-		load, err = waitOrTask(ctx, s, started, load, func(l *foundryv1.FoundryLoad) bool {
+		load, err = waitOrTask(ctx, s, started, s.jobWait(), load, func(l *foundryv1.FoundryLoad) bool {
 			return l.GetStatus() == "writing" || slices.ContainsFunc(l.GetJobs(), func(job *foundryv1.FoundryGraphJob) bool {
 				return job.GetStatus() == "queued" || job.GetStatus() == "running"
 			})
@@ -2128,7 +2172,7 @@ func (s *Service) GetFoundrySync(
 		return GetFoundrySyncOutput{}, 0, errCodeNotFound
 	}
 	if err == nil && input.Wait {
-		sync, err = waitOrTask(ctx, s, started, sync, func(sync *foundryv1.ConnectorSync) bool {
+		sync, err = waitOrTask(ctx, s, started, s.jobWait(), sync, func(sync *foundryv1.ConnectorSync) bool {
 			return sync.GetStatus() == foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED ||
 				sync.GetStatus() == foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING
 		}, get, syncTask{input.WorkspaceID, input.ConnectorID, input.SyncID},

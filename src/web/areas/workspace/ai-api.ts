@@ -417,8 +417,23 @@ export const FAILURE_COPY: Record<
   private_host: () => "The endpoint resolves to a private address.",
 };
 
+/**
+ * The checks whose detail says the whole of why a test failed, whatever
+ * failure it came with (the contract pairs none with one): WHOLE_DETAIL_COPY
+ * words them, and the others PROBE_DETAIL_COPY.
+ */
+type WholeDetail =
+  | "key_auth_disabled"
+  | "network_restricted"
+  | "api_unsupported"
+  | "output_too_large"
+  | "tpm_too_low";
+
 /** What a failed test's check saw, after its failure; nothing for `none`. */
-export const PROBE_DETAIL_COPY: Record<AgentProbeDetail, string> = {
+export const PROBE_DETAIL_COPY: Record<
+  Exclude<AgentProbeDetail, WholeDetail>,
+  string
+> = {
   tools_rejected: "It refused a request with Foundry’s tools.",
   tool_call_missing: "It answered without calling the tool it was asked to.",
   schema_rejected: "It refused the answer’s JSON schema.",
@@ -427,6 +442,39 @@ export const PROBE_DETAIL_COPY: Record<AgentProbeDetail, string> = {
   context_too_small: "Its context window is too small for Foundry’s tasks.",
   unpriced: "Helix has no price for it, so nothing was sent.",
   none: "",
+};
+
+/**
+ * A failed test whose check says the whole of why, in place of its
+ * failure's line, which would misread it (a key, a retry, a prompt's
+ * length). `model` is the failed task's. The resource's own refusals
+ * (key_auth_disabled, network_restricted) are every task's.
+ */
+export const WHOLE_DETAIL_COPY: Record<
+  WholeDetail,
+  (p: { model?: string }) => string
+> = {
+  key_auth_disabled: () =>
+    "This Azure resource accepts only Microsoft Entra ID sign-in. Turn on key access in the resource (disableLocalAuth set to false), or use one that takes keys.",
+  network_restricted: () =>
+    "The resource’s network rules refuse Foundry’s calls: public network access is off, or only a private endpoint reaches it. Allow Foundry’s calls in its Networking settings, or use a resource open to them.",
+  api_unsupported: ({ model }) =>
+    `${model ?? "One of the models chosen"} doesn’t serve the API Foundry calls (on Azure, the v1 API at /openai/v1). Use the resource’s own endpoint and a chat model’s deployment.`,
+  output_too_large: ({ model }) =>
+    `${model ?? "One of the models chosen"} won’t write answers as long as Foundry’s tasks need, even with the length lowered. Choose a model that writes longer answers.`,
+  tpm_too_low: ({ model }) =>
+    `${model ?? "One of the models chosen"} has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal).`,
+};
+
+/**
+ * A failed test on Azure OpenAI, whose fix is in its resource: these lines
+ * replace FAILURE_COPY's. `host` is the resource's.
+ */
+export const AZURE_FAILURE_COPY: Partial<
+  Record<AgentModelFailure, (p: { host: string }) => string>
+> = {
+  auth: ({ host }) =>
+    `Azure refused the key for ${host}: use key 1 or 2 of this resource.`,
 };
 
 // ---------------------------------------------------------------- Cohere
@@ -633,7 +681,7 @@ export const OLLAMA_FAILURE_COPY: Partial<
       bundled:
         "Foundry couldn’t reach the bundled Ollama or run the model on it. Start it with docker compose --profile ollama up -d. If it is running, the model may need more memory than Docker has: try a smaller model or window, or give Docker more memory.",
       host: `Foundry couldn’t reach Ollama on this computer or run the model on it. Check that it is running; ${OLLAMA_LINUX_HOST} If it is running, the model may need more memory than this computer has: try a smaller model or window.`,
-      other: `Foundry couldn’t reach the Ollama server at ${hostOf(url) || url} or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.`,
+      other: `Foundry couldn’t reach the Ollama server${url ? ` at ${hostOf(url) || url}` : ""} or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.`,
     })[ollamaServer(url)],
   timeout: () =>
     "The test ran out of time. On a CPU a model can take minutes to answer: try a smaller model, or a server with a GPU.",
@@ -668,34 +716,121 @@ export const roleModels = (m?: FoundryAiModels) =>
     string
   >;
 
+// Failures of the key, the account or the provider, not of one task's
+// model, so a failed test names no task for them.
+const ACCOUNT_FAILURES = new Set<AgentModelFailure | undefined>([
+  "auth",
+  "quota",
+  "unavailable",
+  "timeout",
+  "private_host",
+  undefined,
+]);
+
+/** The tasks a test checks, as a failed test names them: ROLES, and titles. */
+export const TEST_TASKS: Record<FoundryAiRole | "title", string> = {
+  ...ROLES,
+  title: "Titles",
+};
+
 /**
- * Why a save's test failed, in a line: the failure, then what its check
- * saw. A failure this site doesn't know is still a failed test.
+ * Why a save's test failed, in a line: the task whose check failed (when
+ * the tasks don't all use one model, and the failure is that model's, not
+ * the key's, the provider's or the resource's), the failure, then what its
+ * check saw; or, for a check that says the whole of why
+ * (WHOLE_DETAIL_COPY, OLLAMA_DETAIL_COPY), that alone. A failure this
+ * site doesn't know is still a failed test. What the provider said is the
+ * config's probeMessage, which the page shows under this.
  *
  * @example
  * testFailureText({ id: "c", label: "Claude", probeFailure: "unsupported", probeDetail: "tools_rejected", models: { draft: { name: "claude-x" }, ask: { name: "claude-x" }, extract: { name: "claude-x" }, verify: { name: "claude-x" } } });
  * // "claude-x can’t do what Foundry needs (tool calls or structured answers). It refused a request with Foundry’s tools."
+ * testFailureText({ id: "c", label: "OpenAI", probeRole: "ask", probeFailure: "not_found", models: { draft: { name: "gpt-a" }, ask: { name: "gpt-b" } } });
+ * // "Questions: OpenAI has no model gpt-b."
+ * testFailureText({ id: "c", label: "Azure OpenAI", probeRole: "extract", probeFailure: "rate_limited", probeDetail: "tpm_too_low", models: { draft: { name: "gpt-a" }, extract: { name: "gpt-b" } } });
+ * // "Reading documents: gpt-b has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal)."
  */
 export function testFailureText(c: FoundryAiConfig): string {
-  const names = [...new Set(Object.values(roleModels(c.models)))];
-  const model = names.length === 1 && names[0] ? names[0] : undefined,
+  const models = roleModels(c.models),
+    role = known(TEST_TASKS, c.probeRole);
+  const names = [...new Set(Object.values(models))];
+  // The failed task's model, else the one every task uses.
+  const model =
+      (role && role !== "title" && models[role]) ||
+      (names.length === 1 && names[0]) ||
+      undefined,
     label = c.label || "The provider";
   const failure = known(FAILURE_COPY, c.probeFailure),
-    detail = known(PROBE_DETAIL_COPY, c.probeDetail);
-  // An Ollama server's own lines, where it has them.
+    detail = known(PROBE_DETAIL_COPY, c.probeDetail),
+    whole = known(WHOLE_DETAIL_COPY, c.probeDetail);
+  // A failure of the key, the provider or the resource is every task's.
+  const task =
+    role &&
+    names.length > 1 &&
+    !ACCOUNT_FAILURES.has(failure) &&
+    whole !== "key_auth_disabled" &&
+    whole !== "network_restricted"
+      ? `${TEST_TASKS[role]}: `
+      : "";
+  // An Ollama server's own lines, where it has them. A deployment's default
+  // names its kind and no provider.
+  const kind = providerKind(c.provider) ?? c.kind;
   const ollama =
-    providerKind(c.provider) === "FOUNDRY_AI_KIND_OLLAMA"
+    kind === "FOUNDRY_AI_KIND_OLLAMA"
       ? { model, url: c.provider?.ollama?.baseUrl || "" }
       : undefined;
-  const whole = ollama && detail && OLLAMA_DETAIL_COPY[detail]?.(ollama);
-  if (whole) return whole;
+  const azure =
+    kind === "FOUNDRY_AI_KIND_AZURE_OPENAI"
+      ? { host: hostOf(c.provider?.azureOpenai?.endpoint) || "the resource" }
+      : undefined;
+  // A check that says the whole of why: that, not its failure's line.
+  const own =
+    (ollama && detail && OLLAMA_DETAIL_COPY[detail]?.(ollama)) ||
+    (whole && WHOLE_DETAIL_COPY[whole]({ model }));
+  if (own) return task + own;
   const why = failure
     ? ((ollama && OLLAMA_FAILURE_COPY[failure]?.(ollama)) ??
+      (azure && AZURE_FAILURE_COPY[failure]?.(azure)) ??
       FAILURE_COPY[failure]({ label, model }))
     : "The test failed.";
   const saw = detail ? PROBE_DETAIL_COPY[detail] : "";
   // A model's name starts a line as it is written.
-  return saw ? `${why} ${saw}` : why;
+  return task + (saw ? `${why} ${saw}` : why);
+}
+
+/** How long a test runs before the page says why it may be waiting. */
+export const TEST_WAIT_MS = 60_000;
+
+/**
+ * Why a test still running may be taking long, once TEST_WAIT_MS have
+ * passed since its save (the WFE says when a setting was saved, not when
+ * its test started, so time queued behind another test counts too, and
+ * the line says so). A provider's API may be limiting its calls (429s),
+ * which the test waits out and retries; an Ollama model on this computer
+ * may simply be slow, and a compatible server either. Undefined before
+ * then, or when it isn't running.
+ *
+ * @example
+ * testWait({ id: "c", label: "Azure OpenAI", provider: { azureOpenai: {} }, probeState: "FOUNDRY_AI_PROBE_STATE_RUNNING", createdAt: "2026-01-01T00:00:00Z" }, Date.parse("2026-01-01T00:03:10Z"));
+ * // "Still testing 3 minutes after the save. Azure OpenAI may be limiting its calls (429), so the test waits and tries again before it gives up."
+ */
+export function testWait(c: FoundryAiConfig, now: number): string | undefined {
+  const ran = now - Date.parse(c.createdAt || "");
+  if (
+    c.probeState !== "FOUNDRY_AI_PROBE_STATE_RUNNING" ||
+    !(ran >= TEST_WAIT_MS)
+  )
+    return undefined;
+  const min = Math.floor(ran / 60_000);
+  const since = `Still testing ${min} minute${min === 1 ? "" : "s"} after the save.`;
+  switch (providerKind(c.provider)) {
+    case "FOUNDRY_AI_KIND_OLLAMA":
+      return `${since} A model on this computer can take minutes to load and answer each of the test’s calls; the test waits for it.`;
+    case "FOUNDRY_AI_KIND_OPENAI_COMPATIBLE":
+      return `${since} The server may be slow to answer, or limiting its calls (429); the test waits for it and tries again before it gives up.`;
+    default:
+      return `${since} ${c.label || "The provider"} may be limiting its calls (429), so the test waits and tries again before it gives up.`;
+  }
 }
 
 /**
@@ -1041,33 +1176,102 @@ const AZURE_HOSTS = [
 ];
 
 /**
+ * Why a URL is no Azure OpenAI resource's endpoint, as the WFE classes it
+ * (ai.parseAzure; backend/ai/testdata/azure_endpoints.json is both sides'
+ * table): no https URL with a host (a user, a port but 443), an API
+ * Management gateway, a serverless model endpoint, Azure Government or
+ * China, or another host.
+ */
+export type AzureRefusal =
+  | "shape"
+  | "gateway"
+  | "serverless"
+  | "sovereign"
+  | "other";
+
+/** What an Azure endpoint field makes of a URL. */
+export type AzureTarget =
+  | { endpoint: string; deployment?: string }
+  | { refusal: AzureRefusal };
+
+/**
+ * A URL Azure's portals show for a resource as the WFE reads it: its
+ * endpoint (with or without /openai/v1 or /openai), a Target URI
+ * (/openai/deployments/<d>/..., /openai/responses) with its api-version, a
+ * Foundry project's (/api/projects/<p>) or its /models endpoint. On an
+ * Azure OpenAI host, over https (assumed when no scheme is typed), maybe at
+ * port 443 and with no user, it is the resource's endpoint,
+ * https://<host>/openai/v1, whatever its path, query or fragment, with the
+ * deployment its path names when that is a valid name.
+ *
+ * @example
+ * azureTarget("https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview");
+ * // { endpoint: "https://acme.openai.azure.com/openai/v1", deployment: "gpt-4o" }
+ * azureTarget("https://acme.azure-api.net"); // { refusal: "gateway" }
+ */
+export function azureTarget(raw: string): AzureTarget {
+  const typed = raw.trim();
+  const u = parse(typed && !typed.includes("://") ? `https://${typed}` : typed);
+  if (
+    !u ||
+    u.protocol !== "https:" ||
+    !u.hostname ||
+    u.username ||
+    u.password ||
+    u.port
+  )
+    return { refusal: "shape" };
+  const host = u.hostname;
+  const suffixed = (...xs: string[]) =>
+    xs.some((s) => host.endsWith(s) && host.length > s.length);
+  if (suffixed(".azure-api.net")) return { refusal: "gateway" };
+  if (suffixed(".models.ai.azure.com", ".inference.ml.azure.com"))
+    return { refusal: "serverless" };
+  if (suffixed(".azure.us", ".azure.cn")) return { refusal: "sovereign" };
+  if (!suffixed(...AZURE_HOSTS)) return { refusal: "other" };
+  const named = u.pathname.match(/\/openai\/deployments\/([^/]+)/)?.[1];
+  const deployment = named && decode(named);
+  return {
+    endpoint: `https://${host}/openai/v1`,
+    ...(deployment &&
+      /^[A-Za-z0-9._-]{1,64}$/.test(deployment) && { deployment }),
+  };
+}
+
+const decode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * An Azure OpenAI endpoint as the WFE stores it (https://<host>/openai/v1),
- * or undefined when it isn't one.
+ * or undefined when it isn't one ({@link azureTarget}).
  *
  * @example
  * azureEndpoint("https://Acme.openai.azure.com/"); // "https://acme.openai.azure.com/openai/v1"
  * azureEndpoint("https://acme.example.com"); // undefined
  */
 export function azureEndpoint(raw: string): string | undefined {
-  const u = parse(raw);
-  if (
-    !u ||
-    u.protocol !== "https:" ||
-    u.port ||
-    u.username ||
-    u.password ||
-    u.search ||
-    u.hash ||
-    !AZURE_HOSTS.some(
-      (s) => u.hostname.endsWith(s) && u.hostname.length > s.length,
-    )
-  )
-    return undefined;
-  const p = u.pathname.replace(/\/+$/, "");
-  return p === "" || p === "/openai/v1"
-    ? `https://${u.hostname}/openai/v1`
-    : undefined;
+  const t = azureTarget(raw);
+  return "endpoint" in t ? t.endpoint : undefined;
 }
+
+/** Why each refused Azure endpoint can't be one, for its field. */
+export const AZURE_REFUSAL_COPY: Record<AzureRefusal, string> = {
+  shape:
+    "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+  gateway:
+    "This is an API Management gateway (azure-api.net): Foundry can’t send its subscription key. Use the Azure OpenAI resource’s own endpoint, like https://<resource>.openai.azure.com.",
+  serverless:
+    "This is a serverless model endpoint, not an Azure OpenAI resource. Deploy the model in an Azure OpenAI or Foundry resource and use its endpoint, like https://<resource>.openai.azure.com.",
+  sovereign:
+    "This is Azure Government or Azure China, which Foundry doesn’t call yet. Use a resource in Azure’s commercial cloud, like https://<resource>.openai.azure.com.",
+  other:
+    "Use an Azure OpenAI resource’s endpoint, like https://<resource>.openai.azure.com.",
+};
 
 /**
  * A model server's base URL as the WFE stores it (lowercase host, no
@@ -1174,10 +1378,10 @@ export function endpointProblem(
     case "FOUNDRY_AI_KIND_OPENAI":
     case "FOUNDRY_AI_KIND_COHERE":
       return undefined;
-    case "FOUNDRY_AI_KIND_AZURE_OPENAI":
-      return azureEndpoint(value)
-        ? undefined
-        : "Use the resource’s endpoint, like https://<resource>.openai.azure.com.";
+    case "FOUNDRY_AI_KIND_AZURE_OPENAI": {
+      const t = azureTarget(value);
+      return "refusal" in t ? AZURE_REFUSAL_COPY[t.refusal] : undefined;
+    }
     case "FOUNDRY_AI_KIND_BEDROCK":
       return REGION.test(value.trim())
         ? undefined

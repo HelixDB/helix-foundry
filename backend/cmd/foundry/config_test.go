@@ -1,15 +1,19 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"io"
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/ai"
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 )
 
@@ -21,6 +25,31 @@ func secrets(t *testing.T) {
 	t.Setenv("HELIX_LOCAL__SITE_TOKEN", siteToken)
 	t.Setenv("HELIX_LOCAL__S3__SECRET_ACCESS_KEY", "s3-secret")
 	t.Setenv("HELIX_FOUNDRY__CONNECTORS__CURRENT_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+}
+
+// agentTurns is the local ontology agent's --max-concurrent-turns, as
+// local/compose.yaml runs it when local/.env leaves FOUNDRY_AGENT_TURNS
+// unset.
+func agentTurns(t *testing.T) int {
+	t.Helper()
+	raw, err := os.ReadFile("../../../local/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "- --max-concurrent-turns" })
+	if i < 0 || i+1 == len(lines) {
+		t.Fatal("local/compose.yaml runs the agent without --max-concurrent-turns")
+	}
+	value := strings.Trim(strings.TrimPrefix(strings.TrimSpace(lines[i+1]), "- "), `"`)
+	if _, fallback, ok := strings.Cut(value, ":-"); ok {
+		value = strings.TrimSuffix(fallback, "}")
+	}
+	turns, err := strconv.Atoi(value)
+	if err != nil {
+		t.Fatalf("--max-concurrent-turns %q: %v", lines[i+1], err)
+	}
+	return turns
 }
 
 // The image's file, with the compose file's secrets, is an install's
@@ -52,6 +81,14 @@ func TestBakedConfig(t *testing.T) {
 	// links open on this machine's site.
 	if l.Relay != (RelayConfig{URL: helixDoor, SiteURL: helixSite}) {
 		t.Fatalf("relay = %+v", l.Relay)
+	}
+	// Two drafts and three loads at once leave the agent two turns more,
+	// for a revision and an enrichment measure: the agent refuses a call
+	// past its turns.
+	f := cfg.foundry().Foundry
+	if o, g, turns := f.Ontology, f.Graph, agentTurns(t); o.Concurrency != 2 || g.Concurrency != 3 || turns != 8 ||
+		turns < o.Concurrency+g.Concurrency+2 {
+		t.Fatalf("foundry.ontology.concurrency %d and foundry.graph.concurrency %d with the agent's %d turns", o.Concurrency, g.Concurrency, turns)
 	}
 	if s := cfg.foundry().Foundry.Slack; !s.Enabled || s.SiteURL != l.SiteOrigin || s.HTTP.Listen != "127.0.0.1:8104" || s.ReadsHistory() {
 		t.Fatalf("foundry.slack = %+v", s)
@@ -97,7 +134,7 @@ func TestBakedFoundryConfig(t *testing.T) {
 	defaults := foundryconfig.Defaults()
 	if got := f.Foundry.AI; !slices.Equal(got.Kinds, []string{"ollama", "anthropic", "openai", "azure_openai", "openai_compatible", "bedrock", "cohere"}) ||
 		got.Default.Provider != "" || !got.AllowPrivateHosts || got.CallTimeout != 30*time.Minute ||
-		got.Probe.Timeout != 15*time.Minute || got.Probe.Lease != 20*time.Minute || got.Probe.PerHour != 10 ||
+		got.Probe.Timeout != 15*time.Minute || got.Probe.Lease != 20*time.Minute || got.Probe.PerHour != 120 ||
 		got.Probe.PollInterval != defaults.Foundry.AI.Probe.PollInterval || got.Probe.MaxAttempts != 3 {
 		t.Fatalf("foundry.ai = %+v", got)
 	}
@@ -106,11 +143,28 @@ func TestBakedFoundryConfig(t *testing.T) {
 	if got := f.Foundry.Ask.MaxWallSecs; got != foundryconfig.AskWallSecsLimit-1 {
 		t.Fatalf("foundry.ask.max_wall_secs = %d", got)
 	}
-	// Its reads may each take 30 s and 100,000 matches, past the agent's own
-	// caps, and no Helix request of one ends first.
-	if a := f.Foundry.Ask; a.ReadWallMS != 30_000 || a.ReadScanEntities != 100_000 || a.HelixTimeoutSecs*1000 < a.ReadWallMS ||
-		a.ReadWallMS <= defaults.Foundry.Ask.ReadWallMS || a.ReadScanEntities <= defaults.Foundry.Ask.ReadScanEntities {
-		t.Fatalf("foundry.ask read_wall_ms %d, read_scan_entities %d, helix_timeout_secs %d", a.ReadWallMS, a.ReadScanEntities, a.HelixTimeoutSecs)
+	// Its reads may each take 150 s and 1,000,000 matches, past the agent's
+	// own caps, and no Helix request of one ends first.
+	if a := f.Foundry.Ask; a.ReadWallMS != 150_000 || a.ReadScanEntities != 1_000_000 || a.HelixTimeoutSecs*1000 < a.ReadWallMS ||
+		a.ReadWallMS <= defaults.Foundry.Ask.ReadWallMS || a.ReadScanEntities <= defaults.Foundry.Ask.ReadScanEntities ||
+		a.Lease != 5*time.Minute {
+		t.Fatalf("foundry.ask read_wall_ms %d, read_scan_entities %d, helix_timeout_secs %d, lease %s", a.ReadWallMS, a.ReadScanEntities, a.HelixTimeoutSecs, a.Lease)
+	}
+	// Three loads and three syncs at once, all of them of the one workspace
+	// if need be; loads read 12 documents at once, and loads and drafts
+	// unpack up to 100 GiB, keeping 4 GiB of what none uses.
+	const workBytes, keepBytes = 100 << 30, 4 << 30
+	if g := f.Foundry.Graph; g.Concurrency != 3 || g.DocumentsInFlight != 12 || g.Agent.MaxWorkBytes != workBytes ||
+		g.Agent.CacheKeepBytes != keepBytes || g.MaxJobUSD != 20 || g.MonthlyUSD != 100 {
+		t.Fatalf("foundry.graph = %+v", g)
+	}
+	if o := f.Foundry.Ontology; o.Agent.MaxWorkBytes != workBytes || o.Agent.CacheKeepBytes != keepBytes {
+		t.Fatalf("foundry.ontology.agent max_work_bytes %d, cache_keep_bytes %d", o.Agent.MaxWorkBytes, o.Agent.CacheKeepBytes)
+	}
+	if s := f.Foundry.Sync; s.Concurrency != 3 || s.MaxRunningPerWorkspace != 3 || s.MaxRowsPerTable != 100_000_000 ||
+		s.MaxTableBytes != foundryconfig.MaxSnapshotBytes {
+		t.Fatalf("foundry.sync concurrency %d, max_running_per_workspace %d, max_rows_per_table %d, max_table_bytes %d",
+			s.Concurrency, s.MaxRunningPerWorkspace, s.MaxRowsPerTable, s.MaxTableBytes)
 	}
 	if o := f.Foundry.Ontology; o.Agent.Limits.MaxWallSecs != 2400 || o.Timeout != 40*time.Minute+foundryconfig.AgentAttemptMargin {
 		t.Fatalf("foundry.ontology timeout %s, agent.limits %+v", o.Timeout, o.Agent.Limits)
@@ -134,6 +188,70 @@ func TestAskReadCapsFromEnvironment(t *testing.T) {
 	}
 	t.Setenv("HELIX_FOUNDRY__ASK__READ_WALL_MS", "300000")
 	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "foundry.ask.read_wall_ms (300000) must be at most max_wall_secs (299s)") {
+		t.Fatalf("load = %v", err)
+	}
+}
+
+// An install sets its spend caps and how much runs at once in local/.env,
+// which local/compose.yaml passes to foundry as these variables.
+func TestLimitsFromEnvironment(t *testing.T) {
+	secrets(t)
+	for key, value := range map[string]string{
+		"GRAPH__MAX_JOB_USD": "5", "GRAPH__MONTHLY_USD": "50", "ONTOLOGY__AGENT__LIMITS__MAX_USD": "3",
+		"ASK__MAX_USD": "0.25", "ASK__MONTHLY_USD": "15", "AGENT__MONTHLY_USD": "12", "AUTOMATIONS__MONTHLY_USD": "9",
+		"GRAPH__CONCURRENCY": "2", "GRAPH__DOCUMENTS_IN_FLIGHT": "6", "GRAPH__AGENT__MAX_WORK_BYTES": "1073741824",
+		"ONTOLOGY__AGENT__MAX_WORK_BYTES": "2147483648", "GRAPH__AGENT__CACHE_KEEP_BYTES": "536870912",
+		"ONTOLOGY__AGENT__CACHE_KEEP_BYTES": "268435456", "SYNC__CONCURRENCY": "4", "SYNC__MAX_RUNNING_PER_WORKSPACE": "2",
+		"SYNC__MAX_ROWS_PER_TABLE": "5000000", "SYNC__MAX_TABLE_BYTES": "1073741824",
+	} {
+		t.Setenv("HELIX_FOUNDRY__"+key, value)
+	}
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Foundry
+	if g := f.Graph; g.MaxJobUSD != 5 || g.MonthlyUSD != 50 || g.Concurrency != 2 || g.DocumentsInFlight != 6 || g.Agent.MaxWorkBytes != 1<<30 ||
+		g.Agent.CacheKeepBytes != 512<<20 {
+		t.Fatalf("foundry.graph = %+v", g)
+	}
+	if o := f.Ontology.Agent; o.Limits.MaxUSD != 3 || o.MaxWorkBytes != 2<<30 || o.CacheKeepBytes != 256<<20 {
+		t.Fatalf("foundry.ontology.agent = %+v", o)
+	}
+	if a := f.Ask; a.MaxUSD != 0.25 || a.MonthlyUSD != 15 || f.Agent.MonthlyUSD != 12 || f.Automations.MonthlyUSD != 9 {
+		t.Fatalf("foundry.ask max_usd %v, monthly_usd %v; agent %v; automations %v", a.MaxUSD, a.MonthlyUSD, f.Agent.MonthlyUSD, f.Automations.MonthlyUSD)
+	}
+	if s := f.Sync; s.Concurrency != 4 || s.MaxRunningPerWorkspace != 2 || s.MaxRowsPerTable != 5_000_000 || s.MaxTableBytes != 1<<30 {
+		t.Fatalf("foundry.sync = %+v", s)
+	}
+}
+
+// An install sets a question's reads and steps with HELIX_ variables; an
+// empty one (an override left blank) keeps foundry.yaml's value, and a cap
+// of 0 stops the install before it starts.
+func TestAskCapsFromEnvironment(t *testing.T) {
+	secrets(t)
+	for _, k := range []string{"MAX_READS", "MAX_STEPS", "READ_SCAN_ENTITIES"} {
+		t.Setenv("HELIX_FOUNDRY__ASK__"+k, "")
+	}
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Foundry.Ask; a.MaxReads != 12 || a.MaxSteps != 20 || a.ReadScanEntities != 1_000_000 {
+		t.Fatalf("foundry.ask max_reads %d, max_steps %d, read_scan_entities %d", a.MaxReads, a.MaxSteps, a.ReadScanEntities)
+	}
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_READS", "30")
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_STEPS", "40")
+	t.Setenv("HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES", "500000")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Foundry.Ask; a.MaxReads != 30 || a.MaxSteps != 40 || a.ReadScanEntities != 500_000 {
+		t.Fatalf("foundry.ask max_reads %d, max_steps %d, read_scan_entities %d", a.MaxReads, a.MaxSteps, a.ReadScanEntities)
+	}
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_READS", "0")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "max_reads must be positive") {
 		t.Fatalf("load = %v", err)
 	}
 }
@@ -265,12 +383,6 @@ func TestValidate(t *testing.T) {
 		"a plan sold":       {func(c *Config) { c.Billing.Autumn.Foundry.Plans[0].AutumnPlanID = "pro" }, "local mode sells no plan"},
 		"no agent for read": {func(c *Config) { c.Foundry.Read.AgentAddr = "" }, "foundry.read.agent_addr must be set"},
 		"an ask listener":   {func(c *Config) { c.Foundry.Ask.HTTP.Listen = "" }, "foundry.ask"},
-		// The AI default, before the install migrates anything.
-		"an AI default's stray field": {func(c *Config) {
-			c.detectedAI = nil
-			c.Foundry.AI.Default = foundryconfig.AIDefault{Provider: "anthropic", APIKey: "test", BaseURL: "http://127.0.0.1:1",
-				Models: foundryconfig.AIModels{Draft: "claude-opus-5-5", Ask: "claude-sonnet-5-5", Extract: "claude-haiku-5-5", Verify: "claude-sonnet-5-5"}}
-		}, "foundry.ai.default.base_url is not used by anthropic"},
 		// A default configured and one found exclude each other.
 		"a default and a look for one": {func(c *Config) {
 			c.Foundry.AI.Default = foundryconfig.AIDefault{Provider: "anthropic", APIKey: "test",
@@ -332,5 +444,34 @@ func TestAIDefaultDetection(t *testing.T) {
 	}
 	if cfg, err = load("foundry.yaml"); err != nil || cfg.detectedAI != nil || cfg.Foundry.AI.Default.Provider != "openai" {
 		t.Fatalf("configured: %+v, %v", cfg, err)
+	}
+	// Every part reads the one test of it at start.
+	if first, again := cfg.foundry(), cfg.foundry(); cfg.defaultTest == nil || first.Host.DefaultTest != cfg.defaultTest || again.Host.DefaultTest != cfg.defaultTest {
+		t.Fatalf("default test = %v", cfg.defaultTest)
+	}
+}
+
+// A configured AI default that can't be used doesn't stop the install: it
+// starts with none, and says why in the log and in Settings › AI models.
+func TestUnusableAIDefaultStarts(t *testing.T) {
+	secrets(t)
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "anthropic")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__API_KEY", "sk-ant-configured")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__BASE_URL", "http://127.0.0.1:1")
+	for _, role := range []string{"DRAFT", "ASK", "EXTRACT", "VERIFY"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, "claude-sonnet-5-5")
+	}
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := ai.NewDeployment(cfg.foundry())
+	if err != nil || d.Current() != nil || d.Problem != "FOUNDRY_AI_BASE_URL is not used by anthropic" {
+		t.Fatalf("deployment = %+v, %v", d, err)
+	}
+	var logged bytes.Buffer
+	testAIDefault(context.Background(), cfg.foundry(), slog.New(slog.NewTextHandler(&logged, nil)))
+	if !strings.Contains(logged.String(), "FOUNDRY_AI_BASE_URL is not used by anthropic") || strings.Contains(logged.String(), "sk-ant-configured") {
+		t.Fatalf("logged %s", logged.String())
 	}
 }

@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -275,11 +276,15 @@ type SessionHost interface {
 }
 
 // ForAgent is s as the Assistant's tools use it: its confirmations' audience
-// is AgentAudience, and it offers neither connecting by signing in nor
-// use cases, which record an outside agent's runs.
+// is AgentAudience, it offers neither connecting by signing in nor use
+// cases, which record an outside agent's runs, and ask and get_question wait
+// for the question to end (MaxQuestionWait).
 func (s *Service) ForAgent() *Service {
 	c := *s
 	c.ResourceURI, c.SignIn, c.Workflows = AgentAudience, false, nil
+	// Founder's turn waits for its question in process, its own deadline bounding the wait,
+	// instead of spending steps polling get_question; a host that set its own wait keeps it.
+	c.QuestionWait = cmp.Or(c.QuestionWait, MaxQuestionWait)
 	return &c
 }
 
