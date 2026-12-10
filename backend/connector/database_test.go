@@ -334,6 +334,15 @@ CREATE TABLE logs_a PARTITION OF logs FOR VALUES FROM (0) TO (10);`)
 		}) {
 			t.Fatalf("logs foreign keys = %+v", logs.ForeignKeys)
 		}
+		if slices.Contains(tableNames(d), "logs_a") {
+			t.Fatalf("tables = %v, want no partitions unless chosen", tableNames(d))
+		}
+		// A partition is listed once chosen, without its parent's key.
+		settings["tables"] = []string{"logs", "logs_a"}
+		d, err = discoverDatabase(t, kindOf(t, local, "postgres"), settings, "reader")
+		if err != nil {
+			t.Fatal(err)
+		}
 		if part := findTable(t, d, "logs_a"); len(part.ForeignKeys) != 0 {
 			t.Fatalf("a partition's foreign keys = %+v", part.ForeignKeys)
 		}
