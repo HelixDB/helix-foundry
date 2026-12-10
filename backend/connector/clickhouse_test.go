@@ -347,7 +347,7 @@ func TestClickHouseDiscover(t *testing.T) {
 		daily, events, orders, recent := d.Tables[0], d.Tables[1], d.Tables[2], d.Tables[3]
 		// A view's rows have no key; a materialized view's are its inner
 		// table's, read under FINAL, keyed by that table's sorting key.
-		if !slices.Equal(daily.PrimaryKey, []string{"day"}) || len(recent.PrimaryKey) != 0 || !slices.Equal(daily.Columns, []Column{{Name: "day", Type: "Date"}}) {
+		if !slices.Equal(daily.PrimaryKey, []string{"day"}) || len(recent.PrimaryKey) != 0 || !reflect.DeepEqual(daily.Columns, []Column{{Name: "day", Type: "Date"}}) {
 			t.Fatalf("views = %+v, %+v", daily, recent)
 		}
 		// A MergeTree's ORDER BY is no key; a ReplacingMergeTree's sorting
