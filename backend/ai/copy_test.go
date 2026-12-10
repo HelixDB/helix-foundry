@@ -444,6 +444,31 @@ func TestLocalDefaultCopy(t *testing.T) {
 		t.Errorf("DocumentFailure(install) = %+v, %v", c, stop)
 	}
 
+	// A request a provider's own models reject is Helix's to fix, as on
+	// Helix's Claude, and retried where its caller retries; a server of the
+	// owner's choosing may lack what the task needs, as a saved one may.
+	bug := Copy{Message: "Helix sent the model a request it rejected. That's a bug in Helix."}
+	bedrockInstall := Resolved{Source: SourceInstall, Settings: Settings{Provider: Bedrock{Region: "us-west-2"},
+		Models: every(Model{Name: "us.anthropic.claude-sonnet-5-5", Price: PriceTable{}})}}
+	for name, r := range map[string]Resolved{"install": install, "found": found, "bedrock": bedrockInstall} {
+		for task, got := range map[string]Copy{"draft": DraftFailure(r, ontologyagent.ModelUnsupported),
+			"ask": AskFailure(r, ontologyagent.ModelUnsupported), "assess": AssessFailure(r, ontologyagent.ModelUnsupported)} {
+			if got != bug {
+				t.Errorf("%s %s rejected = %+v, want %+v", name, task, got, bug)
+			}
+		}
+	}
+	if got, want := AskFailure(studio, ontologyagent.ModelUnsupported),
+		(Copy{Message: "qwen3-32b can’t do what this task needs (tool calls or structured answers).", Permanent: true}); got != want {
+		t.Errorf("a found server's model rejected = %+v, want %+v", got, want)
+	}
+	ollama := Resolved{Source: SourceInstall, Settings: Settings{Provider: Ollama{BaseURL: "http://ollama:11434", ContextTokens: 65536},
+		Models: every(Model{Name: "llama3.2", Price: PriceFree{}})}}
+	if got, want := DraftFailure(ollama, ontologyagent.ModelUnsupported),
+		(Copy{Message: "llama3.2 can’t do what this task needs (tool calls or structured answers).", Permanent: true}); got != want {
+		t.Errorf("the install's Ollama model rejected = %+v, want %+v", got, want)
+	}
+
 	// A passing failure is retried as a saved setting's is, and nothing a
 	// local default does is on-call's.
 	if got := DraftFailure(install, ontologyagent.ModelUnavailable); got != (Copy{Message: houseUnavailable}) {

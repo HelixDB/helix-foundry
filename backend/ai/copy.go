@@ -216,7 +216,14 @@ func own(r Resolved, f ontologyagent.ModelFailure, roles ...Role) (Copy, bool) {
 		ontologyagent.ModelPrivateHost: "The endpoint resolves to a private address.",
 	}[f]
 	_, ollama := r.Settings.Provider.(Ollama)
+	_, compatible := r.Settings.Provider.(Compatible)
 	switch fix := fixes(r, f, p, model, roles); {
+	case f == ontologyagent.ModelUnsupported && !ollama && !compatible && (r.Source == SourceInstall || r.Source == SourceFound):
+		// A local default on a provider's own models (not a server of the
+		// owner's choosing) can do every task, so its rejecting a request
+		// is a request Helix built wrong, as on Helix's Claude: said so and
+		// retried where its caller retries, with no on-call to tell.
+		return Copy{Message: houseBug + "."}, true
 	case ollama:
 		// An Ollama server's models are the ones its owner pulled, loaded in
 		// the context window the owner chose.
