@@ -5157,6 +5157,50 @@ export type FoundryReviewSettleResult = {
 export type BatchSettleReviewsResponse = {
   results?: FoundryReviewSettleResult[];
 };
+// GET .../ontologies/{ontologyId}/reviews: the reviews the ontology's
+// current load holds, as SettleFoundryReview reads them (reviewKeys,
+// paging): each with what settles it. Names are the swagger's.
+export type FoundryReviewSettleKind =
+  | "FOUNDRY_REVIEW_SETTLE_UNSPECIFIED"
+  | "FOUNDRY_REVIEW_SETTLE_RESOLVE"
+  | "FOUNDRY_REVIEW_SETTLE_PROP"
+  | "FOUNDRY_REVIEW_SETTLE_RELEASE"
+  | "FOUNDRY_REVIEW_SETTLE_STALE";
+export type FoundryReviewValue = {
+  valueJson: string;
+  docId?: string;
+  quote?: string;
+};
+export type FoundryReviewEntity = {
+  type: string;
+  entityKey?: string;
+  normName?: string;
+  name?: string;
+};
+export type FoundryReview = {
+  reviewKey: string;
+  reason: string;
+  settle?: FoundryReviewSettleKind;
+  type?: string;
+  docId?: string;
+  quote?: string;
+  span?: FoundryReviewSpan;
+  normName?: string;
+  candidates?: string[];
+  entityKey?: string;
+  prop?: string;
+  values?: FoundryReviewValue[];
+  link?: string;
+  statementJson?: string;
+  statementHash?: string;
+  confidence?: number;
+  entities?: FoundryReviewEntity[];
+};
+export type ListFoundryReviewsResponse = {
+  loadId: string;
+  reviews?: FoundryReview[];
+  nextPageToken?: string;
+};
 // Making a version current drops the decisions it doesn't take, but keeps a
 // resolve of a type it keeps whose entityKey its key no longer reads: the
 // next load reviews that name again, and settling it replaces the decision.

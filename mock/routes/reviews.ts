@@ -12,13 +12,16 @@ import type {
   BatchSettleReviewsRequest,
   BatchSettleReviewsResponse,
   FoundryReviewSettleItem,
+  FoundryReview,
   FoundryReviewSettleResult,
+  ListFoundryReviewsResponse,
   ReviewSettleRefusalReason,
 } from "../../src/shared/wfe";
 import {
   FOUNDRY_EDGES as E,
   FOUNDRY_LOAD,
   FOUNDRY_NODES as N,
+  isFoundryLabel,
 } from "../../src/shared/foundry-labels";
 import { createHash } from "node:crypto";
 import { fail, id, now, ok, type GrpcCode, type MockRoute } from "../http";
@@ -48,6 +51,7 @@ import {
   owePendingRelease,
   owePendingResolve,
   owePendingValue,
+  servableLoad,
 } from "./loads";
 import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 import { ontologyVersion } from "./ontology";
@@ -644,7 +648,226 @@ function settleOne(
   return { decision: applied ? { ...stored, applied } : stored };
 }
 
+const RESOLVE_REASONS = [
+  "unresolved",
+  "ambiguous",
+  "collision",
+  "identifier_conflict",
+  "adjudicated",
+  "legal_form",
+  "part_name",
+  "own_name",
+];
+const HELD_REASONS = ["low_confidence", "unverified", "conflict"];
+const REVIEW_PAGE = 50;
+const MAX_REVIEW_OFFSET = 10_000;
+
+/**
+ * One review of load `load`, as ListFoundryReviews names it
+ * (backend/api/reviews.go foundryReviewToProto): what settles it as
+ * SettleFoundryReview would, its span and values, and the entities it
+ * concerns. Nothing of the record is trusted.
+ */
+function listedReview(
+  node: number,
+  r: Record<string, unknown>,
+  graph: ReturnType<typeof tenantGraph>,
+  ontologyId: string,
+): FoundryReview {
+  const candidates = Array.isArray(r.candidates)
+    ? [
+        ...new Set(
+          r.candidates.filter(
+            (c): c is string => typeof c === "string" && c !== "",
+          ),
+        ),
+      ]
+    : [];
+  const span = [r.section, r.start, r.end].every(
+    (n) => typeof n === "number" && Number.isFinite(n) && n >= 0,
+  )
+    ? {
+        section: String(r.section),
+        start: String(r.start),
+        end: String(r.end),
+      }
+    : undefined;
+  let valuesRaw: unknown = r.values;
+  if (typeof r.values === "string") {
+    try {
+      valuesRaw = JSON.parse(r.values);
+    } catch {
+      valuesRaw = undefined;
+    }
+  }
+  const values = (Array.isArray(valuesRaw) ? valuesRaw : []).flatMap(
+    (q): NonNullable<FoundryReview["values"]> =>
+      isRecord(q) && q.value !== undefined
+        ? [
+            {
+              valueJson: JSON.stringify(q.value),
+              ...(typeof q.doc_id === "string" && q.doc_id
+                ? { docId: q.doc_id }
+                : {}),
+              ...(typeof q.quote === "string" && q.quote
+                ? { quote: q.quote }
+                : {}),
+            },
+          ]
+        : [],
+  );
+  const confidence =
+    typeof r.confidence === "number" && r.confidence >= 0 && r.confidence <= 1
+      ? r.confidence
+      : undefined;
+  const link = text(r.suggested_link),
+    statement = text(r.statement),
+    statementHash =
+      link && statement
+        ? createHash("sha256").update(`${link}\u001f${statement}`).digest("hex")
+        : undefined;
+  const stale = "FOUNDRY_REVIEW_SETTLE_STALE" as const;
+  let settle: FoundryReview["settle"];
+  if (!text(r.review_key)) settle = stale;
+  else if (RESOLVE_REASONS.includes(text(r.reason)))
+    settle =
+      text(r.type) && text(r.doc_id) && text(r.norm_name)
+        ? "FOUNDRY_REVIEW_SETTLE_RESOLVE"
+        : stale;
+  else if (text(r.reason) === "prop_conflict")
+    settle =
+      text(r.type) && text(r.entity_key) && text(r.prop)
+        ? "FOUNDRY_REVIEW_SETTLE_PROP"
+        : stale;
+  else if (text(r.reason) === "conflict" && !statement)
+    settle = "FOUNDRY_REVIEW_SETTLE_UNSPECIFIED";
+  else if (HELD_REASONS.includes(text(r.reason))) {
+    settle =
+      text(r.doc_id) && text(r.claim_key) && span && statementHash
+        ? "FOUNDRY_REVIEW_SETTLE_RELEASE"
+        : stale;
+    if (
+      settle === "FOUNDRY_REVIEW_SETTLE_RELEASE" &&
+      text(r.reason) === "conflict" &&
+      !holdsOne(
+        ontologyVersion(ontologyId, currentLoadVersionId(ontologyId) || "")
+          ?.definition,
+        link,
+      )
+    )
+      settle = "FOUNDRY_REVIEW_SETTLE_UNSPECIFIED";
+  }
+  const entities = (graph.outgoing.get(node) || []).flatMap((e) => {
+    const edge = graph.edges.get(e),
+      n = edge?.label === E.CONCERNS ? graph.nodes.get(edge.to) : undefined;
+    if (!n || isFoundryLabel("node", n.label)) return [];
+    const key = text(n.props.entity_key),
+      norm = text(n.props.norm_name),
+      name = text(n.props.name);
+    return !!key === !!norm
+      ? []
+      : [
+          {
+            type: n.label,
+            ...(key ? { entityKey: key } : { normName: norm }),
+            ...(name ? { name } : {}),
+          },
+        ];
+  });
+  return {
+    reviewKey: text(r.review_key),
+    reason: text(r.reason),
+    ...(settle && { settle }),
+    ...(text(r.type) && { type: text(r.type) }),
+    ...(text(r.doc_id) && { docId: text(r.doc_id) }),
+    ...(text(r.quote) && { quote: text(r.quote) }),
+    ...(span && { span }),
+    ...(text(r.norm_name) && { normName: text(r.norm_name) }),
+    ...(candidates.length && { candidates }),
+    ...(text(r.entity_key) && { entityKey: text(r.entity_key) }),
+    ...(text(r.prop) && { prop: text(r.prop) }),
+    ...(values.length && { values }),
+    ...(link && { link }),
+    ...(statement && { statementJson: statement }),
+    ...(statementHash && { statementHash }),
+    ...(confidence !== undefined && { confidence }),
+    ...(entities.length && { entities }),
+  };
+}
+
 export const reviewRoutes: MockRoute[] = [
+  {
+    method: "GET",
+    path: `${BASE}/reviews`,
+    handle: (req) => {
+      const s = ontologyOf(req, false);
+      if (!isScope(s)) return s;
+      const keys = req.query.getAll("reviewKeys"),
+        token = req.query.get("pageToken") || "";
+      if (keys.length > REVIEW_PAGE)
+        return fail("INVALID_ARGUMENT", "review_keys names at most 50 reviews");
+      if (keys.length && token)
+        return fail(
+          "INVALID_ARGUMENT",
+          "review_keys and page_token can't be used together",
+        );
+      let offset = 0;
+      if (token) {
+        const at = token.indexOf(":"),
+          tokenLoad = at > 0 ? token.slice(0, at) : "",
+          off = at > 0 ? Number(token.slice(at + 1)) : NaN;
+        if (
+          !tokenLoad ||
+          !Number.isInteger(off) ||
+          off <= 0 ||
+          off > MAX_REVIEW_OFFSET ||
+          String(off) !== token.slice(at + 1)
+        )
+          return fail(
+            "INVALID_ARGUMENT",
+            "page_token is not one this list returned",
+          );
+        offset = off;
+      }
+      if (
+        keys.some(
+          (k) => !k || k.length > 256 || /[\u0000-\u001f\u007f]/.test(k),
+        )
+      )
+        return fail("INVALID_ARGUMENT", "each review key is 1 to 256 bytes");
+      const load = servableLoad(s.o.id)?.loadId;
+      if (!load) return fail("FAILED_PRECONDITION", "the load is not ready");
+      if (token && token.slice(0, token.indexOf(":")) !== load)
+        return fail(
+          "FAILED_PRECONDITION",
+          "another load became current since the first page: list the reviews again",
+        );
+      const graph = tenantGraph(s.o.tenantId);
+      const held = [...graph.nodes.values()].filter(
+        (n) =>
+          n.label === N.Review &&
+          n.props[FOUNDRY_LOAD] === load &&
+          (!keys.length || keys.includes(text(n.props.review_key))),
+      );
+      const end = keys.length ? held.length : offset + REVIEW_PAGE + 1;
+      const page = held.slice(offset, end);
+      const listed =
+        keys.length || page.length <= REVIEW_PAGE
+          ? page
+          : page.slice(0, REVIEW_PAGE);
+      const next =
+        !keys.length &&
+        page.length > REVIEW_PAGE &&
+        offset + REVIEW_PAGE <= MAX_REVIEW_OFFSET
+          ? `${load}:${offset + REVIEW_PAGE}`
+          : "";
+      return ok({
+        loadId: load,
+        reviews: listed.map((n) => listedReview(n.id, n.props, graph, s.o.id)),
+        nextPageToken: next,
+      } satisfies ListFoundryReviewsResponse);
+    },
+  },
   {
     method: "POST",
     path: `${BASE}/reviews/{reviewId}:settle`,

@@ -688,6 +688,11 @@ export const papiRoutes = [
   // Ontology: decisions, applied from the next load.
   {
     area: "ontology",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/reviews",
+  },
+  {
+    area: "ontology",
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/reviews/{reviewId}:settle",
   },

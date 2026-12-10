@@ -101,6 +101,17 @@ describe("papi allowlist", () => {
     expect(findPapiRoute("DELETE", "/v1/workspaces/ws_1")).toBeUndefined();
   });
 
+  it("allows listing a load's reviews", () => {
+    expect(
+      findPapiRoute(
+        "GET",
+        "/v1/workspaces/ws_1/foundry/ontologies/ont_1/reviews",
+      )?.path,
+    ).toBe(
+      "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/reviews",
+    );
+  });
+
   it("names the methods a path allows", () => {
     expect(allowedMethods("/v1/workspaces")).toEqual(["GET", "POST"]);
     expect(allowedMethods("/v1/workspaces/ws_1")).toEqual(["GET"]);
