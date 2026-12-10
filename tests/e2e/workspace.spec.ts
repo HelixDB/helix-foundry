@@ -365,6 +365,8 @@ test("switches Pro to Max and back, and cancels and resumes Max", async ({
   await expect(up).toContainText(
     "Acme moves from Pro at $100 a month to Max at $500 a month",
   );
+  // Both tiers pass every Pro gate, whichever kinds the stamp gates.
+  await expect(up).toContainText("Every connection stays on.");
   // Keeping Pro attaches nothing.
   await up.getByRole("button", { name: "Keep Pro" }).click();
   await expect(up).toBeHidden();

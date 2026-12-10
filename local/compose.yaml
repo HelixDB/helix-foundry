@@ -29,10 +29,10 @@ name: helix-foundry
 # set, since site and foundry have `build:` and a build tag cannot contain a
 # digest.
 x-images:
-  site: &site-image ${FOUNDRY_SITE_IMAGE:-ghcr.io/helixdb/foundry-site:0.1.8@sha256:d8c2c20a20ac2bcac078664d1aa0db0d1c47b8406b1a5bebc0028dddd8f74661}
-  foundry: &foundry-image ${FOUNDRY_IMAGE:-ghcr.io/helixdb/foundry:0.1.7@sha256:36866ef4056a9475daef4aa5da00f7d6d49fcd73ed77bb2c947acce61c07d047}
+  site: &site-image ${FOUNDRY_SITE_IMAGE:-ghcr.io/helixdb/foundry-site:0.1.9@sha256:1556457b87ff8935f4df7df7fe55ef05c27c9f88093bc2618a7af3fa86c956d2}
+  foundry: &foundry-image ${FOUNDRY_IMAGE:-ghcr.io/helixdb/foundry:0.1.8@sha256:ecfd9eec6f69a4f2f55cd63cdb640e7ecfd984afea1d34ff26d34aa2af2ee7f8}
   agent: &agent-image ${FOUNDRY_AGENT_IMAGE:-ghcr.io/helixdb/ontology-agent:0.1.6@sha256:0265de731813903324ef805bb0c3d12c09d90b640af08cbef6025e094577191b}
-  helix: &helix-image ${FOUNDRY_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.21@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3}
+  helix: &helix-image ${FOUNDRY_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.22@sha256:6fb507d4ae9ebd8bdcae0280a1ffb72fbd4a8614675b2a157bc8ec0bf538bfd0}
   ollama: &ollama-image ollama/ollama:0.40.10@sha256:4c5b27871a3239a717048f9b93057680a51b60c8119a7016aebb57f938e25e35
 
 # Every service starts once init-secrets has.

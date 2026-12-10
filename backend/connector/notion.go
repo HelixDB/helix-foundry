@@ -59,19 +59,28 @@ const (
 	maxNotionName = 63
 )
 
-// notionInterval spaces one read's requests. Notion allows an average of 3
-// requests a second per integration, and data source queries 3 a second
-// of their own; one read keeps to 3 in all. Tests set it to 0.
-var notionInterval = time.Second / 3
+// notionInterval spaces one read's requests to start with, and its data
+// source queries always: Notion allows a connection an average of 3
+// requests a second, Business and Enterprise workspaces' 10
+// (notionFastInterval), and data source queries about 3 a second of their
+// own. A read that has sent notionStepUp requests, a minute's worth at 3 a
+// second, without a rate limit steps up to 10; any rate limit steps it back
+// to 3 for the rest of the read. Tests set both intervals to 0.
+var (
+	notionInterval     = time.Second / 3
+	notionFastInterval = time.Second / 10
+)
+
+const notionStepUp = 180
 
 // maxNotionPages bounds one list, at 100 results a page. Tests lower it.
 var maxNotionPages = 20_000
 
 // notionWait is how long do waits before a retry: the Retry-After Notion
 // asks for, up to a minute, as Notion's own SDK waits (an integration's
-// limit asks for at most a minute; a workspace's may ask for more, which
-// the retries wait out a minute at a time), else retryBackoff's doubling.
-// Tests replace it.
+// limit asks for at most a minute; a workspace's may ask for more, up to
+// maxRetryWait, which the retries wait out a minute at a time), else
+// retryBackoff's doubling. Tests replace it.
 var notionWait = func(attempt int, retryAfter string) time.Duration {
 	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
 		return min(time.Duration(seconds)*time.Second, time.Minute)
@@ -192,12 +201,14 @@ func (k *notionKind) Identity(ctx context.Context, src Source) (string, string, 
 }
 
 // Discover proves the secret on the integration's own user, lists the
-// shared data sources, then probes the users list and, when no data source
-// is shared, a search of pages, one result each. A secret that may not
-// read users makes the users table unavailable; one shared with nothing is
-// refused. Every shared data source is a table, its columns from its
-// schema; a test shows a few rows of each of the oldest 20. A sync's reads
-// use the data sources it listed (remember).
+// shared data sources, then probes the users list (a page of it) and, when
+// no data source is shared, a search of pages (one result). A secret that
+// may not read users makes the users table unavailable, and one that lists
+// people without an email warns that emails need the capability that
+// includes them; one shared with nothing is refused. Every shared data
+// source is a table, its columns from its schema; a test shows a few rows
+// of each of the oldest 20. A sync's reads use the data sources it listed
+// (remember).
 func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c := k.client(src.Secret)
 	status, _, err := c.do(ctx, "/v1/users/me", nil, nil)
@@ -215,19 +226,27 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if len(listed) == 0 {
 		probes = append(probes, "page")
 	}
+	emailless := false // people are listed, none with an email
 	found, err := probeAll(ctx, probes, func(ctx context.Context, probe string) (bool, error) {
 		if probe == "page" {
 			l, err := c.page(ctx, "/v1/search", nil, map[string]any{"filter": map[string]any{"property": "object", "value": probe}, "page_size": 1})
 			return len(l.Results) > 0, err
 		}
-		status, _, err := c.do(ctx, "/v1/users", url.Values{"page_size": {"1"}}, nil)
+		l, err := c.page(ctx, "/v1/users", url.Values{"page_size": {strconv.Itoa(notionPageSize)}}, nil)
+		var status notionHTTPError
 		switch {
+		case errors.As(err, &status) && status == http.StatusForbidden:
+			return false, nil
 		case err != nil:
 			return false, err
-		case status == http.StatusForbidden:
-			return false, nil
 		}
-		return true, notionStatus(status, "/v1/users")
+		people := slices.DeleteFunc(l.Results, func(u map[string]any) bool { return u["type"] != "person" })
+		emailless = len(people) > 0 && !slices.ContainsFunc(people, func(u map[string]any) bool {
+			person, _ := u["person"].(map[string]any)
+			email, _ := person["email"].(string)
+			return email != ""
+		})
+		return true, nil
 	})
 	if err != nil {
 		return Discovery{}, err
@@ -241,8 +260,12 @@ func (k *notionKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if found["users"] {
 		d.Tables = append(d.Tables, Table{Name: "users", Columns: notionUserColumns, PrimaryKey: []string{"user_id"}, Dense: true})
 		pages.ForeignKeys = []ForeignKey{foreignKey("created_by_id", "users", "user_id"), foreignKey("last_edited_by_id", "users", "user_id")}
+		if emailless {
+			d.Warnings = append(d.Warnings, "Notion shares no one's email with this integration, so the users table has no emails: "+
+				"choose User information with email addresses on the connection's Configuration tab to sync them, then test again")
+		}
 	} else {
-		d.Unavailable = append(d.Unavailable, Unavailable{Name: "users", Reason: "turn on Read user information in the integration's capabilities"})
+		d.Unavailable = append(d.Unavailable, Unavailable{Name: "users", Reason: "choose User information with email addresses on the connection's Configuration tab"})
 	}
 	d.Tables = append(d.Tables, pages)
 	for i, s := range notionSources(listed) {
@@ -358,26 +381,65 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 	return written, c.pages(ctx, pages, queried, docs)
 }
 
-// notionClient is one read's requests, paced together under Notion's rate limit.
+// notionClient is one read's requests, paced together under Notion's rate
+// limits (notionInterval): pace spaces every request and queries the data
+// source queries besides. calm counts the requests answered without a rate
+// limit while held is false; held is a rate limit met, under mu.
 type notionClient struct {
-	k      *notionKind
-	secret string
-	pace   *rate.Limiter
+	k       *notionKind
+	secret  string
+	pace    *rate.Limiter
+	queries *rate.Limiter
+	mu      sync.Mutex
+	calm    int
+	held    bool
 }
 
 func (k *notionKind) client(secret string) *notionClient {
-	return &notionClient{k: k, secret: strings.TrimSpace(secret), pace: rate.NewLimiter(rate.Every(notionInterval), 1)}
+	return &notionClient{k: k, secret: strings.TrimSpace(secret),
+		pace: rate.NewLimiter(rate.Every(notionInterval), 1), queries: rate.NewLimiter(rate.Every(notionInterval), 1)}
+}
+
+// paced steps the pace up once notionStepUp requests have had no rate
+// limit, and back for good at the first that has one.
+func (c *notionClient) paced(limited bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case limited:
+		c.held = true
+		c.pace.SetLimit(rate.Every(notionInterval))
+	case !c.held:
+		if c.calm++; c.calm == notionStepUp {
+			c.pace.SetLimit(rate.Every(notionFastInterval))
+		}
+	}
+}
+
+// notionRateLimit is what a 429's body says of it: which limit, and the
+// wait its Retry-After header gives, in whole seconds.
+type notionRateLimit struct {
+	AdditionalData struct {
+		Reason     string `json:"rate_limit_reason"`
+		RetryAfter string `json:"retry_after"`
+	} `json:"additional_data"`
 }
 
 // do sends one Notion request, paced: a GET of path with query, or with
 // body a POST of it as JSON. It retries a rate limit and an outage up to
-// maxRetries times, waiting notionWait. A request for more than
-// notionMinPageSize results that Notion could not answer in time (503,
-// 504) is not retried here: Notion's remedy is a smaller page_size, which
-// list asks for (errNotionSlow). A rate limit that outlasts the retries is
-// refused with when to try again, so the sync retries rather than failing
-// for good; Notion's Retry-After is in seconds. An answer Notion could not
-// give (5xx) is an outage, like no answer.
+// maxRetries times, waiting notionWait (its Retry-After, else the body's).
+// A connection whose API access Notion has blocked (rate_limit_reason
+// public_api_request_blocked) is not retried: Notion says retrying won't
+// help, only its support. A request for more than notionMinPageSize
+// results that Notion could not answer in time (503, 504) is not retried
+// here: Notion's remedy is a smaller page_size, which list asks for
+// (errNotionSlow). A rate limit that outlasts the retries, or asks for a
+// wait longWait won't sleep (past maxRetryWait, or past an Interactive
+// call's bound), is refused at once with when to try again (rateLimitOf),
+// so the sync retries then rather than failing for good, and a person's
+// Test hears it before the site gives up; Notion's Retry-After is in
+// seconds. An answer Notion could not give (5xx) is an outage, like no
+// answer.
 func (c *notionClient) do(ctx context.Context, path string, query url.Values, body map[string]any) (int, []byte, error) {
 	target := c.k.base + path
 	if len(query) > 0 {
@@ -390,7 +452,13 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 		payload, _ = json.Marshal(body) // strings, numbers and maps of them always encode
 		size, _ = body["page_size"].(int)
 	}
+	isQuery := strings.HasPrefix(path, "/v1/data_sources/") && strings.HasSuffix(path, "/query")
 	for attempt := 0; ; attempt++ {
+		if isQuery {
+			if err := c.queries.Wait(ctx); err != nil {
+				return 0, nil, refused(err, "could not reach Notion; try again")
+			}
+		}
 		if err := c.pace.Wait(ctx); err != nil {
 			return 0, nil, refused(err, "could not reach Notion; try again")
 		}
@@ -412,10 +480,17 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 			return 0, nil, refused(err, "could not reach Notion; try again")
 		}
 		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
+		c.paced(status == http.StatusTooManyRequests)
+		var limit notionRateLimit
+		if status == http.StatusTooManyRequests && json.Unmarshal(raw, &limit) == nil {
+			retryAfter = cmp.Or(retryAfter, limit.AdditionalData.RetryAfter)
+		}
 		switch {
+		case limit.AdditionalData.Reason == "public_api_request_blocked":
+			return 0, nil, invalid("Notion has blocked this integration's API access; contact Notion support, then test again")
 		case (status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout) && size > notionMinPageSize:
 			return 0, nil, refused(fmt.Errorf("HTTP %d for %s: %w", status, path, errNotionSlow), "could not reach Notion; try again")
-		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries:
+		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, retryAfter):
 			select {
 			case <-ctx.Done():
 				return 0, nil, refused(ctx.Err(), "could not reach Notion; try again")
@@ -427,7 +502,7 @@ func (c *notionClient) do(ctx context.Context, path string, query url.Values, bo
 			if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, refused(nil, "this integration has used up its Notion rate limit; try again %s", when)
+			return 0, nil, refused(rateLimitOf(http.Header{"Retry-After": {retryAfter}}), "this integration has used up its Notion rate limit; try again %s", when)
 		case status >= 500:
 			return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "could not reach Notion; try again")
 		}
@@ -440,7 +515,10 @@ func notionStatus(status int, path string) error {
 	switch {
 	case status == http.StatusUnauthorized:
 		return rejectedCredential("Notion", notionHTTPError(status), "Notion rejected this secret; check it and enter it again")
-	case status == http.StatusForbidden || status == http.StatusNotFound:
+	case status == http.StatusForbidden:
+		// Notion refuses a read with 403 when the integration lacks the capability.
+		return refused(notionHTTPError(status), "this integration may not read %s: give it the Read content capability in Notion, then test again", path)
+	case status == http.StatusNotFound:
 		return refused(notionHTTPError(status), "this integration cannot read %s; check its capabilities in Notion and test again", path)
 	case status >= 300:
 		return refused(notionHTTPError(status), "Notion returned HTTP %d for %s", status, path)
@@ -550,9 +628,10 @@ func (c *notionClient) list(ctx context.Context, path string, query url.Values, 
 // (notionOneRefused). Notion lists no trashed object unless the filter
 // asks for the trash (in_trash), but its search is eventually consistent:
 // an object whose in_trash is not what the filter asked, just trashed or
-// restored, is left out. Notion says when it cut a search at its result
-// limit, which fails the read: what it left out would go.
-func (c *notionClient) search(ctx context.Context, filter map[string]any, direction string, query url.Values, each func(item map[string]any) error) error {
+// restored, is left out. cut says Notion stopped the search at its result
+// limit, which its docs give no number for (about 10,000 results): what it
+// left out is the caller's to find.
+func (c *notionClient) search(ctx context.Context, filter map[string]any, direction string, query url.Values, each func(item map[string]any) error) (cut bool, _ error) {
 	object, _ := filter["value"].(string)
 	trash := filter["in_trash"] == true
 	listed := func(item map[string]any) error {
@@ -561,7 +640,7 @@ func (c *notionClient) search(ctx context.Context, filter map[string]any, direct
 		}
 		return each(item)
 	}
-	cut, err := c.list(ctx, "/v1/search", query, map[string]any{
+	return c.list(ctx, "/v1/search", query, map[string]any{
 		"filter": filter,
 		"sort":   map[string]any{"timestamp": "last_edited_time", "direction": direction},
 	}, func(item map[string]any) error {
@@ -572,32 +651,111 @@ func (c *notionClient) search(ctx context.Context, filter map[string]any, direct
 		if _, full := item["properties"]; full {
 			return listed(item)
 		}
-		path := "/v1/" + object + "s/" + url.PathEscape(id)
-		status, raw, err := c.do(ctx, path, query, nil)
-		switch {
-		case err != nil:
+		whole, ok, err := c.object(ctx, object, id, query)
+		if err != nil || !ok {
 			return err
-		case notionOneRefused(status):
-			return nil
-		}
-		if err := notionStatus(status, path); err != nil {
-			return err
-		}
-		var whole map[string]any
-		if json.Unmarshal(raw, &whole) != nil || whole["id"] != id {
-			return fmt.Errorf("notion %s: the response is not the %s", path, strings.ReplaceAll(object, "_", " "))
 		}
 		return listed(whole)
 	})
+}
+
+// object reads one page or data source (object) whole by id, with query
+// (filter_properties): ok is false when Notion refuses it (notionOneRefused).
+func (c *notionClient) object(ctx context.Context, object, id string, query url.Values) (_ map[string]any, ok bool, _ error) {
+	path := "/v1/" + object + "s/" + url.PathEscape(id)
+	status, raw, err := c.do(ctx, path, query, nil)
 	switch {
+	case err != nil:
+		return nil, false, err
+	case notionOneRefused(status):
+		return nil, false, nil
+	}
+	if err := notionStatus(status, path); err != nil {
+		return nil, false, err
+	}
+	var whole map[string]any
+	if json.Unmarshal(raw, &whole) != nil || whole["id"] != id {
+		return nil, false, fmt.Errorf("notion %s: the response is not the %s", path, strings.ReplaceAll(object, "_", " "))
+	}
+	return whole, true, nil
+}
+
+// everything lists every object filter names (search) by last edit,
+// ascending. When Notion cuts that at its result limit, it searches again
+// descending, from the newest edit back to where the first search stopped,
+// so a workspace of up to about twice the limit is listed whole.
+//
+// An edit since notionSearchLag before the searches began places nothing:
+// Notion's index may not have sorted the object by it yet, and a result
+// read whole (search), or edited while the searches are paged, carries its
+// edit now. final is the last settled edit the ascending search listed,
+// about where it stopped. The searches meet once the descending one lists
+// notionMeet objects in a row (as many as there are, when fewer) that the
+// ascending search listed, each edited before final: Notion keeps an edit
+// to the minute, so the minute of final may hold objects the ascending
+// search didn't reach, and one object whose place in the index moved
+// between the searches can't end the second. Two searches that don't meet
+// fail the read: what was last edited between them is not listed, and a
+// table or stream published without it would drop the rows and documents
+// it holds. An object edited while they are paged may come twice.
+func (c *notionClient) everything(ctx context.Context, filter map[string]any, query url.Values, each func(item map[string]any) error) error {
+	settled := notionNow().Add(-notionSearchLag)
+	edits := map[string]time.Time{} // the settled edits the ascending search listed, by id
+	var final time.Time
+	cut, err := c.search(ctx, filter, "ascending", query, func(item map[string]any) error {
+		id, _ := item["id"].(string)
+		if edited, err := notionTime(item["last_edited_time"]); err == nil && edited.Before(settled) {
+			edits[id], final = edited, edited
+		}
+		return each(item)
+	})
+	if err != nil || !cut {
+		return err
+	}
+	meet := 0
+	for _, edited := range edits {
+		if edited.Before(final) {
+			meet++
+		}
+	}
+	meet = max(1, min(notionMeet, meet))
+	run := 0 // the objects in a row that meet the ascending search
+	cut, err = c.search(ctx, filter, "descending", query, func(item map[string]any) error {
+		id, _ := item["id"].(string)
+		_, listed := edits[id]
+		if edited, err := notionTime(item["last_edited_time"]); err == nil && listed && edited.Before(final) {
+			if run++; run == meet {
+				return errNotionEnough
+			}
+		} else {
+			run = 0
+		}
+		return each(item)
+	})
+	switch {
+	case errors.Is(err, errNotionEnough):
+		return nil
 	case err != nil:
 		return err
 	case cut:
+		object, _ := filter["value"].(string)
+		notionSearchesCut.WithLabelValues(object).Inc()
 		return invalid("Notion stopped listing the %ss shared with this integration at its result limit; share fewer with it",
 			strings.ReplaceAll(object, "_", " "))
 	}
 	return nil
 }
+
+// notionMeet is how many objects in a row end the descending search of
+// everything. Tests lower it.
+var notionMeet = notionPageSize
+
+// notionSearchesCut counts the reads Notion's searches couldn't list whole:
+// both cut at its result limit before they met, so the read failed.
+var notionSearchesCut = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "foundry_connector_notion_searches_cut_total",
+	Help: "Reads of Notion pages or data sources (object) that failed because Notion cut both searches at its result limit before they met.",
+}, []string{"object"})
 
 // users writes the users table. Notion lists the workspace's people and
 // bots, not its guests, and a person's email only when the integration may
@@ -751,12 +909,13 @@ var notionPagesRead = promauto.NewCounterVec(prometheus.CounterOpts{
 
 // pages adds every page a search lists to ps but the rows of the data
 // sources the read queried, which their queries listed, then offers their
-// documents. listed is the ids the search passed, so a page it lists twice
-// is added once, at its first listing; its next sync reads the edit that
-// moved it.
+// documents. listed is the ids passed, so a page listed twice is added
+// once, at its first listing; its next sync reads the edit that moved it.
+// A workspace of more pages than Notion's searches list (everything) fails
+// the read, so the pages table and the stream keep what they hold.
 func (c *notionClient) pages(ctx context.Context, ps *notionPages, queried map[string]bool, docs DocumentWriter) error {
 	listed := map[string]bool{}
-	err := c.search(ctx, map[string]any{"property": "object", "value": "page"}, "ascending", url.Values{"filter_properties": {"title"}}, func(item map[string]any) error {
+	err := c.everything(ctx, map[string]any{"property": "object", "value": "page"}, url.Values{"filter_properties": {"title"}}, func(item map[string]any) error {
 		p, err := notionPageOf("/v1/search", item)
 		switch {
 		case err != nil:
@@ -918,11 +1077,12 @@ func notionListedOf(item map[string]any) notionListed {
 }
 
 // listSources lists every shared data source; one listed twice keeps its
-// last listing.
+// last listing. More than Notion's searches list (everything) fails the
+// read: a data source left out would hand its table's name to another.
 func (c *notionClient) listSources(ctx context.Context) ([]notionListed, error) {
 	var all []notionListed
 	at := map[string]int{}
-	err := c.search(ctx, map[string]any{"property": "object", "value": "data_source"}, "ascending", nil, func(item map[string]any) error {
+	err := c.everything(ctx, map[string]any{"property": "object", "value": "data_source"}, nil, func(item map[string]any) error {
 		l := notionListedOf(item)
 		if i, ok := at[l.id]; ok {
 			all[i] = l

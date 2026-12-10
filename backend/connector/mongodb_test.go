@@ -85,6 +85,11 @@ func TestParseMongoDBURI(t *testing.T) {
 		{"mongodb://ldap%40corp@db.example.com/?authMechanism=plain&ssl=true", "mongodb://ldap%40corp@db.example.com:27017/?authMechanism=PLAIN&tls=true", ""},
 		{"mongodb+srv://cluster0.example.net/?srvServiceName=custom&loadBalanced=false", "mongodb+srv://cluster0.example.net/?loadBalanced=false&srvServiceName=custom", ""},
 		{"mongodb://lb.example.com/?loadBalanced=true", "mongodb://lb.example.com:27017/?loadBalanced=true", ""},
+		// A read preference is kept, with its tag sets in order; "" is any
+		// member.
+		{"mongodb+srv://ada@cluster0.example.net/?readpreference=SECONDARY&readPreferenceTags=nodeType:ANALYTICS,%20region%20:us&readPreferenceTags=",
+			"mongodb+srv://ada@cluster0.example.net/?readPreference=secondary&readPreferenceTags=nodeType%3AANALYTICS%2Cregion%3Aus&readPreferenceTags=", ""},
+		{"mongodb://h/?readPreference=primary", "mongodb://h:27017/?readPreference=primary", ""},
 	} {
 		u, err := parseMongoDBURI(c.in)
 		if err != nil {
@@ -124,6 +129,10 @@ func TestParseMongoDBURI(t *testing.T) {
 		{"mongodb://u:hunter2@h/?authMechanism=MONGODB-OIDC", "isn't supported"},
 		{"mongodb://h/?authMechanism=SCRAM-SHA-256", "names authMechanism but no user"},
 		{"mongodb://u:hunter2@h/?frobnicate=1", "option frobnicate isn't one Helix reads"},
+		{"mongodb://u:hunter2@h/?readPreference=fastest", "readPreference fastest isn't primary"},
+		{"mongodb://u:hunter2@h/?readPreferenceTags=dc:ny", "readPreferenceTags choose among secondaries"},
+		{"mongodb://u:hunter2@h/?readPreference=primary&readPreferenceTags=dc:ny", "readPreferenceTags choose among secondaries"},
+		{"mongodb://u:hunter2@h/?readPreference=nearest&readPreferenceTags=dc", "readPreferenceTags \"dc\" is malformed"},
 		{"mongodb://u:hunter2@h/?tls=yes", "tls must be true or false"},
 		{"mongodb://u:hunter2@h/?tls=true&ssl=false", "tls and ssl disagree"},
 		{"mongodb://u:hunter2@h/?srvServiceName=x", "needs a mongodb+srv://"},
@@ -194,6 +203,12 @@ func TestMongoDBPrepare(t *testing.T) {
 	if got, _ := json.Marshal(s); string(got) != string(must(json.Marshal(want))) {
 		t.Fatalf("prepared = %s", got)
 	}
+	// PLAIN over TLS (an SRV string's default) is an LDAP sign-in.
+	for _, uri := range []string{"mongodb://ada@h/?authMechanism=PLAIN&tls=true", "mongodb+srv://ada@h.example.com/?authMechanism=PLAIN"} {
+		if _, err := prepareMongoDB(t, `{"uri":"`+uri+`"}`, "p"); err != nil {
+			t.Fatalf("Prepare(%s) = %v", uri, err)
+		}
+	}
 	// No user and no password: a server without sign-in.
 	if s, err := prepareMongoDB(t, `{"uri":"mongodb://10.0.0.5","databases":["a","b","a"],"sample_size":250}`, ""); err != nil ||
 		!slices.Equal(s.Databases, []string{"a", "b"}) || s.SampleSize != 250 || s.CursorFields != nil {
@@ -206,6 +221,8 @@ func TestMongoDBPrepare(t *testing.T) {
 		{`{"uri":"mongodb://h/"}`, "p", "add the user to the connection string"},
 		{`{"uri":"mongodb://ada@h/","ca":"x"}`, "p", "a CA certificate needs TLS"},
 		{`{"uri":"mongodb://ada@h/?tls=true","ca":"not pem"}`, "p", "not a PEM certificate"},
+		{`{"uri":"mongodb://ada@h/?authMechanism=PLAIN"}`, "p", "authMechanism=PLAIN sends the password in clear text; add tls=true"},
+		{`{"uri":"mongodb+srv://ada@h.example.com/?authMechanism=PLAIN&tls=false"}`, "p", "sends the password in clear text"},
 		{`{"uri":"mongodb://ada@h/","databases":["bad.name"]}`, "p", `"bad.name" is not a MongoDB database name`},
 		{`{"uri":"mongodb://ada@h/","databases":["` + strings.Repeat("d", 64) + `"]}`, "p", "is not a MongoDB database name"},
 		{`{"uri":"mongodb://ada@h/","tables":["orders"]}`, "p", "name collection orders as DATABASE.COLLECTION"},
@@ -234,8 +251,9 @@ func must[T any](v T, err error) T {
 }
 
 // A password kept on an edit goes only to the deployment it was entered
-// for: the same hosts in any order, the same SRV name and service, TLS and
-// CA. Another user, database or option is the same target.
+// for: the same hosts in any order, the same SRV name and service, TLS, CA
+// and way of sending it (PLAIN sends it whole). Another user, database or
+// option is the same target.
 func TestMongoDBTarget(t *testing.T) {
 	k := newMongoDBKind(Guard{})
 	target := func(settings string) string {
@@ -255,6 +273,7 @@ func TestMongoDBTarget(t *testing.T) {
 		`{"uri":"mongodb://ada@a.example.com:27017,b.example.com:27017/?tls=false","ca":"CA"}`,
 		`{"uri":"mongodb://ada@a.example.com:27017,b.example.com:27017/?tls=true","ca":"OTHER"}`,
 		`{"uri":"mongodb+srv://ada@a.example.com/"}`,
+		`{"uri":"mongodb://ada@a.example.com:27017,b.example.com:27017/?tls=true&authMechanism=PLAIN","ca":"CA"}`,
 	} {
 		if target(other) == base {
 			t.Fatalf("%s is the same target", other)
@@ -446,6 +465,13 @@ func TestMongoDBStreamFailure(t *testing.T) {
 		if !errors.Is(err, ErrCursorExpired) || !errors.As(err, &lost) || !strings.Contains(lost.Reason, "resume point for shop") {
 			t.Fatalf("code %d = %v", code, err)
 		}
+	}
+	// An event over 16 MB fails every read that resumes before it: a full
+	// read starts a new stream after it.
+	var lost *PositionLostError
+	if err := mongodbStreamFailure(mongo.CommandError{Code: mongodbObjectTooLarge, Name: "BSONObjectTooLarge"}, "shop"); !errors.As(err, &lost) ||
+		!strings.Contains(lost.Reason, "change event of shop is over MongoDB's 16 MB limit") {
+		t.Fatalf("too large = %v", err)
 	}
 	if err := mongodbStreamFailure(mongo.CommandError{Code: 13}, "shop"); errors.Is(err, ErrCursorExpired) ||
 		!strings.Contains(err.Error(), "read the change stream of shop") {

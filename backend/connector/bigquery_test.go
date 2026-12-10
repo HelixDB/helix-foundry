@@ -788,6 +788,32 @@ func TestBigQueryAuth(t *testing.T) {
 		}
 	})
 
+	// jobs.query carries a requestId, so a query BigQuery failed is resent and runs once.
+	t.Run("resends a query BigQuery failed with its requestId", func(t *testing.T) {
+		f := newBigQueryFake(t)
+		bigqueryShop(f)
+		failed := false
+		f.failures["`marketing`.INFORMATION_SCHEMA.COLUMNS"] = func() (int, string) {
+			failed = true
+			delete(f.failures, "`marketing`.INFORMATION_SCHEMA.COLUMNS")
+			return bqError(http.StatusServiceUnavailable, "backendError", "Backend error")()
+		}
+		kind := f.serve()
+		d, err := kind.Discover(ctx, bigquerySource(t, kind, `{"datasets":["marketing"]}`))
+		if err != nil || len(d.Tables) != 1 || !failed {
+			t.Fatalf("Discover = (%+v, %v), failed once %v", d.Tables, err, failed)
+		}
+		var ids []string
+		for _, r := range f.requests {
+			if strings.Contains(r.Query, "`marketing`.INFORMATION_SCHEMA.COLUMNS") {
+				ids = append(ids, r.RequestID)
+			}
+		}
+		if len(ids) != 2 || ids[0] != ids[1] {
+			t.Fatalf("requestIds = %v, want the failed query resent with its own", ids)
+		}
+	})
+
 	t.Run("refuses, but doesn't reject, a token BigQuery refuses twice", func(t *testing.T) {
 		f := newBigQueryFake(t)
 		f.failures["/datasets"] = func() (int, string) {

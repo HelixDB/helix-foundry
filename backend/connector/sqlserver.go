@@ -71,11 +71,15 @@ func (d sqlserverDialer) HostName() string { return d.host }
 // obfuscation (encrypt=disable). That login's TLS can't verify the server,
 // since the option is for a server without a certificate Helix can verify
 // (a default install's self-signed fallback, made again at every restart),
-// so it stops a passive listener, not an active one.
-func sqlserverConfig(s DatabaseSettings, password string) (msdsn.Config, error) {
+// so it stops a passive listener, not an active one. Strict is TDS 8.0's
+// encrypt=strict, TLS before anything else, with the same verification.
+func sqlserverConfig(s DatabaseSettings, password string, strict bool) (msdsn.Config, error) {
 	query := url.Values{"database": {s.Database}, "app name": {"helix-foundry"}, "encrypt": {"true"}, "dial timeout": {"10"}}
-	if s.DisableTLS {
+	switch {
+	case s.DisableTLS:
 		query.Set("encrypt", "false")
+	case strict:
+		query.Set("encrypt", "strict")
 	}
 	dsn := url.URL{Scheme: "sqlserver", User: url.UserPassword(s.User, password),
 		Host: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), RawQuery: query.Encode()}
@@ -91,8 +95,8 @@ func sqlserverConfig(s DatabaseSettings, password string) (msdsn.Config, error) 
 }
 
 // open is one connection to the server, as sqlserverConfig sets it up.
-func (k *sqlserverKind) open(s DatabaseSettings, password string) (*sql.DB, error) {
-	cfg, err := sqlserverConfig(s, password)
+func (k *sqlserverKind) open(s DatabaseSettings, password string, strict bool) (*sql.DB, error) {
+	cfg, err := sqlserverConfig(s, password, strict)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +107,30 @@ func (k *sqlserverKind) open(s DatabaseSettings, password string) (*sql.DB, erro
 	return db, nil
 }
 
-// conn is open's one connection, checked: a refusal is worded for the customer.
+// conn is open's one connection, checked: a refusal is worded for the
+// customer. With TLS, a server that takes only TDS 8.0 (Force Strict
+// Encryption, or TLS 1.3 alone) refuses TDS 7's prelogin before any login,
+// so a failure that is no server's answer and no failed dial is tried
+// again with encrypt=strict. The strict answer stands when it connects or
+// the server answered it; else the first failure is the one worded.
 func (k *sqlserverKind) conn(ctx context.Context, s DatabaseSettings, password string) (*sql.DB, *sql.Conn, error) {
-	db, err := k.open(s, password)
+	db, conn, err := k.try(ctx, s, password, false)
+	var server mssql.Error
+	var dial *net.OpError
+	if err != nil && !s.DisableTLS && ctx.Err() == nil && !errors.As(err, &server) && (!errors.As(err, &dial) || dial.Op != "dial") {
+		if sdb, sconn, serr := k.try(ctx, s, password, true); serr == nil || errors.As(serr, &server) {
+			db, conn, err = sdb, sconn, serr
+		}
+	}
+	if err != nil {
+		return nil, nil, sqlserverConnectFailure(err, s.Database)
+	}
+	return db, conn, nil
+}
+
+// try is one attempt at conn's connection, its failure as the driver gave it.
+func (k *sqlserverKind) try(ctx context.Context, s DatabaseSettings, password string, strict bool) (*sql.DB, *sql.Conn, error) {
+	db, err := k.open(s, password, strict)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,7 +145,7 @@ func (k *sqlserverKind) conn(ctx context.Context, s DatabaseSettings, password s
 		_ = conn.Close()
 	}
 	_ = db.Close()
-	return nil, nil, sqlserverConnectFailure(err, s.Database)
+	return nil, nil, err
 }
 
 // sqlserverConnectFailure words a failed connection for the customer. A
@@ -173,21 +198,34 @@ func (k *sqlserverKind) Discover(ctx context.Context, src Source) (Discovery, er
 	// sys.partitions counts the rows of a table's heap or clustered index,
 	// kept as rows change: an estimate, exact once nothing is in flight. A
 	// user sees the catalog rows of the tables it holds any permission on;
-	// one it may see but not SELECT is unavailable.
+	// one it may see but not SELECT is unavailable. A temporal or ledger
+	// table's history (another table's history_table_id) has no key and
+	// only grows, so a sync would read all of it every time: the table
+	// itself is read instead, unless the settings name the history (a
+	// chosen table or a cursor column's). A Test names it unavailable; a
+	// sync leaves it out quietly, so a connection that read it before
+	// drops it rather than failing every sync.
 	tables := newTableSet()
 	var unavailable []Unavailable
 	if err := sqlRows(ctx, conn, `SELECT t.name, (SELECT SUM(p.rows) FROM sys.partitions p
   WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)),
-  CAST(ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'SELECT'), 0) AS bit)
+  CAST(ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'SELECT'), 0) AS bit),
+  CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.tables h WHERE h.history_table_id = t.object_id) THEN 1 ELSE 0 END AS bit)
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
 WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows) error {
 		var name string
 		var estimate sql.NullInt64
-		var readable bool
-		if err := r.Scan(&name, &estimate, &readable); err != nil {
+		var readable, history bool
+		if err := r.Scan(&name, &estimate, &readable, &history); err != nil {
 			return err
 		}
-		if !readable {
+		switch {
+		case history && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "":
+			if !src.ForSync {
+				unavailable = append(unavailable, Unavailable{Name: name, Reason: "a temporal or ledger table's history; Helix reads the table itself"})
+			}
+			return nil
+		case !readable:
 			unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it"})
 			return nil
 		}
@@ -199,8 +237,16 @@ WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
-	if err := sqlRows(ctx, conn, `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
-WHERE TABLE_SCHEMA = @schema ORDER BY TABLE_NAME, ORDINAL_POSITION`, []any{schema}, func(r *sql.Rows) error {
+	// Reads name every column listed here, so these are SELECT *'s: no
+	// hidden column (a graph table's internal ids, which can't be named, a
+	// ledger's), and a column set's XML without the sparse columns it
+	// holds. A temporal table's hidden period columns are kept, since one
+	// may be the table's cursor.
+	if err := sqlRows(ctx, conn, `SELECT ic.TABLE_NAME, ic.COLUMN_NAME, ic.DATA_TYPE, ic.IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS ic
+JOIN sys.columns c ON c.object_id = OBJECT_ID(QUOTENAME(ic.TABLE_SCHEMA) + '.' + QUOTENAME(ic.TABLE_NAME)) AND c.name = ic.COLUMN_NAME
+WHERE ic.TABLE_SCHEMA = @schema AND (c.is_hidden = 0 OR c.generated_always_type IN (1, 2))
+  AND NOT (c.is_sparse = 1 AND EXISTS (SELECT 1 FROM sys.columns cs WHERE cs.object_id = c.object_id AND cs.is_column_set = 1))
+ORDER BY ic.TABLE_NAME, ic.ORDINAL_POSITION`, []any{schema}, func(r *sql.Rows) error {
 		var table, column, typ, nullable string
 		if err := r.Scan(&table, &column, &typ, &nullable); err != nil {
 			return err
@@ -315,6 +361,10 @@ func (k *sqlserverKind) Sync(ctx context.Context, src Source, table Table, w Row
 	if err := json.Unmarshal(src.Settings, &s); err != nil {
 		return table, invalid("database settings are malformed")
 	}
+	query, err := sqlserverSelect(s.Schema, table)
+	if err != nil {
+		return table, err
+	}
 	db, conn, err := k.conn(ctx, s, src.Secret)
 	if err != nil {
 		return table, err
@@ -326,7 +376,29 @@ func (k *sqlserverKind) Sync(ctx context.Context, src Source, table Table, w Row
 		return table, err
 	}
 	defer func() { _ = tx.Rollback() }() // the read changed nothing
-	return table, sqlserverRows(ctx, tx, "SELECT * FROM "+sqlserverName(s.Schema, table.Name), nil, w.WriteJSON)
+	return table, sqlserverRows(ctx, tx, query, nil, w.WriteJSON)
+}
+
+// sqlserverSelect is the statement that reads table's columns, in the
+// table's order, each as sqlserverValue reads it. The driver hands a CLR
+// type over as its serialized bytes, so geography, geometry and hierarchyid
+// are read as the text their ToString() writes: WKT for the spatial types
+// (POINT (-122.34 47.65)), a path for hierarchyid (/1/2/). Full and change
+// reads both select here, so a row's bytes match.
+func sqlserverSelect(schema string, table Table) (string, error) {
+	if len(table.Columns) == 0 {
+		return "", invalid("table %s has no column Helix can read", table.Name)
+	}
+	list := make([]string, len(table.Columns))
+	for i, c := range table.Columns {
+		col := "t." + sqlserverIdentifier(c.Name)
+		switch strings.ToLower(c.Type) {
+		case "geography", "geometry", "hierarchyid":
+			col += ".ToString() AS " + sqlserverIdentifier(c.Name)
+		}
+		list[i] = col
+	}
+	return "SELECT " + strings.Join(list, ", ") + " FROM " + sqlserverName(schema, table.Name) + " t", nil
 }
 
 // sqlserverBegin starts the read's transaction: snapshot isolation when the
@@ -394,8 +466,10 @@ func sqlserverRows(ctx context.Context, q queryer, query string, args []any, wri
 // the column's type: exact numbers (decimal, numeric, money) as their
 // digits in a string, never a float; uniqueidentifier as its canonical
 // text; times as ISO 8601, with an offset only for datetimeoffset; binary
-// (varbinary, rowversion, CLR types such as geography) as base64; bit as a
-// boolean; integers and floats as numbers; text and xml as strings.
+// (varbinary, rowversion, and a CLR type sqlserverSelect doesn't read as
+// text, such as a user-defined one) as base64; bit as a boolean; integers
+// and floats as numbers; text, xml and the CLR types sqlserverSelect reads
+// as text as strings.
 func sqlserverValue(typ string, v any) any {
 	switch v := v.(type) {
 	case nil:

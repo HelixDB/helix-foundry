@@ -117,6 +117,10 @@ const sweepEvery = time.Minute
 // unscheduledRetry is when a sync that failed before reading the plan tries again.
 const unscheduledRetry = time.Hour
 
+// maxRateLimitWait bounds how long a retry waits for a provider's rate limit
+// to lift (connector.RateLimitError), whatever time its answer names.
+const maxRateLimitWait = 6 * time.Hour
+
 // releaseEvery is how often stranded cursors are released; a source that
 // can't be reached is tried again at the next tick.
 const releaseEvery = 10 * time.Minute
@@ -475,15 +479,17 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, syncID
 }
 
 // outcome decides what an attempt leaves behind: done, retried after a
-// backoff that doubles from a minute, or failed for good, and with a terminal
-// one the connector's next scheduled sync.
+// backoff that doubles from a minute (or once the rate limit that refused
+// it lifts), or failed for good, and with a terminal one the connector's
+// next scheduled sync.
 //
 // A pushed connector (an event source, every sync of which is origin
 // events, or a Slack connection through Helix's Slack app, whose syncs are
 // the scheduler's or a settings change's) has no interval: it syncs when
-// its data arrives, an arrival scheduling a sync when none is. After a sync, it syncs again by what waits beyond its cursor:
-// with nothing, it keeps what a send scheduled; with less than one read
-// takes, it syncs after the spacing; with more, at once. The spacing grows
+// its data arrives, an arrival scheduling a sync when none is. After a
+// sync, one whose tables failed alone too, it syncs again by what waits
+// beyond its cursor: with nothing, it keeps what a send scheduled; with
+// less than one read takes, it syncs after the spacing; with more, at once. The spacing grows
 // with its table's rows, since each merge rewrites the table. Giving up on
 // an outage tries again after the spacing too, by the rows its table held
 // as the sync began or published since, whichever is more (a table only
@@ -493,16 +499,11 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	rows := result.Rows
 	if err == nil {
 		outcome := model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: &rows, Mode: result.Mode}
-		switch pushed := result.Pushed; {
-		case pushed == nil:
+		if result.Pushed == nil {
 			outcome.Schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 				Generation: result.AccountGeneration}
-		case pushed.Backlog == connector.BacklogNone:
-			outcome.Schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedKeep{}}
-		case pushed.Backlog == connector.BacklogMore:
-			outcome.Schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedAt{At: t.now()}}
-		default: // BacklogSome, and any value it may gain: a sync after the spacing strands no piece
-			outcome.Schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedNotBefore{At: t.now().Add(t.spacing.For(pushed.Rows))}}
+		} else {
+			outcome.Schedule = t.pushedNext(result.Pushed)
 		}
 		return outcome
 	}
@@ -512,11 +513,25 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	}
 	log.From(ctx).Warn("connector sync attempt failed", "sync", sync.ID, "connector", sync.ConnectorID,
 		"attempt", sync.Attempts, "permanent", failure.Permanent, "err", err)
-	if !failure.Permanent && sync.Attempts < t.cfg.MaxAttempts {
+	// A sync whose tables failed alone published the rest; a retry would
+	// fail those tables again.
+	if !failure.Permanent && !failure.TablesFailed && sync.Attempts < t.cfg.MaxAttempts {
 		retryAt := t.now().Add(time.Minute << (sync.Attempts - 1))
+		// A rate limit refuses every attempt until it lifts, so the retry waits for it.
+		var limit *connector.RateLimitError
+		if errors.As(err, &limit) && limit.Until.After(retryAt) {
+			retryAt = limit.Until
+			if latest := t.now().Add(maxRateLimitWait); retryAt.After(latest) {
+				retryAt = latest
+			}
+		}
 		return model.ConnectorSyncOutcome{RetryAt: &retryAt, Error: failure.Message}
 	}
 	message := failure.Message
+	gaveUp := fmt.Sprintf("%s (gave up after %d attempts)", failure.Message, sync.Attempts)
+	if failure.TablesFailed {
+		gaveUp = failure.Message
+	}
 	var schedule *model.ConnectorScheduleOutcome
 	switch {
 	case failure.PlanRequired:
@@ -527,17 +542,36 @@ func (t *Task) outcome(ctx context.Context, sync *model.ConnectorSync, result sy
 	case failure.Permanent:
 		// The same refusal comes back every time until the owner changes something.
 		schedule = &model.ConnectorScheduleOutcome{Paused: message, Every: result.SyncEverySeconds, Generation: result.AccountGeneration}
+	case failure.TablesFailed && result.Pushed != nil:
+		// The rest published and the cursor moved on, so what waits beyond
+		// it decides, as after a success: a table that fails alone again
+		// waits for arrivals rather than syncing every spacing.
+		schedule = t.pushedNext(result.Pushed)
 	case sync.Origin == model.ConnectorSyncEvents || result.PushedConnector:
 		// Arrivals schedule a sync only when none is due: the plan's
 		// interval would hold back what they buffer until then.
-		message = fmt.Sprintf("%s (gave up after %d attempts)", failure.Message, sync.Attempts)
+		message = gaveUp
 		schedule = &model.ConnectorScheduleOutcome{Pushed: model.PushedNotBefore{At: t.now().Add(t.spacing.For(max(result.StoredRows, rows)))}}
 	default:
-		message = fmt.Sprintf("%s (gave up after %d attempts)", failure.Message, sync.Attempts)
+		message = gaveUp
 		schedule = &model.ConnectorScheduleOutcome{NextSyncAt: t.next(result), Every: result.SyncEverySeconds,
 			Generation: result.AccountGeneration}
 	}
 	return model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: message, RowsSynced: &rows, Mode: result.Mode, Schedule: schedule}
+}
+
+// pushedNext schedules a pushed connector by what waits beyond the cursor
+// its sync stored: with nothing, it keeps what a send scheduled; with more
+// than one read takes, it syncs at once; else after the spacing.
+func (t *Task) pushedNext(pushed *syncer.PushedResult) *model.ConnectorScheduleOutcome {
+	switch pushed.Backlog {
+	case connector.BacklogNone:
+		return &model.ConnectorScheduleOutcome{Pushed: model.PushedKeep{}}
+	case connector.BacklogMore:
+		return &model.ConnectorScheduleOutcome{Pushed: model.PushedAt{At: t.now()}}
+	default: // BacklogSome, and any value it may gain: a sync after the spacing strands no piece
+		return &model.ConnectorScheduleOutcome{Pushed: model.PushedNotBefore{At: t.now().Add(t.spacing.For(pushed.Rows))}}
+	}
 }
 
 // next is when the connector syncs again: the plan's interval or the owner's

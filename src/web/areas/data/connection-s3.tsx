@@ -3,6 +3,7 @@ import { Copy, KeyRound, ShieldCheck } from "lucide-react";
 import type { ConnectorTable, S3ConnectorSetup } from "../../../shared/wfe";
 import { Button, cx, plural } from "../../kit";
 import { useWorkspace } from "../../ui";
+import { External } from "./connection-guides";
 import {
   formatBytes,
   keySummary,
@@ -194,13 +195,20 @@ export function S3Fields({
           </div>
           <ol className="span2 dc-steps">
             <li>
-              In AWS IAM, <strong>create a role</strong>, choose{" "}
-              <strong>Custom trust policy</strong> and paste this:
+              In the{" "}
+              <External href="https://console.aws.amazon.com/iam/">
+                IAM console
+              </External>
+              , open <strong>Roles</strong> › <strong>Create role</strong>,
+              choose <strong>Custom trust policy</strong>, paste this, and
+              create the role with no permissions:
               <Policy name="trust policy" json={s3TrustPolicy(setup)} />
             </li>
             <li>
-              <strong>Add permissions</strong>: give the role this inline
-              policy, which reads only{" "}
+              On the role’s <strong>Permissions</strong> tab, click{" "}
+              <strong>Add permissions</strong> ›{" "}
+              <strong>Create inline policy</strong> › <strong>JSON</strong> and
+              paste this policy, which reads only{" "}
               {form.prefix.trim() ? "this folder" : "this bucket"}:
               <Policy name="permissions policy" json={permissions} />
             </li>
@@ -224,8 +232,18 @@ export function S3Fields({
         <>
           {aws && (
             <div className="span2 muted small">
-              Create an IAM user with this inline policy, then an access key for
-              it:
+              In the{" "}
+              <External href="https://console.aws.amazon.com/iam/">
+                IAM console
+              </External>
+              , open <strong>Users</strong> › <strong>Create user</strong> and
+              create it with no permissions. On its <strong>Permissions</strong>{" "}
+              tab, click <strong>Add permissions</strong> ›{" "}
+              <strong>Create inline policy</strong> › <strong>JSON</strong> and
+              paste this policy. Then on its{" "}
+              <strong>Security credentials</strong> tab, click{" "}
+              <strong>Create access key</strong>, choose{" "}
+              <strong>Third-party service</strong>, and copy both keys:
               <Policy name="permissions policy" json={permissions} />
             </div>
           )}

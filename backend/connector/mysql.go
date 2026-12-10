@@ -259,16 +259,8 @@ func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w Ro
 	if err != nil {
 		return connectFailure(err)
 	}
-	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
-		return connectFailure(err)
-	}
-	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
-		return connectFailure(err)
-	}
-	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
 	names := mysqlColumnNames(columns[table])
-	if key == nil {
-		// No unique key to page by: one read, which a server's result cap may refuse.
+	readAll := func() error {
 		return sqlRows(ctx, conn, mysqlRowSelect(table, names), nil, func(r *sql.Rows) error {
 			var row []byte
 			if err := r.Scan(&row); err != nil {
@@ -276,6 +268,27 @@ func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w Ro
 			}
 			return w.WriteJSON(row)
 		})
+	}
+	if key == nil && k.gate(s) != nil {
+		// No unique key to page by, on Vitess (PlanetScale), which refuses a
+		// result over 64 MiB or its row limit unless it streams it: its OLAP
+		// workload streams one statement's result, which outside a
+		// transaction is its own consistent read.
+		if _, err := conn.ExecContext(ctx, "SET workload = 'olap'"); err != nil {
+			return connectFailure(err)
+		}
+		return readAll()
+	}
+	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
+		return connectFailure(err)
+	}
+	if _, err := conn.ExecContext(ctx, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"); err != nil {
+		return connectFailure(err)
+	}
+	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
+	if key == nil {
+		// No unique key to page by: one read, which a server's result cap may refuse.
+		return readAll()
 	}
 	return mysqlPages(ctx, conn, table, names, key, "", nil, w.WriteJSON)
 }

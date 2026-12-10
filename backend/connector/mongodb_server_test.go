@@ -364,3 +364,105 @@ func TestMongoDBServer(t *testing.T) {
 		t.Fatalf("dropped database = %v", err)
 	}
 }
+
+// An update whose event would be over 16 MB with its update description
+// (the document looked up, plus what changed) is read: the stream leaves
+// the description out.
+func TestMongoDBServerLargeEvent(t *testing.T) {
+	_, db, host := mongoServer(t)
+	ctx := t.Context()
+	name := db.Name()
+	big := strings.Repeat("x", 6<<20)
+	mongoInsert(t, db.Collection("files"), bson.D{{Key: "_id", Value: int32(1)}, {Key: "a", Value: big}})
+	k := newMongoDBKind(Guard{AllowPrivate: true})
+	src, d, err := discoverMongoDB(t, k, fmt.Sprintf(`{"uri":"mongodb://helix@%s/?authSource=admin","databases":[%q]}`, host, name), "helix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s MongoDBSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil || !s.ChangeStreams {
+		t.Fatalf("the replica set has no change streams: %s", src.Settings)
+	}
+	start, err := k.Start(ctx, src, d.Tables)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Collection("files").UpdateOne(ctx, bson.D{{Key: "_id", Value: int32(1)}}, bson.D{{Key: "$set", Value: bson.D{{Key: "b", Value: big}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w := &mongoChanges{}
+	if _, err := k.Changes(ctx, src, d.Tables, start.Cursor, w); err != nil {
+		t.Fatalf("Changes = %v", err)
+	}
+	if rows := w.upserts[name+".files"]; len(rows) != 1 || rows[0]["b"] != big {
+		t.Fatalf("upserts = %d rows", len(rows))
+	}
+}
+
+// A read preference other than the primary is kept and read through: full
+// and cursor-field reads wait, in a causally consistent session, for the
+// member to apply what the primary had (here, the one member). The
+// profiler shows each find carrying the primary's operation time as
+// afterClusterTime, which a lagging secondary waits for.
+func TestMongoDBServerReadPreference(t *testing.T) {
+	_, db, host := mongoServer(t)
+	ctx := t.Context()
+	name := db.Name()
+	mongoExec(t, db, bson.D{{Key: "profile", Value: 2}})
+	t.Cleanup(func() { _ = db.RunCommand(context.Background(), bson.D{{Key: "profile", Value: 0}}).Err() })
+	past := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	mongoInsert(t, db.Collection("orders"),
+		bson.D{{Key: "_id", Value: int32(1)}, {Key: "total", Value: int32(10)}, {Key: "updatedAt", Value: past}})
+	k := newMongoDBKind(Guard{AllowPrivate: true})
+	src, d, err := discoverMongoDB(t, k, fmt.Sprintf(`{"uri":"mongodb://helix@%s/?authSource=admin&readPreference=secondaryPreferred&readPreferenceTags=nodeType:ANALYTICS&readPreferenceTags=","databases":[%q],"cursor_fields":{%q:"updatedAt"}}`,
+		host, name, name+".orders"), "helix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s MongoDBSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil || !strings.Contains(s.URI, "readPreference=secondaryPreferred&readPreferenceTags=nodeType%3AANALYTICS&readPreferenceTags=") {
+		t.Fatalf("stored %s (%v)", s.URI, err)
+	}
+	orders := tableOf(t, d, name+".orders")
+	var sink rowSink
+	if _, err := k.Sync(ctx, src, orders, &sink); err != nil || len(sink.rows) != 1 {
+		t.Fatalf("Sync = (%v, %v)", sink.rows, err)
+	}
+	src.Captures = []Capture{CaptureFull, CaptureCursor}
+	start, err := k.Start(ctx, src, []Table{orders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Collection("orders").UpdateOne(ctx, bson.D{{Key: "_id", Value: int32(1)}}, bson.D{{Key: "$set", Value: bson.D{{Key: "total", Value: int32(11)}, {Key: "updatedAt", Value: time.Now()}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w := &mongoChanges{}
+	if _, err := k.Changes(ctx, src, []Table{orders}, start.Cursor, w); err != nil || len(w.upserts[name+".orders"]) != 1 {
+		t.Fatalf("Changes = (%v, %v)", w.upserts, err)
+	}
+	// Discover's samples (a limit) are no read a change could slip past.
+	cur, err := db.Collection("system.profile").Find(ctx, bson.D{{Key: "ns", Value: name + ".orders"},
+		{Key: "command.find", Value: "orders"}, {Key: "command.limit", Value: bson.D{{Key: "$exists", Value: false}}},
+		{Key: "appName", Value: "helix-foundry"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finds []struct {
+		Command struct {
+			ReadConcern struct {
+				AfterClusterTime *bson.Timestamp `bson:"afterClusterTime"`
+			} `bson:"readConcern"`
+		} `bson:"command"`
+	}
+	if err := cur.All(ctx, &finds); err != nil {
+		t.Fatal(err)
+	}
+	if len(finds) < 2 {
+		t.Fatalf("profiled %d finds of orders, want the full read's and the change read's", len(finds))
+	}
+	for i, f := range finds {
+		if f.Command.ReadConcern.AfterClusterTime == nil {
+			t.Fatalf("find %d of %d ran outside a causally consistent session", i+1, len(finds))
+		}
+	}
+}

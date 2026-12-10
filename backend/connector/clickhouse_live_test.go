@@ -157,13 +157,11 @@ VALUES (18446744073709551615, -12.5, NULL, '2024-01-02 03:04:05', '2024-01-02 03
 		t.Fatalf("Discover: %v", err)
 	}
 	t.Logf("tables %v, warnings %q, unavailable %+v", tableNames(d), d.Warnings, d.Unavailable)
-	want := []string{q("by_date"), q("by_int"), q("collapsing"), q("events"), q("kinds"), q("orders")}
+	want := []string{q("by_date"), q("by_int"), q("collapsing"), q("counts"), q("events"), q("kinds"), q("orders"), q("recent")}
 	if !slices.Equal(tableNames(d), want) {
 		t.Fatalf("tables %v, want %v", tableNames(d), want)
 	}
 	for _, u := range []Unavailable{
-		{Name: q("counts"), Reason: "a materialized view; Helix reads the table it writes to (its TO table)"},
-		{Name: q("recent"), Reason: "a view; Helix reads tables"},
 		{Name: q("writeonly"), Reason: "the user may not SELECT from it"},
 		{Name: q("kinds") + ".agg", Reason: "an aggregate function's state, which holds no value until merged"},
 	} {
@@ -175,7 +173,7 @@ VALUES (18446744073709551615, -12.5, NULL, '2024-01-02 03:04:05', '2024-01-02 03
 	for _, tbl := range d.Tables {
 		keys[tbl.Name] = tbl.PrimaryKey
 	}
-	for table, key := range map[string][]string{q("orders"): {"id", "region"}, q("by_int"): {"id"}, q("by_date"): {"id"}, q("collapsing"): {"id"}, q("events"): nil, q("kinds"): nil} {
+	for table, key := range map[string][]string{q("orders"): {"id", "region"}, q("by_int"): {"id"}, q("by_date"): {"id"}, q("collapsing"): {"id"}, q("events"): nil, q("kinds"): nil, q("counts"): nil, q("recent"): nil} {
 		if !slices.Equal(keys[table], key) {
 			t.Errorf("%s key %v, want %v", table, keys[table], key)
 		}
