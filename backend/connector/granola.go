@@ -461,7 +461,7 @@ func (c *granolaClient) get(ctx context.Context, path string, query url.Values) 
 		if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 			when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 		}
-		return 0, nil, refused(nil, "this key has used up its Granola rate limit; try again %s", when)
+		return 0, nil, refused(rateLimitOf(header), "this key has used up its Granola rate limit; try again %s", when)
 	}
 	return status, body, nil
 }

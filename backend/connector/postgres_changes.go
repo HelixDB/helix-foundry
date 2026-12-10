@@ -199,6 +199,9 @@ func readColumns(ctx context.Context, conn *pgx.Conn, s postgresSettings, tables
 		return nil, connectFailure(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }() // a no-op after Commit
+	if err := pgLongReads(ctx, tx); err != nil {
+		return nil, err
+	}
 	bounds, err := postgresTimeBounds(ctx, conn)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -70,9 +71,40 @@ type mysqlCursors struct {
 
 type mysqlColumnCursor struct {
 	Column string `json:"column"`
-	// After is the value the next read starts past, as MySQL prints it; empty
-	// while an integer column holds no value.
+	// After is the value the next read starts past, as MySQL prints it; for
+	// an integer column empty after a full read, or while it holds no
+	// value, so the next read reads every row.
 	After string `json:"after,omitempty"`
+	// Highest is an integer column's highest value in the last read's
+	// snapshot, which the read after next starts past: InnoDB takes an
+	// AUTO_INCREMENT value at insert, not at commit, so a row committed after
+	// a higher one is read by the next read instead of missed.
+	Highest string `json:"highest,omitempty"`
+}
+
+// Behind starts a full read's integer cursors from prev's bounds
+// (columnCursor.behind). A log cursor, or no table that changes, is next as
+// it is.
+func (k *mysqlKind) Behind(next, prev json.RawMessage) json.RawMessage {
+	var n, p mysqlCursors
+	if json.Unmarshal(next, &n) != nil || n.Tables == nil || json.Unmarshal(prev, &p) != nil {
+		return next
+	}
+	changed := false
+	for name, c := range n.Tables {
+		old, seen := p.Tables[name]
+		if b := mysqlColumnCursor(columnCursor(c).behind(columnCursor(old), seen)); b != c {
+			n.Tables[name], changed = b, true
+		}
+	}
+	if !changed {
+		return next
+	}
+	b, err := json.Marshal(n)
+	if err != nil {
+		return next
+	}
+	return b
 }
 
 // cursorChanges reads every row whose cursor column moved past prev, in one
@@ -81,7 +113,13 @@ type mysqlColumnCursor struct {
 //  1. Take the time cutoff before the snapshot opens, so a row written in
 //     between is read now and again next time.
 //  2. Per table: an integer cursor moves to the column's highest value in the
-//     snapshot; a time cursor to the cutoff.
+//     last read's snapshot, one read behind, so a row whose transaction
+//     committed after a higher value's is read once it has; a time cursor
+//     to the cutoff. A full read is behind nothing: the read after it
+//     reads every row once, which catches a row its snapshot missed. That
+//     is a second scan of the table, so a full read with a cursor before it
+//     (a reconcile) takes that cursor's bound instead (Behind), and only a
+//     table new to the cursor, or whose column changed, is scanned twice.
 //  3. A table that is new to the cursor, or whose column changed, is read in full.
 func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src Source, tables []Table,
 	prev mysqlCursors, w ChangeWriter) (json.RawMessage, error) {
@@ -128,16 +166,22 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 			return nil, invalid("cursor column %s of table %s is missing or holds neither a time nor an integer", column, t.Name)
 		}
 		cursor := mysqlColumnCursor{Column: column, After: cutoff}
+		old, seen := prev.Tables[t.Name]
 		if kind == mysqlCursorInt {
 			var highest sql.NullString
 			if err := conn.QueryRowContext(ctx, "SELECT MAX("+mysqlIdentifier(column)+") FROM "+mysqlIdentifier(t.Name)).Scan(&highest); err != nil {
 				return nil, fmt.Errorf("read the highest %s of %s: %w", column, t.Name, err)
 			}
-			cursor.After = highest.String
-		}
-		old, seen := prev.Tables[t.Name]
-		if kind == mysqlCursorInt && cursor.After == "" {
-			cursor.After = old.After
+			// A table read in full from here starts past nothing next time,
+			// so a row with a lower value that commits after the full read
+			// is read then; one followed starts past the last read's (a
+			// cursor from before Highest, its After), keeping the highest
+			// while the table holds none.
+			cursor.After, cursor.Highest = "", highest.String
+			if seen && old.Column == column {
+				cursor.After = cmp.Or(old.Highest, old.After)
+				cursor.Highest = cmp.Or(highest.String, cursor.After)
+			}
 		}
 		next.Tables[t.Name] = cursor
 		switch {

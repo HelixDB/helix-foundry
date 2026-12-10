@@ -71,11 +71,15 @@ func (d sqlserverDialer) HostName() string { return d.host }
 // obfuscation (encrypt=disable). That login's TLS can't verify the server,
 // since the option is for a server without a certificate Helix can verify
 // (a default install's self-signed fallback, made again at every restart),
-// so it stops a passive listener, not an active one.
-func sqlserverConfig(s DatabaseSettings, password string) (msdsn.Config, error) {
+// so it stops a passive listener, not an active one. Strict is TDS 8.0's
+// encrypt=strict, TLS before anything else, with the same verification.
+func sqlserverConfig(s DatabaseSettings, password string, strict bool) (msdsn.Config, error) {
 	query := url.Values{"database": {s.Database}, "app name": {"helix-foundry"}, "encrypt": {"true"}, "dial timeout": {"10"}}
-	if s.DisableTLS {
+	switch {
+	case s.DisableTLS:
 		query.Set("encrypt", "false")
+	case strict:
+		query.Set("encrypt", "strict")
 	}
 	dsn := url.URL{Scheme: "sqlserver", User: url.UserPassword(s.User, password),
 		Host: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), RawQuery: query.Encode()}
@@ -91,8 +95,8 @@ func sqlserverConfig(s DatabaseSettings, password string) (msdsn.Config, error) 
 }
 
 // open is one connection to the server, as sqlserverConfig sets it up.
-func (k *sqlserverKind) open(s DatabaseSettings, password string) (*sql.DB, error) {
-	cfg, err := sqlserverConfig(s, password)
+func (k *sqlserverKind) open(s DatabaseSettings, password string, strict bool) (*sql.DB, error) {
+	cfg, err := sqlserverConfig(s, password, strict)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +107,30 @@ func (k *sqlserverKind) open(s DatabaseSettings, password string) (*sql.DB, erro
 	return db, nil
 }
 
-// conn is open's one connection, checked: a refusal is worded for the customer.
+// conn is open's one connection, checked: a refusal is worded for the
+// customer. With TLS, a server that takes only TDS 8.0 (Force Strict
+// Encryption, or TLS 1.3 alone) refuses TDS 7's prelogin before any login,
+// so a failure that is no server's answer and no failed dial is tried
+// again with encrypt=strict. The strict answer stands when it connects or
+// the server answered it; else the first failure is the one worded.
 func (k *sqlserverKind) conn(ctx context.Context, s DatabaseSettings, password string) (*sql.DB, *sql.Conn, error) {
-	db, err := k.open(s, password)
+	db, conn, err := k.try(ctx, s, password, false)
+	var server mssql.Error
+	var dial *net.OpError
+	if err != nil && !s.DisableTLS && ctx.Err() == nil && !errors.As(err, &server) && (!errors.As(err, &dial) || dial.Op != "dial") {
+		if sdb, sconn, serr := k.try(ctx, s, password, true); serr == nil || errors.As(serr, &server) {
+			db, conn, err = sdb, sconn, serr
+		}
+	}
+	if err != nil {
+		return nil, nil, sqlserverConnectFailure(err, s.Database)
+	}
+	return db, conn, nil
+}
+
+// try is one attempt at conn's connection, its failure as the driver gave it.
+func (k *sqlserverKind) try(ctx context.Context, s DatabaseSettings, password string, strict bool) (*sql.DB, *sql.Conn, error) {
+	db, err := k.open(s, password, strict)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,7 +145,7 @@ func (k *sqlserverKind) conn(ctx context.Context, s DatabaseSettings, password s
 		_ = conn.Close()
 	}
 	_ = db.Close()
-	return nil, nil, sqlserverConnectFailure(err, s.Database)
+	return nil, nil, err
 }
 
 // sqlserverConnectFailure words a failed connection for the customer. A
@@ -173,21 +198,34 @@ func (k *sqlserverKind) Discover(ctx context.Context, src Source) (Discovery, er
 	// sys.partitions counts the rows of a table's heap or clustered index,
 	// kept as rows change: an estimate, exact once nothing is in flight. A
 	// user sees the catalog rows of the tables it holds any permission on;
-	// one it may see but not SELECT is unavailable.
+	// one it may see but not SELECT is unavailable. A temporal or ledger
+	// table's history (another table's history_table_id) has no key and
+	// only grows, so a sync would read all of it every time: the table
+	// itself is read instead, unless the settings name the history (a
+	// chosen table or a cursor column's). A Test names it unavailable; a
+	// sync leaves it out quietly, so a connection that read it before
+	// drops it rather than failing every sync.
 	tables := newTableSet()
 	var unavailable []Unavailable
 	if err := sqlRows(ctx, conn, `SELECT t.name, (SELECT SUM(p.rows) FROM sys.partitions p
   WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)),
-  CAST(ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'SELECT'), 0) AS bit)
+  CAST(ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'SELECT'), 0) AS bit),
+  CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.tables h WHERE h.history_table_id = t.object_id) THEN 1 ELSE 0 END AS bit)
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
 WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows) error {
 		var name string
 		var estimate sql.NullInt64
-		var readable bool
-		if err := r.Scan(&name, &estimate, &readable); err != nil {
+		var readable, history bool
+		if err := r.Scan(&name, &estimate, &readable, &history); err != nil {
 			return err
 		}
-		if !readable {
+		switch {
+		case history && !slices.Contains(s.Tables, name) && s.CursorColumns[name] == "":
+			if !src.ForSync {
+				unavailable = append(unavailable, Unavailable{Name: name, Reason: "a temporal or ledger table's history; Helix reads the table itself"})
+			}
+			return nil
+		case !readable:
 			unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it"})
 			return nil
 		}

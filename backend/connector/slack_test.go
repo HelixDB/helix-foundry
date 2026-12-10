@@ -703,7 +703,7 @@ func TestSlackSync(t *testing.T) {
 		want := map[string]any{
 			"message_id": "C1:" + slackParent, "channel_id": "C1", "day": "2026-10-28", "channel_day_id": "C1:2026-10-28", "ts": slackParent, "thread_ts": slackParent, "user_id": "U1", "bot_id": nil,
 			"subtype": nil, "text": "Morning <@U2>, see <#C2|design> and <https://example.com/a?b=1&amp;c=2|the doc> or <https://example.com>\n&lt;3 &amp; more",
-			"sent_at": "2026-10-28T09:15:00Z", "edited_at": "2026-10-28T09:16:00Z", "reply_count": 3, "reply_users_count": 2,
+			"attached_text": nil, "sent_at": "2026-10-28T09:15:00Z", "edited_at": "2026-10-28T09:16:00Z", "reply_count": 3, "reply_users_count": 2,
 			"latest_reply_at": "2026-10-29T08:00:00Z",
 		}
 		if fmt.Sprint(rows[2]) != fmt.Sprint(want) {
@@ -712,7 +712,7 @@ func TestSlackSync(t *testing.T) {
 		broadcast := map[string]any{
 			"message_id": "C1:" + slackTS("2026-10-28T10:05:00Z"), "channel_id": "C1", "day": "2026-10-28", "channel_day_id": "C1:2026-10-28",
 			"ts": slackTS("2026-10-28T10:05:00Z"), "thread_ts": slackParent,
-			"user_id": "U2", "bot_id": nil, "subtype": "thread_broadcast", "text": "Shipping it", "sent_at": "2026-10-28T10:05:00Z",
+			"user_id": "U2", "bot_id": nil, "subtype": "thread_broadcast", "text": "Shipping it", "attached_text": nil, "sent_at": "2026-10-28T10:05:00Z",
 			"edited_at": nil, "reply_count": 0, "reply_users_count": 0, "latest_reply_at": nil,
 		}
 		if fmt.Sprint(rows[1]) != fmt.Sprint(broadcast) || rows[3]["bot_id"] != "B9" || rows[3]["user_id"] != nil {
@@ -1003,6 +1003,7 @@ func TestSlackSync(t *testing.T) {
 		if early, late := before.Add(2*time.Minute).UTC().Format("15:04 UTC"), after.Add(2*time.Minute).UTC().Format("15:04 UTC"); at != early && at != late {
 			t.Fatalf("retry at %q, want %s", at, early)
 		}
+		liftsIn(t, err, 2*time.Minute)
 	})
 	t.Run("refuses Slack's ratelimited error", func(t *testing.T) {
 		kind, _ := slackAt(t, map[string]func(*http.Request) (int, string){
@@ -1306,6 +1307,21 @@ func TestSlackDocuments(t *testing.T) {
 			"a person no message names is renamed": {func(w *slackWorkspace) {
 				w.users[3] = strings.ReplaceAll(w.users[3], "Deploy Bot", "Deployer")
 			}, nil},
+			// A user's message carries its text again as rich text: the same words, no change.
+			"a message's rich text says what its text does": {func(w *slackWorkspace) {
+				lunch(w, func(m string) string {
+					return strings.Replace(m, `"text"`, `"blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[`+
+						`{"type":"text","text":"Lunch? "},{"type":"broadcast","range":"here"}]}]}],"text"`, 1)
+				})
+			}, nil},
+			"a bot's attachment is changed": {func(w *slackWorkspace) {
+				w.history["C1"][4] = strings.Replace(w.history["C1"][4], `"text"`, `"attachments":[{"title":"Rolled back"}],"text"`, 1)
+			}, []string{"C1:2026-10-27"}},
+			"a link preview is added": {func(w *slackWorkspace) {
+				lunch(w, func(m string) string {
+					return strings.Replace(m, `"text"`, `"attachments":[{"from_url":"https://example.com","title":"Example"}],"text"`, 1)
+				})
+			}, nil},
 			"a bot's name is changed": {func(w *slackWorkspace) {
 				w.history["C1"][4] = strings.Replace(w.history["C1"][4], `"Deploy Bot"`, `"Deployer"`, 1)
 			}, []string{"C1:2026-10-27"}},
@@ -1323,6 +1339,163 @@ func TestSlackDocuments(t *testing.T) {
 			if len(got) != 3 || !slices.Equal(changed, tc.changed) {
 				t.Errorf("%s: changed %v, want %v", name, changed, tc.changed)
 			}
+		}
+	})
+	// Integrations and bots post their content in attachments and blocks,
+	// often with empty or notification-only text, and a file share names its
+	// files: the document shows them, and the row keeps them beside the text.
+	t.Run("shows what a message's attachments, blocks and files say", func(t *testing.T) {
+		w := newSlackWorkspace()
+		w.history["C2"] = []string{
+			fmt.Sprintf(`{"user":"U1","text":"Notes for <@U2>","ts":%q,"blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section",`+
+				`"elements":[{"type":"text","text":"Notes for "},{"type":"user","user_id":"U2"}]}]}],`+
+				`"files":[{"name":"plan.pdf","title":"Q4 plan"},{"name":"old.txt","mode":"tombstone"},{"mode":"hidden_by_limit"}]}`, slackTS("2026-10-29T14:00:00Z")),
+			fmt.Sprintf(`{"user":"U2","text":"see <https://example.com>","ts":%q,"attachments":[{"from_url":"https://example.com","title":"Example Domain",`+
+				`"text":"A preview"},{"from_url":"https://acme.slack.com/archives/C1/p1","is_msg_unfurl":true,"text":"A shared message"}]}`, slackTS("2026-10-29T13:30:00Z")),
+			fmt.Sprintf(`{"bot_id":"B5","bot_profile":{"name":"Alerts"},"text":"New alert","ts":%q,"blocks":[`+
+				`{"type":"header","text":{"type":"plain_text","text":"Disk full"}},`+
+				`{"type":"section","text":{"type":"mrkdwn","text":"*db-1* is at 99%%, cc <@U1>"},"fields":[{"type":"mrkdwn","text":"*Team:* infra"}]},`+
+				`{"type":"divider"},{"type":"context","elements":[{"type":"image","image_url":"https://example.com/i.png","alt_text":"i"},`+
+				`{"type":"mrkdwn","text":"Fired 12:00"}]},{"type":"actions","elements":[{"type":"button","text":{"type":"plain_text","text":"Ack"}}]}]}`,
+				slackTS("2026-10-29T13:00:00Z")),
+			fmt.Sprintf(`{"bot_id":"B6","bot_profile":{"name":"Jira"},"text":"","ts":%q,"attachments":[{"fallback":"ignored when the card says more",`+
+				`"pretext":"Issue created","title":"ENG-1: Fix login","text":"Users can't sign in","fields":[{"title":"Priority","value":"High"},{"title":"","value":"Unassigned"},{"title":"Empty","value":""}]},`+
+				`{"fallback":"[Build #9] passed"}]}`, slackTS("2026-10-29T12:00:00Z")),
+		}
+		kind, _ := slackAt(t, w.routes())
+		docs := &granolaDocs{want: map[string]bool{"conversations": true}}
+		sinks, err := slackRead(t, kind, slackTables, docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "# #design, 2026-10-29\n\nChannel: #design (C2)\n\n" +
+			"**Jira** 12:00: Issue created\nENG-1: Fix login\nUsers can't sign in\nPriority: High\nUnassigned\n[Build #9] passed\n" +
+			"\n**Alerts** 13:00: Disk full\n*db-1* is at 99%, cc @Ada Lovelace\n*Team:* infra\nFired 12:00\n" +
+			"\n**Grace Hopper** 13:30: see https://example.com\nA shared message\n" +
+			"\n**Ada Lovelace** 14:00: Notes for @Grace Hopper\n[File: Q4 plan]\n"
+		if got := texts(docs)["C2:2026-10-29"]; got != want {
+			t.Fatalf("#design =\n%s\nwant\n%s", got, want)
+		}
+		attached := map[any]any{}
+		for _, row := range sinks["messages"].rows {
+			if row["channel_id"] == "C2" {
+				attached[row["message_id"]] = row["attached_text"]
+			}
+		}
+		wantAttached := map[any]any{
+			"C2:" + slackTS("2026-10-29T14:00:00Z"): "[File: Q4 plan]",
+			"C2:" + slackTS("2026-10-29T13:30:00Z"): "A shared message",
+			"C2:" + slackTS("2026-10-29T13:00:00Z"): "Disk full\n*db-1* is at 99%, cc <@U1>\n*Team:* infra\nFired 12:00",
+			"C2:" + slackTS("2026-10-29T12:00:00Z"): "Issue created\nENG-1: Fix login\nUsers can't sign in\nPriority: High\nUnassigned\n[Build #9] passed",
+		}
+		if !maps.Equal(attached, wantAttached) {
+			t.Fatalf("attached_text = %q, want %q", attached, wantAttached)
+		}
+	})
+	// Helix's own bot's messages are kept without their text, and so
+	// without what their attachments, blocks and files say.
+	t.Run("keeps nothing its own bot's attachments say", func(t *testing.T) {
+		w := newSlackWorkspace()
+		w.history["C2"] = []string{fmt.Sprintf(`{"bot_id":"BF","app_id":"AHELIX","text":"Answer","ts":%q,"attachments":[{"text":"secret answer"}],`+
+			`"blocks":[{"type":"section","text":{"type":"mrkdwn","text":"secret answer, longer"}}],"files":[{"name":"answer.csv"}]}`, slackTS("2026-10-29T14:00:00Z"))}
+		kind, _ := slackAt(t, w.routes())
+		kind.helixAppID = "AHELIX"
+		docs := &granolaDocs{want: map[string]bool{"conversations": true}}
+		sinks, err := slackRead(t, kind, slackTables, docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range sinks["messages"].rows {
+			if row["channel_id"] == "C2" && (row["text"] != "" || row["attached_text"] != nil) {
+				t.Fatalf("own bot's row = %v", row)
+			}
+		}
+		if got := texts(docs)["C2:2026-10-29"]; strings.Contains(got, "secret") || strings.Contains(got, "answer.csv") {
+			t.Fatalf("#design = %q", got)
+		}
+	})
+	// Integrations post blocks and attachments of every shape: one Slack's
+	// docs don't give leaves out only itself, never its message or the read.
+	t.Run("leaves out a block, attachment or file of an unexpected shape", func(t *testing.T) {
+		w := newSlackWorkspace()
+		w.history["C2"] = []string{fmt.Sprintf(`{"user":"U1","text":"Deploy","ts":%q,"blocks":[`+
+			`{"type":"section","text":{"type":"mrkdwn","text":5}},{"type":"section","elements":"none"},`+
+			`{"type":"header","text":{"type":"plain_text","text":"Release 1.2 is out today"}},{"type":"section","text":[1]}],`+
+			`"attachments":[{"title":"Good card"},{"fields":[{"title":"n","value":5}]},"odd"],`+
+			`"files":[{"name":7},{"name":"notes.txt"}]}`, slackTS("2026-10-29T14:00:00Z"))}
+		kind, _ := slackAt(t, w.routes())
+		docs := &granolaDocs{want: map[string]bool{"conversations": true}}
+		sinks, err := slackRead(t, kind, slackTables, docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const attached = "Release 1.2 is out today\nGood card\n[File: notes.txt]"
+		var got []any
+		for _, row := range sinks["messages"].rows {
+			if row["channel_id"] == "C2" {
+				got = append(got, row["text"], row["attached_text"])
+			}
+		}
+		if !slices.Equal(got, []any{"Deploy", attached}) {
+			t.Fatalf("#design rows = %q", got)
+		}
+		if doc := texts(docs)["C2:2026-10-29"]; !strings.HasSuffix(doc, "**Ada Lovelace** 14:00: "+attached+"\n") {
+			t.Fatalf("#design = %q", doc)
+		}
+	})
+	// A rich text element's text is as typed, where a message's text escapes
+	// &, < and >: written as a message's, a < or > in it is no token.
+	t.Run("escapes rich text as a message's text is", func(t *testing.T) {
+		w := newSlackWorkspace()
+		w.history["C2"] = []string{fmt.Sprintf(`{"user":"U1","text":"short","ts":%q,"blocks":[{"type":"rich_text","elements":[`+
+			`{"type":"rich_text_section","elements":[{"type":"text","text":"if a<b and c>d & ping <@U2> "},`+
+			`{"type":"link","url":"https://example.com/?a=1&b=2","text":"x>y"},{"type":"text","text":" cc "},{"type":"user","user_id":"U2"}]}]}]}`,
+			slackTS("2026-10-29T14:00:00Z"))}
+		kind, _ := slackAt(t, w.routes())
+		docs := &granolaDocs{want: map[string]bool{"conversations": true}}
+		sinks, err := slackRead(t, kind, slackTables, docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range sinks["messages"].rows {
+			if want := "if a&lt;b and c&gt;d &amp; ping &lt;@U2&gt; <https://example.com/?a=1&amp;b=2|x&gt;y> cc <@U2>"; row["channel_id"] == "C2" && row["attached_text"] != want {
+				t.Fatalf("attached_text = %q, want %q", row["attached_text"], want)
+			}
+		}
+		want := "**Ada Lovelace** 14:00: if a<b and c>d & ping <@U2> [x>y](https://example.com/?a=1&b=2) cc @Grace Hopper\n"
+		if doc := texts(docs)["C2:2026-10-29"]; !strings.HasSuffix(doc, want) {
+			t.Fatalf("#design = %q, want it to end %q", doc, want)
+		}
+	})
+	// A plain_text object's text, a header's, a field's or a context's
+	// element's, is as typed too; a mrkdwn one is already escaped.
+	t.Run("escapes plain text as a message's text is", func(t *testing.T) {
+		var blocks []slackBlock
+		if err := json.Unmarshal([]byte(`[{"type":"header","text":{"type":"plain_text","text":"Latency <p99> over SLO & rising"}},`+
+			`{"type":"section","text":{"type":"mrkdwn","text":"*db-1* &lt;ok&gt; <@U1>"},"fields":[{"type":"plain_text","text":"a<b"},{"type":"mrkdwn","text":"<!here>"}]},`+
+			`{"type":"context","elements":[{"type":"plain_text","text":"x>y"},{"type":"mrkdwn","text":"<@U2>"}]}]`), &blocks); err != nil {
+			t.Fatal(err)
+		}
+		want := "Latency &lt;p99&gt; over SLO &amp; rising\n*db-1* &lt;ok&gt; <@U1>\na&lt;b\n<!here>\nx&gt;y\n<@U2>"
+		if got := slackBlocksText(blocks); got != want {
+			t.Fatalf("text = %q, want %q", got, want)
+		}
+	})
+	// A kept message holds its text and what its blocks, attachments and
+	// files say as text, never their decoded trees, and the read's budget
+	// counts all of it.
+	t.Run("counts all a kept message holds", func(t *testing.T) {
+		raw := json.RawMessage(`{"ts":"1700000000.000100","text":"hi there","blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section",` +
+			`"elements":[{"type":"text","text":"hi there, and much more"}]}]}],"attachments":[{"title":"A card"}],"files":[{"name":"a.pdf"}]}`)
+		var m slackMessage
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		m.attach(raw)
+		d := &slackDay{}
+		want := len("hi there") + len("hi there, and much more") + len("A card\n[File: a.pdf]") + slackMessageOverhead
+		if grew := d.keep(m); grew != want || d.bytes != want {
+			t.Fatalf("keep grew %d to %d, want %d", grew, d.bytes, want)
 		}
 	})
 	// The messages a read keeps are bounded; a day dropped is read again, by itself, if wanted.

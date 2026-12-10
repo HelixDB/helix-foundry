@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -112,6 +113,48 @@ func TestStripeSync(t *testing.T) {
 			t.Fatalf("rows = %v", sink.rows)
 		}
 	})
+}
+
+// Every top-level time an invoice or product carries reads as ISO 8601, as
+// created does, and an invoice's status transitions get columns of their own.
+func TestStripeTimestamps(t *testing.T) {
+	const at, iso = 1700000000, "2023-11-14T22:13:20.000Z"
+	invoices, _ := stripeObject("invoices")
+	invoice := normalizeStripe(invoices, map[string]any{
+		"id": "in_1", "object": "invoice", "created": float64(at), "effective_at": float64(at),
+		"next_payment_attempt": float64(at), "automatically_finalizes_at": float64(at), "due_date": nil,
+		"status_transitions": map[string]any{"finalized_at": float64(at), "paid_at": float64(at),
+			"marked_uncollectible_at": nil, "voided_at": nil},
+	})
+	for _, field := range []string{"created", "effective_at", "next_payment_attempt", "automatically_finalizes_at", "finalized_at", "paid_at"} {
+		if invoice[field] != iso {
+			t.Errorf("invoice %s = %v, want %s", field, invoice[field], iso)
+		}
+	}
+	for _, field := range []string{"due_date", "marked_uncollectible_at", "voided_at"} {
+		if v, set := invoice[field]; !set || v != nil {
+			t.Errorf("invoice %s = %v (set %v), want null", field, v, set)
+		}
+	}
+	if _, kept := invoice["status_transitions"].(map[string]any); !kept {
+		t.Errorf("status_transitions = %v, want it kept", invoice["status_transitions"])
+	}
+	// An invoice whose transitions are missing still has every column, null.
+	bare := normalizeStripe(invoices, map[string]any{"id": "in_2"})
+	for _, field := range stripeInvoiceTransitions {
+		if v, set := bare[field]; !set || v != nil {
+			t.Errorf("bare invoice %s = %v (set %v), want null", field, v, set)
+		}
+	}
+	products, _ := stripeObject("products")
+	product := normalizeStripe(products, map[string]any{"id": "prod_1", "created": float64(at), "updated": float64(at)})
+	if product["updated"] != iso || product["created"] != iso {
+		t.Errorf("product = %v, want created and updated as %s", product, iso)
+	}
+	// Only an invoice gets transition columns.
+	if _, set := product["paid_at"]; set {
+		t.Errorf("product = %v, want no paid_at", product)
+	}
 }
 
 func TestWorkOSSync(t *testing.T) {
@@ -271,6 +314,81 @@ func TestPostHogSync(t *testing.T) {
 		}
 		if sink.rows[0]["group_type"] != "company" || sink.rows[0]["name"] != "Acme" || sink.rows[1]["group_type"] != "group_3" {
 			t.Fatalf("rows = %v", sink.rows)
+		}
+	})
+	// group_type is part of the key, so a read that cannot name the types
+	// fails before writing a row rather than key every group group_<index>.
+	t.Run("fails groups whose types it cannot read", func(t *testing.T) {
+		noBackoff(t)
+		for name, tc := range map[string]struct {
+			statuses []int
+			want     string
+		}{
+			"a rate limit, retried":   {[]int{http.StatusTooManyRequests, http.StatusOK}, ""},
+			"an outage":               {[]int{http.StatusServiceUnavailable}, "PostHog returned HTTP 503 for its group types; Helix will retry"},
+			"a key without the scope": {[]int{http.StatusForbidden}, msgPostHogGroupRead},
+		} {
+			t.Run(name, func(t *testing.T) {
+				var mu sync.Mutex
+				calls := 0
+				url := routeServer(t, map[string]func(*http.Request) (int, string){
+					"/api/projects/7/query/": func(*http.Request) (int, string) {
+						return http.StatusOK, `{"results":[["2024-01-01","{}",0,"acme"]]}`
+					},
+					"/api/projects/7/groups_types/": func(*http.Request) (int, string) {
+						mu.Lock()
+						defer mu.Unlock()
+						status := tc.statuses[min(calls, len(tc.statuses)-1)]
+						calls++
+						if status != http.StatusOK {
+							return status, `{"detail":"no"}`
+						}
+						return status, `[{"group_type_index":0,"group_type":"company"}]`
+					},
+				})
+				sink := &rowSink{}
+				_, err := kindOf(t, catalogFor(url), "posthog").Sync(context.Background(), Source{Secret: "phx_abc", Settings: settings(30)}, Table{Name: "groups"}, sink)
+				if tc.want == "" {
+					if err != nil || len(sink.rows) != 1 || sink.rows[0]["group_type"] != "company" {
+						t.Fatalf("rows = %v, err = %v", sink.rows, err)
+					}
+					return
+				}
+				var refusedErr *RefusedError
+				if !errors.As(err, &refusedErr) || refusedErr.Message != tc.want || len(sink.rows) != 0 {
+					t.Fatalf("rows = %v, err = %v", sink.rows, err)
+				}
+			})
+		}
+	})
+	// PostHog's error code says what ran out, and the query its detail may
+	// quote stays out of the message.
+	t.Run("says PostHog's error code", func(t *testing.T) {
+		noBackoff(t)
+		for body, want := range map[string]string{
+			`{"type":"throttled_error","code":"api_queries_budget_exceeded","detail":"SELECT secret"}`: "this PostHog project has used up its hourly query budget; Helix will retry",
+			`{"type":"server_error","code":"query_timeout","detail":"SELECT secret"}`:                  "PostHog returned HTTP 429 (query_timeout)",
+			`{"code":"Not A Code","detail":"SELECT secret"}`:                                           "PostHog returned HTTP 429",
+		} {
+			url := routeServer(t, map[string]func(*http.Request) (int, string){
+				"/api/projects/7/query/": func(*http.Request) (int, string) { return http.StatusTooManyRequests, body },
+			})
+			_, err := kindOf(t, catalogFor(url), "posthog").Sync(context.Background(), Source{Secret: "phx_abc", Settings: settings(30)}, Table{Name: "persons"}, &rowSink{})
+			var refusedErr *RefusedError
+			if !errors.As(err, &refusedErr) || refusedErr.Message != want {
+				t.Fatalf("%s: Sync error = %v, want %q", body, err, want)
+			}
+		}
+	})
+	// A project without groups reads none, so a key without Group Read
+	// syncs it.
+	t.Run("reads no group types without groups", func(t *testing.T) {
+		url := routeServer(t, map[string]func(*http.Request) (int, string){
+			"/api/projects/7/query/": func(*http.Request) (int, string) { return http.StatusOK, `{"results":[]}` },
+		})
+		sink := &rowSink{}
+		if _, err := kindOf(t, catalogFor(url), "posthog").Sync(context.Background(), Source{Secret: "phx_abc", Settings: settings(30)}, Table{Name: "groups"}, sink); err != nil || len(sink.rows) != 0 {
+			t.Fatalf("rows = %v, err = %v", sink.rows, err)
 		}
 	})
 }

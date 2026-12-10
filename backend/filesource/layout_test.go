@@ -1,6 +1,7 @@
 package filesource
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,12 +79,58 @@ func TestLayoutDetails(t *testing.T) {
 		tables, _ := Layout("e2e/", "e2e", listed("t/_year=2026/a.csv"))
 		require.Equal(t, []string{"t"}, tableNames(tables))
 	})
+	// A table read without its archived files would lose their rows, so a
+	// table holding one is skipped whole, by name.
 	t.Run("archived", func(t *testing.T) {
-		objs := listed("archive/old.csv", "archive/new.csv")
-		objs[0].Archived = true
+		objs := listed("archive/2026-01.csv", "archive/2026-02.csv", "archive/2026-03.csv", "cold/a.csv", "warm/a.csv")
+		objs[0].Archived, objs[2].Archived, objs[3].Archived = true, true, true
 		tables, skipped := Layout("e2e/", "e2e", objs)
-		require.Equal(t, []string{"archive"}, tableNames(tables))
-		require.Equal(t, []Skipped{{"archive/old.csv", reasonArchived}}, skipped)
+		require.Equal(t, []string{"warm"}, tableNames(tables))
+		require.Equal(t, []Skipped{
+			{"archive", "2 files are archived in Glacier; restore them or choose a narrower folder"},
+			{"cold", "1 file is archived in Glacier; restore it or choose a narrower folder"},
+		}, skipped)
+	})
+	// Archiving a file never renames a table: names come from the keys
+	// alone, and an archived file blocks only its own family's table, so a
+	// readable table is never pruned for a file that was never in it.
+	t.Run("archiving a file never renames a table", func(t *testing.T) {
+		for _, c := range []struct {
+			keys     []string
+			archived []int
+			tables   []string
+			skipped  []string
+		}{
+			{[]string{"archive/old.csv", "archive/new.csv"}, []int{0}, []string{"archive/new"}, []string{"archive/old"}},
+			{[]string{"sales/orders-2026-01.csv", "sales/orders-2026-02.csv", "sales/legacy.csv"}, []int{2}, []string{"sales/orders"}, []string{"sales/legacy"}},
+			{[]string{"sales/orders-2026-01.csv", "sales/legacy.csv"}, []int{0}, []string{"sales/legacy"}, []string{"sales/orders"}},
+			{[]string{"cold/orders.csv", "cold/users.csv"}, []int{0, 1}, nil, []string{"cold/orders", "cold/users"}},
+			{[]string{"mixed/orders.csv", "mixed/users.csv", "mixed/legacy.csv"}, []int{2}, []string{"mixed/orders", "mixed/users"}, []string{"mixed/legacy"}},
+		} {
+			readable, _ := Layout("e2e/", "e2e", listed(c.keys...))
+			objs := listed(c.keys...)
+			for _, i := range c.archived {
+				objs[i].Archived = true
+			}
+			tables, skipped := Layout("e2e/", "e2e", objs)
+			require.Equal(t, c.tables, tableNames(tables), c.keys)
+			var names []string
+			for _, s := range skipped {
+				require.Equal(t, "1 file is archived in Glacier; restore it or choose a narrower folder", s.Reason, c.keys)
+				names = append(names, s.Name)
+			}
+			require.Equal(t, c.skipped, names, c.keys)
+			all := append(slices.Clone(c.tables), c.skipped...)
+			slices.Sort(all)
+			require.Equal(t, all, tableNames(readable), c.keys)
+		}
+	})
+	t.Run("an archived file of an unsupported type is skipped by key", func(t *testing.T) {
+		objs := listed("t/a.csv", "t/notes.xlsx")
+		objs[1].Archived = true
+		tables, skipped := Layout("e2e/", "e2e", objs)
+		require.Equal(t, []string{"t"}, tableNames(tables))
+		require.Equal(t, []Skipped{{"t/notes.xlsx", reasonUnsupported}}, skipped)
 	})
 	t.Run("hudi", func(t *testing.T) {
 		_, skipped := Layout("e2e/", "e2e", listed("h/.hoodie/hoodie.properties", "h/2026/a.parquet"))
