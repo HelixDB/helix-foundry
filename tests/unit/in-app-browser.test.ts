@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chromeIntent, inAppBrowser, safariLink } from "@/web/in-app-browser";
+import {
+  chromeIntent,
+  inAppBrowser,
+  isPhone,
+  safariLink,
+} from "@/web/in-app-browser";
 
 // Real User-Agents of apps' built-in browsers, and of browsers of their own,
 // which must never be told to leave.
@@ -241,4 +246,53 @@ describe("safariLink", () => {
       "x-safari-http://localhost:3000/login",
     );
   });
+});
+
+// The sign-in page asks a phone, and only a phone, for an email to remind
+// its visitor to try Foundry on a computer (src/web/remind.tsx).
+describe("isPhone", () => {
+  it.each([
+    ["X on iOS", IOS("Twitter for iPhone/10.5")],
+    [
+      "X on Android",
+      ANDROID("Pixel 7 Build/TQ3A.230805.001", " TwitterAndroid"),
+    ],
+    [
+      "Safari on an iPhone",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_1_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1.2 Mobile/15E148 Safari/604.1",
+    ],
+    [
+      "Chrome on an Android phone",
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    ],
+    [
+      "Firefox on an Android phone",
+      "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0",
+    ],
+  ])("is a phone: %s", (_, userAgent) => expect(isPhone(userAgent)).toBe(true));
+
+  it.each([
+    [
+      "Chrome on a Mac",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    ],
+    [
+      "Safari on an iPad, which says it is a Mac",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+    ],
+    [
+      "LinkedIn on an iPad, whose web view says Mobile",
+      "Mozilla/5.0 (iPad; CPU OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]/9.29.6406",
+    ],
+    [
+      "Chrome on an Android tablet",
+      "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    ],
+    [
+      "WeChat on Windows",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.138 Safari/537.36 NetType/WIFI MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090a13)",
+    ],
+  ])("is no phone: %s", (_, userAgent) =>
+    expect(isPhone(userAgent)).toBe(false),
+  );
 });

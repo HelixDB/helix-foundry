@@ -187,6 +187,14 @@ export type AnalyticsEvents = {
   };
   // Sign-in's "See it without an account": the stamp's public demo.
   demo_clicked: undefined;
+  // The sign-in page on a phone (./remind.tsx): a reminder to try Foundry on
+  // a computer set up (again: the address already had them), or why it
+  // wasn't, with the app whose built-in browser asked. Never the address.
+  reminder_requested: { again: boolean; in_app: InApp | "none" };
+  reminder_refused: {
+    reason: "invalid" | "rate_limit" | "error";
+    in_app: InApp | "none";
+  };
   // WorkOS emailed a code before it signs the address in (/login/verify):
   // shown, a code refused or not checked, and a right one.
   email_verification_shown: undefined;

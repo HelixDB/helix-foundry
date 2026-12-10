@@ -133,6 +133,76 @@
 .hf-gate-or + .hf-gate-body {
   margin-top: var(--hf-space-2);
 }
+/* The reminder to try Foundry on a computer, which a phone is asked before
+   its ways to sign in (remind.tsx): a card with its field and button on one
+   line, the consent under them once something is typed. */
+.hf-remind {
+  display: grid;
+  gap: 10px;
+  margin-top: var(--hf-space-3);
+  padding: 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+}
+.hf-remind-title {
+  margin: 0;
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.hf-remind-lead {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+  line-height: 1.5;
+}
+.hf-remind-row {
+  display: flex;
+  gap: 8px;
+}
+/* 16px, so iOS doesn't zoom the page into the field. No width of its own:
+   a field's default one (its size, 20 characters) would hold the row, and
+   the card, wider than a phone's column. */
+.hf-remind input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0 11px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: var(--hf-radius);
+  background: var(--hf-field);
+  color: var(--hf-text);
+  font: inherit;
+  font-size: 16px;
+}
+.hf-remind .hf-btn {
+  flex: none;
+}
+.hf-remind-note,
+.hf-remind-status {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.5;
+}
+/* Empty, it stays in the page (a live region must be there before what it
+   announces) and takes back the gap it would leave. */
+.hf-remind-status:empty {
+  margin-top: -10px;
+}
+.hf-remind-status:not([data-failed]) {
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+}
+.hf-remind-status[data-failed] {
+  color: var(--hf-danger-text);
+}
+.hf-remind .hf-gate-link {
+  justify-self: start;
+  font-size: var(--hf-text-sm);
+}
 .hf-provider-logo {
   flex: none;
   width: 16px;
