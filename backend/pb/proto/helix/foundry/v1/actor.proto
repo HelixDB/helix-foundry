@@ -24,6 +24,10 @@ message Actor {
   // authenticated with; set only for SOURCE_MCP and SOURCE_GRANTEE, and
   // then user_id is empty.
   string service_credential_id = 7;
+  // The front end lets this grantee send to the API sources its grants
+  // cover, and list them: a partner app's install whose token holds
+  // foundry.write. Set only for SOURCE_GRANTEE with service_credential_id.
+  bool sends_to_sources = 8;
 }
 
 // Source is the kind of caller an Actor is.

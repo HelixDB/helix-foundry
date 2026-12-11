@@ -23,10 +23,10 @@ const (
 	Workflows
 	// Sources admits a service credential's grantee calling for its own
 	// workspace on the API sources (connectors of kind events) its grants
-	// cover: it lists them and sends pieces to them. A front end sends a
-	// grantee on to such a method only where it lets it write to them: a
-	// partner app's install whose token holds foundry.write. A user's
-	// grantee, a restricted member, is refused.
+	// cover: it lists them and sends pieces to them. Its front end must say
+	// it lets the grantee write to them (ports.Actor.SendsToSources: a
+	// partner app's install whose token holds foundry.write); any other
+	// grantee, a restricted member's or a read-only key's, is refused.
 	Sources
 )
 

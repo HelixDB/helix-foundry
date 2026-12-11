@@ -230,12 +230,13 @@ func (s *Service) admit(ctx context.Context, g access.Grantee, rule access.Rule,
 	return context.WithValue(ctx, granteeLoadKey{}, load), nil
 }
 
-// admitSources checks a grantee's call to a Sources method: only a service credential's (a partner
-// app's install) is admitted, and a call naming a connector (a send) only to a live API source its
+// admitSources checks a grantee's call to a Sources method: only a service credential's whose front
+// end lets it write to API sources (Actor.SendsToSources: a partner app's install holding
+// foundry.write) is admitted, and a call naming a connector (a send) only to a live API source its
 // grants cover, which is NotFound otherwise, as a source it can't see is. A call naming none
 // (ListConnectors) is narrowed by its handler (sendableSources).
 func (s *Service) admitSources(ctx context.Context, g access.Grantee, req any) error {
-	if g.Principal.Kind != access.PrincipalServiceCredential {
+	if g.Principal.Kind != access.PrincipalServiceCredential || !actor(ctx).SendsToSources {
 		return errNotGranted
 	}
 	r, ok := req.(interface{ GetConnectorId() string })

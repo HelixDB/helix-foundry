@@ -63,9 +63,10 @@ const (
 	// is told so and never looks like a slow backend.
 	httpBodyTimeout = 10 * time.Second
 	httpMaxBody     = 64 << 10
-	// httpMaxPiecesBody bounds a send's body: the 1 MiB of data a send may hold, with room for its
-	// ids, times and JSON around them.
-	httpMaxPiecesBody = 1<<20 + 64<<10
+	// httpMaxPiecesBody bounds a send's body: the 1 MiB of data a send may hold, with room for the
+	// envelopes of 500 pieces (a 128-byte id, an occurred_at and their keys, about 200 bytes each)
+	// and the whitespace of pretty-printed data. events.Validate measures the data itself.
+	httpMaxPiecesBody = 1<<20 + 256<<10
 
 	// httpCallerRate is the requests a second one caller makes on one replica, and
 	// httpCallerBurst how many it may make at once after a pause. A host with one caller (a

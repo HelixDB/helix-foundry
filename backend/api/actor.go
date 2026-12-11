@@ -80,6 +80,9 @@ func checkActor(a ports.Actor) error {
 		return errors.New("the call's actor names a service credential where none may be")
 	}
 	if a.Source != ports.SourceGrantee {
+		if a.SendsToSources {
+			return errors.New("only a grantee sends to API sources by its grants")
+		}
 		return nil
 	}
 	readAny := a.QueryRead.All() || len(a.QueryRead.Projects()) > 0
@@ -91,6 +94,8 @@ func checkActor(a ports.Actor) error {
 		return errors.New("a grantee is exactly one user or service credential")
 	case a.EventSourceTokenID != "" || readAny || writeAny:
 		return errors.New("a grantee carries no query scope or send token")
+	case a.SendsToSources && a.ServiceCredentialID == "":
+		return errors.New("only a service credential's grantee sends to API sources")
 	}
 	return nil
 }
@@ -113,6 +118,7 @@ func actorToProto(a ports.Actor) *foundryv1.Actor {
 	return &foundryv1.Actor{
 		Source: actorSourceToProto[a.Source], UserId: a.UserID, EventSourceTokenId: a.EventSourceTokenID, WorkspaceId: a.WorkspaceID,
 		QueryRead: scopeToProto(a.QueryRead), QueryWrite: scopeToProto(a.QueryWrite), ServiceCredentialId: a.ServiceCredentialID,
+		SendsToSources: a.SendsToSources,
 	}
 }
 
@@ -125,6 +131,7 @@ func actorFromProto(pa *foundryv1.Actor) (ports.Actor, bool) {
 	return ports.Actor{
 		Source: source, UserID: pa.GetUserId(), EventSourceTokenID: pa.GetEventSourceTokenId(), WorkspaceID: pa.GetWorkspaceId(),
 		QueryRead: scopeFromProto(pa.GetQueryRead()), QueryWrite: scopeFromProto(pa.GetQueryWrite()), ServiceCredentialID: pa.GetServiceCredentialId(),
+		SendsToSources: pa.GetSendsToSources(),
 	}, true
 }
 

@@ -498,7 +498,7 @@ func (s *Service) sendFoundryEvents(ctx context.Context, req *foundryv1.SendFoun
 		return nil, status.Error(codes.PermissionDenied, "a send over HTTP needs a send token of this API source")
 	case caller.Source == ports.SourceGrantee && caller.ServiceCredentialID != "":
 		// A partner app's install, admitted only to an API source its grants cover (access.Sources).
-		if _, ok := access.GranteeFrom(ctx); !ok {
+		if _, ok := access.GranteeFrom(ctx); !ok || !caller.SendsToSources {
 			return nil, status.Error(codes.PermissionDenied, "only a person, or a send token of this API source, sends to it")
 		}
 	case caller.UserID == "":
