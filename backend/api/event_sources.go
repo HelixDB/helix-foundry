@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
@@ -445,6 +446,8 @@ func (s *Service) SendFoundryEvents(ctx context.Context, req *foundryv1.SendFoun
 		sender = "token:" + caller.EventSourceTokenID
 	case caller.UserID != "":
 		sender = "user:" + caller.UserID
+	case caller.ServiceCredentialID != "":
+		sender = "credential:" + caller.ServiceCredentialID
 	}
 	attrs := []any{"workspace", req.GetWorkspaceId(), "source", req.GetConnectorId(), "sender", sender, "via", via, "outcome", outcome,
 		"code", status.Code(err).String()}
@@ -493,6 +496,11 @@ func (s *Service) sendFoundryEvents(ctx context.Context, req *foundryv1.SendFoun
 		}
 	case caller.Source == ports.SourceEventSource:
 		return nil, status.Error(codes.PermissionDenied, "a send over HTTP needs a send token of this API source")
+	case caller.Source == ports.SourceGrantee && caller.ServiceCredentialID != "":
+		// A partner app's install, admitted only to an API source its grants cover (access.Sources).
+		if _, ok := access.GranteeFrom(ctx); !ok {
+			return nil, status.Error(codes.PermissionDenied, "only a person, or a send token of this API source, sends to it")
+		}
 	case caller.UserID == "":
 		return nil, status.Error(codes.PermissionDenied, "only a person, or a send token of this API source, sends to it")
 	}

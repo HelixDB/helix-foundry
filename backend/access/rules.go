@@ -21,13 +21,21 @@ const (
 	// handler narrows the runs it answers to those the grantee started,
 	// unless it holds all of the ontology's current load.
 	Workflows
+	// Sources admits a service credential's grantee calling for its own
+	// workspace on the API sources (connectors of kind events) its grants
+	// cover: it lists them and sends pieces to them. A front end sends a
+	// grantee on to such a method only where it lets it write to them: a
+	// partner app's install whose token holds foundry.write. A user's
+	// grantee, a restricted member, is refused.
+	Sources
 )
 
 // rules names every method of FoundryService and FoundryEventsService, so a
 // method added without a rule fails the package's tests. A grantee only
 // reads, asks and cancels its own questions, talks to Founder in its own
-// threads, starts and finishes its own workflow runs, and links and unlinks
-// its own Slack account: it changes nothing else.
+// threads, starts and finishes its own workflow runs, links and unlinks its
+// own Slack account, and, as a partner app's install, sends pieces to the API
+// sources it was given: it changes nothing else.
 var rules = map[string]Rule{
 	// Founder: a grantee talks to Founder in its own threads, from its
 	// restriction on; Founder only reads and asks for it (the turn's Reach),
@@ -162,8 +170,10 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_PutFoundryDataLayout_FullMethodName:                  Deny,
 
 	// Connectors, their syncs and sign-ins, and event sources.
-	foundryv1.FoundryService_ListConnectorKinds_FullMethodName:                    Deny,
-	foundryv1.FoundryService_ListConnectors_FullMethodName:                        Deny,
+	foundryv1.FoundryService_ListConnectorKinds_FullMethodName: Deny,
+	// A partner app's install lists the API sources it was given and sends
+	// to them (Sources); nothing else of a connector is a grantee's.
+	foundryv1.FoundryService_ListConnectors_FullMethodName:                        Sources,
 	foundryv1.FoundryService_GetConnector_FullMethodName:                          Deny,
 	foundryv1.FoundryService_TestConnector_FullMethodName:                         Deny,
 	foundryv1.FoundryService_CreateConnector_FullMethodName:                       Deny,
@@ -181,7 +191,7 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryEventSourceTokens_FullMethodName:          Deny,
 	foundryv1.FoundryService_ListFoundryEventBatches_FullMethodName:               Deny,
 	foundryv1.FoundryService_ListFoundryEventPieces_FullMethodName:                Deny,
-	foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName:               Deny,
+	foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName:               Sources,
 	foundryv1.FoundryEventsService_ValidateFoundryEventSourceToken_FullMethodName: Deny,
 	foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName:              Deny,
 
