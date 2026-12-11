@@ -1,0 +1,23 @@
+{
+  "name": "helix-foundry-zapier",
+  "version": "1.0.0",
+  "description": "Helix Foundry's Zapier integration: ask an ontology questions, send data to API sources, and start Zaps from answers, documents and loads.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=index.js --test-coverage-include='src/**' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 'test/*.test.js'",
+    "validate": "pnpm dlx zapier-platform-cli@19.3.0 validate --without-style"
+  },
+  "dependencies": {
+    "zapier-platform-core": "19.3.0"
+  },
+  "devDependencies": {
+    "nock": "15.0.6"
+  },
+  "packageManager": "pnpm@10.17.0"
+}
