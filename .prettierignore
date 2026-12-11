@@ -15,3 +15,5 @@ tests/unit/__fixtures__/event-render
 backend
 # The helper's build
 agent-host/dist
+# The Zapier app's build
+integrations/zapier/build
