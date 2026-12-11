@@ -1,6 +1,6 @@
 "use strict";
 
-const { randomUUID } = require("crypto");
+const { createHash } = require("crypto");
 const { apiUrl } = require("../api");
 
 // A piece's id: 1 to 128 printable ASCII characters without spaces.
@@ -65,8 +65,13 @@ const perform = async (z, bundle) => {
   const response = await z.request({
     url: apiUrl(`/v1/sources/${encodeURIComponent(source)}/pieces`),
     method: "POST",
+    // The key is the piece itself: Zapier's replay of a step whose answer was
+    // lost sends the same key, which the API answers with the first send. A
+    // later run sending the same piece again changes nothing either way.
     headers: {
-      "Idempotency-Key": randomUUID(),
+      "Idempotency-Key": createHash("sha256")
+        .update(`${source}\u0000${JSON.stringify(piece)}`)
+        .digest("hex"),
       "Content-Type": "application/json",
     },
     body: { pieces: [piece] },

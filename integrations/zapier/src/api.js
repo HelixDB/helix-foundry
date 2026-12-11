@@ -64,7 +64,10 @@ const handleErrors = (response, z) => {
       403,
     );
   }
-  if (response.status === 503) {
+  // A read that found Foundry unavailable is retried. A write isn't: its
+  // answer may have been lost after it was taken, and Zapier's replay of the
+  // step would send it again under a new key.
+  if (response.status === 503 && response.request.method === "GET") {
     throw new z.errors.ThrottledError(message, 30);
   }
   const suffix = requestId ? ` (request ${requestId})` : "";

@@ -169,6 +169,26 @@ test("the connection test lists the ontologies", async () => {
   assert.equal(got.ontologies[0].id, "o1");
 });
 
+test("a connection approved only to send tests on its API sources", async () => {
+  nock(API)
+    .get("/v1/sources")
+    .reply(200, { content_trust: "untrusted_data", sources: [] });
+  const b = bundle();
+  b.authData.scope = "foundry.write";
+  const got = await appTester(auth.test, b);
+  assert.deepEqual(got.sources, []);
+});
+
+test("a connection that may ask tests on its ontologies", async () => {
+  nock(API)
+    .get("/v1/ontologies")
+    .reply(200, { content_trust: "untrusted_data", ontologies: [] });
+  const b = bundle();
+  b.authData.scope = "foundry.ask foundry.write";
+  const got = await appTester(auth.test, b);
+  assert.deepEqual(got.ontologies, []);
+});
+
 test("the connection is labelled by its workspace", () => {
   const label = (b) => auth.connectionLabel(null, b);
   assert.equal(

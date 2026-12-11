@@ -3,6 +3,7 @@
 const { API, App, appTester, bundle, nock } = require("./setup");
 const { test, afterEach, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const clock = require("../src/clock");
 
 const real = { ...clock };
@@ -112,6 +113,54 @@ test("a question still pending once no whole wait fits is returned pending", asy
   assert.deepEqual(slept, []);
 });
 
+test("no read again when its pause and a whole wait no longer fit", async () => {
+  nock(API)
+    .post("/v1/ontologies/ont_1/ask")
+    .reply(() => {
+      now = 2500; // 2.5 s + a 1 s pause + a 25 s wait is past the budget
+      return [
+        202,
+        question("running", false),
+        { Location: "/v1/ontologies/ont_1/questions/q1", "Retry-After": "1" },
+      ];
+    });
+  const got = await ask({ ontology_id: "ont_1", question: "Who renews?" });
+  assert.equal(got.status, "running");
+  assert.deepEqual(slept, []);
+});
+
+test("a replayed send uses the same key, so the API answers with the first send", async () => {
+  const keys = [];
+  nock(API, {
+    reqheaders: { "idempotency-key": (key) => keys.push(key) > 0 },
+  })
+    .post("/v1/sources/src_1/pieces")
+    .times(2)
+    .reply(200, sent);
+  const input = { source_id: "src_1", piece_id: "p1", data: { a: "1" } };
+  await send(input);
+  await send(input);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  assert.match(keys[0], /^[0-9a-f]{64}$/);
+});
+
+test("a send Foundry couldn't take is an error, not replayed under a new key", async () => {
+  nock(API)
+    .post("/v1/sources/src_1/pieces")
+    .reply(503, {
+      error: { code: "backend_unavailable", message: "busy", request_id: "r" },
+    });
+  await assert.rejects(
+    send({ source_id: "src_1", piece_id: "p1", data: { a: "1" } }),
+    (err) => {
+      assert.notEqual(err.name, "ThrottledError");
+      assert.equal(JSON.parse(err.message).code, "backend_unavailable");
+      return true;
+    },
+  );
+});
+
 test("a 202 without a Location is returned as it is", async () => {
   nock(API)
     .post("/v1/ontologies/ont_1/ask")
@@ -174,7 +223,15 @@ const sent = {
 };
 
 test("send_data sends one piece from the JSON and the key-value fields", async () => {
-  nock(API, { reqheaders: { "idempotency-key": (v) => UUID.test(v) } })
+  const piece = {
+    id: "deal-1",
+    occurred_at: "2026-12-01T09:00:00Z",
+    data: { amount: 120, nested: { a: [1] }, stage: "won" },
+  };
+  const key = createHash("sha256")
+    .update(`src_1\u0000${JSON.stringify(piece)}`)
+    .digest("hex");
+  nock(API, { reqheaders: { "idempotency-key": key } })
     .post("/v1/sources/src_1/pieces", {
       pieces: [
         {

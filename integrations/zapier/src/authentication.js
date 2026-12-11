@@ -73,9 +73,17 @@ const refreshAccessToken = (z, bundle) =>
     true,
   );
 
-/** The test: the workspace's ontologies this connection may read. */
-const test = async (z) => {
-  const response = await z.request({ url: apiUrl("/v1/ontologies") });
+/**
+ * The test: the workspace's ontologies this connection may read, or, for a
+ * connection approved only to send data, the API sources it may send to.
+ */
+const test = async (z, bundle) => {
+  const scopes = String(bundle.authData.scope || SCOPES).split(" ");
+  const reads =
+    scopes.includes("foundry.read") || scopes.includes("foundry.ask");
+  const response = await z.request({
+    url: apiUrl(reads ? "/v1/ontologies" : "/v1/sources"),
+  });
   return response.data;
 };
 

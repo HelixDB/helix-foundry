@@ -23,8 +23,9 @@ const perform = async (z, bundle) => {
   let response = await z.request({
     url: apiUrl(`/v1/ontologies/${ontology}/ask`),
     method: "POST",
-    // A new key for each run: a retry of the same request inside the API
-    // client reuses it, so it never asks twice.
+    // A new key for each run: asking the same words again in a later run is
+    // a new question, with a new answer. A 503 here is not replayed
+    // (api.js), so an ask taken before its answer was lost isn't asked twice.
     headers: {
       "Idempotency-Key": randomUUID(),
       "Content-Type": "application/json",
@@ -37,14 +38,14 @@ const perform = async (z, bundle) => {
     },
   });
   let location = response.headers.get("location");
+  const pause = () => 1000 * (Number(response.headers.get("retry-after")) || 1);
+  // Another read only while its pause and a whole wait still fit.
   while (
     response.status === 202 &&
     location &&
-    clock.now() - started + SERVER_WAIT_MS <= ACTION_BUDGET_MS
+    clock.now() - started + pause() + SERVER_WAIT_MS <= ACTION_BUDGET_MS
   ) {
-    await clock.sleep(
-      1000 * (Number(response.headers.get("retry-after")) || 1),
-    );
+    await clock.sleep(pause());
     response = await z.request({ url: apiUrl(location) });
     location = response.headers.get("location") || location;
   }
