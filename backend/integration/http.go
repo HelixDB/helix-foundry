@@ -36,6 +36,8 @@ const (
 	HTTPAskTool            = "helix_foundry_http_ask"
 	HTTPListQuestionsTool  = "helix_foundry_http_list_questions"
 	HTTPGetQuestionTool    = "helix_foundry_http_get_question"
+	HTTPListSourcesTool    = "helix_foundry_http_list_sources"
+	HTTPSendPiecesTool     = "helix_foundry_http_send_pieces"
 )
 
 // The scopes a hosted partner app's OAuth token may hold (partnerOAuth in the contract). A host
@@ -46,6 +48,8 @@ const (
 	HTTPScopeRead = "foundry.read"
 	// HTTPScopeAsk asks questions and reads them, and finds the ontologies to ask.
 	HTTPScopeAsk = "foundry.ask"
+	// HTTPScopeWrite lists the API sources an install was given and sends pieces to them.
+	HTTPScopeWrite = "foundry.write"
 )
 
 const (
@@ -59,6 +63,10 @@ const (
 	// is told so and never looks like a slow backend.
 	httpBodyTimeout = 10 * time.Second
 	httpMaxBody     = 64 << 10
+	// httpMaxPiecesBody bounds a send's body: the 1 MiB of data a send may hold, with room for the
+	// envelopes of 500 pieces (a 128-byte id, an occurred_at and their keys, about 200 bytes each)
+	// and the whitespace of pretty-printed data. events.Validate measures the data itself.
+	httpMaxPiecesBody = 1<<20 + 256<<10
 
 	// httpCallerRate is the requests a second one caller makes on one replica, and
 	// httpCallerBurst how many it may make at once after a pause. A host with one caller (a
@@ -184,8 +192,9 @@ type httpRoute struct {
 	serve                 func(httpRequest) (body any, pending string, err error)
 }
 
-// httpRoutes is the API: every route reads, except ask, which asks. Each calls the Service
-// method its MCP tool calls, with the same authorization, and answers with the same JSON.
+// httpRoutes is the API: every route reads, except ask, which asks, and a send to an API source,
+// which writes it. Each calls the Service method its MCP tool calls, with the same authorization,
+// and answers with the same JSON.
 var httpRoutes = []httpRoute{
 	{method: http.MethodGet, pattern: "/v1/ontologies", tool: HTTPListOntologiesTool, query: []string{"page_token"}, scopes: []string{HTTPScopeRead, HTTPScopeAsk},
 		serve: func(q httpRequest) (any, string, error) {
@@ -207,7 +216,7 @@ var httpRoutes = []httpRoute{
 	{method: http.MethodPost, pattern: "/v1/ontologies/{ontologyId}/reads", tool: HTTPReadTool, scopes: []string{HTTPScopeRead},
 		serve: func(q httpRequest) (any, string, error) {
 			var body httpReads
-			if err := q.body(&body, "expected a JSON object containing reads"); err != nil {
+			if err := q.body(&body, httpMaxBody, "expected a JSON object containing reads"); err != nil {
 				return nil, "", err
 			}
 			if len(body.Reads) == 0 {
@@ -246,13 +255,12 @@ var httpRoutes = []httpRoute{
 	{method: http.MethodPost, pattern: "/v1/ontologies/{ontologyId}/ask", tool: HTTPAskTool, scopes: []string{HTTPScopeAsk},
 		serve: func(q httpRequest) (any, string, error) {
 			var body httpQuestion
-			if err := q.body(&body, "expected a JSON object containing question"); err != nil {
+			if err := q.body(&body, httpMaxBody, "expected a JSON object containing question"); err != nil {
 				return nil, "", err
 			}
-			// gRPC can't marshal a string that isn't UTF-8, and headers may hold any byte above 0x7f.
-			key := q.r.Header.Get("Idempotency-Key")
-			if key == "" || len(key) > 64 || !utf8.ValidString(key) {
-				return nil, "", invalidHTTPRequest("Idempotency-Key is required, at most 64 bytes of UTF-8")
+			key, err := q.idempotencyKey()
+			if err != nil {
+				return nil, "", err
 			}
 			out, _, err := q.Service.AskFoundryQuestion(q.Context, q.Identity, q.call, AskFoundryInput{
 				OntologyInput: q.ontology(), Question: body.Question, ClientToken: httpClientToken(q.Caller, key), ValidAt: body.ValidAt,
@@ -272,6 +280,33 @@ var httpRoutes = []httpRoute{
 				OntologyInput: q.ontology(), QuestionID: q.r.PathValue("questionId"),
 			})
 			return out, q.pending(out), err
+		}},
+	{method: http.MethodGet, pattern: "/v1/sources", tool: HTTPListSourcesTool, scopes: []string{HTTPScopeWrite},
+		serve: func(q httpRequest) (any, string, error) {
+			out, _, err := q.Service.ListFoundrySendSources(q.Context, q.Identity, q.call, FoundryWorkspaceInput{WorkspaceID: q.WorkspaceID})
+			return out, "", err
+		}},
+	{method: http.MethodPost, pattern: "/v1/sources/{sourceId}/pieces", tool: HTTPSendPiecesTool, scopes: []string{HTTPScopeWrite},
+		serve: func(q httpRequest) (any, string, error) {
+			var body httpPieces
+			if err := q.body(&body, httpMaxPiecesBody, "expected a JSON object containing pieces"); err != nil {
+				return nil, "", err
+			}
+			key, err := q.idempotencyKey()
+			if err != nil {
+				return nil, "", err
+			}
+			input := SendPiecesInput{WorkspaceID: q.WorkspaceID, EventSourceID: q.r.PathValue("sourceId"), ClientToken: httpClientToken(q.Caller, key),
+				Pieces: make([]SendPieceInput, len(body.Pieces))}
+			for i, p := range body.Pieces {
+				// The backend reads data byte for byte, as an MCP client's data_json; only an object is a piece.
+				if !strings.HasPrefix(strings.TrimLeft(string(p.Data), " \t\r\n"), "{") {
+					return nil, "", invalidHTTPRequest("pieces[" + strconv.Itoa(i) + "].data must be a JSON object")
+				}
+				input.Pieces[i] = SendPieceInput{ID: p.ID, OccurredAt: p.OccurredAt, DataJSON: string(p.Data)}
+			}
+			out, _, err := q.Service.SendFoundryPieces(q.Context, q.Identity, q.call, input)
+			return out, "", err
 		}},
 }
 
@@ -296,6 +331,16 @@ func (q httpRequest) pending(out FoundryQuestionOutput) string {
 	return "/v1/ontologies/" + url.PathEscape(q.r.PathValue("ontologyId")) + "/questions/" + url.PathEscape(out.ID)
 }
 
+// idempotencyKey is the request's Idempotency-Key, which a route that writes requires: gRPC can't
+// marshal a string that isn't UTF-8, and headers may hold any byte above 0x7f.
+func (q httpRequest) idempotencyKey() (string, error) {
+	key := q.r.Header.Get("Idempotency-Key")
+	if key == "" || len(key) > 64 || !utf8.ValidString(key) {
+		return "", invalidHTTPRequest("Idempotency-Key is required, at most 64 bytes of UTF-8")
+	}
+	return key, nil
+}
+
 // bool reads a query parameter that is true, false or absent (false).
 func (q httpRequest) bool(name string) (bool, error) {
 	switch value := q.r.URL.Query().Get(name); value {
@@ -313,6 +358,18 @@ type httpReads struct {
 	Reads   []map[string]any `json:"reads"`
 	LoadID  string           `json:"load_id"`
 	ValidAt string           `json:"valid_at"`
+}
+
+// httpPieces is a send's body: 1 to 500 pieces, each with its id, optionally when it happened
+// (RFC 3339), and its data, one JSON object kept as sent.
+type httpPieces struct {
+	Pieces []httpPiece `json:"pieces"`
+}
+
+type httpPiece struct {
+	ID         string          `json:"id"`
+	OccurredAt string          `json:"occurred_at"`
+	Data       json.RawMessage `json:"data"`
 }
 
 func NewHTTPHandler(resolve ResolveHTTP) http.Handler {
@@ -518,7 +575,7 @@ func invalidHTTPRequest(message string) error {
 // deadline also bounds the read of what a handler left of the body, which net/http makes before
 // it writes the response, with no end of its own if the client stalls. A host whose writer has
 // no read deadlines leaves all of this to its server's own timeouts.
-func (q httpRequest) body(into any, invalid string) error {
+func (q httpRequest) body(into any, limit int64, invalid string) error {
 	r := q.r
 	mediaType, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaErr != nil || mediaType != "application/json" {
@@ -530,7 +587,7 @@ func (q httpRequest) body(into any, invalid string) error {
 		deadline = end
 	}
 	_ = http.NewResponseController(q.w).SetReadDeadline(deadline)
-	decoder := json.NewDecoder(http.MaxBytesReader(q.w, r.Body, httpMaxBody))
+	decoder := json.NewDecoder(http.MaxBytesReader(q.w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	// A read's key or condition may be an integer past 2^53, which a float64 would round.
 	decoder.UseNumber()

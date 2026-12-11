@@ -14,6 +14,7 @@ export default tseslint.config(
       "test-results/**",
       "next-env.d.ts",
       "agent-host/dist/**",
+      "integrations/zapier/build/**",
     ],
   },
   js.configs.recommended,
@@ -35,5 +36,23 @@ export default tseslint.config(
       "@next/next/no-html-link-for-pages": "off",
       "@next/next/no-img-element": "off",
     },
+  },
+  {
+    // The Zapier app (integrations/zapier) is CommonJS, as Zapier's runtime loads it.
+    files: ["integrations/zapier/**/*.js"],
+    languageOptions: {
+      sourceType: "commonjs",
+      globals: {
+        Buffer: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        console: "readonly",
+        module: "writable",
+        process: "readonly",
+        require: "readonly",
+        setTimeout: "readonly",
+      },
+    },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
   },
 );

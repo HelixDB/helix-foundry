@@ -55,7 +55,7 @@ import { manages } from "./workspaces";
 type Knobs = { partnerAppsAvailable?: boolean; partnerAppInstalled?: boolean };
 const knobs = config as typeof config & Knobs;
 
-const SCOPES = ["foundry.read", "foundry.ask"] as const;
+const SCOPES = ["foundry.read", "foundry.ask", "foundry.write"] as const;
 type Scope = (typeof SCOPES)[number];
 
 type App = PublicPartnerApp & {

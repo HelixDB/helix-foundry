@@ -57,9 +57,10 @@ func TestUnknownMethodsDeny(t *testing.T) {
 
 // A grantee only ever reads, apart from asking and cancelling its own
 // questions, talking to Founder in its own threads, linking its own Slack
-// account, and starting and finishing its own workflow runs: no other method
-// whose name says it writes admits one, the runs need the Workflows
-// permission, and Founder's cards stay refused.
+// account, starting and finishing its own workflow runs, and a partner app's
+// install sending to its API sources: no other method whose name says it
+// writes admits one, the runs need the Workflows permission, sending needs
+// Sources, and Founder's cards stay refused.
 func TestGranteesNeverWrite(t *testing.T) {
 	writes := []string{"Create", "Update", "Delete", "Set", "Settle", "Put", "Move", "Revise", "Generate", "Sync", "Test", "Complete",
 		"Revoke", "Stop", "Resume", "Detect", "Send", "Validate", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss"}
@@ -67,10 +68,11 @@ func TestGranteesNeverWrite(t *testing.T) {
 	threads := []string{foundryv1.FoundryService_SendFoundryAgentMessage_FullMethodName, foundryv1.FoundryService_DeleteFoundryAgentThread_FullMethodName,
 		// Its own Slack account.
 		foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName, foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName}
+	sends := []string{foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName}
 	for _, m := range methods() {
 		name := m[strings.LastIndex(m, "/")+1:]
 		for _, w := range writes {
-			if strings.HasPrefix(name, w) && access.GranteeAdmits(m) && !slices.Contains(runs, m) && !slices.Contains(threads, m) {
+			if strings.HasPrefix(name, w) && access.GranteeAdmits(m) && !slices.Contains(runs, m) && !slices.Contains(threads, m) && !slices.Contains(sends, m) {
 				t.Errorf("%s admits a grantee", m)
 			}
 		}
@@ -83,6 +85,17 @@ func TestGranteesNeverWrite(t *testing.T) {
 	for _, m := range runs {
 		if access.RuleOf(m) != access.Workflows {
 			t.Errorf("%s: rule %v, want Workflows", m, access.RuleOf(m))
+		}
+	}
+	// Sources admits exactly listing connectors (narrowed to the API sources given) and sending
+	// to them, and never a Reader, which changes nothing.
+	for _, m := range methods() {
+		want := slices.Contains(sends, m) || m == foundryv1.FoundryService_ListConnectors_FullMethodName
+		if got := access.RuleOf(m) == access.Sources; got != want {
+			t.Errorf("%s: Sources is %v, want %v", m, got, want)
+		}
+		if access.RuleOf(m) == access.Sources && access.ReaderAdmits(m) {
+			t.Errorf("%s admits a Reader", m)
 		}
 	}
 }

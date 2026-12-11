@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -178,6 +179,14 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 	list, err := s.deps.DB.ListConnectors(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list connectors: %v", err)
+	}
+	// A grantee (a partner app's install, access.Sources) lists only the API sources it may send to.
+	if g, ok := access.GranteeFrom(ctx); ok {
+		sources, err := s.sendableSources(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		list = slices.DeleteFunc(list, func(c *foundrymodel.Connector) bool { return !sources[c.ID] })
 	}
 	resp := &foundryv1.ListConnectorsResponse{}
 	for _, c := range list {

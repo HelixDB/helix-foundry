@@ -408,7 +408,7 @@ func TestGranteeRulesReadTheirRequest(t *testing.T) {
 				t.Errorf("%s admits a grantee to an ontology it doesn't name", m.Name())
 			}
 			fallthrough
-		case access.Workspace:
+		case access.Workspace, access.Sources:
 			if fields.ByName("workspace_id") == nil {
 				t.Errorf("%s admits a grantee to a workspace it doesn't name", m.Name())
 			}
