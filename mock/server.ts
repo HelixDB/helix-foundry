@@ -25,9 +25,11 @@ import {
   slackLinkToken,
 } from "./routes/slack";
 import { slackFeedPost } from "./routes/data";
+import { handleTeam, teamPrincipal } from "./routes/team";
 import {
   LOCAL_TOKEN,
   SEED_EMAIL,
+  TEAM_MODE,
   applyConfig,
   config,
   db,
@@ -42,7 +44,10 @@ import { handleWorkos } from "./workos";
 // WorkOS endpoints AuthKit uses and a fake sign-in page. `pnpm dev:mock` and
 // `pnpm e2e` run it; it is never deployed.
 //
-// With MOCK_LOCAL_TOKEN it is a local build's API instead (mock/state.ts).
+// With MOCK_LOCAL_TOKEN it is a local build's API instead (mock/state.ts),
+// and with MOCK_TEAM too a team install's: its sign-in endpoints
+// (/v1/team/*), its identity provider's page (/mock/oidc/authorize) and its
+// people's routes (./routes/team.ts).
 //
 // Test hooks: POST /__mock/reset, GET /__mock/stats, and POST /__mock/config
 // with { refuseLocalToken, accessTokenTtlSeconds, allowedRegions, checkoutCardOnFile,
@@ -160,6 +165,9 @@ function readBody(req: IncomingMessage): Promise<string> {
 async function principal(req: IncomingMessage): Promise<Principal | null> {
   const [scheme, token] = (req.headers.authorization || "").split(" ");
   if (scheme !== "Bearer" || !token) return null;
+  // A team install's people call with their sessions; the site token is no
+  // one's.
+  if (TEAM_MODE) return teamPrincipal(token);
   if (LOCAL_TOKEN) {
     const owner = [...db.users.values()].find((u) => u.email === SEED_EMAIL);
     return token === LOCAL_TOKEN && !config.refuseLocalToken && owner
@@ -374,6 +382,7 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify({ stats, config }));
       return;
     }
+    if (handleTeam(req, res, url, raw)) return;
     if (await handleWorkos(req, res, url, raw)) return;
     if (handleBillingPage(req, res, url, raw)) return;
     if (handleConnectPage(req, res, url, raw)) return;

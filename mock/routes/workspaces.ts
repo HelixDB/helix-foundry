@@ -10,6 +10,7 @@ import type {
 } from "../../src/shared/wfe";
 import { fail, id, now, ok, type MockRoute } from "../http";
 import {
+  TEAM_MODE,
   config,
   db,
   displayName,
@@ -18,6 +19,7 @@ import {
   onReset,
   type Membership,
 } from "../state";
+import { teamInvite } from "./team";
 
 // The caller's workspaces, their members and invitations, as the WFE serves
 // them, with the Helix backend's slug and invitation rules.
@@ -214,6 +216,8 @@ export const workspaceRoutes: MockRoute[] = [
     method: "POST",
     path: "/v1/workspaces",
     handle: ({ body, principal: { user } }) => {
+      if (TEAM_MODE)
+        return fail("FAILED_PRECONDITION", "this install has one workspace");
       const req = (body || {}) as Partial<CreateWorkspaceRequest>;
       const slug = (req.slug || "").trim().toLowerCase();
       const problem = slugProblem(slug);
@@ -286,6 +290,12 @@ export const workspaceRoutes: MockRoute[] = [
     handle: ({ params, body, principal: { user } }) => {
       const m = membership(params.workspaceId!, user.id);
       if (isReply(m)) return m;
+      // A team install sends no email: a role given to an email.
+      if (TEAM_MODE)
+        return teamInvite(
+          m,
+          (body || {}) as Partial<InviteWorkspaceMemberRequest>,
+        );
       if (!manages(m)) return fail("PERMISSION_DENIED", "permission denied");
       const req = (body || {}) as Partial<InviteWorkspaceMemberRequest>;
       const email = (req.email || "").trim().toLowerCase();
