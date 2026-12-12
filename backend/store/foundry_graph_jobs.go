@@ -554,7 +554,8 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 		if outcome.Error != "" {
 			job.Error = &outcome.Error
 		}
-		if err := tx.endFoundryLoadWork(ctx, o, job, outcome); err != nil {
+		replacedID, err := tx.endFoundryLoadWork(ctx, o, job, outcome)
+		if err != nil {
 			return err
 		}
 		// A resend sends only what its load holds: uploads that came during
@@ -600,37 +601,38 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 		// would follow itself.
 		unread := job.Kind != model.FoundryGraphJobResend || outcome.Status == model.FoundryGraphJobSucceeded ||
 			o.CurrentLoadID == nil || *o.CurrentLoadID != job.LoadID
-		return tx.queueAfterFoundryGraphJob(ctx, o, outcome.Next, unread)
+		return tx.queueAfterFoundryGraphJob(ctx, o, outcome.Next, unread, replacedID)
 	})
 	return finish, err
 }
 
 // endFoundryLoadWork records on its load what an ended job did, as outcome
-// says, and keeps o in step. A load job's load leaves writing once, at its
-// first end: a later end of the same job, merged meanwhile, changes nothing;
-// its People enrichment step, if still preparing or queued, ends with it.
-// The caller holds the ontology's lock.
+// says, keeps o in step, and returns the current load it replaced, if any. A
+// load job's load leaves writing once, at its first end: a later end of the
+// same job, merged meanwhile, changes nothing; its People enrichment step, if
+// still preparing or queued, ends with it. The caller holds the ontology's
+// lock.
 func (s *mysqlDB) endFoundryLoadWork(ctx context.Context, o *model.FoundryOntology, job *model.FoundryGraphJob,
-	outcome model.FoundryGraphJobOutcome) error {
+	outcome model.FoundryGraphJobOutcome) (string, error) {
 	// held are the sets with an allowance the job's budget stop left
 	// unfinished; modelUnread says the model, not a budget, left documents
 	// unread.
 	status, ingestDone, held, modelUnread := outcome.Status, outcome.IngestDone, outcome.HeldSets, outcome.ModelUnread
 	switch job.Kind {
 	case model.FoundryGraphJobExtract:
-		return s.completeFoundryLoad(ctx, job.LoadID, status)
+		return "", s.completeFoundryLoad(ctx, job.LoadID, status)
 	case model.FoundryGraphJobApply:
 		// What the apply brought the load's tables up to is what it pinned.
 		if !ingestDone {
-			return nil
+			return "", nil
 		}
 		if err := s.recordFoundryLoadSources(ctx, job.LoadID, job.Sources); err != nil {
-			return err
+			return "", err
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET applied_at=NOW(6) WHERE id=?`, job.LoadID); err != nil {
-			return err
+			return "", err
 		}
-		return s.completeFoundryLoad(ctx, job.LoadID, status)
+		return "", s.completeFoundryLoad(ctx, job.LoadID, status)
 	case model.FoundryGraphJobLoad:
 		// No attempt comes back to a step its job left preparing or queued:
 		// it ends with the job (cancelled if consent was withdrawn), so the
@@ -638,7 +640,7 @@ func (s *mysqlDB) endFoundryLoadWork(ctx context.Context, o *model.FoundryOntolo
 		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_load_enrichments
 SET status=IF(cancel_requested, 'cancelled', 'failed'), ended_at=NOW(6) WHERE load_id=? AND status IN ('preparing', 'queued')`,
 			job.LoadID); err != nil {
-			return err
+			return "", err
 		}
 		load := map[model.FoundryGraphJobStatus]model.FoundryLoadStatus{
 			model.FoundryGraphJobSucceeded:       model.FoundryLoadReady,
@@ -648,22 +650,22 @@ SET status=IF(cancel_requested, 'cancelled', 'failed'), ended_at=NOW(6) WHERE lo
 		res, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status=?, finished_at=NOW(6) WHERE id=? AND status='writing'`,
 			string(load), job.LoadID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
-			return err
+			return "", err
 		}
 		if o.DeletedAt != nil || load == model.FoundryLoadFailed {
-			return nil
+			return "", nil
 		}
 		if err := s.recordFoundryLoadSources(ctx, job.LoadID, job.Sources); err != nil {
-			return err
+			return "", err
 		}
 		var origin string
 		var refreshes sql.NullString
 		if err := s.db.QueryRowContext(ctx, `SELECT origin, refreshes_load_id FROM foundry_loads WHERE id=?`, job.LoadID).
 			Scan(&origin, &refreshes); err != nil {
-			return err
+			return "", err
 		}
 		replaced := o.CurrentLoadID
 		refresh := origin == string(model.FoundryLoadByRefresh)
@@ -689,7 +691,7 @@ SET status=IF(cancel_requested, 'cancelled', 'failed'), ended_at=NOW(6) WHERE lo
     AND NOT EXISTS (SELECT 1 FROM foundry_load_extractions e WHERE e.load_id=? AND e.document_id=p.document_id
                     AND e.status IN ('extracted', 'duplicate', 'out_of_scope')))`,
 				job.LoadID, refreshes.String, job.LoadID).Scan(&missing); err != nil {
-				return err
+				return "", err
 			}
 			becomesCurrent = !missing
 			if becomesCurrent && len(held) > 0 {
@@ -706,57 +708,60 @@ SET status=IF(cancel_requested, 'cancelled', 'failed'), ended_at=NOW(6) WHERE lo
     AND NOT EXISTS (SELECT 1 FROM foundry_load_extractions e WHERE e.load_id=? AND e.document_id=p.document_id
                     AND e.status IN ('extracted', 'duplicate', 'out_of_scope')))`,
 					append(toAnySlice(held), refreshes.String, job.LoadID)...).Scan(&dropped); err != nil {
-					return err
+					return "", err
 				}
 				if dropped {
 					_, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id=?`, job.LoadID)
-					return err
+					return "", err
 				}
 			}
 		}
 		if !becomesCurrent {
-			return nil
+			return "", nil
 		}
 		if refresh && !refreshesCurrent {
 			// Someone moved the current load meanwhile.
 			_, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id=?`, job.LoadID)
-			return err
+			return "", err
 		}
 		was := o.CurrentLoadID
 		if err := s.makeFoundryLoadCurrent(ctx, o, job.LoadID); err != nil {
-			return err
+			return "", err
 		}
+		var replacedID string
 		// A move in place the load it replaces made, or had under way, from
 		// this load's version follows it (a rebuild queued before the move).
 		if was != nil && *was != job.LoadID {
 			if err := s.carryFoundryHealFills(ctx, o.ID, *was, job.LoadID); err != nil {
-				return err
+				return "", err
 			}
+			replacedID = *was
 		}
 		// A refresh that replaced a refresh deletes it now, so refreshes never crowd out a customer's loads.
 		if refresh && replaced != nil {
 			if _, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting'
 WHERE id=? AND origin='refresh' AND status IN ('ready', 'partial')`, *replaced); err != nil {
-				return err
+				return "", err
 			}
 		}
+		return replacedID, nil
 	case model.FoundryGraphJobResend:
 		// One that didn't succeed leaves no approval waiting for it.
 		if status != model.FoundryGraphJobSucceeded {
-			return s.failFoundryResends(ctx, job, outcome.MoveSent)
+			return "", s.failFoundryResends(ctx, job, outcome.MoveSent)
 		}
 	case model.FoundryGraphJobDelete:
 		if status == model.FoundryGraphJobFailed {
 			_, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='delete_failed' WHERE id=? AND status='deleting'`, job.LoadID)
-			return err
+			return "", err
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleted', deleted_at=NOW(6) WHERE id=? AND status='deleting'`,
 			job.LoadID); err != nil {
-			return err
+			return "", err
 		}
-		return s.dropFoundryLoadRows(ctx, job.LoadID)
+		return "", s.dropFoundryLoadRows(ctx, job.LoadID)
 	}
-	return nil
+	return "", nil
 }
 
 // dropFoundryLoadRows removes what Foundry keeps of a deleted load beside
@@ -773,13 +778,15 @@ func (s *mysqlDB) dropFoundryLoadRows(ctx context.Context, loadID string) error 
 }
 
 // queueAfterFoundryGraphJob queues what follows a job that ended, as
-// FinishFoundryGraphJob says; unread is queueFoundryResend's. The caller
-// holds the ontology's lock and no job of it is live.
-func (s *mysqlDB) queueAfterFoundryGraphJob(ctx context.Context, o *model.FoundryOntology, next model.FoundryGraphNext, unread bool) error {
+// FinishFoundryGraphJob says; unread is queueFoundryResend's, and replacedID
+// is the current load the job just replaced. The caller holds the ontology's
+// lock and no job of it is live.
+func (s *mysqlDB) queueAfterFoundryGraphJob(ctx context.Context, o *model.FoundryOntology, next model.FoundryGraphNext,
+	unread bool, replacedID string) error {
 	if o.DeletedAt != nil {
 		return s.queueNextFoundryDelete(ctx, o, next.DeleteID)
 	}
-	if err := s.retainFoundryLoads(ctx, o, next.RetainLoads); err != nil {
+	if err := s.retainFoundryLoads(ctx, o, next.RetainLoads, replacedID); err != nil {
 		return err
 	}
 	if o.ExtractOwed {

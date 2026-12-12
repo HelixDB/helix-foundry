@@ -1917,19 +1917,30 @@ export const monthSpend = (workspaceId: string) => {
 };
 
 /**
- * Retention: the current load and the newest others keep; the rest delete.
- * Once a clean load is current (or none is), the loads holding withdrawn
- * profiles delete too.
+ * Retention: the current load, one servable load to roll back to (the one a
+ * promotion just replaced, else the newest), and the newest others keep; the
+ * rest delete. Once a clean load is current (or none is), the loads holding
+ * withdrawn profiles delete too.
  */
-function retain(ontologyId: string) {
+function retain(ontologyId: string, replaced?: string) {
   const kept = new Set<string>();
   const current = loadById(currentLoadId(ontologyId) || "");
   if (current) kept.add(current.id);
   const finished = loadsOf(ontologyId).filter((l) =>
     ["ready", "partial", "failed"].includes(l.status),
   );
-  for (const l of finished) if (kept.size < RETAIN_LOADS) kept.add(l.id);
   const clean = !current || !purgedProfiles(current);
+  const selectable = (l: StoredLoad) =>
+    l !== current &&
+    (l.status === "ready" || l.status === "partial") &&
+    !(clean && purgedProfiles(l));
+  if (RETAIN_LOADS >= 2 && kept.size < RETAIN_LOADS) {
+    const rollback =
+      (replaced && finished.find((l) => l.id === replaced && selectable(l))) ||
+      finished.find(selectable);
+    if (rollback) kept.add(rollback.id);
+  }
+  for (const l of finished) if (kept.size < RETAIN_LOADS) kept.add(l.id);
   const targeted = new Set(
     jobsOf(ontologyId)
       .filter(live)
@@ -2023,6 +2034,7 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
     sweepViolations(rulesOf(j), "draft");
     markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
   }
+  const wasCurrent = loadById(currentLoadId(j.ontologyId) || "")?.id;
   const l = loadById(j.loadId);
   if (l && j.kind === "load") {
     l.finishedAt = iso(at);
@@ -2031,11 +2043,13 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
       state.current.set(j.ontologyId, l.id);
     } else if (status === "budget_exhausted") {
       l.status = "partial";
-      if (modelUnread || !loadById(currentLoadId(j.ontologyId) || ""))
-        state.current.set(j.ontologyId, l.id);
+      if (modelUnread || !wasCurrent) state.current.set(j.ontologyId, l.id);
     } else l.status = "failed";
   }
-  retain(j.ontologyId);
+  const nowCurrent = currentLoadId(j.ontologyId);
+  const replaced =
+    wasCurrent && wasCurrent !== nowCurrent ? wasCurrent : undefined;
+  retain(j.ontologyId, replaced);
   chain(j.ontologyId, at);
 }
 

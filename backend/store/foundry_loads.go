@@ -720,40 +720,73 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 }
 
 // retainFoundryLoads marks deleting the ontology's ready, partial and failed
-// loads past the newest keep, counting the current load, which is always
-// kept. The caller holds the ontology's lock and has ended its live job, so
-// no job targets them.
-func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_loads
+// loads past the newest keep, counting the current load, which is always kept,
+// and, when keep is at least two, one servable load to roll back to:
+// replacedID when it is servable, else the newest other servable load. The
+// caller holds the ontology's lock and has ended its live job, so no job
+// targets them.
+func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int, replacedID string) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, status FROM foundry_loads
 WHERE ontology_id=? AND status IN ('ready', 'partial', 'failed') ORDER BY created_at DESC, id DESC`, o.ID)
 	if err != nil {
 		return err
 	}
-	var loads []string
+	type retainedLoad struct {
+		id     string
+		status model.FoundryLoadStatus
+	}
+	var loads []retainedLoad
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var l retainedLoad
+		var status string
+		if err := rows.Scan(&l.id, &status); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		loads = append(loads, id)
+		l.status = model.FoundryLoadStatus(status)
+		loads = append(loads, l)
 	}
 	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	current := ""
 	kept := 0
 	if o.CurrentLoadID != nil {
+		current = *o.CurrentLoadID
 		kept = 1
 	}
+	rollback := ""
+	if keep >= 2 && kept < keep {
+		if replacedID != "" && replacedID != current {
+			for _, l := range loads {
+				if l.id == replacedID && l.status.Servable() {
+					rollback = l.id
+					break
+				}
+			}
+		}
+		if rollback == "" {
+			for _, l := range loads {
+				if l.id != current && l.status.Servable() {
+					rollback = l.id
+					break
+				}
+			}
+		}
+		if rollback != "" {
+			kept++
+		}
+	}
 	var drop []string
-	for _, id := range loads {
+	for _, l := range loads {
 		switch {
-		case o.CurrentLoadID != nil && id == *o.CurrentLoadID:
+		case current != "" && l.id == current:
+		case rollback != "" && l.id == rollback:
 		case kept < keep:
 			kept++
 		default:
-			drop = append(drop, id)
+			drop = append(drop, l.id)
 		}
 	}
 	if len(drop) == 0 {

@@ -356,6 +356,123 @@ func TestFoundryLoadRetention(t *testing.T) {
 		require.NotNil(t, f.liveJob(t))
 		assert.Equal(t, loads[0], f.liveJob(t).LoadID)
 	})
+
+	// A manual promotion over a refresh load keeps the refresh load to roll back
+	// to even when RetainLoads - 1 newer failed loads sit ahead of it, and
+	// later failed loads keep that servable rollback target rather than crowding
+	// it out.
+	t.Run("keeps a replaced refresh load to roll back to past failed loads", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "RT3")
+		ws, o := f.ontology.WorkspaceID, f.ontology.ID
+		first := f.load(t, "L0")
+		f.loaded(t, "w1")
+
+		require.NoError(t, f.db.SetFoundryOntologyAutoRefresh(ctx, ws, o, true))
+		_, err := testDB.ExecContext(ctx, `UPDATE foundry_ontologies SET refresh_due_at=NOW(6) - INTERVAL 1 HOUR WHERE id=?`, o)
+		require.NoError(t, err)
+		queued, err := f.db.QueueFoundryRefresh(ctx, ws, o, refreshJob("RT3"))
+		require.NoError(t, err)
+		require.True(t, queued)
+		ref := id26("RJ-RT3")
+		f.loaded(t, "w1")
+		require.Equal(t, ref, *f.ontologyNow(t).CurrentLoadID)
+
+		// Drop the initial user load so ref is the only servable load before failures.
+		require.NoError(t, f.db.DeleteFoundryLoad(ctx, ws, o, first, id26("FN-D-RT3-0")))
+		f.ended(t, "w1", f.claimed(t, "w1", id26("FN-D-RT3-0")).ID, model.FoundryGraphJobSucceeded, next("d0"))
+		require.Nil(t, f.liveJob(t))
+
+		var failed []string
+		for _, tag := range []string{"F1", "F2", "F3", "F4"} {
+			id := f.load(t, tag)
+			f.finish(t, "w1", tag, model.FoundryGraphJobFailed)
+			failed = append(failed, id)
+		}
+		require.Nil(t, f.liveJob(t))
+
+		manual := f.load(t, "B")
+		f.finish(t, "w1", "B", model.FoundryGraphJobSucceeded)
+		assert.Equal(t, manual, *f.ontologyNow(t).CurrentLoadID)
+		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, ref), "the displaced refresh load stays ready for rollback")
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, failed[0]), "the oldest failed load is evicted instead")
+		for _, id := range failed[1:] {
+			assert.Equal(t, model.FoundryLoadFailed, f.loadStatus(t, id))
+		}
+
+		// A later failed load keeps the only non-current servable load too.
+		f5 := f.load(t, "F5")
+		f.finish(t, "w1", "F5", model.FoundryGraphJobFailed)
+		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, ref))
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, failed[1]))
+		assert.Equal(t, model.FoundryLoadFailed, f.loadStatus(t, f5))
+
+		_, err = f.db.SetCurrentFoundryLoad(ctx, ws, o, ref, extractJob("rb"), resendJob("rb"), noBudget)
+		require.NoError(t, err)
+		assert.Equal(t, ref, *f.ontologyNow(t).CurrentLoadID)
+	})
+
+	// Rolling back to an older load and then promoting a new load keeps the
+	// displaced older load selectable for rollback while evicting the oldest
+	// non-replaced load.
+	t.Run("keeps an older load made current when a new load replaces it", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "RT4")
+		ws, o := f.ontology.WorkspaceID, f.ontology.ID
+		var loads []string
+		for i := range 5 {
+			tag := fmt.Sprintf("L%d", i)
+			loads = append(loads, f.load(t, tag))
+			f.finish(t, "w1", tag, model.FoundryGraphJobSucceeded)
+		}
+		_, err := f.db.SetCurrentFoundryLoad(ctx, ws, o, loads[0], extractJob("sc"), resendJob("sc"), noBudget)
+		require.NoError(t, err)
+		assert.Equal(t, loads[0], *f.ontologyNow(t).CurrentLoadID)
+
+		sixth := f.load(t, "L5")
+		f.finish(t, "w1", "L5", model.FoundryGraphJobSucceeded)
+		assert.Equal(t, sixth, *f.ontologyNow(t).CurrentLoadID)
+		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, loads[0]), "the displaced current load stays ready")
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, loads[1]), "the oldest non-replaced load is deleted")
+		for _, id := range loads[2:] {
+			assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, id))
+		}
+
+		_, err = f.db.SetCurrentFoundryLoad(ctx, ws, o, loads[0], extractJob("rb"), resendJob("rb"), noBudget)
+		require.NoError(t, err)
+		assert.Equal(t, loads[0], *f.ontologyNow(t).CurrentLoadID)
+	})
+
+	// A refresh replacing a refresh still marks the replaced refresh deleting
+	// so refreshes never crowd out a customer's loads.
+	t.Run("deletes a refresh load replaced by another refresh", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "RT5")
+		ws, o := f.ontology.WorkspaceID, f.ontology.ID
+		userLoad := f.load(t, "U1")
+		f.loaded(t, "w1")
+		require.NoError(t, f.db.SetFoundryOntologyAutoRefresh(ctx, ws, o, true))
+
+		_, err := testDB.ExecContext(ctx, `UPDATE foundry_ontologies SET refresh_due_at=NOW(6) - INTERVAL 1 HOUR WHERE id=?`, o)
+		require.NoError(t, err)
+		queued, err := f.db.QueueFoundryRefresh(ctx, ws, o, refreshJob("RT5-1"))
+		require.NoError(t, err)
+		require.True(t, queued)
+		r1 := id26("RJ-RT5-1")
+		f.loaded(t, "w1")
+		assert.Equal(t, r1, *f.ontologyNow(t).CurrentLoadID)
+
+		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontologies SET refresh_due_at=NOW(6) - INTERVAL 1 HOUR WHERE id=?`, o)
+		require.NoError(t, err)
+		queued, err = f.db.QueueFoundryRefresh(ctx, ws, o, refreshJob("RT5-2"))
+		require.NoError(t, err)
+		require.True(t, queued)
+		r2 := id26("RJ-RT5-2")
+		f.loaded(t, "w1")
+		assert.Equal(t, r2, *f.ontologyNow(t).CurrentLoadID)
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, r1))
+		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, userLoad))
+	})
 }
 
 func TestFoundryLoadDeletes(t *testing.T) {
