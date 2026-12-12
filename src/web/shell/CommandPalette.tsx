@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
-import { LOCAL } from "../../shared/deployment";
+import { SELF_HOSTED } from "../../shared/deployment";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -158,7 +158,7 @@ export function CommandPalette({
               icon: Plus,
               run: go(paths.newConnector()),
             },
-            ...(LOCAL
+            ...(SELF_HOSTED
               ? []
               : [
                   {

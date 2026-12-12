@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type { GraphJob, OntologyGeneration } from "../../../shared/wfe";
 import { cx, useNow } from "../../kit";
 import { ontologyQueries } from "./queries";
@@ -57,7 +57,7 @@ export function useGenerationProgress(
   return g
     ? generationProgress(
         g,
-        expectedDuration(g, history.data?.generations || [], LOCAL),
+        expectedDuration(g, history.data?.generations || [], SELF_HOSTED),
         now,
       )
     : null;

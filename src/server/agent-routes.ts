@@ -1,4 +1,4 @@
-import { LOCAL } from "@/shared/deployment";
+import { SELF_HOSTED } from "@/shared/deployment";
 import {
   PROD,
   aiCatalog,
@@ -53,7 +53,7 @@ export async function agentText(
   request: Request,
   page: keyof typeof TEXT,
 ): Promise<Response> {
-  if (LOCAL) return notFound();
+  if (SELF_HOSTED) return notFound();
   const { type, body } = TEXT[page];
   return new Response(await body(siteOf(request)), { headers: headers(type) });
 }
@@ -68,7 +68,7 @@ export function agentJson(
   request: Request,
   doc: keyof typeof JSON_DOCS,
 ): Response {
-  if (LOCAL) return notFound();
+  if (SELF_HOSTED) return notFound();
   const { type, body } = JSON_DOCS[doc];
   return new Response(JSON.stringify(body(siteOf(request)), null, 2), {
     headers: headers(type),

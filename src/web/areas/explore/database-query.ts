@@ -3,7 +3,7 @@ import type {
   ExecuteDatabaseQueryResponse,
 } from "../../../shared/wfe";
 import { PAUSED_QUERIES } from "../../../shared/wfe";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { ApiError, api, sentence } from "../../api";
 import { isRecord } from "../../../shared/json";
 
@@ -637,7 +637,7 @@ export function mayBeStarting(
   now: number,
 ): boolean {
   const at = Date.parse(createdAt || "");
-  return !LOCAL && Number.isFinite(at) && now - at < STARTING_MS;
+  return !SELF_HOSTED && Number.isFinite(at) && now - at < STARTING_MS;
 }
 
 /**

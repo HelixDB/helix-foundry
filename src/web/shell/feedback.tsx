@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { MessageSquareText } from "lucide-react";
-import { LOCAL } from "../../shared/deployment";
+import { SELF_HOSTED } from "../../shared/deployment";
 import { trackEvent } from "../analytics";
 import {
   FEEDBACK_KINDS,
@@ -55,7 +55,7 @@ function FeedbackDialog({ onClose }: { onClose: () => void }) {
     <Dialog
       title="Send feedback"
       description={
-        LOCAL
+        SELF_HOSTED
           ? "This opens an issue on GitHub with what you write, for you to send."
           : "Tell the Helix team what’s broken, confusing or missing. We read every message."
       }
@@ -113,7 +113,7 @@ function FeedbackDialog({ onClose }: { onClose: () => void }) {
               {formatNumber(MAX_FEEDBACK_BYTES)} bytes.
             </small>
           )}
-          {!LOCAL && !over && (
+          {!SELF_HOSTED && !over && (
             <small>
               Sent with the page you’re on. Leave out passwords, keys and
               customer data.
@@ -133,7 +133,7 @@ function FeedbackDialog({ onClose }: { onClose: () => void }) {
             pending={pending}
             disabled={!sendable(message)}
           >
-            {LOCAL ? "Open a GitHub issue" : "Send feedback"}
+            {SELF_HOSTED ? "Open a GitHub issue" : "Send feedback"}
           </Button>
         </div>
       </form>

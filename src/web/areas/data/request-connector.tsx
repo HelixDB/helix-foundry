@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { trackEvent } from "../../analytics";
 import {
   MAX_FEEDBACK_BYTES,
@@ -68,7 +68,7 @@ function RequestConnectorForm({
     >
       <p className="dc-request-intro">
         Tell us which tool or database you want Foundry to read.
-        {LOCAL
+        {SELF_HOSTED
           ? " This opens an issue on GitHub for you to send."
           : " The requests we get decide which connectors we build next."}
       </p>
@@ -108,7 +108,7 @@ function RequestConnectorForm({
           pending={pending}
           disabled={!ready}
         >
-          {LOCAL ? "Open a GitHub issue" : "Send request"}
+          {SELF_HOSTED ? "Open a GitHub issue" : "Send request"}
         </Button>
       </div>
     </form>

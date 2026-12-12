@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type {
   AuthorizeConnectorSignInRequest,
   AuthorizeConnectorSignInResponse,
@@ -59,7 +59,7 @@ export const connectorKindsQuery = (workspaceId: string) => ({
     const res = await api<ListConnectorKindsResponse>(
       `${foundry(workspaceId)}/connector-kinds`,
     );
-    return LOCAL
+    return SELF_HOSTED
       ? { ...res, kinds: res.kinds?.filter((k) => !isEventSource(k.kind)) }
       : res;
   },

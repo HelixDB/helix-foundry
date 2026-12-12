@@ -10,7 +10,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type {
   FoundryLoad,
   FoundryOntology,
@@ -547,7 +547,7 @@ export function ArrivalNotes() {
       )}
       {/* A local build's database keys are never served, and it has no
           dashboard to revoke them in, so it says nothing. */}
-      {!LOCAL && arrival.newDatabase && (
+      {!SELF_HOSTED && arrival.newDatabase && (
         <Callout
           icon={KeyRound}
           tone="muted"

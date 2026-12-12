@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Copy, Download } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
 import {
@@ -66,6 +66,13 @@ function HelixAddresses({
 }) {
   const { notify } = useWorkspace();
   if (LOCAL) return <>this computer’s public IP address{end}</>;
+  if (TEAM)
+    return (
+      <>
+        this Foundry’s outbound IP addresses (its network’s NAT addresses: ask
+        whoever installed it){end}
+      </>
+    );
   if (!EGRESS_IPS.length) return <>Helix’s outbound address{end}</>;
   const shown = EGRESS_IPS.map((ip) => (cidr ? `${ip}/32` : ip));
   return (
@@ -102,6 +109,15 @@ function DatabaseReach() {
         <code>host.docker.internal</code>, not <code>localhost</code>, and must
         accept connections from Docker’s network. If it has no TLS, choose No
         TLS under Connection options.
+      </p>
+    );
+  if (TEAM)
+    return (
+      <p>
+        Foundry connects from its own network in your cloud: a database in that
+        network, or one peered with it, is reached at its private address;
+        anywhere else, it must accept connections from <HelixAddresses /> If it
+        has no TLS, choose No TLS under Connection options.
       </p>
     );
   const intro =
@@ -1061,7 +1077,7 @@ db.createUser({
         </External>
         ).
       </p>
-      {LOCAL ? (
+      {SELF_HOSTED ? (
         <p>
           On a replica set or sharded cluster, as Atlas always is, syncs read
           only what changed through change streams, which the <code>read</code>{" "}
@@ -1087,6 +1103,13 @@ db.createUser({
         <p>
           Foundry connects from inside Docker, so a server on this computer is{" "}
           <code>host.docker.internal</code>, not <code>localhost</code>.
+        </p>
+      ) : TEAM ? (
+        <p>
+          Foundry connects from its own network in your cloud: a server there is
+          reached at its private address, and TLS is verified when the string
+          has <code>tls=true</code> (paste a private CA under Connection
+          options).
         </p>
       ) : (
         <p>
@@ -1201,7 +1224,7 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
         and rows deleted since are found when Helix next reads the table in
         full, a day or more after it last did.
       </p>
-      {!LOCAL && EGRESS_IPS.length > 0 && (
+      {!SELF_HOSTED && EGRESS_IPS.length > 0 && (
         <p>
           If a{" "}
           <External href="https://docs.snowflake.com/en/user-guide/network-policies">
@@ -1460,7 +1483,7 @@ GRANT SELECT ON CATALOG \`${c}\` TO \`${who}\`;`,
           NULL columns), and rows deleted since are found when Helix next reads
           the table in full, a day or more after it last did.
         </p>
-        {!LOCAL && EGRESS_IPS.length > 0 && (
+        {!SELF_HOSTED && EGRESS_IPS.length > 0 && (
           <p>
             If an IP access list limits the workspace, allow <HelixAddresses />
           </p>
@@ -1691,7 +1714,8 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         <p>
           On ClickHouse Cloud, the service’s IP access list is under its{" "}
           <strong>Settings</strong> › <strong>Security</strong>: click{" "}
-          <strong>Add IPs</strong> to allow Helix’s (
+          <strong>Add IPs</strong> to allow{" "}
+          {TEAM ? "this Foundry’s" : "Helix’s"} (
           <External href="https://clickhouse.com/docs/cloud/security/setting-ip-filters">
             ClickHouse’s guide
           </External>
@@ -1718,7 +1742,7 @@ GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
         table with a file in Glacier, Deep Archive or an Intelligent-Tiering
         archive tier isn’t read until that file is restored or removed.
       </p>
-      {!LOCAL && (
+      {!SELF_HOSTED && (
         <p>
           With an IAM role, Helix assumes it with this workspace’s external ID.
           The role’s trust policy must require that ID: Helix won’t use a role

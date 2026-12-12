@@ -1,4 +1,4 @@
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 
 /**
  * Whether this build offers dashboards' public links: never a local one, nor
@@ -6,4 +6,5 @@ import { LOCAL } from "../../../shared/deployment";
  * The WFE says so per dashboard too (canPublish, publishBlock) and per
  * workspace (its dashboard settings' available).
  */
-export const publicLinks = !LOCAL && !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
+export const publicLinks =
+  !SELF_HOSTED && !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;

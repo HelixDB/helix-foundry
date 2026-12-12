@@ -1,4 +1,4 @@
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 
 /**
  * Whether this build offers connected apps (partner integrations reading a
@@ -7,4 +7,4 @@ import { LOCAL } from "../../../shared/deployment";
  * to register apps with (next.config.ts NEXT_PUBLIC_FOUNDRY_APPS).
  */
 export const partnerApps =
-  !LOCAL && process.env.NEXT_PUBLIC_FOUNDRY_APPS === "1";
+  !SELF_HOSTED && process.env.NEXT_PUBLIC_FOUNDRY_APPS === "1";

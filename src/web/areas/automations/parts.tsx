@@ -22,7 +22,7 @@ import type {
   FoundryAutomation,
 } from "../../../shared/wfe";
 import { SourceLogo, type Status } from "../../kit";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SELF_HOSTED } from "../../../shared/deployment";
 import { useWorkspace } from "../../ui";
 import { membersQuery } from "../workspace/members";
 import {
@@ -230,7 +230,8 @@ const NEEDS: Record<Template["needs"][number], string> = {
  */
 export function Templates({ lists }: { lists: ReturnType<typeof useNames> }) {
   const { id: ws } = useWorkspace();
-  const email = useQuery(automationQueries.list(ws)).data?.email ?? !LOCAL;
+  const email =
+    useQuery(automationQueries.list(ws)).data?.email ?? !SELF_HOSTED;
   const has = {
     connector: !!lists.connectors.length,
     ontology: !!lists.ontologies.length,
