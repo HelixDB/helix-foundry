@@ -258,3 +258,18 @@ func TestIntegrationHandlerRefusesMultipleBearers(t *testing.T) {
 	handler.ServeHTTP(w, r)
 	assertRefusal(t, w, http.StatusUnauthorized, "unauthenticated")
 }
+
+// A team install's MCP and HTTP Ask take agents' keys only: neither the site
+// token nor a person's session reaches them.
+func TestTeamIntegrationTakesAgentKeysOnly(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	auth := newTeamAuth(t, teamDirectory())
+	handler := IntegrationHandler(auth, nil, nil, config.DocumentsConfig{}, true, "https://foundry.acme.com", nil, logger)
+	for _, bearer := range []string{token, SessionPrefix + "ada"} {
+		r := httptest.NewRequest("POST", "https://foundry.acme.com/mcp", nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		assertRefusal(t, w, http.StatusUnauthorized, "unauthenticated")
+	}
+}

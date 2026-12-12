@@ -15,6 +15,14 @@
 //     configuration makes allow every connector kind;
 //   - no rate-limit boosts (Boosts is nil), no People enrichment, and no
 //     door for event sources' senders (their send tokens are refused).
+//
+// A team install (local.team.enabled, a customer's own cloud) is the same
+// install with people: they sign in with the customer's identity provider
+// (package signin) into its one workspace, each call is theirs by their
+// session (SessionPrefix) and is checked against what their role may do
+// (permissions, hosted Helix's), and the site token signs people in rather
+// than being anyone. It talks to no Helix: no Slack relay, and no helpers
+// running Founder on someone's own machine.
 package local
 
 import (

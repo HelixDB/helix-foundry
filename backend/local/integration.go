@@ -151,6 +151,12 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 			integration.WriteHTTPError(w, err, newRequestID(w))
 			return
 		}
+		// A team install's MCP and HTTP Ask take agents' keys only: a person's
+		// session is the site's, and their own agents' MCP is still to come.
+		if actor, _ := ports.ActorFrom(ctx); auth.Team() && actor.Source != ports.SourceGrantee {
+			integration.WriteHTTPError(w, rejected("this install's MCP takes agent keys only"), newRequestID(w))
+			return
+		}
 		ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", bearer))
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	}))
@@ -256,6 +262,9 @@ func authorizeTool(auth *Authenticator) func(context.Context, any, integration.G
 			c, ok := methods[foundry(name)]
 			if !ok {
 				return unsupported(foundry(name))
+			}
+			if err := auth.teamAllows(ctx, foundry(name)); err != nil {
+				return err
 			}
 			if done[c] {
 				continue
