@@ -48,8 +48,8 @@ export const TEAM_REFUSAL_MAX = 300;
 export const teamRefusal = (message: unknown) =>
   typeof message === "string"
     ? message
-        // eslint-disable-next-line no-control-regex
-        .replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, " ")
+        // Control and format characters (bidi overrides among them) out.
+        .replace(/[\p{Cc}\p{Cf}]/gu, " ")
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, TEAM_REFUSAL_MAX)
