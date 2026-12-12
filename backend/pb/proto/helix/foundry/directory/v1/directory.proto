@@ -2,9 +2,12 @@ syntax = "proto3";
 
 // The directory of a standalone Foundry install: its one owner, the
 // workspaces they make, and the projects and HelixDB databases (tenants)
-// ontologies load into. A hosted deployment serves the same routes from its
-// own control plane; these are the ones the Foundry site calls, with the same
-// paths, verbs and JSON, carrying the fields the site reads.
+// ontologies load into; or, on a team install (local.team.enabled), the
+// people who sign in with the customer's identity provider, their roles in
+// its one workspace, and the roles given to emails before they sign in. A
+// hosted deployment serves the same routes from its own control plane; these
+// are the ones the Foundry site calls, with the same paths, verbs and JSON,
+// carrying the fields the site reads.
 package helix.foundry.directory.v1;
 
 import "google/api/annotations.proto";
@@ -62,6 +65,37 @@ service DirectoryService {
   rpc RevokeServiceCredential(RevokeServiceCredentialRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/service-credentials/{id}"};
   }
+  // A team install's members, owners first. A standalone install refuses the
+  // member and invitation routes: it has one owner.
+  rpc ListWorkspaceMembers(ListWorkspaceMembersRequest) returns (ListWorkspaceMembersResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/members"};
+  }
+  // Gives an email a role: its person gets it the first time they sign in
+  // (no email is sent), or at once when they are a member already.
+  rpc InviteWorkspaceMember(InviteWorkspaceMemberRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/members:invite"
+      body: "*"
+    };
+  }
+  // The roles given to emails nobody has signed in with yet.
+  rpc ListWorkspaceInvitations(ListWorkspaceInvitationsRequest) returns (ListWorkspaceInvitationsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/invitations"};
+  }
+  rpc RevokeWorkspaceInvitation(RevokeWorkspaceInvitationRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/invitations/{invitation_id}"};
+  }
+  // Removes a member: they can't sign in again until given a role again, and
+  // their sessions end.
+  rpc RemoveWorkspaceMember(RemoveWorkspaceMemberRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/members/{user_id}"};
+  }
+  rpc UpdateMemberRole(UpdateMemberRoleRequest) returns (UpdateMemberRoleResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/members/{user_id}"
+      body: "*"
+    };
+  }
   // Runs a read query on a database and returns its answer as it gave it.
   rpc ExecuteDatabaseReadQuery(ExecuteDatabaseReadQueryRequest) returns (ExecuteDatabaseReadQueryResponse) {
     option (google.api.http) = {
@@ -86,6 +120,8 @@ enum ResourceStatus {
 
 enum WorkspaceRole {
   WORKSPACE_ROLE_UNSPECIFIED = 0;
+  WORKSPACE_ROLE_ADMIN = 1;
+  WORKSPACE_ROLE_MEMBER = 2;
   WORKSPACE_ROLE_OWNER = 3;
 }
 
@@ -108,6 +144,8 @@ message User {
 }
 
 message WorkspaceMember {
+  // The member's user id.
+  string id = 1;
   string workspace_id = 2;
   User user = 3;
   WorkspaceRole role = 4;
@@ -264,4 +302,61 @@ message ListServiceCredentialsResponse {
 message RevokeServiceCredentialRequest {
   string workspace_id = 1;
   string id = 2;
+}
+
+// A role given to an email before its person signs in (a team install).
+message WorkspaceInvitation {
+  string id = 1;
+  string workspace_id = 2;
+  string email = 3;
+  WorkspaceRole role = 4;
+  // Never set: a team install's invitations don't run out.
+  google.protobuf.Timestamp expires_at = 5;
+  Timestamps timestamps = 6;
+}
+
+message ListWorkspaceMembersRequest {
+  string workspace_id = 1;
+  Page page = 2;
+}
+
+message ListWorkspaceMembersResponse {
+  repeated WorkspaceMember members = 1;
+  string next_page_token = 2;
+}
+
+message InviteWorkspaceMemberRequest {
+  string workspace_id = 1;
+  string email = 2;
+  WorkspaceRole role = 3;
+}
+
+message ListWorkspaceInvitationsRequest {
+  string workspace_id = 1;
+  Page page = 2;
+}
+
+message ListWorkspaceInvitationsResponse {
+  repeated WorkspaceInvitation invitations = 1;
+  string next_page_token = 2;
+}
+
+message RevokeWorkspaceInvitationRequest {
+  string workspace_id = 1;
+  string invitation_id = 2;
+}
+
+message RemoveWorkspaceMemberRequest {
+  string workspace_id = 1;
+  string user_id = 2;
+}
+
+message UpdateMemberRoleRequest {
+  string workspace_id = 1;
+  string user_id = 2;
+  WorkspaceRole role = 3;
+}
+
+message UpdateMemberRoleResponse {
+  WorkspaceMember member = 1;
 }
