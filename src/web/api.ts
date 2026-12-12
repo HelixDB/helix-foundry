@@ -4,7 +4,7 @@ import {
   CSRF_RENEWAL_WINDOW_SECONDS,
   type CsrfTokenResponse,
 } from "../shared/csrf-contract";
-import { LOCAL } from "../shared/deployment";
+import { LOCAL, SELF_HOSTED } from "../shared/deployment";
 import { signInPath } from "../shared/return-path";
 import { SESSION_EXPIRES_HEADER } from "../shared/session-contract";
 import { signedOut, type Refusal } from "./analytics";
@@ -56,7 +56,9 @@ const SESSION_LOCK = "foundry-session",
 let sessionExpiresAt = 0;
 
 async function papiFetch(url: string, init: RequestInit): Promise<Response> {
-  if (LOCAL) return fetch(url, init);
+  // A local token and a team session are never refreshed: nothing to spend
+  // once.
+  if (SELF_HOSTED) return fetch(url, init);
   const fresh = () => Date.now() < sessionExpiresAt - SESSION_MARGIN_MS;
   const run = async () => {
     const res = await fetch(url, init),

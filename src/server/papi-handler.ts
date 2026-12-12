@@ -22,7 +22,15 @@ import {
 // passed in, so tests drive it without Next or WorkOS.
 
 export type BrowserSession =
-  | { kind: "authenticated"; accessToken: string; sessionId: string }
+  | {
+      kind: "authenticated";
+      accessToken: string;
+      sessionId: string;
+      // When the session ends (ms since the epoch), for a token that says
+      // nothing of it itself: a team install's session (src/server/team.ts).
+      // Otherwise the access token's `exp`.
+      expiresAt?: number;
+    }
   | { kind: "unauthenticated" }
   | { kind: "transient" };
 
@@ -37,6 +45,9 @@ export type PapiDependencies = {
   wfeOrigin: string;
   csrfSecret: string;
   csrfCookie: string;
+  // A team build's: the allowlist also takes its own routes
+  // (teamPapiRoutes).
+  team?: boolean;
 };
 
 const REQUEST_HEADERS = new Set([
@@ -79,8 +90,21 @@ export function papiPath(segments: string[]): string | null {
   return "/" + segments.join("/");
 }
 
-/** Puts the access token's remaining seconds, from its `exp`, on `response`. */
-function withExpiry(response: Response, accessToken: string) {
+/**
+ * Puts the session's remaining seconds on `response`: from its `expiresAt`
+ * when it has one, else from the access token's `exp`.
+ */
+function withExpiry(
+  response: Response,
+  { accessToken, expiresAt }: { accessToken: string; expiresAt?: number },
+) {
+  if (expiresAt !== undefined) {
+    response.headers.set(
+      SESSION_EXPIRES_HEADER,
+      String(Math.max(0, Math.floor((expiresAt - Date.now()) / 1000))),
+    );
+    return response;
+  }
   try {
     const { exp } = JSON.parse(
       Buffer.from(accessToken.split(".")[1] || "", "base64url").toString(),
@@ -166,8 +190,8 @@ export async function handlePapiRequest(
   const csrfRoute = path === "/csrf";
   if (csrfRoute && method !== "GET")
     return new Response(null, { status: 405, headers: { Allow: "GET" } });
-  if (!csrfRoute && !findPapiRoute(method, path)) {
-    const allow = allowedMethods(path);
+  if (!csrfRoute && !findPapiRoute(method, path, deps.team)) {
+    const allow = allowedMethods(path, deps.team);
     return allow.length
       ? new Response(null, {
           status: 405,
@@ -202,7 +226,7 @@ export async function handlePapiRequest(
           "Set-Cookie": `${deps.csrfCookie}=${encodeURIComponent(token)}; Path=/; HttpOnly${secure}; SameSite=Lax; Max-Age=${CSRF_TOKEN_TTL_SECONDS}`,
         },
       }),
-      session.accessToken,
+      session,
     );
   }
   if (
@@ -222,7 +246,7 @@ export async function handlePapiRequest(
       ? undefined
       : await request.arrayBuffer();
   const first = await forward(request, body, path, session.accessToken, deps);
-  if (first.status !== 401) return withExpiry(first, session.accessToken);
+  if (first.status !== 401) return withExpiry(first, session);
 
   const refreshed = await deps.refresh();
   if (refreshed.kind === "transient")
@@ -234,6 +258,6 @@ export async function handlePapiRequest(
   if (refreshed.kind === "unauthenticated") return deps.signOut(first);
   return withExpiry(
     await forward(request, body, path, refreshed.accessToken, deps),
-    refreshed.accessToken,
+    refreshed,
   );
 }

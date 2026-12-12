@@ -4,6 +4,9 @@
 # - contract/foundry.swagger.json: Foundry's own API (helix.foundry.v1), every
 #   route under /v1/foundry and /v1/workspaces/{workspaceId}/foundry, from
 #   backend/;
+# - contract/directory.swagger.json: a standalone install's own directory
+#   (whoami, workspaces, projects, databases, agents' keys, and a team
+#   install's people), from backend/;
 # - contract/ontology_agent: the agent's Read and Ask JSON Schemas, which
 #   Foundry carries as JSON strings, its Probe result (the model failures and
 #   probe details Settings › AI models names), its Assess result (a workflow
@@ -18,12 +21,13 @@
 #   it is. contract/wfe.swagger.ref records the commit it came from.
 set -eu
 cp backend/pb/gen/openapiv2/helix/foundry/v1/foundry.swagger.json contract/foundry.swagger.json
+cp backend/pb/gen/openapiv2/helix/foundry/directory/v1/directory.swagger.json contract/directory.swagger.json
 schemas=backend/pb/proto/ontology_agent/v1/schema
 mkdir -p contract/ontology_agent
 for f in read_request.json read_result.json ask_request.json ask_event.json ask_result.json probe_result.json audit_result.json check_result.json assess_result.json turn_result.json catalog.json VERSION; do
   cp "$schemas/$f" "contract/ontology_agent/$f"
 done
-echo "contract/foundry.swagger.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
+echo "contract/foundry.swagger.json, contract/directory.swagger.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
 if [ -z "${WFE_REPO:-}" ]; then
   echo "contract/wfe.swagger.json kept: WFE_REPO is not set"
   exit 0

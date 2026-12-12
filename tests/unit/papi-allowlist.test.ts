@@ -4,6 +4,7 @@ import {
   allowedMethods,
   findPapiRoute,
   papiRoutes,
+  teamPapiRoutes,
 } from "@/server/papi-allowlist";
 import { routes as mockRoutes } from "../../mock/routes";
 
@@ -19,6 +20,9 @@ const read = (name: string) =>
 const foundry = read("foundry.swagger.json");
 const wfe = read("wfe.swagger.json");
 const swagger = { paths: { ...wfe, ...foundry } as Paths };
+// A standalone install's own directory: a team install's people routes are
+// its, never the hosted WFE's.
+const directory = read("directory.swagger.json");
 
 describe("papi allowlist", () => {
   it.each(papiRoutes.map((r) => [r.method, r.path] as const))(
@@ -109,17 +113,61 @@ describe("papi allowlist", () => {
 
   it("is served by the mock, route for route", () => {
     const mock = new Set(mockRoutes.map((r) => `${r.method} ${r.path}`));
-    for (const r of papiRoutes)
+    for (const r of [...papiRoutes, ...teamPapiRoutes])
       expect(mock.has(`${r.method} ${r.path}`), `${r.method} ${r.path}`).toBe(
         true,
       );
   });
 
-  it("mocks only WFE and Foundry routes", () => {
+  it("mocks only WFE, Foundry and a team install's routes", () => {
+    const team = new Set(teamPapiRoutes.map((r) => `${r.method} ${r.path}`));
     for (const r of mockRoutes)
       expect(
-        Object.keys(swagger.paths[r.path] || {}),
+        Object.keys(
+          (team.has(`${r.method} ${r.path}`) ? directory : swagger.paths)[
+            r.path
+          ] || {},
+        ),
         `${r.method} ${r.path}`,
       ).toContain(r.method.toLowerCase());
+  });
+});
+
+describe("a team build's own routes", () => {
+  it.each(teamPapiRoutes.map((r) => [r.method, r.path] as const))(
+    "%s %s is the install directory's, not the WFE's",
+    (method, path) => {
+      expect(Object.keys(directory[path] || {}), path).toContain(
+        method.toLowerCase(),
+      );
+      expect(Object.keys(wfe[path] || {})).not.toContain(method.toLowerCase());
+    },
+  );
+
+  it("adds only role changes, removal and invitations", () => {
+    expect(teamPapiRoutes.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
+      "DELETE /v1/workspaces/{workspaceId}/invitations/{invitationId}",
+      "DELETE /v1/workspaces/{workspaceId}/members/{userId}",
+      "GET /v1/workspaces/{workspaceId}/invitations",
+      "PATCH /v1/workspaces/{workspaceId}/members/{userId}",
+    ]);
+    for (const r of teamPapiRoutes) {
+      expect(r.path).not.toMatch(/^\/v1\/(auth|team)\//);
+      expect(r.path).not.toMatch(/\/sso/);
+    }
+  });
+
+  it("takes them in a team build only", () => {
+    const remove = "/v1/workspaces/ws_1/members/usr_1";
+    expect(findPapiRoute("DELETE", remove)).toBeUndefined();
+    expect(findPapiRoute("PATCH", remove)).toBeUndefined();
+    expect(findPapiRoute("DELETE", remove, true)?.path).toBe(
+      "/v1/workspaces/{workspaceId}/members/{userId}",
+    );
+    expect(findPapiRoute("GET", remove, true)).toBeUndefined();
+    expect(allowedMethods(remove)).toEqual([]);
+    expect(allowedMethods(remove, true)).toEqual(["DELETE", "PATCH"]);
+    // The hosted routes are a team build's too.
+    expect(findPapiRoute("GET", "/v1/whoami", true)?.path).toBe("/v1/whoami");
   });
 });

@@ -1006,23 +1006,59 @@ export const papiRoutes = [
   },
 ] as const satisfies readonly PapiRoute[];
 
-type Compiled = PapiRoute & { compiled: CompiledTemplate };
-const compiled: readonly Compiled[] = papiRoutes.map((r) => ({
-  ...r,
-  compiled: compileTemplate(r.path),
-}));
+// TEAM ONLY. A team install (src/shared/deployment.ts) manages its own
+// people, since it has no Helix dashboard: its owners and admins change roles,
+// remove people, and list and revoke the roles they gave by email. These are
+// the install's directory routes (contract/directory.swagger.json), never the
+// hosted WFE's, and /papi takes them only in a team build: the hosted rule
+// above (role changes and member removal stay in the dashboard) is unchanged.
+export const teamPapiRoutes = [
+  {
+    area: "workspace",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/members/{userId}",
+  },
+  {
+    area: "workspace",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/members/{userId}",
+  },
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/invitations",
+  },
+  {
+    area: "workspace",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}",
+  },
+] as const satisfies readonly PapiRoute[];
 
-/** The allowlisted route for `method` and `path`, if there is one. */
-export function findPapiRoute(method: string, path: string) {
+type Compiled = PapiRoute & { compiled: CompiledTemplate };
+const compile = (routes: readonly PapiRoute[]): readonly Compiled[] =>
+  routes.map((r) => ({ ...r, compiled: compileTemplate(r.path) }));
+const compiled = compile(papiRoutes),
+  compiledTeam = [...compiled, ...compile(teamPapiRoutes)];
+
+/**
+ * The allowlisted route for `method` and `path`, if there is one: a team
+ * build's (`team`) also takes teamPapiRoutes.
+ */
+export function findPapiRoute(method: string, path: string, team = false) {
   const m = method.toUpperCase();
-  return compiled.find((r) => r.method === m && r.compiled.regex.test(path));
+  return (team ? compiledTeam : compiled).find(
+    (r) => r.method === m && r.compiled.regex.test(path),
+  );
 }
 
 /** Every method allowed on `path`, for a 405's Allow header. */
-export function allowedMethods(path: string): HttpMethod[] {
+export function allowedMethods(path: string, team = false): HttpMethod[] {
   return [
     ...new Set(
-      compiled.filter((r) => r.compiled.regex.test(path)).map((r) => r.method),
+      (team ? compiledTeam : compiled)
+        .filter((r) => r.compiled.regex.test(path))
+        .map((r) => r.method),
     ),
   ].sort();
 }

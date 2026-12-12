@@ -1,6 +1,8 @@
 import { getWorkOS } from "@workos-inc/authkit-nextjs";
 import { type NextRequest, NextResponse } from "next/server";
-import { authConfig } from "@/server/config";
+import { authConfig, teamConfig } from "@/server/config";
+import { teamLogoutResponse } from "@/server/team";
+import { TEAM } from "@/shared/deployment";
 import { csrfCookieName, expireCookie } from "@/server/cookies";
 import { csrfAccepted, sameOrigin } from "@/server/csrf";
 import { errorResponse } from "@/server/papi-handler";
@@ -16,6 +18,13 @@ export const runtime = "nodejs";
 // returns to /login. The browser navigates there.
 
 export async function POST(request: NextRequest) {
+  // A team build ends its session at the install's API (src/server/team.ts).
+  if (TEAM) {
+    const team = teamConfig();
+    return team
+      ? teamLogoutResponse(request, team, fetch)
+      : errorResponse(503, "MISCONFIGURED", "This install is not configured.");
+  }
   const config = authConfig();
   if (!config)
     return errorResponse(
