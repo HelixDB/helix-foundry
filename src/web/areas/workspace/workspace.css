@@ -129,6 +129,13 @@
     display: none;
   }
 }
+/* A team install's role select and Remove (members-team.tsx). */
+.wk-member-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--hf-space-1);
+}
 
 /* Access: agents, people and teams, each a row of the members list, and
    the sources dialog (what a principal is given, then what it can read). */
