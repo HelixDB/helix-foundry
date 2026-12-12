@@ -11,6 +11,8 @@ const MOCK = `http://127.0.0.1:${e2eTeamPorts.mock}`;
 const configure = (config: {
   // The install still waits for its client secret.
   teamNotConfigured?: boolean;
+  // The identity provider's settings can't be read (502).
+  teamProviderDown?: boolean;
   teamAllowedDomains?: string[];
   // The install as it first starts: one empty workspace, My workspace.
   freshInstall?: boolean;
@@ -94,9 +96,24 @@ test("says why sign-in came back, one reason per cause", async ({ page }) => {
   await configure({ teamAllowedDomains: ["example.com"] });
   await signIn(page, "mallory@elsewhere.example");
   await expect(page).toHaveURL(/\/login\?error=not_allowed$/);
-  await expect(page.getByRole("main").getByRole("alert")).toContainText(
-    "This account can’t sign in here.",
+  // The install's own words for why, as they come.
+  const refused = page.getByRole("main").getByRole("alert");
+  await expect(refused).toContainText("This account can’t sign in here.");
+  await expect(refused).toContainText(
+    "elsewhere.example addresses can't sign in to this Foundry.",
   );
+  // Shown once: a reload has only the page's own words.
+  await page.reload();
+  await expect(refused).toContainText("doesn’t let that account in");
+
+  // The identity provider's settings can't be read.
+  await configure({ teamAllowedDomains: [], teamProviderDown: true });
+  await page.getByRole("button", { name: "Sign in with Acme SSO" }).click();
+  await expect(page).toHaveURL(/\/login\?error=provider_unavailable$/);
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Your company’s sign-in can’t be reached.",
+  );
+  await configure({ teamProviderDown: false });
 
   // An install still waiting for its client secret.
   await configure({ teamNotConfigured: true });
@@ -176,6 +193,9 @@ test("owners and admins manage the install's people", async ({ page }) => {
   await signOut(page);
   await signIn(page, "eve@example.com");
   await expect(page).toHaveURL(/\/login\?error=not_allowed$/);
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "You were removed from this Foundry.",
+  );
 });
 
 test("a new install starts on Get started, with no agent prompt or sample", async ({
@@ -241,6 +261,14 @@ test("shows nothing of Helix's", async ({ page }) => {
   ).toHaveCount(0);
   await expect(page.getByRole("menuitem", { name: "Members" })).toBeVisible();
   await page.keyboard.press("Escape");
+
+  // No Slack: Slack's app is Helix's.
+  await page.goto("/data");
+  const panel = page.getByRole("navigation", { name: "Connectors pages" });
+  await expect(panel.getByRole("link", { name: /Applications/ })).toBeVisible();
+  await expect(panel.getByRole("link", { name: /Slack/ })).toHaveCount(0);
+  await page.goto("/data/slack");
+  await expect(page).toHaveURL(/\/data$/);
 
   // No files for Helix's crawlers and agents, and nothing for search engines.
   expect((await page.request.get("/llms.txt")).status()).toBe(404);

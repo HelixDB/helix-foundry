@@ -6,7 +6,11 @@ import {
 } from "node:crypto";
 import { CSRF_HEADER_NAME, CSRF_REJECTED_CODE } from "@/shared/csrf-contract";
 import { parseReturnPath } from "@/shared/return-path";
-import type { TeamSignInFailure } from "@/shared/team-sign-in";
+import {
+  teamRefusal,
+  type TeamSignInFailure,
+  type TeamSignInSettings,
+} from "@/shared/team-sign-in";
 import type { TeamConfig } from "./config";
 import { csrfCookieName, loginCookiePrefix } from "./cookies";
 import { csrfAccepted, readCookie, sameOrigin } from "./csrf";
@@ -42,6 +46,15 @@ type Policy = Pick<TeamConfig, "secure">;
 export const teamSessionCookie = ({ secure }: Policy) =>
   `${secure ? "__Host-" : ""}foundry-session`;
 export const teamLoginCookiePrefix = loginCookiePrefix;
+/**
+ * __Host-foundry-refusal: the API's words for why it didn't let a sign-in
+ * in, from the callback to the sign-in page's GET /auth/team, which reads
+ * it once (teamSettingsResponse). Never the URL's, so no link puts words on
+ * the page.
+ */
+export const teamRefusalCookie = ({ secure }: Policy) =>
+  `${secure ? "__Host-" : ""}foundry-refusal`;
+export const TEAM_REFUSAL_TTL_SECONDS = 120;
 export const teamCsrfCookie = csrfCookieName;
 
 // ---------------------------------------------------------------- sign-in
@@ -198,6 +211,7 @@ export async function startTeamSignIn(
     upstream,
   );
   if (answer?.status === 412) return { failure: "not_configured" };
+  if (answer?.status === 502) return { failure: "provider_unavailable" };
   const to =
     answer?.status === 200 && authorizationUrl(answer.data?.authorizationUrl);
   return to ? { authorizationUrl: to, login } : { failure: "unavailable" };
@@ -212,7 +226,7 @@ export async function finishTeamSignIn(
   code: string,
   login: TeamLogin,
   upstream: typeof fetch,
-): Promise<TeamSession | { failure: TeamSignInFailure }> {
+): Promise<TeamSession | { failure: TeamSignInFailure; refusal?: string }> {
   const answer = await callApi(
     config,
     "/v1/team/sign-in:finish",
@@ -225,8 +239,14 @@ export async function finishTeamSignIn(
     upstream,
   );
   if (!answer) return { failure: "unavailable" };
-  if (answer.status === 403) return { failure: "not_allowed" };
+  // The API words why for people: the page shows it as it comes.
+  if (answer.status === 403)
+    return {
+      failure: "not_allowed",
+      refusal: teamRefusal(answer.data?.message) || undefined,
+    };
   if (answer.status === 412) return { failure: "not_configured" };
+  if (answer.status === 502) return { failure: "provider_unavailable" };
   if (answer.status === 401 || answer.status === 400)
     return { failure: "exchange_failed" };
   const token = answer.data?.sessionToken,
@@ -337,7 +357,20 @@ export async function teamCallbackResponse(
   const login = openTeamLogin(sealed, config.secret);
   if (!login || login.state !== state) return fail("flow_cookie_invalid");
   const session = await finishTeamSignIn(config, code, login, upstream);
-  if ("failure" in session) return fail(session.failure, login.returnPath);
+  if ("failure" in session) {
+    const res = fail(session.failure, login.returnPath);
+    if (session.refusal)
+      res.headers.append(
+        "Set-Cookie",
+        cookie(
+          config,
+          teamRefusalCookie(config),
+          session.refusal,
+          TEAM_REFUSAL_TTL_SECONDS,
+        ),
+      );
+    return res;
+  }
   return redirect(new URL(login.returnPath, config.origin).href, 303, [
     cookie(config, name, "", 0),
     cookie(
@@ -347,6 +380,31 @@ export async function teamCallbackResponse(
       (session.expiresAt - Date.now()) / 1000,
     ),
   ]);
+}
+
+/**
+ * GET /auth/team: the sign-in page's settings (TeamSignInSettings): the
+ * button's words, and the API's words for why the last sign-in wasn't let
+ * in, read once from the refusal cookie, which it clears.
+ */
+export function teamSettingsResponse(
+  request: Request,
+  config: TeamConfig,
+): Response {
+  const refusal = teamRefusal(cookieValue(request, teamRefusalCookie(config)));
+  const headers = new Headers(NO_STORE);
+  if (refusal)
+    headers.append(
+      "Set-Cookie",
+      cookie(config, teamRefusalCookie(config), "", 0),
+    );
+  return Response.json(
+    {
+      ssoLabel: config.ssoLabel,
+      ...(refusal && { refusal }),
+    } satisfies TeamSignInSettings,
+    { headers },
+  );
 }
 
 /**

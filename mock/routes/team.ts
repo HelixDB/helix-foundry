@@ -46,7 +46,9 @@ import { invitations, manages, projectAccess } from "./workspaces";
 //   not_allowed); `teamAllowedDomains` (["example.com"]) lets only those
 //   domains in; a removed person is refused until invited again or an
 //   owner email; `teamNotConfigured: true` answers 412 not_configured, as an
-//   install still waiting for its client secret.
+//   install still waiting for its client secret, and `teamProviderDown: true`
+//   502 provider_unavailable, its identity provider's settings unreadable;
+//   a 403's message is for people, as the install's are.
 // - `teamOwnerEmails` (Ada's by default) are owners at every sign-in and
 //   can't be moved down or removed; a first sign-in otherwise takes the role
 //   an invitation gave its email, else member.
@@ -57,6 +59,8 @@ import { invitations, manages, projectAccess } from "./workspaces";
 
 type Knobs = {
   teamNotConfigured?: boolean;
+  // The identity provider's discovery document can't be read (502).
+  teamProviderDown?: boolean;
   teamAllowedDomains?: string[];
   teamOwnerEmails?: string[];
 };
@@ -91,6 +95,7 @@ onReset(() => {
   state.sessions.clear();
   state.removed.clear();
   delete knobs.teamNotConfigured;
+  delete knobs.teamProviderDown;
   delete knobs.teamAllowedDomains;
   delete knobs.teamOwnerEmails;
 });
@@ -224,6 +229,13 @@ export function handleTeam(
     typeof body[k] === "string" ? (body[k] as string) : "";
   switch (url.pathname) {
     case "/v1/team/sign-in:start": {
+      if (knobs.teamProviderDown)
+        return refuse(
+          res,
+          502,
+          "provider_unavailable",
+          "the identity provider's discovery document can't be read",
+        );
       if (knobs.teamNotConfigured)
         return refuse(
           res,
@@ -347,7 +359,8 @@ const OWNER: WorkspaceRole = "WORKSPACE_ROLE_OWNER";
 function member(m: Membership): WorkspaceMember {
   const user = db.users.get(m.userId)!;
   return {
-    id: m.id,
+    // The install names a member by their user id.
+    id: m.userId,
     workspaceId: m.workspaceId,
     role: m.role,
     user: {
@@ -468,6 +481,7 @@ export const teamRoutes: MockRoute[] = [
             role: i.role,
             timestamps: { createdAt: invitedAt(i.id) },
           })),
+        nextPageToken: "",
       } satisfies ListWorkspaceInvitationsResponse);
     },
   },

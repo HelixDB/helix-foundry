@@ -363,6 +363,10 @@ const teamErrors: Record<TeamSignInFailure, { title: string; text: string }> = {
     title: "Sign-in didn’t finish.",
     text: "Your company’s sign-in didn’t confirm who you are. Try again.",
   },
+  provider_unavailable: {
+    title: "Your company’s sign-in can’t be reached.",
+    text: "Foundry couldn’t read your identity provider’s settings. Try again in a moment, or ask whoever installed Foundry to check its single sign-on address.",
+  },
   provider_error: {
     title: "Sign-in was cancelled.",
     text: "Your company’s sign-in didn’t sign you in. Try again.",
@@ -385,7 +389,10 @@ const teamErrors: Record<TeamSignInFailure, { title: string; text: string }> = {
   },
 };
 
-/** The sign-in button's words, set when the install starts (GET /auth/team). */
+/**
+ * The sign-in button's words, set when the install starts, and the API's
+ * words for why the last sign-in wasn't let in (GET /auth/team).
+ */
 const teamSettingsQuery = {
   queryKey: ["team-sign-in"],
   queryFn: async (): Promise<TeamSignInSettings> => {
@@ -425,7 +432,10 @@ export function TeamSignInPage() {
       {error && (
         <div role="alert" className="hf-gate-alert">
           <strong>{error.title}</strong>
-          <span>{error.text}</span>
+          {/* The API's own words for a refusal, as they come (plain text). */}
+          <span>
+            {(code === "not_allowed" && settings.data?.refusal) || error.text}
+          </span>
         </div>
       )}
       <div className="hf-gate-body">

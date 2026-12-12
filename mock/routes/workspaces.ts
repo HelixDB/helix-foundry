@@ -142,7 +142,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function member(m: Membership): WorkspaceMember {
   const user = db.users.get(m.userId)!;
   return {
-    id: m.id,
+    // A team install names a member by their user id.
+    id: TEAM_MODE ? m.userId : m.id,
     workspaceId: m.workspaceId,
     role: m.role,
     user: {
@@ -276,6 +277,12 @@ export const workspaceRoutes: MockRoute[] = [
       const size = Math.min(Number(rawSize) || 50, 200),
         start = Number(rawToken);
       const all = db.memberships.filter((x) => x.workspaceId === m.workspaceId);
+      // A team install answers its people whole.
+      if (TEAM_MODE)
+        return ok({
+          members: all.map(member),
+          nextPageToken: "",
+        } satisfies ListWorkspaceMembersResponse);
       const page = all.slice(start, start + size);
       return ok({
         members: page.map(member),

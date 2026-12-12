@@ -13,6 +13,7 @@ import {
   teamLoginCookieName,
   teamLoginResponse,
   teamLogoutResponse,
+  teamSettingsResponse,
   teamSessionId,
   teamSessionValue,
   type TeamLogin,
@@ -154,6 +155,10 @@ describe("startTeamSignIn", () => {
 
   it.each([
     [{ status: 412, body: { code: "not_configured" } }, "not_configured"],
+    [
+      { status: 502, body: { code: "provider_unavailable" } },
+      "provider_unavailable",
+    ],
     [{ status: 500 }, "unavailable"],
     [{ body: { authorizationUrl: "javascript:alert(1)" } }, "unavailable"],
     [
@@ -192,7 +197,8 @@ describe("finishTeamSignIn", () => {
     [{ status: 403 }, "not_allowed"],
     [{ status: 412 }, "not_configured"],
     [{ status: 401 }, "exchange_failed"],
-    [{ status: 502 }, "unavailable"],
+    [{ status: 502 }, "provider_unavailable"],
+    [{ status: 503 }, "unavailable"],
     [
       {
         body: {
@@ -366,6 +372,47 @@ describe("GET /login/callback", () => {
       `${SITE}/login?error=not_allowed&return_to=%2Fdata`,
     );
     expect(cookieHeader(res)).toHaveLength(1);
+  });
+
+  it("hands the API's words for a refusal to the sign-in page, once, never in the URL", async () => {
+    const res = await teamCallbackResponse(
+      callback(`code=c&state=${login.state}`),
+      config,
+      api({
+        status: 403,
+        body: {
+          code: "not_allowed",
+          message: "You were removed from this Foundry.‮\n",
+        },
+      }) as never,
+    );
+    expect(res.headers.get("location")).not.toContain("removed");
+    const kept = cookieHeader(res).find((c) =>
+      c.startsWith("__Host-foundry-refusal="),
+    )!;
+    expect(kept).toMatch(/; HttpOnly; Secure; SameSite=Lax; Max-Age=120$/);
+
+    const value = kept.slice(kept.indexOf("=") + 1, kept.indexOf(";"));
+    const settings = teamSettingsResponse(
+      new Request(`${SITE}/auth/team`, {
+        headers: { cookie: `__Host-foundry-refusal=${value}` },
+      }),
+      config,
+    );
+    expect(await settings.json()).toEqual({
+      ssoLabel: "Sign in with Acme SSO",
+      refusal: "You were removed from this Foundry.",
+    });
+    expect(cookieHeader(settings)[0]).toMatch(
+      /^__Host-foundry-refusal=; .*Max-Age=0$/,
+    );
+    // Without the cookie, the label alone.
+    expect(
+      await teamSettingsResponse(
+        new Request(`${SITE}/auth/team`),
+        config,
+      ).json(),
+    ).toEqual({ ssoLabel: "Sign in with Acme SSO" });
   });
 });
 

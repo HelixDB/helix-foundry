@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { SELF_HOSTED } from "../../../shared/deployment";
+import { SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import type {
   AuthorizeConnectorSignInRequest,
   AuthorizeConnectorSignInResponse,
@@ -59,8 +59,15 @@ export const connectorKindsQuery = (workspaceId: string) => ({
     const res = await api<ListConnectorKindsResponse>(
       `${foundry(workspaceId)}/connector-kinds`,
     );
+    // A local or team build offers no API source, and a team build no Slack
+    // (its install answers no Slack method: Slack's app is Helix's).
     return SELF_HOSTED
-      ? { ...res, kinds: res.kinds?.filter((k) => !isEventSource(k.kind)) }
+      ? {
+          ...res,
+          kinds: res.kinds?.filter(
+            (k) => !isEventSource(k.kind) && !(TEAM && k.kind === "slack"),
+          ),
+        }
       : res;
   },
 });
