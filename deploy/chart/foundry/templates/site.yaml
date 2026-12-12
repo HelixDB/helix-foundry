@@ -1,0 +1,65 @@
+{{- $fullname := include "foundry.fullname" . -}}
+{{- $component := dict "root" . "component" "site" -}}
+{{- $team := include "foundry.team" . -}}
+{{- $telemetry := ternary "off" (toString .Values.telemetry) (eq $team "true") -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-site
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "foundry.selector" $component | nindent 4 }}
+  ports:
+    - { name: http, port: 3000, targetPort: 3000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-site
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "foundry.selector" $component | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "foundry.labels" . | nindent 8 }}
+        app.kubernetes.io/component: site
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ include "foundry.secretName" . }}
+            defaultMode: 0440
+            items:
+              - { key: site-token, path: site-token }
+      containers:
+        - name: site
+          image: {{ include "foundry.siteImage" . | quote }}
+          env:
+            - { name: HELIX_WFE_ORIGIN, value: "http://{{ $fullname }}-api:8081" }
+            - { name: FOUNDRY_ORIGIN, value: {{ .Values.site.origin | quote }} }
+            - { name: FOUNDRY_LOCAL_TOKEN_FILE, value: /secrets/site-token }
+            {{- if $team }}
+            - { name: FOUNDRY_SSO_LABEL, value: {{ default "Sign in with SSO" .Values.site.ssoLabel | quote }} }
+            {{- end }}
+            - { name: FOUNDRY_TELEMETRY, value: {{ $telemetry | quote }} }
+            {{- if eq $telemetry "off" }}
+            - { name: DO_NOT_TRACK, value: "1" }
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          readinessProbe:
+            tcpSocket: { port: 3000 }
+            periodSeconds: 3
+          resources: {{- toYaml .Values.resources.site | nindent 12 }}
+          volumeMounts:
+            - { name: secrets, mountPath: /secrets, readOnly: true }

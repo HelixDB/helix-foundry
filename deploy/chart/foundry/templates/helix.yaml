@@ -1,0 +1,65 @@
+{{- $fullname := include "foundry.fullname" . -}}
+{{- $helix := dict "root" . "component" "helix" -}}
+# HelixDB's public single-node image, in both modes. It checks no key, so
+# only this namespace's pods should reach it, and it has no failover.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-helix
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "foundry.selector" $helix | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-helix
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $fullname }}-helix
+  replicas: 1
+  selector:
+    matchLabels: {{- include "foundry.selector" $helix | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "foundry.labels" . | nindent 8 }}
+        app.kubernetes.io/component: helix
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: helix
+          image: {{ include "foundry.image" .Values.images.helix | quote }}
+          env:
+            - { name: HELIX_DATA_DIR, value: /var/lib/helix }
+            {{- $telemetry := ternary "off" (toString .Values.telemetry) (eq (include "foundry.team" .) "true") }}
+            - { name: HELIX_TELEMETRY_LEVEL, value: {{ $telemetry | quote }} }
+            {{- if eq $telemetry "off" }}
+            - { name: DO_NOT_TRACK, value: "1" }
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            periodSeconds: 3
+          resources: {{- toYaml .Values.resources.helix | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/helix }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "foundry.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.helix }}
