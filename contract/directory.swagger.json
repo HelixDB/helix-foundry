@@ -2,7 +2,7 @@
   "swagger": "2.0",
   "info": {
     "title": "helix/foundry/directory/v1/directory.proto",
-    "description": "The directory of a standalone Foundry install: its one owner, the\nworkspaces they make, and the projects and HelixDB databases (tenants)\nontologies load into. A hosted deployment serves the same routes from its\nown control plane; these are the ones the Foundry site calls, with the same\npaths, verbs and JSON, carrying the fields the site reads.",
+    "description": "The directory of a standalone Foundry install: its one owner, the\nworkspaces they make, and the projects and HelixDB databases (tenants)\nontologies load into; or, on a team install (local.team.enabled), the\npeople who sign in with the customer's identity provider, their roles in\nits one workspace, and the roles given to emails before they sign in. A\nhosted deployment serves the same routes from its own control plane; these\nare the ones the Foundry site calls, with the same paths, verbs and JSON,\ncarrying the fields the site reads.",
     "version": "version not set"
   },
   "tags": [
@@ -321,6 +321,7 @@
     },
     "/v1/workspaces/{workspaceId}/invitations": {
       "get": {
+        "summary": "The roles given to emails nobody has signed in with yet.",
         "operationId": "DirectoryService_ListWorkspaceInvitations",
         "responses": {
           "200": {
@@ -401,6 +402,7 @@
     },
     "/v1/workspaces/{workspaceId}/members": {
       "get": {
+        "summary": "A team install's members, owners first. A standalone install refuses the\nmember and invitation routes: it has one owner.",
         "operationId": "DirectoryService_ListWorkspaceMembers",
         "responses": {
           "200": {
@@ -444,6 +446,7 @@
     },
     "/v1/workspaces/{workspaceId}/members/{userId}": {
       "delete": {
+        "summary": "Removes a member: they can't sign in again until given a role again, and\ntheir sessions end.",
         "operationId": "DirectoryService_RemoveWorkspaceMember",
         "responses": {
           "200": {
@@ -523,6 +526,7 @@
     },
     "/v1/workspaces/{workspaceId}/members:invite": {
       "post": {
+        "summary": "Gives an email a role: its person gets it the first time they sign in\n(no email is sent), or at once when they are a member already.",
         "operationId": "DirectoryService_InviteWorkspaceMember",
         "responses": {
           "200": {
@@ -882,6 +886,7 @@
         "invitations": {
           "type": "array",
           "items": {
+            "type": "object",
             "$ref": "#/definitions/v1WorkspaceInvitation"
           }
         },
@@ -896,6 +901,7 @@
         "members": {
           "type": "array",
           "items": {
+            "type": "object",
             "$ref": "#/definitions/v1WorkspaceMember"
           }
         },
@@ -1144,16 +1150,22 @@
         },
         "expiresAt": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "Never set: a team install's invitations don't run out."
         },
         "timestamps": {
           "$ref": "#/definitions/v1Timestamps"
         }
-      }
+      },
+      "description": "A role given to an email before its person signs in (a team install)."
     },
     "v1WorkspaceMember": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string",
+          "description": "The member's user id."
+        },
         "workspaceId": {
           "type": "string"
         },
@@ -1172,6 +1184,8 @@
       "type": "string",
       "enum": [
         "WORKSPACE_ROLE_UNSPECIFIED",
+        "WORKSPACE_ROLE_ADMIN",
+        "WORKSPACE_ROLE_MEMBER",
         "WORKSPACE_ROLE_OWNER"
       ],
       "default": "WORKSPACE_ROLE_UNSPECIFIED"
