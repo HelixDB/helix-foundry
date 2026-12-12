@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
@@ -93,8 +95,56 @@ type LocalConfig struct {
 	// SecretsDir, when set, is the directory `foundry init-secrets` wrote
 	// the install's secrets to: the site token, the store's secret, the
 	// database's password (for a db.dsn without one) and the connector key
-	// are read from it unless configured otherwise, which wins.
+	// are read from it unless configured otherwise, which wins (or
+	// local.aws_secrets names them).
 	SecretsDir string `koanf:"secrets_dir"`
+	// Team makes the install a team's: people sign in with the customer's
+	// identity provider, in one workspace, by role.
+	Team TeamConfig `koanf:"team"`
+	// AWSSecrets are secrets kept in AWS Secrets Manager, in aws.region.
+	AWSSecrets AWSSecretsConfig `koanf:"aws_secrets"`
+}
+
+// TeamConfig is a team install (local.team): its one workspace, who owns
+// it, who may sign in, how long a session lasts, and the identity provider.
+type TeamConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// WorkspaceName names the one workspace the install makes.
+	WorkspaceName string `koanf:"workspace_name"`
+	// OwnerEmails are always owners: never demoted or removed.
+	OwnerEmails []string `koanf:"owner_emails"`
+	// AllowedDomains are the email domains that may sign in; empty is
+	// anyone the identity provider lets in.
+	AllowedDomains []string      `koanf:"allowed_domains"`
+	SessionIdle    time.Duration `koanf:"session_idle"`
+	SessionMax     time.Duration `koanf:"session_max"`
+	OIDC           OIDCConfig    `koanf:"oidc"`
+}
+
+// OIDCConfig is the customer's identity provider, as they set up the
+// Foundry app there.
+type OIDCConfig struct {
+	Issuer   string `koanf:"issuer"`
+	ClientID string `koanf:"client_id"`
+	// ClientSecret may be left out for local.aws_secrets.oidc_client_secret.
+	ClientSecret string   `koanf:"client_secret"`
+	Scopes       []string `koanf:"scopes"`
+}
+
+// AWSSecretsConfig names secrets in AWS Secrets Manager (local.aws_secrets):
+// the connector key (made and stored once while the secret has no value),
+// the identity provider's client secret (read when someone signs in, until
+// it is there), and the database's credentials as RDS keeps a managed
+// master user's ({"username", "password"}; db.dsn then has no password).
+type AWSSecretsConfig struct {
+	ConnectorKey     string `koanf:"connector_key"`
+	OIDCClientSecret string `koanf:"oidc_client_secret"`
+	DB               string `koanf:"db"`
+}
+
+// Any reports whether a names any secret.
+func (a AWSSecretsConfig) Any() bool {
+	return a.ConnectorKey != "" || a.OIDCClientSecret != "" || a.DB != ""
 }
 
 // RelayConfig is Helix's Slack relay (local.relay): its door, whose
@@ -136,7 +186,8 @@ func defaults() Config {
 		Backend: BackendConfig{FoundryRead: f.Read},
 		AWS:     AWSConfig{Region: "us-east-1"},
 		Local: LocalConfig{SiteOrigin: "http://localhost:3000", Listen: ListenConfig{REST: ":8081", GRPC: "127.0.0.1:50061", Health: "127.0.0.1:8083"},
-			MCPPort: 8081, Relay: RelayConfig{URL: helixDoor, SiteURL: helixSite}},
+			MCPPort: 8081, Relay: RelayConfig{URL: helixDoor, SiteURL: helixSite},
+			Team: TeamConfig{WorkspaceName: "Foundry", SessionIdle: 12 * time.Hour, SessionMax: 7 * 24 * time.Hour}},
 		Log: LogConfig{Format: "json", Level: "info"},
 	}
 	c.Billing.Autumn.Foundry = f.Billing
@@ -204,6 +255,13 @@ func load(path string) (*Config, error) {
 	if err := cfg.fillSecrets(); err != nil {
 		return nil, err
 	}
+	if err := cfg.fillAWSSecrets(); err != nil {
+		return nil, err
+	}
+	// A team install talks to no Helix: no Slack through Helix's relay.
+	if cfg.Local.Team.Enabled {
+		cfg.Foundry.Slack.Enabled = false
+	}
 	// No provider is one found on this machine; "none" is none at all.
 	switch cfg.Foundry.AI.Default.Provider {
 	case "":
@@ -220,6 +278,40 @@ func load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// validate refuses a team configuration the install can't sign anyone in
+// with; a standalone install's is not read.
+func (t TeamConfig) validate(secrets AWSSecretsConfig) error {
+	if !t.Enabled {
+		return nil
+	}
+	u, err := url.Parse(t.OIDC.Issuer)
+	switch {
+	case err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
+		return fmt.Errorf("local.team.oidc.issuer must be the identity provider's issuer URL, got %q", t.OIDC.Issuer)
+	case strings.TrimSpace(t.OIDC.ClientID) == "":
+		return errors.New("local.team.oidc.client_id is required")
+	case t.OIDC.ClientSecret == "" && secrets.OIDCClientSecret == "":
+		return errors.New("local.team.oidc.client_secret, or local.aws_secrets.oidc_client_secret, is required")
+	case len(t.OwnerEmails) == 0:
+		return errors.New("local.team.owner_emails names at least one owner")
+	case t.SessionIdle <= 0 || t.SessionMax <= 0 || t.SessionIdle > t.SessionMax:
+		return fmt.Errorf("local.team.session_idle (%s) and session_max (%s) must be positive, idle no longer than max", t.SessionIdle, t.SessionMax)
+	case strings.TrimSpace(t.WorkspaceName) == "":
+		return errors.New("local.team.workspace_name is required")
+	}
+	for _, email := range t.OwnerEmails {
+		if a, err := mail.ParseAddress(strings.TrimSpace(email)); err != nil || a.Address != strings.TrimSpace(email) {
+			return fmt.Errorf("local.team.owner_emails: %q is not an email address", email)
+		}
+	}
+	for _, d := range t.AllowedDomains {
+		if bare := strings.TrimPrefix(strings.TrimSpace(d), "@"); bare == "" || strings.ContainsAny(bare, " /@") || !strings.Contains(bare, ".") {
+			return fmt.Errorf("local.team.allowed_domains: %q is not a domain", d)
+		}
+	}
+	return nil
+}
+
 // validate refuses a configuration the install cannot run as: it starts
 // with everything it serves, or not at all.
 func (c *Config) validate() error {
@@ -234,6 +326,10 @@ func (c *Config) validate() error {
 		{"local.helix_url", c.Local.HelixURL},
 		{"local.s3.endpoint", c.Local.S3.Endpoint},
 	} {
+		// No endpoint is AWS S3 itself.
+		if endpoint.name == "local.s3.endpoint" && endpoint.raw == "" {
+			continue
+		}
 		u, err := url.Parse(endpoint.raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
 			strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
@@ -255,8 +351,14 @@ func (c *Config) validate() error {
 	if c.Local.MCPPort < 1 || c.Local.MCPPort > 65535 {
 		return fmt.Errorf("local.mcp_port is a port, 1 to 65535, got %d", c.Local.MCPPort)
 	}
-	if c.Local.S3.AccessKeyID == "" || c.Local.S3.SecretAccessKey == "" {
-		return errors.New("local.s3.access_key_id and local.s3.secret_access_key are required")
+	if (c.Local.S3.AccessKeyID == "") != (c.Local.S3.SecretAccessKey == "") {
+		return errors.New("local.s3.access_key_id and local.s3.secret_access_key go together: both, or neither for the default AWS credentials")
+	}
+	if c.Local.S3.Endpoint != "" && c.Local.S3.AccessKeyID == "" {
+		return errors.New("local.s3.access_key_id and local.s3.secret_access_key are required for the store at local.s3.endpoint")
+	}
+	if err := c.Local.Team.validate(c.Local.AWSSecrets); err != nil {
+		return err
 	}
 	if strings.TrimSpace(c.AWS.Region) == "" {
 		return errors.New("aws.region is required")
