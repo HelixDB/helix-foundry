@@ -2,10 +2,10 @@
 
 Helix Foundry on Kubernetes, in one of two modes:
 
-| `mode` | Who it's for | Sign-in | MySQL | Objects | Reached at |
-|---|---|---|---|---|---|
-| `local` | One owner, as `local/compose.yaml` runs it | None: the site token is the owner | In the cluster | SeaweedFS in the cluster | A port-forward to `http://localhost:3000` |
-| `team` | A company's install in its own cloud (BYOC) | The company's identity provider (OIDC); owner, admin and member roles | RDS | AWS S3 | Its own domain, through a Ryvn Route or an Ingress |
+| `mode`  | Who it's for                                | Sign-in                                                               | MySQL          | Objects                  | Reached at                                         |
+| ------- | ------------------------------------------- | --------------------------------------------------------------------- | -------------- | ------------------------ | -------------------------------------------------- |
+| `local` | One owner, as `local/compose.yaml` runs it  | None: the site token is the owner                                     | In the cluster | SeaweedFS in the cluster | A port-forward to `http://localhost:3000`          |
+| `team`  | A company's install in its own cloud (BYOC) | The company's identity provider (OIDC); owner, admin and member roles | RDS            | AWS S3                   | Its own domain, through a Ryvn Route or an Ingress |
 
 Both run the same `foundry` image (API and workers in one process) with the
 ontology agent beside it in one pod, and a single-node HelixDB. Team mode
@@ -19,30 +19,30 @@ blueprint sets the team values below from its Terraform's outputs.
 
 ## Values
 
-| Value | Default | Meaning |
-|---|---|---|
-| `mode` | `local` | `local` or `team`. |
-| `images.*` | One release's, by tag and digest | `foundry`, `site` (local), `siteTeam` (team), `ontologyAgent`, `helix`; `storage`, `mysql` (local only); `kubectl` (the secrets Job). `foundry` and `ontologyAgent` must be the same contract version. |
-| `site.origin` | `http://localhost:3000` | Where browsers reach the site. Local: loopback only. Team: the install's `https://` origin. |
-| `site.ssoLabel` | `""` | Team: the sign-in button's text (`Sign in with SSO` when empty). |
-| `route.enabled`, `route.exposure`, `route.domains` | off, `public`, `[]` | A Ryvn Route to the site (Ryvn-provisioned clusters). Domains default to `site.origin`'s host. Ryvn issues the certificates; a custom domain needs the two DNS records Ryvn shows. |
-| `ingress.enabled`, `className`, `clusterIssuer`, `host`, `tlsSecretName`, `annotations` | off, `external-nginx`, `external-issuer`, `""`, `""`, `{}` | A plain Ingress to the site instead, for clusters without Routes. |
-| `serviceAccount.name` | `<release>-foundry-api` | The foundry pod's service account. Team: the pod's IAM role is bound to this name (EKS Pod Identity). |
-| `team.workspaceName` | `Foundry` | The install's one workspace. |
-| `team.ownerEmails` | `[]` | Team, required: always owners, never demoted or removed in Foundry. |
-| `team.allowedDomains` | `[]` | Team: emails allowed to sign in; empty allows anyone the identity provider lets in. |
-| `team.oidc.issuer`, `team.oidc.clientId` | `""` | Team, required: the identity provider's issuer URL (https) and the app's client ID. |
-| `team.sessionIdle`, `team.sessionMax` | `12h`, `168h` | Team: a session ends after this long unused, and this long after sign-in. |
-| `aws.region` | `us-east-1` | Team: the region of the bucket, the secrets and RDS. |
-| `aws.secrets.connectorKey` | `""` | Team, required: Secrets Manager secret of the connector key, which seals every stored credential. Foundry fills it once, on first start. |
-| `aws.secrets.oidcClientSecret` | `""` | Team, required: Secrets Manager secret the customer puts the OIDC client secret in. Sign-in waits until it has a value. |
-| `aws.secrets.db` | `""` | Team, required: RDS's own secret for its master user (`manage_master_user_password`). |
-| `mysql.external.host`, `port`, `database`, `username`, `tls` | `""`, `3306`, `foundry`, `foundry`, `preferred` | Team, `host` required: RDS. No password: Foundry reads it from `aws.secrets.db` for each new connection, so RDS's rotation works. `preferred` encrypts without verifying RDS's CA. |
-| `storage.s3.bucket` | `""` | Team, required: the AWS S3 bucket. Its CORS must allow `site.origin` (browsers upload through presigned URLs). |
-| `telemetry` | `off` | Local only; team mode is always off. |
-| `ai.provider`, `ai.baseUrl`, `ai.model` | `none` | The install's AI default. Team installs leave it `none`: the customer's key is entered in Settings › AI models, never in values. |
-| `persistence.*` | | `storageClassName`, and disk sizes: `helix` and `work` (both modes), `mysql` and `storage` (local only). |
-| `resources.*` | | Per container. |
+| Value                                                                                   | Default                                                    | Meaning                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `mode`                                                                                  | `local`                                                    | `local` or `team`.                                                                                                                                                                                     |
+| `images.*`                                                                              | One release's, by tag and digest                           | `foundry`, `site` (local), `siteTeam` (team), `ontologyAgent`, `helix`; `storage`, `mysql` (local only); `kubectl` (the secrets Job). `foundry` and `ontologyAgent` must be the same contract version. |
+| `site.origin`                                                                           | `http://localhost:3000`                                    | Where browsers reach the site. Local: loopback only. Team: the install's `https://` origin.                                                                                                            |
+| `site.ssoLabel`                                                                         | `""`                                                       | Team: the sign-in button's text (`Sign in with SSO` when empty).                                                                                                                                       |
+| `route.enabled`, `route.exposure`, `route.domains`                                      | off, `public`, `[]`                                        | A Ryvn Route to the site (Ryvn-provisioned clusters). Domains default to `site.origin`'s host. Ryvn issues the certificates; a custom domain needs the two DNS records Ryvn shows.                     |
+| `ingress.enabled`, `className`, `clusterIssuer`, `host`, `tlsSecretName`, `annotations` | off, `external-nginx`, `external-issuer`, `""`, `""`, `{}` | A plain Ingress to the site instead, for clusters without Routes.                                                                                                                                      |
+| `serviceAccount.name`                                                                   | `<release>-foundry-api`                                    | The foundry pod's service account. Team: the pod's IAM role is bound to this name (EKS Pod Identity).                                                                                                  |
+| `team.workspaceName`                                                                    | `Foundry`                                                  | The install's one workspace.                                                                                                                                                                           |
+| `team.ownerEmails`                                                                      | `[]`                                                       | Team, required: always owners, never demoted or removed in Foundry.                                                                                                                                    |
+| `team.allowedDomains`                                                                   | `[]`                                                       | Team: emails allowed to sign in; empty allows anyone the identity provider lets in.                                                                                                                    |
+| `team.oidc.issuer`, `team.oidc.clientId`                                                | `""`                                                       | Team, required: the identity provider's issuer URL (https) and the app's client ID.                                                                                                                    |
+| `team.sessionIdle`, `team.sessionMax`                                                   | `12h`, `168h`                                              | Team: a session ends after this long unused, and this long after sign-in.                                                                                                                              |
+| `aws.region`                                                                            | `us-east-1`                                                | Team: the region of the bucket, the secrets and RDS.                                                                                                                                                   |
+| `aws.secrets.connectorKey`                                                              | `""`                                                       | Team, required: Secrets Manager secret of the connector key, which seals every stored credential. Foundry fills it once, on first start.                                                               |
+| `aws.secrets.oidcClientSecret`                                                          | `""`                                                       | Team, required: Secrets Manager secret the customer puts the OIDC client secret in. Sign-in waits until it has a value.                                                                                |
+| `aws.secrets.db`                                                                        | `""`                                                       | Team, required: RDS's own secret for its master user (`manage_master_user_password`).                                                                                                                  |
+| `mysql.external.host`, `port`, `database`, `username`, `tls`                            | `""`, `3306`, `foundry`, `foundry`, `preferred`            | Team, `host` required: RDS. No password: Foundry reads it from `aws.secrets.db` for each new connection, so RDS's rotation works. `preferred` encrypts without verifying RDS's CA.                     |
+| `storage.s3.bucket`                                                                     | `""`                                                       | Team, required: the AWS S3 bucket. Its CORS must allow `site.origin` (browsers upload through presigned URLs).                                                                                         |
+| `telemetry`                                                                             | `off`                                                      | Local only; team mode is always off.                                                                                                                                                                   |
+| `ai.provider`, `ai.baseUrl`, `ai.model`                                                 | `none`                                                     | The install's AI default. Team installs leave it `none`: the customer's key is entered in Settings › AI models, never in values.                                                                       |
+| `persistence.*`                                                                         |                                                            | `storageClassName`, and disk sizes: `helix` and `work` (both modes), `mysql` and `storage` (local only).                                                                                               |
+| `resources.*`                                                                           |                                                            | Per container.                                                                                                                                                                                         |
 
 Rendering refuses values a mode can't run with: team without owners, an
 https origin, the OIDC app, RDS, the bucket, the three secrets or the team
