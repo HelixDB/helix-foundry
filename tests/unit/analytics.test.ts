@@ -963,6 +963,16 @@ describe("jobs", () => {
     expect(sent()).toHaveLength(ids.length + 6);
   });
 
+  it("forgets a load cancelled while it was written, reporting no end", async () => {
+    const a = await load();
+    a.jobStarted({ job: "load" }, "load_c");
+    a.jobSeen("load", [{ id: "load_c", status: "writing" }]);
+    expect(local.values.has(PENDING)).toBe(true);
+    a.jobSeen("load", [{ id: "load_c", status: "deleting" }]);
+    expect(sent()).toEqual([["load_started", undefined]]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
   it("reports the sample's load and first answer once, timed by Helix, from any later read", async () => {
     const a = await load();
     const since = "2026-11-24T10:00:00Z";

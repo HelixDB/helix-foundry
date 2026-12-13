@@ -26,6 +26,13 @@ const (
 	// FoundryLoadPurged is a load that applied People enrichment profiles
 	// the workspace has since withdrawn consent for.
 	FoundryLoadPurged FoundryLoadRefusal = "this load holds People enrichment profiles the workspace no longer allows; load the version again"
+	// FoundryLoadCurrentNotCancellable is the current load, which keeps
+	// serving.
+	FoundryLoadCurrentNotCancellable FoundryLoadRefusal = "the current load can't be cancelled; it keeps serving"
+	// FoundryLoadNotWriting is a load no job is writing.
+	FoundryLoadNotWriting FoundryLoadRefusal = "only a load being written can be cancelled"
+	// FoundryLoadDeleting is a load being deleted that wasn't cancelled.
+	FoundryLoadDeleting FoundryLoadRefusal = "this load is being deleted already"
 )
 
 func (r FoundryLoadRefusal) Error() string { return string(r) }
@@ -716,6 +723,79 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 			return nil
 		}
 		return tx.queueNextFoundryDelete(ctx, o, deleteJobID)
+	})
+}
+
+// CancelFoundryLoad stops the load the ontology's live load job writes,
+// under its lock, as a user's load stops a refresh in createFoundryLoad: the
+// job is cancelled, the load marked deleting (it never becomes current), its
+// People enrichment step cancelled, and a delete job (deleteJobID) queued
+// for the oldest load being deleted (this one, or an older one whose end
+// queues this one's), which removes what it wrote. An attempt still running
+// may write until its lease ends, so the delete waits for that and no more:
+// a worker stops its attempt HelixTimeoutSecs before its lease would lapse
+// (renewLease's fence), so its last write has settled by lease_until. The
+// delete's end queues what the ontology owes, as any job's end does
+// (queueAfterFoundryGraphJob). A cancelled refresh load is not owed again:
+// the ontology refreshes at its next sync. The current load and version
+// are left as they are. A load being deleted whose job was cancelled is
+// left as it is, so a second cancel changes nothing; one deleted after its
+// job ended is FoundryLoadDeleting. The current load is
+// FoundryLoadCurrentNotCancellable, and any other load no load job writes
+// FoundryLoadNotWriting. ErrNotFound means the ontology is not live or has
+// no such load not yet deleted.
+func (s *mysqlDB) CancelFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error {
+	return s.WithTx(ctx, func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
+		if err != nil {
+			return err
+		}
+		load, err := tx.GetFoundryLoad(ctx, ontologyID, loadID)
+		switch {
+		case err != nil:
+			return err
+		case load.Status == model.FoundryLoadDeleted:
+			return ErrNotFound
+		case o.CurrentLoadID != nil && *o.CurrentLoadID == loadID:
+			return FoundryLoadCurrentNotCancellable
+		}
+		live, err := tx.liveFoundryGraphJob(ctx, ontologyID)
+		if err != nil {
+			return err
+		}
+		if live == nil || live.Kind != model.FoundryGraphJobLoad || live.LoadID != loadID {
+			if load.Status != model.FoundryLoadDeleting {
+				return FoundryLoadNotWriting
+			}
+			// A load job's id is its load's.
+			job, err := tx.GetFoundryGraphJob(ctx, ontologyID, loadID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			if job != nil && job.Status == model.FoundryGraphJobCancelled {
+				return nil
+			}
+			return FoundryLoadDeleting
+		}
+		if err := tx.cancelLiveFoundryGraphJob(ctx, ontologyID, "the load was cancelled"); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting', finished_at=COALESCE(finished_at, NOW(6))
+WHERE id=? AND status='writing'`, loadID); err != nil {
+			return err
+		}
+		if err := tx.cancelFoundryLoadEnrichment(ctx, loadID); err != nil {
+			return err
+		}
+		if err := tx.queueNextFoundryDelete(ctx, o, deleteJobID); err != nil {
+			return err
+		}
+		// cancelLiveFoundryGraphJob keeps a running attempt's lease end.
+		_, err = tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs d, foundry_load_jobs c
+SET d.next_attempt_at=c.lease_until
+WHERE d.id=? AND c.id=? AND c.lease_until > d.next_attempt_at`, deleteJobID, live.ID)
+		return err
 	})
 }
 

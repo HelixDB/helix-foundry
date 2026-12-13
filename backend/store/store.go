@@ -526,6 +526,7 @@ type Store interface {
 	SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID string, extract, resend *model.FoundryGraphJob,
 		budget model.FoundryGraphBudget) (bool, error)
 	DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error
+	CancelFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error
 	ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error)
 	RenewFoundryGraphJobLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	UpdateFoundryGraphJob(ctx context.Context, id, workerID string, update model.FoundryGraphJobUpdate) error

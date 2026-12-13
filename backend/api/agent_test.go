@@ -334,6 +334,10 @@ func (l *agentLoads) SetCurrentFoundryLoad(context.Context, *foundryv1.SetCurren
 	return done(l, "SetCurrentFoundryLoad", &foundryv1.FoundryLoadResponse{Load: &foundryv1.FoundryLoad{Id: "load-1"}})
 }
 
+func (l *agentLoads) CancelFoundryLoad(context.Context, *foundryv1.CancelFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error) {
+	return done(l, "CancelFoundryLoad", &foundryv1.FoundryLoadResponse{Load: &foundryv1.FoundryLoad{Id: "load-2", Status: "deleting"}})
+}
+
 func (l *agentLoads) ReviseOntologyVersion(context.Context, *foundryv1.ReviseOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error) {
 	return done(l, "ReviseOntologyVersion", &foundryv1.OntologyGenerationResponse{Generation: &foundryv1.OntologyGeneration{Id: "gen-2"}})
 }

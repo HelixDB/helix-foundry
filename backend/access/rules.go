@@ -90,6 +90,7 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryLoads_FullMethodName:          Ontology,
 	foundryv1.FoundryService_SetCurrentFoundryLoad_FullMethodName:     Deny,
 	foundryv1.FoundryService_DeleteFoundryLoad_FullMethodName:         Deny,
+	foundryv1.FoundryService_CancelFoundryLoad_FullMethodName:         Deny,
 	foundryv1.FoundryService_StopFoundryLoadEnrichment_FullMethodName: Deny,
 
 	// Company research for a new ontology's goal: owners and admins set

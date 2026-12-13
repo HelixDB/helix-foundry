@@ -402,7 +402,8 @@ export const papiRoutes = [
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/documents/{id}",
   },
   // Loads: writing a version's tables and the documents into the database,
-  // choosing the one reads go to, and deleting one.
+  // choosing the one reads go to, cancelling one being written, and deleting
+  // one.
   {
     area: "ontology",
     method: "POST",
@@ -422,6 +423,11 @@ export const papiRoutes = [
     area: "ontology",
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:set-current",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:cancel",
   },
   // Stopping a load's People enrichment lookups; the load goes on.
   {
