@@ -2493,7 +2493,8 @@ export function loadActions(l: FoundryLoad): {
       l.status === "writing" &&
       !!l.jobs?.some(
         (j) =>
-          j.kind === "load" && (j.status === "queued" || j.status === "running"),
+          j.kind === "load" &&
+          (j.status === "queued" || j.status === "running"),
       ),
   };
 }

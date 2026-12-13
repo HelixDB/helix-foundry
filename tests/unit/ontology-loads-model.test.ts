@@ -753,7 +753,9 @@ describe("versioned loads", () => {
     });
     // Only a load its load job is writing is cancelled, never the current one.
     const writing = [{ id: "j", kind: "load", status: "running" }] as const;
-    expect(loadActions(load({ status: "writing", jobs: [...writing] }))).toEqual({
+    expect(
+      loadActions(load({ status: "writing", jobs: [...writing] })),
+    ).toEqual({
       setCurrent: false,
       remove: false,
       retryDelete: false,
@@ -785,8 +787,9 @@ describe("versioned loads", () => {
       ).cancel,
     ).toBe(false);
     expect(
-      loadActions(load({ status: "writing", current: true, jobs: [...writing] }))
-        .cancel,
+      loadActions(
+        load({ status: "writing", current: true, jobs: [...writing] }),
+      ).cancel,
     ).toBe(false);
     expect(loadActions(load({ status: "deleting" })).cancel).toBe(false);
     expect(loadActions(load({ status: "delete_failed" }))).toEqual({
