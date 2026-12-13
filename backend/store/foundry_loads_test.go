@@ -306,8 +306,10 @@ func TestFoundryLoadStatus(t *testing.T) {
 }
 
 func TestFoundryLoadRetention(t *testing.T) {
-	// Up to RetainLoads loads stay: the current one whatever its age, then
-	// the newest ready, partial and failed loads. The rest are deleted, oldest first.
+	// Up to RetainLoads loads stay: the current one whatever its age; from 2,
+	// one ready or partial load without purged profiles to roll back to (the
+	// one the ending job replaced as current, else the newest); then the
+	// newest ready, partial and failed loads. The rest are deleted, oldest first.
 	t.Run("keeps the newest loads and the current one", func(t *testing.T) {
 		f := newFoundryFixture(t, "RT1")
 		keep3 := func(tag string) model.FoundryGraphNext {
@@ -505,7 +507,7 @@ func TestFoundryLoadRetention(t *testing.T) {
 		clean := f.load(t, "RT6-C")
 		f.finish(t, "w1", "RT6-C", model.FoundryGraphJobSucceeded)
 		assert.Equal(t, clean, *f.ontologyNow(t).CurrentLoadID)
-		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, dirty.LoadID), "the replaced load holds purged profiles")
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, dirty.LoadID), "not kept to roll back to: it holds purged profiles, so retention drops it")
 		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, older), "the newest load set-current takes is kept instead")
 		for _, id := range failed {
 			assert.Equal(t, model.FoundryLoadFailed, f.loadStatus(t, id))

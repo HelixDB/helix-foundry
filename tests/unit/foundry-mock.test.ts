@@ -2458,26 +2458,28 @@ describe("mock documents and loads", () => {
     expect(loads[0].current).toBe(true);
   });
 
+  // Starts a load of version 3 and lets it end.
+  const runLoad = async (token: string) => {
+    const id = (
+      await call("POST", `${O}/loads`, {
+        versionId: "ver_seed_3",
+        clientToken: token,
+      })
+    ).body.load.id as string;
+    vi.setSystemTime(Date.now() + 5_000);
+    await call("GET", `${O}/loads`);
+    return id;
+  };
+
   it("keeps a replaced load to roll back to past failed loads", async () => {
     Object.assign(config, { loadStepMs: 50 });
-    const run = async (token: string) => {
-      const id = (
-        await call("POST", `${O}/loads`, {
-          versionId: "ver_seed_3",
-          clientToken: token,
-        })
-      ).body.load.id as string;
-      vi.setSystemTime(Date.now() + 5_000);
-      await call("GET", `${O}/loads`);
-      return id;
-    };
-    const base = await run("base");
+    const base = await runLoad("base");
     Object.assign(config, { loadOutcome: "fail" });
     const failed: string[] = [];
-    for (const token of ["f1", "f2", "f3", "f4"]) failed.push(await run(token));
+    for (const token of ["f1", "f2", "f3", "f4"]) failed.push(await runLoad(token));
 
     Object.assign(config, { loadOutcome: "succeed" });
-    const next = await run("next");
+    const next = await runLoad("next");
     const afterPromotion = (await call("GET", `${O}/loads`)).body.loads;
     expect(afterPromotion).toHaveLength(5);
     expect(afterPromotion[0]).toMatchObject({ id: next, current: true });
@@ -2488,7 +2490,7 @@ describe("mock documents and loads", () => {
 
     // Another failed load still keeps the only non-current ready load.
     Object.assign(config, { loadOutcome: "fail" });
-    await run("f5");
+    await runLoad("f5");
     expect((await call("GET", `${O}/loads/${base}`)).body.load.status).toBe(
       "ready",
     );
@@ -2501,24 +2503,13 @@ describe("mock documents and loads", () => {
 
   it("keeps an older current load for rollback when a new load replaces it", async () => {
     Object.assign(config, { loadStepMs: 50 });
-    const run = async (token: string) => {
-      const id = (
-        await call("POST", `${O}/loads`, {
-          versionId: "ver_seed_3",
-          clientToken: token,
-        })
-      ).body.load.id as string;
-      vi.setSystemTime(Date.now() + 5_000);
-      await call("GET", `${O}/loads`);
-      return id;
-    };
     const ids: string[] = [];
-    for (const token of ["1", "2", "3", "4", "5"]) ids.push(await run(token));
+    for (const token of ["1", "2", "3", "4", "5"]) ids.push(await runLoad(token));
     expect(
       (await call("POST", `${O}/loads/${ids[0]}:set-current`, {})).status,
     ).toBe(200);
 
-    const sixth = await run("6");
+    const sixth = await runLoad("6");
     const loads = (await call("GET", `${O}/loads`)).body.loads;
     expect(loads.map((l: { id: string }) => l.id)).toEqual([
       sixth,
