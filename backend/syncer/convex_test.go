@@ -203,3 +203,23 @@ func TestConvexNeedsPro(t *testing.T) {
 		t.Fatal("a Free workspace synced Convex")
 	}
 }
+
+// A table past the syncer's limit in a Convex read fails alone: the other
+// is written from the same data sync, which Start's read holds no more of
+// than the limit.
+func TestConvexTableOverLimit(t *testing.T) {
+	d := newConvexDeployment()
+	d.put("users", "u3", `"name":"Alan"`)
+	f := convexFixture(t, "pro", d)
+	f.syncer.MaxRows = 2
+	_, err := f.syncer.Run(t.Context(), f.sync)
+	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "table users has more than 2 rows") {
+		t.Fatalf("failure = %+v", fl)
+	}
+	if d.synced != 1 {
+		t.Fatalf("the full read ran %d data syncs, want one", d.synced)
+	}
+	if rows := f.snapshotRows(t, "messages"); len(rows) != 1 || !strings.Contains(rows[0], `"body":"hello"`) {
+		t.Fatalf("messages = %v", rows)
+	}
+}

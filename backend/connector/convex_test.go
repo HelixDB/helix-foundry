@@ -8,10 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 )
 
 // convexKey is the fake deploy key; built here, so no scanner takes it for
@@ -85,6 +89,14 @@ func (f *convexFake) serve() string {
 				http.NotFound(w, r)
 				return
 			}
+			if strings.HasPrefix(f.info, "!") {
+				status, body, _ := strings.Cut(f.info[1:], " ")
+				var code int
+				_, _ = fmt.Sscan(status, &code)
+				w.WriteHeader(code)
+				_, _ = io.WriteString(w, body)
+				return
+			}
 			_, _ = io.WriteString(w, f.info)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/json_schemas":
 			f.gets[r.URL.Path]++
@@ -112,8 +124,23 @@ func (f *convexFake) serve() string {
 				cursor = *call.Cursor
 			}
 			status, body := f.sync(cursor, convexSelected(f.t, call.Selection))
-			w.WriteHeader(status)
-			_, _ = io.WriteString(w, body)
+			switch status {
+			case convexCutOff:
+				// The answer says it is longer than it is, so the client's
+				// read of it breaks off.
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)+100))
+				_, _ = io.WriteString(w, body)
+			case convexHangUp:
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					f.t.Errorf("hijack: %v", err)
+					return
+				}
+				_ = conn.Close()
+			default:
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, body)
+			}
 		default:
 			f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
 			http.NotFound(w, r)
@@ -122,6 +149,13 @@ func (f *convexFake) serve() string {
 	f.t.Cleanup(server.Close)
 	return server.URL
 }
+
+// convexCutOff and convexHangUp are statuses the fake's sync returns for an
+// answer that breaks off after its body, and a connection closed unanswered.
+const (
+	convexCutOff = -1
+	convexHangUp = -2
+)
 
 // convexSelected is the root tables a selection includes; it must exclude
 // every other component and table.
@@ -352,6 +386,38 @@ func TestConvexDiscoverOlderDeployment(t *testing.T) {
 	}
 }
 
+// A deployment that won't tell the key its identity (data:view alone), or
+// is of a kind Helix doesn't know, is named by its URL, which a change
+// read's cursor then carries.
+func TestConvexIdentityByURL(t *testing.T) {
+	for _, info := range []string{
+		`!403 {"code":"OperationNotPermitted","message":"You do not have permission to perform this operation."}`,
+		`!403 {"code":"Forbidden","message":"no"}`,
+		`{"kind":"local"}`,
+		`{"kind":"cloud","teamId":1}`,
+		`{"hello":"world"}`,
+	} {
+		f := newConvexFake(t)
+		f.info = info
+		f.sync = func(string, []string) (int, string) {
+			return http.StatusOK, convexPageJSON("upToDate", "s1", nil, convexDoc("users", "u1", ""))
+		}
+		k := convexCatalog(t, f.serve(), Guard{AllowPrivate: true})
+		src := convexSource(t, k, `{"url":"https://happy-otter-123.convex.cloud"}`)
+		if _, err := k.Discover(context.Background(), src); err != nil {
+			t.Fatalf("Discover with %s: %v", info, err)
+		}
+		start, err := k.Start(context.Background(), src, []Table{{Name: "users"}})
+		if err != nil {
+			t.Fatalf("Start with %s: %v", info, err)
+		}
+		start.Close()
+		if want := `{"deployment":"url:https://happy-otter-123.convex.cloud","tables":["users"],"cursor":"s1"}`; string(start.Cursor) != want {
+			t.Fatalf("cursor with %s = %s", info, start.Cursor)
+		}
+	}
+}
+
 func TestConvexDiscoverRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name, info, schemas string
@@ -370,8 +436,9 @@ func TestConvexDiscoverRefusals(t *testing.T) {
 		{name: "no tables", schemas: `{"":{}}`, want: "has no tables of its own yet"},
 		{name: "only components", schemas: `{"auth":{"sessions":{"type":"object"}}}`, want: "has no tables of its own yet"},
 		{name: "a broken listing", schemas: `{"":[1]}`, want: "table shapes couldn't be read"},
-		{name: "not a deployment", info: `{"hello":"world"}`, want: "doesn't answer as a Convex deployment"},
 		{name: "a broken identity", info: `<html>`, want: "doesn't answer as a Convex deployment"},
+		{name: "a null identity", info: `null`, want: "doesn't answer as a Convex deployment"},
+		{name: "a key the identity rejects", info: `!403 {"code":"BadDeployKey","message":"invalid"}`, want: "Convex rejected the deploy key", auth: true},
 		{name: "a refused request", schemas: `!400 {"code":"BadFormat","message":"format param must be one of"}`, want: "refused a request (format param must be one of)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -630,8 +697,14 @@ func TestConvexChangesNewTable(t *testing.T) {
 func TestConvexChangesExpire(t *testing.T) {
 	f := newConvexFake(t)
 	f.sync = func(cursor string, _ []string) (int, string) {
-		if cursor == "invalid" {
+		switch cursor {
+		case "invalid":
 			return http.StatusBadRequest, `{"code":"InvalidDataSyncCursor","message":"Could not parse the data sync cursor"}`
+		case "unknown":
+			// Words Convex hasn't documented still end the cursor.
+			return http.StatusBadRequest, `{"code":"SomethingNew","message":"no"}`
+		case "gone":
+			return http.StatusGone, `not json`
 		}
 		return http.StatusBadRequest, `{"code":"DataSyncCursorExpired","message":"The cursor is outside the deployment's data retention window"}`
 	}
@@ -643,13 +716,48 @@ func TestConvexChangesExpire(t *testing.T) {
 		`{"deployment":"cloud:9:9:9","tables":["users"],"cursor":"s1"}`,
 		`{"deployment":"cloud:1:2:3","tables":["users"],"cursor":"old"}`,
 		`{"deployment":"cloud:1:2:3","tables":["users"],"cursor":"invalid"}`,
+		`{"deployment":"cloud:1:2:3","tables":["users"],"cursor":"unknown"}`,
+		`{"deployment":"cloud:1:2:3","tables":["users"],"cursor":"gone"}`,
 	} {
 		if _, err := k.Changes(context.Background(), src, tables, json.RawMessage(cursor), &convexChanges{}); !errors.Is(err, ErrCursorExpired) {
 			t.Errorf("Changes(%s) = %v", cursor, err)
 		}
 	}
-	if n := len(f.syncCalls()); n != 2 {
-		t.Fatalf("data syncs = %d, want only the two cursors of this deployment", n)
+	if n := len(f.syncCalls()); n != 4 {
+		t.Fatalf("data syncs = %d, want only the four cursors of this deployment", n)
+	}
+}
+
+// A cursor's request refused for the key, its permission, or a rate limit
+// is no expired cursor: a full read would be refused the same.
+func TestConvexChangesRefusedNotExpired(t *testing.T) {
+	noBackoff(t)
+	for _, c := range []struct {
+		answer string
+		auth   bool
+	}{
+		{answer: `401 {"code":"Unauthenticated","message":"bad"}`, auth: true},
+		{answer: `400 {"code":"BadDeployKey","message":"bad"}`, auth: true},
+		{answer: `403 {"code":"OperationNotPermitted","message":"no"}`},
+		{answer: `403 {"code":"StreamingExportNotEnabled","message":"upgrade"}`},
+		{answer: `429 {"code":"RateLimited","message":"slow down"}`},
+	} {
+		f := newConvexFake(t)
+		f.sync = func(string, []string) (int, string) {
+			status, body, _ := strings.Cut(c.answer, " ")
+			var code int
+			_, _ = fmt.Sscan(status, &code)
+			return code, body
+		}
+		k := convexCatalog(t, f.serve(), Guard{AllowPrivate: true})
+		src := convexSource(t, k, `{"url":"https://happy-otter-123.convex.cloud"}`)
+		_, err := k.Changes(context.Background(), src, []Table{{Name: "users"}},
+			json.RawMessage(`{"deployment":"cloud:1:2:3","tables":["users"],"cursor":"s1"}`), &convexChanges{})
+		var refusedErr *RefusedError
+		var authErr *AuthError
+		if errors.Is(err, ErrCursorExpired) || !errors.As(err, &refusedErr) || errors.As(err, &authErr) != c.auth {
+			t.Fatalf("Changes with %s = %v", c.answer, err)
+		}
 	}
 }
 
@@ -674,6 +782,13 @@ func TestConvexPageRetriesAndRefusals(t *testing.T) {
 		{name: "a value without an id", answers: []string{"200 " + convexPageJSON("upToDate", "n", nil, `{"component":"","table":"users","ts":1,"deleted":false,"value":{"name":"x"}}`)}, want: "without its _id"},
 		{name: "values that are no list", answers: []string{`200 {"values":{}}`}, want: "couldn't be read"},
 		{name: "a page that is no object", answers: []string{`200 []`}, want: "couldn't be read"},
+		{name: "a refused request", answers: []string{`400 {"code":"BadSelection","message":"no such component"}`}, want: "refused a request (no such component)"},
+		{name: "an answer that breaks off", answers: []string{"-1 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", "")),
+			"200 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", ""))}},
+		{name: "a connection closed unanswered", answers: []string{"-2 ", "200 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", ""))}},
+		{name: "answers that keep breaking off", answers: []string{"-1 " + convexPageJSON("upToDate", "n", nil, convexDoc("users", "u1", ""))},
+			want: "couldn't be read"},
+		{name: "connections that keep closing", answers: []string{"-2 "}, want: "could not reach the Convex deployment"},
 		{name: "rate limits that don't lift", answers: slices.Repeat([]string{`429 {"code":"RateLimited","message":"slow down"}`}, maxRetries+1), want: "limited Helix's requests"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -725,12 +840,13 @@ func TestConvexSyncNeverUpToDate(t *testing.T) {
 	}
 }
 
-// A table with more documents than one read keeps is refused, whatever
-// revisions of the ones it holds arrive.
+// A table with more documents than a table may hold is over the row limit,
+// whatever revisions of the ones it holds arrive, without a limit set
+// (the defaults) as with one.
 func TestConvexSyncTooManyDocuments(t *testing.T) {
-	saved := convexMaxDocuments
-	convexMaxDocuments = 2
-	t.Cleanup(func() { convexMaxDocuments = saved })
+	saved := convexDefaultLimits
+	convexDefaultLimits.MaxRows = 2
+	t.Cleanup(func() { convexDefaultLimits = saved })
 	f := newConvexFake(t)
 	f.sync = func(cursor string, _ []string) (int, string) {
 		if cursor == "" {
@@ -740,9 +856,83 @@ func TestConvexSyncTooManyDocuments(t *testing.T) {
 		return http.StatusOK, convexPageJSON("upToDate", "c2", nil, convexDoc("users", "u3", ""), convexDoc("users", "u4", ""))
 	}
 	k := convexCatalog(t, f.serve(), Guard{AllowPrivate: true})
-	_, err := k.Sync(context.Background(), convexSource(t, k, `{"url":"https://happy-otter-123.convex.cloud"}`), Table{Name: "users"}, &rowSink{})
-	if err == nil || !strings.Contains(err.Error(), "table users holds more than 2 documents") {
-		t.Fatalf("Sync = %v", err)
+	src := convexSource(t, k, `{"url":"https://happy-otter-123.convex.cloud"}`)
+	sink := &rowSink{}
+	if _, err := k.Sync(context.Background(), src, Table{Name: "users"}, sink); !errors.Is(err, snapshot.ErrRowLimit) || len(sink.rows) != 0 {
+		t.Fatalf("Sync = %v, rows %d", err, len(sink.rows))
+	}
+	src.Limits = Limits{MaxRows: 3, MaxBytes: 1 << 20}
+	if _, err := k.Sync(context.Background(), src, Table{Name: "users"}, sink); err != nil || len(sink.rows) != 3 {
+		t.Fatalf("Sync with a limit of 3 = %v, rows %d", err, len(sink.rows))
+	}
+}
+
+// A table past a limit in Start's read fails alone, in its Sync: the
+// others are written from the one data sync, and a truncate of the table
+// over its limit gives it another chance. A table that would take the read
+// past them is let go and read alone, from a data sync of its own.
+func TestConvexStartLimits(t *testing.T) {
+	f := newConvexFake(t)
+	k := convexCatalog(t, f.serve(), Guard{AllowPrivate: true})
+	src := convexSource(t, k, `{"url":"https://happy-otter-123.convex.cloud"}`)
+	src.Captures = []Capture{CaptureFull, CaptureEvents}
+	// A table holds 2 documents and 200 bytes; its spool twice that.
+	src.Limits = Limits{MaxRows: 2, MaxBytes: 200, TempDir: t.TempDir()}
+	f.sync = func(cursor string, tables []string) (int, string) {
+		switch {
+		case cursor == "" && len(tables) == 5:
+			// users goes over 2 documents, big over 400 bytes, and renewed
+			// over 2 documents, until Convex replaces it whole.
+			return http.StatusOK, convexPageJSON("stale", "s1", nil,
+				convexDoc("users", "u1", ""), convexDoc("users", "u2", ""), convexDoc("users", "u3", ""),
+				convexDoc("big", "b1", `"blob":"`+strings.Repeat("x", 400)+`"`),
+				convexDoc("renewed", "r0", ""), convexDoc("renewed", "r00", ""), convexDoc("renewed", "r000", ""))
+		case cursor == "s1":
+			// channels takes the read past 2 documents, so it is let go.
+			return http.StatusOK, convexPageJSON("upToDate", "s2", []string{"renewed"},
+				convexDoc("renewed", "r1", ""), convexDoc("messages", "m1", ""), convexDoc("channels", "c1", ""),
+				convexGone("messages", "m1"), convexDoc("messages", "m2", ""))
+		case cursor == "" && slices.Equal(tables, []string{"channels"}):
+			return http.StatusOK, convexPageJSON("upToDate", "x1", nil, convexDoc("channels", "c1", ""), convexDoc("channels", "c2", ""))
+		}
+		t.Errorf("cursor %q, tables %v", cursor, tables)
+		return http.StatusBadRequest, `{}`
+	}
+	start, err := k.Start(context.Background(), src, []Table{{Name: "users"}, {Name: "big"}, {Name: "messages"}, {Name: "renewed"}, {Name: "channels"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := filepath.Glob(filepath.Join(src.Limits.TempDir, "foundry-convex-*")); len(entries) != 1 {
+		t.Fatalf("the read's files in its TempDir = %v", entries)
+	}
+	for name, want := range map[string]error{"users": snapshot.ErrRowLimit, "big": snapshot.ErrByteLimit} {
+		if _, err := k.Sync(context.Background(), *start.Source, Table{Name: name}, &rowSink{}); !errors.Is(err, want) {
+			t.Fatalf("Sync %s = %v, want %v", name, err, want)
+		}
+	}
+	if n := len(f.syncCalls()); n != 2 {
+		t.Fatalf("the read ran %d data sync requests, want 2", n)
+	}
+	for name, want := range map[string][]string{
+		"renewed":  {`{"_creationTime":1700000000000.5,"_id":"r1"}`},
+		"messages": {`{"_creationTime":1700000000000.5,"_id":"m2"}`},
+		"channels": {`{"_creationTime":1700000000000.5,"_id":"c1"}`, `{"_creationTime":1700000000000.5,"_id":"c2"}`},
+	} {
+		sink := &rowSink{}
+		if _, err := k.Sync(context.Background(), *start.Source, Table{Name: name}, sink); err != nil {
+			t.Fatalf("Sync %s: %v", name, err)
+		}
+		if rows := convexRows(t, sink); !slices.Equal(rows, want) {
+			t.Fatalf("%s rows = %v", name, rows)
+		}
+	}
+	calls := f.syncCalls()
+	if len(calls) != 3 || calls[2].Cursor != nil {
+		t.Fatalf("calls = %+v, want channels read alone after the read", calls)
+	}
+	start.Close()
+	if entries, _ := os.ReadDir(src.Limits.TempDir); len(entries) != 0 {
+		t.Fatalf("Close left %v", entries)
 	}
 }
 

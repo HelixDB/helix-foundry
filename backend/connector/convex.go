@@ -19,6 +19,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 )
 
 // The convex kind reads the tables of a Convex deployment's app (its root
@@ -44,6 +47,12 @@ import (
 // up to date; a change read writes each value as an upsert or, deleted, a
 // delete, and a truncate makes the syncer read that table again in full.
 //
+// A full read holds no more than one table may (convexRead): its spools
+// together keep at most the syncer's MaxRows documents (about 40 bytes of
+// memory each) and twice its MaxBytes on disk, in its TempDir. A table past
+// either fails alone (snapshot.ErrRowLimit, ErrByteLimit); one that would
+// take the read past them is let go and read alone when it is written.
+//
 // Convex Cloud offers streaming export on its Pro plan only: elsewhere both
 // endpoints answer 403 StreamingExportNotEnabled, which Discover words. A
 // self-hosted deployment has it, and is reached through the guard like
@@ -59,16 +68,12 @@ const (
 	// convexMaxPageBytes bounds one page's spooled values: Convex aims at
 	// 64 MiB, overrunning it only for one transaction larger than that.
 	convexMaxPageBytes = 1 << 30
-	// convexMaxSpoolBytes bounds what one table's full read writes to disk,
-	// revisions included: twice the most one table's snapshot may hold.
-	convexMaxSpoolBytes = 8 << 30
 )
 
-// convexMaxDocuments bounds the documents one table's full read keeps, and
-// so the index of them it holds in memory (about 40 bytes each): more than
-// the syncer stores of a table (foundry.sync.max_rows_per_table). Tests
-// lower it.
-var convexMaxDocuments = 3_000_000
+// convexDefaultLimits are a read's limits outside a sync (Source.Limits
+// unset): the defaults of foundry.sync.max_rows_per_table and
+// max_table_bytes. Tests lower them.
+var convexDefaultLimits = Limits{MaxRows: 2_000_000, MaxBytes: 2 << 30}
 
 // convexMaxPages bounds one data sync. Convex's pages hold up to 20,000
 // documents, so this is far past any table the syncer stores. Tests lower it.
@@ -198,6 +203,8 @@ type convexClient struct {
 	// url is the deployment as stored; origin is where requests go, the
 	// same unless a test replaces it.
 	url, origin, key string
+	// limits bound its reads (convexRead).
+	limits Limits
 }
 
 func (k *convexKind) client(src Source) (*convexClient, error) {
@@ -209,7 +216,14 @@ func (k *convexKind) client(src Source) (*convexClient, error) {
 	if k.origin != "" {
 		origin = k.origin
 	}
-	return &convexClient{k: k, url: s.URL, origin: origin, key: strings.TrimSpace(src.Secret)}, nil
+	limits := src.Limits
+	if limits.MaxRows <= 0 {
+		limits.MaxRows = convexDefaultLimits.MaxRows
+	}
+	if limits.MaxBytes <= 0 {
+		limits.MaxBytes = convexDefaultLimits.MaxBytes
+	}
+	return &convexClient{k: k, url: s.URL, origin: origin, key: strings.TrimSpace(src.Secret), limits: limits}, nil
 }
 
 func (c *convexClient) header() http.Header {
@@ -293,22 +307,28 @@ func (c *convexClient) get(ctx context.Context, path string, query url.Values) (
 
 // identity names the deployment the key reads: Convex Cloud's team,
 // project and deployment ids, else "selfHosted". A deployment older than
-// /api/v1/deployment_info (404) is named by its URL alone.
+// /api/v1/deployment_info (404), one of another kind, or one that won't
+// tell a key with data:view alone (403, whose key it hasn't rejected) is
+// named by its URL: a change read's cursor only needs a name that stays.
 func (c *convexClient) identity(ctx context.Context) (string, error) {
 	status, body, err := c.get(ctx, "/api/v1/deployment_info", nil)
+	var refusal *convexAPIError
 	switch {
+	case errors.As(err, &refusal) && refusal.status == http.StatusForbidden && refusal.Code != "BadDeployKey" &&
+		!strings.HasPrefix(refusal.Code, "LegacyAdminKey"):
+		return "url:" + c.url, nil
 	case err != nil:
 		return "", err
 	case status == http.StatusNotFound:
 		return "url:" + c.url, nil
 	}
-	var info struct {
+	var info *struct {
 		Kind      string `json:"kind"`
 		TeamID    *int64 `json:"teamId"`
 		ProjectID *int64 `json:"projectId"`
 		ID        *int64 `json:"id"`
 	}
-	if err := json.Unmarshal(body, &info); err != nil {
+	if err := json.Unmarshal(body, &info); err != nil || info == nil {
 		return "", refused(err, "the server at %s doesn't answer as a Convex deployment; check its URL", c.url)
 	}
 	switch {
@@ -317,7 +337,7 @@ func (c *convexClient) identity(ctx context.Context) (string, error) {
 	case info.Kind == "selfHosted":
 		return "selfHosted:" + c.url, nil
 	}
-	return "", refused(nil, "the server at %s doesn't answer as a Convex deployment; check its URL", c.url)
+	return "url:" + c.url, nil
 }
 
 // Discover checks the key on the deployment's identity, then lists the
@@ -501,7 +521,9 @@ func convexType(raw json.RawMessage) (typ, ref string, nullable bool) {
 }
 
 // Sync writes every document of table: from the read a Start made, else
-// from a data sync of table alone.
+// (a table Start let go, one it didn't follow, a Reset, a reconcile) from a
+// data sync of table alone. Convex lists that sync among the deployment's
+// active ones and offers no way to end it; it is left to Convex.
 func (k *convexKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
 	if src.convex != nil {
 		if spool, ok := src.convex.tables[table.Name]; ok {
@@ -517,6 +539,8 @@ func (k *convexKind) Sync(ctx context.Context, src Source, table Table, w RowWri
 		return table, err
 	}
 	defer read.close()
+	// A read of one table lets none go: a table past the read's limits is
+	// past its own.
 	return table, read.tables[table.Name].replay(table.Name, w)
 }
 
@@ -592,6 +616,10 @@ func (k *convexKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	names := convexNames(tables)
 	skip := map[string]bool{}
 	for _, name := range names {
+		// The stream traverses a newly selected table's snapshot, whose
+		// values are skipped: the syncer's full read of it (Sync) traverses
+		// it again in a data sync of its own. A change read can't serve that
+		// full read, and a table is newly selected once.
 		if !slices.Contains(cur.Tables, name) {
 			w.Reset(name, "newly selected")
 			skip[name] = true
@@ -624,11 +652,11 @@ func (k *convexKind) Changes(ctx context.Context, src Source, tables []Table, cu
 // keeping each table's documents in a spool, and returns them and the
 // cursor after the read. On an error it holds nothing.
 func (c *convexClient) read(ctx context.Context, tables []string) (*convexRead, string, error) {
-	dir, err := os.MkdirTemp("", "foundry-convex-*")
+	dir, err := os.MkdirTemp(c.limits.TempDir, "foundry-convex-*")
 	if err != nil {
 		return nil, "", err
 	}
-	read := &convexRead{dir: dir, tables: map[string]*convexSpool{}}
+	read := &convexRead{dir: dir, tables: map[string]*convexSpool{}, limits: c.limits}
 	for i, name := range tables {
 		spool, err := newConvexSpool(filepath.Join(dir, fmt.Sprintf("table-%d", i)))
 		if err != nil {
@@ -639,22 +667,21 @@ func (c *convexClient) read(ctx context.Context, tables []string) (*convexRead, 
 	}
 	next, err := c.stream(ctx, "", tables, func(page *convexPage) error {
 		for _, t := range page.truncates {
-			if spool := read.tables[t.Table]; t.Component == "" && spool != nil {
-				if err := spool.reset(); err != nil {
+			if t.Component == "" {
+				if err := read.reset(t.Table); err != nil {
 					return err
 				}
 			}
 		}
 		return page.each(func(e convexEntry) error {
-			spool := read.tables[e.Table]
-			if e.Component != "" || spool == nil {
+			switch {
+			case e.Component != "":
+				return nil
+			case e.Deleted:
+				read.drop(e.Table, e.ID)
 				return nil
 			}
-			if e.Deleted {
-				spool.drop(e.ID)
-				return nil
-			}
-			return spool.put(e.Table, e.ID, e.Value)
+			return read.put(e.Table, e.ID, e.Value)
 		})
 	})
 	if err != nil {
@@ -669,7 +696,7 @@ func (c *convexClient) read(ctx context.Context, tables []string) (*convexRead, 
 // upToDate, and returns the cursor after it. Each page is one request:
 // Convex says hasMore on every page, so status alone says when to stop.
 func (c *convexClient) stream(ctx context.Context, cursor string, tables []string, apply func(*convexPage) error) (string, error) {
-	scratch, err := os.CreateTemp("", "foundry-convex-page-*")
+	scratch, err := os.CreateTemp(c.limits.TempDir, "foundry-convex-page-*")
 	if err != nil {
 		return "", err
 	}
@@ -760,8 +787,14 @@ func (p *convexPage) each(fn func(convexEntry) error) error {
 }
 
 // page posts one data sync request and spools its values into scratch,
-// retrying a rate limit or a server error as fetch does: the request only
-// reads, and nothing of a page is applied until all of it is here.
+// retrying a rate limit, a server error, a request that got no answer and
+// an answer that broke off as fetch does: the request only reads, and
+// nothing of a page is applied until all of it is here.
+//
+// A request with a cursor that Convex refuses (any 4xx but a rejected key,
+// 403 and 429) asks for a full read (ErrCursorExpired): Convex documents no
+// words for a cursor it won't resume, and one full read too many is better
+// than a connector stuck on a cursor.
 func (c *convexClient) page(ctx context.Context, cursor string, selection map[string]any, scratch *os.File) (*convexPage, error) {
 	args := map[string]any{"selection": selection}
 	if cursor != "" {
@@ -778,28 +811,46 @@ func (c *convexClient) page(ctx context.Context, cursor string, selection map[st
 		}
 		req.Header = c.header()
 		req.Header.Set("Content-Type", "application/json")
-		res, err := c.k.http.Do(req)
-		if err != nil {
-			return nil, c.unreachable(err)
-		}
-		if res.StatusCode == http.StatusOK {
-			page, err := convexDecodePage(res.Body, scratch)
+		var status int
+		var retryAfter string
+		var failure error
+		if res, err := c.k.http.Do(req); err != nil {
+			failure = c.unreachable(err)
+			if ctx.Err() != nil || errors.Is(err, ErrPrivateAddress) || attempt >= maxRetries {
+				return nil, failure
+			}
+		} else if res.StatusCode == http.StatusOK {
+			body := &convexBody{Reader: res.Body}
+			page, err := convexDecodePage(body, scratch)
+			res.Body.Close()
+			if err == nil {
+				return page, nil
+			}
+			failure = refused(err, "the Convex deployment's answer to a data sync request couldn't be read; Helix will retry")
+			// Only an answer that broke off is asked again: one that came
+			// whole and doesn't read would come the same.
+			if body.err == nil || ctx.Err() != nil || attempt >= maxRetries {
+				return nil, failure
+			}
+		} else {
+			raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 			res.Body.Close()
 			if err != nil {
-				return nil, refused(err, "the Convex deployment's answer to a data sync request couldn't be read; Helix will retry")
+				return nil, c.unreachable(err)
 			}
-			return page, nil
-		}
-		body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		res.Body.Close()
-		if err != nil {
-			return nil, c.unreachable(err)
-		}
-		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
-		retry := status == http.StatusTooManyRequests ||
-			status >= 500 && status != http.StatusNotImplemented && status != http.StatusHTTPVersionNotSupported
-		if !retry || attempt >= maxRetries || longWait(ctx, retryAfter) {
-			return nil, c.refusal(status, res.Header, body)
+			status, retryAfter = res.StatusCode, res.Header.Get("Retry-After")
+			failure = c.refusal(status, res.Header, raw)
+			var auth *AuthError
+			if cursor != "" && status/100 == 4 && status != http.StatusForbidden && status != http.StatusTooManyRequests &&
+				!errors.Is(failure, ErrCursorExpired) && !errors.As(failure, &auth) {
+				log.From(ctx).Warn("convex: the deployment refused a data sync cursor; reading in full", "status", status, "err", failure)
+				return nil, fmt.Errorf("%w: %w", ErrCursorExpired, failure)
+			}
+			retry := status == http.StatusTooManyRequests ||
+				status >= 500 && status != http.StatusNotImplemented && status != http.StatusHTTPVersionNotSupported
+			if !retry || attempt >= maxRetries || longWait(ctx, retryAfter) {
+				return nil, failure
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -807,6 +858,21 @@ func (c *convexClient) page(ctx context.Context, cursor string, selection map[st
 		case <-time.After(retryBackoff(attempt, retryAfter)):
 		}
 	}
+}
+
+// convexBody is an answer's body that keeps the error its reading broke off
+// with, if any: the connection, not the JSON.
+type convexBody struct {
+	io.Reader
+	err error
+}
+
+func (b *convexBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.err = err
+	}
+	return n, err
 }
 
 // convexDecodePage reads one page from body, its values one at a time into
@@ -910,10 +976,20 @@ func convexDelim(dec *json.Decoder, want json.Delim) error {
 	return nil
 }
 
-// convexRead is a full read's tables, each in its spool, in one directory.
+// convexRead is a full read's tables, each in its spool, in one directory,
+// which together hold no more than one table may: limits.MaxRows live
+// documents (their index is in memory) and twice limits.MaxBytes on disk,
+// revisions included. A table past either alone is over (its spool keeps
+// only why); a table that takes the read past them is let go (its spool is
+// removed), and Sync reads it alone, from a data sync newer than the
+// read's cursor, which the next change read replays from where it starts.
+// A read of one table lets none go: it is over first.
 type convexRead struct {
 	dir    string
 	tables map[string]*convexSpool
+	limits Limits
+	// docs and bytes are what every spool holds together.
+	docs, bytes int64
 }
 
 // close removes the read's files.
@@ -924,16 +1000,79 @@ func (r *convexRead) close() {
 	_ = os.RemoveAll(r.dir)
 }
 
+// put records a revision of document id of table, unless table is over or
+// let go, or isn't the read's.
+func (r *convexRead) put(table, id string, value json.RawMessage) error {
+	spool := r.tables[table]
+	if spool == nil || spool.over != nil {
+		return nil
+	}
+	docs, bytes := len(spool.live), spool.bytes
+	err := spool.put(id, value)
+	r.docs += int64(len(spool.live) - docs)
+	r.bytes += spool.bytes - bytes
+	if err != nil {
+		return err
+	}
+	switch {
+	case int64(len(spool.live)) > r.limits.MaxRows:
+		return r.exceed(table, fmt.Errorf("%w of %d", snapshot.ErrRowLimit, r.limits.MaxRows))
+	case spool.bytes > 2*r.limits.MaxBytes:
+		return r.exceed(table, fmt.Errorf("%w of %d", snapshot.ErrByteLimit, r.limits.MaxBytes))
+	case r.docs > r.limits.MaxRows || r.bytes > 2*r.limits.MaxBytes:
+		r.docs -= int64(len(spool.live))
+		r.bytes -= spool.bytes
+		_ = spool.file.Close()
+		_ = os.Remove(spool.file.Name())
+		delete(r.tables, table)
+	}
+	return nil
+}
+
+// exceed empties table's spool, keeping why it is over.
+func (r *convexRead) exceed(table string, over error) error {
+	spool := r.tables[table]
+	r.docs -= int64(len(spool.live))
+	r.bytes -= spool.bytes
+	if err := spool.reset(); err != nil {
+		return err
+	}
+	spool.over = over
+	return nil
+}
+
+// drop forgets document id of table.
+func (r *convexRead) drop(table, id string) {
+	spool := r.tables[table]
+	if spool == nil {
+		return
+	}
+	docs := len(spool.live)
+	delete(spool.live, convexIDKey(id))
+	r.docs -= int64(docs - len(spool.live))
+}
+
+// reset empties table's spool, over or not: Convex replaced it whole.
+func (r *convexRead) reset(table string) error {
+	spool := r.tables[table]
+	if spool == nil {
+		return nil
+	}
+	r.docs -= int64(len(spool.live))
+	r.bytes -= spool.bytes
+	return spool.reset()
+}
+
 // convexSpool is one table's documents in a full read: every revision the
 // sync sent, in a file, and in memory each live document's newest record,
-// by a 128-bit hash of its _id. A delete forgets the document, and a
-// truncate empties the spool.
+// by a 128-bit hash of its _id. Over, it holds nothing and says why.
 type convexSpool struct {
 	file  *os.File
 	out   *bufio.Writer
 	n     int32
 	bytes int64
 	live  map[[16]byte]int32
+	over  error
 }
 
 func newConvexSpool(path string) (*convexSpool, error) {
@@ -957,21 +1096,13 @@ func (s *convexSpool) reset() error {
 	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	s.n, s.bytes, s.live = 0, 0, map[[16]byte]int32{}
+	s.n, s.bytes, s.live, s.over = 0, 0, map[[16]byte]int32{}, nil
 	return nil
 }
 
-func (s *convexSpool) drop(id string) { delete(s.live, convexIDKey(id)) }
-
 // put records a revision of document id: its key, its length, its value.
-func (s *convexSpool) put(table, id string, value json.RawMessage) error {
+func (s *convexSpool) put(id string, value json.RawMessage) error {
 	key := convexIDKey(id)
-	if _, seen := s.live[key]; !seen && len(s.live) >= convexMaxDocuments {
-		return refused(nil, "table %s holds more than %d documents, more than Helix reads from one table", table, convexMaxDocuments)
-	}
-	if s.bytes += int64(len(value)) + 20; s.bytes > convexMaxSpoolBytes {
-		return refused(nil, "table %s holds more than %s, more than Helix reads from one table", table, FormatBytes(convexMaxSpoolBytes))
-	}
 	var head [20]byte
 	copy(head[:16], key[:])
 	binary.LittleEndian.PutUint32(head[16:], uint32(len(value)))
@@ -981,14 +1112,18 @@ func (s *convexSpool) put(table, id string, value json.RawMessage) error {
 	if _, err := s.out.Write(value); err != nil {
 		return err
 	}
+	s.bytes += int64(len(value)) + 20
 	s.live[key] = s.n
 	s.n++
 	return nil
 }
 
 // replay writes each live document's newest revision to w, in the order
-// the sync sent them.
+// the sync sent them; a spool over a limit returns why.
 func (s *convexSpool) replay(table string, w RowWriter) error {
+	if s.over != nil {
+		return fmt.Errorf("table %s: %w", table, s.over)
+	}
 	if err := s.out.Flush(); err != nil {
 		return err
 	}
