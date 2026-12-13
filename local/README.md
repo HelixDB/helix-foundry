@@ -187,7 +187,7 @@ Foundry connects from inside Docker: a database on this machine is `host.docker.
 
 ## Start a sync from your own pipeline
 
-When another job publishes into a database Foundry reads, sync after the publication commits instead of on a clock: a scheduled sync can start before it ends and read the previous state, which an ontology with **auto-refresh** then loads. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/connectors`, turn the connection's automatic syncs off once:
+When another job publishes into a database Foundry reads, sync after the publication commits instead of on a clock: a scheduled sync can start before it ends and read the previous state, which an ontology that refreshes by itself (`autoRefresh`) then loads. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/connectors`, turn the connection's automatic syncs off once:
 
 ```sh
 curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors/CONNECTOR_ID \
