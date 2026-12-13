@@ -196,6 +196,66 @@ func TestHTTPQuestionLifecycle(t *testing.T) {
 	assert.Equal(t, 400, w.Code)
 }
 
+// GET of one question carries its visuals' outputs, as recorded, only with include_outputs=true;
+// without it, or with false, the answer stays compact, and any other value is refused.
+func TestHTTPQuestionVisualOutputs(t *testing.T) {
+	h, b := httpFixture(t, "answered")
+	b.question.ResultJson = visualAnswer
+	for _, path := range []string{httpQuestionPath, httpQuestionPath + "?include_outputs=false"} {
+		w := httpCall(h, "GET", path, "", "")
+		require.Equal(t, 200, w.Code, w.Body.String())
+		assert.NotContains(t, w.Body.String(), "visual_outputs", path)
+		assert.NotContains(t, w.Body.String(), "shown-output", path)
+	}
+
+	w := httpCall(h, "GET", httpQuestionPath+"?include_outputs=true", "", "")
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var answer map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
+	assert.Equal(t, map[string]any{"e2": map[string]any{"kind": "count", "count": "shown-output"}}, answer["visual_outputs"],
+		"only the outputs a visual shows, never e3's")
+	assert.NotContains(t, w.Body.String(), "hidden-output")
+	for _, query := range answer["result"].(map[string]any)["queries"].([]any) {
+		assert.NotContains(t, query, "output", "the result itself stays compact")
+	}
+	assert.NoError(t, contractSchema(t, "Question").Validate(answer), w.Body.String())
+
+	for _, bad := range []string{"1", "yes", "TRUE"} {
+		w := httpCall(h, "GET", httpQuestionPath+"?include_outputs="+bad, "", "")
+		assert.Equal(t, 400, w.Code, bad)
+		assert.Contains(t, w.Body.String(), "include_outputs must be true or false")
+	}
+	assert.Equal(t, 400, httpCall(h, "GET", httpQuestionPath+"?include_outputs=true&include_outputs=true", "", "").Code)
+}
+
+// A big integer in an output comes as a string of its digits, as in the result.
+func TestHTTPQuestionVisualOutputsKeepBigIntegers(t *testing.T) {
+	h, b := httpFixture(t, "answered")
+	b.question.ResultJson = `{"status":"answered","answer":{"blocks":[],"visuals":[{"evidence_id":"e1"}]},"citations":[],` +
+		`"queries":[{"evidence_id":"e1","query":{},"output":{"kind":"count","count":9007199254740993}}]}`
+	w := httpCall(h, "GET", httpQuestionPath+"?include_outputs=true", "", "")
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"visual_outputs":{"e1":{"count":"9007199254740993","kind":"count"}}`)
+}
+
+// An answer whose visuals recorded no output, or that has none, has no visual_outputs even when
+// asked, and a pending question's Location asks again with include_outputs.
+func TestHTTPQuestionVisualOutputsAbsentAndPending(t *testing.T) {
+	h, _ := httpFixture(t, "answered") // its one query has an output no visual shows
+	w := httpCall(h, "GET", httpQuestionPath+"?include_outputs=true", "", "")
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "visual_outputs")
+	assert.NotContains(t, w.Body.String(), "large rows")
+
+	h, _ = httpFixture(t, "running")
+	w = httpCall(h, "GET", httpQuestionPath+"?include_outputs=true", "", "")
+	require.Equal(t, 202, w.Code, w.Body.String())
+	assert.Equal(t, httpQuestionPath+"?include_outputs=true", w.Header().Get("Location"))
+	w = httpCall(h, "GET", httpQuestionPath, "", "")
+	require.Equal(t, 202, w.Code, w.Body.String())
+	assert.Equal(t, httpQuestionPath, w.Header().Get("Location"))
+}
+
 // A body may name the day to answer as of, handed to the backend as given (it checks the day),
 // and the question says it; a body without one asks as of now.
 func TestHTTPAskAsOfADay(t *testing.T) {
