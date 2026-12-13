@@ -132,7 +132,9 @@ func (k *stripeKind) Discover(ctx context.Context, src Source) (Discovery, error
 		if strings.Contains(path, "?") {
 			sep = "&"
 		}
-		status, _, err := get(ctx, k.http, k.base+path+sep+"limit=1", header)
+		// A probe retries a rate limit or an outage as a read does: Discover
+		// sends them all at once, and runs before every sync.
+		status, _, err := fetchGet(ctx, k.http, k.base+path+sep+"limit=1", nil, header)
 		switch {
 		case err != nil:
 			return false, refused(err, "could not reach Stripe; try again")
@@ -277,12 +279,23 @@ var stripeReferences = map[string]string{
 	"payment_method": "payment_method_id", "default_payment_method": "payment_method_id",
 }
 
-// stripeTimestamps are Unix-second fields written as ISO 8601.
+// stripeTimestamps are top-level Unix-second fields written as ISO 8601.
 var stripeTimestamps = map[string]bool{
-	"created": true, "arrival_date": true, "available_on": true, "billing_cycle_anchor": true, "cancel_at": true,
-	"canceled_at": true, "current_period_end": true, "current_period_start": true, "due_date": true,
-	"effectively_at": true, "ended_at": true, "expires_at": true, "period_end": true, "period_start": true,
-	"redeem_by": true, "start_date": true, "trial_end": true, "trial_start": true, "webhooks_delivered_at": true,
+	"created": true, "arrival_date": true, "automatically_finalizes_at": true, "available_on": true,
+	"billing_cycle_anchor": true, "cancel_at": true, "canceled_at": true, "current_period_end": true,
+	"current_period_start": true, "due_date": true, "effective_at": true, "ended_at": true, "expires_at": true,
+	"next_payment_attempt": true, "period_end": true, "period_start": true, "redeem_by": true, "start_date": true,
+	"trial_end": true, "trial_start": true, "updated": true, "webhooks_delivered_at": true,
+}
+
+// stripeInvoiceTransitions are the times in an invoice's status_transitions,
+// each also written as a column of its own, so when an invoice was paid reads
+// as a date beside the nested object.
+var stripeInvoiceTransitions = []string{"finalized_at", "marked_uncollectible_at", "paid_at", "voided_at"}
+
+// stripeTime writes Unix seconds as ISO 8601 in UTC.
+func stripeTime(seconds float64) string {
+	return time.Unix(int64(seconds), 0).UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
 func (k *stripeKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
@@ -424,9 +437,18 @@ func normalizeStripe(object saasTable, row map[string]any) map[string]any {
 				out[column] = id
 			}
 		case stripeTimestamps[field] && isNumber(value):
-			out[field] = time.Unix(int64(value.(float64)), 0).UTC().Format("2006-01-02T15:04:05.000Z")
+			out[field] = stripeTime(value.(float64))
 		default:
 			out[field] = value
+		}
+	}
+	if object.name == "invoices" {
+		transitions, _ := row["status_transitions"].(map[string]any)
+		for _, field := range stripeInvoiceTransitions {
+			out[field] = nil
+			if seconds, ok := transitions[field].(float64); ok {
+				out[field] = stripeTime(seconds)
+			}
 		}
 	}
 	if object.name == "invoice_line_items" && !truthy(out["price_id"]) {

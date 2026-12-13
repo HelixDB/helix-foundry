@@ -324,10 +324,12 @@ func (s *Service) FinishConnectorSignIn(ctx context.Context, req *foundryv1.Fini
 // already (FailConnectorSignIn): an account the connector signed in again
 // reads with is never let go. Its error is the store's, when it can't record
 // the end: the sign-in then reads failed once stale. ctx bounds the calls to
-// the broker and the provider; each write that records the outcome has a
-// time of its own (recordContext).
+// the broker and the provider, whose rate limits a person waiting on the
+// sign-in sees waited out only briefly (connector.Interactive); each write
+// that records the outcome has a time of its own (recordContext).
 func (s *Service) finishSignIn(ctx context.Context, catalog *connector.Catalog, keyring *secretbox.Keyring,
 	si *foundrymodel.ConnectorSignIn, code, callbackError string) error {
+	ctx = connector.Interactive(ctx)
 	ws := si.WorkspaceID
 	if code == "" {
 		if callbackError == "access_denied" {

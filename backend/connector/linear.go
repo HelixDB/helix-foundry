@@ -30,21 +30,27 @@ var linearObjects = []saasTable{
 	{"comments", "comment_id"},
 }
 
-// linearQueries is each table's root connection and the node fields it reads;
-// a nested object is read as its id alone, which keeps a page's complexity low.
-var linearQueries = map[string]struct{ root, fields string }{
-	"teams": {"teams", "id key name description timezone createdAt updatedAt archivedAt parent { id }"},
-	"users": {"users", "id name displayName email active admin guest title timezone createdAt updatedAt archivedAt"},
-	"projects": {"projects", "id name description url priority progress startDate targetDate startedAt completedAt " +
-		"canceledAt createdAt updatedAt archivedAt status { name type } lead { id } creator { id }"},
-	"cycles":          {"cycles", "id number name description startsAt endsAt completedAt progress createdAt updatedAt archivedAt team { id }"},
-	"workflow_states": {"workflowStates", "id name type position color description createdAt updatedAt archivedAt team { id }"},
-	"issue_labels": {"issueLabels", "id name color description isGroup createdAt updatedAt archivedAt " +
+// linearQueries is each table's root connection, the arguments it takes
+// beyond paging and archived nodes, and the node fields it reads; a nested
+// object is read as its id alone, which keeps a page's complexity low.
+//
+// users includes disabled and suspended accounts, which Linear leaves out by
+// default, so people who left still own their issues and comments. Issues
+// and projects read trashed: a deleted one is trashed (and archived) for a
+// grace period before Linear purges it, and a trashed node is no row.
+var linearQueries = map[string]struct{ root, args, fields string }{
+	"teams": {"teams", "", "id key name description timezone createdAt updatedAt archivedAt parent { id }"},
+	"users": {"users", "includeDisabled: true, ", "id name displayName email active admin guest title timezone createdAt updatedAt archivedAt"},
+	"projects": {"projects", "", "id name description url priority progress startDate targetDate startedAt completedAt " +
+		"canceledAt createdAt updatedAt archivedAt trashed status { name type } lead { id } creator { id }"},
+	"cycles":          {"cycles", "", "id number name description startsAt endsAt completedAt progress createdAt updatedAt archivedAt team { id }"},
+	"workflow_states": {"workflowStates", "", "id name type position color description createdAt updatedAt archivedAt team { id }"},
+	"issue_labels": {"issueLabels", "", "id name color description isGroup createdAt updatedAt archivedAt " +
 		"team { id } parent { id } creator { id }"},
-	"issues": {"issues", "id identifier number title description priority estimate url dueDate labelIds createdAt " +
-		"updatedAt startedAt completedAt canceledAt archivedAt team { id } state { id } assignee { id } creator { id } " +
+	"issues": {"issues", "", "id identifier number title description priority estimate url dueDate labelIds createdAt " +
+		"updatedAt startedAt completedAt canceledAt archivedAt trashed team { id } state { id } assignee { id } creator { id } " +
 		"project { id } cycle { id } parent { id }"},
-	"comments": {"comments", "id body url createdAt updatedAt archivedAt issue { id } user { id } parent { id }"},
+	"comments": {"comments", "", "id body url createdAt updatedAt archivedAt issue { id } user { id } parent { id }"},
 }
 
 // linearReferences is the column a nested object's id lands in; parent always
@@ -139,15 +145,18 @@ func (k *linearKind) Identity(ctx context.Context, src Source) (string, string, 
 
 func (k *linearKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 2) }
 
-// Sync pages a table's root connection in creation order, archived rows included.
+// Sync pages a table's root connection in creation order, archived rows
+// included and trashed ones left out.
 func (k *linearKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
-	return table, k.read(ctx, src, table.Name, nil, w.Write)
+	return table, k.read(ctx, src, table.Name, nil, w.Write, func(map[string]any) error { return nil })
 }
 
 // read pages table's root connection, archived rows included, and writes each
-// node normalized: every node in creation order, or with since set only those
-// updated after it, in update order.
-func (k *linearKind) read(ctx context.Context, src Source, table string, since *time.Time, write func(map[string]any) error) error {
+// node normalized, or passes a trashed node's key to trash: every node in
+// creation order, or with since set only those updated after it, in update
+// order.
+func (k *linearKind) read(ctx context.Context, src Source, table string, since *time.Time,
+	write, trash func(map[string]any) error) error {
 	q, ok := linearQueries[table]
 	if !ok {
 		return invalid("Linear has no object %q", table)
@@ -164,8 +173,8 @@ func (k *linearKind) read(ctx context.Context, src Source, table string, since *
 		args = "orderBy: updatedAt, filter: {updatedAt: {gt: $since}}"
 		variables["since"] = since.UTC().Format(time.RFC3339)
 	}
-	query := fmt.Sprintf(`query(%s) { %s(first: %d, after: $after, includeArchived: true, %s) `+
-		`{ nodes { %s } pageInfo { hasNextPage endCursor } } }`, params, q.root, linearPageSize, args, q.fields)
+	query := fmt.Sprintf(`query(%s) { %s(first: %d, after: $after, includeArchived: true, %s%s) `+
+		`{ nodes { %s } pageInfo { hasNextPage endCursor } } }`, params, q.root, linearPageSize, q.args, args, q.fields)
 	var after any
 	for page := 0; ; page++ {
 		if page == maxLinearPages {
@@ -191,7 +200,16 @@ func (k *linearKind) read(ctx context.Context, src Source, table string, since *
 			return fmt.Errorf("linear %s: a page says more follow but gives no cursor", q.root)
 		}
 		for _, node := range connection.Nodes {
-			if err := write(normalizeLinear(object, node)); err != nil {
+			trashed := node["trashed"] == true
+			delete(node, "trashed")
+			row := normalizeLinear(object, node)
+			var err error
+			if trashed {
+				err = trash(map[string]any{object.key: row[object.key]})
+			} else {
+				err = write(row)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -221,10 +239,11 @@ func (k *linearKind) query(ctx context.Context, src Source, query string, variab
 	if err != nil {
 		return err
 	}
-	status, body, err := fetch(ctx, k.http, func() (*http.Request, error) {
+	status, header, body, err := fetchWithHeader(ctx, k.http, func() (*http.Request, error) {
 		req, err := http.NewRequest(http.MethodPost, k.base+"/graphql", bytes.NewReader(payload))
 		if err == nil {
 			req.Header = http.Header{"Authorization": {linearAuthorization(src)}, "Content-Type": {"application/json"}}
+			readOnly(req) // every request here is a GraphQL query
 		}
 		return req, err
 	})
@@ -252,7 +271,7 @@ func (k *linearKind) query(ctx context.Context, src Source, query string, variab
 		case "AUTHENTICATION_ERROR":
 			return rejected
 		case "RATELIMITED":
-			return refused(nil, "this %s has used up its Linear rate limit; try again later", credential)
+			return refused(rateLimitOf(header), "this %s has used up its Linear rate limit; try again later", credential)
 		}
 	}
 	switch {

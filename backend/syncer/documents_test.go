@@ -703,6 +703,22 @@ func TestSyncerDocuments(t *testing.T) {
 			t.Fatalf("transcripts = %v", got)
 		}
 	})
+	// A table that turns unavailable fails alone and keeps its snapshot, so
+	// its stream's set keeps its documents too.
+	t.Run("keeps the set of a stream whose table turned unavailable", func(t *testing.T) {
+		kind := newNoteKind(connector.CaptureFull, n2, n1)
+		f := newNoteFixture(t, kind)
+		f.run(t, "sync-1")
+		kind.discovery.Tables = kind.discovery.Tables[1:]
+		kind.discovery.Unavailable = []connector.Unavailable{{Name: "notes", Reason: "the token lost its scope"}}
+		_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.TablesFailed || fl.Message != "table notes can't be synced: the token lost its scope; the other tables synced" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if got := f.held(t, "notes"); len(got) != 2 || f.store.tables["notes"] == nil {
+			t.Fatalf("notes = %v, tables = %v", got, f.store.tables)
+		}
+	})
 	t.Run("renames the set when the stream's title changes", func(t *testing.T) {
 		kind := newNoteKind(connector.CaptureFull, n1)
 		f := newNoteFixture(t, kind)
@@ -1726,14 +1742,25 @@ func TestSyncerPass(t *testing.T) {
 			t.Fatalf("calls = %v, notes = %v", f.held(t, "calls"), f.held(t, "notes"))
 		}
 	})
-	t.Run("names the table that went over a limit", func(t *testing.T) {
+	// A table over a limit stops the pass, so nothing past the limit is
+	// read; it fails alone, and a second pass reads the rest without it.
+	t.Run("fails the table that went over a limit alone", func(t *testing.T) {
 		kind := newPassKind(connector.CaptureFull)
-		kind.notes["calls"] = append(kind.notes["calls"], note{id: "c0", version: "1", text: "call zero", at: day(1)})
+		kind.notes["calls"] = append(kind.notes["calls"], note{id: "c0", version: "1", text: "call zero", at: day(1)},
+			note{id: "c00", version: "1", text: "call zero zero", at: day(1)})
 		f := newNoteFixture(t, kind)
 		f.syncer.MaxRows = 2
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || fl.Message != "table calls has more than 2 rows, the most one table may hold" {
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table calls has more than 2 rows, the most one table may hold; the other tables synced" {
 			t.Fatalf("failure = %+v", fl)
+		}
+		if fmt.Sprint(kind.passes) != "[[notes people calls] [notes people]]" ||
+			slices.Contains(kind.puts, "calls/c0") || slices.Contains(kind.puts, "calls/c00") {
+			t.Fatalf("passes = %v, puts = %v", kind.passes, kind.puts)
+		}
+		if f.store.tables["calls"] != nil || f.store.tables["notes"] == nil || f.store.tables["people"] == nil || len(f.held(t, "notes")) != 2 {
+			t.Fatalf("tables = %v", f.store.tables)
 		}
 	})
 	t.Run("finishes each stream table's documents", func(t *testing.T) {

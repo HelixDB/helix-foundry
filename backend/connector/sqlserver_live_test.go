@@ -99,27 +99,28 @@ func TestSQLServerLive(t *testing.T) {
 	q := func(table string) string { return sqlserverName(schema, table) }
 	// by_time follows a datetime2 the application writes in UTC, by_offset
 	// a datetimeoffset, by_int an integer version, by_rowversion the
-	// server's own; kinds holds every type the kind maps.
+	// server's own (with a geography and a hierarchyid, which full and
+	// change reads both read as text); kinds holds every type the kind maps.
 	exec(`CREATE TABLE ` + q("parent") + ` (id INT PRIMARY KEY, name NVARCHAR(50));
 CREATE TABLE ` + q("kinds") + ` (id INT PRIMARY KEY, parent_id INT REFERENCES ` + q("parent") + ` (id), guid UNIQUEIDENTIFIER, dt DATETIME,
   dt2 DATETIME2(7), dto DATETIMEOFFSET(7), d DATE, tm TIME(7), sdt SMALLDATETIME, m MONEY, sm SMALLMONEY, dec DECIMAL(38,10),
   num NUMERIC(5,2), b BIT, bf BIT, vb VARBINARY(MAX), vb0 VARBINARY(10), x XML, txt NVARCHAR(MAX), big_txt NVARCHAR(MAX), vc VARCHAR(20),
-  f FLOAT, r REAL, big BIGINT, tiny TINYINT, ch CHAR(3), nul NVARCHAR(10), rv ROWVERSION);
+  f FLOAT, r REAL, big BIGINT, tiny TINYINT, ch CHAR(3), nul NVARCHAR(10), geo GEOGRAPHY, h HIERARCHYID, geo_nul GEOGRAPHY, rv ROWVERSION);
 CREATE TABLE ` + q("by_time") + ` (id INT PRIMARY KEY, name NVARCHAR(50), updated_at DATETIME2 NOT NULL INDEX by_time_updated_at);
 CREATE TABLE ` + q("by_offset") + ` (id INT PRIMARY KEY, name NVARCHAR(50), changed_at DATETIMEOFFSET NOT NULL);
 CREATE TABLE ` + q("by_int") + ` (id INT PRIMARY KEY, name NVARCHAR(50), version BIGINT NOT NULL);
-CREATE TABLE ` + q("by_rowversion") + ` (id INT PRIMARY KEY, name NVARCHAR(50), rv ROWVERSION);`)
+CREATE TABLE ` + q("by_rowversion") + ` (id INT PRIMARY KEY, name NVARCHAR(50), place GEOGRAPHY, node HIERARCHYID, rv ROWVERSION);`)
 	exec("INSERT INTO " + q("parent") + " VALUES (1, N'one')")
-	exec(`INSERT INTO ` + q("kinds") + ` (id, parent_id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, bf, vb, vb0, x, txt, big_txt, vc, f, r, big, tiny, ch, nul)
+	exec(`INSERT INTO ` + q("kinds") + ` (id, parent_id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, bf, vb, vb0, x, txt, big_txt, vc, f, r, big, tiny, ch, nul, geo, h, geo_nul)
 VALUES (1, 1, '6F9619FF-8B86-D011-B42D-00C04FC964FF', '2024-01-02T03:04:05.123', '2024-01-02T03:04:05.1234567',
   '2024-01-02T03:04:05.1234567+05:30', '2024-01-02', '03:04:05.1234567', '2024-01-02T03:04:00', 922337203685477.5807, -214748.3648,
   -1234567890123456789012345678.0123456789, 123.45, 1, 0, 0x0102FF, 0x, '<a b="1">x</a>', N'héllo ☃ 𝄞', REPLICATE(CAST(N'ab' AS NVARCHAR(MAX)), 50000),
-  'plain', 1.5, 2.5, 9223372036854775807, 255, 'abc', NULL)`)
+  'plain', 1.5, 2.5, 9223372036854775807, 255, 'abc', NULL, geography::Point(47.65, -122.34, 4326), hierarchyid::Parse('/1/2/'), NULL)`)
 	// The rows are a day old, so a time cursor's overlap doesn't reach them.
 	exec("INSERT INTO " + q("by_time") + " VALUES (1, N'a', DATEADD(day, -1, SYSUTCDATETIME())), (2, N'b', DATEADD(day, -1, SYSUTCDATETIME())), (3, N'c', DATEADD(day, -1, SYSUTCDATETIME()))")
 	exec("INSERT INTO " + q("by_offset") + " VALUES (1, N'a', DATEADD(day, -1, SYSDATETIMEOFFSET())), (2, N'b', DATEADD(day, -1, SWITCHOFFSET(SYSDATETIMEOFFSET(), '+09:00'))), (3, N'c', DATEADD(day, -1, SYSDATETIMEOFFSET()))")
 	exec("INSERT INTO " + q("by_int") + " VALUES (1, N'a', 1), (2, N'b', 2), (3, N'c', 3)")
-	exec("INSERT INTO " + q("by_rowversion") + " (id, name) VALUES (1, N'a'), (2, N'b'), (3, N'c')")
+	exec("INSERT INTO " + q("by_rowversion") + " (id, name, place, node) VALUES (1, N'a', NULL, NULL), (2, N'b', geography::Point(51.5, -0.12, 4326), hierarchyid::Parse('/1/')), (3, N'c', NULL, NULL)")
 	exec("GRANT SELECT ON SCHEMA::" + sqlserverIdentifier(schema) + " TO " + sqlserverIdentifier(creds.ReaderUser))
 
 	prepare := func(t *testing.T, settings map[string]any, password string) Source {
@@ -281,6 +282,7 @@ VALUES (1, 1, '6F9619FF-8B86-D011-B42D-00C04FC964FF', '2024-01-02T03:04:05.123',
 		"sdt": `"2024-01-02T03:04:00"`, "m": `"922337203685477.5807"`, "sm": `"-214748.3648"`, "dec": `"-1234567890123456789012345678.0123456789"`,
 		"num": `"123.45"`, "b": `true`, "bf": `false`, "vb": `"AQL/"`, "vb0": `""`, "x": `"<a b=\"1\">x</a>"`, "txt": `"héllo ☃ 𝄞"`,
 		"vc": `"plain"`, "f": `1.5`, "r": `2.5`, "big": `9223372036854775807`, "tiny": `255`, "ch": `"abc"`, "nul": `null`,
+		"geo": `"POINT (-122.34 47.65)"`, "h": `"/1/2/"`, "geo_nul": `null`,
 	} {
 		// The row's encoder may escape < and > for HTML; either is the value.
 		if got := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(string(kinds[column])); got != want {
@@ -320,7 +322,7 @@ VALUES (1, 1, '6F9619FF-8B86-D011-B42D-00C04FC964FF', '2024-01-02T03:04:05.123',
 	exec("INSERT INTO " + q("by_time") + " VALUES (4, N'd', SYSUTCDATETIME()); UPDATE " + q("by_time") + " SET name = N'b, edited', updated_at = SYSUTCDATETIME() WHERE id = 2; DELETE FROM " + q("by_time") + " WHERE id = 3")
 	exec("INSERT INTO " + q("by_offset") + " VALUES (4, N'd', SWITCHOFFSET(SYSDATETIMEOFFSET(), '-07:00')); UPDATE " + q("by_offset") + " SET name = N'b, edited', changed_at = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+09:00') WHERE id = 2; DELETE FROM " + q("by_offset") + " WHERE id = 3")
 	exec("INSERT INTO " + q("by_int") + " VALUES (4, N'd', 101); UPDATE " + q("by_int") + " SET name = N'b, edited', version = 100 WHERE id = 2; DELETE FROM " + q("by_int") + " WHERE id = 3")
-	exec("INSERT INTO " + q("by_rowversion") + " (id, name) VALUES (4, N'd'); UPDATE " + q("by_rowversion") + " SET name = N'b, edited' WHERE id = 2; DELETE FROM " + q("by_rowversion") + " WHERE id = 3")
+	exec("INSERT INTO " + q("by_rowversion") + " (id, name, place, node) VALUES (4, N'd', geography::STGeomFromText('LINESTRING (-0.12 51.5, 2.35 48.86)', 4326), hierarchyid::Parse('/1/2/')); UPDATE " + q("by_rowversion") + " SET name = N'b, edited' WHERE id = 2; DELETE FROM " + q("by_rowversion") + " WHERE id = 3")
 	log := &mysqlChangeLog{}
 	next, err := reader.Changes(ctx, own, cursorTables, start.Cursor, log)
 	if err != nil {
@@ -340,6 +342,25 @@ VALUES (1, 1, '6F9619FF-8B86-D011-B42D-00C04FC964FF', '2024-01-02T03:04:05.123',
 		if err := json.Unmarshal([]byte(upserts["[2]"]), &row); err != nil || string(row["name"]) != `"b, edited"` {
 			t.Errorf("%s: row 2 read as %s", name, upserts["[2]"])
 		}
+	}
+	// The change read encodes geography and hierarchyid as the full read
+	// does, as text, so a row's bytes match.
+	byRowversion := &mysqlRawRows{}
+	if _, err := kind.Sync(ctx, own, tables["by_rowversion"], byRowversion); err != nil {
+		t.Fatalf("Sync by_rowversion: %v", err)
+	}
+	fullRows := map[string]string{}
+	for _, row := range byRowversion.rows {
+		fullRows[mysqlKeyOf(t, row, []string{"id"})] = string(row)
+	}
+	changed := log.upserts(t, "by_rowversion", "id")
+	for key, want := range map[string]string{"[2]": `"place":"POINT (-0.12 51.5)","node":"/1/"`, "[4]": `"place":"LINESTRING (-0.12 51.5, 2.35 48.86)","node":"/1/2/"`} {
+		if changed[key] != fullRows[key] || !strings.Contains(changed[key], want) {
+			t.Errorf("by_rowversion %s: the change read has %s, the full read %s; want both with %s", key, changed[key], fullRows[key], want)
+		}
+	}
+	if !strings.Contains(fullRows["[1]"], `"place":null,"node":null`) {
+		t.Errorf("by_rowversion [1] = %s, want its null place and node as null", fullRows["[1]"])
 	}
 	// From the new cursor, the exact cursors read nothing more.
 	again := &mysqlChangeLog{}

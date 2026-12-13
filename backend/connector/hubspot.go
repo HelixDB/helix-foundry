@@ -65,11 +65,17 @@ const (
 // hubspotPace and hubspotSearchPace space one read's requests, and its
 // searches besides: HubSpot allows a private app or service key 100
 // requests in 10 seconds on its lowest tier (an OAuth app 110), and every
-// app of an account 5 searches a second together. Tests lift them.
+// app of an account 5 searches a second together. hubspotPace is where a
+// read starts: once an answer says the token's own limit, the read goes at
+// hubspotHeadroom of it (hubspotPaceOf). Tests lift them.
 var (
 	hubspotPace       = rate.Limit(9)
 	hubspotSearchPace = rate.Limit(4)
 )
+
+// hubspotHeadroom is the share of the token's limit a read takes, leaving
+// the rest to the account's other integrations on the same app.
+const hubspotHeadroom = 0.9
 
 // hubspotTokenRE is a service key's or private app's access token:
 // pat-, its region (na1, eu1), then a UUID.
@@ -810,8 +816,10 @@ func (c *hubspotClient) listing(ctx context.Context) (hubspotListing, error) {
 // what it learned once: the account, its listing, and the names of owners
 // and records its documents name.
 type hubspotClient struct {
-	k                *hubspotKind
-	token            string
+	k     *hubspotKind
+	token string
+	// renew is a signed-in connector's token through the read (Source.Renew).
+	renew            *Renewal
 	pace, searchPace *rate.Limiter
 	acct             *hubspotAccount
 	listed           *hubspotListing
@@ -819,8 +827,14 @@ type hubspotClient struct {
 	names            map[string]string
 }
 
+// client starts at the read's newest token: one an earlier client of the
+// same read renewed, rather than the one it found rejected.
 func (k *hubspotKind) client(src Source) *hubspotClient {
-	return &hubspotClient{k: k, token: strings.TrimSpace(src.Secret), pace: rate.NewLimiter(hubspotPace, 1),
+	token := strings.TrimSpace(src.Secret)
+	if src.Renew != nil {
+		token = src.Renew.Token()
+	}
+	return &hubspotClient{k: k, token: token, renew: src.Renew, pace: rate.NewLimiter(hubspotPace, 1),
 		searchPace: rate.NewLimiter(hubspotSearchPace, 1), names: map[string]string{}}
 }
 
@@ -828,7 +842,11 @@ func (k *hubspotKind) client(src Source) *hubspotClient {
 // body a POST of it as JSON. A rate limit of the 10-second window, and an
 // outage, are retried (retryBackoff); the account's daily limit is not,
 // since it lasts until midnight in the account's time zone. A rejected
-// token is refused here.
+// token is refused here, unless it is a signed-in connector's: its token
+// lives 30 minutes, which a large account's read outlasts, so the request
+// is sent again once with a fresh one, and only that one's rejection
+// refuses it. A rate limit that outlasts the retries is refused with when
+// it lifts (rateLimitOf).
 func (c *hubspotClient) do(ctx context.Context, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := c.k.base + path
 	if len(query) > 0 {
@@ -841,6 +859,7 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 			return 0, nil, err
 		}
 	}
+	renewed := false
 	for attempt := 0; ; attempt++ {
 		if err := c.pace.Wait(ctx); err != nil {
 			return 0, nil, err
@@ -867,21 +886,48 @@ func (c *hubspotClient) do(ctx context.Context, method, path string, query url.V
 		if err != nil {
 			return 0, nil, refused(err, "could not read HubSpot's answer; try again")
 		}
+		if limit, ok := hubspotPaceOf(res.Header); ok {
+			c.pace.SetLimit(limit)
+		}
 		switch {
+		case res.StatusCode == http.StatusUnauthorized && c.renew != nil && !renewed:
+			token, err := c.renew.Renew(ctx, c.token)
+			if err != nil {
+				return 0, nil, hubspotRejected()
+			}
+			c.token, renewed = token, true
+			continue
 		case res.StatusCode == http.StatusUnauthorized:
 			return 0, nil, hubspotRejected()
 		case res.StatusCode == http.StatusTooManyRequests && hubspotDailyLimit(out):
 			return 0, nil, refused(nil, "this HubSpot account has used its daily API limit; Helix will sync again once it resets")
-		case (res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500) && attempt < maxRetries:
+		case (res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500) && attempt < maxRetries &&
+			!longWait(ctx, res.Header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, ctx.Err()
 			case <-time.After(retryBackoff(attempt, res.Header.Get("Retry-After"))):
 			}
 			continue
+		case res.StatusCode == http.StatusTooManyRequests:
+			return 0, nil, refused(rateLimitOf(res.Header), "this HubSpot token has used up its rate limit; Helix will retry")
 		}
 		return res.StatusCode, out, nil
 	}
+}
+
+// hubspotPaceOf is the pace a token's limit allows, from an answer's
+// headers: hubspotHeadroom of the requests in its window
+// (X-HubSpot-RateLimit-Max per -Interval-Milliseconds). ok is false for
+// an answer that doesn't say it, as searches' don't. -Secondly is left
+// alone: HubSpot no longer enforces the limit it names.
+func hubspotPaceOf(h http.Header) (limit rate.Limit, ok bool) {
+	most, err := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Max"))
+	window, werr := strconv.Atoi(h.Get("X-HubSpot-RateLimit-Interval-Milliseconds"))
+	if err != nil || werr != nil || most <= 0 || window <= 0 {
+		return 0, false
+	}
+	return rate.Limit(hubspotHeadroom * float64(most) * 1000 / float64(window)), true
 }
 
 // hubspotDailyLimit says a 429's body is the account's daily limit.
@@ -944,8 +990,6 @@ func hubspotRefusal(status int, body []byte, path string) error {
 		return refused(denied, "HubSpot refused the token %s: %s", path, denied.message)
 	case status == http.StatusBadRequest && strings.HasPrefix(why, "Paging through deleted objects is not yet supported"):
 		return refused(errHubSpotNoRecycleBin, "HubSpot returned HTTP %d for %s: %s", status, path, why)
-	case status == http.StatusTooManyRequests:
-		return refused(nil, "this HubSpot token has used up its rate limit; Helix will retry")
 	case why == "":
 		return refused(nil, "HubSpot returned HTTP %d for %s; try again", status, path)
 	}

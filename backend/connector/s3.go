@@ -85,11 +85,13 @@ const (
 	msgBusy        = "a test of this connection is already running; try again in a moment"
 	msgKeyID       = "enter the access key ID"
 	msgSampleDeny  = "access denied (s3:GetObject, kms:Decrypt)"
+	// msgArchivedObject names an object S3 keeps in an archive tier.
+	msgArchivedObject = "%s is archived (in Glacier or an Intelligent-Tiering archive tier); restore it or choose a narrower folder"
 )
 
 var (
 	bucketRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
-	regionRE    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d{1,2}$`)
+	regionRE    = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d{1,3}$`)
 	roleARNRE   = regexp.MustCompile(`^arn:aws:iam::(\d{12}):role/[\w+=,.@/-]{1,512}$`)
 	noRegionFor = []string{"cn-", "us-gov-", "us-iso"}
 )

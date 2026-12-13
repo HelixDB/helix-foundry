@@ -5,7 +5,7 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** https, or plain http on loopback only (dev:mock and e2e). */
 export function isTrustedUrl(url: URL): boolean {

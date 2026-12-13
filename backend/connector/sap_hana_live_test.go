@@ -210,7 +210,7 @@ func TestSAPHanaLive(t *testing.T) {
 	}
 	t.Logf("KINDS types %v", types)
 	for column, typ := range map[string]string{"DEC": "DECIMAL(38,10)", "DEC0": "DECIMAL(12,4)", "DECF": "DECIMAL", "GEO": "ST_GEOMETRY",
-		"PT": "ST_POINT", "TS": "TIMESTAMP", "SD": "SECONDDATE", "B": "BOOLEAN", "NCL": "NCLOB", "lower case": "NVARCHAR"} {
+		"PT": "ST_POINT", "TS": "TIMESTAMP", "SD": "SECONDDATE", "B": "BOOLEAN", "NCL": "NCLOB", "lower case": "NVARCHAR(10)"} {
 		if types[column] != typ {
 			t.Errorf("KINDS.%s is %s, want %s", column, types[column], typ)
 		}

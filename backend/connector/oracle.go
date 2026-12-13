@@ -330,10 +330,15 @@ func sameDN(a, b []dnAttribute) bool {
 
 // oracleURL is go-ora's connection string: the user and password escaped as
 // URL user info, the service as the path, TLS asked for with SSL (go-ora
-// then uses the connector's own TLS configuration).
+// then uses the connector's own TLS configuration). Without TLS it requests
+// Oracle's Native Network Encryption and its integrity checks, which every
+// server that doesn't reject them then turns on.
 func oracleURL(s OracleSettings, password string, prefetch int) string {
 	query := url.Values{"PROGRAM": {"helix-foundry"}, "PREFETCH_ROWS": {strconv.Itoa(prefetch)}}
-	if !s.DisableTLS {
+	if s.DisableTLS {
+		query.Set("ENCRYPTION", "REQUESTED")
+		query.Set("DATA INTEGRITY", "REQUESTED")
+	} else {
 		query.Set("SSL", "true")
 	}
 	u := url.URL{Scheme: "oracle", User: url.UserPassword(s.User, password),

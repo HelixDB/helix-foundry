@@ -45,6 +45,7 @@ import type { SignInError } from "./sign-in";
 import { inAppBrowser, type InApp, type InAppBrowser } from "./in-app-browser";
 import type { ShellWorkspace, WorkspaceRole } from "./ui";
 import type { SignInFailureCode } from "./areas/data/sign-ins";
+import type { ScopesEvent } from "./areas/workspace/partner-apps-model";
 import * as localUsage from "./local-usage";
 import { storedFirstTouch, type FirstTouchProperties } from "./first-touch";
 
@@ -187,6 +188,14 @@ export type AnalyticsEvents = {
   };
   // Sign-in's "See it without an account": the stamp's public demo.
   demo_clicked: undefined;
+  // The sign-in page on a phone (./remind.tsx): a reminder to try Foundry on
+  // a computer set up (again: the address already had them), or why it
+  // wasn't, with the app whose built-in browser asked. Never the address.
+  reminder_requested: { again: boolean; in_app: InApp | "none" };
+  reminder_refused: {
+    reason: "invalid" | "rate_limit" | "error";
+    in_app: InApp | "none";
+  };
   // WorkOS emailed a code before it signs the address in (/login/verify):
   // shown, a code refused or not checked, and a right one.
   email_verification_shown: undefined;
@@ -497,7 +506,7 @@ export type AnalyticsEvents = {
   // `sources`) or the install revoked. Never the app's name or id.
   partner_app_consent_shown: undefined;
   partner_app_approved: {
-    scopes: "read" | "ask" | "read_ask";
+    scopes: ScopesEvent;
     sources: "everything" | "chosen";
   };
   partner_app_denied: undefined;

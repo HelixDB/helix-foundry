@@ -24,6 +24,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
+	"go.mongodb.org/mongo-driver/v2/tag"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 )
 
@@ -127,6 +128,11 @@ type mongodbURI struct {
 	srvServiceName            string
 	// tls, direct and loadBalanced are nil while the string leaves them out.
 	tls, direct, loadBalanced *bool
+	// readPreference is the members reads go to, the primary while unset
+	// (zero), and readPreferenceTags its tag sets in order, each as the
+	// string writes it ("nodeType:ANALYTICS,region:us"; "" for any member).
+	readPreference     readpref.Mode
+	readPreferenceTags []string
 }
 
 // mongodbIgnoredOptions are options a connection string may carry that only
@@ -134,7 +140,7 @@ type mongodbURI struct {
 var mongodbIgnoredOptions = []string{
 	"appname", "compressors", "connecttimeoutms", "heartbeatfrequencyms", "journal", "localthresholdms",
 	"maxconnecting", "maxidletimems", "maxpoolsize", "maxstalenessseconds", "minpoolsize", "readconcernlevel",
-	"readpreference", "readpreferencetags", "retryreads", "retrywrites", "serverselectiontimeoutms",
+	"retryreads", "retrywrites", "serverselectiontimeoutms",
 	"sockettimeoutms", "srvmaxhosts", "timeoutms", "uuidrepresentation", "w",
 	"waitqueuetimeoutms", "wtimeoutms", "zlibcompressionlevel", "servermonitoringmode",
 }
@@ -224,6 +230,15 @@ func parseMongoDBURI(raw string) (mongodbURI, error) {
 		return u, invalid("the connection string's options are malformed")
 	}
 	for key, vs := range values {
+		if strings.EqualFold(key, "readPreferenceTags") {
+			// Each occurrence is one tag set, tried in order.
+			for _, v := range vs {
+				if err := u.tagSet(v); err != nil {
+					return u, err
+				}
+			}
+			continue
+		}
 		if err := u.option(key, vs[len(vs)-1]); err != nil {
 			return u, err
 		}
@@ -314,6 +329,10 @@ func (u *mongodbURI) option(key, value string) error {
 		u.loadBalanced, err = parseBool()
 	case "srvservicename":
 		u.srvServiceName = value
+	case "readpreference":
+		if u.readPreference, err = readpref.ModeFromString(value); err != nil {
+			return invalid("the connection string's readPreference %s isn't primary, primaryPreferred, secondary, secondaryPreferred or nearest", value)
+		}
 	default:
 		if why, refused := mongodbRefusedOptions[key]; refused {
 			return invalid("%s", why)
@@ -323,6 +342,43 @@ func (u *mongodbURI) option(key, value string) error {
 		}
 	}
 	return err
+}
+
+// tagSet reads one readPreferenceTags value, name:value pairs joined by
+// commas, as the string will write it; empty is any member.
+func (u *mongodbURI) tagSet(value string) error {
+	var pairs []string
+	for _, pair := range strings.Split(value, ",") {
+		if value == "" {
+			break
+		}
+		name, v, ok := strings.Cut(pair, ":")
+		if !ok || strings.TrimSpace(name) == "" {
+			return invalid("the connection string's readPreferenceTags %q is malformed; write name:value pairs joined by commas", value)
+		}
+		pairs = append(pairs, strings.TrimSpace(name)+":"+strings.TrimSpace(v))
+	}
+	u.readPreferenceTags = append(u.readPreferenceTags, strings.Join(pairs, ","))
+	return nil
+}
+
+// readPref is where reads go: the primary unless the string chose
+// otherwise.
+func (u mongodbURI) readPref() *readpref.ReadPref {
+	if u.readPreference == 0 || u.readPreference == readpref.PrimaryMode {
+		return readpref.Primary()
+	}
+	sets := make([]tag.Set, len(u.readPreferenceTags))
+	for i, set := range u.readPreferenceTags {
+		sets[i] = tag.Set{}
+		for _, pair := range strings.Split(set, ",") {
+			if name, v, ok := strings.Cut(pair, ":"); ok {
+				sets[i] = append(sets[i], tag.Tag{Name: name, Value: v})
+			}
+		}
+	}
+	rp, _ := readpref.New(u.readPreference, readpref.WithTagSets(sets...)) // check refuses tags on the primary
+	return rp
 }
 
 // check refuses options that contradict each other, as the driver would.
@@ -337,6 +393,8 @@ func (u mongodbURI) check() error {
 		return invalid("loadBalanced=true takes one host and no replicaSet or directConnection")
 	case u.authMechanism != "" && u.user == "":
 		return invalid("the connection string names authMechanism but no user; add it, as mongodb://user@host")
+	case len(u.readPreferenceTags) > 0 && (u.readPreference == 0 || u.readPreference == readpref.PrimaryMode):
+		return invalid("readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)")
 	}
 	return nil
 }
@@ -378,6 +436,12 @@ func (u mongodbURI) String() string {
 	set("authMechanism", u.authMechanism)
 	set("replicaSet", u.replicaSet)
 	set("srvServiceName", u.srvServiceName)
+	if u.readPreference != 0 {
+		q.Set("readPreference", u.readPreference.String())
+	}
+	for _, set := range u.readPreferenceTags {
+		q.Add("readPreferenceTags", set)
+	}
 	flag("tls", u.tls)
 	flag("directConnection", u.direct)
 	flag("loadBalanced", u.loadBalanced)
@@ -467,6 +531,9 @@ func (k *mongodbKind) Prepare(src Source) (json.RawMessage, error) {
 		return nil, invalid("add the user to the connection string, as mongodb://user@host, or leave the password blank for a server without sign-in")
 	case s.CA != "" && !u.tlsOn():
 		return nil, invalid("a CA certificate needs TLS; add tls=true to the connection string")
+	case u.authMechanism == "PLAIN" && !u.tlsOn():
+		// SASL PLAIN sends the password itself to the server.
+		return nil, invalid("authMechanism=PLAIN sends the password in clear text; add tls=true to the connection string")
 	case s.CA != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(s.CA)):
 		return nil, invalid("the CA certificate is not a PEM certificate")
 	}
@@ -519,8 +586,9 @@ func (k *mongodbKind) Prepare(src Source) (json.RawMessage, error) {
 	return json.Marshal(s)
 }
 
-// Target is the deployment a password goes to: its hosts (or SRV name) and
-// what the connection trusts as them.
+// Target is the deployment a password goes to: its hosts (or SRV name),
+// what the connection trusts as them, and whether it is sent whole (PLAIN)
+// rather than proved (SCRAM).
 func (k *mongodbKind) Target(settings json.RawMessage) (string, error) {
 	var s MongoDBSettings
 	if err := json.Unmarshal(settings, &s); err != nil {
@@ -530,7 +598,8 @@ func (k *mongodbKind) Target(settings json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	target, err := json.Marshal([]any{u.srv, slices.Sorted(slices.Values(u.hosts)), u.srvServiceName, u.tlsOn(), s.CA})
+	target, err := json.Marshal([]any{u.srv, slices.Sorted(slices.Values(u.hosts)), u.srvServiceName, u.tlsOn(), s.CA,
+		u.authMechanism == "PLAIN"})
 	return string(target), err
 }
 
@@ -612,10 +681,13 @@ func mongodbSRVTargetOK(name, target string) bool {
 	return strings.HasSuffix(target, "."+name)
 }
 
-// connect opens a client for s and pings the primary, so a failure is
-// worded before any read. The seeds are checked against the guard first,
-// for a clear refusal; the driver's dials go through it too, members the
-// deployment names included.
+// connect opens a client for s and pings the primary, and the members its
+// read preference chooses, so a failure is worded before any read. Only
+// those pings, the clock and mongodbReadContext's ping go to the primary;
+// reads and change streams follow the read preference (a secondary's
+// resume token is only ever earlier). The seeds are checked against the
+// guard first, for a clear refusal; the driver's dials go through it too,
+// members the deployment names included.
 func (k *mongodbKind) connect(ctx context.Context, s MongoDBSettings, u mongodbURI, password string) (*mongo.Client, error) {
 	seeds, u, err := k.mongodbSeeds(ctx, u)
 	if err != nil {
@@ -628,7 +700,7 @@ func (k *mongodbKind) connect(ctx context.Context, s MongoDBSettings, u mongodbU
 		}
 	}
 	opts := options.Client().SetHosts(seeds).SetDialer(k.guard).SetHTTPClient(k.guard.HTTPClient()).
-		SetDisableOCSPEndpointCheck(true).SetAppName("helix-foundry").SetReadPreference(readpref.Primary()).
+		SetDisableOCSPEndpointCheck(true).SetAppName("helix-foundry").SetReadPreference(u.readPref()).
 		SetRetryWrites(false).SetRetryReads(true).SetServerSelectionTimeout(20 * time.Second).
 		SetConnectTimeout(10 * time.Second).SetMaxPoolSize(4)
 	if u.user != "" {
@@ -652,11 +724,41 @@ func (k *mongodbKind) connect(ctx context.Context, s MongoDBSettings, u mongodbU
 	if err != nil {
 		return nil, mongodbFailure(err, "")
 	}
-	if err := client.Ping(ctx, readpref.Primary()); err != nil {
-		_ = client.Disconnect(context.Background()) // nothing was read
-		return nil, mongodbFailure(err, "")
+	for _, rp := range []*readpref.ReadPref{readpref.Primary(), u.readPref()} {
+		if err := client.Ping(ctx, rp); err != nil {
+			_ = client.Disconnect(context.Background()) // nothing was read
+			return nil, mongodbFailure(err, "")
+		}
 	}
 	return client, nil
+}
+
+// readContext is ctx for reads that must see every write the primary had
+// made when it was called: on a read preference other than the primary, a
+// causally consistent session that has asked the primary for its operation
+// time, so a secondary serves its reads only once it has applied that far.
+// A full read then holds every change before the stream token or cursor
+// bound taken before it. end ends the session.
+func mongodbReadContext(ctx context.Context, client *mongo.Client, u mongodbURI) (_ context.Context, end func(), err error) {
+	if u.readPref().Mode() == readpref.PrimaryMode {
+		return ctx, func() {}, nil
+	}
+	sess, err := client.StartSession(options.Session().SetCausalConsistency(true))
+	if err != nil {
+		return nil, nil, mongodbFailure(err, "")
+	}
+	sctx := mongo.NewSessionContext(ctx, sess)
+	if err := client.Database("admin").RunCommand(sctx, bson.D{{Key: "ping", Value: 1}},
+		options.RunCmd().SetReadPreference(readpref.Primary())).Err(); err != nil {
+		sess.EndSession(context.Background())
+		return nil, nil, mongodbFailure(err, "")
+	}
+	if sess.OperationTime() == nil {
+		// A standalone server keeps no operation time; it has no secondaries.
+		sess.EndSession(context.Background())
+		return ctx, func() {}, nil
+	}
+	return sctx, func() { sess.EndSession(context.Background()) }, nil
 }
 
 // defaultAuthSource is where a user signs in when the string names no
@@ -682,6 +784,9 @@ const (
 	// or isn't a key string.
 	mongodbBadResumeToken = 40647
 	mongodbKeyStringError = 50811
+	// mongodbObjectTooLarge is a change event over 16 MB (BSONObjectTooLarge):
+	// every read resumes before it and fails the same way.
+	mongodbObjectTooLarge = 10334
 	// mongodbNotReplicated is $changeStream on a standalone server.
 	mongodbNotReplicated = 40573
 )
@@ -1324,6 +1429,11 @@ func (k *mongodbKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, err
 	}
 	defer func() { _ = client.Disconnect(context.Background()) }() // the read is done
+	ctx, end, err := mongodbReadContext(ctx, client, u)
+	if err != nil {
+		return table, err
+	}
+	defer end()
 	cur, err := k.collection(client, s, db, coll).Find(ctx, bson.D{}, options.Find().SetBatchSize(mongodbBatch))
 	if err != nil {
 		return table, mongodbFailure(err, "read collection "+table.Name)

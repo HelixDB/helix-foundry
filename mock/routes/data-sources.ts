@@ -106,7 +106,7 @@ import { layout, type Listed } from "./data-files";
 //   the database named acme, the sample company's (a local stack's
 //   acme-db or a stamp's RDS), holds Acme Corp's tables as
 //   local/acme/acme.sql creates them.
-// - Syncs: PostHog with more than 90 event days fails on the row limit.
+// - Syncs: PostHog with more than 90 event days fails its events table on the row limit.
 // - Documents (`documentStreams`): a Granola sync reads each of its 418
 //   notes into a Notes set, and its transcript into a Transcripts set when
 //   `transcripts` is on. A note whose title holds "edited" (the third
@@ -128,8 +128,8 @@ import { layout, type Listed } from "./data-files";
 //   owner keeps viewers from downloading, is left out.
 // - S3 (Pro): every bucket holds the plan's V1 fixture folder (./data-files.ts
 //   lays it out as the WFE does): tables api, customers, events, orders and
-//   products, in eu-west-2, with notes.xlsx and an archived archive/old.csv
-//   it can't read. A role ARN containing "untrusted" can't be assumed, one
+//   products, in eu-west-2, with notes.xlsx and an archived archive/old.csv,
+//   which makes the table archive unavailable. A role ARN containing "untrusted" can't be assumed, one
 //   containing "open" doesn't require the external ID, and a secret
 //   containing "bad" is rejected. The bucket missing-bucket doesn't exist,
 //   denied-bucket can't be listed, empty-bucket holds nothing readable, and
@@ -1199,6 +1199,7 @@ const slackObjects = [
       "bot_id",
       "subtype",
       "text",
+      "attached_text",
       "sent_at",
       "edited_at",
       "reply_count",
@@ -4977,27 +4978,34 @@ const databricksShop = (catalog: string): DbTable[] =>
     ]),
   }));
 
-// A PostgreSQL column type as SAP HANA's SYS.TABLE_COLUMNS names it, a
-// DECIMAL with its precision and scale (connector/sap_hana.go).
-const sapHanaType = (pg: string) => {
+// A column's type as SAP HANA's SYS.TABLE_COLUMNS names it, from its
+// PostgreSQL and MySQL types (connector/sap_hana.go): a DECIMAL with its
+// precision and scale, and text an NVARCHAR with its length (the MySQL
+// type's, else 5000), which tells an ABAP DATS date, NVARCHAR(8), apart.
+const sapHanaType = (pg: string, my: string) => {
   const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  const length = /^(?:var)?char\((\d+)\)$/.exec(my)?.[1] ?? "5000";
   return numeric
     ? `DECIMAL(${numeric[1]},${numeric[2]})`
     : {
-        uuid: "NVARCHAR",
-        text: "NVARCHAR",
         integer: "INTEGER",
         bigint: "BIGINT",
         boolean: "BOOLEAN",
         date: "DATE",
         "timestamp with time zone": "TIMESTAMP",
         "timestamp without time zone": "TIMESTAMP",
-      }[pg] || "NVARCHAR";
+      }[pg] || `NVARCHAR(${length})`;
 };
 
 // The Shop database as an SAP HANA database holds it: its tables in the
-// SALES schema, named SCHEMA.TABLE, in upper case.
-const sapHanaShop: DbTable[] = snowflakeShop;
+// SALES schema, named SCHEMA.TABLE, in upper case, its orders with the
+// day each was last changed as an ABAP DATS (AEDAT, YYYYMMDD).
+const sapHanaShop: DbTable[] = snowflakeShop.map(
+  (t): DbTable =>
+    t.name === "SALES.ORDERS"
+      ? { ...t, columns: [...t.columns, ["AEDAT", "text", "char(8)"]] }
+      : t,
+);
 
 // A PostgreSQL column type as BigQuery's INFORMATION_SCHEMA.COLUMNS names it
 // (connector/bigquery.go).
@@ -5030,8 +5038,18 @@ const bigqueryShop: DbTable[] = shop.map((t) => ({
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate. Unity Catalog's
 // information_schema keeps no estimate.
-// Each kind's name for a PostgreSQL column type, as its catalog writes it.
-const columnTypes = {
+// Each kind's name for a column's PostgreSQL and MySQL types, as its
+// catalog writes it.
+type ColumnKind =
+  | "postgres"
+  | "sqlserver"
+  | "snowflake"
+  | "oracle"
+  | "redshift"
+  | "databricks"
+  | "sap_hana"
+  | "bigquery";
+const columnTypes: Record<ColumnKind, (pg: string, my: string) => string> = {
   postgres: (pg: string) => pg,
   sqlserver: sqlserverType,
   snowflake: snowflakeType,
@@ -5041,10 +5059,7 @@ const columnTypes = {
   sap_hana: sapHanaType,
   bigquery: bigqueryType,
 };
-function dbTable(
-  t: DbTable,
-  kind: keyof typeof columnTypes | "mysql",
-): ConnectorTable {
+function dbTable(t: DbTable, kind: ColumnKind | "mysql"): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 && kind !== "databricks"
@@ -5053,7 +5068,7 @@ function dbTable(
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "mysql" ? my : columnTypes[kind](pg),
+        type: kind === "mysql" ? my : columnTypes[kind](pg, my),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -5993,10 +6008,13 @@ function discoverSapHana(
         "SMALLINT",
         "INTEGER",
         "BIGINT",
-      ].includes(type)
+        "NVARCHAR(8)",
+        "VARCHAR(8)",
+      ].includes(type) &&
+      !/^DECIMAL\(\d+,\d+\)$/.test(type)
     )
       return invalid(
-        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE or integer column`,
+        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE, integer or DECIMAL column, or an NVARCHAR(8) date (YYYYMMDD)`,
       );
     if (!t.primaryKey?.length)
       return invalid(
@@ -6158,14 +6176,15 @@ const clickhouseType = (pg: string, nullable?: true) => {
 // The Shop database as ClickHouse holds it, in database shop: each table a
 // ReplacingMergeTree ordered by its key (connector/clickhouse.go reads it
 // with FINAL and keys it by its sorting key), without foreign keys, which
-// ClickHouse has none of; and a materialized view it doesn't read.
+// ClickHouse has none of; and a materialized view with a TO table, which
+// it doesn't read.
 const clickhouseShop: DbTable[] = shop.map((t) => ({
   ...t,
   name: "shop." + t.name,
   foreignKeys: [],
 }));
 const CLICKHOUSE_UNREADABLE = [
-  "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+  "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
 ];
 
 // ClickHouse's words (connector/clickhouse.go): a password containing "bad"
@@ -6408,6 +6427,8 @@ const MONGO_KEPT = [
   "directConnection",
   "loadBalanced",
   "srvServiceName",
+  "readPreference",
+  "readPreferenceTags",
 ];
 const MONGO_REFUSED: Record<string, string> = {
   tlsinsecure:
@@ -6417,6 +6438,15 @@ const MONGO_REFUSED: Record<string, string> = {
   tlscafile:
     "Helix can't read files; paste the CA certificate in the CA field instead of tlsCAFile",
 };
+
+// The read preference modes, as the driver spells them.
+const MONGO_READ_MODES = [
+  "primary",
+  "primaryPreferred",
+  "secondary",
+  "secondaryPreferred",
+  "nearest",
+];
 
 function prepareMongoDB(
   raw: MongoDBConnectorConfig,
@@ -6447,6 +6477,42 @@ function prepareMongoDB(
         `Helix signs in with a user and password (SCRAM, or PLAIN for LDAP); authMechanism ${value} isn't supported`,
       );
   }
+  // The read preference is stored in its canonical spelling, each tag set
+  // as trimmed name:value pairs; tags choose among secondaries.
+  let mode: string | undefined;
+  const tagSets: string[] = [];
+  for (const [key, value] of u.options) {
+    if (key.toLowerCase() === "readpreference") {
+      mode = MONGO_READ_MODES.find(
+        (m) => m.toLowerCase() === value.toLowerCase(),
+      );
+      if (!mode)
+        return invalid(
+          `the connection string's readPreference ${value} isn't primary, primaryPreferred, secondary, secondaryPreferred or nearest`,
+        );
+    }
+    if (key.toLowerCase() !== "readpreferencetags") continue;
+    const pairs = value === "" ? [] : value.split(",");
+    for (const pair of pairs) {
+      const at = pair.indexOf(":");
+      if (at < 0 || !pair.slice(0, at).trim())
+        return invalid(
+          `the connection string's readPreferenceTags ${JSON.stringify(value)} is malformed; write name:value pairs joined by commas`,
+        );
+    }
+    tagSets.push(
+      pairs
+        .map((p) => {
+          const at = p.indexOf(":");
+          return `${p.slice(0, at).trim()}:${p.slice(at + 1).trim()}`;
+        })
+        .join(","),
+    );
+  }
+  if (tagSets.length && (!mode || mode === "primary"))
+    return invalid(
+      "readPreferenceTags choose among secondaries; add readPreference=secondaryPreferred (or another mode than primary)",
+    );
   // The password field wins over the string's.
   const secret = raw.password || u.password;
   if (u.user && !secret) return invalid(`enter the password of user ${u.user}`);
@@ -6486,17 +6552,30 @@ function prepareMongoDB(
   if (sampleSize < 100 || sampleSize > 10000)
     return invalid("the sample size must be between 100 and 10000 documents");
   const tls = u.options.get("tls") ?? u.options.get("ssl");
-  if (raw.ca?.trim() && !(tls === "true" || (u.srv && tls !== "false")))
+  const tlsOn = tls === "true" || (u.srv && tls !== "false");
+  if (raw.ca?.trim() && !tlsOn)
     return invalid(
       "a CA certificate needs TLS; add tls=true to the connection string",
     );
+  const mechanism = [...u.options].find(
+    ([key]) => key.toLowerCase() === "authmechanism",
+  )?.[1];
+  if (mechanism?.toUpperCase() === "PLAIN" && !tlsOn)
+    return invalid(
+      "authMechanism=PLAIN sends the password in clear text; add tls=true to the connection string",
+    );
   // Stored without the password, with only the options Foundry reads.
+  // Each readPreferenceTags is one tag set, so every one is kept.
   const kept = new URLSearchParams(
     MONGO_KEPT.flatMap((k) => {
-      const v = [...u.options].find(
-        ([key]) => key.toLowerCase() === k.toLowerCase(),
-      )?.[1];
-      return v === undefined ? [] : [[k, v] as [string, string]];
+      const vs = [...u.options]
+        .filter(([key]) => key.toLowerCase() === k.toLowerCase())
+        .map(([, v]) => v);
+      if (k === "readPreferenceTags")
+        return tagSets.map((v) => [k, v] as [string, string]);
+      if (k === "readPreference")
+        return mode ? [[k, mode] as [string, string]] : [];
+      return vs.slice(-1).map((v) => [k, v] as [string, string]);
     }),
   ).toString();
   const connectionString = `${u.srv ? "mongodb+srv" : "mongodb"}://${u.user ? encodeURIComponent(u.user) + "@" : ""}${u.hosts.join(",")}/${u.database}${kept ? "?" + kept : ""}`;
@@ -6650,7 +6729,7 @@ export function s3Setup(workspaceId: string): S3ConnectorSetup | undefined {
 }
 
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
-const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
+const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,3}$/;
 const ROLE_ARN = /^arn:aws:iam::(\d{12}):role\/[\w+=,.@/-]{1,512}$/;
 const M9 =
   "Helix can only reach public storage outside Helix; check the endpoint";
@@ -8190,7 +8269,7 @@ export function discover(
         : {
             tables,
             unavailable: [
-              "users: turn on Read user information in the integration's capabilities",
+              "users: choose User information with email addresses on the connection's Configuration tab",
             ],
           },
       settings: s,
@@ -8415,26 +8494,44 @@ export function hint(src: Source) {
 export type SyncedSnapshot = ConnectorTable & { rows: number };
 /**
  * Why a sync failed, and whether for good (the syncer's Failure.Permanent:
- * a setting to change, a key the provider rejects, data it can't read, a
- * table over a limit), which pauses the connector's schedule; any other
- * refusal is retried.
+ * a setting to change, a key the provider rejects, data it can't read,
+ * every table over a limit), which pauses the connector's schedule; any
+ * other refusal is retried.
  */
 export type SyncFailure = { error: string; permanent: boolean };
+/**
+ * A sync whose tables over a limit failed alone (the syncer's
+ * Failure.TablesFailed): the rest are written, the failed ones keep what
+ * they held, and the sync fails naming them, unretried and unpaused.
+ */
+export type SyncPartial = {
+  written: SyncedSnapshot[];
+  failed: string[];
+  error: string;
+};
 
 /** foundry.sync.max_rows_per_table: the most rows one table may hold. */
 export const MAX_ROWS_PER_TABLE = 2_000_000;
-/** The syncer's failure of a table past MAX_ROWS_PER_TABLE. */
-const rowLimitFailure = (table: string): SyncFailure => ({
-  error: `table ${table} has more than ${MAX_ROWS_PER_TABLE.toLocaleString("en-US")} rows, the most one table may hold`,
-  permanent: true,
-});
+/** The syncer's words for a table past MAX_ROWS_PER_TABLE. */
+const rowLimit = (table: string) =>
+  `table ${table} has more than ${MAX_ROWS_PER_TABLE.toLocaleString("en-US")} rows, the most one table may hold`;
 
 /**
  * What a sync of `src` writes, or why it fails. API tables gain their column
  * names from the rows; database tables keep their discovered columns; file
- * tables get the columns and key the sync measures.
+ * tables get the columns and key the sync measures. A table over the row
+ * limit fails alone; with every table over it, the sync fails for good, as
+ * it does once a table it follows that has no snapshot among `held.tables`
+ * is over it (the syncer's failTable: nothing would say the cursor covers
+ * it). `held.captures` are the plan's capture methods beside full.
  */
-export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
+export function syncTables(
+  src: Source,
+  held: {
+    tables: ReadonlySet<string>;
+    captures: readonly ("cursor" | "log")[];
+  } = { tables: new Set(), captures: [] },
+): SyncedSnapshot[] | SyncFailure | SyncPartial {
   const found = discover(src);
   if ("code" in found)
     return {
@@ -8446,8 +8543,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
     const read = syncS3(s.s3, found.discovery);
     return typeof read === "string" ? { error: read, permanent: true } : read;
   }
-  if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
-    return rowLimitFailure("events");
+  // PostHog's events past posthogRowLimitDays hold more than the limit.
+  const eventsOver =
+    "posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays;
   const db = databaseOf(s),
     // A warehouse's or another table-choice kind's settings, whose tables
     // scope the sync.
@@ -8564,7 +8662,26 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-  // The first table, in name order, past the limit stops the sync.
-  const over = written.find((t) => t.rows > MAX_ROWS_PER_TABLE);
-  return over ? rowLimitFailure(over.name) : written;
+  const over = written.filter(
+    (t) => t.rows > MAX_ROWS_PER_TABLE || (eventsOver && t.name === "events"),
+  );
+  if (!over.length) return written;
+  // A database's log or a cursor column follows a keyed table, on a plan
+  // with that capture method.
+  const follows = (t: SyncedSnapshot) =>
+    !!db &&
+    !!t.primaryKey?.length &&
+    ((!!db.cdc?.enabled && held.captures.includes("log")) ||
+      (!!db.cursorColumns?.[t.name] && held.captures.includes("cursor")));
+  const cut = over.findIndex((t) => !held.tables.has(t.name) && follows(t));
+  const why = (cut < 0 ? over : over.slice(0, cut + 1))
+    .map((t) => rowLimit(t.name))
+    .join("; ");
+  return cut >= 0 || over.length === written.length
+    ? { error: why, permanent: true }
+    : {
+        written: written.filter((t) => !over.includes(t)),
+        failed: over.map((t) => t.name),
+        error: `${why}; the other tables synced`,
+      };
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -59,8 +60,17 @@ type hsObject struct {
 // hsAccount is a fake HubSpot account: it answers what the kind asks with
 // HubSpot's shapes, paging, caps and errors.
 type hsAccount struct {
-	t       *testing.T
-	mu      sync.Mutex
+	t  *testing.T
+	mu sync.Mutex
+	// token is the one the account takes, hsToken unless a test signs in;
+	// expires, when above 0, counts down the requests before it runs out,
+	// as a signed-in token does 30 minutes on, and next takes its place.
+	token, next string
+	expires     int
+	rejected    int
+	// header is sent with every answer but a search's, as HubSpot sends its
+	// rate-limit headers.
+	header  http.Header
 	objects map[string]*hsObject
 	// assoc are each pair's associations, by from and to object and from id.
 	assoc map[[2]string]map[string][]hsLink
@@ -93,7 +103,7 @@ type hsLink struct {
 }
 
 func newHSAccount(t *testing.T) *hsAccount {
-	return &hsAccount{t: t, objects: map[string]*hsObject{}, assoc: map[[2]string]map[string][]hsLink{},
+	return &hsAccount{t: t, token: hsToken, objects: map[string]*hsObject{}, assoc: map[[2]string]map[string][]hsLink{},
 		schemas: `{"results":[]}`, pipelines: map[string]string{}, denied: map[string][]string{}}
 }
 
@@ -138,6 +148,11 @@ func (a *hsAccount) serve() string {
 		defer a.mu.Unlock()
 		a.paths = append(a.paths, r.Method+" "+r.URL.Path)
 		status, body := a.answer(r)
+		if !strings.HasSuffix(r.URL.Path, "/search") {
+			for name, values := range a.header {
+				w.Header()[name] = values
+			}
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
@@ -154,7 +169,13 @@ func encodeHS(v any) string {
 }
 
 func (a *hsAccount) answer(r *http.Request) (int, string) {
-	if r.Header.Get("Authorization") != "Bearer "+hsToken {
+	if a.expires > 0 {
+		if a.expires--; a.expires == 0 {
+			a.token = a.next
+		}
+	}
+	if r.Header.Get("Authorization") != "Bearer "+a.token {
+		a.rejected++
 		return http.StatusUnauthorized, `{"status":"error","category":"INVALID_AUTHENTICATION","message":"Authentication credentials not found."}`
 	}
 	if a.daily {
@@ -836,6 +857,90 @@ func TestHubSpotSync(t *testing.T) {
 			t.Fatalf("rows = %v, puts = %d", sinks, len(docs.puts))
 		}
 	})
+	// A signed-in token lives 30 minutes, which a large account's pass
+	// outlasts: the read asks for a fresh one and goes on, where starting
+	// the pass again would run past the next token too.
+	t.Run("renews a signed-in token that runs out mid-pass, once a request", func(t *testing.T) {
+		a := hsCRM(t)
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		a.mu.Lock()
+		a.token, a.next, a.expires, a.paths = hsToken, "hs-oauth-fake-renewed", 4, nil
+		a.mu.Unlock()
+		renewals := 0
+		src := hsSource()
+		src.SignIn = true
+		src.Renew = NewRenewal(src.Secret, func(context.Context) (string, error) {
+			renewals++
+			return " hs-oauth-fake-renewed\n", nil
+		})
+		names := []string{"contacts", "companies", "deals", "notes", "owners"}
+		var tables []Table
+		sinks := map[string]*rowSink{}
+		writers := map[string]RowWriter{}
+		for _, name := range names {
+			tables = append(tables, findTable(t, d, name))
+			sinks[name] = &rowSink{}
+			writers[name] = sinks[name]
+		}
+		if _, err := k.SyncPass(ctx, src, tables, writers, &hsDocs{}); err != nil {
+			t.Fatal(err)
+		}
+		if renewals != 1 || a.rejected != 1 || len(sinks["contacts"].rows) != 3 || len(sinks["notes"].rows) != 3 || len(sinks["owners"].rows) != 3 {
+			t.Fatalf("renewals = %d, rejected = %d, rows = %v", renewals, a.rejected, sinks)
+		}
+		// A later client of the same read starts at the renewed token: it is
+		// neither rejected nor renewed again.
+		if _, err := k.SyncPass(ctx, src, tables, writers, &hsDocs{}); err != nil || renewals != 1 || a.rejected != 1 {
+			t.Fatalf("err = %v, renewals = %d, rejected = %d", err, renewals, a.rejected)
+		}
+
+		// A fresh token that is refused too, the same token again, no token
+		// or a broker that can't give one is a rejection, for the sync's own
+		// once-more and then the account's break.
+		for name, renew := range map[string]func(context.Context) (string, error){
+			"refused":   func(context.Context) (string, error) { return "hs-oauth-fake-other", nil },
+			"the same":  func(context.Context) (string, error) { return "hs-oauth-fake-renewed", nil },
+			"empty":     func(context.Context) (string, error) { return " ", nil },
+			"no broker": func(context.Context) (string, error) { return "", errors.New("broker unavailable") },
+		} {
+			a.mu.Lock()
+			a.token, a.next, a.expires, a.rejected = "hs-oauth-fake-renewed", "hs-oauth-fake-third", 2, 0
+			a.mu.Unlock()
+			src.Secret, src.Renew = "hs-oauth-fake-renewed", NewRenewal("hs-oauth-fake-renewed", renew)
+			_, err := k.SyncPass(ctx, src, tables, writers, &hsDocs{})
+			var authErr *AuthError
+			if !errors.As(err, &authErr) || name == "refused" && a.rejected != 2 || name != "refused" && a.rejected != 1 {
+				t.Fatalf("%s: err = %v after %d rejections", name, err, a.rejected)
+			}
+		}
+
+		// A key a person entered has no broker to ask.
+		a.mu.Lock()
+		a.token, a.expires, a.rejected = "pat-na1-other", 0, 0
+		a.mu.Unlock()
+		var authErr *AuthError
+		if _, err := k.SyncPass(ctx, hsSource(), tables, writers, &hsDocs{}); !errors.As(err, &authErr) || a.rejected != 1 {
+			t.Fatalf("err = %v after %d rejections", err, a.rejected)
+		}
+	})
+	// HubSpot says the token's limit in its answers' headers: 190 in 10
+	// seconds on Professional and Enterprise, more with its API add-on.
+	t.Run("paces a read by the limit HubSpot says the token has", func(t *testing.T) {
+		a := hsCRM(t)
+		a.header = http.Header{"X-Hubspot-Ratelimit-Max": {"190"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}
+		k := hsKind(t, a.serve())
+		c := k.client(hsSource())
+		paced := func() bool { return math.Abs(float64(c.pace.Limit())-17.1) < 1e-9 }
+		if _, _, err := c.do(ctx, http.MethodGet, hsAPI("account"), nil, nil); err != nil || !paced() {
+			t.Fatalf("limit = %v, err = %v", c.pace.Limit(), err)
+		}
+		// An answer that says no limit, as a search's, leaves the pace as it is.
+		a.header = nil
+		if _, _, err := c.do(ctx, http.MethodGet, hsAPI("account"), nil, nil); err != nil || !paced() {
+			t.Fatalf("limit = %v, err = %v", c.pace.Limit(), err)
+		}
+	})
 	t.Run("writes owners, active and deactivated, and the pipelines and their stages", func(t *testing.T) {
 		a := hsCRM(t)
 		a.denied[hsAPI("pipelines", "tickets")] = []string{"tickets"}
@@ -1066,6 +1171,26 @@ func TestHubSpotDocuments(t *testing.T) {
 			t.Fatalf("puts = %d, first %s, last %s", len(docs.puts), docs.puts[0].ExternalID, docs.puts[len(docs.puts)-1].ExternalID)
 		}
 	})
+}
+
+func TestHubSpotPaceOf(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header http.Header
+		want   rate.Limit
+		ok     bool
+	}{
+		"Free and Starter":          {http.Header{"X-Hubspot-Ratelimit-Max": {"100"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 9, true},
+		"Professional":              {http.Header{"X-Hubspot-Ratelimit-Max": {"190"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 17.1, true},
+		"Secondly, not enforced":    {http.Header{"X-Hubspot-Ratelimit-Max": {"250"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}, "X-Hubspot-Ratelimit-Secondly": {"10"}}, 22.5, true},
+		"a search, which says none": {http.Header{}, 0, false},
+		"a window of nothing":       {http.Header{"X-Hubspot-Ratelimit-Max": {"100"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"0"}}, 0, false},
+		"a limit that isn't one":    {http.Header{"X-Hubspot-Ratelimit-Max": {"many"}, "X-Hubspot-Ratelimit-Interval-Milliseconds": {"10000"}}, 0, false},
+	} {
+		got, ok := hubspotPaceOf(tc.header)
+		if ok != tc.ok || math.Abs(float64(got-tc.want)) > 1e-9 {
+			t.Errorf("%s: pace = %v, %t; want %v", name, got, ok, tc.want)
+		}
+	}
 }
 
 func TestHubSpotIdentity(t *testing.T) {

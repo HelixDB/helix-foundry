@@ -371,7 +371,8 @@ WHERE T.IS_SYSTEM_TABLE = 'FALSE' AND T.IS_TEMPORARY = 'FALSE' AND T.IS_USER_DEF
 		return Discovery{}, sapHanaReadFailure(err, "the catalog's tables")
 	}
 	// A DECIMAL's type carries its precision and scale, DECIMAL(12,4); a
-	// floating-point DECIMAL has none.
+	// floating-point DECIMAL has none. An NVARCHAR or VARCHAR carries its
+	// length, NVARCHAR(8), which tells an ABAP DATS date from other text.
 	if err := sqlRows(ctx, conn, `SELECT SCHEMA_NAME, TABLE_NAME, COLUMN_NAME, DATA_TYPE_NAME, LENGTH, SCALE, IS_NULLABLE
 FROM SYS.TABLE_COLUMNS WHERE `+scope+` ORDER BY SCHEMA_NAME, TABLE_NAME, POSITION`, args, func(r *sql.Rows) error {
 		var schema, table, column, typ, nullable string
@@ -383,8 +384,11 @@ FROM SYS.TABLE_COLUMNS WHERE `+scope+` ORDER BY SCHEMA_NAME, TABLE_NAME, POSITIO
 		if !ok {
 			return nil
 		}
-		if typ == "DECIMAL" && length.Valid && scale.Valid {
+		switch {
+		case typ == "DECIMAL" && length.Valid && scale.Valid:
 			typ = fmt.Sprintf("DECIMAL(%d,%d)", length.Int64, scale.Int64)
+		case (typ == "NVARCHAR" || typ == "VARCHAR") && length.Valid:
+			typ = fmt.Sprintf("%s(%d)", typ, length.Int64)
 		}
 		t.Columns = append(t.Columns, Column{Name: column, Type: typ, Nullable: nullable == "TRUE"})
 		return nil
@@ -420,7 +424,7 @@ FROM SYS.REFERENTIAL_CONSTRAINTS WHERE `+scope+` ORDER BY SCHEMA_NAME, TABLE_NAM
 		return Discovery{}, sapHanaReadFailure(err, "the catalog's foreign keys")
 	}
 	for _, table := range slices.Sorted(maps.Keys(s.CursorColumns)) {
-		if err := checkSAPHanaCursorColumn(tables.byName[table], table, s.CursorColumns[table]); err != nil {
+		if err := checkSAPHanaCursorColumn(tables.byName[table], table, s.CursorColumns[table], !src.ForSync); err != nil {
 			return Discovery{}, err
 		}
 	}

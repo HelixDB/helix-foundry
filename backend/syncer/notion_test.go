@@ -460,13 +460,14 @@ func TestNotionSyncChanges(t *testing.T) {
 	}
 	workspace.took()
 
-	// The daily reconcile reads in full what a change read can't see.
+	// The daily reconcile reads in full what a change read can't see, of
+	// the table due alone, after the change read.
 	old := time.Now().Add(-25 * time.Hour)
 	f.store.tables["notes"].ReconciledAt = &old
-	if res := f.run(t, "sync-8"); res.Mode != model.ConnectorSyncFull {
+	if res := f.run(t, "sync-8"); res.Mode != model.ConnectorSyncChanges {
 		t.Fatalf("mode = %s with a reconcile due", res.Mode)
 	}
-	if _, queries := workspace.took(); fmt.Sprint(queries) != "map[ds_notes all whole:1 ds_tasks all whole:1]" {
+	if _, queries := workspace.took(); fmt.Sprint(queries) != "map[ds_notes all whole:1 ds_notes since whole:1 ds_tasks since whole:1]" {
 		t.Fatalf("queries = %v", queries)
 	}
 }
@@ -559,7 +560,7 @@ func TestNotionSyncReconcile(t *testing.T) {
 	for id := range pages {
 		ids[id] = f.liveID("pages", id)
 	}
-	if res := f.run(t, "sync-4"); res.Mode != model.ConnectorSyncFull || len(res.Changed) != 0 {
+	if res := f.run(t, "sync-4"); res.Mode != model.ConnectorSyncChanges || len(res.Changed) != 0 {
 		t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
 	}
 	if n := len(slices.Concat(slices.Collect(maps.Values(f.store.batches))...)); n != batches {

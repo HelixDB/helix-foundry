@@ -53,8 +53,10 @@ func listOf(files []Object) fileList {
 
 // appended returns the files added since l was taken, or why the table must
 // be read in full. A new file must sort after every earlier one: a full read
-// takes files in key order, so one among them can reorder the columns.
-func (l fileList) appended(files []Object) ([]Object, string) {
+// takes files in key order, so one among them can reorder the columns. A
+// file read before and gone now reads the table in full, unless dropping is
+// a list that sheds its oldest files as they leave a window.
+func (l fileList) appended(files []Object, dropping bool) ([]Object, string) {
 	raw, err := base64.RawStdEncoding.DecodeString(l.Files)
 	if err != nil || len(raw)%8 != 0 {
 		return nil, "the stored file list is unreadable"
@@ -79,7 +81,7 @@ func (l fileList) appended(files []Object) ([]Object, string) {
 			added = append(added, o)
 		}
 	}
-	if len(earlier) > 0 {
+	if len(earlier) > 0 && !dropping {
 		return nil, "a file read before was rewritten or removed"
 	}
 	return added, ""
@@ -108,6 +110,13 @@ func fileStart(tables []Table) (Start, error) {
 // read in full whenever its list changes, which only Changes can tell.
 func (k *s3Kind) Capture(Source, string) Capture { return CaptureCursor }
 
+// FollowsKeyless says Changes Resets a keyless table whenever its file list
+// changes (appendRows refuses to append to it), so an unchanged one is not
+// downloaded again.
+func (k *s3Kind) FollowsKeyless() {}
+
+var _ KeylessFollower = (*s3Kind)(nil)
+
 func (k *s3Kind) Start(_ context.Context, _ Source, tables []Table) (Start, error) {
 	return fileStart(tables)
 }
@@ -135,7 +144,7 @@ func (k *s3Kind) Changes(ctx context.Context, src Source, tables []Table, cursor
 			w.Reset(t.Name, "no file list yet")
 			continue
 		}
-		added, reason := list.appended(t.Files)
+		added, reason := list.appended(t.Files, false)
 		if reason == "" && len(added) > 0 {
 			if sess == nil {
 				// Discover proved the role's trust for this sync.

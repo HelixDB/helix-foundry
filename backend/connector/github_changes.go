@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"time"
@@ -104,18 +105,13 @@ func (k *githubKind) repoChanges(ctx context.Context, token string, s GitHubSett
 	upsert := func(table string) func(map[string]any) error {
 		return func(row map[string]any) error { return w.Upsert(table, normalizeGitHub(table, repo, row)) }
 	}
-	updatedSince := func(t time.Time) url.Values {
-		return url.Values{"sort": {"updated"}, "direction": {"asc"}, "since": {t.UTC().Format(time.RFC3339)}}
-	}
 	if t, ok := since["issues"]; ok {
-		query := updatedSince(t)
-		query.Set("state", "all")
-		if err := k.pages(ctx, token, path+"/issues", query, upsert("issues")); err != nil {
+		if err := k.pagesSince(ctx, token, path+"/issues", url.Values{"state": {"all"}}, t, upsert("issues")); err != nil {
 			return err
 		}
 	}
 	if t, ok := since["issue_comments"]; ok {
-		if err := k.pages(ctx, token, path+"/issues/comments", updatedSince(t), upsert("issue_comments")); err != nil {
+		if err := k.pagesSince(ctx, token, path+"/issues/comments", nil, t, upsert("issue_comments")); err != nil {
 			return err
 		}
 	}
@@ -152,4 +148,53 @@ func (k *githubKind) repoChanges(ctx context.Context, token string, s GitHubSett
 		return err
 	}
 	return k.reviews(ctx, token, repo, numbers, upsert("pull_request_reviews"))
+}
+
+// pagesSince lists a collection's rows updated since, oldest update first,
+// by keyset: after each full page it asks again from page 1, since the
+// page's last update less a second (GitHub's since is in whole seconds), so
+// a row updated during the read, which moves to the end, shifts no unread
+// row onto a page already read. A row may come twice; it is upserted twice.
+// A page whose rows all share the same second turns the page instead.
+func (k *githubKind) pagesSince(ctx context.Context, token, path string, query url.Values, since time.Time,
+	each func(map[string]any) error) error {
+	from, page := since.UTC().Truncate(time.Second), 1
+	for request := 1; ; request++ {
+		if request > maxGitHubPages {
+			return fmt.Errorf("github %s: more than %d pages", path, maxGitHubPages)
+		}
+		q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}, "sort": {"updated"}, "direction": {"asc"},
+			"since": {from.Format(time.RFC3339)}}
+		for key, values := range query {
+			q[key] = values
+		}
+		status, body, err := k.get(ctx, token, path, q)
+		if err != nil {
+			return err
+		}
+		if status == http.StatusGone {
+			return nil
+		}
+		if err := githubStatus(status, path); err != nil {
+			return err
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal(body, &rows); err != nil {
+			return fmt.Errorf("decode github %s page: %w", path, err)
+		}
+		for _, row := range rows {
+			if err := each(row); err != nil {
+				return err
+			}
+		}
+		if len(rows) < 100 {
+			return nil
+		}
+		last, err := time.Parse(time.RFC3339, fmt.Sprint(rows[len(rows)-1]["updated_at"]))
+		if next := last.UTC().Truncate(time.Second).Add(-time.Second); err == nil && next.After(from) {
+			from, page = next, 1
+		} else {
+			page++
+		}
+	}
 }

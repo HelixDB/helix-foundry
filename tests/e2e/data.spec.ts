@@ -347,8 +347,13 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   await expect(guide).toContainText("Organization settings → API keys");
   await expect(guide).toContainText("read:data");
   await expect(
-    guide.getByRole("link", { name: "your Databuddy dashboard" }),
-  ).toHaveAttribute("href", "https://app.databuddy.cc");
+    guide.getByRole("link", {
+      name: "Organization settings → API keys in Databuddy",
+    }),
+  ).toHaveAttribute(
+    "href",
+    "https://app.databuddy.cc/organizations/settings#api-keys",
+  );
   const keyField = addData(page).getByLabel("API key");
   await expect(keyField).toHaveAttribute("placeholder", "dbdy_…");
   await expect(addData(page).getByLabel("Days of history")).toHaveValue("90");
@@ -650,12 +655,13 @@ test("connects Microsoft 365 with an app registration and says which permission 
   const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("New registration");
   await expect(guide).toContainText("Grant admin consent for");
+  // Files.Read.All only with OneDrive on, which a new form leaves off.
   await expect(guide.locator("code")).toContainText([
     "Sites.Read.All",
-    "Files.Read.All",
     "User.Read.All",
     "GroupMember.Read.All",
   ]);
+  await expect(guide).not.toContainText("Files.Read.All");
   await addData(page)
     .getByLabel("Directory (tenant) ID")
     .fill("contoso.onmicrosoft.com");
@@ -937,21 +943,34 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
     name: "Set up your Helix Gateway",
   });
   // The steps are on the page, with what the sync needs beyond the
-  // gateway's own setup: no link to a guide customers can't open.
+  // gateway's own setup: no link to a guide customers can't open, only to
+  // Microsoft's pages for the steps in Entra, Graph and Central
+  // Administration.
   const steps = setup.getByRole("list", { name: "Gateway setup steps" });
   await expect(steps.getByRole("listitem")).toHaveCount(6);
   await expect(steps).toContainText(
-    "application permissions User.Read.All and GroupMember.Read.All, and grant admin consent",
+    "application permissions User.Read.All and GroupMember.Read.All (Microsoft’s reference), and click Grant admin consent",
   );
   await expect(steps).toContainText("a Full Read user policy");
+  // Graph's token comes from login.microsoftonline.com, so an egress list
+  // without it breaks the sync.
   await expect(steps).toContainText(
-    "Allow outbound HTTPS from the gateway to ingest.dev.helix-db.com and graph.microsoft.com",
+    "Allow outbound HTTPS from the gateway to ingest.dev.helix-db.com, login.microsoftonline.com (for Graph’s token) and graph.microsoft.com.",
   );
+  await expect(steps.getByRole("link")).toHaveCount(4);
+  for (const link of await steps.getByRole("link").all()) {
+    await expect(link).toHaveAttribute(
+      "href",
+      /^https:\/\/(learn|go)\.microsoft\.com\//,
+    );
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  }
   await expect(steps).toContainText("choose Turn on sync");
   await expect(setup).toContainText(
     "Sync now on this page syncs what the gateway has already sent; it doesn’t make the gateway push.",
   );
-  await expect(setup.getByRole("link")).toHaveCount(0);
+  await expect(setup.getByRole("link")).toHaveCount(4);
   await expect(
     setup.getByRole("figure", { name: "Gateway config.json" }),
   ).toContainText('"url": "https://ingest.dev.helix-db.com"');
@@ -1096,7 +1115,7 @@ test("connects a SQL Server database, saying what a login can't read", async ({
   ).toBeVisible();
   const form = addData(page);
   const guide = form.locator(".connection-guide");
-  await expect(guide).toContainText("GRANT SELECT ON SCHEMA::dbo");
+  await expect(guide).toContainText("GRANT SELECT ON SCHEMA::[dbo]");
   await expect(guide).toContainText("rowversion");
   await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
     "placeholder",
@@ -1225,7 +1244,7 @@ test("connects Oracle over TCPS checked by its certificate's DN, with a cursor c
   const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText(
-    "GRANT SELECT ANY TABLE ON SCHEMA app TO foundry;",
+    "GRANT READ ANY TABLE ON SCHEMA app TO foundry;",
   );
   await expect(guide).toContainText("Require mutual TLS (mTLS) authentication");
   await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
@@ -1394,7 +1413,7 @@ test("connects Amazon Redshift through an IAM role, with its trust, permissions 
     .getByLabel("Role ARN")
     .fill("arn:aws:iam::222222222222:role/nocreds");
   await expect(grants).toContainText(
-    'GRANT USAGE ON SCHEMA public TO "IAMR:nocreds"',
+    'GRANT USAGE ON SCHEMA "public" TO "IAMR:nocreds"',
   );
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -1439,7 +1458,7 @@ test("connects Databricks as a service principal on a warehouse, warning of full
   // The guide follows the way in chosen: a service principal's secret, or
   // a personal access token.
   await expect(guide).toContainText("Generate secret");
-  await expect(guide).toContainText("GRANT USE CATALOG ON CATALOG main");
+  await expect(guide).toContainText("GRANT USE CATALOG ON CATALOG `main`");
   await form.getByRole("radio", { name: "Personal access token" }).click();
   await expect(guide).toContainText("Generate new token");
   await expect(form.getByLabel("Client ID", { exact: true })).toHaveCount(0);
@@ -1557,7 +1576,7 @@ test("connects SAP HANA Cloud from its tile with a cursor column, refusing No TL
     .fill("sales.orders status");
   await test();
   await expect(form.getByRole("alert")).toContainText(
-    "cursor column STATUS of table SALES.ORDERS is NVARCHAR",
+    "cursor column STATUS of table SALES.ORDERS is NVARCHAR(32)",
   );
   await form
     .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
@@ -1601,7 +1620,9 @@ test("connects BigQuery with a service account key and a cursor column, warning 
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("BigQuery Job User");
   await expect(guide).toContainText("BigQuery Data Viewer");
-  await expect(guide).toContainText("iam.disableServiceAccountKeyCreation");
+  await expect(guide).toContainText(
+    "iam.managed.disableServiceAccountKeyCreation",
+  );
   const keyField = form.getByRole("textbox", {
     name: "Service account JSON key",
     exact: true,
@@ -1684,7 +1705,7 @@ test("connects ClickHouse Cloud by its URL, with key and cursor columns", async 
   await test();
   await expect(form.getByText("Choose tables to sync")).toBeVisible();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
-    "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+    "shop.daily_orders: a materialized view whose rows are in its TO table, which Helix reads, or in an inner table this user can't see",
     "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
   ]);
   await form.getByRole("button", { name: "Clear" }).click();
@@ -2057,7 +2078,7 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
   const gate = addData(page).getByRole("note");
   await expect(gate).toContainText("PostgreSQL connections need Foundry Pro");
   await expect(gate).toContainText(
-    "Pro adds PostgreSQL, MySQL and S3 to Globex",
+    "Pro adds database, warehouse and storage connections to Globex",
   );
   await expect(
     gate.getByRole("link", { name: "Upgrade to Pro" }),
@@ -2292,29 +2313,29 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     page.getByRole("heading", { level: 1, name: "PostHog" }),
   ).toBeVisible();
   await expect(header(page)).toContainText("US Cloud · project 12345");
-  // A table over the row limit fails the sync for good: automatic syncs
-  // pause, and editing the connection takes Sync now's place.
+  // A table over the row limit fails alone: the other tables sync, the
+  // sync fails naming it, and automatic syncs go on.
+  const failed = page
+    .getByRole("alert")
+    .filter({ hasText: "The last sync failed" });
+  await expect(failed).toContainText(
+    "table events has more than 2,000,000 rows, the most one table may hold; the other tables synced",
+    SYNCED,
+  );
+  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible();
+  await expect(
+    failed.getByRole("button", { name: "Edit connection" }),
+  ).toBeVisible();
+  await expect(failed.getByRole("button", { name: "Sync now" })).toBeVisible();
   await expect(
     page.getByRole("alert").filter({
       hasText: "Automatic syncs are paused until this is fixed",
     }),
-  ).toContainText(
-    "Table events has more than 2,000,000 rows, the most one table may hold.",
-    SYNCED,
-  );
-  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Edit connection" }),
-  ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
-  await expect(
-    page.getByRole("alert").filter({ hasText: "The last sync failed." }),
   ).toHaveCount(0);
 
-  // Sync again from its menu; while it runs, a second sync and deleting are
-  // refused.
-  await page.getByRole("button", { name: "Connection actions" }).click();
-  await page.getByRole("menuitem", { name: "Sync now" }).click();
+  // Not paused, Sync now stays in the header; while it runs, a second sync
+  // and deleting are refused.
+  await header(page).getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByRole("button", { name: "Syncing…" })).toBeDisabled();
   const id = new URL(page.url()).pathname.split("/").pop()!;
   const again = await page.request.post(
@@ -2345,9 +2366,9 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     .getByRole("button", { name: "Cancel" })
     .click();
 
-  // Once it has ended, paused again, the connection deletes and leaves the
+  // Once it has ended, failed again, the connection deletes and leaves the
   // Data page.
-  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible(
+  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible(
     SYNCED,
   );
   await expect(
@@ -2365,7 +2386,7 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await expect(row(page, "Stripe")).toBeVisible();
 });
 
-test("warns of a table past the row limit, pauses on it and edits in the fix", async ({
+test("warns of a table past the row limit, syncs the rest and edits it out", async ({
   page,
 }) => {
   await signIn(page);
@@ -2391,24 +2412,27 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
     page.getByRole("heading", { level: 1, name, exact: true }),
   ).toBeVisible();
 
-  // Its sync stops at orders, for good: paused until the connection changes.
+  // Its sync fails orders alone: the other tables sync, and automatic
+  // syncs go on rather than pausing.
+  const failed = page
+    .getByRole("alert")
+    .filter({ hasText: "The last sync failed" });
+  await expect(failed).toContainText(
+    "table orders has more than 2,000,000 rows, the most one table may hold; the other tables synced",
+    SYNCED,
+  );
+  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("alert").filter({
       hasText: "Automatic syncs are paused until this is fixed",
     }),
-  ).toContainText(
-    "Table orders has more than 2,000,000 rows, the most one table may hold.",
-    SYNCED,
-  );
-  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
+  ).toHaveCount(0);
 
-  // Its fix in Sync now's place: the edit, with the key field focused.
-  await page.getByRole("button", { name: "Edit connection" }).click();
+  // The fix: leave orders out.
+  await failed.getByRole("button", { name: "Edit connection" }).click();
   const edit = page.getByRole("dialog", { name: `Edit ${name}` });
-  const password = edit.getByLabel("Password", { exact: true });
-  await expect(password).toBeFocused();
   // Choosing tables takes a test, which takes the password.
-  await password.fill("secret");
+  await edit.getByLabel("Password", { exact: true }).fill("secret");
   await edit.getByRole("button", { name: "Test connection" }).click();
   await edit.getByRole("button", { name: "Clear" }).click();
   await edit.getByRole("checkbox", { name: /^accounts/ }).check();
@@ -2416,15 +2440,11 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
   await edit.getByRole("button", { name: "Save changes" }).click();
   await expect(page.locator(".hf-toast")).toContainText("Connection saved");
 
-  // Saving cleared the pause; leaving orders out syncs the rest.
+  // Leaving orders out syncs the rest cleanly.
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
-  await expect(
-    page.getByRole("alert").filter({
-      hasText: "Automatic syncs are paused until this is fixed",
-    }),
-  ).toHaveCount(0);
+  await expect(failed).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
   await page.goto("/data/databases");
   await expect(row(page, name)).toContainText("Synced");
@@ -3146,7 +3166,7 @@ test("previews S3 tables, warns of a problem and holds Connect over the size lim
   await expect(orders).toContainText("placed_attimestamptz");
   await expect(orders).toContainText("Preview after the first sync.");
   await expect(form).toContainText(
-    "archive/old.csv: archived in Glacier; restore it first",
+    "archive: 1 file is archived in Glacier; restore it or choose a narrower folder",
   );
 
   // Over the limit, Connect waits for fewer tables.

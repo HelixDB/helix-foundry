@@ -53,9 +53,11 @@ const (
 	// takes no unbounded query, so every one names its projects.
 	jiraProjectChunk = 100
 	// confluencePageSize is the most a Confluence v2 list returns per page,
-	// and confluenceSpaceChunk the most space ids its pages filter takes.
+	// confluenceSpaceChunk the most space ids its pages filter takes, and
+	// confluenceIDChunk the most page ids.
 	confluencePageSize   = 250
 	confluenceSpaceChunk = 100
+	confluenceIDChunk    = 250
 )
 
 // atlassianInterval spaces one read's requests: Atlassian's Cloud limits
@@ -321,7 +323,7 @@ func (k *atlassianKind) SyncPass(ctx context.Context, src Source, tables []Table
 	if err != nil {
 		return tables, err
 	}
-	if _, err := c.myself(ctx); err != nil {
+	if err := c.provesJira(ctx, s); err != nil {
 		return tables, err
 	}
 	for _, t := range tables {
@@ -391,6 +393,7 @@ func (c *atlassianClient) do(ctx context.Context, method, path string, query url
 			req.Header = http.Header{"Authorization": {c.auth}, "Accept": {"application/json"}}
 			if body != nil {
 				req.Header.Set("Content-Type", "application/json")
+				readOnly(req) // every POST here is a search
 			}
 		}
 		return req, err
@@ -426,6 +429,18 @@ func (c *atlassianClient) myself(ctx context.Context) (jira bool, err error) {
 		return false, atlassianRefusal(status, raw, "/rest/api/3/myself")
 	}
 	return true, nil
+}
+
+// provesJira proves the email and token (myself), and, for a connector
+// that reads Jira, that the account still has Jira on the site: without
+// it, Jira lists no projects to anyone, which a read would publish as
+// empty tables.
+func (c *atlassianClient) provesJira(ctx context.Context, s AtlassianSettings) error {
+	jira, err := c.myself(ctx)
+	if err == nil && s.Jira != nil && !jira {
+		return refused(nil, "this account has no access to Jira on %s any more; give it Jira back, or edit the connection to read Confluence alone", c.site)
+	}
+	return err
 }
 
 // atlassianRefusal words a failed request with Atlassian's own message:

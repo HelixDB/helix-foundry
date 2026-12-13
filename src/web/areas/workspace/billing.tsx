@@ -249,7 +249,7 @@ function SwitchDialog({
   return (
     <ConfirmDialog
       title={`Switch to Foundry ${TIER_NAME[to]}?`}
-      description={`${name} moves from ${TIER_NAME[from]} at ${PLAN_PRICE[from]} a month to ${TIER_NAME[to]} at ${PLAN_PRICE[to]} a month, starting now. PostgreSQL, MySQL and S3 stay on.`}
+      description={`${name} moves from ${TIER_NAME[from]} at ${PLAN_PRICE[from]} a month to ${TIER_NAME[to]} at ${PLAN_PRICE[to]} a month, starting now. Every connection stays on.`}
       confirmLabel={`Switch to ${TIER_NAME[to]}`}
       cancelLabel={`Keep ${TIER_NAME[from]}`}
       pending={pending}
