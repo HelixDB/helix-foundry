@@ -35,6 +35,7 @@ import {
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
   cdcMethod,
+  convexHost,
   detectProvider,
   driveFolders,
   emptyForm,
@@ -513,6 +514,13 @@ export function ConnectionForm({
         ? !("oauth" in storedDatabricks) ||
           storedDatabricks.oauth.clientId !== form.clientId.trim()
         : !("token" in storedDatabricks));
+  // A Convex deploy key belongs to its deployment: another one takes its own.
+  const storedConvex = stored && "convex" in stored ? stored.convex : undefined,
+    convexMoved =
+      form.kind === "convex" &&
+      !!storedConvex &&
+      convexHost(form.deploymentUrl) !==
+        convexHost(storedConvex.deploymentUrl || "");
   // An edit that changes the Drive folders reads Drive in full again.
   const storedFolders =
       stored && "google" in stored ? stored.google.driveFolders : undefined,
@@ -526,7 +534,10 @@ export function ConnectionForm({
             : {},
         );
   const credentialRequired =
-      !editing || (form.kind === "slack" && storedApp) || databricksMoved,
+      !editing ||
+      (form.kind === "slack" && storedApp) ||
+      databricksMoved ||
+      convexMoved,
     // A role can't be tested where role access is off.
     untestable =
       (form.kind === "s3" || form.kind === "redshift") &&
@@ -1478,6 +1489,55 @@ export function ConnectionForm({
             keyFocus={keyFocus}
             onChange={change}
           />
+        )}
+        {form.kind === "convex" && (
+          <>
+            <label className="span2">
+              Deployment URL
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://happy-otter-123.convex.cloud"
+                value={form.deploymentUrl}
+                onChange={(e) => update("deploymentUrl", e.target.value)}
+              />
+              <small className="muted">
+                On the deployment’s Settings page, or your self-hosted
+                deployment’s HTTPS address.
+              </small>
+            </label>
+            <label className="span2">
+              Deploy key
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint && !convexMoved
+                    ? `Leave blank to keep ${secretHint}`
+                    : "prod:happy-otter-123|…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+              <small className="muted">
+                Foundry reads through Convex’s streaming export, which Convex
+                Cloud offers on its{" "}
+                <a
+                  href="https://www.convex.dev/plans"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Pro plan
+                </a>
+                . Self-hosted deployments have it.
+              </small>
+            </label>
+          </>
         )}
         {form.kind === "databricks" && (
           <>

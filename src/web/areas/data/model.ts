@@ -7,6 +7,7 @@ import type {
   ConnectorKindName,
   ConnectorSync,
   ConnectorTable,
+  ConvexConnectorConfig,
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
@@ -84,6 +85,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "microsoft365",
   "powerbi",
   "hubspot",
+  "convex",
   "events",
   "sharepoint_server",
 ];
@@ -452,11 +454,13 @@ const TABLE_CHOICE_KINDS = [
   "bigquery",
   "clickhouse",
   "mongodb",
+  "convex",
   "powerbi",
 ] as const;
 /**
  * Kinds whose test lists tables to choose from: the databases, S3, the
- * warehouses, MongoDB's collections and Power BI's semantic models.
+ * warehouses, MongoDB's collections, Convex's tables and Power BI's
+ * semantic models.
  */
 export const hasTableChoice = (
   kind: string,
@@ -1146,6 +1150,7 @@ const DATABASE_KINDS: ReadonlySet<string> = new Set([
   "redshift",
   "databricks",
   "clickhouse",
+  "convex",
   "powerbi",
   "s3",
   "sharepoint_server",
@@ -1250,6 +1255,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "clickhouse",
     "ClickHouse",
     "Tables from ClickHouse or ClickHouse Cloud",
+    "databases",
+  ],
+  [
+    "convex",
+    "Convex",
+    "Tables from a Convex deployment, Cloud or self-hosted",
     "databases",
   ],
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket", "databases"],
@@ -2040,6 +2051,13 @@ export type ConnectionForm =
       ca: string;
     }
   | {
+      kind: "convex";
+      // https://<name>.convex.cloud, a bare host, or a self-hosted origin.
+      deploymentUrl: string;
+      // A deploy key with the Read data permission.
+      apiKey: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -2213,6 +2231,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         sampleSize: "",
         ca: "",
       };
+    case "convex":
+      return { kind, deploymentUrl: "", apiKey: "" };
     case "atlassian":
       return {
         kind,
@@ -2551,6 +2571,10 @@ export function formFromConfig(
         ca: m.ca || "",
       };
     }
+    case "convex": {
+      const c = (config as { convex: ConvexConnectorConfig }).convex;
+      return { ...form, deploymentUrl: c.deploymentUrl || "" };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -2786,6 +2810,20 @@ export function mongodbHost(text: string): string {
   return first.startsWith("[")
     ? first.slice(0, first.indexOf("]") + 1)
     : first.replace(/:\d*$/, "").toLowerCase();
+}
+
+/**
+ * A Convex deployment URL's host, in lower case, for a connection's name and
+ * line; "" for none.
+ *
+ * @example
+ * convexHost(" https://Happy-Otter-123.convex.cloud/ "); // "happy-otter-123.convex.cloud"
+ * convexHost("convex.example.com:8443"); // "convex.example.com:8443"
+ */
+export function convexHost(text: string): string {
+  return (
+    /^(?:https?:\/\/)?([^/?#@\s]+)/i.exec(text.trim())?.[1]?.toLowerCase() || ""
+  );
 }
 
 /**
@@ -3098,6 +3136,14 @@ export function toConfig(
         },
       };
     }
+    case "convex":
+      return {
+        convex: {
+          deploymentUrl: form.deploymentUrl.trim(),
+          apiKey: form.apiKey.trim(),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -3237,6 +3283,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the client secret's value";
     case "s3":
       return "the secret access key";
+    case "convex":
+      return "the deploy key";
     default:
       return "the password";
   }
@@ -3398,6 +3446,12 @@ export function suggestedName(
         ? databases[0]!
         : mongodbHost(form.connectionString) || "MongoDB";
     }
+    case "convex": {
+      const host = convexHost(form.deploymentUrl);
+      return host
+        ? `${host.replace(/\.convex\.cloud$/, "")} (Convex)`
+        : "Convex";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -3459,6 +3513,7 @@ export function sourceSummary(c: Connector): string {
       ? `${where} · IAM role`
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
+  if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("databricks" in config) {
     const d = config.databricks;
     return [

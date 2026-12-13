@@ -1098,6 +1098,48 @@ db.createUser({
       )}
     </>
   ),
+  convex: () => (
+    <ol>
+      <li>
+        Foundry reads through Convex’s{" "}
+        <External href="https://docs.convex.dev/production/integrations/streaming-import-export">
+          streaming export
+        </External>{" "}
+        (its{" "}
+        <External href="https://docs.convex.dev/deployment-api/data-sync">
+          Data Sync API
+        </External>
+        ), which Convex Cloud offers on the{" "}
+        <External href="https://www.convex.dev/plans">Pro plan</External> only.
+        A self-hosted deployment has it, at a public HTTPS address.
+      </li>
+      <li>
+        In the Convex dashboard, open the deployment to read (usually
+        Production) and its{" "}
+        <External href="https://dashboard.convex.dev/deployment/settings">
+          Settings
+        </External>
+        . Copy the deployment URL (<code>https://…convex.cloud</code>, not the
+        HTTP actions URL ending <code>.convex.site</code>).
+      </li>
+      <li>
+        Under <strong>Deploy keys</strong>, click{" "}
+        <strong>Generate a deploy key</strong>, name it “Helix Foundry”, allow
+        only <code>deployment:data:view</code>, which reads data (
+        <External href="https://docs.convex.dev/cli/deploy-key-types">
+          Convex’s guide
+        </External>
+        ), and paste the key below. Delete the key to revoke Foundry’s access.
+      </li>
+      <li>
+        Each table of your app becomes a table keyed by <code>_id</code>, its
+        columns the fields Convex’s schema keeps of its documents (
+        <code>v.id()</code> fields link to their table; nested objects and
+        arrays are JSON). Components’ tables aren’t read. After the first sync,
+        each sync reads only what changed, deletes included.
+      </li>
+    </ol>
+  ),
   snowflake: () => (
     <>
       <p>

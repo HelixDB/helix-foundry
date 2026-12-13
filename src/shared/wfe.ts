@@ -582,7 +582,8 @@ export type ConnectorKindName =
   | "oracle"
   | "redshift"
   | "databricks"
-  | "sap_hana";
+  | "sap_hana"
+  | "convex";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1018,6 +1019,21 @@ export type MongoDBConnectorConfig = {
   // capture.
   changeStreams?: boolean;
 };
+/**
+ * v1ConvexConnectorConfig: the tables of a Convex deployment's app, on
+ * Convex Cloud or self-hosted, read through Convex's Data Sync API
+ * (streaming export, which Convex Cloud offers on its Pro plan), each table
+ * keyed by _id.
+ */
+export type ConvexConnectorConfig = {
+  // https://<name>.convex.cloud, or a self-hosted deployment's HTTPS origin;
+  // comes back as https:// and its host.
+  deploymentUrl?: string;
+  // Write-only: a deploy key with the deployment:data:view permission.
+  apiKey?: string;
+  // Empty means every table.
+  tables?: string[];
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1170,7 +1186,8 @@ export type ConnectorConfig =
   | { oracle: OracleConnectorConfig }
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
-  | { sapHana: SapHanaConnectorConfig };
+  | { sapHana: SapHanaConnectorConfig }
+  | { convex: ConvexConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
