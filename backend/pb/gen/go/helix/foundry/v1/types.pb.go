@@ -11767,8 +11767,10 @@ func (x *FoundryGraphJob) GetLoadId() string {
 // FoundryLoad is one write of an approved version into an ontology's
 // database. Its id is the id of the load job that creates it, and every node
 // and edge it writes carries that id as foundry_load, so loads of different
-// versions sit side by side. Foundry keeps the current load and the newest
-// others, five in all, and deletes the rest in the background.
+// versions sit side by side. Foundry keeps the current load, one ready or
+// partial load to roll back to (at the end of the job that made a new load
+// current, the one it replaced; at any other job's end, the newest) and the
+// newest others, five in all, and deletes the rest in the background.
 type FoundryLoad struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

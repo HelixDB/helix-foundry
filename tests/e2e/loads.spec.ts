@@ -222,7 +222,7 @@ test("makes an older load current, and deletes one that isn't", async ({
   ).toBeVisible();
   await expect(
     page.getByText(
-      "Foundry keeps the last 5: the current one and the newest others",
+      "Foundry keeps 5: the current one, one to switch back to and the newest others",
     ),
   ).toBeVisible();
   await expect(loadRow(page, second)).toContainText("Current");
