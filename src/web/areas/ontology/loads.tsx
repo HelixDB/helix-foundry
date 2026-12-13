@@ -937,7 +937,8 @@ export function LoadsSection() {
                 {
                   key: "version",
                   label: "Version",
-                  width: 150,
+                  // Room for a staged load's badge, open cards and age.
+                  width: staged ? 330 : 150,
                   sortValue: (l) => Number(loadVersion(l).slice(1)) || 0,
                   render: (l) => (
                     <span className="on-load-version">
