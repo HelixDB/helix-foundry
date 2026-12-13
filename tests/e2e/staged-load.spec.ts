@@ -175,7 +175,9 @@ test("stages another version, then makes it and its version current", async ({
   // Checked as the version page's Make current checks it: what it lacks of
   // v3, which new loads stop writing.
   await expect(confirm).toContainText("v2 lacks");
-  const without = confirm.getByRole("button", { name: /^Make current without/ });
+  const without = confirm.getByRole("button", {
+    name: /^Make current without/,
+  });
   await expect(without).toBeEnabled();
   const loadCurrent = page.waitForRequest(
     (r) =>
@@ -191,10 +193,14 @@ test("stages another version, then makes it and its version current", async ({
   await without.click();
   await loadCurrent;
   await versionCurrent;
-  await expect(page.getByText("v2 is the current load and version")).toBeVisible();
+  await expect(
+    page.getByText("v2 is the current load and version"),
+  ).toBeVisible();
   await expect(loadRow(page, staged)).toContainText("Current");
   await page.goto(`${O}/versions/ver_seed_2`);
-  await expect(page.getByRole("button", { name: "Make current" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Make current" })).toHaveCount(
+    0,
+  );
 });
 
 test("discards a staged load while it is written", async ({ page }) => {
@@ -219,7 +225,10 @@ test("discards a staged load while it is written", async ({ page }) => {
   await expect(page).toHaveURL(/\/loads\/load_/);
   const staged = new URL(page.url()).pathname.split("/").pop()!;
   await page.goto(O);
-  await expect(page.getByText(/^Staging v3/)).toBeVisible();
+  // The overview's live callout says it is staged, and Discard stops it.
+  const live = page.getByRole("status").filter({ hasText: /^Staging v3/ });
+  await expect(live).toBeVisible();
+  await expect(live.getByRole("button", { name: "Discard" })).toBeVisible();
 
   await page.goto(`${O}#loads`);
   await loadRow(page, staged)
@@ -230,8 +239,7 @@ test("discards a staged load while it is written", async ({ page }) => {
     name: "Discard the staged v3?",
   });
   const cancelled = page.waitForRequest(
-    (r) =>
-      r.method() === "POST" && r.url().endsWith(`/loads/${staged}:cancel`),
+    (r) => r.method() === "POST" && r.url().endsWith(`/loads/${staged}:cancel`),
   );
   await confirm.getByRole("button", { name: "Discard load" }).click();
   await cancelled;

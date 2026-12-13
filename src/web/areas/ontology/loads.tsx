@@ -563,7 +563,7 @@ export function LiveLoad() {
     <span className="on-card-actions">
       {cancel && (
         <Button size="sm" variant="ghost" onClick={() => setCancelling(true)}>
-          Cancel load
+          {stagedNow ? "Discard" : "Cancel load"}
         </Button>
       )}
       <ButtonLink size="sm" to={paths.load(o, live.load.id)}>
@@ -623,7 +623,9 @@ export function LiveLoad() {
                   ? "New documents are queued for reading"
                   : job.kind === "resend"
                     ? "Decisions are queued for this load"
-                    : "A load is queued"
+                    : stagedNow
+                      ? `Staging ${loadVersion(live.load)} is queued`
+                      : "A load is queued"
                 : job.kind === "extract"
                   ? `Reading new documents into ${loadVersion(live.load)}`
                   : job.kind === "resend"

@@ -432,6 +432,11 @@ test("every main page in both themes", async ({ page }, info) => {
     .getByRole("button", { name: "More actions for v3" })
     .click();
   await shoot("loads-staged-menu");
+  await page.getByRole("menuitem", { name: "Make current" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Make the staged v3 current?" }),
+  ).toBeVisible();
+  await shoot("loads-staged-promote");
   await page.keyboard.press("Escape");
   await visit("review-staged", `${O}/review?load=${staged}`);
   await expect(
