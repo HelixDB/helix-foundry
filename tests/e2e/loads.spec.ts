@@ -311,6 +311,7 @@ test("cancels a load being written; the current load keeps serving", async ({
   );
   await page.screenshot({
     path: "test-results/cancel-load/callout-dialog.png",
+    animations: "disabled",
   });
   await confirm.getByRole("button", { name: "Keep loading" }).click();
   await expect(confirm).toHaveCount(0);
@@ -323,7 +324,10 @@ test("cancels a load being written; the current load keeps serving", async ({
   await loadRow(page, second)
     .getByRole("button", { name: "More actions for v3" })
     .click();
-  await page.screenshot({ path: "test-results/cancel-load/row-menu.png" });
+  await page.screenshot({
+    path: "test-results/cancel-load/row-menu.png",
+    animations: "disabled",
+  });
   await page.getByRole("menuitem", { name: "Cancel load" }).click();
   confirm = page.getByRole("dialog", { name: /^Cancel v3 from / });
   await expect(confirm).toBeVisible();
