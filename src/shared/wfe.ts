@@ -2761,9 +2761,9 @@ export type DraftGoalResponse = { goal?: string; name?: string };
 // `foundry_load`, so loads of different versions sit side by side. The
 // current load serves reads; a document uploaded later is read into it by an
 // extract job. Foundry keeps the current load, one ready or partial load to
-// roll back to (the one a new current load replaced, else the newest) and the
-// newest others (five in all) and deletes the rest in the background, with
-// delete jobs.
+// roll back to (at the end of the job that made a new load current, the one
+// it replaced; at any other job's end, the newest) and the newest others
+// (five in all) and deletes the rest in the background, with delete jobs.
 
 /** v1FoundryLoad.status */
 export type LoadStatus =

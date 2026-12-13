@@ -1937,6 +1937,7 @@ function retain(ontologyId: string, replaced?: string) {
     l !== current &&
     (l.status === "ready" || l.status === "partial") &&
     !purgedProfiles(l);
+  // Mirrors the store's keep >= 2 (RETAIN_LOADS is 5).
   if (RETAIN_LOADS >= 2) {
     const rollback =
       (replaced && finished.find((l) => l.id === replaced && selectable(l))) ||
