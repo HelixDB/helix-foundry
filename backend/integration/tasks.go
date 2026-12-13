@@ -36,13 +36,21 @@ type foundryTask interface {
 	cancel(ctx context.Context, s *Service, identity *Identity, req *mcp.CallToolRequest) error
 }
 
-type questionTask struct{ workspaceID, ontologyID, questionID string }
+// questionTask's outputs is get_question's include_outputs, which its ID keeps ("o" for "q").
+type questionTask struct {
+	workspaceID, ontologyID, questionID string
+	outputs                             bool
+}
 type generationTask struct{ workspaceID, ontologyID, generationID string }
 type loadTask struct{ workspaceID, ontologyID, loadID string }
 type syncTask struct{ workspaceID, connectorID, syncID string }
 
 func (t questionTask) ID() string {
-	return "q." + t.workspaceID + "." + t.ontologyID + "." + t.questionID
+	kind := "q."
+	if t.outputs {
+		kind = "o."
+	}
+	return kind + t.workspaceID + "." + t.ontologyID + "." + t.questionID
 }
 func (t generationTask) ID() string {
 	return "g." + t.workspaceID + "." + t.ontologyID + "." + t.generationID
@@ -56,7 +64,7 @@ func (loadTask) pollInterval() time.Duration       { return 10 * time.Second }
 func (syncTask) pollInterval() time.Duration       { return 5 * time.Second }
 
 func (t questionTask) get(ctx context.Context, s *Service, identity *Identity, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	input := GetFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID}
+	input := GetFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID, IncludeOutputs: t.outputs}
 	return taskToolResult(callFoundryTool(ctx, s, identity, toolFoundryGetQuestion, req, input, s.GetFoundryQuestion))
 }
 
@@ -99,8 +107,8 @@ func parseTaskID(id string) (foundryTask, bool) {
 	}
 	a, b, c := parts[1], parts[2], parts[3]
 	switch parts[0] {
-	case "q":
-		return questionTask{a, b, c}, true
+	case "q", "o":
+		return questionTask{a, b, c, parts[0] == "o"}, true
 	case "g":
 		return generationTask{a, b, c}, true
 	case "l":
