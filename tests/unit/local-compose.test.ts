@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 
 // local/compose.yaml as Compose reads it: a fresh clone runs with nothing
 // set, its secrets written once into a volume (init-secrets) that every
@@ -117,18 +118,20 @@ function stackShell(models: boolean) {
       readFileSync("tests/stack/run.sh", "utf8"),
     )?.[0];
   expect(block, "run.sh's FOUNDRY_STACK_MODELS block").toBeDefined();
-  const run = spawnSync("sh", ["-c", `${block}\nenv`], {
+  const run = spawnSync(posixSh, ["-c", `${block}\nenv`], {
     encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
+    env: posixShellEnv({
+      PATH: [dirname(posixSh), process.env.PATH]
+        .filter(Boolean)
+        .join(delimiter),
       FOUNDRY_STACK_MODELS: models ? "1" : "",
       ANTHROPIC_API_KEY: "sk-ant-api03-stack",
-    } as unknown as NodeJS.ProcessEnv,
+    }),
   });
   expect(run.status, run.stderr).toBe(0);
   return Object.fromEntries(
     run.stdout
-      .split("\n")
+      .split(/\r?\n/)
       .filter((line) => line.startsWith("FOUNDRY_AI_"))
       .map((line) => line.split(/=(.*)/).slice(0, 2) as [string, string]),
   );
@@ -236,32 +239,35 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     ).toEqual(NONE);
   });
 
-  it("passes run.sh's Claude, or none, alone, whatever kind local/.env holds", () => {
-    // Every FOUNDRY_AI_* the AI default reads, as another kind would set it.
-    const every = Object.fromEntries(
-      [
-        ...readFileSync("local/compose.yaml", "utf8").matchAll(
-          /\$\{(FOUNDRY_AI_[A-Z_]+):-/g,
-        ),
-      ].map(([, name]) => [name, "x"]),
-    );
-    expect(Object.keys(every)).toContain("FOUNDRY_AI_BASE_URL");
-    for (const env of [CLAUDE, COMPATIBLE, every]) {
-      expect(aiDefault(env, stackShell(true))).toEqual({
-        ...NONE,
-        PROVIDER: "anthropic",
-        API_KEY: "sk-ant-api03-stack",
-        MODELS__DRAFT: "claude-opus-5-5",
-        MODELS__ASK: "claude-sonnet-5-5",
-        MODELS__EXTRACT: "claude-haiku-5-5",
-        MODELS__VERIFY: "claude-sonnet-5-5",
-      });
-      expect(aiDefault(env, stackShell(false))).toEqual({
-        ...NONE,
-        PROVIDER: "none",
-      });
-    }
-  });
+  it.skipIf(noPosixSh)(
+    "passes run.sh's Claude, or none, alone, whatever kind local/.env holds",
+    () => {
+      // Every FOUNDRY_AI_* the AI default reads, as another kind would set it.
+      const every = Object.fromEntries(
+        [
+          ...readFileSync("local/compose.yaml", "utf8").matchAll(
+            /\$\{(FOUNDRY_AI_[A-Z_]+):-/g,
+          ),
+        ].map(([, name]) => [name, "x"]),
+      );
+      expect(Object.keys(every)).toContain("FOUNDRY_AI_BASE_URL");
+      for (const env of [CLAUDE, COMPATIBLE, every]) {
+        expect(aiDefault(env, stackShell(true))).toEqual({
+          ...NONE,
+          PROVIDER: "anthropic",
+          API_KEY: "sk-ant-api03-stack",
+          MODELS__DRAFT: "claude-opus-5-5",
+          MODELS__ASK: "claude-sonnet-5-5",
+          MODELS__EXTRACT: "claude-haiku-5-5",
+          MODELS__VERIFY: "claude-sonnet-5-5",
+        });
+        expect(aiDefault(env, stackShell(false))).toEqual({
+          ...NONE,
+          PROVIDER: "none",
+        });
+      }
+    },
+  );
 
   const example = () =>
     Object.fromEntries(

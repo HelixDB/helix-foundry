@@ -149,6 +149,7 @@ FROM connector_syncs c WHERE c.id=? AND `+connectorSyncDue+` FOR UPDATE SKIP LOC
 		}
 		return nil, "", ErrNotFound
 	}, func(_ *sql.Tx, sync *model.ConnectorSync, now, leaseUntil time.Time) error {
+		sync.Error = retryErrorCleared(sync.Status == model.ConnectorSyncQueued, sync.Error)
 		sync.Status, sync.LeaseOwner, sync.LeaseUntil = model.ConnectorSyncRunning, &workerID, &leaseUntil
 		sync.Attempts++
 		if sync.StartedAt == nil {

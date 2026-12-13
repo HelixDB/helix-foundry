@@ -963,6 +963,38 @@ func TestGoogleConnectorConfig(t *testing.T) {
 	if _, err := configToProto("google", json.RawMessage(`{"subject":1}`)); err == nil {
 		t.Fatal("configToProto read settings Prepare never stores")
 	}
+	// A folder scope is stored trimmed, each folder once; set but empty, it
+	// is refused, never read as every folder.
+	t.Run("drive folders", func(t *testing.T) {
+		scoped := func(ids ...string) *foundryv1.ConnectorConfig {
+			c := config(string(key), "ada@acme.com", 30)
+			c.GetGoogle().DriveFolders = &foundryv1.GoogleDriveFolders{FolderIds: ids}
+			return c
+		}
+		kind, src, _, err := sourceFromProto(catalog, scoped(" f1 ", "f2", "f1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, err := kind.Prepare(src)
+		if want := `{"subject":"ada@acme.com","event_days":30,"drive_folders":{"folder_ids":["f1","f2"]}}`; err != nil || string(settings) != want {
+			t.Fatalf("prepare = (%s, %v), want %s", settings, err, want)
+		}
+		got, err := configToProto("google", settings)
+		want := scoped("f1", "f2")
+		want.GetGoogle().ServiceAccountKey = ""
+		if err != nil || !proto.Equal(got, want) {
+			t.Fatalf("config = (%v, %v)", got, err)
+		}
+		for _, ids := range [][]string{nil, {}, {" "}} {
+			kind, src, _, err := sourceFromProto(catalog, scoped(ids...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := kind.Prepare(src); err == nil {
+				t.Errorf("Prepare took an empty folder scope %q", ids)
+			}
+		}
+	})
 }
 
 // A source's reason follows the object's name; SaaS objects have none.
@@ -1148,7 +1180,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1242,6 +1274,34 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "pat-na1-short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is no service key")
+	}
+}
+
+// A Convex connector stores its deployment's URL as an https origin and
+// its chosen tables; the deploy key never comes back.
+func TestConvexConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real key.
+	key := "prod:" + "happy-otter-123|" + "test-key-0000abcd"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{
+		Convex: &foundryv1.ConvexConnectorConfig{DeploymentUrl: " Happy-Otter-123.convex.cloud/ ", ApiKey: " " + key + "\n",
+			Tables: []string{"messages", " users ", "messages", ""}}}})
+	if err != nil || kind.Name() != "convex" || kind.DisplayName() != "Convex" || secretless || src.Secret != key {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"url":"https://happy-otter-123.convex.cloud","tables":["messages","users"]}` ||
+		kind.Hint(src.Secret) != "prod:happy-otter-123|…abcd" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("convex", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{Convex: &foundryv1.ConvexConnectorConfig{
+		DeploymentUrl: "https://happy-otter-123.convex.cloud", Tables: []string{"messages", "users"}}}}
+	if err != nil || !proto.Equal(got, want) || got.GetConvex().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("convex", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
 	}
 }
 

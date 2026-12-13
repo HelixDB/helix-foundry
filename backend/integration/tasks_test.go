@@ -266,6 +266,29 @@ func TestGetToolsHandTheirWaitToATask(t *testing.T) {
 	}
 }
 
+// get_question with include_outputs hands its wait to a task that keeps it: the task's result
+// carries the visuals' outputs, and cancelling it stops the question as any question's does.
+func TestAQuestionTaskKeepsIncludeOutputs(t *testing.T) {
+	b := newJobsBackend()
+	w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
+	answer := w.tool(toolFoundryGetQuestion, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "question_id": "question-1",
+		"include_outputs": true}, nil)
+	require.Equal(t, "task", answer["resultType"])
+	id := "o.workspace-1.ontology-1.question-1"
+	assert.Equal(t, id, answer["taskId"])
+
+	b.set(func() { b.question.Status, b.question.ResultJson = "answered", visualAnswer })
+	state := w.call("tasks/get", map[string]any{"taskId": id})
+	require.Equal(t, "completed", state["status"])
+	out := state["result"].(map[string]any)["structuredContent"].(map[string]any)
+	assert.Equal(t, map[string]any{"e2": map[string]any{"kind": "count", "count": "shown-output"}}, out["visual_outputs"])
+	plain := w.call("tasks/get", map[string]any{"taskId": "q.workspace-1.ontology-1.question-1"})
+	assert.NotContains(t, plain["result"].(map[string]any)["structuredContent"], "visual_outputs")
+
+	assert.Equal(t, "complete", w.call("tasks/cancel", map[string]any{"taskId": id})["resultType"])
+	assert.Equal(t, []string{"question-1"}, b.cancelled)
+}
+
 // tasks/get is the get tool's call, as the caller: a resource they can't read, or one that isn't
 // what the ID says, completes as that tool's error; an ID the server never made is Invalid params.
 func TestTasksGetIsTheCallersOwnCall(t *testing.T) {
@@ -313,7 +336,7 @@ func TestTasksCancelStopsOnlyAQuestion(t *testing.T) {
 
 func TestTaskIDsReadBack(t *testing.T) {
 	for _, task := range []foundryTask{
-		questionTask{"w", "o", "q"}, generationTask{"w-1", "o_2", "g"}, loadTask{"w", "o", "l"}, syncTask{"w", "c", "s"},
+		questionTask{"w", "o", "q", false}, questionTask{"w", "o", "q", true}, generationTask{"w-1", "o_2", "g"}, loadTask{"w", "o", "l"}, syncTask{"w", "c", "s"},
 	} {
 		parsed, ok := parseTaskID(task.ID())
 		require.True(t, ok, task.ID())

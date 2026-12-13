@@ -27,3 +27,6 @@ coverage
 
 # The helper's build
 /agent-host/dist
+
+# A local install's own Compose additions (local/README.md)
+/compose.override.yaml

@@ -151,15 +151,22 @@ export function AgentDock({
   onClose,
   onNavigate,
   seed,
+  opened = "kept",
 }: {
   onClose: () => void;
   onNavigate?: () => void;
   // A compose (useShell().assistant.compose): a new thread whose composer
   // starts with its text; each one remounts the composer.
   seed?: DockSeed | null;
+  // Whether the reader opened it ("asked": its composer takes the focus) or
+  // it shows because it was left open ("kept": a page that loads with it,
+  // or one gone to from Founder's page): its composer takes the focus only
+  // while nothing else has it.
+  opened?: "asked" | "kept";
 }) {
   const { id: ws } = useWorkspace(),
-    qc = useQueryClient();
+    qc = useQueryClient(),
+    takeFocus = useComposerFocus(opened === "asked" ? "always" : "unclaimed");
   const [threadId, setThreadId] = useState(() =>
     seed ? "" : readStorage(threadKey(ws)),
   );
@@ -281,6 +288,7 @@ export function AgentDock({
               // A thread of its own: a queued send that fails after the
               // dock moved on never lands in another thread's box.
               key={`${seed?.n ?? 0}:${threadId}`}
+              takeFocus={takeFocus}
               initialText={seed?.text}
               threadId={threadId}
               thread={threadId ? thread.data : undefined}
@@ -1501,6 +1509,28 @@ function PlainText({
 }
 
 /**
+ * How a composer takes the focus as it mounts: "always", or "unclaimed",
+ * only while nothing else has it (the body), as the shell's RouteAnnouncer
+ * moves it.
+ */
+export type ComposerFocus = "always" | "unclaimed";
+
+/**
+ * How the composers a page or the dock shows take the focus: `first` in its
+ * first commit, when they show as it arrives, which may be well after the
+ * reader moved on while it loaded (a lazy page, a dock kept open), then
+ * "always", when they show because of what the reader did there (a
+ * suggestion picked, a thread opened, a message sent).
+ */
+export function useComposerFocus(
+  first: ComposerFocus = "unclaimed",
+): ComposerFocus {
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => setArrived(true), []);
+  return arrived ? "always" : first;
+}
+
+/**
  * What the person writes, in a box over a strip that says the page they're
  * on (which they can take off) and the model Founder runs on (the
  * workspace's Questions model, linking to Settings › AI models). While a
@@ -1528,7 +1558,10 @@ export function Composer({
   initialText = "",
   about,
   minRows = 2,
+  takeFocus = "always",
 }: {
+  // How it takes the focus as it mounts (useComposerFocus).
+  takeFocus?: ComposerFocus;
   // The open thread; empty for a new one. `thread` once it is read.
   threadId: string;
   thread?: AgentThreadResponse;
@@ -1590,12 +1623,22 @@ export function Composer({
   // The dock opens ready to write, the caret after any text it starts with
   // and that end in view: before paint, and again once the field has sized
   // itself to its text (PromptInput), which a resize may redo after. A page
-  // preview's leaves the focus where it is.
+  // preview's leaves the focus where it is, and so does one that arrives
+  // with its page or dock (`takeFocus` "unclaimed") while something else
+  // has it: what the reader focused while it loaded keeps it.
   useLayoutEffect(() => {
     if (preview) return;
     const end = () => {
       const el = input.current;
       if (!el) return;
+      const active = document.activeElement;
+      if (
+        takeFocus === "unclaimed" &&
+        active &&
+        active !== document.body &&
+        active !== el
+      )
+        return;
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
       el.scrollTop = el.scrollHeight;

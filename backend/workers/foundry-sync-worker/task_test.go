@@ -496,7 +496,7 @@ func TestNewWiresAPISourceExtraction(t *testing.T) {
 
 func TestSweepTemp(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"foundry-s3-123/a.parquet", "foundry-snapshot-1.jsonl.gz", "foundry-pieces-1", "other/keep.txt"} {
+	for _, name := range []string{"foundry-s3-123/a.parquet", "foundry-snapshot-1.jsonl.gz", "foundry-pieces-1", "foundry-convex-1/table-0", "foundry-convex-page-2", "other/keep.txt"} {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

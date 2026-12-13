@@ -237,7 +237,7 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 //     counts.
 //
 // Every failure is an ontologygen.Failure; tokens are set even then, from the
-// agent's last usage event.
+// agent's last usage event, and Began once the agent's turn began.
 //
 // Progress. Once the agent answers GetInfo, report gets the attempt's
 // progress (Progress), then, while the turn runs, every g.ReportEvery,
@@ -438,9 +438,10 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	close(stopTicker)
 	ticker.Wait()
 	result.Progress = current()
+	result.Began = err == nil || events > 0
 	if err != nil {
 		tokens(&result, spent)
-		return result, turnFailure(err, events > 0)
+		return result, turnFailure(err, result.Began)
 	}
 	turn, err := DecodeTurnResult(raw)
 	if err != nil {

@@ -51,6 +51,11 @@ func workspaceHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 			StatementJson: `{"subject":{"type":"Commitment","name":"support"}}`, StatementHash: statementHash},
 		{ReviewKey: "r4", Reason: "ambiguous", Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_STALE},
 		{ReviewKey: "r5", Reason: "conflict"},
+		{ReviewKey: "r6", Reason: "low_confidence", Settle: foundryv1.FoundryReviewSettle_FOUNDRY_REVIEW_SETTLE_RELEASE, DocId: "doc1", Link: "promised_to",
+			StatementJson: `{"subject":{"type":"Commitment","name":"support"}}`, StatementHash: statementHash, NotApprovable: "two_readings"},
+		{ReviewKey: "r7", Reason: "row_dangling", Row: &foundryv1.FoundryReviewRow{Kind: "fact", SourceId: "src_orders", Mapping: "orders", RowKey: "7"}},
+		{ReviewKey: "r8", Reason: "attribute_low_confidence", Type: "Customer", DocId: "doc1", EntityKey: "scus_1", Prop: "founded",
+			Values: []*foundryv1.FoundryReviewValue{{ValueJson: `"2019"`, DocId: "doc1", Quote: "founded in 2019"}}},
 	}
 	return h
 }
@@ -170,7 +175,7 @@ func TestUploadsAndAPISourcesAreRefused(t *testing.T) {
 		for operation := range Operations {
 			assert.Contains(t, schema, `"`+operation+`"`)
 		}
-		for _, refused := range []string{"upload_document", "create_event_source", "delete_ontology"} {
+		for _, refused := range []string{"upload_document", "create_event_source", "remove_review_decision", "delete_ontology"} {
 			assert.NotContains(t, schema, `"`+refused+`"`)
 			assert.NotContains(t, schema, "- "+refused+":")
 		}
@@ -178,7 +183,7 @@ func TestUploadsAndAPISourcesAreRefused(t *testing.T) {
 	}
 	// The sink refuses what slips past a schema.
 	sink := &actionSink{reach: ReachWorkspace}
-	for _, refused := range []string{"upload_document", "create_event_source", "delete_ontology"} {
+	for _, refused := range []string{"upload_document", "create_event_source", "remove_review_decision", "delete_ontology"} {
 		assert.False(t, sink.Allows(refused))
 	}
 }
@@ -238,6 +243,7 @@ func TestSettleReviewCards(t *testing.T) {
 		{"no value", `{"review_id":"r2","decision":{"prop":{"null":true}}}`, `{"kind":"remove_value"}`},
 		{"an approval", `{"review_id":"r3","decision":{"release":{"statement_hash":"` + statementHash + `"}}}`, `{"kind":"approve"}`},
 		{"a reject", `{"review_id":"r3","decision":{"reject":{"statement_hash":"` + statementHash + `"}}}`, `{"kind":"reject"}`},
+		{"a reject of one of two readings", `{"review_id":"r6","decision":{"reject":{"statement_hash":"` + statementHash + `"}}}`, `{"kind":"reject"}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := workspaceHarness(t)
@@ -289,6 +295,44 @@ func TestAReplayedPrepareIsNotDrawnAgain(t *testing.T) {
 	assert.False(t, result.IsError, result.Content)
 	assert.Contains(t, result.Content, h.db.actions[0].ID)
 	assert.Equal(t, 1, strings.Count(strings.Join(h.db.eventTypes(), " "), "action_card"), "one card")
+}
+
+// A version made current that lacks what the current one defines names it on
+// its card, which new loads stop writing; one that lacks nothing, or one of
+// another format, names nothing.
+func TestASetCurrentCardNamesWhatTheVersionDrops(t *testing.T) {
+	draft := func(n int, ontology string) *model.OntologyVersion {
+		def, err := json.Marshal(map[string]string{"ontology_toml": ontology, "mappings_toml": ""})
+		require.NoError(t, err)
+		return &model.OntologyVersion{ID: fmt.Sprint("ver", n), Version: n, Format: model.OntologyFormatAgentBundle, Definition: def}
+	}
+	for _, c := range []struct {
+		name, next, current, display string
+	}{
+		{"what it drops", "ver3", "ver2", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},
+			"current":{"id":"ver2","number":2},"removes":[{"kind":"type","name":"Shipment"},{"kind":"prop","name":"Customer.email"},{"kind":"rule","name":"late"}]}`},
+		{"nothing it drops", "ver4", "ver3", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver4","number":4},
+			"current":{"id":"ver3","number":3}}`},
+		{"another format", "ver3", "ver1", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},
+			"current":{"id":"ver1","number":1}}`},
+		{"a current version gone", "ver3", "gone", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},
+			"current":{"id":"gone"}}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := workspaceHarness(t)
+			two := "[types.Customer]\nprops = { id = \"string\", email = \"string\" }\n[types.Shipment]\n[rules.late]\ndatalog = \"late(X) :- a(X).\"\n"
+			h.db.versions = map[string]*model.OntologyVersion{
+				"ver2": draft(2, two),
+				"ver3": draft(3, "[types.Customer]\nprops = { id = \"string\" }\n[types.Order]\n"),
+				"ver4": draft(4, two+"[types.Order]\n"),
+				"ver1": {ID: "ver1", Version: 1, Format: model.OntologyFormatFoundryV1, Definition: json.RawMessage(`{"entities":[{"name":"Customer"}]}`)},
+			}
+			a, result := prepared(t, h, "Make it current", "set_current_version", "ontology:ws1/ont1",
+				fmt.Sprintf(`{"version_id":%q,"expected_current_version_id":%q}`, c.next, c.current))
+			require.NotNil(t, a, result.Content)
+			assert.JSONEq(t, c.display, string(a.Display))
+		})
+	}
 }
 
 // A card reads nothing of an ontology the workspace doesn't hold: its
@@ -381,7 +425,12 @@ func TestSettleReviewRefusals(t *testing.T) {
 		{"a resolve of a held statement", `{"review_id":"r3","decision":{"resolve":{"not_in_data":true}}}`, "takes a release decision", nil},
 		{"another statement", `{"review_id":"r3","decision":{"release":{"statement_hash":"` + strings.Repeat("cd", 32) + `"}}}`, "reads differently now", nil},
 		{"a stale review", `{"review_id":"r4","decision":{"resolve":{"not_in_data":true}}}`, "a new load writes it again", nil},
-		{"one nothing settles", `{"review_id":"r5","decision":{"release":{"statement_hash":"` + statementHash + `"}}}`, "no decision settles", nil},
+		{"one nothing settles", `{"review_id":"r5","decision":{"release":{"statement_hash":"` + statementHash + `"}}}`, "no decision settles this review", nil},
+		{"an approval of one of two readings", `{"review_id":"r6","decision":{"release":{"statement_hash":"` + statementHash + `"}}}`,
+			"can't be approved: another held statement shares its claim and place in the document, so none of them can be approved in this load. A reject rejects every statement", nil},
+		{"a table row's review", `{"review_id":"r7","decision":{"resolve":{"not_in_data":true}}}`, "no decision settles a table row's review", nil},
+		// A value held back lists the value it read, which no decision takes.
+		{"a value held back", `{"review_id":"r8","decision":{"prop":{"text":"2019"}}}`, "no decision settles this review", nil},
 		{"no load", `{"review_id":"r1","decision":{"resolve":{"not_in_data":true}}}`, "load the ontology",
 			status.Error(codes.FailedPrecondition, "load the ontology before reading its reviews")},
 	} {

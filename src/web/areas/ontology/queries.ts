@@ -1,4 +1,5 @@
 import type {
+  CancelLoadResponse,
   AnswerOntologyGenerationRequest,
   AskQuestionRequest,
   ReviseOntologyVersionRequest,
@@ -68,9 +69,15 @@ export const isWaiting = (g?: OntologyGeneration | null) =>
 export const isUnderWay = (g?: OntologyGeneration | null) =>
   isLive(g) || isWaiting(g);
 
-/** A queued generation that has run before: an attempt failed and Helix retries it. */
+/**
+ * A queued generation that has run before: an attempt ended and Helix
+ * retries it. One that failed is counted (`attempts`), as is one Helix's own
+ * restart stopped once its turn began; one it stopped before its turn began
+ * is given back uncounted, so only its `error` says so.
+ */
 export const isRetrying = (g?: OntologyGeneration | null) =>
-  g?.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" && (g.attempts || 0) > 0;
+  g?.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&
+  ((g.attempts || 0) > 0 || !!g.error);
 
 /** A job that is queued or running. */
 export const isLiveJob = (j?: GraphJob | null) =>
@@ -378,6 +385,19 @@ export const setCurrentLoad = async (ws: string, o: string, id: string) => {
     {},
   );
   trackEvent("load_made_current");
+  return r;
+};
+
+/**
+ * Cancels a load being written (owners and admins): its job stops and what
+ * it wrote is deleted in the background; the current load keeps serving.
+ */
+export const cancelLoad = async (ws: string, o: string, id: string) => {
+  const r = await api<CancelLoadResponse>(
+    `${at(ws, o)}/loads/${enc(id)}:cancel`,
+    {},
+  );
+  trackEvent("load_cancelled");
   return r;
 };
 

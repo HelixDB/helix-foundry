@@ -116,6 +116,7 @@ const (
 	FoundryService_GetFoundryLoad_FullMethodName                        = "/helix.foundry.v1.FoundryService/GetFoundryLoad"
 	FoundryService_SetCurrentFoundryLoad_FullMethodName                 = "/helix.foundry.v1.FoundryService/SetCurrentFoundryLoad"
 	FoundryService_DeleteFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/DeleteFoundryLoad"
+	FoundryService_CancelFoundryLoad_FullMethodName                     = "/helix.foundry.v1.FoundryService/CancelFoundryLoad"
 	FoundryService_ReadFoundryGraph_FullMethodName                      = "/helix.foundry.v1.FoundryService/ReadFoundryGraph"
 	FoundryService_AskFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/AskFoundryQuestion"
 	FoundryService_GetFoundryQuestion_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetFoundryQuestion"
@@ -398,6 +399,7 @@ type FoundryServiceClient interface {
 	GetFoundryLoad(ctx context.Context, in *GetFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	SetCurrentFoundryLoad(ctx context.Context, in *SetCurrentFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	DeleteFoundryLoad(ctx context.Context, in *DeleteFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
+	CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error)
 	ReadFoundryGraph(ctx context.Context, in *ReadFoundryGraphRequest, opts ...grpc.CallOption) (*ReadFoundryGraphResponse, error)
 	AskFoundryQuestion(ctx context.Context, in *AskFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
 	GetFoundryQuestion(ctx context.Context, in *GetFoundryQuestionRequest, opts ...grpc.CallOption) (*FoundryQuestionResponse, error)
@@ -1655,6 +1657,16 @@ func (c *foundryServiceClient) DeleteFoundryLoad(ctx context.Context, in *Delete
 	return out, nil
 }
 
+func (c *foundryServiceClient) CancelFoundryLoad(ctx context.Context, in *CancelFoundryLoadRequest, opts ...grpc.CallOption) (*FoundryLoadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryLoadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CancelFoundryLoad_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) ReadFoundryGraph(ctx context.Context, in *ReadFoundryGraphRequest, opts ...grpc.CallOption) (*ReadFoundryGraphResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReadFoundryGraphResponse)
@@ -2664,6 +2676,7 @@ type FoundryServiceServer interface {
 	GetFoundryLoad(context.Context, *GetFoundryLoadRequest) (*FoundryLoadResponse, error)
 	SetCurrentFoundryLoad(context.Context, *SetCurrentFoundryLoadRequest) (*FoundryLoadResponse, error)
 	DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error)
+	CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error)
 	ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error)
 	AskFoundryQuestion(context.Context, *AskFoundryQuestionRequest) (*FoundryQuestionResponse, error)
 	GetFoundryQuestion(context.Context, *GetFoundryQuestionRequest) (*FoundryQuestionResponse, error)
@@ -3247,6 +3260,9 @@ func (UnimplementedFoundryServiceServer) SetCurrentFoundryLoad(context.Context, 
 }
 func (UnimplementedFoundryServiceServer) DeleteFoundryLoad(context.Context, *DeleteFoundryLoadRequest) (*FoundryLoadResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryLoad not implemented")
+}
+func (UnimplementedFoundryServiceServer) CancelFoundryLoad(context.Context, *CancelFoundryLoadRequest) (*FoundryLoadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CancelFoundryLoad not implemented")
 }
 func (UnimplementedFoundryServiceServer) ReadFoundryGraph(context.Context, *ReadFoundryGraphRequest) (*ReadFoundryGraphResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadFoundryGraph not implemented")
@@ -5239,6 +5255,24 @@ func _FoundryService_DeleteFoundryLoad_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_CancelFoundryLoad_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelFoundryLoadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CancelFoundryLoad_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CancelFoundryLoad(ctx, req.(*CancelFoundryLoadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_ReadFoundryGraph_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReadFoundryGraphRequest)
 	if err := dec(in); err != nil {
@@ -7087,6 +7121,10 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteFoundryLoad",
 			Handler:    _FoundryService_DeleteFoundryLoad_Handler,
+		},
+		{
+			MethodName: "CancelFoundryLoad",
+			Handler:    _FoundryService_CancelFoundryLoad_Handler,
 		},
 		{
 			MethodName: "ReadFoundryGraph",

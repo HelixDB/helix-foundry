@@ -96,6 +96,7 @@ import {
   validZone,
   type Weekday,
 } from "../../src/web/areas/automations/model";
+import { definitionChanges } from "../../src/web/areas/ontology/version-changes-model";
 import { automationRoutes, workspaceAutomations } from "./automations";
 import {
   VISUALS,
@@ -107,7 +108,13 @@ import {
 import { connectionName, dataRoutes, workspaceConnectors } from "./data";
 import { databaseRoutes, tenantGraph } from "./databases";
 import { documentRoutes } from "./documents";
-import { currentLoadId, loadRoutes, ontologyLoad, readLoad } from "./loads";
+import {
+  currentLoadId,
+  currentLoadVersionId,
+  loadRoutes,
+  ontologyLoad,
+  readLoad,
+} from "./loads";
 import {
   ontologiesRoutes,
   ontologyById,
@@ -130,7 +137,8 @@ import { reviewCardOf } from "./review-cards";
 import { reviewRoutes } from "./reviews";
 import type { WorkflowCall } from "./workflows";
 import { manages } from "./workspaces";
-import { decisionTypes } from "../review-decisions";
+import { decisionTypes, holdsOne } from "../review-decisions";
+import { BLOCKING } from "../../src/web/areas/reviews/queue";
 
 // Founder (the Assistant in code), as the backend's API and
 // foundry-agent-worker run it (backend/api/agent.go, backend/agent): a
@@ -923,7 +931,11 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
   const load = currentLoadId(o.id);
   if (!load) return [];
   const text = (v: unknown) => (typeof v === "string" ? v : ""),
-    graph = tenantGraph(o.tenantId);
+    graph = tenantGraph(o.tenantId),
+    definition = ontologyVersion(
+      o.id,
+      currentLoadVersionId(o.id) || "",
+    )?.definition;
   // The entities a review concerns, as ListFoundryReviews names them.
   const concerned = (review: number): AgentReviewEntity[] =>
     (graph.outgoing.get(review) || []).flatMap((e) => {
@@ -942,6 +954,24 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
         },
       ];
     });
+  // What is stated at each held claim's place: two statements there can't
+  // be told apart by an approval, which names the place (the backend's
+  // twoReadings, as the cards index's `differs`).
+  const placeOf = (r: Record<string, unknown>) =>
+    JSON.stringify([r.doc_id, r.claim_key, r.section, r.start, r.end]);
+  const stated = new Map<string, Set<string>>();
+  for (const { label, props: r } of graph.nodes.values())
+    if (
+      label === N.Review &&
+      r[FOUNDRY_LOAD] === load &&
+      text(r.doc_id) &&
+      text(r.claim_key) &&
+      typeof r.start === "number"
+    )
+      stated.set(
+        placeOf(r),
+        (stated.get(placeOf(r)) ?? new Set()).add(text(r.statement)),
+      );
   return [...graph.nodes.values()]
     .filter((n) => n.label === N.Review && n.props[FOUNDRY_LOAD] === load)
     .map(({ id: node, props: r }) => {
@@ -949,10 +979,14 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
       const reason = text(r.reason),
         statement = text(r.statement),
         link = text(r.suggested_link);
+      // A conflict is a release only on a link that holds one value: on any
+      // other it is a property that differs, which no decision settles.
       const settle: AgentReview["settle"] = HELD.includes(reason)
-        ? text(r.doc_id) && text(r.claim_key) && link && statement
-          ? "release"
-          : "stale"
+        ? reason === "conflict" && !holdsOne(definition, link)
+          ? "none"
+          : text(r.doc_id) && text(r.claim_key) && link && statement
+            ? "release"
+            : "stale"
         : reason === "prop_conflict"
           ? text(r.type) && text(r.entity_key) && text(r.prop)
             ? "prop"
@@ -997,6 +1031,10 @@ function reviewsOf(o: StoredOntology): AgentReview[] {
         }),
         ...(typeof r.confidence === "number" && { confidence: r.confidence }),
         ...(entities.length && { entities }),
+        ...(settle === "release" &&
+          (stated.get(placeOf(r))?.size ?? 0) > 1 && {
+            not_approvable: "two_readings",
+          }),
       };
     });
 }
@@ -1397,6 +1435,8 @@ function settleRefusal(p: Extract<Plan, { operation: "settle_review" }>) {
   if (r.settle === "none") return "no decision settles this review";
   if (r.settle !== takes[p.display.decision.kind])
     return `this review takes a ${r.settle} decision, as ${REVIEWS} says`;
+  if (p.display.decision.kind === "approve" && r.not_approvable)
+    return "this statement can't be approved: another held statement shares its claim and place in the document, so none of them can be approved in this load. A reject rejects every statement of the claim at that place";
   return undefined;
 }
 
@@ -1564,6 +1604,10 @@ const currentPlan = (
 ): Plan => {
   const current = currentVersionOf(o.id);
   const number = versionNumber(o.id, versionId);
+  // What it lacks of the current version, as display.go reads both.
+  const was = current && ontologyVersion(o.id, current),
+    next = ontologyVersion(o.id, versionId);
+  const removes = (was && next && definitionChanges(was, next)?.removed) || [];
   return onOntology(
     ws,
     o,
@@ -1574,6 +1618,7 @@ const currentPlan = (
       ontology: ref(o),
       version: vref(o.id, versionId),
       ...(current && { current: vref(o.id, current) }),
+      ...(removes.length > 0 && { removes }),
     },
     `I've prepared making v${number} current for ${o.name}. Run it from the card, and I'll offer to load it next.`,
   );
@@ -2678,7 +2723,9 @@ const QUESTION_LIVE = ["queued", "running"];
 /**
  * A question as helix_foundry_ask and helix_foundry_get_question give it
  * (integration.FoundryQuestionOutput): its result's queries without their
- * outputs, as lists give it.
+ * outputs, as lists give it. It has no earlier_attempts_usd_micros, which the
+ * backend leaves out when no earlier attempt was charged: the mock never
+ * tries a question twice.
  */
 function questionOutput(q: FoundryQuestion) {
   const status = q.status || "queued";
@@ -4276,11 +4323,20 @@ function continuationScript(a: StoredAction, ask: Ask): Step[] {
     case "settle_review":
       return [
         started,
-        said(() =>
-          a.display.decision.kind === "approve"
-            ? "The statement is in the current load now."
-            : "The decision is saved. It applies from the next load: ask me to load again when you're ready.",
-        ),
+        said(() => {
+          const { decision, review } = a.display;
+          if (decision.kind === "approve")
+            return "The statement is in the current load now.";
+          if (decision.kind === "reject")
+            return "The decision is saved: the claim stays out of this load and later ones.";
+          // A name the load links already keeps its link until the next load
+          // (the card's `linkDoes`); every other decision applies at once.
+          const resolves =
+            decision.kind === "link" || decision.kind === "not_in_data";
+          return resolves && !BLOCKING.has(review.reason)
+            ? "The decision is saved. It applies from the next load: ask me to load again when you're ready."
+            : "The decision is saved. The current load applies it now, and later loads read it.";
+        }),
       ];
     case "set_assistant_runtime":
       return [

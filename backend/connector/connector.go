@@ -52,6 +52,21 @@ type Source struct {
 	// connector reads through (SlackCredentialApp), set by the host for its
 	// sync and Test; nil for every other source.
 	SlackApp *SlackApp
+	// Limits are the syncer's for this sync: what it stores of one table and
+	// where it writes its files. A kind that holds a read on disk before it
+	// writes it (convex) holds no more than them; zero outside a sync.
+	Limits Limits
+	// convex is the read a Convex Start made, which the full read after it
+	// writes (convexKind.Sync); nil for every other source.
+	convex *convexRead
+}
+
+// Limits are what a sync stores of one table (MaxRows rows, MaxBytes bytes
+// uncompressed: foundry.sync.max_rows_per_table and max_table_bytes) and
+// the directory of its temporary files (empty: the system's).
+type Limits struct {
+	MaxRows, MaxBytes int64
+	TempDir           string
 }
 
 // SlackApp is a source read through a workspace's install of Helix's Slack
@@ -440,6 +455,9 @@ type Endpoints struct {
 	// and Fabric the Fabric REST API's; both sign in at MicrosoftLogin.
 	PowerBI string
 	Fabric  string
+	// Convex replaces every Convex deployment's URL in tests; empty sends
+	// each connector's requests to its own deployment.
+	Convex string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -525,6 +543,10 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&powerbiKind{api: endpoints.PowerBI, fabric: endpoints.Fabric, login: endpoints.MicrosoftLogin,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&hubspotKind{base: endpoints.HubSpot, http: saas},
+		// A deployment is the customer's; a page of its data sync may hold
+		// 64 MiB or more.
+		&convexKind{origin: endpoints.Convex,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 5 * time.Minute, CheckRedirect: noRedirects}},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

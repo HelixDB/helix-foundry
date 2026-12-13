@@ -20,6 +20,7 @@ import type {
   FoundryLoadEnrichment,
   FoundryLoadEnrichmentStatus,
   FoundryReviewDecision,
+  CancelLoadResponse,
   CreateLoadRequest,
   DocumentReadOutcome,
   FoundryLoad,
@@ -145,9 +146,10 @@ import { sourceId } from "./ontology-agent";
 //   no extract is owed for them alone; a person's job reads them.
 // - delete: removes one load that is deleting, oldest first, once nothing
 //   else runs; a new load stops it and it runs again after.
-// When a job ends: retention (the current load and the newest others, five
-// in all, keep; the rest start deleting), then an extract owed to the
-// current load (an upload or set-current while a job ran), else a delete.
+// When a job ends: retention (the current load, one to roll back to and the
+// newest others, five in all, keep; the rest start deleting), then an
+// extract owed to the current load (an upload or set-current while a job
+// ran), else a delete.
 //
 // The tables load a fixed set of Acme's Stripe rows (64 customers and 65
 // invoices: the three the seeded contract can name, then
@@ -259,7 +261,8 @@ const STEP_MS = 1200,
   DOCUMENT_USD_MICROS = 18_400,
   // A load's cap (foundry.graph.max_job_usd): dev's $20, or prod's $10.
   LOAD_CAP_MICROS = PROD_STAMP ? 10_000_000 : 20_000_000,
-  // The current load and the newest others, in all (foundry.graph.retain_loads).
+  // The current load, one to roll back to and the newest others, in all
+  // (foundry.graph.retain_loads).
   RETAIN_LOADS = 5,
   // The attempts a job gets at a failure a retry may fix
   // (foundry.graph.max_attempts).
@@ -1917,19 +1920,32 @@ export const monthSpend = (workspaceId: string) => {
 };
 
 /**
- * Retention: the current load and the newest others keep; the rest delete.
- * Once a clean load is current (or none is), the loads holding withdrawn
- * profiles delete too.
+ * Retention: the current load, one load set-current takes (ready or partial,
+ * holding no withdrawn profiles) to roll back to (`replaced`, the one a job
+ * just replaced as current, else the newest), and the newest others keep;
+ * the rest delete. Once a clean load is current (or none is), the loads
+ * holding withdrawn profiles delete too.
  */
-function retain(ontologyId: string) {
+function retain(ontologyId: string, replaced?: string) {
   const kept = new Set<string>();
   const current = loadById(currentLoadId(ontologyId) || "");
   if (current) kept.add(current.id);
   const finished = loadsOf(ontologyId).filter((l) =>
     ["ready", "partial", "failed"].includes(l.status),
   );
-  for (const l of finished) if (kept.size < RETAIN_LOADS) kept.add(l.id);
   const clean = !current || !purgedProfiles(current);
+  const selectable = (l: StoredLoad) =>
+    l !== current &&
+    (l.status === "ready" || l.status === "partial") &&
+    !purgedProfiles(l);
+  // Mirrors the store's keep >= 2 (RETAIN_LOADS is 5).
+  if (RETAIN_LOADS >= 2) {
+    const rollback =
+      (replaced && finished.find((l) => l.id === replaced && selectable(l))) ||
+      finished.find(selectable);
+    if (rollback) kept.add(rollback.id);
+  }
+  for (const l of finished) if (kept.size < RETAIN_LOADS) kept.add(l.id);
   const targeted = new Set(
     jobsOf(ontologyId)
       .filter(live)
@@ -2023,6 +2039,7 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
     sweepViolations(rulesOf(j), "draft");
     markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
   }
+  const wasCurrent = loadById(currentLoadId(j.ontologyId) || "")?.id;
   const l = loadById(j.loadId);
   if (l && j.kind === "load") {
     l.finishedAt = iso(at);
@@ -2031,11 +2048,13 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
       state.current.set(j.ontologyId, l.id);
     } else if (status === "budget_exhausted") {
       l.status = "partial";
-      if (modelUnread || !loadById(currentLoadId(j.ontologyId) || ""))
-        state.current.set(j.ontologyId, l.id);
+      if (modelUnread || !wasCurrent) state.current.set(j.ontologyId, l.id);
     } else l.status = "failed";
   }
-  retain(j.ontologyId);
+  const nowCurrent = currentLoadId(j.ontologyId);
+  const replaced =
+    wasCurrent && wasCurrent !== nowCurrent ? wasCurrent : undefined;
+  retain(j.ontologyId, replaced);
   chain(j.ontologyId, at);
 }
 
@@ -2078,9 +2097,11 @@ function advance(j: StoredJob) {
             `${gated} (gave up after ${MAX_ATTEMPTS} attempts)`,
           );
         }
-        // A job picked up again keeps when it first started.
+        // A job picked up again keeps when it first started, and loses the
+        // error its last attempt left, as the backend's claim clears it.
         Object.assign(j, {
           status: "running",
+          error: "",
           startedAt: j.startedAt || iso(due),
         });
         if (j.kind === "extract") {
@@ -2782,6 +2803,56 @@ export const loadRoutes: MockRoute[] = [
           create(s.o.id, l, "extract", "person");
       }
       return ok({ load: toLoad(l) } satisfies LoadResponse);
+    },
+  },
+  {
+    // As the WFE's CancelFoundryLoad: the live load job is cancelled, its
+    // load deleting (never current), its People enrichment step cancelled,
+    // and a delete removes what it wrote; its end runs what was owed.
+    method: "POST",
+    path: `${BASE}/{id}:cancel`,
+    handle: (req) => {
+      const s = ontologyOf(req, true);
+      if (!isScope(s)) return s;
+      advanceLoads(s.o.id);
+      const l = loadsOf(s.o.id).find((x) => x.id === req.params.id);
+      if (!l) return fail("NOT_FOUND", "load not found");
+      if (currentLoadId(s.o.id) === l.id)
+        return fail(
+          "FAILED_PRECONDITION",
+          "the current load can't be cancelled; it keeps serving",
+        );
+      const job = jobsOf(s.o.id).find(
+        (j) => live(j) && j.kind === "load" && j.loadId === l.id,
+      );
+      if (!job) {
+        if (l.status !== "deleting")
+          return fail(
+            "FAILED_PRECONDITION",
+            "only a load being written can be cancelled",
+          );
+        // A second cancel changes nothing.
+        const own = jobsOf(s.o.id).find((j) => j.id === l.id);
+        return own?.status === "cancelled"
+          ? ok({ load: toLoad(l) } satisfies CancelLoadResponse)
+          : fail("FAILED_PRECONDITION", "this load is being deleted already");
+      }
+      Object.assign(job, {
+        status: "cancelled",
+        error: "the load was cancelled",
+        finishedAt: now(),
+      });
+      l.status = "deleting";
+      l.finishedAt ??= now();
+      if (enrichmentLive(l.enrichment))
+        endEnrichment(undefined, l, l.enrichment!, Date.now(), {
+          status: "cancelled",
+        });
+      const oldest = loadsOf(s.o.id)
+        .filter((x) => x.status === "deleting")
+        .at(-1)!;
+      create(s.o.id, oldest, "delete", "system");
+      return ok({ load: toLoad(l) } satisfies CancelLoadResponse);
     },
   },
   {

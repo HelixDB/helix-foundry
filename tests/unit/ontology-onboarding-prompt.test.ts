@@ -661,13 +661,42 @@ describe("onboardingPrompt's review, load and failures", () => {
       "`user_asked` (I asked to leave it out: `said` quotes my words) or `documents_state`",
       "Say which in plain words, never the code;",
       "its fact writes (`facts_written`: a fact counts once for each document that states it, so it is not the number of facts in the graph)",
-      "its values written (`values_written`: property values the documents stated, counted the same way)",
+      "its values written (`values_written`: property values the documents stated, counted the same way, also where documents disagree: such a property holds no value, or keeps its table’s, until its review is settled)",
       "the reviews the documents left (`left_for_review`: counted as the load wrote each document, so it is not the number still open)",
       "the names it matched to no one record (`names_unresolved`: they are among those reviews, so don’t add the two)",
       "If `documents` is absent though the version was given document sets, say the counts aren’t available, not that nothing was left unread.",
       "A job’s `progress` counts a document as done whether or not it was read",
     ])
       expect(text).toContain(line);
+  });
+
+  // A queue is not a stuck job, and a draft stored is not a draft that loads:
+  // a check on the draft reads status, attempts and error together, and names
+  // only fields an older backend may leave out as optional (no input it would
+  // refuse). The agent never follows the draft until it ends.
+  it("says what a queued, retried or unloadable draft means", () => {
+    for (const line of [
+      "A draft takes 10 to 20 minutes once it is `running`, so don’t wait with it",
+      "tell me where it stands from its `status`, `attempts` and `error`",
+      "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts (`queue_ahead`, when present, says how many) or to carry on after my answers",
+      "Queued or running with an `error`, its last attempt ended that way and Helix is running it again, a queued one at `next_attempt_at`",
+      "`running` with `attempts` above 1, it is drafting again.",
+      "If it `succeeded` with a `draft.load_refusal`, its draft can’t be loaded: tell me why in its words, offer to generate again with a narrower goal or fewer sources, and don’t make it current.",
+      "If it has a `load_refusal`, it can’t be loaded: tell me why, and offer to generate again with a narrower goal or fewer sources.",
+    ])
+      expect(text).toContain(line);
+    expect(text).not.toContain("after 30, stop waiting");
+    expect(text).not.toContain("Keep following either way");
+    expect(text).not.toContain("Stop waiting only once");
+    expect(text).not.toContain("it failed and runs again");
+    expect(text).not.toContain("compact");
+  });
+
+  // The Analyst reads "today" as the day a question is asked, whatever it says.
+  it("has a question's dates written in full", () => {
+    expect(text).toContain(
+      "Offer to ask it one of the goal’s questions with `helix_foundry_ask`, any date in it written in full: “today” is the day it is asked.",
+    );
   });
 
   it("prepares one operation at a time, and says what every code means", () => {
@@ -1013,6 +1042,9 @@ describe("onboardingPrompt for an ontology under way", () => {
       '`helix_foundry_get_generation` (`{"workspace_id": "ws1", "ontology_id": "o1", "generation_id": "g1"}`), give me its `url` and stop, as below.',
     );
     expect(text).not.toContain('"generation_id": "g1", "wait": true');
+    expect(text).toContain(
+      "- `queued` with `attempts` 0 and no `error`, it waits its turn behind other drafts",
+    );
     expect(text).not.toContain("`generate_ontology`, target");
   });
 
@@ -1191,6 +1223,20 @@ describe("local onboarding through MCP", () => {
     expect(text).toContain("helix_foundry_list_connectors");
     expect(text).toContain(
       "fails with failed_precondition: prepare it again with the same operation, target and payload",
+    );
+  });
+  // A local draft may take 40 minutes on a model server on the machine, so
+  // this prompt says what the statuses mean and sets no time to stop at.
+  it("says what a queued or unloadable draft means, with no time limit", () => {
+    expect(text).toContain(
+      "Queued with attempts 0 and no error, it waits its turn; queued or running with an error, its last attempt ended that way and it runs again, a queued one at next_attempt_at.",
+    );
+    expect(text).toContain(
+      "If it succeeded with a draft.load_refusal, its draft can't be loaded: tell me why and offer to generate again with a narrower goal or fewer sources.",
+    );
+    expect(text).not.toContain("30 minutes");
+    expect(text).toContain(
+      'Write dates in full in the question: "today" is the day it is asked.',
     );
   });
 });

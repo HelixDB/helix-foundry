@@ -136,7 +136,7 @@ func TestExecuteForPersonSaysHowItEnded(t *testing.T) {
 	prepare := func(t *testing.T, s *Service) ExecuteFoundryInput {
 		t.Helper()
 		sink := &memSink{}
-		_, err := s.prepareForPerson(context.Background(), personIdentity(sink), &Call{}, loadInput, sink)
+		_, _, err := s.prepareForPerson(context.Background(), personIdentity(sink), &Call{}, loadInput, sink)
 		require.NoError(t, err)
 		kept := sink.recorded[0]
 		return ExecuteFoundryInput{Operation: kept.Operation, Target: kept.Target, Payload: loadInput.Payload,

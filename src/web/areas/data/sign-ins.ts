@@ -506,7 +506,8 @@ export function widensRepos(was: readonly string[], now: readonly string[]) {
  * `was` (both as stored) does, as the WFE's widensReach decides: GitHub's
  * repositories (widensRepos); PostHog's project changed, which reads
  * another project with the member's access (its region is US Cloud,
- * fixed). No other kind's settings reach further.
+ * fixed); Google's Drive folders, as GitHub's repositories (by id, as
+ * Drive's ids are). No other kind's settings reach further.
  */
 export function widensReach(
   was: ConnectorConfig | null | undefined,
@@ -521,6 +522,15 @@ export function widensReach(
     const before = was && "posthog" in was ? was.posthog : {};
     return (before.projectId || "") !== (now.posthog.projectId || "");
   }
+  if ("google" in now) {
+    const before = was && "google" in was ? was.google.driveFolders : undefined,
+      after = now.google.driveFolders;
+    if (!after) return !!before;
+    if (!before) return false;
+    return (after.folderIds || []).some(
+      (id) => !(before.folderIds || []).includes(id),
+    );
+  }
   return false;
 }
 
@@ -529,8 +539,10 @@ export function widenRefusal(c: Pick<Connector, "kind" | "account">) {
   const who =
       memberName(c.account?.connectedBy) || "the member who connected it",
     provider = providerName(c.kind);
-  return c.kind === "posthog"
-    ? `Only ${who}, whose ${provider} access it reads with, can change its project.`
+  if (c.kind === "posthog")
+    return `Only ${who}, whose ${provider} access it reads with, can change its project.`;
+  return c.kind === "google"
+    ? `Only ${who}, whose ${provider} access it reads with, can add Drive folders or read every one. You can remove some.`
     : `Only ${who}, whose ${provider} access it reads with, can add repositories or read every one. You can remove some.`;
 }
 

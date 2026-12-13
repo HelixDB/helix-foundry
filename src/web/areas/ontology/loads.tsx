@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CircleCheck,
   CircleGauge,
+  CircleStop,
   DatabaseZap,
   FolderOpen,
   GitCompareArrows,
@@ -55,7 +56,14 @@ import {
 import { connectorsQuery } from "../data/data-api";
 import { lastSyncedAt } from "../data/model";
 import { needsSignIn } from "../data/sign-ins";
-import { andList, formatBytes, formatUsd, liveRead } from "../documents/model";
+import {
+  andList,
+  formatBytes,
+  formatUsd,
+  isTooLarge,
+  liveRead,
+  tooLargeText,
+} from "../documents/model";
 import { loadCountsQuery } from "../explore/load-counts";
 import { rulesOf } from "../explore/graph-read";
 import { startingOf } from "../explore/reads";
@@ -103,6 +111,7 @@ import { DataFeed, type FeedItem } from "./ontology-scene";
 import { ProgressBar, useLoadJobProgress } from "./job-progress";
 import { Callout } from "./parts";
 import {
+  cancelLoad,
   createLoad,
   deleteLoad,
   isLiveJob,
@@ -118,10 +127,11 @@ import { useAccessCheck } from "../workspace/access-guard";
 // draft whose status is done), behind a dialog that says what it reads and
 // what it may spend; the overview's Data loads section (#loads), every load
 // kept, with what it holds and what may be done to it (open, compare, make
-// current, delete); /ontology/:ontologyId/loads/:id, one load, shown like a generation as its data
+// current, cancel one being written, delete); /ontology/:ontologyId/loads/:id, one load, shown like a generation as its data
 // feed. Each load writes a full copy of the version beside the others (every
 // node and edge carries its id), the newest that finishes becomes current,
-// and Foundry keeps the last five.
+// and Foundry keeps five: the current one, one to switch back to and the
+// newest others.
 
 // Live times tick every second; finished ones only need minutes.
 const tick = (live: boolean) => (live ? 1000 : 30_000);
@@ -327,7 +337,7 @@ export function LoadButton({
           title={`Load version ${version.version} into ${ontology.databaseName || "the database"}?`}
           description={
             loadedBefore
-              ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps the last ${RETAINED} loads and deletes older ones.`
+              ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted in the background.`
               : "Foundry writes the ontology’s entities and facts into its database, beside anything already there. The Explorer reads them from it."
           }
           onClose={() => setOpen(false)}
@@ -430,11 +440,12 @@ export function LoadButton({
 
 /** The ontology's queued or running load or extract, if any, as a callout. */
 export function LiveLoad() {
-  const { id } = useWorkspace(),
+  const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
   const loads = useQuery(ontologyQueries.loads(id, o));
   const live = liveRead(loads.data?.loads);
+  const [cancelling, setCancelling] = useState(false);
   const now = useNow(),
     progress = useLoadJobProgress(live?.job);
   // When it ends, the ontology, its documents and the database's reads change.
@@ -448,6 +459,28 @@ export function LiveLoad() {
   }, [live?.job.id, live?.job.status]);
   if (!live) return null;
   const { job } = live;
+  // Owners and admins may stop a load being written; the current one serves.
+  const cancel =
+    canManage(role) && job.kind === "load" && loadActions(live.load).cancel;
+  const actions = (
+    <span className="on-card-actions">
+      {cancel && (
+        <Button size="sm" variant="ghost" onClick={() => setCancelling(true)}>
+          Cancel load
+        </Button>
+      )}
+      <ButtonLink size="sm" to={paths.load(o, live.load.id)}>
+        View progress
+      </ButtonLink>
+      {cancelling && (
+        <CancelLoadDialog
+          load={live.load}
+          current={loads.data?.loads?.find((l) => l.current)}
+          onClose={() => setCancelling(false)}
+        />
+      )}
+    </span>
+  );
   const retry = loadRetry(job, ontology.createdAt, now)?.kind,
     starting = retry === "starting",
     indexing = retry === "indexing",
@@ -460,11 +493,7 @@ export function LiveLoad() {
         live
         title="Loading the database: looking up people"
         text={`${enrichmentStepText(live.load.enrichment!)}. Tables load next.`}
-        action={
-          <ButtonLink size="sm" to={paths.load(o, live.load.id)}>
-            View progress
-          </ButtonLink>
-        }
+        action={actions}
       />
     );
   const work =
@@ -515,11 +544,7 @@ export function LiveLoad() {
                 ? "Approved claims are written from their documents’ saved readings, and chosen values are sent, at no model cost."
                 : "What it writes shows in the Explorer as it goes."
       }
-      action={
-        <ButtonLink size="sm" to={paths.load(o, live.load.id)}>
-          View progress
-        </ButtonLink>
-      }
+      action={actions}
     >
       {progress && !starting && !indexing && !paused && (
         <ProgressBar
@@ -528,6 +553,57 @@ export function LiveLoad() {
         />
       )}
     </Callout>
+  );
+}
+
+/**
+ * Confirms cancelling a load being written: its job stops and what it wrote
+ * is deleted in the background, while the current load keeps serving.
+ */
+function CancelLoadDialog({
+  load,
+  current,
+  onClose,
+}: {
+  load: FoundryLoad;
+  current: FoundryLoad | undefined;
+  onClose: () => void;
+}) {
+  const { id, notify } = useWorkspace(),
+    { id: o } = useOntology(),
+    qc = useQueryClient();
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  return (
+    <ConfirmDialog
+      title={`Cancel ${loadVersion(load)} from ${formatDate(load.createdAt, false)}?`}
+      description={`Foundry stops this load and deletes the partial data it wrote from the database, in the background. ${current ? `${loadVersion(current)}, the current load, keeps serving reads.` : "No load is current yet, so there is nothing to read until the next load."} The schema version stays as it is.`}
+      confirmLabel="Cancel load"
+      cancelLabel="Keep loading"
+      tone="danger"
+      pending={busy}
+      onConfirm={async () => {
+        setBusy(true);
+        setError("");
+        try {
+          await cancelLoad(id, o, load.id);
+          notify(`Cancelled ${loadVersion(load)}`);
+          await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
+          onClose();
+        } catch (e) {
+          setError(sentence((e as Error).message));
+        } finally {
+          setBusy(false);
+        }
+      }}
+      onCancel={onClose}
+    >
+      {error && (
+        <p role="alert" className="hf-form-error">
+          {error}
+        </p>
+      )}
+    </ConfirmDialog>
   );
 }
 
@@ -579,8 +655,8 @@ export function NotLoaded({ version }: { version: OntologyVersion }) {
   );
 }
 
-// How many loads Foundry keeps: the current one and the newest others
-// (foundry.graph.retain_loads).
+// How many loads Foundry keeps: the current one, one to roll back to and the
+// newest others (foundry.graph.retain_loads).
 const RETAINED = 5;
 
 /**
@@ -684,7 +760,8 @@ const retentionText = (l: FoundryLoad) =>
 
 type Pending =
   | { kind: "delete"; load: FoundryLoad }
-  | { kind: "retry"; load: FoundryLoad };
+  | { kind: "retry"; load: FoundryLoad }
+  | { kind: "cancel"; load: FoundryLoad };
 
 export function LoadsSection() {
   const { id, role, notify } = useWorkspace(),
@@ -738,7 +815,7 @@ export function LoadsSection() {
       <Section
         id="on-loads"
         title="Data loads"
-        description={`Each one writes your tables, as a schema version maps them, then your documents, into ${ontology.databaseName || "the ontology’s database"}, beside the others. Reads go to the current one. Foundry keeps the last ${RETAINED}: the current one and the newest others; older ones are deleted from the database in the background.`}
+        description={`Each one writes your tables, as a schema version maps them, then your documents, into ${ontology.databaseName || "the ontology’s database"}, beside the others. Reads go to the current one. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted from the database in the background.`}
       >
         {loads.data && <RefreshFailed query={loads} />}
         {access.dialog}
@@ -888,7 +965,8 @@ export function LoadsSection() {
                         !gone,
                       setCurrent = manage && can.setCurrent,
                       remove = manage && can.remove,
-                      retry = manage && can.retryDelete;
+                      retry = manage && can.retryDelete,
+                      cancel = manage && can.cancel;
                     // Their clicks and keys (Enter opens the row) stay theirs.
                     const stop = (e: { stopPropagation: () => void }) =>
                       e.stopPropagation();
@@ -903,7 +981,11 @@ export function LoadsSection() {
                             Open
                           </ButtonLink>
                         )}
-                        {(compare || setCurrent || remove || retry) && (
+                        {(compare ||
+                          setCurrent ||
+                          remove ||
+                          retry ||
+                          cancel) && (
                           <DropdownMenu
                             label={`More actions for ${loadVersion(l)}`}
                             align="end"
@@ -953,6 +1035,18 @@ export function LoadsSection() {
                                 Set current
                               </MenuItem>
                             )}
+                            {cancel && (
+                              <MenuItem
+                                icon={CircleStop}
+                                danger
+                                onSelect={() => {
+                                  setError("");
+                                  setPending({ kind: "cancel", load: l });
+                                }}
+                              >
+                                Cancel load
+                              </MenuItem>
+                            )}
                             {remove && (
                               <MenuItem
                                 icon={Trash2}
@@ -991,6 +1085,13 @@ export function LoadsSection() {
           </>
         )}
       </Section>
+      {pending?.kind === "cancel" && (
+        <CancelLoadDialog
+          load={pending.load}
+          current={currentLoad}
+          onClose={() => setPending(null)}
+        />
+      )}
       {pending?.kind === "delete" && (
         <ConfirmDialog
           title={`Delete ${loadVersion(pending.load)} from ${formatDate(pending.load.createdAt, false)}?`}
@@ -1170,6 +1271,11 @@ export function LoadPage({ loadId }: { loadId: string }) {
   const paused = loadPaused(j);
   const loadBadgeShown = loadBadge(l);
   const unread = loadUnreadText(l, now);
+  // The documents it found too large: the WFE records only the code, on the
+  // current load's documents (`unread` counts the model's failures alone).
+  const tooLarge = l.current
+    ? (documents.data?.documents || []).filter(isTooLarge).length
+    : 0;
   return (
     <Page>
       <PageHeader
@@ -1350,6 +1456,18 @@ export function LoadPage({ loadId }: { loadId: string }) {
                   See what wasn’t read
                 </ButtonLink>
               )
+            }
+          />
+        )}
+        {tooLarge > 0 && (
+          <Callout
+            icon={TriangleAlert}
+            title={`${plural(tooLarge, "document")} too large to read`}
+            text={tooLargeText(tooLarge)}
+            action={
+              <ButtonLink size="sm" to={paths.ontologyConnections(o, "failed")}>
+                See what wasn’t read
+              </ButtonLink>
             }
           />
         )}

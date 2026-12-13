@@ -26,6 +26,13 @@ const (
 	// FoundryLoadPurged is a load that applied People enrichment profiles
 	// the workspace has since withdrawn consent for.
 	FoundryLoadPurged FoundryLoadRefusal = "this load holds People enrichment profiles the workspace no longer allows; load the version again"
+	// FoundryLoadCurrentNotCancellable is the current load, which keeps
+	// serving.
+	FoundryLoadCurrentNotCancellable FoundryLoadRefusal = "the current load can't be cancelled; it keeps serving"
+	// FoundryLoadNotWriting is a load no job is writing.
+	FoundryLoadNotWriting FoundryLoadRefusal = "only a load being written can be cancelled"
+	// FoundryLoadDeleting is a load being deleted that wasn't cancelled.
+	FoundryLoadDeleting FoundryLoadRefusal = "this load is being deleted already"
 )
 
 func (r FoundryLoadRefusal) Error() string { return string(r) }
@@ -507,9 +514,9 @@ WHERE l.id=? AND l.ontology_id=?`, id, ontologyID))
 }
 
 // ListFoundryLoads returns the ontology's loads not yet deleted, newest
-// first. Retention keeps them few: the current load and the newest others up
-// to foundry.graph.retain_loads, the one being written, and those being or
-// failing to be deleted.
+// first. Retention keeps them few: the current load, one to roll back to and
+// the newest others up to foundry.graph.retain_loads (retainFoundryLoads),
+// the one being written, and those being or failing to be deleted.
 func (s *mysqlDB) ListFoundryLoads(ctx context.Context, ontologyID string) ([]*model.FoundryLoad, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryLoadColumns+foundryLoadFrom+`
 WHERE l.ontology_id=? AND l.status<>'deleted' ORDER BY l.created_at DESC, l.id DESC`, ontologyID)
@@ -719,41 +726,133 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 	})
 }
 
+// CancelFoundryLoad stops the load the ontology's live load job writes,
+// under its lock, as a user's load stops a refresh in createFoundryLoad: the
+// job is cancelled, the load marked deleting (it never becomes current), its
+// People enrichment step cancelled, and a delete job (deleteJobID) queued
+// for the oldest load being deleted (this one, or an older one whose end
+// queues this one's), which removes what it wrote. An attempt still running
+// may write until its lease ends, so the delete waits for that and no more:
+// a worker stops its attempt HelixTimeoutSecs before its lease would lapse
+// (renewLease's fence), so its last write has settled by lease_until. The
+// delete's end queues what the ontology owes, as any job's end does
+// (queueAfterFoundryGraphJob). A cancelled refresh load is not owed again:
+// the ontology refreshes at its next sync. The current load and version
+// are left as they are. A load being deleted whose job was cancelled is
+// left as it is, so a second cancel changes nothing; one deleted after its
+// job ended is FoundryLoadDeleting. The current load is
+// FoundryLoadCurrentNotCancellable, and any other load no load job writes
+// FoundryLoadNotWriting. ErrNotFound means the ontology is not live or has
+// no such load not yet deleted.
+func (s *mysqlDB) CancelFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error {
+	return s.WithTx(ctx, func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
+		if err != nil {
+			return err
+		}
+		load, err := tx.GetFoundryLoad(ctx, ontologyID, loadID)
+		switch {
+		case err != nil:
+			return err
+		case load.Status == model.FoundryLoadDeleted:
+			return ErrNotFound
+		case o.CurrentLoadID != nil && *o.CurrentLoadID == loadID:
+			return FoundryLoadCurrentNotCancellable
+		}
+		live, err := tx.liveFoundryGraphJob(ctx, ontologyID)
+		if err != nil {
+			return err
+		}
+		if live == nil || live.Kind != model.FoundryGraphJobLoad || live.LoadID != loadID {
+			if load.Status != model.FoundryLoadDeleting {
+				return FoundryLoadNotWriting
+			}
+			// A load job's id is its load's.
+			job, err := tx.GetFoundryGraphJob(ctx, ontologyID, loadID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			if job != nil && job.Status == model.FoundryGraphJobCancelled {
+				return nil
+			}
+			return FoundryLoadDeleting
+		}
+		if err := tx.cancelLiveFoundryGraphJob(ctx, ontologyID, "the load was cancelled"); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting', finished_at=COALESCE(finished_at, NOW(6))
+WHERE id=? AND status='writing'`, loadID); err != nil {
+			return err
+		}
+		if err := tx.cancelFoundryLoadEnrichment(ctx, loadID); err != nil {
+			return err
+		}
+		if err := tx.queueNextFoundryDelete(ctx, o, deleteJobID); err != nil {
+			return err
+		}
+		// cancelLiveFoundryGraphJob keeps a running attempt's lease end.
+		_, err = tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs d, foundry_load_jobs c
+SET d.next_attempt_at=c.lease_until
+WHERE d.id=? AND c.id=? AND c.lease_until > d.next_attempt_at`, deleteJobID, live.ID)
+		return err
+	})
+}
+
 // retainFoundryLoads marks deleting the ontology's ready, partial and failed
-// loads past the newest keep, counting the current load, which is always
-// kept. The caller holds the ontology's lock and has ended its live job, so
-// no job targets them.
-func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_loads
-WHERE ontology_id=? AND status IN ('ready', 'partial', 'failed') ORDER BY created_at DESC, id DESC`, o.ID)
+// loads past the newest keep. The current load is always kept and, when keep
+// is at least two, so is one load to roll back to: replacedID, the current
+// load the ending job just replaced, if SetCurrentFoundryLoad would take it
+// (ready or partial, holding no purged People enrichment profiles), else the
+// newest other load it would take. The caller holds the ontology's lock and
+// has ended its live job, so no job targets them.
+func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int, replacedID string) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT l.id,
+  l.status IN ('ready', 'partial') AND NOT (COALESCE(e.applied_key, '') <> '' AND e.purged_at IS NOT NULL)
+FROM foundry_loads l LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id
+WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.created_at DESC, l.id DESC`, o.ID)
 	if err != nil {
 		return err
 	}
-	var loads []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		loads = append(loads, id)
+	type retained struct {
+		id         string
+		selectable bool
 	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+	loads, err := scanAll(rows, func(row rowScanner) (l retained, err error) {
+		err = row.Scan(&l.id, &l.selectable)
+		return l, err
+	})
+	if err != nil {
 		return err
 	}
-	kept := 0
+	current, rollback, kept := "", "", 0
 	if o.CurrentLoadID != nil {
-		kept = 1
+		current, kept = *o.CurrentLoadID, 1
+	}
+	if keep >= 2 {
+		for _, l := range loads {
+			if l.id == current || !l.selectable {
+				continue
+			}
+			if rollback == "" || l.id == replacedID {
+				rollback = l.id
+			}
+			if l.id == replacedID {
+				break
+			}
+		}
+		if rollback != "" {
+			kept++
+		}
 	}
 	var drop []string
-	for _, id := range loads {
+	for _, l := range loads {
 		switch {
-		case o.CurrentLoadID != nil && id == *o.CurrentLoadID:
+		case l.id == current, l.id == rollback:
 		case kept < keep:
 			kept++
 		default:
-			drop = append(drop, id)
+			drop = append(drop, l.id)
 		}
 	}
 	if len(drop) == 0 {

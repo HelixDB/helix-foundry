@@ -21,6 +21,7 @@ import type {
   BigQueryConnectorConfig,
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
+  ConvexConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -58,7 +59,12 @@ import { layout, type Listed } from "./data-files";
 //   when its JSON contains "bad"; a subject containing "member" is no
 //   admin (users can't be read), one containing "nobody" is no user, and a
 //   key whose client_email contains "nocalendar" wasn't delegated
-//   Calendar's scope (calendars and their events can't be read). A
+//   Calendar's scope (calendars and their events can't be read). Its Drive
+//   holds the folders Sales (Deals under it) and Board in My Drive and the
+//   shared drive Legal (`googleFolders`): Only these Drive folders keeps
+//   the files of the folders named and those under them, and a folder id
+//   containing "denied" is one the user can't read, which fails the test
+//   (a sync leaves it out and reads the rest, as google.go's does). A
 //   Databuddy key reads the websites web_acme and web_docs; one containing
 //   "nocustom" lacks website permission, so custom_events,
 //   custom_events_daily, custom_event_occurrences and profiles can't be
@@ -211,6 +217,7 @@ export const kinds: MockKind[] = [
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "hubspot", displayName: "HubSpot", requiresPro: false },
+  { name: "convex", displayName: "Convex", requiresPro: true },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -1562,6 +1569,34 @@ const GOOGLE_DOC_NAMES = [
   "Umbrella Holdings call notes",
   "Engineering principles",
 ];
+// The Drive folders the mock's files are in, by id, with each one's parent:
+// in My Drive, Sales, with Deals under it, and Board; and the shared drive
+// Legal, whose id is its top folder's. The Docs are in Sales, Deals and
+// Board in turn, the transcripts in Deals and the PDFs at Legal's top.
+const GOOGLE_SALES = "1mockFolderSalesaBcDeFgHiJkLmNoPq",
+  GOOGLE_DEALS = "1mockFolderDealsaBcDeFgHiJkLmNoPq",
+  GOOGLE_BOARD = "1mockFolderBoardaBcDeFgHiJkLmNoPq",
+  GOOGLE_LEGAL = "0AmockDriveLegalUk9PVA";
+const googleFolders: Record<string, string> = {
+  [GOOGLE_SALES]: "",
+  [GOOGLE_DEALS]: GOOGLE_SALES,
+  [GOOGLE_BOARD]: "",
+};
+
+/**
+ * Whether a Google Workspace connection reads the files of `folder`: every
+ * folder without a folder scope, else a chosen one and every folder under
+ * one, as google.go's scope keeps them.
+ */
+function googleKeeps(s: { driveFolders?: { folderIds?: string[] } }) {
+  const chosen = s.driveFolders && new Set(s.driveFolders.folderIds || []);
+  return (folder: string) => {
+    for (let at = folder; at; at = googleFolders[at] || "")
+      if (!chosen || chosen.has(at)) return true;
+    return false;
+  };
+}
+
 // The Docs in Drive, newest change first, each owned by one of the people
 // ("ada@example.com").
 const googleDocs = GOOGLE_DOC_NAMES.map((name, i) => {
@@ -1569,6 +1604,7 @@ const googleDocs = GOOGLE_DOC_NAMES.map((name, i) => {
   return {
     id,
     name,
+    folder: [GOOGLE_SALES, GOOGLE_DEALS, GOOGLE_BOARD][i % 3]!,
     // Its webViewLink.
     link: `https://docs.google.com/document/d/${id}/edit?usp=drivesdk`,
     owner: `${PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!.split(" ")[0]!.toLowerCase()}@example.com`,
@@ -1619,6 +1655,7 @@ const googleTranscripts = [
   return {
     ...t,
     id,
+    folder: GOOGLE_DEALS,
     link: `https://drive.google.com/file/d/${id}/view?usp=drivesdk`,
     owner: "ada@example.com",
     modifiedAt: new Date(
@@ -1660,6 +1697,7 @@ const googlePdfs = [
   return {
     ...p,
     id,
+    folder: GOOGLE_LEGAL,
     link: `https://drive.google.com/file/d/${id}/view?usp=drivesdk`,
     owner: "ada@example.com",
     modifiedAt: new Date(
@@ -3686,72 +3724,77 @@ export function documentStreams(
         })),
       },
     ];
-  if ("google" in s)
+  if ("google" in s) {
+    const keeps = googleKeeps(s.google);
     return [
       {
         stream: googleStream,
-        documents: googleDocs.map((d) => ({
-          externalId: d.id,
-          // google.go's version: "1|", the Doc's modified time as Drive
-          // gives it, Drive's version, then 16 hex digits of a hash of what
-          // the document shows beside the export (its name, owner and link).
-          version: `1|${d.modifiedAt}|${d.driveVersion}|${sha(`${d.name}\0${d.owner}\0${d.link}`, 16)}`,
-          at: d.modifiedAt,
-          title: d.name,
-          url: d.link,
-          text: [
-            `# ${d.name}`,
-            "",
-            `Owner: ${d.owner}`,
-            `Last modified: ${d.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-            `File id: ${d.id}`,
-            "",
-            "## Summary",
-            "",
-            "Written for the team, to read before the next review.",
-            "",
-            "## Next steps",
-            "",
-            "- Review by Friday",
-            "- Share with the account owners",
-            "",
-          ].join("\n"),
-        })),
+        documents: googleDocs
+          .filter((d) => keeps(d.folder))
+          .map((d) => ({
+            externalId: d.id,
+            // google.go's version: "1|", the Doc's modified time as Drive
+            // gives it, Drive's version, then 16 hex digits of a hash of what
+            // the document shows beside the export (its name, owner and link).
+            version: `1|${d.modifiedAt}|${d.driveVersion}|${sha(`${d.name}\0${d.owner}\0${d.link}`, 16)}`,
+            at: d.modifiedAt,
+            title: d.name,
+            url: d.link,
+            text: [
+              `# ${d.name}`,
+              "",
+              `Owner: ${d.owner}`,
+              `Last modified: ${d.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${d.id}`,
+              "",
+              "## Summary",
+              "",
+              "Written for the team, to read before the next review.",
+              "",
+              "## Next steps",
+              "",
+              "- Review by Friday",
+              "- Share with the account owners",
+              "",
+            ].join("\n"),
+          })),
       },
       {
         stream: googleTranscriptStream,
-        documents: googleTranscripts.map((t) => ({
-          externalId: t.id,
-          // As a Doc's: "1|", the file's modified time, Drive's version and
-          // a hash of its name, owner and link.
-          version: `1|${t.modifiedAt}|${t.driveVersion}|${sha(`${t.name}\0${t.owner}\0${t.link}`, 16)}`,
-          at: t.modifiedAt,
-          title: t.name,
-          url: t.link,
-          // The file as Drive holds it, with google.go's note
-          // (transcript.WithNote) after its header.
-          text: [
-            "WEBVTT",
-            "",
-            "NOTE",
-            t.name,
-            `Owner: ${t.owner}`,
-            `Last modified: ${t.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-            `File id: ${t.id}`,
-            "",
-            ...t.turns.flatMap(([speaker, words], j) => [
-              `${j + 1}`,
-              `00:00:${String(j * 7 + 2).padStart(2, "0")}.000 --> 00:00:${String(j * 7 + 8).padStart(2, "0")}.000`,
-              `<v ${speaker}>${words}</v>`,
+        documents: googleTranscripts
+          .filter((t) => keeps(t.folder))
+          .map((t) => ({
+            externalId: t.id,
+            // As a Doc's: "1|", the file's modified time, Drive's version and
+            // a hash of its name, owner and link.
+            version: `1|${t.modifiedAt}|${t.driveVersion}|${sha(`${t.name}\0${t.owner}\0${t.link}`, 16)}`,
+            at: t.modifiedAt,
+            title: t.name,
+            url: t.link,
+            // The file as Drive holds it, with google.go's note
+            // (transcript.WithNote) after its header.
+            text: [
+              "WEBVTT",
               "",
-            ]),
-          ].join("\n"),
-        })),
+              "NOTE",
+              t.name,
+              `Owner: ${t.owner}`,
+              `Last modified: ${t.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${t.id}`,
+              "",
+              ...t.turns.flatMap(([speaker, words], j) => [
+                `${j + 1}`,
+                `00:00:${String(j * 7 + 2).padStart(2, "0")}.000 --> 00:00:${String(j * 7 + 8).padStart(2, "0")}.000`,
+                `<v ${speaker}>${words}</v>`,
+                "",
+              ]),
+            ].join("\n"),
+          })),
       },
       {
         stream: googlePdfStream,
         documents: googlePdfs
-          .filter((p) => !p.withheld)
+          .filter((p) => !p.withheld && keeps(p.folder))
           .map((p) => {
             const edited = p.name.includes("edited"),
               at = edited ? syncedAt : p.modifiedAt;
@@ -3773,6 +3816,7 @@ export function documentStreams(
           }),
       },
     ];
+  }
   if ("attio" in s) {
     const held = attioScopes(src.secret);
     return [
@@ -7110,6 +7154,182 @@ function serviceAccount(
   }
 }
 
+// ---------------------------------------------------------------- Convex
+
+// A Convex deployment's app (convex.go): users, the channels they post in
+// and their messages, each keyed by _id, typed by Convex's table shapes
+// (v.id() fields link to their table), beside a component's table.
+const convexTables: {
+  name: string;
+  columns: ConnectorColumn[];
+  links: Record<string, string>;
+  rows: number;
+}[] = [
+  {
+    name: "channels",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "name", type: "string" },
+      { name: "private", type: "boolean" },
+    ],
+    links: {},
+    rows: 18,
+  },
+  {
+    name: "messages",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "author", type: "id" },
+      { name: "body", type: "string" },
+      { name: "channel", type: "id" },
+      { name: "reactions", type: "object", nullable: true },
+    ],
+    links: { author: "users", channel: "channels" },
+    rows: 9830,
+  },
+  {
+    name: "users",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "email", type: "string" },
+      { name: "name", type: "string" },
+      { name: "plan", type: "string", nullable: true },
+      { name: "seats", type: "int64" },
+    ],
+    links: {},
+    rows: 412,
+  },
+];
+
+// A later sync's change page (Convex's data sync from the stored cursor):
+// it truncates messages, which an import replaced, so messages is read
+// again in full, and deletes a user.
+const convexChangePage: Record<string, number> = { messages: 9612, users: 411 };
+
+// convex.go's Prepare: an https deployment origin (a bare host taken as
+// https, never the .convex.site HTTP actions host), a deploy key with no
+// space or control character, which, naming a deployment (prod:<name>|… or
+// dev:<name>|…), must name a Convex Cloud URL's, and the tables trimmed.
+function prepareConvex(
+  raw: ConvexConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const example =
+    "enter the deployment's URL, such as https://happy-otter-123.convex.cloud";
+  let text = String(raw.deploymentUrl || "").trim();
+  if (!text) return invalid(example);
+  if (!text.includes("://")) text = "https://" + text;
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    return invalid(example);
+  }
+  if (
+    !u.hostname ||
+    u.username ||
+    u.password ||
+    u.search ||
+    u.hash ||
+    u.pathname.replace(/\//g, "")
+  )
+    return invalid(example);
+  if (u.protocol !== "https:")
+    return invalid(
+      "Helix sends the deploy key over HTTPS only: enter the deployment's https:// URL",
+    );
+  const host = u.host.toLowerCase();
+  if (u.hostname.toLowerCase().endsWith(".convex.site"))
+    return invalid(
+      "enter the deployment's URL, which ends in .convex.cloud (on its Settings page), not its HTTP actions URL (.convex.site)",
+    );
+  const key = String(raw.apiKey || "").trim();
+  if (!key || key.length > 4096 || /[\s\p{Cc}]/u.test(key))
+    return invalid(
+      "enter a deploy key with the deployment:data:view permission, from the Deploy keys of the deployment's Settings",
+    );
+  const named = /^(?:prod|dev):([^:|]+)\|/.exec(key)?.[1];
+  if (named && host.endsWith(".convex.cloud")) {
+    const deployment = host.slice(0, -".convex.cloud".length);
+    if (deployment !== named)
+      return invalid(
+        `this deploy key is for deployment ${named}, not ${deployment}; make one in ${deployment}'s settings`,
+      );
+  }
+  const tables = [
+    ...new Set((raw.tables || []).map((t) => t.trim()).filter(Boolean)),
+  ];
+  return {
+    kind: "convex",
+    settings: {
+      convex: {
+        deploymentUrl: "https://" + host,
+        ...(tables.length ? { tables } : {}),
+      },
+    },
+    secret: key,
+    workspaceId,
+  };
+}
+
+// convex.go's Discover, in its words: a private deployment is refused
+// before the key is sent; a key containing "bad" is rejected, one
+// containing "free" is on a Convex team without the Pro plan (no streaming
+// export), and one containing "noread" lacks deployment:data:view. The
+// component's table and a chosen table the deployment lacks are
+// unavailable.
+function discoverConvex(
+  s: ConvexConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const url = s.deploymentUrl || "",
+    host = new URL(url).hostname;
+  if (PRIVATE_HOST.test(host))
+    return invalid(
+      `${url} is not on the public internet; Helix can only reach public deployments`,
+    );
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        `Convex rejected the deploy key (The provided deploy key was invalid for deployment '${host.split(".")[0]}'.); make a new one under Deploy keys in the deployment's Settings`,
+      ),
+      rejected: true,
+    };
+  if (secret.includes("free"))
+    return refused(
+      "Convex offers streaming export, which Helix reads through, on its Pro plan only (Streaming export is not available on your current subscription. See https://www.convex.dev/plans to upgrade.); upgrade the team under Team settings › Billing in the Convex dashboard",
+    );
+  if (secret.includes("noread"))
+    return refused(
+      "the deploy key may not read the deployment's data (You do not have permission to perform this operation (deployment:data:view).); make one with the deployment:data:view permission",
+    );
+  const unavailable = [
+    "rateLimiter/rateLimits: a table of the rateLimiter component; Helix reads the app's own tables",
+  ];
+  for (const t of s.tables || [])
+    if (!convexTables.some((x) => x.name === t))
+      unavailable.push(
+        `${t}: the deployment has no table ${t}; choose the tables again`,
+      );
+  return {
+    tables: convexTables.map((t) => ({
+      name: t.name,
+      columns: t.columns,
+      primaryKey: ["_id"],
+      foreignKeys: Object.entries(t.links).map(([column, table]) => ({
+        column,
+        referencedTable: table,
+        referencedColumn: "_id",
+      })),
+      estimatedRows: String(t.rows),
+    })),
+    unavailable,
+  };
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -7416,6 +7636,27 @@ export function prepare(
       return { kind, settings: { notion: {} }, secret: token, workspaceId };
     }
     case "google": {
+      // Drive folders, as google.go's googleFolderIDs takes them: set, even
+      // empty, it is a scope of 1 to 50 Drive ids, trimmed, each once.
+      let driveFolders: { folderIds: string[] } | undefined;
+      if (raw.driveFolders) {
+        const ids: string[] = [];
+        for (const typed of (raw.driveFolders.folderIds || []) as string[]) {
+          const id = String(typed).trim();
+          if (!/^[A-Za-z0-9_-]{1,128}$/.test(id))
+            return invalid(
+              `a Drive folder is named by its id, the part of its link after /folders/: ${JSON.stringify(id)} is not one`,
+            );
+          if (!ids.includes(id)) ids.push(id);
+        }
+        if (!ids.length)
+          return invalid(
+            "choose at least one Drive folder, or leave the folders out to read every file the user can open",
+          );
+        if (ids.length > 50) return invalid("choose at most 50 Drive folders");
+        driveFolders = { folderIds: ids };
+      }
+      const scope = driveFolders ? { driveFolders } : {};
       // Signed in, it reads as the person who signed in: no service account,
       // and a subject is refused (a blank one is none).
       if (signIn) {
@@ -7426,7 +7667,7 @@ export function prepare(
         const eventDays = raw.eventDays || 90;
         if (eventDays < 1 || eventDays > 365)
           return invalid("keep 1 to 365 days of past events");
-        return signedIn(kind, { google: { eventDays } }, workspaceId);
+        return signedIn(kind, { google: { eventDays, ...scope } }, workspaceId);
       }
       const key = String(raw.serviceAccountKey || "").trim();
       if (!serviceAccount(key))
@@ -7441,7 +7682,7 @@ export function prepare(
         return invalid("keep 1 to 365 days of past events");
       return {
         kind,
-        settings: { google: { subject, eventDays } },
+        settings: { google: { subject, eventDays, ...scope } },
         secret: key,
         workspaceId,
       };
@@ -7823,6 +8064,8 @@ export function prepare(
       return prepareDatabricks(raw, workspaceId);
     case "mongodb":
       return prepareMongoDB(raw, workspaceId);
+    case "convex":
+      return prepareConvex(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -8024,9 +8267,12 @@ export function prepare(
 /**
  * Proves the credential and lists what it reads, as the kind's Discover
  * does. It may complete the settings (the PostHog project, the S3 region).
+ * `forSync` is a sync's discovery (the Source's ForSync), which skips what
+ * only a test checks.
  */
 export function discover(
   src: Source,
+  forSync = false,
 ): { discovery: ConnectorDiscovery; settings: ConnectorConfig } | SourceError {
   const s = src.settings;
   if ("s3" in s) return discoverS3(src, s.s3);
@@ -8100,6 +8346,10 @@ export function discover(
         },
       },
     };
+  }
+  if ("convex" in s) {
+    const d = discoverConvex(s.convex, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
   if (db) {
@@ -8281,6 +8531,17 @@ export function discover(
     if (subject.includes("nobody"))
       return refused(
         `Google has no user ${subject}, or the service account may not act as them; check the email`,
+      );
+    // A Drive folder whose id contains "denied" is one the user can't read:
+    // a test refuses it, and a sync reads the others.
+    const denied = s.google.driveFolders?.folderIds?.find((id) =>
+      id.includes("denied"),
+    );
+    if (denied && !forSync)
+      return refused(
+        src.signIn
+          ? `this sign-in cannot read Drive folder ${denied} as the signed-in user; check its id and that it is shared with them`
+          : `this service account cannot read Drive folder ${denied} as ${subject}; check its id and that it is shared with them`,
       );
     const notAdmin = (name: string) =>
         subject.includes("member") && name === "users",
@@ -8464,6 +8725,14 @@ export function hint(src: Source) {
       : keyHint(src.secret, 0);
   if (src.kind === "mongodb")
     return src.secret ? "password set" : "no password";
+  // What a deploy key says before its "|" (its type and deployment) and
+  // its last four characters, as convex.go's Hint.
+  if (src.kind === "convex") {
+    const bar = src.secret.indexOf("|");
+    return bar >= 0 && src.secret.length - bar - 1 >= 8
+      ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
+      : keyHint(src.secret, 0);
+  }
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
@@ -8532,7 +8801,7 @@ export function syncTables(
     captures: readonly ("cursor" | "log")[];
   } = { tables: new Set(), captures: [] },
 ): SyncedSnapshot[] | SyncFailure | SyncPartial {
-  const found = discover(src);
+  const found = discover(src, true);
   if ("code" in found)
     return {
       error: found.message,
@@ -8561,6 +8830,7 @@ export function syncTables(
           "bigquery",
           "clickhouse",
           "mongodb",
+          "convex",
           "powerbi",
         ] as const
       )
@@ -8618,6 +8888,7 @@ export function syncTables(
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),
+          convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day
@@ -8646,7 +8917,19 @@ export function syncTables(
                 ? { teams: 1, team_members: 4, channels: 2, channel_members: 0 }
                 : {}),
             }
-          : {};
+          : "convex" in s && held.tables.size
+            ? convexChangePage
+            : "google" in s && s.google.driveFolders
+              ? {
+                  // The kept folders and the Docs, transcripts and PDFs in them.
+                  files: [
+                    ...Object.keys(googleFolders),
+                    ...googleDocs.map((d) => d.folder),
+                    ...googleTranscripts.map((t) => t.folder),
+                    ...googlePdfs.map((p) => p.folder),
+                  ].filter(googleKeeps(s.google)).length,
+                }
+              : {};
   const written = (found.discovery.tables || [])
     .filter((t) => !chosen || chosen.has(t.name))
     .map((t) => {

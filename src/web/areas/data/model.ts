@@ -7,6 +7,7 @@ import type {
   ConnectorKindName,
   ConnectorSync,
   ConnectorTable,
+  ConvexConnectorConfig,
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
@@ -84,6 +85,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "microsoft365",
   "powerbi",
   "hubspot",
+  "convex",
   "events",
   "sharepoint_server",
 ];
@@ -452,11 +454,13 @@ const TABLE_CHOICE_KINDS = [
   "bigquery",
   "clickhouse",
   "mongodb",
+  "convex",
   "powerbi",
 ] as const;
 /**
  * Kinds whose test lists tables to choose from: the databases, S3, the
- * warehouses, MongoDB's collections and Power BI's semantic models.
+ * warehouses, MongoDB's collections, Convex's tables and Power BI's
+ * semantic models.
  */
 export const hasTableChoice = (
   kind: string,
@@ -1146,6 +1150,7 @@ const DATABASE_KINDS: ReadonlySet<string> = new Set([
   "redshift",
   "databricks",
   "clickhouse",
+  "convex",
   "powerbi",
   "s3",
   "sharepoint_server",
@@ -1250,6 +1255,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "clickhouse",
     "ClickHouse",
     "Tables from ClickHouse or ClickHouse Cloud",
+    "databases",
+  ],
+  [
+    "convex",
+    "Convex",
+    "Tables from a Convex deployment, Cloud or self-hosted",
     "databases",
   ],
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket", "databases"],
@@ -1838,6 +1849,11 @@ export type ConnectionForm =
       // The Workspace user's email the service account acts as.
       subject: string;
       eventDays: string;
+      // Only these Drive folders, and every folder under them: their ids or
+      // links, one per line or comma-separated (driveFolderIds). Null reads
+      // every file the user can open; a blank list is sent as one, which
+      // the WFE refuses, never as every file.
+      folders: string | null;
     }
   | {
       kind: "databuddy";
@@ -2035,6 +2051,13 @@ export type ConnectionForm =
       ca: string;
     }
   | {
+      kind: "convex";
+      // https://<name>.convex.cloud, a bare host, or a self-hosted origin.
+      deploymentUrl: string;
+      // A deploy key with the Read data permission.
+      apiKey: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -2088,7 +2111,13 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "notion":
       return { kind, token: "" };
     case "google":
-      return { kind, serviceAccountKey: "", subject: "", eventDays: "90" };
+      return {
+        kind,
+        serviceAccountKey: "",
+        subject: "",
+        eventDays: "90",
+        folders: null,
+      };
     case "github":
       return { kind, token: "", repos: "", reviewDays: "90" };
     case "databuddy":
@@ -2202,6 +2231,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         sampleSize: "",
         ca: "",
       };
+    case "convex":
+      return { kind, deploymentUrl: "", apiKey: "" };
     case "atlassian":
       return {
         kind,
@@ -2392,6 +2423,9 @@ export function formFromConfig(
         ...form,
         subject: g.subject || "",
         eventDays: String(g.eventDays || 90),
+        folders: g.driveFolders
+          ? (g.driveFolders.folderIds || []).join("\n")
+          : null,
       };
     }
     case "postgres":
@@ -2537,6 +2571,10 @@ export function formFromConfig(
         ca: m.ca || "",
       };
     }
+    case "convex": {
+      const c = (config as { convex: ConvexConnectorConfig }).convex;
+      return { ...form, deploymentUrl: c.deploymentUrl || "" };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -2615,6 +2653,45 @@ export function githubRepos(text: string): string[] {
         .replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, "")
         .replace(/(?:\.git)?\/*$/, ""),
     );
+}
+
+/**
+ * The Drive folder ids a Google Workspace form names, in the order typed,
+ * each once: one per line or comma-separated, each a folder's id or its
+ * link (…/folders/<id>, as Drive's address bar and Share give it, or
+ * …?id=<id>). Anything else is kept as typed, for the WFE to refuse.
+ *
+ * @example
+ * driveFolderIds("https://drive.google.com/drive/u/0/folders/1AbC?usp=sharing\n1AbC, 0ADrv"); // ["1AbC", "0ADrv"]
+ */
+export function driveFolderIds(text: string): string[] {
+  const ids = text
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(
+      (entry) =>
+        /\/folders\/([\w-]+)/.exec(entry)?.[1] ??
+        /[?&]id=([\w-]+)/.exec(entry)?.[1] ??
+        entry,
+    );
+  return [...new Set(ids)];
+}
+
+/**
+ * A Google Workspace config's Drive folders from a form's: none when it
+ * reads every file, else the ids it names, even none, which the WFE
+ * refuses rather than reading every file.
+ *
+ * @example
+ * driveFolders(null); // {}
+ * driveFolders("1AbC"); // { driveFolders: { folderIds: ["1AbC"] } }
+ */
+export function driveFolders(folders: string | null): {
+  driveFolders?: { folderIds: string[] };
+} {
+  return folders === null
+    ? {}
+    : { driveFolders: { folderIds: driveFolderIds(folders) } };
 }
 
 /**
@@ -2736,6 +2813,20 @@ export function mongodbHost(text: string): string {
 }
 
 /**
+ * A Convex deployment URL's host, in lower case, for a connection's name and
+ * line; "" for none.
+ *
+ * @example
+ * convexHost(" https://Happy-Otter-123.convex.cloud/ "); // "happy-otter-123.convex.cloud"
+ * convexHost("convex.example.com:8443"); // "convex.example.com:8443"
+ */
+export function convexHost(text: string): string {
+  return (
+    /^(?:https?:\/\/)?([^/?#@\s]+)/i.exec(text.trim())?.[1]?.toLowerCase() || ""
+  );
+}
+
+/**
  * An Atlassian site's name, from what a person typed: its bare name, its
  * host, or any URL on it; "" for anything that is no Cloud site. The WFE
  * checks it again.
@@ -2806,6 +2897,7 @@ export function toConfig(
           serviceAccountKey: form.serviceAccountKey.trim(),
           subject: form.subject.trim(),
           eventDays: Number(form.eventDays) || 0,
+          ...driveFolders(form.folders),
         },
       };
     case "atlassian":
@@ -3044,6 +3136,14 @@ export function toConfig(
         },
       };
     }
+    case "convex":
+      return {
+        convex: {
+          deploymentUrl: form.deploymentUrl.trim(),
+          apiKey: form.apiKey.trim(),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -3102,8 +3202,9 @@ export function toConfig(
  * a sign-in or to change a signed-in connector: what the provider's
  * sign-in can't stand for. GitHub's repositories and review history,
  * Slack's history, PostHog's project and event history (US Cloud only: EU
- * Cloud and self-hosted keep their key), Google's event history (it reads as the
- * person who signs in, with no service account or subject); nothing for
+ * Cloud and self-hosted keep their key), Google's event history and Drive
+ * folders (it reads as the person who signs in, with no service account or
+ * subject); nothing for
  * Linear, Notion, Cal.com, Stripe, Attio and HubSpot. Undefined for a kind
  * that can't.
  *
@@ -3137,7 +3238,12 @@ export function signInConfig(
           }
         : undefined;
     case "google":
-      return { google: { eventDays: Number(form.eventDays) || 0 } };
+      return {
+        google: {
+          eventDays: Number(form.eventDays) || 0,
+          ...driveFolders(form.folders),
+        },
+      };
     case "linear":
       return { linear: {} };
     case "notion":
@@ -3177,6 +3283,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the client secret's value";
     case "s3":
       return "the secret access key";
+    case "convex":
+      return "the deploy key";
     default:
       return "the password";
   }
@@ -3338,6 +3446,12 @@ export function suggestedName(
         ? databases[0]!
         : mongodbHost(form.connectionString) || "MongoDB";
     }
+    case "convex": {
+      const host = convexHost(form.deploymentUrl);
+      return host
+        ? `${host.replace(/\.convex\.cloud$/, "")} (Convex)`
+        : "Convex";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -3399,6 +3513,7 @@ export function sourceSummary(c: Connector): string {
       ? `${where} · IAM role`
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
+  if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("databricks" in config) {
     const d = config.databricks;
     return [

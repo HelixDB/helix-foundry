@@ -35,7 +35,9 @@ import {
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
   cdcMethod,
+  convexHost,
   detectProvider,
+  driveFolders,
   emptyForm,
   formFromConfig,
   formatBytes,
@@ -109,7 +111,9 @@ import {
 //
 // A Google Workspace key is a service account's JSON key, pasted whole:
 // write-only like every credential, so an edit that leaves it blank keeps
-// the stored one. A Notion test lists each shared database as a table of
+// the stored one. Only these Drive folders keeps Drive's files to the
+// folders named (links or ids) and those under them; changing them reads
+// Drive in full again, which the form says. A Notion test lists each shared database as a table of
 // its own, with its columns and first rows.
 //
 // A kind that connects by signing in at its provider (`signIn`, hosted:
@@ -117,13 +121,14 @@ import {
 // Workspace, Attio and HubSpot) offers Connect with <provider> in place of its credential,
 // with the settings the sign-in can't stand for above it (signInConfig:
 // GitHub's repositories and review history, Slack's history, PostHog's
-// project and event history, Google's event history), sent
+// project and event history, Google's event history and Drive folders), sent
 // without a credential; the kind's own link ("Use a bot token instead",
 // keyInstead) opens the credential's form, which PostHog's EU Cloud and
 // self-hosted keep (Pipes' PostHog signs in to US Cloud only). One click starts the sign-in and leaves for the provider, which
 // returns to /connect/callback. A connector that signs in has no
 // credential to edit, and only the member whose access it reads with may
-// widen it (widensReach: GitHub's repositories, PostHog's project).
+// widen it (widensReach: GitHub's repositories, PostHog's project, Google's
+// Drive folders).
 
 // Kinds whose credential is one API key: its field's label and placeholder.
 const keyFields: Record<
@@ -463,7 +468,8 @@ export function ConnectionForm({
     });
   // Signed in, only the account's member widens what it reads, as the
   // WFE's widensReach decides: a GitHub repository it didn't name or
-  // clearing the list, PostHog's project.
+  // clearing the list, PostHog's project, a Drive folder it didn't name or
+  // turning Only these Drive folders off.
   const settings = signInConfig(form),
     widened =
       !!account &&
@@ -508,8 +514,30 @@ export function ConnectionForm({
         ? !("oauth" in storedDatabricks) ||
           storedDatabricks.oauth.clientId !== form.clientId.trim()
         : !("token" in storedDatabricks));
+  // A Convex deploy key belongs to its deployment: another one takes its own.
+  const storedConvex = stored && "convex" in stored ? stored.convex : undefined,
+    convexMoved =
+      form.kind === "convex" &&
+      !!storedConvex &&
+      convexHost(form.deploymentUrl) !==
+        convexHost(storedConvex.deploymentUrl || "");
+  // An edit that changes the Drive folders reads Drive in full again.
+  const storedFolders =
+      stored && "google" in stored ? stored.google.driveFolders : undefined,
+    refolders =
+      editing &&
+      form.kind === "google" &&
+      JSON.stringify(driveFolders(form.folders)) !==
+        JSON.stringify(
+          storedFolders
+            ? { driveFolders: { folderIds: storedFolders.folderIds || [] } }
+            : {},
+        );
   const credentialRequired =
-      !editing || (form.kind === "slack" && storedApp) || databricksMoved,
+      !editing ||
+      (form.kind === "slack" && storedApp) ||
+      databricksMoved ||
+      convexMoved,
     // A role can't be tested where role access is off.
     untestable =
       (form.kind === "s3" || form.kind === "redshift") &&
@@ -823,6 +851,54 @@ export function ConnectionForm({
                 onChange={(e) => update("eventDays", e.target.value)}
               />
             </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.folders !== null}
+                  onChange={(e) =>
+                    change({
+                      folders: e.target.checked ? "" : null,
+                    } as Partial<Form>)
+                  }
+                />
+                <span>
+                  Only these Drive folders
+                  <small>
+                    Reads the files in the folders you name and every folder
+                    under them, and only their Docs, transcripts and PDFs. Leave
+                    it off to read every file {noKey ? "you" : "that user"} can
+                    open. Calendar and the Directory are read either way.
+                  </small>
+                </span>
+              </label>
+            </div>
+            {form.folders !== null && (
+              <label className="span2">
+                Drive folders
+                <textarea
+                  required
+                  spellCheck={false}
+                  placeholder={
+                    "https://drive.google.com/drive/folders/1AbC…\n1XyZ…"
+                  }
+                  value={form.folders}
+                  onChange={(e) => update("folders", e.target.value)}
+                />
+                <small className="muted">
+                  Each folder’s link, or its id (what follows /folders/ in it),
+                  one per line, up to 50. A shared drive’s link reads the whole
+                  drive.
+                </small>
+              </label>
+            )}
+            {refolders && (
+              <p className="span2 muted small" role="status">
+                {form.folders === null
+                  ? `Saving reads Drive again in full: every file ${noKey ? "you" : "that user"} can open, and its documents, join this connection.`
+                  : "Saving reads Drive again in full: files outside the folders, and their documents, leave this connection."}
+              </p>
+            )}
           </>
         )}
         {form.kind === "databuddy" && (
@@ -1413,6 +1489,51 @@ export function ConnectionForm({
             keyFocus={keyFocus}
             onChange={change}
           />
+        )}
+        {form.kind === "convex" && (
+          <>
+            <label className="span2">
+              Deployment URL
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://happy-otter-123.convex.cloud"
+                value={form.deploymentUrl}
+                onChange={(e) => update("deploymentUrl", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Deploy key
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint && !convexMoved
+                    ? `Leave blank to keep ${secretHint}`
+                    : "prod:happy-otter-123|…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Foundry reads through Convex’s streaming export, which Convex
+              Cloud offers on its{" "}
+              <a
+                href="https://www.convex.dev/plans"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Pro plan
+              </a>
+              . Self-hosted deployments have it.
+            </p>
+          </>
         )}
         {form.kind === "databricks" && (
           <>

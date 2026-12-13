@@ -294,6 +294,13 @@ function details(
         label: "Event history",
         value: plural(config.google.eventDays || 90, "day"),
       },
+      {
+        label: "Drive folders",
+        value: config.google.driveFolders
+          ? (config.google.driveFolders.folderIds || []).join(", ")
+          : "Every folder",
+        mono: !!config.google.driveFolders,
+      },
     );
   if (config && "github" in config) {
     const g = config.github;
@@ -504,6 +511,20 @@ function details(
         value: cursors.length
           ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
           : "None: every sync reads every table",
+      },
+    );
+  }
+  if (config && "convex" in config) {
+    const c = config.convex;
+    items.push(
+      {
+        label: "Deployment",
+        value: (c.deploymentUrl || "").replace(/^https:\/\//, ""),
+        mono: true,
+      },
+      {
+        label: "Tables",
+        value: c.tables?.length ? c.tables.join(", ") : "Every table",
       },
     );
   }

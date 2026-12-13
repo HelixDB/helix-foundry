@@ -16,6 +16,8 @@ import {
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
+  driveFolderIds,
+  driveFolders,
   cdcLine,
   cdcMethod,
   emptyForm,
@@ -60,6 +62,7 @@ import {
   setSpend,
   mongodbHost,
   mongodbSignIn,
+  convexHost,
   parseCursorColumns,
   keyProject,
   parseKeyColumns,
@@ -124,6 +127,7 @@ describe("kinds and roles", () => {
       "microsoft365",
       "powerbi",
       "hubspot",
+      "convex",
       "events",
       "sharepoint_server",
     ]);
@@ -158,6 +162,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("granola")).toBe(false);
     expect(isKnownKind("hubspot")).toBe(true);
     expect(isDatabase("hubspot")).toBe(false);
+    expect(isKnownKind("convex")).toBe(true);
+    expect(isDatabase("convex")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -180,6 +186,7 @@ describe("kinds and roles", () => {
       "databricks",
       "sap_hana",
       "powerbi",
+      "convex",
     ]);
   });
 
@@ -1317,6 +1324,7 @@ describe("credential forms", () => {
       serviceAccountKey: "",
       subject: "",
       eventDays: "90",
+      folders: null,
     });
   });
 
@@ -1349,6 +1357,7 @@ describe("credential forms", () => {
         serviceAccountKey: `\n${key}\n`,
         subject: " ada@example.com ",
         eventDays: "14",
+        folders: null,
       }),
     ).toEqual({
       google: {
@@ -1361,6 +1370,25 @@ describe("credential forms", () => {
       toConfig({ ...emptyForm("google"), eventDays: "" } as ConnectionForm),
     ).toEqual({
       google: { serviceAccountKey: "", subject: "", eventDays: 0 },
+    });
+    // Only these Drive folders: their ids, from ids or links; a blank list
+    // is still a scope, which the WFE refuses, never every file.
+    const scoped = (folders: string) =>
+      toConfig({ ...emptyForm("google"), folders } as ConnectionForm);
+    expect(
+      scoped(
+        "https://drive.google.com/drive/folders/1AbC?usp=sharing\n0ADrv1, 1AbC",
+      ),
+    ).toEqual({
+      google: {
+        serviceAccountKey: "",
+        subject: "",
+        eventDays: 90,
+        driveFolders: { folderIds: ["1AbC", "0ADrv1"] },
+      },
+    });
+    expect(scoped(" \n")).toMatchObject({
+      google: { driveFolders: { folderIds: [] } },
     });
   });
 
@@ -1636,6 +1664,23 @@ describe("credential forms", () => {
       emptyForm("databuddy"),
     );
     expect(databuddyWebsites(" , \n")).toEqual([]);
+  });
+
+  it("reads Drive folder ids from ids and links, each once", () => {
+    expect(
+      driveFolderIds(
+        [
+          "https://drive.google.com/drive/folders/1AbC_d-9?usp=sharing",
+          "https://drive.google.com/drive/u/0/folders/0ADrv1",
+          "https://drive.google.com/open?id=1Open",
+          " 1Bare ,1AbC_d-9",
+          "not a link",
+        ].join("\n"),
+      ),
+    ).toEqual(["1AbC_d-9", "0ADrv1", "1Open", "1Bare", "not", "a", "link"]);
+    expect(driveFolderIds(" , \n")).toEqual([]);
+    expect(driveFolders(null)).toEqual({});
+    expect(driveFolders("")).toEqual({ driveFolders: { folderIds: [] } });
     expect(hasCredential(emptyForm("databuddy"))).toBe(false);
     expect(
       hasCredential({
@@ -2108,6 +2153,73 @@ describe("credential forms", () => {
       sourceSummary(connector({ kind: "databricks", config: stored })),
     ).toBe("dbc-a1b2c3d4-e5f6.cloud.databricks.com · main");
     expect(configKind(stored)).toBe("databricks");
+  });
+
+  // Convex's form sends its deployment URL and deploy key trimmed, with the
+  // tables chosen; it comes back without the key, named by its deployment.
+  it("round-trips a Convex form through its config", () => {
+    expect(emptyForm("convex")).toEqual({
+      kind: "convex",
+      deploymentUrl: "",
+      apiKey: "",
+    });
+    const form = {
+      ...emptyForm("convex"),
+      deploymentUrl: " https://Happy-Otter-123.convex.cloud/ ",
+      apiKey: " prod:happy-otter-123|eyJ0b2tlbiI6ImFiYyJ9\n",
+    } as ConnectionForm;
+    expect(toConfig(form, ["users", "messages"])).toEqual({
+      convex: {
+        deploymentUrl: "https://Happy-Otter-123.convex.cloud/",
+        apiKey: "prod:happy-otter-123|eyJ0b2tlbiI6ImFiYyJ9",
+        tables: ["users", "messages"],
+      },
+    });
+    expect(toConfig(form)).toEqual({
+      convex: {
+        deploymentUrl: "https://Happy-Otter-123.convex.cloud/",
+        apiKey: "prod:happy-otter-123|eyJ0b2tlbiI6ImFiYyJ9",
+      },
+    });
+    const stored = {
+      convex: {
+        deploymentUrl: "https://happy-otter-123.convex.cloud",
+        apiKey: "",
+        tables: ["users"],
+      },
+    };
+    expect(formFromConfig("convex", stored)).toEqual({
+      ...emptyForm("convex"),
+      deploymentUrl: "https://happy-otter-123.convex.cloud",
+    });
+    expect(formFromConfig("convex", { convex: {} })).toEqual(
+      emptyForm("convex"),
+    );
+    expect(hasCredential(emptyForm("convex"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe("the deploy key");
+    expect(suggestedName(emptyForm("convex"))).toBe("Convex");
+    expect(suggestedName(form)).toBe("happy-otter-123 (Convex)");
+    expect(
+      suggestedName({
+        ...form,
+        deploymentUrl: "convex.example.com:8443",
+      } as ConnectionForm),
+    ).toBe("convex.example.com:8443 (Convex)");
+    expect(sourceSummary(connector({ kind: "convex", config: stored }))).toBe(
+      "happy-otter-123.convex.cloud",
+    );
+    expect(
+      sourceSummary(connector({ kind: "convex", config: { convex: {} } })),
+    ).toBe("");
+    expect(configKind(stored)).toBe("convex");
+    expect(convexHost(" https://Happy-Otter-123.convex.cloud/ ")).toBe(
+      "happy-otter-123.convex.cloud",
+    );
+    expect(convexHost("convex.example.com:8443/x")).toBe(
+      "convex.example.com:8443",
+    );
+    expect(convexHost("  ")).toBe("");
   });
 
   // SAP HANA's form sends its endpoint, user and password, its schemas and
@@ -3142,10 +3254,20 @@ describe("editing a stored connector", () => {
       serviceAccountKey: "",
       subject: "ada@example.com",
       eventDays: "14",
+      folders: null,
     });
     expect(formFromConfig("google", { google: {} })).toEqual(
       emptyForm("google"),
     );
+    // An edit keeps the folders, one per line; a scope stored empty stays one.
+    expect(
+      formFromConfig("google", {
+        google: { driveFolders: { folderIds: ["1AbC", "0ADrv1"] } },
+      }),
+    ).toMatchObject({ folders: "1AbC\n0ADrv1" });
+    expect(
+      formFromConfig("google", { google: { driveFolders: {} } }),
+    ).toMatchObject({ folders: "" });
     // Another kind's config is not this form's.
     expect(formFromConfig("granola", { calcom: { apiKey: "" } })).toEqual(
       emptyForm("granola"),
@@ -4001,8 +4123,18 @@ describe("signInConfig", () => {
         serviceAccountKey: "{}",
         subject: "admin@example.com",
         eventDays: "30",
+        folders: null,
       }),
     ).toEqual({ google: { eventDays: 30 } });
+    // Its Drive folders go with it.
+    expect(
+      signInConfig({
+        ...emptyForm("google"),
+        folders: "1AbC",
+      } as ConnectionForm),
+    ).toEqual({
+      google: { eventDays: 90, driveFolders: { folderIds: ["1AbC"] } },
+    });
     for (const kind of [
       "linear",
       "calcom",

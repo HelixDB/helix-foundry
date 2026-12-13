@@ -19,6 +19,10 @@ from urllib.request import Request, urlopen
 def ask_foundry(question: str, *, idempotency_key: Optional[str] = None, timeout: float = 120) -> dict:
     """Return the question and cited answer, or its pending state at the deadline.
 
+    Write each date in full in the question (2026-03-14): "today" is the day it is
+    asked. To ask about a document added just now, quote its heading or a phrase
+    from it, and name its document set.
+
     A pending response includes poll_url; resume with authenticated GETs. Failed,
     cancelled and cannot_answer are terminal statuses, not reasons to ask again.
 

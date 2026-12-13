@@ -8,6 +8,7 @@ import {
   FileUp,
   Globe2,
   MessagesSquare,
+  Orbit,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -82,6 +83,7 @@ const labels: Record<string, string> = {
   bigquery: "BigQuery",
   clickhouse: "ClickHouse",
   mongodb: "MongoDB",
+  convex: "Convex",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -118,6 +120,9 @@ const generic: Record<string, LucideIcon> = {
   // SAP licenses its logo to partners only (public/connectors/README.md),
   // so an in-memory database stands for SAP HANA.
   sap_hana: DatabaseZap,
+  // Convex's mark isn't vendored (public/connectors/README.md): an orbit
+  // stands for its reactive database.
+  convex: Orbit,
   // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
   // and Microsoft's trademark terms license them case by case): a
   // generic icon each (public/connectors/README.md), RDS's a managed

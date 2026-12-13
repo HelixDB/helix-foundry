@@ -2466,11 +2466,16 @@ export const loadVersion = (l: { version?: string }) => {
   return n ? `v${n}` : l.version || "v?";
 };
 
-/** What may be done to a load, by its status and whether it is current. */
+/**
+ * What may be done to a load, by its status and whether it is current. Only
+ * a load its own load job is writing (queued or running), never the current
+ * one, can be cancelled.
+ */
 export function loadActions(l: FoundryLoad): {
   setCurrent: boolean;
   remove: boolean;
   retryDelete: boolean;
+  cancel: boolean;
 } {
   const busy = !!l.jobs?.some(
     (j) => j.status === "queued" || j.status === "running",
@@ -2483,6 +2488,14 @@ export function loadActions(l: FoundryLoad): {
       !busy &&
       (l.status === "ready" || l.status === "partial" || l.status === "failed"),
     retryDelete: !l.current && !busy && l.status === "delete_failed",
+    cancel:
+      !l.current &&
+      l.status === "writing" &&
+      !!l.jobs?.some(
+        (j) =>
+          j.kind === "load" &&
+          (j.status === "queued" || j.status === "running"),
+      ),
   };
 }
 

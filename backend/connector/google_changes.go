@@ -23,12 +23,15 @@ var _ ChangeReader = (*googleKind)(nil)
 const googleChangeFields = "nextPageToken,newStartPageToken,changes(changeType,removed,fileId,driveId,file(" + googleFileFieldList + ",trashed))"
 
 // googleCursor is where each followed API's next change read begins, and
-// the settings it was taken under: another user's feeds, or another window
-// of events, are not this read's. Files is null, and Events null, when the
-// cursor follows none of their tables.
+// the settings it was taken under: another user's feeds, another window of
+// events, or another folder scope, are not this read's. Files is null, and
+// Events null, when the cursor follows none of their tables. Folders is
+// left out when the settings have none, as a cursor from before folder
+// scopes has it.
 type googleCursor struct {
 	Subject   string             `json:"subject"`
 	EventDays int                `json:"event_days"`
+	Folders   *GoogleFolders     `json:"drive_folders,omitempty"`
 	Files     *googleFilesCursor `json:"files"`
 	// Events is each calendar's sync token, by calendar id: Calendar's
 	// nextSyncToken of its events, listed as a full read lists them; "" when
@@ -41,9 +44,16 @@ type googleCursor struct {
 // read's listings match: the user's (My Drive and what is shared with them,
 // corpora=user) and each shared drive's (corpora=drive), by drive id; ""
 // for a shared drive whose token Drive refused, one the user can't read.
+//
+// Under a folder scope, Kept are the folders it keeps, sorted: the
+// settings' the user can read and every folder under them, as listed after
+// the tokens were taken, and those a change read found joining since. A
+// change read tells by them which files are in the scope, and which
+// folders moved into or out of it, without listing the folders again.
 type googleFilesCursor struct {
 	User   string            `json:"user"`
 	Drives map[string]string `json:"drives"`
+	Kept   []string          `json:"kept,omitempty"`
 }
 
 // Capture follows files through Drive's change feeds and the event tables
@@ -71,7 +81,7 @@ func (k *googleKind) Start(ctx context.Context, src Source, tables []Table) (Sta
 	for _, t := range tables {
 		follow[t.Name] = true
 	}
-	cursor := googleCursor{Subject: c.settings.Subject, EventDays: c.settings.EventDays}
+	cursor := googleCursor{Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
 	if follow["files"] {
 		drives, err := c.drives(ctx)
 		if err != nil {
@@ -106,8 +116,9 @@ func (k *googleKind) Start(ctx context.Context, src Source, tables []Table) (Sta
 // Changes reads what each followed API's feeds hold after the cursor; a
 // table whose feeds can't be followed this time is reset, and the syncer
 // reads it in full in the same sync, from the tokens Changes returns, which
-// it takes before that read. A cursor taken as another user, or for another
-// window of events, is expired: a settings change can race a queued sync.
+// it takes before that read. A cursor taken as another user, for another
+// window of events or under another folder scope, is expired: a settings
+// change can race a queued sync.
 func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	var prev googleCursor
 	if err := json.Unmarshal(cursor, &prev); err != nil {
@@ -120,6 +131,9 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	if prev.Subject != c.settings.Subject || prev.EventDays != c.settings.EventDays {
 		return nil, fmt.Errorf("the google change cursor was taken as %q with %d days of events: %w", prev.Subject, prev.EventDays, ErrCursorExpired)
 	}
+	if (prev.Folders == nil) != (c.settings.Folders == nil) || prev.Folders != nil && !slices.Equal(prev.Folders.IDs, c.settings.Folders.IDs) {
+		return nil, fmt.Errorf("the google change cursor was taken under another Drive folder scope: %w", ErrCursorExpired)
+	}
 	follow := map[string]bool{}
 	for _, t := range tables {
 		if k.Capture(src, t.Name) != CaptureCursor {
@@ -127,7 +141,7 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		}
 		follow[t.Name] = true
 	}
-	next := googleCursor{Subject: c.settings.Subject, EventDays: c.settings.EventDays}
+	next := googleCursor{Subject: c.settings.Subject, EventDays: c.settings.EventDays, Folders: c.settings.Folders}
 	if follow["files"] {
 		if next.Files, err = c.fileChanges(ctx, prev.Files, w); err != nil {
 			return nil, err
@@ -143,7 +157,10 @@ func (k *googleKind) Changes(ctx context.Context, src Source, tables []Table, cu
 
 // filesStart is the start page token of the user's feed and of each of
 // drives' feeds; "" for a drive whose token is refused, as one the user left
-// since the drives were listed, or can't read.
+// since the drives were listed, or can't read. Under a folder scope, the
+// folders under the settings' are listed after the tokens (scope, folders
+// alone), as the full read that follows lists them: a folder moved since is
+// the next change read's.
 func (c *googleClient) filesStart(ctx context.Context, drives []string) (*googleFilesCursor, error) {
 	user, err := c.startPageToken(ctx, "")
 	if err != nil {
@@ -156,6 +173,13 @@ func (c *googleClient) filesStart(ctx context.Context, drives []string) (*google
 			return nil, err
 		}
 		cursor.Drives[drive] = token
+	}
+	if c.settings.Folders != nil {
+		kept, err := c.scope(ctx, true, func(string, map[string]any) error { return nil })
+		if err != nil {
+			return nil, err
+		}
+		cursor.Kept = slices.Sorted(maps.Keys(kept))
 	}
 	return cursor, nil
 }
@@ -182,13 +206,27 @@ var errFilesReset = errors.New("google: the files table is read in full")
 // the Transcripts or PDFs stream holds that is no transcript or PDF now
 // (one named .vtt renamed, or either given another type).
 //
+// Under a folder scope, a file is in it when its parent is one of the
+// folders the cursor keeps: one outside it, as one moved out of the folders
+// or new in a folder not read, loses its row, which the table may never
+// have held, and so its document. Drive reports a folder moved, and not the
+// files under it. A folder new in the scope, or moved into it (a chosen
+// one back from the trash too), is kept from then on, and what it holds
+// listed then (walk: nothing for a new one), each file as a change; one
+// whose listing is refused resets the files table. A folder that left it
+// (moved out, to the trash, or no longer the user's to read) resets the
+// files table, whose rows under it are not known here. A kept folder
+// renamed or moved within the scope keeps its row, and a folder changed
+// outside the scope stays out of it.
+//
 // The files table is reset, and read in full, when there is no cursor; when
 // the shared drives the user can read changed (one joined has no token; one
 // left, or whose feed is refused now, takes its files out of the full read's
 // listings; one whose token Drive gives again puts them back); when a member
 // drive's own settings changed (its restrictions decide which Docs may be
-// downloaded); when a folder moves to the trash (Drive doesn't say it
-// reports the files in it); and when Drive no longer takes a feed's page
+// downloaded); without a folder scope, when a folder moves to the trash
+// (Drive doesn't say it reports the files in it); under one, as above; and
+// when Drive no longer takes a feed's page
 // token. Every feed then takes a new token before that full read, so the
 // next change read replays nothing it already holds. A drive whose token is
 // refused, one the user can't read, keeps none and asks again at each read:
@@ -199,9 +237,18 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 		return nil, err
 	}
 	reset := ""
-	if prev == nil || prev.User == "" {
+	// kept are the folders the scope keeps; nil without a folder scope.
+	var kept map[string]bool
+	switch {
+	case prev == nil || prev.User == "":
 		reset = "the table has no change cursor yet"
-	} else {
+	default:
+		if c.settings.Folders != nil {
+			kept = map[string]bool{}
+			for _, id := range prev.Kept {
+				kept[id] = true
+			}
+		}
 		for _, drive := range drives {
 			if _, ok := prev.Drives[drive]; !ok {
 				reset = "the user joined shared drive " + drive
@@ -216,23 +263,9 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	// pending are the documents to offer, by id, as last shown: a file's
 	// own, and the removal of what another stream holds of it.
 	pending := map[string][]googleDoc{}
-	each := func(change googleFeedChange) error {
-		if change.ChangeType == "drive" {
-			if !slices.Contains(drives, change.DriveID) {
-				return nil
-			}
-			reset = "the settings of shared drive " + change.DriveID + " changed"
-			return errFilesReset
-		}
-		f, id := change.File, change.FileID
-		if f["mimeType"] == googleFolderType && f["trashed"] == true {
-			reset = "folder " + id + " moved to the trash"
-			return errFilesReset
-		}
+	// upsert writes the row of file id, f as Drive shows it, not in the trash.
+	upsert := func(id string, f map[string]any) error {
 		delete(pending, id)
-		if f == nil || f["trashed"] == true {
-			return w.Delete("files", map[string]any{"file_id": id})
-		}
 		row, doc, err := googleFile(id, f)
 		if err != nil {
 			return err
@@ -250,6 +283,47 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 			pending[id] = docs
 		}
 		return w.Upsert("files", row)
+	}
+	each := func(change googleFeedChange) error {
+		if change.ChangeType == "drive" {
+			if !slices.Contains(drives, change.DriveID) {
+				return nil
+			}
+			reset = "the settings of shared drive " + change.DriveID + " changed"
+			return errFilesReset
+		}
+		f, id := change.File, change.FileID
+		folder, in := f["mimeType"] == googleFolderType, f != nil && f["trashed"] != true
+		switch {
+		case kept == nil && folder && !in:
+			reset = "folder " + id + " moved to the trash"
+			return errFilesReset
+		case kept != nil:
+			was := kept[id] // a folder's, never a file's
+			parent, _ := firstOf(f["parents"]).(string)
+			in = in && (kept[parent] || folder && slices.Contains(c.settings.Folders.IDs, id))
+			switch {
+			case was && !in:
+				reset = "folder " + id + " left the Drive folders read"
+				return errFilesReset
+			case folder && !was && in:
+				kept[id] = true
+				drive, _ := f["driveId"].(string)
+				err := c.walk(ctx, drive, []string{id}, kept, false, upsert)
+				switch {
+				case errors.Is(err, errNoAccess):
+					reset = "folder " + id + " joined the Drive folders read"
+					return errFilesReset
+				case err != nil:
+					return err
+				}
+			}
+		}
+		if !in {
+			delete(pending, id)
+			return w.Delete("files", map[string]any{"file_id": id})
+		}
+		return upsert(id, f)
 	}
 	next := &googleFilesCursor{Drives: map[string]string{}}
 	for _, drive := range slices.Concat([]string{""}, drives) {
@@ -291,6 +365,9 @@ func (c *googleClient) fileChanges(ctx context.Context, prev *googleFilesCursor,
 	if reset != "" {
 		w.Reset("files", reset)
 		return c.filesStart(ctx, drives)
+	}
+	if kept != nil {
+		next.Kept = slices.Sorted(maps.Keys(kept))
 	}
 	docs := slices.SortedFunc(slices.Values(slices.Concat(slices.Collect(maps.Values(pending))...)), func(a, b googleDoc) int {
 		return cmp.Or(b.modified.Compare(a.modified), strings.Compare(a.id, b.id), strings.Compare(a.stream, b.stream))

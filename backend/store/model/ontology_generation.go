@@ -337,6 +337,11 @@ type OntologyGenerationDocument struct {
 	SetID string `json:"set_id"`
 }
 
+// OntologyGenerationLapsed is the error a claim leaves on a generation it
+// took back from a lease that ran out (ClaimOntologyGeneration): the attempt
+// before recorded no outcome of its own.
+const OntologyGenerationLapsed = "the last attempt stopped without finishing; Helix is retrying"
+
 // OntologyGenerationOutcome ends a generation's attempt. A non-nil RetryAt
 // requeues it; otherwise Status must be succeeded, with Result (except a
 // revision preview), failed, or needs_input with Asked. ReviseResult stores
@@ -349,9 +354,15 @@ type OntologyGenerationOutcome struct {
 	Asked   *OntologyGenerationAsked
 	Error   string
 	RetryAt *time.Time
-	// Uncounted gives a retry's attempt back: the agent was too busy to
-	// start it.
+	// Uncounted, only with RetryAt, gives the attempt back: the worker
+	// stopped it itself, or the agent was too busy to start it, before the
+	// agent's turn began, so it is no failure of the generation's and spent
+	// no model.
 	Uncounted bool
+	// Unrun, only with Status failed, gives the claim back: the claim that
+	// gave up past max_attempts ran no attempt, so attempts reads those that
+	// ran.
+	Unrun bool
 	// Progress replaces the generation's when set. Its Resume is set exactly
 	// with State.
 	Progress *OntologyGenerationProgress

@@ -557,6 +557,10 @@ func (u Unimplemented) GetOntologyGeneration(context.Context, string, string) (*
 	u.unimplemented("GetOntologyGeneration")
 	return nil, nil
 }
+func (u Unimplemented) CountOntologyGenerationsAhead(context.Context, *model.OntologyGeneration) (int, error) {
+	u.unimplemented("CountOntologyGenerationsAhead")
+	return 0, nil
+}
 func (u Unimplemented) ListOntologyGenerations(context.Context, string, int) ([]*model.OntologyGeneration, error) {
 	u.unimplemented("ListOntologyGenerations")
 	return nil, nil
@@ -804,6 +808,10 @@ func (u Unimplemented) SetCurrentFoundryLoad(context.Context, string, string, st
 }
 func (u Unimplemented) DeleteFoundryLoad(context.Context, string, string, string, string) error {
 	u.unimplemented("DeleteFoundryLoad")
+	return nil
+}
+func (u Unimplemented) CancelFoundryLoad(context.Context, string, string, string, string) error {
+	u.unimplemented("CancelFoundryLoad")
 	return nil
 }
 func (u Unimplemented) ClaimFoundryGraphJob(context.Context, string, time.Duration) (*model.FoundryGraphJob, error) {

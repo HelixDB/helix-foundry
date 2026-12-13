@@ -15,6 +15,10 @@ import (
 // ConnectorKindEvents is the kind of an event source's connectors row.
 const ConnectorKindEvents = "events"
 
+// EventSourceTable is an event source's one table, the newest piece of each id, which a source
+// grant names when it gives one table of it.
+const EventSourceTable = "events"
+
 // FoundryEventBatch is one send to an event source: a foundry_event_batches
 // row and the object at S3Key it names, written before the row.
 type FoundryEventBatch struct {

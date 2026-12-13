@@ -37,6 +37,9 @@ type Result struct {
 	// continue.
 	State         json.RawMessage
 	ContinueAfter time.Duration
+	// Began says the agent's turn began (it sent an event or its result):
+	// the model ran and is paid for, however the attempt ended.
+	Began bool
 }
 
 // Failure is a failed attempt with a message for the customer. Permanent

@@ -63,7 +63,9 @@ describe("productionPrompt", () => {
       "2. Query it",
       "3. Wire it into my app or agent",
     ]);
-    expect(text).toContain("ask it with `helix_foundry_ask`");
+    expect(text).toContain(
+      "ask it with `helix_foundry_ask`, any date in the question written in full: “today” is the day it is asked.",
+    );
   });
 
   it("asks before each change, and never for a credential", () => {
