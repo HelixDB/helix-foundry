@@ -138,6 +138,28 @@ describe("the answer view's model", () => {
     ).toBeUndefined();
   });
 
+  it("reads the outputs from visual_outputs when get_question was asked for them", () => {
+    // include_outputs: the MCP sends them once, in structuredContent, and not in _meta.
+    const result = answered({ ask_url: ASK, outputs: undefined });
+    const card = question({
+      ...result,
+      structuredContent: {
+        ...(result.structuredContent as Record<string, unknown>),
+        visual_outputs: { e2: STATUSES },
+      },
+    });
+    if (card.view.kind !== "answered") throw new Error(card.view.kind);
+    expect(
+      drawable(card.view.result).map((d) => [d.visual.evidence_id, d.output]),
+    ).toEqual([["e2", STATUSES]]);
+  });
+
+  it("draws nothing when neither _meta nor visual_outputs holds an output", () => {
+    const card = question(answered({ ask_url: ASK, outputs: undefined }));
+    if (card.view.kind !== "answered") throw new Error(card.view.kind);
+    expect(drawable(card.view.result)).toEqual([]);
+  });
+
   it("reads a question still going as the Analyst does", () => {
     const going = (status: string, extra = {}) =>
       question({

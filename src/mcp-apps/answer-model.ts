@@ -121,9 +121,14 @@ export function answerCard(result: ToolResult): AnswerCard | undefined {
     return undefined;
   const meta = isRecord(result._meta) ? result._meta[META_KEY] : undefined;
   const view = isRecord(meta) ? meta : {};
-  const outputs = isRecord(view.outputs) ? view.outputs : {};
   // The agent's result leaves its queries' outputs out; the view's _meta
-  // carries those its visuals show.
+  // carries those its visuals show, or visual_outputs when get_question was
+  // asked for them (then _meta doesn't, so they come once).
+  const outputs = isRecord(view.outputs)
+    ? view.outputs
+    : isRecord(q.visual_outputs)
+      ? q.visual_outputs
+      : {};
   const stored = isRecord(q.result)
     ? {
         ...q.result,
