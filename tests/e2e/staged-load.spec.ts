@@ -84,7 +84,8 @@ test("stages a load beside the current one, reads its cards, then makes it curre
   const row = loadRow(page, staged);
   await expect(row).toContainText("Staged");
   await expect(row).not.toContainText("Current");
-  await expect(row).toContainText(/to review, waiting|waiting/);
+  // How long it has waited: nothing discards it on its own.
+  await expect(row).toContainText(/staged (just now|\d+[mhd] ago)/);
   // The overview says it waits for a person.
   await page.goto(O);
   await expect(page.getByText("v3 is staged, ready to review")).toBeVisible();

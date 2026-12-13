@@ -966,13 +966,9 @@ export function LoadsSection() {
                           {stagedOpen?.loadId === l.id &&
                           !stagedOpen.indexing &&
                           stagedOpen.open !== undefined
-                            ? `${formatNumber(stagedOpen.open)}${stagedOpen.more ? "+" : ""} to review, `
+                            ? `${formatNumber(stagedOpen.open)}${stagedOpen.more ? "+" : ""} to review · `
                             : ""}
-                          waiting{" "}
-                          {formatRelative(l.createdAt || "", now).replace(
-                            / ago$/,
-                            "",
-                          )}
+                          staged {formatRelative(l.createdAt || "", now)}
                         </span>
                       )}
                     </span>
