@@ -447,7 +447,8 @@ ON DUPLICATE KEY UPDATE usd_micros=usd_micros+VALUES(usd_micros)`, utcMonth(time
 //     recorded as a retryable failure waits for a later job, so a failing
 //     document can't requeue it forever;
 //   - otherwise it ends (FoundryGraphJobEnded) and queues what comes next
-//     (outcome.Next): the ontology keeps its newest Next.RetainLoads loads;
+//     (outcome.Next): the ontology keeps Next.RetainLoads loads (the
+//     current one, one to roll back to and the newest others);
 //     an owed extract is queued into the current load, once the uploaded
 //     documents of its scope have joined it, while documents wait for it
 //     and the month has budget for work no one started (and is owed no

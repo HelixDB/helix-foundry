@@ -586,8 +586,8 @@ export function NotLoaded({ version }: { version: OntologyVersion }) {
   );
 }
 
-// How many loads Foundry keeps: the current one and the newest others
-// (foundry.graph.retain_loads).
+// How many loads Foundry keeps: the current one, one to roll back to and the
+// newest others (foundry.graph.retain_loads).
 const RETAINED = 5;
 
 /**
@@ -745,7 +745,7 @@ export function LoadsSection() {
       <Section
         id="on-loads"
         title="Data loads"
-        description={`Each one writes your tables, as a schema version maps them, then your documents, into ${ontology.databaseName || "the ontology’s database"}, beside the others. Reads go to the current one. Foundry keeps the last ${RETAINED}: the current one and the newest others; older ones are deleted from the database in the background.`}
+        description={`Each one writes your tables, as a schema version maps them, then your documents, into ${ontology.databaseName || "the ontology’s database"}, beside the others. Reads go to the current one. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted from the database in the background.`}
       >
         {loads.data && <RefreshFailed query={loads} />}
         {access.dialog}

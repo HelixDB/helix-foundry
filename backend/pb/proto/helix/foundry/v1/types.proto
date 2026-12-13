@@ -1852,8 +1852,10 @@ message FoundryGraphJob {
 // FoundryLoad is one write of an approved version into an ontology's
 // database. Its id is the id of the load job that creates it, and every node
 // and edge it writes carries that id as foundry_load, so loads of different
-// versions sit side by side. Foundry keeps the current load and the newest
-// others, five in all, and deletes the rest in the background.
+// versions sit side by side. Foundry keeps the current load, one ready or
+// partial load to roll back to (the one a new current load replaced, else the
+// newest) and the newest others, five in all, and deletes the rest in the
+// background.
 message FoundryLoad {
   string id = 1;
   string version_id = 2;
