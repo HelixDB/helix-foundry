@@ -418,11 +418,13 @@ func TestFoundryOntologyWorkerStops(t *testing.T) {
 	stopped := func(q *queue, ends func() (ontologygen.Result, error)) {
 		ctx, stop := context.WithCancel(context.Background())
 		defer stop()
-		newTask(q, func(runCtx context.Context, _ *model.OntologyGeneration) (ontologygen.Result, error) {
+		task := newTask(q, func(runCtx context.Context, _ *model.OntologyGeneration) (ontologygen.Result, error) {
 			stop()
 			<-runCtx.Done()
 			return ends()
-		}).drain(ctx)
+		})
+		task.drain(ctx)
+		task.running.Wait()
 	}
 	cancelled := func() (ontologygen.Result, error) {
 		return ontologygen.Result{Model: "claude-opus-5-5", InputTokens: 900, OutputTokens: 90}, context.Canceled
@@ -536,6 +538,7 @@ func TestFoundryOntologyWorkerStops(t *testing.T) {
 		})
 		task.cfg.Timeout = 20 * time.Millisecond
 		task.drain(context.Background())
+		task.running.Wait()
 		got := q.outcomes["g1"]
 		if got.RetryAt == nil || !got.RetryAt.Equal(now.Add(time.Minute)) || got.Uncounted || got.Error != "the generation failed; Helix will retry" {
 			t.Fatalf("outcome = %+v", got)

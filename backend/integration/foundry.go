@@ -1114,7 +1114,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, tool(toolFoundryReadGuide,
 			"Describe the reads helix_foundry_read_graph takes: without kind, each kind and what it reads; with kind, the JSON Schema of a read of it. Read the kind of each read you send."), s.FoundryReadGuide)
 		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetGeneration,
-			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to "+jobWait+" while it is queued or running; call again until it ends. "+
+			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to "+jobWait+" while it runs (queued or running); call again until it ends. "+
 				"While it is queued, queue_ahead says how many generations Foundry takes before it: one with no started_at has not started yet, and a number above 0 is a queue, not a stuck job. "+
 				generationStatesText+" "+
 				"succeeded means a draft was stored, or a preview ended: draft says how a stored draft itself ended and why a load would refuse it, and a draft that ended budget_exhausted can't be loaded. "+
@@ -1205,7 +1205,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			Description: "Answer a question about a business from its Foundry ontology, with every claim citing the entities, facts, rows or document quotes it read: " +
 				"use it, in plain language, for questions about the user's customers, accounts, people, deals, documents or anything else their connected data holds. " +
 				askTodayText + " A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. " + askDocumentText + " " +
-				"Waits up to " + waitWords(s.questionWait()) + "; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget. " +
+				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget. " +
 				"A question may be tried again after an attempt stops; an attempt that began and stopped before its result is charged the question's cap.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 			Meta:        answerApp,
