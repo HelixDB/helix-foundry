@@ -439,7 +439,7 @@ func TestJobToolsSayTheirWait(t *testing.T) {
 				if tool.Name == toolFoundryGetSync {
 					assert.Contains(t, schema.Properties["wait"].Description, "call again until it ends")
 				} else {
-					assert.Contains(t, schema.Properties["wait"].Description, "check once when asked, never call again until it ends")
+					assert.Contains(t, schema.Properties["wait"].Description, "check once when asked, and don't keep calling it until it ends")
 				}
 				assert.NotContains(t, tool.Description+string(raw), "local install")
 			}

@@ -280,18 +280,18 @@ type CancelFoundryQuestionInput struct {
 type GetFoundryGenerationInput struct {
 	OntologyInput
 	GenerationID string `json:"generation_id" jsonschema:"The generation's id, as helix_foundry_get_ontology or a generate_ontology or revise_version action returned it."`
-	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way. A draft runs for a long time: check once when asked, never call again until it ends."`
-	// Compact is for an outside agent's polling. Founder is never offered it (the agent
+	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way. A draft runs for a long time: check once when asked, and don't keep calling it until it ends."`
+	// Compact is for an outside agent's checks with wait. Founder is never offered it (the agent
 	// package takes it out of the schema and the call): it reads a generation's sources here.
 	// Neither description names the API sources it also leaves out: a host without them
 	// names them nowhere.
-	Compact bool `json:"compact,omitempty" jsonschema:"Leave out what every call repeats: goal is absent, tables, files and document_set_ids are empty lists whatever it drafts from, and no other field says what it reads. For polling with wait; call once without it to read them."`
+	Compact bool `json:"compact,omitempty" jsonschema:"Leave out what every call repeats: goal is absent, tables, files and document_set_ids are empty lists whatever it drafts from, and no other field says what it reads. For checking again with wait; call once without it to read them."`
 }
 
 type GetFoundryLoadInput struct {
 	OntologyInput
 	LoadID string `json:"load_id" jsonschema:"The load's id, as helix_foundry_get_ontology or a create_load action returned it."`
-	Wait   bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is writing or one of its jobs is queued or running, then return it either way. A load runs for minutes: check once when asked, never call again until it ends."`
+	Wait   bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is writing or one of its jobs is queued or running, then return it either way. A load runs for minutes: check once when asked, and don't keep calling it until it ends."`
 }
 
 type ListFoundryDocumentsInput struct {
@@ -1127,7 +1127,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"the reviews they left (left_for_review: counted as each document was written, so not the number still open) and names matched to no one record (names_unresolved, which overlaps the reviews). "+
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
 				"documents can be absent though the load holds documents: its description says when. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
-				"A load runs for several minutes, and a new database's first may wait up to 15 more for it to start, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
+				"A load runs for several minutes, and a new database's first may wait up to 15 more minutes for it to start, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
 				"A queued job with an error is waiting to try again and the error says why; a job claimed from the queue has none while its attempt runs. A job's phase is the step it is on, described on the field."), schemaFor[GetFoundryLoadInput]()), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,
 			"List the documents a Foundry ontology reads, with what extracting each into the current load made of it; or every document of one of the workspace's document sets. "+
