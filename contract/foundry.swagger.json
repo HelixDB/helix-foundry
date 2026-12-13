@@ -12543,7 +12543,7 @@
           "description": "Its documents the model left unread: unset when the model failed none.\nA ready or partial load with them reads \"ready, N documents not read\n(reason)\"; a failed load whose every document the model failed says so\nin its load job's error."
         }
       },
-      "description": "FoundryLoad is one write of an approved version into an ontology's\ndatabase. Its id is the id of the load job that creates it, and every node\nand edge it writes carries that id as foundry_load, so loads of different\nversions sit side by side. Foundry keeps the current load and the newest\nothers, five in all, and deletes the rest in the background."
+      "description": "FoundryLoad is one write of an approved version into an ontology's\ndatabase. Its id is the id of the load job that creates it, and every node\nand edge it writes carries that id as foundry_load, so loads of different\nversions sit side by side. Foundry keeps the current load, one ready or\npartial load to roll back to (the one a new current load replaced, else the\nnewest) and the newest others, five in all, and deletes the rest in the\nbackground."
     },
     "v1FoundryLoadAccessInputs": {
       "type": "object",
