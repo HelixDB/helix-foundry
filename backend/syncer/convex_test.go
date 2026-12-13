@@ -204,22 +204,43 @@ func TestConvexNeedsPro(t *testing.T) {
 	}
 }
 
-// A table past the syncer's limit in a Convex read fails alone: the other
-// is written from the same data sync, which Start's read holds no more of
-// than the limit.
+// A table past the syncer's limit in a Convex read fails alone: Start's
+// read, which holds no more than the limit, lets it go once messages and it
+// together pass it, and its read alone stops at the limit, while messages
+// is written from Start's read. A followed table with no snapshot yet can't
+// fail alone, so on the first sync it fails the sync for good, as for any
+// kind.
 func TestConvexTableOverLimit(t *testing.T) {
 	d := newConvexDeployment()
-	d.put("users", "u3", `"name":"Alan"`)
 	f := convexFixture(t, "pro", d)
+	if _, err := f.syncer.Run(t.Context(), f.sync); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.put("users", "u3", `"name":"Alan"`)
+	d.put("messages", "m2", `"author":"u3","body":"again"`)
+	d.mu.Unlock()
 	f.syncer.MaxRows = 2
-	_, err := f.syncer.Run(t.Context(), f.sync)
-	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "table users has more than 2 rows") {
-		t.Fatalf("failure = %+v", fl)
+	// A cursor Convex won't resume: the sync reads in full through Start.
+	f.store.connectors["conn-1"].ChangeCursor = json.RawMessage(`{"deployment":"cloud:1:2:3","tables":["messages","users"],"cursor":"c999"}`)
+	synced := d.synced
+	res, err := f.syncer.Run(t.Context(), newSync("sync-2"))
+	if fl := failure(t, err); !fl.TablesFailed || !strings.Contains(fl.Message, "table users has more than 2 rows") || res.Mode != model.ConnectorSyncFull {
+		t.Fatalf("mode = %s, failure = %+v", res.Mode, fl)
 	}
-	if d.synced != 1 {
-		t.Fatalf("the full read ran %d data syncs, want one", d.synced)
+	if d.synced-synced != 3 {
+		t.Fatalf("the sync ran %d data sync requests, want the refused cursor, Start's read and users alone", d.synced-synced)
 	}
-	if rows := f.snapshotRows(t, "messages"); len(rows) != 1 || !strings.Contains(rows[0], `"body":"hello"`) {
+	if rows := f.snapshotRows(t, "messages"); len(rows) != 2 {
 		t.Fatalf("messages = %v", rows)
+	}
+	if rows := f.snapshotRows(t, "users"); len(rows) != 2 {
+		t.Fatalf("users kept its snapshot = %v", rows)
+	}
+
+	first := convexFixture(t, "pro", newConvexDeployment())
+	first.syncer.MaxRows = 1
+	if fl := failure(t, func() error { _, err := first.syncer.Run(t.Context(), first.sync); return err }()); !fl.Permanent {
+		t.Fatalf("first sync failure = %+v", fl)
 	}
 }

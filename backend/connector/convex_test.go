@@ -128,8 +128,8 @@ func (f *convexFake) serve() string {
 			case convexCutOff:
 				// The answer says it is longer than it is, so the client's
 				// read of it breaks off.
-				w.Header().Set("Content-Length", fmt.Sprint(len(body)+100))
-				_, _ = io.WriteString(w, body)
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+				_, _ = io.WriteString(w, body[:len(body)/2])
 			case convexHangUp:
 				conn, _, err := http.NewResponseController(w).Hijack()
 				if err != nil {
@@ -151,7 +151,8 @@ func (f *convexFake) serve() string {
 }
 
 // convexCutOff and convexHangUp are statuses the fake's sync returns for an
-// answer that breaks off after its body, and a connection closed unanswered.
+// answer that breaks off halfway through its body, and a connection closed
+// unanswered.
 const (
 	convexCutOff = -1
 	convexHangUp = -2
