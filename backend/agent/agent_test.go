@@ -66,6 +66,9 @@ type memStore struct {
 	lost    bool
 	// versionReads counts the versions and loads read.
 	versionReads int
+	// versions are versions read whole, by id; any other is numbered by its
+	// id, without a definition (GetOntologyVersion).
+	versions map[string]*model.OntologyVersion
 	// deltas are every text_delta event appended, though a step's final
 	// text dropped it since.
 	deltas []json.RawMessage
@@ -411,9 +414,13 @@ func (s *memStore) ListFoundryOntologies(_ context.Context, workspaceID, _ strin
 	return out, "", nil
 }
 
-// GetOntologyVersion numbers ver<n> n, and any other version 3.
+// GetOntologyVersion is versions' of id, else numbers ver<n> n, and any
+// other version 3.
 func (s *memStore) GetOntologyVersion(_ context.Context, _, id string) (*model.OntologyVersion, error) {
 	s.versionReads++
+	if v, ok := s.versions[id]; ok {
+		return v, nil
+	}
 	if id == "gone" {
 		return nil, foundrystore.ErrNotFound
 	}
@@ -734,6 +741,12 @@ func (b *backend) ListFoundryOntologies(context.Context, *foundryv1.ListFoundryO
 // GetFoundryLoad is every load ready to read.
 func (b *backend) GetFoundryLoad(_ context.Context, r *foundryv1.GetFoundryLoadRequest, _ ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error) {
 	return &foundryv1.FoundryLoadResponse{Load: &foundryv1.FoundryLoad{Id: r.GetId(), Status: "ready"}}, nil
+}
+
+// GetOntologyVersion finds no version, so a set_current_version's note says
+// nothing: what a version drops is the card's here (memStore.versions).
+func (b *backend) GetOntologyVersion(context.Context, *foundryv1.GetOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyVersionResponse, error) {
+	return nil, status.Error(codes.NotFound, "ontology version not found")
 }
 
 // ReadFoundryGraph answers every read with nothing found.

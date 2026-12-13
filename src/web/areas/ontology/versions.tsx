@@ -190,7 +190,7 @@ export function VersionsSection() {
                   versions.isSuccess && (
                     <span onClick={(e) => e.stopPropagation()}>
                       <MakeCurrent
-                        version={{ ...r.row.version, isCurrent: r.isCurrent }}
+                        version={r.row.version}
                         currentId={currentId}
                         variant="secondary"
                         size="sm"

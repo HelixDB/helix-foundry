@@ -1,0 +1,1136 @@
+{
+  "cases": [
+    {
+      "name": "an agent draft against itself changes nothing",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "want": {
+        "added": [],
+        "changed": [],
+        "removed": []
+      }
+    },
+    {
+      "name": "an agent draft whose descriptions alone changed changes nothing",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"An order someone placed.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"Past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "want": {
+        "added": [],
+        "changed": [],
+        "removed": []
+      }
+    },
+    {
+      "name": "an agent draft adds, changes and removes every kind",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase, reworded.\"\nprops = { id = \"string\", total = \"string\", route = \"string\" }\nkey = [\"id\", \"route\"]\n\n[types.Warehouse]\ndescription = \"Where stock is kept.\"\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.TransferRoute]\nprops = { from = \"string\", to = \"string\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"many\"\n\n[links.moves_between]\nfrom = \"TransferRoute\"\nto = \"Warehouse\"\ncardinality = \"many\"\n\n[relations.adjacent]\ntransitive = true\n\n[rules.late]\ndatalog = \"late(O) :- eta(O, D), today(T), D <= T.\"\n\n[constraints.one_warehouse]\nseverity = \"block\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n\n[constraints.known_route]\ndatalog = \"violation(R) :- route(R), not moves_between(R, _).\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { total = \"total\" }\n\n[mappings.routes]\nsource = \"src_0000000000000003\"\nrow_key = [\"from\", \"to\"]\n\n[extractions.sop]\ndocuments = \"all\"\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[extractions.transfers]\ndocuments = [\"set_routes\"]\nlinks = [\"moves_between\"]\n"
+        }
+      },
+      "want": {
+        "added": [
+          {
+            "kind": "type",
+            "name": "TransferRoute"
+          },
+          {
+            "kind": "prop",
+            "name": "Order.route"
+          },
+          {
+            "kind": "link",
+            "name": "moves_between"
+          },
+          {
+            "kind": "relation",
+            "name": "adjacent"
+          },
+          {
+            "kind": "mapping",
+            "name": "routes"
+          },
+          {
+            "kind": "route",
+            "name": "transfers"
+          },
+          {
+            "kind": "constraint",
+            "name": "known_route"
+          }
+        ],
+        "changed": [
+          {
+            "kind": "type",
+            "name": "Order"
+          },
+          {
+            "kind": "prop",
+            "name": "Order.total"
+          },
+          {
+            "kind": "link",
+            "name": "ships_from"
+          },
+          {
+            "kind": "mapping",
+            "name": "orders"
+          },
+          {
+            "kind": "route",
+            "name": "sop"
+          },
+          {
+            "kind": "rule",
+            "name": "late"
+          },
+          {
+            "kind": "constraint",
+            "name": "one_warehouse"
+          }
+        ],
+        "removed": [
+          {
+            "kind": "type",
+            "name": "Policy"
+          },
+          {
+            "kind": "prop",
+            "name": "Order.eta"
+          },
+          {
+            "kind": "link",
+            "name": "replaces"
+          },
+          {
+            "kind": "relation",
+            "name": "near"
+          },
+          {
+            "kind": "mapping",
+            "name": "snapshots"
+          },
+          {
+            "kind": "enrichment",
+            "name": "people"
+          },
+          {
+            "kind": "rule",
+            "name": "delayed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the other way, what was added is removed",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase, reworded.\"\nprops = { id = \"string\", total = \"string\", route = \"string\" }\nkey = [\"id\", \"route\"]\n\n[types.Warehouse]\ndescription = \"Where stock is kept.\"\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.TransferRoute]\nprops = { from = \"string\", to = \"string\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"many\"\n\n[links.moves_between]\nfrom = \"TransferRoute\"\nto = \"Warehouse\"\ncardinality = \"many\"\n\n[relations.adjacent]\ntransitive = true\n\n[rules.late]\ndatalog = \"late(O) :- eta(O, D), today(T), D <= T.\"\n\n[constraints.one_warehouse]\nseverity = \"block\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n\n[constraints.known_route]\ndatalog = \"violation(R) :- route(R), not moves_between(R, _).\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { total = \"total\" }\n\n[mappings.routes]\nsource = \"src_0000000000000003\"\nrow_key = [\"from\", \"to\"]\n\n[extractions.sop]\ndocuments = \"all\"\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[extractions.transfers]\ndocuments = [\"set_routes\"]\nlinks = [\"moves_between\"]\n"
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "want": {
+        "added": [
+          {
+            "kind": "type",
+            "name": "Policy"
+          },
+          {
+            "kind": "prop",
+            "name": "Order.eta"
+          },
+          {
+            "kind": "link",
+            "name": "replaces"
+          },
+          {
+            "kind": "relation",
+            "name": "near"
+          },
+          {
+            "kind": "mapping",
+            "name": "snapshots"
+          },
+          {
+            "kind": "enrichment",
+            "name": "people"
+          },
+          {
+            "kind": "rule",
+            "name": "delayed"
+          }
+        ],
+        "changed": [
+          {
+            "kind": "type",
+            "name": "Order"
+          },
+          {
+            "kind": "prop",
+            "name": "Order.total"
+          },
+          {
+            "kind": "link",
+            "name": "ships_from"
+          },
+          {
+            "kind": "mapping",
+            "name": "orders"
+          },
+          {
+            "kind": "route",
+            "name": "sop"
+          },
+          {
+            "kind": "rule",
+            "name": "late"
+          },
+          {
+            "kind": "constraint",
+            "name": "one_warehouse"
+          }
+        ],
+        "removed": [
+          {
+            "kind": "type",
+            "name": "TransferRoute"
+          },
+          {
+            "kind": "prop",
+            "name": "Order.route"
+          },
+          {
+            "kind": "link",
+            "name": "moves_between"
+          },
+          {
+            "kind": "relation",
+            "name": "adjacent"
+          },
+          {
+            "kind": "mapping",
+            "name": "routes"
+          },
+          {
+            "kind": "route",
+            "name": "transfers"
+          },
+          {
+            "kind": "constraint",
+            "name": "known_route"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a renamed type is one removed and one added, its properties with it",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "[types.Shipment]\nprops = { id = \"string\" }\n",
+          "mappings_toml": ""
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "[types.Delivery]\nprops = { id = \"string\" }\n",
+          "mappings_toml": ""
+        }
+      },
+      "want": {
+        "added": [
+          {
+            "kind": "type",
+            "name": "Delivery"
+          }
+        ],
+        "changed": [],
+        "removed": [
+          {
+            "kind": "type",
+            "name": "Shipment"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an agent draft that defines no type can't be compared",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "",
+          "mappings_toml": ""
+        }
+      },
+      "want": null
+    },
+    {
+      "name": "an agent draft whose ontology.toml doesn't read can't be compared",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "[types.Order\n",
+          "mappings_toml": ""
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "want": null
+    },
+    {
+      "name": "an agent draft whose mappings.toml doesn't read can't be compared",
+      "base": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "[mappings.x\n"
+        }
+      },
+      "want": null
+    },
+    {
+      "name": "Definition v1 against itself changes nothing",
+      "base": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": [
+            {
+              "name": "Customer",
+              "description": "A buyer.",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.customers"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string",
+                  "description": "Work email."
+                },
+                {
+                  "name": "tier",
+                  "type": "string"
+                },
+                {
+                  "name": "",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Invoice",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.invoices"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Customer",
+              "primary_key": "other",
+              "properties": [
+                {
+                  "name": "ignored",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "description": "No name: not counted."
+            }
+          ],
+          "relationships": [
+            {
+              "name": "billed_to",
+              "from": "Invoice",
+              "to": "Customer",
+              "from_property": "customer_id",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            },
+            {
+              "name": "refers",
+              "from": "Customer",
+              "to": "Customer",
+              "from_property": "referrer",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            }
+          ],
+          "rules": [
+            {
+              "name": "overdue",
+              "description": "Unpaid past due.",
+              "entity": "Invoice",
+              "expression": "due < now()"
+            }
+          ],
+          "constraints": [
+            {
+              "name": "unique_email",
+              "entity": "Customer",
+              "kind": "unique",
+              "properties": [
+                "email"
+              ]
+            }
+          ]
+        }
+      },
+      "next": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": [
+            {
+              "name": "Customer",
+              "description": "A buyer.",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.customers"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string",
+                  "description": "Work email."
+                },
+                {
+                  "name": "tier",
+                  "type": "string"
+                },
+                {
+                  "name": "",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Invoice",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.invoices"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Customer",
+              "primary_key": "other",
+              "properties": [
+                {
+                  "name": "ignored",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "description": "No name: not counted."
+            }
+          ],
+          "relationships": [
+            {
+              "name": "billed_to",
+              "from": "Invoice",
+              "to": "Customer",
+              "from_property": "customer_id",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            },
+            {
+              "name": "refers",
+              "from": "Customer",
+              "to": "Customer",
+              "from_property": "referrer",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            }
+          ],
+          "rules": [
+            {
+              "name": "overdue",
+              "description": "Unpaid past due.",
+              "entity": "Invoice",
+              "expression": "due < now()"
+            }
+          ],
+          "constraints": [
+            {
+              "name": "unique_email",
+              "entity": "Customer",
+              "kind": "unique",
+              "properties": [
+                "email"
+              ]
+            }
+          ]
+        }
+      },
+      "want": {
+        "added": [],
+        "changed": [],
+        "removed": []
+      }
+    },
+    {
+      "name": "Definition v1 adds, changes and removes entities, properties, relationships, rules and constraints",
+      "base": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": [
+            {
+              "name": "Customer",
+              "description": "A buyer.",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.customers"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string",
+                  "description": "Work email."
+                },
+                {
+                  "name": "tier",
+                  "type": "string"
+                },
+                {
+                  "name": "",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Invoice",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.invoices"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Customer",
+              "primary_key": "other",
+              "properties": [
+                {
+                  "name": "ignored",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "description": "No name: not counted."
+            }
+          ],
+          "relationships": [
+            {
+              "name": "billed_to",
+              "from": "Invoice",
+              "to": "Customer",
+              "from_property": "customer_id",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            },
+            {
+              "name": "refers",
+              "from": "Customer",
+              "to": "Customer",
+              "from_property": "referrer",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            }
+          ],
+          "rules": [
+            {
+              "name": "overdue",
+              "description": "Unpaid past due.",
+              "entity": "Invoice",
+              "expression": "due < now()"
+            }
+          ],
+          "constraints": [
+            {
+              "name": "unique_email",
+              "entity": "Customer",
+              "kind": "unique",
+              "properties": [
+                "email"
+              ]
+            }
+          ]
+        }
+      },
+      "next": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": [
+            {
+              "name": "Customer",
+              "description": "Someone who buys.",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.customers"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string",
+                  "description": "Any email."
+                },
+                {
+                  "name": "tier",
+                  "type": "number"
+                },
+                {
+                  "name": "region",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Subscription",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.subscriptions"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                }
+              ]
+            }
+          ],
+          "relationships": [
+            {
+              "name": "refers",
+              "from": "Customer",
+              "to": "Customer",
+              "from_property": "referrer",
+              "to_property": "id",
+              "cardinality": "one_to_one"
+            }
+          ],
+          "rules": [
+            {
+              "name": "overdue",
+              "description": "Reworded.",
+              "entity": "Invoice",
+              "expression": "due < now()"
+            },
+            {
+              "name": "churn_risk",
+              "entity": "Customer",
+              "expression": "tier = 'free'"
+            }
+          ],
+          "constraints": [
+            {
+              "name": "unique_email",
+              "entity": "Customer",
+              "kind": "not_null",
+              "properties": [
+                "email"
+              ]
+            }
+          ]
+        }
+      },
+      "want": {
+        "added": [
+          {
+            "kind": "type",
+            "name": "Subscription"
+          },
+          {
+            "kind": "prop",
+            "name": "Customer.region"
+          },
+          {
+            "kind": "rule",
+            "name": "churn_risk"
+          }
+        ],
+        "changed": [
+          {
+            "kind": "prop",
+            "name": "Customer.tier"
+          },
+          {
+            "kind": "link",
+            "name": "refers"
+          },
+          {
+            "kind": "constraint",
+            "name": "unique_email"
+          }
+        ],
+        "removed": [
+          {
+            "kind": "type",
+            "name": "Invoice"
+          },
+          {
+            "kind": "link",
+            "name": "billed_to"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Definition v1 without entities can't be compared",
+      "base": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": [
+            {
+              "name": "Customer",
+              "description": "A buyer.",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.customers"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string",
+                  "description": "Work email."
+                },
+                {
+                  "name": "tier",
+                  "type": "string"
+                },
+                {
+                  "name": "",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Invoice",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.invoices"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Customer",
+              "primary_key": "other",
+              "properties": [
+                {
+                  "name": "ignored",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "description": "No name: not counted."
+            }
+          ],
+          "relationships": [
+            {
+              "name": "billed_to",
+              "from": "Invoice",
+              "to": "Customer",
+              "from_property": "customer_id",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            },
+            {
+              "name": "refers",
+              "from": "Customer",
+              "to": "Customer",
+              "from_property": "referrer",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            }
+          ],
+          "rules": [
+            {
+              "name": "overdue",
+              "description": "Unpaid past due.",
+              "entity": "Invoice",
+              "expression": "due < now()"
+            }
+          ],
+          "constraints": [
+            {
+              "name": "unique_email",
+              "entity": "Customer",
+              "kind": "unique",
+              "properties": [
+                "email"
+              ]
+            }
+          ]
+        }
+      },
+      "next": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": []
+        }
+      },
+      "want": null
+    },
+    {
+      "name": "Definition v1 that isn't an object can't be compared",
+      "base": {
+        "format": "foundry_v1",
+        "definition": []
+      },
+      "next": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": [
+            {
+              "name": "Customer",
+              "description": "A buyer.",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.customers"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string",
+                  "description": "Work email."
+                },
+                {
+                  "name": "tier",
+                  "type": "string"
+                },
+                {
+                  "name": "",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Invoice",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.invoices"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Customer",
+              "primary_key": "other",
+              "properties": [
+                {
+                  "name": "ignored",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "description": "No name: not counted."
+            }
+          ],
+          "relationships": [
+            {
+              "name": "billed_to",
+              "from": "Invoice",
+              "to": "Customer",
+              "from_property": "customer_id",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            },
+            {
+              "name": "refers",
+              "from": "Customer",
+              "to": "Customer",
+              "from_property": "referrer",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            }
+          ],
+          "rules": [
+            {
+              "name": "overdue",
+              "description": "Unpaid past due.",
+              "entity": "Invoice",
+              "expression": "due < now()"
+            }
+          ],
+          "constraints": [
+            {
+              "name": "unique_email",
+              "entity": "Customer",
+              "kind": "unique",
+              "properties": [
+                "email"
+              ]
+            }
+          ]
+        }
+      },
+      "want": null
+    },
+    {
+      "name": "versions of two formats can't be compared",
+      "base": {
+        "format": "foundry_v1",
+        "definition": {
+          "entities": [
+            {
+              "name": "Customer",
+              "description": "A buyer.",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.customers"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string",
+                  "description": "Work email."
+                },
+                {
+                  "name": "tier",
+                  "type": "string"
+                },
+                {
+                  "name": "",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Invoice",
+              "source": {
+                "connector_id": "c1",
+                "table": "public.invoices"
+              },
+              "primary_key": "id",
+              "properties": [
+                {
+                  "name": "id",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "name": "Customer",
+              "primary_key": "other",
+              "properties": [
+                {
+                  "name": "ignored",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "description": "No name: not counted."
+            }
+          ],
+          "relationships": [
+            {
+              "name": "billed_to",
+              "from": "Invoice",
+              "to": "Customer",
+              "from_property": "customer_id",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            },
+            {
+              "name": "refers",
+              "from": "Customer",
+              "to": "Customer",
+              "from_property": "referrer",
+              "to_property": "id",
+              "cardinality": "many_to_one"
+            }
+          ],
+          "rules": [
+            {
+              "name": "overdue",
+              "description": "Unpaid past due.",
+              "entity": "Invoice",
+              "expression": "due < now()"
+            }
+          ],
+          "constraints": [
+            {
+              "name": "unique_email",
+              "entity": "Customer",
+              "kind": "unique",
+              "properties": [
+                "email"
+              ]
+            }
+          ]
+        }
+      },
+      "next": {
+        "format": "agent_bundle",
+        "definition": {
+          "format": "agent_bundle",
+          "status": "done",
+          "ontology_toml": "version = \"draft\"\n\n[types.Order]\ndescription = \"A purchase.\"\nprops = { id = \"string\", eta = \"date\", total = \"number\" }\nkey = [\"id\"]\n\n[types.Warehouse]\nprops = { code = \"string\" }\nkey = [\"code\"]\n\n[types.Policy]\nprops = { threshold = \"number\" }\n\n[links.ships_from]\nfrom = \"Order\"\nto = \"Warehouse\"\ncardinality = \"one\"\n\n[links.replaces]\nfrom = \"Order\"\nto = \"Order\"\ncardinality = \"many\"\n\n[relations.near]\nsymmetric = true\n\n[rules.late]\ndescription = \"An order past its ETA.\"\ndatalog = \"late(O) :- eta(O, D), today(T), D < T.\"\n\n[rules.delayed]\ndatalog = \"delayed(O) :- late(O).\"\n\n[constraints.one_warehouse]\nseverity = \"warn\"\ndatalog = \"violation(O) :- ships_from(O, A), ships_from(O, B), A != B.\"\n",
+          "mappings_toml": "version = \"draft\"\nontology = \"draft\"\n\n[mappings.orders]\nsource = \"src_0000000000000001\"\nrow_key = [\"id\"]\n\n[mappings.orders.bind.order]\ntype = \"Order\"\nkey = { id = \"id\" }\nprops = { eta = \"eta\", total = \"total\" }\n\n[mappings.snapshots]\nsource = \"src_0000000000000002\"\nrow_key = [\"material\", \"warehouse\", \"at\"]\n\n[extractions.sop]\ndocuments = [\"set_sop\"]\nlinks = []\n\n[extractions.sop.types.Policy]\ncreate = true\nprops = [\"threshold\"]\n\n[enrichments.people]\ntype = \"Order\"\nclues = { email = \"id\" }\n"
+        }
+      },
+      "want": null
+    }
+  ]
+}
