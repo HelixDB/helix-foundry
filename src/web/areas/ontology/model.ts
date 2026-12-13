@@ -2467,6 +2467,23 @@ export const loadVersion = (l: { version?: string }) => {
 };
 
 /**
+ * The ontology's staged load still waiting: written beside the current load
+ * (writing, ready or partial) until a person makes it current or discards
+ * it. At most one is.
+ *
+ * @example
+ * stagedLoad([{ id: "l1", current: true }, { id: "l2", origin: "staged", status: "ready" }])?.id; // "l2"
+ */
+export const stagedLoad = (loads: readonly FoundryLoad[] | undefined) =>
+  loads?.find(
+    (l) =>
+      l.origin === "staged" &&
+      (l.status === "writing" ||
+        l.status === "ready" ||
+        l.status === "partial"),
+  );
+
+/**
  * What may be done to a load, by its status and whether it is current. Only
  * a load its own load job is writing (queued or running), never the current
  * one, can be cancelled.
@@ -2548,12 +2565,17 @@ export const shortDate = (iso?: string | null) => {
 
 /**
  * A load in a picker: "Current · v3" for the current one, else its version,
- * date and anything amiss ("v3 · 18 Oct · partial"); one being written or
- * deleted says how far it got.
+ * whether it is staged, its date and anything amiss ("v3 · 18 Oct ·
+ * partial", "v4 · staged · 19 Oct"); one being written or deleted says how
+ * far it got.
  */
 export function loadOptionLabel(l: FoundryLoad): string {
   if (l.current) return `Current · ${loadVersion(l)}`;
-  const parts = [loadVersion(l), shortDate(l.createdAt)].filter(Boolean);
+  const parts = [
+    loadVersion(l),
+    l.origin === "staged" ? "staged" : "",
+    shortDate(l.createdAt),
+  ].filter(Boolean);
   const live = l.jobs?.find(
     (j) => j.status === "queued" || j.status === "running",
   );

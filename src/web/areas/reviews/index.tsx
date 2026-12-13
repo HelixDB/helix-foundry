@@ -1,5 +1,6 @@
 // The review walk, the Review page's Facts tab (./page.tsx, at
-// /ontology/:ontologyId/review): the current load's open cards, as the
+// /ontology/:ontologyId/review): the current load's open cards (or, with
+// ?load=, the staged load's, read only until it is made current), as the
 // review cards index lists them (./cards-api.ts: the decisions that write
 // the most facts first, a page at a time, filtered by kind, type and
 // document), walked one card at a time (./walkthrough.tsx), each card with
@@ -18,6 +19,7 @@ import {
   useInfiniteQuery,
   useQueries,
   useQuery,
+  useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { ListChecks } from "lucide-react";
@@ -29,8 +31,11 @@ import { useReadAccess } from "../explore/graph-reader";
 import { readQueries } from "../explore/reads";
 import { useTenantReads } from "../explore/tenant-reads";
 import { useNaming } from "../explore/use-naming";
-import { ontologyQueries } from "../ontology/queries";
+import { loadVersion, stagedLoad } from "../ontology/model";
+import { ontologyQueries, setCurrentLoad } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
+import { sentence } from "../../api";
+import { useAccessCheck } from "../workspace/access-guard";
 import { adviceContext } from "./advice";
 import {
   reviewReads,
@@ -43,6 +48,7 @@ import {
   ADVICE_PAGES,
   cardQueries,
   useReviewSummary,
+  useStagedReviewSummary,
   type CardFilter,
   type CardKind,
 } from "./cards-api";
@@ -75,8 +81,16 @@ export function useReviewCards() {
     { id: o, ontology } = useOntology();
   const access = useReadAccess();
   const loads = useQuery(ontologyQueries.loads(ws, o));
-  // Only the current load is settled, so the cards are always its.
-  const load = loads.data?.loads?.find((l) => l.current);
+  const [params] = useSearchParams();
+  // The current load's cards, which are settled; with ?load= naming the
+  // staged load, its cards, read only until it is made current.
+  const staged = stagedLoad(loads.data?.loads);
+  const loadParam = params.get("load");
+  const load =
+    loadParam && staged?.id === loadParam && staged.status !== "writing"
+      ? staged
+      : loads.data?.loads?.find((l) => l.current);
+  const readOnly = !!load && !load.current;
   const loadId = load?.id ?? "";
   const scope = useMemo(() => ({ id: loadId }), [loadId]);
   const { readLater } = useTenantReads();
@@ -84,7 +98,6 @@ export function useReviewCards() {
   const reads = access === "database" && !!loadId && !!ontology.tenantId;
   // The filters, in the URL: one kind, a type and a document, which the
   // index applies, and Founder's advice, which the page does.
-  const [params] = useSearchParams();
   const kind = KINDS.find((k) => k === params.get("kind")),
     type = params.get("type") ?? "",
     doc = params.get("doc") ?? "",
@@ -303,11 +316,14 @@ export function useReviewCards() {
     loadId,
     view,
   ]);
+  // Spot checks are the current load's: a staged load draws none.
   const spot = useQuery({
     ...cardQueries.spot(ws, o, loadId),
-    enabled: reads,
+    enabled: reads && !readOnly,
   });
-  const summary = useReviewSummary().get(o);
+  const currentSummary = useReviewSummary().get(o),
+    stagedSummary = useStagedReviewSummary().get(o);
+  const summary = readOnly ? stagedSummary : currentSummary;
   const counted = summary?.loadId === loadId ? summary : undefined;
   const indexing = !!decide.data?.pages.at(-1)?.indexing || !!counted?.indexing;
   const failed: Error | null =
@@ -325,6 +341,8 @@ export function useReviewCards() {
     access,
     loads,
     load,
+    // The staged load's cards: read only until it is made current.
+    readOnly,
     naming,
     single,
     ctx,
@@ -360,9 +378,14 @@ export type ReviewCards = ReturnType<typeof useReviewCards>;
 
 /** The Review page's Facts tab: the cards `useReviewCards` read, walked. */
 export function FactsReview({ queue: q }: { queue: ReviewCards }) {
-  const { role } = useWorkspace(),
-    { id: o, ontology } = useOntology();
+  const { id: ws, role, notify } = useWorkspace(),
+    { id: o, ontology } = useOntology(),
+    qc = useQueryClient();
   const { access, loads, load, all, failed, retry } = q;
+  const [promoting, setPromoting] = useState(false),
+    [promoteError, setPromoteError] = useState("");
+  // Who would stop reading through source grants, asked before it serves.
+  const accessCheck = useAccessCheck();
   if (access !== "database")
     return (
       <EmptyState
@@ -423,6 +446,55 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
             Retry
           </Button>
         </p>
+      )}
+      {q.readOnly && (
+        <div className="rq-summary rq-staged" role="note">
+          <p>
+            <strong>Make {loadVersion(load)} current to settle these.</strong>{" "}
+            These are the staged load’s cards, read only:{" "}
+            {loads.data?.loads?.find((l) => l.current)
+              ? `${loadVersion(loads.data.loads.find((l) => l.current)!)}, the current load, keeps serving until then.`
+              : "the current load keeps serving until then."}
+          </p>
+          {canManage(role) && (
+            <Button
+              size="sm"
+              variant="primary"
+              pending={promoting}
+              onClick={() => {
+                setPromoting(true);
+                setPromoteError("");
+                accessCheck
+                  .check({
+                    loadVersion: {
+                      ontologyId: o,
+                      versionId: load.versionId || "",
+                    },
+                  })
+                  .then(async (go) => {
+                    if (!go) return;
+                    await setCurrentLoad(ws, o, load.id, true);
+                    notify(`${loadVersion(load)} is the current load`);
+                    await qc.invalidateQueries({
+                      queryKey: [ws, "ontology", o],
+                    });
+                  })
+                  .catch((e: unknown) =>
+                    setPromoteError(sentence((e as Error).message)),
+                  )
+                  .finally(() => setPromoting(false));
+              }}
+            >
+              Make {loadVersion(load)} current
+            </Button>
+          )}
+          {promoteError && (
+            <p role="alert" className="hf-form-error">
+              {promoteError}
+            </p>
+          )}
+          {accessCheck.dialog}
+        </div>
       )}
       {(q.indexing || !canManage(role)) && (
         <div className="rq-summary">

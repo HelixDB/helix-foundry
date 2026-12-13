@@ -402,6 +402,43 @@ test("every main page in both themes", async ({ page }, info) => {
   await shoot("account-menu");
   await page.keyboard.press("Escape");
 
+  // A staged load: the Load dialog's option, its row on the Loads list
+  // with its menu, and its review cards, read only.
+  await page.goto(`${O}#loads`);
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Load data" })
+    .first()
+    .click();
+  await page
+    .getByRole("checkbox", {
+      name: /Keep serving v3 until I make this current/,
+    })
+    .check();
+  await shoot("load-dialog-staged");
+  await page
+    .getByRole("dialog", { name: "Stage version 3 into contracts?" })
+    .getByRole("button", { name: "Stage", exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Loaded" }).first(),
+  ).toBeVisible({ timeout: 20_000 });
+  const staged = new URL(page.url()).pathname.split("/").pop()!;
+  await visit("loads-staged", `${O}#loads`);
+  await page
+    .getByRole("grid", { name: "Loads" })
+    .getByRole("row")
+    .filter({ has: page.locator(`a[href$="/loads/${staged}"]`) })
+    .getByRole("button", { name: "More actions for v3" })
+    .click();
+  await shoot("loads-staged-menu");
+  await page.keyboard.press("Escape");
+  await visit("review-staged", `${O}/review?load=${staged}`);
+  await expect(
+    page.getByText("Make v3 current to settle these."),
+  ).toBeVisible();
+  await shoot("review-staged");
+
   // A new workspace's onboarding, Get started: its two cards and the
   // sample's link.
   await page.context().clearCookies();

@@ -24,6 +24,7 @@ import {
   loadActions,
   loadBadge,
   loadOptionLabel,
+  stagedLoad,
   loadVersion,
   versionLayout,
   withLoad,
@@ -702,6 +703,28 @@ describe("versioned loads", () => {
     expect(chooseLoad([], undefined, "gone")).toEqual({ kind: "none" });
   });
 
+  it("finds the staged load still waiting, never one made current or gone", () => {
+    expect(stagedLoad(undefined)).toBeUndefined();
+    expect(
+      stagedLoad([
+        load({ id: "a", current: true }),
+        load({ id: "b", origin: "staged", status: "failed" }),
+        load({ id: "c", origin: "staged", status: "deleting" }),
+      ]),
+    ).toBeUndefined();
+    for (const status of ["writing", "ready", "partial"] as const)
+      expect(
+        stagedLoad([
+          load({ id: "a", current: true }),
+          load({ id: "s", origin: "staged", status }),
+        ])?.id,
+      ).toBe("s");
+    // Made current, it is the person's load.
+    expect(
+      stagedLoad([load({ id: "s", origin: "user", current: true })]),
+    ).toBeUndefined();
+  });
+
   it("labels a load in a picker and says what may be done to it", () => {
     expect(loadOptionLabel(load({ current: true }))).toBe("Current · v3");
     expect(loadVersion({ version: "foundry-v12" })).toBe("v12");
@@ -731,6 +754,15 @@ describe("versioned loads", () => {
       ),
     ).toBe("v3 · writing, 2 of 5 documents");
     expect(loadOptionLabel(load({ status: "deleting" }))).toBe("v3 · deleting");
+    expect(
+      loadOptionLabel(
+        load({
+          origin: "staged",
+          status: "ready",
+          createdAt: "2026-10-18T12:00:00Z",
+        }),
+      ),
+    ).toMatch(/^v3 · staged · .+$/);
     expect(isPickable(load({}))).toBe(true);
     expect(isPickable(load({ status: "deleting" }))).toBe(false);
     expect(loadActions(load({ current: true }))).toEqual({
