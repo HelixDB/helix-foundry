@@ -174,6 +174,90 @@ func TestGetFoundryReviewSummary(t *testing.T) {
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
+// A staged load waiting to be made current is summarised apart, so the
+// badge and nudge, which read the current loads, never count it; a
+// restricted member gets neither list.
+func TestGetFoundryReviewSummaryStaged(t *testing.T) {
+	s, db := cardService(t, nil)
+	db.summaries = foundrymodel.FoundryReviewSummaries{
+		Ontologies: []foundrymodel.FoundryReviewSummary{{OntologyID: "o", LoadID: "load-1", Open: 4}},
+		Staged:     []foundrymodel.FoundryReviewSummary{{OntologyID: "o", LoadID: "load-s", Open: 9, More: true}},
+	}
+	resp, err := s.GetFoundryReviewSummary(reviewerContext(), &foundryv1.GetFoundryReviewSummaryRequest{WorkspaceId: "workspace-a"})
+	require.NoError(t, err)
+	require.Len(t, resp.GetOntologies(), 1)
+	assert.Equal(t, "load-1", resp.GetOntologies()[0].GetLoadId())
+	require.Len(t, resp.GetStaged(), 1)
+	assert.Equal(t, "load-s", resp.GetStaged()[0].GetLoadId())
+	assert.Equal(t, int32(9), resp.GetStaged()[0].GetOpen())
+	assert.True(t, resp.GetStaged()[0].GetMore())
+
+	grantee := access.WithCaller(reviewerContext(), access.Grantee{WorkspaceID: "workspace-a", Principal: agentKey})
+	resp, err = s.GetFoundryReviewSummary(grantee, &foundryv1.GetFoundryReviewSummaryRequest{WorkspaceId: "workspace-a"})
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetStaged())
+}
+
+// load_id reads a staged load's cards, read only, once it is ready or
+// partial; any other load than the current one is refused, and a page
+// token is of the load it listed.
+func TestListFoundryReviewCardsOfAStagedLoad(t *testing.T) {
+	s, db := cardService(t, nil)
+	for i := range 60 {
+		db.cards = append(db.cards, card(i, reviewcards.KindClaim))
+	}
+	list := func(loadID, token string) (*foundryv1.ListFoundryReviewCardsResponse, error) {
+		return s.ListFoundryReviewCards(reviewerContext(), &foundryv1.ListFoundryReviewCardsRequest{WorkspaceId: "workspace-a", OntologyId: "o",
+			LoadId: loadID, PageToken: token})
+	}
+	current, err := list("", "")
+	require.NoError(t, err)
+	assert.Equal(t, "load-1", current.GetLoadId(), "empty is the current load")
+	named, err := list("load-1", "")
+	require.NoError(t, err)
+	assert.Equal(t, "load-1", named.GetLoadId(), "the current load by its id")
+
+	currentLoad := db.load
+	db.load = &foundrymodel.FoundryLoad{ID: "load-s", VersionID: "v3", Status: foundrymodel.FoundryLoadReady, Origin: foundrymodel.FoundryLoadStaged}
+	staged, err := list("load-s", "")
+	require.NoError(t, err)
+	assert.Equal(t, "load-s", staged.GetLoadId())
+	assert.Len(t, staged.GetCards(), reviewCardPage)
+	assert.True(t, strings.HasPrefix(staged.GetNextPageToken(), "load-s:"))
+	more, err := list("load-s", staged.GetNextPageToken())
+	require.NoError(t, err)
+	assert.Len(t, more.GetCards(), 10)
+	_, err = list("load-s", current.GetNextPageToken())
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a page token of the current load")
+	stagedLoad := db.load
+	db.load = currentLoad
+	_, err = list("", staged.GetNextPageToken())
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a staged load's page token, read as the current load")
+	db.load = stagedLoad
+
+	db.load.Status = foundrymodel.FoundryLoadPartial
+	_, err = list("load-s", "")
+	assert.NoError(t, err, "a partial staged load")
+	for status_, what := range map[foundrymodel.FoundryLoadStatus]string{
+		foundrymodel.FoundryLoadWriting:  "still being written",
+		foundrymodel.FoundryLoadFailed:   "failed",
+		foundrymodel.FoundryLoadDeleting: "discarded",
+	} {
+		db.load.Status = status_
+		_, err = list("load-s", "")
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), what)
+	}
+	db.load.Status, db.load.Origin = foundrymodel.FoundryLoadReady, foundrymodel.FoundryLoadByUser
+	_, err = list("load-s", "")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "another load, neither current nor staged")
+	_, err = list("load-unknown", "")
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	db.ontology.CurrentLoadID = nil
+	db.load.Origin = foundrymodel.FoundryLoadStaged
+	_, err = list("load-s", "")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "no current load")
+}
+
 // card is a listed card of doc-1: a name with a held claim on it, or one
 // of its own.
 func card(i int, kind reviewcards.Kind) *foundrymodel.FoundryReviewListedCard {

@@ -40,9 +40,10 @@ const (
 )
 
 // GetFoundryReviewSummary is what each live ontology's current load asks a
-// person to decide, read from the review cards index alone, so the badge,
-// the nudge and the job dock poll it cheaply. A restricted member, who may
-// read none of the cards, gets none.
+// person to decide, and what each staged load waiting to be made current
+// would (staged), read from the review cards index alone, so the badge, the
+// nudge and the job dock poll it cheaply. A restricted member, who may read
+// none of the cards, gets neither.
 func (s *Service) GetFoundryReviewSummary(ctx context.Context, req *foundryv1.GetFoundryReviewSummaryRequest) (*foundryv1.GetFoundryReviewSummaryResponse, error) {
 	if req.GetWorkspaceId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id is required")
@@ -55,9 +56,14 @@ func (s *Service) GetFoundryReviewSummary(ctx context.Context, req *foundryv1.Ge
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the review summary: %v", err)
 	}
+	summary := func(r foundrymodel.FoundryReviewSummary) *foundryv1.FoundryReviewSummary {
+		return &foundryv1.FoundryReviewSummary{OntologyId: r.OntologyID, LoadId: r.LoadID, Open: int32(r.Open), More: r.More, Indexing: r.Indexing}
+	}
 	for _, r := range summaries.Ontologies {
-		out.Ontologies = append(out.Ontologies, &foundryv1.FoundryReviewSummary{OntologyId: r.OntologyID, LoadId: r.LoadID, Open: int32(r.Open),
-			More: r.More, Indexing: r.Indexing})
+		out.Ontologies = append(out.Ontologies, summary(r))
+	}
+	for _, r := range summaries.Staged {
+		out.Staged = append(out.Staged, summary(r))
 	}
 	return out, nil
 }
@@ -65,15 +71,29 @@ func (s *Service) GetFoundryReviewSummary(ctx context.Context, req *foundryv1.Ge
 // currentReviewLoad is the ontology's current load whose cards a walk
 // reads: FAILED_PRECONDITION without one, or while it can't be read.
 func (s *Service) currentReviewLoad(ctx context.Context, o *foundrymodel.FoundryOntology) (*foundrymodel.FoundryLoad, error) {
+	return s.reviewLoad(ctx, o, "")
+}
+
+// reviewLoad is the load whose reviews a list reads: the current load for
+// an empty loadID, else loadID, which must be the current load or a staged
+// load waiting to be made current, and servable (FAILED_PRECONDITION
+// otherwise, and without a current load). A staged load's reviews are read
+// only: settling, spot checks and advice act on the current load.
+func (s *Service) reviewLoad(ctx context.Context, o *foundrymodel.FoundryOntology, loadID string) (*foundrymodel.FoundryLoad, error) {
 	if o.CurrentLoadID == nil {
 		return nil, status.Error(codes.FailedPrecondition, "load the ontology before reading its reviews")
 	}
-	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID)
+	if loadID == "" {
+		loadID = *o.CurrentLoadID
+	}
+	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, loadID)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "load not found")
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "get load: %v", err)
+	case load.ID != *o.CurrentLoadID && load.Origin != foundrymodel.FoundryLoadStaged:
+		return nil, status.Error(codes.FailedPrecondition, "only the current load's reviews, or a staged load's, can be read")
 	case !load.Status.Servable():
 		return nil, status.Error(codes.FailedPrecondition, "the load is not ready")
 	}
@@ -90,9 +110,10 @@ type reviewCardToken struct {
 }
 
 // ListFoundryReviewCards lists a page of the current load's open cards in
-// the walk's order, with the decisions of the names its name cards are of
-// and, on the first page, the spot checks' precision. A page token is
-// <load id>:<the last card's walk keys>, of the load still current.
+// the walk's order, or a staged load's (load_id, reviewLoad), with the
+// decisions of the names its name cards are of and, on the first page, the
+// spot checks' precision. A page token is <load id>:<the last card's walk
+// keys>, of the load read: the current load's while it is still current.
 func (s *Service) ListFoundryReviewCards(ctx context.Context, req *foundryv1.ListFoundryReviewCardsRequest) (*foundryv1.ListFoundryReviewCardsResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -126,7 +147,7 @@ func (s *Service) ListFoundryReviewCards(ctx context.Context, req *foundryv1.Lis
 	if err != nil {
 		return nil, err
 	}
-	load, err := s.currentReviewLoad(ctx, o)
+	load, err := s.reviewLoad(ctx, o, req.GetLoadId())
 	if err != nil {
 		return nil, err
 	}

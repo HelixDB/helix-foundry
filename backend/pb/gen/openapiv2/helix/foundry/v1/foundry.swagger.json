@@ -5187,6 +5187,13 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "loadId",
+            "description": "The load to read: empty for the current load, else the current load or\na staged load that is ready or partial (FAILED_PRECONDITION otherwise).\nA staged load's cards are read only: settling acts on the current load.",
+            "in": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "tags": [
@@ -5509,7 +5516,14 @@
           },
           {
             "name": "pageToken",
-            "description": "The next_page_token of a previous page, of the load still current:\nFAILED_PRECONDITION once another load became current.",
+            "description": "The next_page_token of a previous page, of the same load:\nFAILED_PRECONDITION once another load became current.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "loadId",
+            "description": "The load to read: empty for the current load, else the current load or\na staged load that is ready or partial (FAILED_PRECONDITION otherwise).\nA staged load's reviews are read only: settling acts on the current\nload.",
             "in": "query",
             "required": false,
             "type": "string"
@@ -7659,6 +7673,10 @@
         },
         "clientToken": {
           "type": "string"
+        },
+        "staged": {
+          "type": "boolean",
+          "description": "Written beside the current load, never made current by its end. Promote\nit with loads/{id}:set-current; discard it with DELETE, or :cancel while\nit is written. FAILED_PRECONDITION without a current load, or while\nanother staged load is writing, ready or partial. The same client_token\nwith staged set differently is INVALID_ARGUMENT while the load shows it."
         }
       },
       "description": "CreateFoundryLoadRequest writes an agent draft whose status is done into\nthe ontology's database as a new load, beside the loads already there. A\ndelete in progress gives way and resumes after it; FAILED_PRECONDITION while\na load or extract is live, or the month's budget is spent."
@@ -12589,7 +12607,7 @@
         },
         "origin": {
           "type": "string",
-          "description": "user, or refresh when a changed table queued it."
+          "description": "user, refresh when a changed table queued it, or staged: written beside\nthe current load and not made current yet (it becomes user once it is)."
         },
         "enrichment": {
           "$ref": "#/definitions/v1FoundryLoadEnrichment",
@@ -14227,7 +14245,7 @@
           "description": "The load's index is still first being built (no pass has indexed every\ndocument yet): open may be too low. Documents owed again later don't\nset it."
         }
       },
-      "description": "An ontology's current load and how many cards it asks to decide."
+      "description": "An ontology's current (or staged) load and how many cards it asks to\ndecide."
     },
     "v1FoundryReviewValue": {
       "type": "object",
@@ -15351,6 +15369,14 @@
             "$ref": "#/definitions/v1FoundryReviewSummary"
           },
           "description": "One per live ontology with a current load."
+        },
+        "staged": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryReviewSummary"
+          },
+          "description": "One per live ontology's staged load that is writing, ready or partial:\nits load_id is the staged load's, and one being written is indexing."
         }
       }
     },
@@ -15963,7 +15989,7 @@
       "properties": {
         "loadId": {
           "type": "string",
-          "description": "The current load the reviews are of."
+          "description": "The load the reviews are of."
         },
         "reviews": {
           "type": "array",

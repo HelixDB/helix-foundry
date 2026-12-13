@@ -11885,7 +11885,8 @@ type FoundryLoad struct {
 	// count every chunk (an ingest retried after part of it was written).
 	// Extraction changes the live records, which the graph holds, not this.
 	IngestViolations *uint64 `protobuf:"varint,11,opt,name=ingest_violations,json=ingestViolations,proto3,oneof" json:"ingest_violations,omitempty"`
-	// user, or refresh when a changed table queued it.
+	// user, refresh when a changed table queued it, or staged: written beside
+	// the current load and not made current yet (it becomes user once it is).
 	Origin string `protobuf:"bytes,12,opt,name=origin,proto3" json:"origin,omitempty"`
 	// Its People enrichment step; unset when its version enriches no one.
 	Enrichment *FoundryLoadEnrichment `protobuf:"bytes,13,opt,name=enrichment,proto3" json:"enrichment,omitempty"`
@@ -14854,7 +14855,8 @@ func (x *FoundryReviewLabel) GetDecidedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// An ontology's current load and how many cards it asks to decide.
+// An ontology's current (or staged) load and how many cards it asks to
+// decide.
 type FoundryReviewSummary struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

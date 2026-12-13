@@ -30,6 +30,9 @@ import (
 //  3. The workspace's month must have budget left.
 //  4. A live delete gives way to it; a live load or extract is
 //     FailedPrecondition.
+//  5. A staged load (req.staged) is written beside the current load and
+//     never made current by its end: it needs a current load, and no other
+//     staged load writing, ready or partial (FailedPrecondition both).
 func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
 	if req.GetClientToken() == "" || len(req.GetClientToken()) > maxClientTokenLength {
 		return nil, status.Errorf(codes.InvalidArgument, "client_token is required, at most %d characters", maxClientTokenLength)
@@ -40,10 +43,8 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 	}
 	existing, err := s.deps.DB.GetFoundryGraphJobByClientToken(ctx, o.ID, req.GetClientToken())
 	switch {
-	case err == nil && existing.VersionID != req.GetVersionId():
-		return nil, status.Error(codes.InvalidArgument, "client_token was already used for another version")
 	case err == nil:
-		return s.foundryLoadResponse(ctx, o, existing.LoadID)
+		return s.replayedFoundryLoad(ctx, o, existing, req)
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "look up load: %v", err)
 	}
@@ -72,6 +73,9 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 		ID: loadID, WorkspaceID: o.WorkspaceID, OntologyID: o.ID, VersionID: v.ID, LoadID: loadID, Kind: foundrymodel.FoundryGraphJobLoad,
 		Phase: foundrymodel.FoundryGraphJobProvisioning, ClientToken: &token,
 	}
+	if req.GetStaged() {
+		job.Origin = foundrymodel.FoundryLoadStaged
+	}
 	if userID := actor(ctx).UserID; userID != "" {
 		job.RequestedByUserID = &userID
 	}
@@ -79,16 +83,41 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 	case errors.Is(err, foundrystore.ErrConflict):
 		// The same click again won the race, or a load or extract is live.
 		raced, lookupErr := s.deps.DB.GetFoundryGraphJobByClientToken(ctx, o.ID, token)
-		if lookupErr == nil && raced.VersionID == v.ID {
-			return s.foundryLoadResponse(ctx, o, raced.LoadID)
+		if lookupErr == nil {
+			return s.replayedFoundryLoad(ctx, o, raced, req)
 		}
 		return nil, status.Error(codes.FailedPrecondition, "a load or extract of this ontology is already queued or running")
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "ontology not found")
+	case errors.As(err, new(foundrystore.FoundryLoadRefusal)):
+		return nil, foundryLoadError("queue load", err)
 	case err != nil:
 		return nil, status.Errorf(codes.Internal, "queue load: %v", err)
 	}
 	return s.foundryLoadResponse(ctx, o, loadID)
+}
+
+// replayedFoundryLoad answers a create whose client token already queued
+// job: its load, unless the request differs from what queued it, which is
+// InvalidArgument. Another version always differs; staged differs only
+// while the load still shows how it was asked for: a staged load replayed
+// without staged, or a user's load still being written replayed with it. A
+// staged load made current is a user's, so its replay with staged returns
+// it.
+func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.FoundryOntology, job *foundrymodel.FoundryGraphJob,
+	req *foundryv1.CreateFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
+	if job.VersionID != req.GetVersionId() {
+		return nil, status.Error(codes.InvalidArgument, "client_token was already used for another version")
+	}
+	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, job.LoadID)
+	if err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
+		return nil, status.Errorf(codes.Internal, "get load: %v", err)
+	}
+	if err == nil && (load.Origin == foundrymodel.FoundryLoadStaged && !req.GetStaged() ||
+		load.Origin == foundrymodel.FoundryLoadByUser && load.Status == foundrymodel.FoundryLoadWriting && req.GetStaged()) {
+		return nil, status.Error(codes.InvalidArgument, "client_token was already used for a load staged differently")
+	}
+	return s.foundryLoadResponse(ctx, o, job.LoadID)
 }
 
 // foundryLoadJobsShown is how many of a load's newest jobs it shows; its job

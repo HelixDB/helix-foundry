@@ -1911,7 +1911,8 @@ message FoundryLoad {
   // count every chunk (an ingest retried after part of it was written).
   // Extraction changes the live records, which the graph holds, not this.
   optional uint64 ingest_violations = 11;
-  // user, or refresh when a changed table queued it.
+  // user, refresh when a changed table queued it, or staged: written beside
+  // the current load and not made current yet (it becomes user once it is).
   string origin = 12;
   // Its People enrichment step; unset when its version enriches no one.
   FoundryLoadEnrichment enrichment = 13;
@@ -2659,7 +2660,8 @@ enum FoundryReviewCardKind {
   FOUNDRY_REVIEW_CARD_KIND_VALUE = 3;
 }
 
-// An ontology's current load and how many cards it asks to decide.
+// An ontology's current (or staged) load and how many cards it asks to
+// decide.
 message FoundryReviewSummary {
   string ontology_id = 1;
   string load_id = 2;
