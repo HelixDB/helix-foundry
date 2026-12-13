@@ -26,7 +26,7 @@ func (b *cancelBackend) CancelFoundryLoad(_ context.Context, req *foundryv1.Canc
 	if b.err != nil {
 		return nil, b.err
 	}
-	return &foundryv1.FoundryLoadResponse{Load: &foundryv1.FoundryLoad{Id: req.GetId(), Status: "deleting", Version: 2}}, nil
+	return &foundryv1.FoundryLoadResponse{Load: &foundryv1.FoundryLoad{Id: req.GetId(), Status: "deleting", Version: "foundry-v2"}}, nil
 }
 
 // cancel_load takes one load id on an ontology, is authorized as a write of its database, and runs
