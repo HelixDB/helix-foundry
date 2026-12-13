@@ -274,12 +274,21 @@ var httpRoutes = []httpRoute{
 			})
 			return out, "", err
 		}},
-	{method: http.MethodGet, pattern: "/v1/ontologies/{ontologyId}/questions/{questionId}", tool: HTTPGetQuestionTool, scopes: []string{HTTPScopeRead, HTTPScopeAsk},
+	{method: http.MethodGet, pattern: "/v1/ontologies/{ontologyId}/questions/{questionId}", tool: HTTPGetQuestionTool, query: []string{"include_outputs"}, scopes: []string{HTTPScopeRead, HTTPScopeAsk},
 		serve: func(q httpRequest) (any, string, error) {
+			outputs, err := q.bool("include_outputs")
+			if err != nil {
+				return nil, "", err
+			}
 			out, _, err := q.Service.GetFoundryQuestion(q.Context, q.Identity, q.call, GetFoundryQuestionInput{
-				OntologyInput: q.ontology(), QuestionID: q.r.PathValue("questionId"),
+				OntologyInput: q.ontology(), QuestionID: q.r.PathValue("questionId"), IncludeOutputs: outputs,
 			})
-			return out, q.pending(out), err
+			// A pending question's Location asks again as this did.
+			location := q.pending(out)
+			if location != "" && outputs {
+				location += "?include_outputs=true"
+			}
+			return out, location, err
 		}},
 	{method: http.MethodGet, pattern: "/v1/sources", tool: HTTPListSourcesTool, scopes: []string{HTTPScopeWrite},
 		serve: func(q httpRequest) (any, string, error) {
