@@ -1838,6 +1838,11 @@ export type ConnectionForm =
       // The Workspace user's email the service account acts as.
       subject: string;
       eventDays: string;
+      // Only these Drive folders, and every folder under them: their ids or
+      // links, one per line or comma-separated (driveFolderIds). Null reads
+      // every file the user can open; a blank list is sent as one, which
+      // the WFE refuses, never as every file.
+      folders: string | null;
     }
   | {
       kind: "databuddy";
@@ -2088,7 +2093,13 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "notion":
       return { kind, token: "" };
     case "google":
-      return { kind, serviceAccountKey: "", subject: "", eventDays: "90" };
+      return {
+        kind,
+        serviceAccountKey: "",
+        subject: "",
+        eventDays: "90",
+        folders: null,
+      };
     case "github":
       return { kind, token: "", repos: "", reviewDays: "90" };
     case "databuddy":
@@ -2392,6 +2403,9 @@ export function formFromConfig(
         ...form,
         subject: g.subject || "",
         eventDays: String(g.eventDays || 90),
+        folders: g.driveFolders
+          ? (g.driveFolders.folderIds || []).join("\n")
+          : null,
       };
     }
     case "postgres":
@@ -2618,6 +2632,45 @@ export function githubRepos(text: string): string[] {
 }
 
 /**
+ * The Drive folder ids a Google Workspace form names, in the order typed,
+ * each once: one per line or comma-separated, each a folder's id or its
+ * link (…/folders/<id>, as Drive's address bar and Share give it, or
+ * …?id=<id>). Anything else is kept as typed, for the WFE to refuse.
+ *
+ * @example
+ * driveFolderIds("https://drive.google.com/drive/u/0/folders/1AbC?usp=sharing\n1AbC, 0ADrv"); // ["1AbC", "0ADrv"]
+ */
+export function driveFolderIds(text: string): string[] {
+  const ids = text
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(
+      (entry) =>
+        /\/folders\/([\w-]+)/.exec(entry)?.[1] ??
+        /[?&]id=([\w-]+)/.exec(entry)?.[1] ??
+        entry,
+    );
+  return [...new Set(ids)];
+}
+
+/**
+ * A Google Workspace config's Drive folders from a form's: none when it
+ * reads every file, else the ids it names, even none, which the WFE
+ * refuses rather than reading every file.
+ *
+ * @example
+ * driveFolders(null); // {}
+ * driveFolders("1AbC"); // { driveFolders: { folderIds: ["1AbC"] } }
+ */
+export function driveFolders(folders: string | null): {
+  driveFolders?: { folderIds: string[] };
+} {
+  return folders === null
+    ? {}
+    : { driveFolders: { folderIds: driveFolderIds(folders) } };
+}
+
+/**
  * The website ids a Databuddy form names, in the order typed: one per line
  * or comma-separated. The WFE drops repeats.
  *
@@ -2806,6 +2859,7 @@ export function toConfig(
           serviceAccountKey: form.serviceAccountKey.trim(),
           subject: form.subject.trim(),
           eventDays: Number(form.eventDays) || 0,
+          ...driveFolders(form.folders),
         },
       };
     case "atlassian":
@@ -3102,8 +3156,9 @@ export function toConfig(
  * a sign-in or to change a signed-in connector: what the provider's
  * sign-in can't stand for. GitHub's repositories and review history,
  * Slack's history, PostHog's project and event history (US Cloud only: EU
- * Cloud and self-hosted keep their key), Google's event history (it reads as the
- * person who signs in, with no service account or subject); nothing for
+ * Cloud and self-hosted keep their key), Google's event history and Drive
+ * folders (it reads as the person who signs in, with no service account or
+ * subject); nothing for
  * Linear, Notion, Cal.com, Stripe, Attio and HubSpot. Undefined for a kind
  * that can't.
  *
@@ -3137,7 +3192,12 @@ export function signInConfig(
           }
         : undefined;
     case "google":
-      return { google: { eventDays: Number(form.eventDays) || 0 } };
+      return {
+        google: {
+          eventDays: Number(form.eventDays) || 0,
+          ...driveFolders(form.folders),
+        },
+      };
     case "linear":
       return { linear: {} };
     case "notion":

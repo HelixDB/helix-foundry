@@ -963,6 +963,38 @@ func TestGoogleConnectorConfig(t *testing.T) {
 	if _, err := configToProto("google", json.RawMessage(`{"subject":1}`)); err == nil {
 		t.Fatal("configToProto read settings Prepare never stores")
 	}
+	// A folder scope is stored trimmed, each folder once; set but empty, it
+	// is refused, never read as every folder.
+	t.Run("drive folders", func(t *testing.T) {
+		scoped := func(ids ...string) *foundryv1.ConnectorConfig {
+			c := config(string(key), "ada@acme.com", 30)
+			c.GetGoogle().DriveFolders = &foundryv1.GoogleDriveFolders{FolderIds: ids}
+			return c
+		}
+		kind, src, _, err := sourceFromProto(catalog, scoped(" f1 ", "f2", "f1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, err := kind.Prepare(src)
+		if want := `{"subject":"ada@acme.com","event_days":30,"drive_folders":{"folder_ids":["f1","f2"]}}`; err != nil || string(settings) != want {
+			t.Fatalf("prepare = (%s, %v), want %s", settings, err, want)
+		}
+		got, err := configToProto("google", settings)
+		want := scoped("f1", "f2")
+		want.GetGoogle().ServiceAccountKey = ""
+		if err != nil || !proto.Equal(got, want) {
+			t.Fatalf("config = (%v, %v)", got, err)
+		}
+		for _, ids := range [][]string{nil, {}, {" "}} {
+			kind, src, _, err := sourceFromProto(catalog, scoped(ids...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := kind.Prepare(src); err == nil {
+				t.Errorf("Prepare took an empty folder scope %q", ids)
+			}
+		}
+	})
 }
 
 // A source's reason follows the object's name; SaaS objects have none.

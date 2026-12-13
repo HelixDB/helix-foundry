@@ -6,7 +6,11 @@ import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
 import { layout, type Listed } from "../../mock/routes/data-files";
-import { documentStreams, keyHint } from "../../mock/routes/data-sources";
+import {
+  documentStreams,
+  keyHint,
+  syncTables,
+} from "../../mock/routes/data-sources";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Data routes behave as the WFE's connector and sync RPCs
@@ -1636,6 +1640,61 @@ describe("testing and creating", () => {
       status: 400,
       message:
         "Google has no user nobody@example.com, or the service account may not act as them; check the email",
+    });
+    // Drive folders, as google.go takes them: never empty, Drive ids only,
+    // at most 50; a folder the user can't read fails the test, saying which.
+    const folders = (folderIds: string[] | undefined) =>
+      test({
+        google: {
+          serviceAccountKey: googleKey(),
+          subject,
+          driveFolders: folderIds ? { folderIds } : {},
+        },
+      }).message;
+    for (const ids of [undefined, [], [" "]])
+      expect(folders(ids)).toBe(
+        ids?.length
+          ? 'a Drive folder is named by its id, the part of its link after /folders/: "" is not one'
+          : "choose at least one Drive folder, or leave the folders out to read every file the user can open",
+      );
+    expect(folders(["https://drive.google.com/drive/folders/1AbC"])).toBe(
+      'a Drive folder is named by its id, the part of its link after /folders/: "https://drive.google.com/drive/folders/1AbC" is not one',
+    );
+    expect(folders(Array.from({ length: 51 }, (_, i) => `f${i}`))).toBe(
+      "choose at most 50 Drive folders",
+    );
+    expect(folders(["1AbC", "1deniedXyz"])).toBe(
+      "this service account cannot read Drive folder 1deniedXyz as ada@example.com; check its id and that it is shared with them",
+    );
+    // A sync reads on without it: a folder gone since the test fails
+    // neither Drive's other folders nor Calendar and the Directory.
+    const synced = syncTables({
+      kind: "google",
+      settings: {
+        google: {
+          serviceAccountKey: "",
+          subject,
+          driveFolders: { folderIds: ["1AbC", "1deniedXyz"] },
+        },
+      },
+      secret: googleKey(),
+      workspaceId: "ws_acme",
+    });
+    expect("error" in synced ? synced.error : "").toBe("");
+    // Trimmed, each once, and given back.
+    const scoped = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          google: {
+            serviceAccountKey: googleKey(),
+            subject,
+            driveFolders: { folderIds: [" 1AbC ", "0ADrv", "1AbC"] },
+          },
+        },
+      }),
+    );
+    expect(scoped.config.google.driveFolders).toEqual({
+      folderIds: ["1AbC", "0ADrv"],
     });
   });
 

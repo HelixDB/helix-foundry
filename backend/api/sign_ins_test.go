@@ -1209,7 +1209,8 @@ func jsonEqual(t *testing.T, got json.RawMessage, want string) bool {
 }
 
 // Only the member whose access a signed-in connector reads with widens what
-// it reads: GitHub's repositories, PostHog's project and region. Every other
+// it reads: GitHub's repositories, PostHog's project and region, Google's
+// Drive folders. Every other
 // kind reads all its account can, whatever its settings.
 func TestSignedInWidening(t *testing.T) {
 	for _, tc := range []struct {
@@ -1226,6 +1227,11 @@ func TestSignedInWidening(t *testing.T) {
 		{"posthog", `{"region":"us","project_id":"1"}`, `{"region":"us"}`, true},
 		{"slack", `{"history_days":30}`, `{"history_days":365}`, false},
 		{"google", `{"event_days":30}`, `{"event_days":365}`, false},
+		{"google", `{"drive_folders":{"folder_ids":["f1","f2"]}}`, `{"drive_folders":{"folder_ids":["f2"]}}`, false},
+		{"google", `{}`, `{"drive_folders":{"folder_ids":["f1"]}}`, false},
+		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `{"drive_folders":{"folder_ids":["f1","f3"]}}`, true},
+		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `{}`, true},
+		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `[]`, true},
 		{"linear", `{}`, `{}`, false},
 	} {
 		if got := widening(tc.kind, json.RawMessage(tc.was), json.RawMessage(tc.now)) != ""; got != tc.widens {

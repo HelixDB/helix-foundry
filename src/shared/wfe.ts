@@ -727,6 +727,14 @@ export type GoogleWorkspaceConnectorConfig = {
   subject?: string;
   // Days of past calendar events to keep, 1 to 365; 0 means 90.
   eventDays?: number;
+  // The Drive folders whose files (and the Docs, transcripts and PDFs among
+  // them) are read, with every folder under them; unset reads every file
+  // the user can open. Set, it names 1 to 50: empty is refused.
+  driveFolders?: GoogleDriveFolders;
+};
+/** v1GoogleDriveFolders: Drive folder ids, a shared drive's id being its top folder's. */
+export type GoogleDriveFolders = {
+  folderIds?: string[];
 };
 /** v1DatabuddyConnectorConfig: a Databuddy API key (dbdy_…) with the read:data scope. */
 export type DatabuddyConnectorConfig = {

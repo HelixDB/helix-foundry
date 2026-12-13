@@ -174,7 +174,8 @@ export function useSignInStart() {
 /**
  * The settings a sign-in was started with, as its form shows them: the
  * name, then the kind's own (GitHub's repositories and review history,
- * Slack's history, PostHog's project and events, Google's events).
+ * Slack's history, PostHog's project and events, Google's events and Drive
+ * folders).
  */
 function signInSettings(s: ConnectorSignIn) {
   const c = s.config,
@@ -211,10 +212,18 @@ function signInSettings(s: ConnectorSignIn) {
       },
     );
   if ("google" in c)
-    items.push({
-      label: "Event history",
-      value: plural(c.google.eventDays || 90, "day"),
-    });
+    items.push(
+      {
+        label: "Event history",
+        value: plural(c.google.eventDays || 90, "day"),
+      },
+      {
+        label: "Drive folders",
+        value: c.google.driveFolders
+          ? (c.google.driveFolders.folderIds || []).join(", ")
+          : "Every folder you can open",
+      },
+    );
   return items;
 }
 

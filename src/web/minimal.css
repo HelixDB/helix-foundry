@@ -1499,8 +1499,14 @@ td {
   border-bottom: 1px solid var(--hf-border);
   padding: 9px 0;
 }
+/* An option's box sits on its name's line, not in the middle of the name and
+   the lines that describe it. */
 .selection-row .checkbox {
   margin: 0;
+  align-items: flex-start;
+}
+.selection-row .checkbox > input {
+  margin-top: calc((1lh - 16px) / 2);
 }
 .selection-row small {
   display: block;
