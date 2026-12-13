@@ -21,6 +21,7 @@ import type {
   BigQueryConnectorConfig,
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
+  ConvexConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -216,6 +217,7 @@ export const kinds: MockKind[] = [
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "hubspot", displayName: "HubSpot", requiresPro: false },
+  { name: "convex", displayName: "Convex", requiresPro: true },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -7152,6 +7154,182 @@ function serviceAccount(
   }
 }
 
+// ---------------------------------------------------------------- Convex
+
+// A Convex deployment's app (convex.go): users, the channels they post in
+// and their messages, each keyed by _id, typed by Convex's table shapes
+// (v.id() fields link to their table), beside a component's table.
+const convexTables: {
+  name: string;
+  columns: ConnectorColumn[];
+  links: Record<string, string>;
+  rows: number;
+}[] = [
+  {
+    name: "channels",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "name", type: "string" },
+      { name: "private", type: "boolean" },
+    ],
+    links: {},
+    rows: 18,
+  },
+  {
+    name: "messages",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "author", type: "id" },
+      { name: "body", type: "string" },
+      { name: "channel", type: "id" },
+      { name: "reactions", type: "object", nullable: true },
+    ],
+    links: { author: "users", channel: "channels" },
+    rows: 9830,
+  },
+  {
+    name: "users",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "email", type: "string" },
+      { name: "name", type: "string" },
+      { name: "plan", type: "string", nullable: true },
+      { name: "seats", type: "int64" },
+    ],
+    links: {},
+    rows: 412,
+  },
+];
+
+// A later sync's change page (Convex's data sync from the stored cursor):
+// it truncates messages, which an import replaced, so messages is read
+// again in full, and deletes a user.
+const convexChangePage: Record<string, number> = { messages: 9612, users: 411 };
+
+// convex.go's Prepare: an https deployment origin (a bare host taken as
+// https, never the .convex.site HTTP actions host), a deploy key with no
+// space or control character, which, naming a deployment (prod:<name>|… or
+// dev:<name>|…), must name a Convex Cloud URL's, and the tables trimmed.
+function prepareConvex(
+  raw: ConvexConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const example =
+    "enter the deployment's URL, such as https://happy-otter-123.convex.cloud";
+  let text = String(raw.deploymentUrl || "").trim();
+  if (!text) return invalid(example);
+  if (!text.includes("://")) text = "https://" + text;
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    return invalid(example);
+  }
+  if (
+    !u.hostname ||
+    u.username ||
+    u.password ||
+    u.search ||
+    u.hash ||
+    u.pathname.replace(/\//g, "")
+  )
+    return invalid(example);
+  if (u.protocol !== "https:")
+    return invalid(
+      "Helix sends the deploy key over HTTPS only: enter the deployment's https:// URL",
+    );
+  const host = u.host.toLowerCase();
+  if (u.hostname.toLowerCase().endsWith(".convex.site"))
+    return invalid(
+      "enter the deployment's URL, which ends in .convex.cloud (on its Settings page), not its HTTP actions URL (.convex.site)",
+    );
+  const key = String(raw.apiKey || "").trim();
+  if (!key || key.length > 4096 || /[\s\p{Cc}]/u.test(key))
+    return invalid(
+      "enter a deploy key with the deployment:data:view permission, from the Deploy keys of the deployment's Settings",
+    );
+  const named = /^(?:prod|dev):([^:|]+)\|/.exec(key)?.[1];
+  if (named && host.endsWith(".convex.cloud")) {
+    const deployment = host.slice(0, -".convex.cloud".length);
+    if (deployment !== named)
+      return invalid(
+        `this deploy key is for deployment ${named}, not ${deployment}; make one in ${deployment}'s settings`,
+      );
+  }
+  const tables = [
+    ...new Set((raw.tables || []).map((t) => t.trim()).filter(Boolean)),
+  ];
+  return {
+    kind: "convex",
+    settings: {
+      convex: {
+        deploymentUrl: "https://" + host,
+        ...(tables.length ? { tables } : {}),
+      },
+    },
+    secret: key,
+    workspaceId,
+  };
+}
+
+// convex.go's Discover, in its words: a private deployment is refused
+// before the key is sent; a key containing "bad" is rejected, one
+// containing "free" is on a Convex team without the Pro plan (no streaming
+// export), and one containing "noread" lacks deployment:data:view. The
+// component's table and a chosen table the deployment lacks are
+// unavailable.
+function discoverConvex(
+  s: ConvexConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const url = s.deploymentUrl || "",
+    host = new URL(url).hostname;
+  if (PRIVATE_HOST.test(host))
+    return invalid(
+      `${url} is not on the public internet; Helix can only reach public deployments`,
+    );
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        `Convex rejected the deploy key (The provided deploy key was invalid for deployment '${host.split(".")[0]}'.); make a new one under Deploy keys in the deployment's Settings`,
+      ),
+      rejected: true,
+    };
+  if (secret.includes("free"))
+    return refused(
+      "Convex offers streaming export, which Helix reads through, on its Pro plan only (Streaming export is not available on your current subscription. See https://www.convex.dev/plans to upgrade.); upgrade the team under Team settings › Billing in the Convex dashboard",
+    );
+  if (secret.includes("noread"))
+    return refused(
+      "the deploy key may not read the deployment's data (You do not have permission to perform this operation (deployment:data:view).); make one with the deployment:data:view permission",
+    );
+  const unavailable = [
+    "rateLimiter/rateLimits: a table of the rateLimiter component; Helix reads the app's own tables",
+  ];
+  for (const t of s.tables || [])
+    if (!convexTables.some((x) => x.name === t))
+      unavailable.push(
+        `${t}: the deployment has no table ${t}; choose the tables again`,
+      );
+  return {
+    tables: convexTables.map((t) => ({
+      name: t.name,
+      columns: t.columns,
+      primaryKey: ["_id"],
+      foreignKeys: Object.entries(t.links).map(([column, table]) => ({
+        column,
+        referencedTable: table,
+        referencedColumn: "_id",
+      })),
+      estimatedRows: String(t.rows),
+    })),
+    unavailable,
+  };
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -7886,6 +8064,8 @@ export function prepare(
       return prepareDatabricks(raw, workspaceId);
     case "mongodb":
       return prepareMongoDB(raw, workspaceId);
+    case "convex":
+      return prepareConvex(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -8166,6 +8346,10 @@ export function discover(
         },
       },
     };
+  }
+  if ("convex" in s) {
+    const d = discoverConvex(s.convex, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
   if (db) {
@@ -8541,6 +8725,14 @@ export function hint(src: Source) {
       : keyHint(src.secret, 0);
   if (src.kind === "mongodb")
     return src.secret ? "password set" : "no password";
+  // What a deploy key says before its "|" (its type and deployment) and
+  // its last four characters, as convex.go's Hint.
+  if (src.kind === "convex") {
+    const bar = src.secret.indexOf("|");
+    return bar >= 0 && src.secret.length - bar - 1 >= 8
+      ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
+      : keyHint(src.secret, 0);
+  }
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
@@ -8638,6 +8830,7 @@ export function syncTables(
           "bigquery",
           "clickhouse",
           "mongodb",
+          "convex",
           "powerbi",
         ] as const
       )
@@ -8695,6 +8888,7 @@ export function syncTables(
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),
+          convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day
@@ -8723,17 +8917,19 @@ export function syncTables(
                 ? { teams: 1, team_members: 4, channels: 2, channel_members: 0 }
                 : {}),
             }
-          : "google" in s && s.google.driveFolders
-            ? {
-                // The kept folders and the Docs, transcripts and PDFs in them.
-                files: [
-                  ...Object.keys(googleFolders),
-                  ...googleDocs.map((d) => d.folder),
-                  ...googleTranscripts.map((t) => t.folder),
-                  ...googlePdfs.map((p) => p.folder),
-                ].filter(googleKeeps(s.google)).length,
-              }
-            : {};
+          : "convex" in s && held.tables.size
+            ? convexChangePage
+            : "google" in s && s.google.driveFolders
+              ? {
+                  // The kept folders and the Docs, transcripts and PDFs in them.
+                  files: [
+                    ...Object.keys(googleFolders),
+                    ...googleDocs.map((d) => d.folder),
+                    ...googleTranscripts.map((t) => t.folder),
+                    ...googlePdfs.map((p) => p.folder),
+                  ].filter(googleKeeps(s.google)).length,
+                }
+              : {};
   const written = (found.discovery.tables || [])
     .filter((t) => !chosen || chosen.has(t.name))
     .map((t) => {

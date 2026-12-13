@@ -1799,6 +1799,63 @@ test("connects MongoDB from a connection string, keeping its password apart", as
   for (const body of bodies) expect(body).not.toContain("e2eMongoSecret");
 });
 
+test("connects a Convex deployment with a deploy key and the tables chosen", async ({
+  page,
+}) => {
+  // Built here, never written whole.
+  const key = (word: string) =>
+    ["prod:happy-otter-123", `eyJ${word}0b2tlbiI6ImFiYyJ94f2a`].join("|");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Convex");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Convex" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Pro plan only");
+  await expect(guide).toContainText("deployment:data:view");
+  await expect(
+    guide.getByRole("link", { name: "streaming export" }),
+  ).toHaveAttribute(
+    "href",
+    "https://docs.convex.dev/production/integrations/streaming-import-export",
+  );
+  await expect(form).toContainText(
+    "Foundry reads through Convex’s streaming export, which Convex Cloud offers on its Pro plan",
+  );
+  await form
+    .getByLabel("Deployment URL", { exact: true })
+    .fill("happy-otter-123.convex.cloud");
+  const deployKey = form.getByLabel("Deploy key", { exact: true });
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await deployKey.fill(key("free"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText("on its Pro plan only");
+  await deployKey.fill(key("e2eConvexSecret"));
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "rateLimiter/rateLimits: a table of the rateLimiter component; Helix reads the app's own tables",
+  ]);
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^messages/ }).check();
+  await form.getByRole("checkbox", { name: /^users/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 2 tables" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "happy-otter-123 (Convex)" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("happy-otter-123.convex.cloud");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("messages, users")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eConvexSecret");
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {
@@ -2628,6 +2685,7 @@ test("lists connections by category, with the kinds to add under them", async ({
     "BigQuery",
     "Amazon Redshift",
     "ClickHouse",
+    "Convex",
     "Supabase",
     "Neon",
     "Amazon RDS and Aurora",
