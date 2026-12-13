@@ -309,7 +309,9 @@ test("cancels a load being written; the current load keeps serving", async ({
   await expect(confirm).toContainText(
     "v3, the current load, keeps serving reads.",
   );
-  await page.screenshot({ path: "test-results/cancel-load/callout-dialog.png" });
+  await page.screenshot({
+    path: "test-results/cancel-load/callout-dialog.png",
+  });
   await confirm.getByRole("button", { name: "Keep loading" }).click();
   await expect(confirm).toHaveCount(0);
 

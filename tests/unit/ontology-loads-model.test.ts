@@ -758,9 +758,9 @@ describe("versioned loads", () => {
       retryDelete: false,
       cancel: true,
     });
-    expect(
-      loadActions(load({ status: "writing", current: true })).cancel,
-    ).toBe(false);
+    expect(loadActions(load({ status: "writing", current: true })).cancel).toBe(
+      false,
+    );
     expect(loadActions(load({ status: "deleting" })).cancel).toBe(false);
     expect(loadActions(load({ status: "delete_failed" }))).toEqual({
       setCurrent: false,
