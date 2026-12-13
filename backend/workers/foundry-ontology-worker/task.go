@@ -564,8 +564,22 @@ func sampleDraft(gen *model.OntologyGeneration) (ontologygen.Result, error) {
 // parent version's scope and the sets its revised routes name (storing the
 // version keeps the live ones of the workspace). A first draft
 // (LoadWhenReady) comes with its load (firstDraftLoad).
-func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, result ontologygen.Result, err error, stopping bool) model.OntologyGenerationOutcome {
-	usage := model.OntologyGenerationOutcome{
+func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, result ontologygen.Result, err error, stopping bool) (usage model.OntologyGenerationOutcome) {
+	// The store keeps where to resume exactly with a turn's state
+	// (FinishOntologyGeneration refuses anything else), so an outcome that
+	// holds no state says nowhere to resume: a failure above all, though its
+	// turn stopped short with a draft that then failed (too large to store,
+	// or unreadable). Refused, it would be recorded nowhere: the lease would
+	// run out and the generation run, and spend, again. A retry keeps the
+	// state the generation already holds.
+	defer func() {
+		if usage.State == nil && usage.Progress != nil && usage.Progress.Resume != nil {
+			p := *usage.Progress
+			p.Resume = nil
+			usage.Progress = &p
+		}
+	}()
+	usage = model.OntologyGenerationOutcome{
 		Model: result.Model, ModelProvider: result.ModelProvider, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		Progress: result.Progress,
 	}

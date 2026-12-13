@@ -2,6 +2,7 @@ package foundryontologyworker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -817,11 +818,33 @@ func TestFoundryOntologyWorkerContinues(t *testing.T) {
 	state := []byte(`{"draft":{"rev":4}}`)
 	stopped := &model.OntologyGenerationProgress{Phase: model.GenerationWriting, Steps: 199, MaxSteps: 200, Continues: 1, MaxContinues: 2,
 		Stopped: model.GenerationStopWall, Resume: &model.OntologyGenerationResume{DraftRev: 4, Steps: 199}}
+	// A failure holds no state, so it says nowhere to resume (the store
+	// refuses Resume without State), whatever its turn's progress said.
+	failedWithout := func(got model.OntologyGenerationOutcome) bool {
+		return got.State == nil && got.Progress != nil && got.Progress.Resume == nil && got.Progress.Stopped == model.GenerationStopWall &&
+			stopped.Resume != nil
+	}
 	for name, tc := range map[string]struct {
-		result ontologygen.Result
-		err    error
-		check  func(model.OntologyGenerationOutcome) bool
+		result   ontologygen.Result
+		err      error
+		attempts int
+		check    func(model.OntologyGenerationOutcome) bool
 	}{
+		"a stopped-early draft too large to store fails without where to resume": {
+			result: ontologygen.Result{Format: model.OntologyFormatAgentBundle, State: state, Progress: stopped},
+			err:    &ontologygen.Failure{Message: "the ontology agent's draft is 4000 KiB; Helix stores drafts of up to 3 MiB", Permanent: true},
+			check: func(got model.OntologyGenerationOutcome) bool {
+				return got.Status == model.OntologyGenerationFailed && got.RetryAt == nil && failedWithout(got)
+			},
+		},
+		"an unreadable stopped-early draft is retried without where to resume": {
+			result:   ontologygen.Result{Format: model.OntologyFormatAgentBundle, State: state, Progress: stopped},
+			err:      errors.New("read agent draft: unexpected end of JSON input"),
+			attempts: 1,
+			check: func(got model.OntologyGenerationOutcome) bool {
+				return got.Status == "" && got.RetryAt != nil && failedWithout(got)
+			},
+		},
 		"a turn that stopped short continues": {
 			result: ontologygen.Result{State: state, Progress: stopped, ContinueAfter: time.Minute, InputTokens: 900},
 			check: func(got model.OntologyGenerationOutcome) bool {
@@ -845,7 +868,7 @@ func TestFoundryOntologyWorkerContinues(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 3})
+			q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: cmp.Or(tc.attempts, 3)})
 			newTask(q, func(context.Context, *model.OntologyGeneration) (ontologygen.Result, error) { return tc.result, tc.err }).
 				settle(context.Background())
 			if got := q.outcomes["g1"]; !tc.check(got) {
