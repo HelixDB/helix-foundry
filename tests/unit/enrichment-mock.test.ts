@@ -1170,6 +1170,31 @@ describe("a load that enriches", () => {
     ]);
   });
 
+  it("keeps a clean load to roll back to, never one holding withdrawn profiles", async () => {
+    const clean = await load("ver_sales_2", "r0");
+    expect(clean).toMatchObject({ status: "ready", current: true });
+    await allow();
+    const first = await load("ver_sales_2", "a");
+    expect(first.enrichment!.applied).toBe("4");
+    const second = await load("ver_sales_2", "b");
+    expect(second).toMatchObject({ status: "ready", current: true });
+    expect(second.enrichment!.applied).not.toBe("0");
+    Object.assign(config, { loadOutcome: "fail" });
+    for (const token of ["f1", "f2"])
+      expect((await load("ver_sales_2", token)).status).toBe("failed");
+    // The purge's load fails too, so the current load still holds them and
+    // retention runs with six loads to keep five of.
+    await off();
+    const purge = (await call("GET", `${O}/loads`)).body.loads[0];
+    expect(purge.status).toBe("writing");
+    expect((await settle(purge.id)).status).toBe("failed");
+    expect(await loadOf(second.id)).toMatchObject({ current: true });
+    expect((await loadOf(clean.id))?.status).toBe("ready");
+    expect((await loadOf(first.id))?.status).toBe("deleting");
+    const back = await call("POST", `${O}/loads/${clean.id}:set-current`, {});
+    expect(back.status).toBe(200);
+  });
+
   it("doesn't purge an ontology none of whose loads applied profiles", async () => {
     await allow();
     await load("ver_sales_1");
