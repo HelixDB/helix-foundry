@@ -127,6 +127,7 @@ var methods = map[string]check{
 	foundry("SetCurrentFoundryLoad"): checkOntology,
 	foundry("ReadFoundryGraph"):      checkOntology,
 	foundry("DeleteFoundryLoad"):     checkOntology,
+	foundry("CancelFoundryLoad"):     checkOntology,
 
 	foundry("AskFoundryQuestion"):        checkOntology,
 	foundry("ListFoundryQuestions"):      checkOntology,

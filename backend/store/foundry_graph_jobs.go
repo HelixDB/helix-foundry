@@ -118,19 +118,36 @@ WHERE workspace_id=? AND created_at >= ?`, workspaceID, since.UTC()).Scan(&micro
 	return micros, err
 }
 
-// ClaimFoundryGraphJob leases the oldest due job to workerID: a queued one
-// whose retry time has come, or a running one whose lease expired. Nil means
-// none is due.
-func (s *mysqlDB) ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error) {
-	return claimLease(ctx, s.root, "foundry graph job", "foundry_load_jobs", workerID, lease, func(tx *sql.Tx) (*model.FoundryGraphJob, string, error) {
-		// A user's job goes before a refresh's, an apply being one, so a refresh
-		// never delays a load someone waits for by more than the job running. The
-		// subquery takes no lock: a locking clause locks only the outer query's rows.
-		job, err := scanFoundryGraphJob(tx.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+`
+// foundryRefreshAging is how long a refresh's job (an apply, or the load job
+// of a load a refresh started) gives way to users' jobs. Counted from
+// created_at: every retry moves next_attempt_at.
+const foundryRefreshAging = 15 * time.Minute
+
+// foundryGraphJobClaim selects the job a claim leases, given
+// foundryRefreshAging in microseconds. Jobs go in the order they became due
+// (next_attempt_at), so a retried or merged job goes behind those due before
+// it, except that a refresh's job ranks as due no sooner than
+// foundryRefreshAging after it was queued. So a refresh queued under
+// foundryRefreshAging ago yields to every job users queue meanwhile, and
+// after that waits only for the jobs due before it, at most one live job an
+// ontology: a chain of users' jobs can't hold it back for good. Extracts and
+// resends into a refresh's load are users' work, as is anything else. The
+// subquery takes no lock: a locking clause locks only the outer query's rows.
+const foundryGraphJobClaim = "SELECT " + foundryGraphJobColumns + `
 FROM foundry_load_jobs j
 WHERE (status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6))
-ORDER BY j.kind = 'apply' OR (SELECT l.origin = 'refresh' FROM foundry_loads l WHERE l.id = j.load_id), next_attempt_at, id
-LIMIT 1 FOR UPDATE SKIP LOCKED`))
+ORDER BY IF(j.kind = 'apply'
+      OR j.kind = 'load' AND EXISTS (SELECT 1 FROM foundry_loads l WHERE l.id = j.load_id AND l.origin = 'refresh'),
+    GREATEST(j.next_attempt_at, j.created_at + INTERVAL ? MICROSECOND), j.next_attempt_at),
+  j.id
+LIMIT 1 FOR UPDATE SKIP LOCKED`
+
+// ClaimFoundryGraphJob leases the first due job (foundryGraphJobClaim) to
+// workerID: a queued one whose retry time has come, or a running one whose
+// lease expired. Nil means none is due.
+func (s *mysqlDB) ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error) {
+	return claimLease(ctx, s.root, "foundry graph job", "foundry_load_jobs", workerID, lease, func(tx *sql.Tx) (*model.FoundryGraphJob, string, error) {
+		job, err := scanFoundryGraphJob(tx.QueryRowContext(ctx, foundryGraphJobClaim, foundryRefreshAging.Microseconds()))
 		if err != nil {
 			return nil, "", err
 		}

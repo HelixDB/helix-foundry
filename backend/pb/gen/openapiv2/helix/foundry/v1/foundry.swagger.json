@@ -4676,6 +4676,56 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:cancel": {
+      "post": {
+        "operationId": "FoundryService_CancelFoundryLoad",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryLoadResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCancelFoundryLoadBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:set-current": {
       "post": {
         "operationId": "FoundryService_SetCurrentFoundryLoad",
@@ -7462,6 +7512,10 @@
       "type": "object",
       "description": "CancelFoundryAutomationRunRequest ends a live run cancelled, with the step\nit was running: the automation's owner, or an owner or admin. A run that\nended otherwise is FAILED_PRECONDITION, reason FOUNDRY_AUTOMATION_RUN_ENDED."
     },
+    "FoundryServiceCancelFoundryLoadBody": {
+      "type": "object",
+      "description": "CancelFoundryLoadRequest stops a load a job is writing (its load job\nqueued or running) and deletes what it wrote so far in the background; it\nis deleting until then, and never becomes current. The current load and\nthe current version stay as they are. Cancelling it again while it is\nbeing deleted returns it; the current load, a load no job is writing, or\none being deleted that wasn't cancelled is FAILED_PRECONDITION."
+    },
     "FoundryServiceCancelFoundryQuestionBody": {
       "type": "object",
       "description": "CancelFoundryQuestionRequest ends a queued or running question; a running\none is charged what it reserved. One that ended otherwise is\nFAILED_PRECONDITION."
@@ -8417,7 +8471,7 @@
         "NULL_VALUE"
       ],
       "default": "NULL_VALUE",
-      "description": "Represents a JSON `null`.\n\n`NullValue` is a sentinel, using an enum with only one value to represent\nthe null value for the `Value` type union.\n\nA field of type `NullValue` with any value other than `0` is considered\ninvalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`\nset as a JSON `null` regardless of the integer value, and so will round trip\nto a `0` value.\n\n - NULL_VALUE: Null value."
+      "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
     },
     "rpcStatus": {
       "type": "object",
@@ -8947,6 +9001,9 @@
         },
         "hubspot": {
           "$ref": "#/definitions/v1HubSpotConnectorConfig"
+        },
+        "convex": {
+          "$ref": "#/definitions/v1ConvexConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9007,7 +9064,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
         },
         "displayName": {
           "type": "string"
@@ -9374,6 +9431,27 @@
         }
       },
       "description": "ConnectorTableChange is one sync's change to one table."
+    },
+    "v1ConvexConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "deploymentUrl": {
+          "type": "string",
+          "description": "The deployment's URL, https://\u003cname\u003e.convex.cloud, or a self-hosted\ndeployment's public HTTPS origin."
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "A deploy key with the deployment:data:view permission, made under\nDeploy keys in the deployment's Settings; write-only."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync; empty means every table."
+        }
+      },
+      "description": "ConvexConnectorConfig reads the tables of a Convex deployment's app (its\nroot component), on Convex Cloud or self-hosted, through Convex's Data\nSync API (streaming export, which Convex Cloud offers on its Pro plan):\neach table keyed by _id, its columns the shape Convex keeps of its\ndocuments. Plans that follow changes read only what changed since the\nlast sync, deletes included, from the stream's cursor."
     },
     "v1CreateFoundryDocumentResponse": {
       "type": "object",

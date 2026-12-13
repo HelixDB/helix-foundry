@@ -2440,6 +2440,90 @@ describe("mock documents and loads", () => {
     expect((await call("GET", `${O}/loads/${a}`)).status).toBe(404);
   });
 
+  it("cancels a load being written as the WFE does: the current load keeps serving", async () => {
+    Object.assign(config, { loadStepMs: 100 });
+    await uploaded("contract.md", CONTRACT);
+    const start = async (token: string) =>
+      (
+        await call("POST", `${O}/loads`, {
+          versionId: "ver_seed_3",
+          clientToken: token,
+        })
+      ).body.load.id as string;
+    const a = await start("a");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await call("GET", `${O}/loads/${a}`)).body.load.current).toBe(true);
+
+    // Mid-write: part of b is in the database.
+    const b = await start("b");
+    vi.setSystemTime(Date.now() + 350);
+    expect((await call("GET", `${O}/loads/${b}`)).body.load.status).toBe(
+      "writing",
+    );
+    expect(
+      (await call("POST", `${O}/loads/${b}:cancel`, {}, "usr_alan")).status,
+    ).toBe(403);
+    const cancelled = await call("POST", `${O}/loads/${b}:cancel`, {});
+    expect(cancelled.body.load).toMatchObject({
+      id: b,
+      status: "deleting",
+      current: false,
+    });
+    const ontology = (await call("GET", O)).body.ontology;
+    expect(ontology.currentLoad.id).toBe(a);
+    expect(ontology.activeJob).toMatchObject({ kind: "delete", loadId: b });
+    const jobs = (await call("GET", `${O}/loads/${b}`)).body.load.jobs;
+    expect(jobs[1]).toMatchObject({
+      kind: "load",
+      status: "cancelled",
+      error: "the load was cancelled",
+    });
+    // A second cancel changes nothing; the current load is refused.
+    expect(
+      (await call("POST", `${O}/loads/${b}:cancel`, {})).body.load.status,
+    ).toBe("deleting");
+    expect(refusal(await call("POST", `${O}/loads/${a}:cancel`, {}))).toEqual([
+      400,
+      "the current load can't be cancelled; it keeps serving",
+    ]);
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await call("GET", `${O}/loads/${b}`)).status).toBe(404);
+    expect((await read("ten_acme_contracts", count("Customer"))).body).toEqual({
+      n: 64,
+    });
+    expect(refusal(await call("POST", `${O}/loads/${b}:cancel`, {}))).toEqual([
+      404,
+      "load not found",
+    ]);
+
+    // A queued load wrote nothing; it goes too.
+    const c = await start("c");
+    expect(
+      (await call("POST", `${O}/loads/${c}:cancel`, {})).body.load.status,
+    ).toBe("deleting");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await call("GET", `${O}/loads/${c}`)).status).toBe(404);
+    expect((await call("GET", O)).body.ontology.currentLoad.id).toBe(a);
+
+    // A finished load, and one deleted after it ended, aren't written.
+    await start("d");
+    vi.setSystemTime(Date.now() + 10_000);
+    await call("GET", `${O}/loads`);
+    expect(refusal(await call("POST", `${O}/loads/${a}:cancel`, {}))).toEqual([
+      400,
+      "only a load being written can be cancelled",
+    ]);
+    await call("DELETE", `${O}/loads/${a}`);
+    expect(refusal(await call("POST", `${O}/loads/${a}:cancel`, {}))).toEqual([
+      400,
+      "this load is being deleted already",
+    ]);
+    expect(refusal(await call("POST", `${O}/loads/nope:cancel`, {}))).toEqual([
+      404,
+      "load not found",
+    ]);
+  });
+
   it("keeps the current load and the newest others, five in all", async () => {
     Object.assign(config, { loadStepMs: 50 });
     const ids: string[] = [];

@@ -806,6 +806,10 @@ func (u Unimplemented) DeleteFoundryLoad(context.Context, string, string, string
 	u.unimplemented("DeleteFoundryLoad")
 	return nil
 }
+func (u Unimplemented) CancelFoundryLoad(context.Context, string, string, string, string) error {
+	u.unimplemented("CancelFoundryLoad")
+	return nil
+}
 func (u Unimplemented) ClaimFoundryGraphJob(context.Context, string, time.Duration) (*model.FoundryGraphJob, error) {
 	u.unimplemented("ClaimFoundryGraphJob")
 	return nil, nil

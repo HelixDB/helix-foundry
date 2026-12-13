@@ -73,6 +73,8 @@ var foundryOperationDocs = []foundryOperationDoc{
 		"Its confirmation's note names what the version lacks that the current version defines, which new loads stop writing: tell the user before they run it."},
 	{name: "create_load", doc: "{version_id}."},
 	{name: "set_current_load", doc: "{load_id}."},
+	{name: "cancel_load", doc: "{load_id}: stops a load still being written (queued or writing) and deletes what it wrote so far; the current load and version stay as they are. " +
+		"The current load, or one no job is writing, is refused."},
 	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version. " +
 		"Only document routes (extraction.*), rules, constraints and the People enrichment item are edited; an existing type takes new identifiers and new props that People enrichment, a route or a mapping of the edits fills; " +
 		"an existing table mapping takes only new props bound to columns its table already has (put the type with the prop too); a new link is the one People enrichment states or one a route reads. " +

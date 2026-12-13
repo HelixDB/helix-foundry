@@ -248,6 +248,25 @@ func (s *Service) DeleteFoundryLoad(ctx context.Context, req *foundryv1.DeleteFo
 	return s.foundryLoadResponse(ctx, o, req.GetId())
 }
 
+// CancelFoundryLoad stops a load a job is writing, queued or running: the
+// job is cancelled, and a delete job removes what it wrote, as a user's load
+// stops a refresh. The current load and version stay as they are, and the
+// load never becomes current. A second cancel returns the load being
+// deleted. Authz has checked the caller may write the database.
+func (s *Service) CancelFoundryLoad(ctx context.Context, req *foundryv1.CancelFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
+	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "id is required")
+	}
+	if err := s.deps.DB.CancelFoundryLoad(ctx, o.WorkspaceID, o.ID, req.GetId(), id.New()); err != nil {
+		return nil, foundryLoadError("cancel the load", err)
+	}
+	return s.foundryLoadResponse(ctx, o, req.GetId())
+}
+
 // foundryLoadError maps a refused change of a load to its status.
 func foundryLoadError(what string, err error) error {
 	var refusal foundrystore.FoundryLoadRefusal

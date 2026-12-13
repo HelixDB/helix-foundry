@@ -291,12 +291,12 @@ func (t *Task) release(ctx context.Context) {
 	}
 }
 
-// sweepTemp removes the downloads, snapshot files and rendered pieces (the
-// events kind's) a killed container left behind: the scratch volume
-// outlives the container, and nothing else in the pod writes there, since it
-// runs one sync at a time.
+// sweepTemp removes the downloads, snapshot files, rendered pieces (the
+// events kind's) and Convex reads a killed container left behind: the
+// scratch volume outlives the container, and nothing else in the pod writes
+// there, since it runs one sync at a time.
 func (t *Task) sweepTemp(ctx context.Context) {
-	for _, pattern := range []string{"foundry-s3-*", "foundry-snapshot-*", "foundry-pieces-*"} {
+	for _, pattern := range []string{"foundry-s3-*", "foundry-snapshot-*", "foundry-pieces-*", "foundry-convex-*"} {
 		matches, _ := filepath.Glob(filepath.Join(t.tempDir, pattern)) // the patterns are well formed
 		for _, m := range matches {
 			if err := os.RemoveAll(m); err != nil {

@@ -113,6 +113,7 @@ type FoundryActionAPI interface {
 	SetCurrentOntologyVersion(context.Context, *foundryv1.SetCurrentOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyVersionResponse, error)
 	CreateFoundryLoad(context.Context, *foundryv1.CreateFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	SetCurrentFoundryLoad(context.Context, *foundryv1.SetCurrentFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
+	CancelFoundryLoad(context.Context, *foundryv1.CancelFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	ReviseOntologyVersion(context.Context, *foundryv1.ReviseOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	AnswerOntologyGeneration(context.Context, *foundryv1.AnswerOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	// The document and set writes go through their ontology-scoped routes: each tool names the
@@ -708,6 +709,16 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, err
 		}
 		return SetCurrentLoadOperation{payload: payload, req: req}, nil
+	case "cancel_load":
+		var payload CancelLoadPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) {
+			return nil, invalid("cancel_load takes payload {load_id}")
+		}
+		req := &foundryv1.CancelFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
+		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CancelFoundryLoad"); err != nil {
+			return nil, err
+		}
+		return CancelLoadOperation{payload: payload, req: req}, nil
 	case "revise_version":
 		var payload ReviseVersionPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
@@ -1245,6 +1256,24 @@ type SetCurrentLoadOperation struct {
 func (o SetCurrentLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
 func (o SetCurrentLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SetCurrentFoundryLoad(ctx, o.req)
+	if err != nil {
+		return nil, err
+	}
+	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
+}
+
+type CancelLoadPayload struct {
+	LoadID string `json:"load_id"`
+}
+
+type CancelLoadOperation struct {
+	payload CancelLoadPayload
+	req     *foundryv1.CancelFoundryLoadRequest
+}
+
+func (o CancelLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+func (o CancelLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
+	response, err := s.Actions.CancelFoundryLoad(ctx, o.req)
 	if err != nil {
 		return nil, err
 	}

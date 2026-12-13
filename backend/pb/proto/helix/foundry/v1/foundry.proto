@@ -539,6 +539,12 @@ service FoundryService {
   rpc DeleteFoundryLoad(DeleteFoundryLoadRequest) returns (FoundryLoadResponse) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}"};
   }
+  rpc CancelFoundryLoad(CancelFoundryLoadRequest) returns (FoundryLoadResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{id}:cancel"
+      body: "*"
+    };
+  }
   rpc ReadFoundryGraph(ReadFoundryGraphRequest) returns (ReadFoundryGraphResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/loads/{load_id}:read"
@@ -2077,6 +2083,18 @@ message CancelFoundryQuestionRequest {
 // Deleting a load's nodes also deletes the edges anyone attached to them.
 // The current load, or one a job is writing, is FAILED_PRECONDITION.
 message DeleteFoundryLoadRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string id = 3;
+}
+
+// CancelFoundryLoadRequest stops a load a job is writing (its load job
+// queued or running) and deletes what it wrote so far in the background; it
+// is deleting until then, and never becomes current. The current load and
+// the current version stay as they are. Cancelling it again while it is
+// being deleted returns it; the current load, a load no job is writing, or
+// one being deleted that wasn't cancelled is FAILED_PRECONDITION.
+message CancelFoundryLoadRequest {
   string workspace_id = 1;
   string ontology_id = 2;
   string id = 3;

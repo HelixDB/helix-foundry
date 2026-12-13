@@ -1,4 +1,5 @@
 import type {
+  CancelLoadResponse,
   AnswerOntologyGenerationRequest,
   AskQuestionRequest,
   ReviseOntologyVersionRequest,
@@ -383,6 +384,19 @@ export const setCurrentLoad = async (ws: string, o: string, id: string) => {
     {},
   );
   trackEvent("load_made_current");
+  return r;
+};
+
+/**
+ * Cancels a load being written (owners and admins): its job stops and what
+ * it wrote is deleted in the background; the current load keeps serving.
+ */
+export const cancelLoad = async (ws: string, o: string, id: string) => {
+  const r = await api<CancelLoadResponse>(
+    `${at(ws, o)}/loads/${enc(id)}:cancel`,
+    {},
+  );
+  trackEvent("load_cancelled");
   return r;
 };
 
