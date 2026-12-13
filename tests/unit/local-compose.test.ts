@@ -813,10 +813,11 @@ describe.skipIf(!compose)("local/compose.yaml's ollama profile", () => {
 
 // The release images local/compose.yaml pins, as local/README.md names
 // them. That the pinned foundry and ontology agent speak one agent contract
-// is checked against the images themselves, by the Foundry image workflow's
-// agent-contract job, on every change to local/compose.yaml and before every
-// foundry release (.github/workflows/foundry-image.yml). Read from the file,
-// so it needs no Docker.
+// is checked against the images themselves: by CI's required check on every
+// change to local/compose.yaml (.github/workflows/ci.yml), and by the Foundry
+// image workflow's agent-contract job before every foundry release
+// (.github/workflows/foundry-image.yml). Read from the file, so it needs no
+// Docker.
 describe("local/compose.yaml's release pins", () => {
   const file = readFileSync("local/compose.yaml", "utf8"),
     readme = readFileSync("local/README.md", "utf8");
