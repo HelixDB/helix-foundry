@@ -14,18 +14,30 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// queuedAgo moves a job's created_at back by ago, as if queued then; its
-// next_attempt_at stays.
-func queuedAgo(t *testing.T, jobID string, ago time.Duration) {
+// backdate moves a job's column (created_at or next_attempt_at) to ago
+// before now.
+func backdate(t *testing.T, column, jobID string, ago time.Duration) {
 	t.Helper()
-	res, err := testDB.Exec(`UPDATE foundry_load_jobs SET created_at = NOW(6) - INTERVAL ? MICROSECOND WHERE id=?`, ago.Microseconds(), jobID)
+	res, err := testDB.Exec(`UPDATE foundry_load_jobs SET `+column+` = NOW(6) - INTERVAL ? MICROSECOND WHERE id=?`, ago.Microseconds(), jobID)
 	require.NoError(t, err)
 	n, err := res.RowsAffected()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)
 }
 
-// A refresh waits behind users' jobs only for store.FoundryRefreshAging: a
+// claimedBy claims the due job as worker and checks it is a job of kind in
+// f's ontology.
+func (f foundryFixture) claimedBy(t *testing.T, worker string, kind model.FoundryGraphJobKind) *model.FoundryGraphJob {
+	t.Helper()
+	job, err := f.db.ClaimFoundryGraphJob(context.Background(), worker, time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, job, "a job is due")
+	require.Equal(t, f.ontology.ID, job.OntologyID)
+	require.Equal(t, kind, job.Kind)
+	return job
+}
+
+// A refresh gives way to users' jobs only for store.FoundryRefreshAging: a
 // chain of user jobs, each queued as the last ends, would otherwise hold it
 // back for good.
 func TestFoundryRefreshAging(t *testing.T) {
@@ -48,6 +60,20 @@ func TestFoundryRefreshAging(t *testing.T) {
 		return a, b
 	}
 
+	// finishMerged ends b's claimed extract succeeded with doc recorded, after
+	// an upload that came while it ran: it is queued again at once.
+	finishMerged := func(t *testing.T, b foundryFixture, extract *model.FoundryGraphJob, doc, tag string) {
+		t.Helper()
+		ctx := context.Background()
+		b.uploaded(t, tag)
+		require.NoError(t, b.db.RecordFoundryDocumentExtraction(ctx, extract.ID, "w", extracted(doc), false))
+		finish, err := b.db.FinishFoundryGraphJob(ctx, extract.ID, "w", model.FoundryGraphJobOutcome{
+			Status: model.FoundryGraphJobSucceeded, Next: next(tag),
+		})
+		require.NoError(t, err)
+		require.Equal(t, model.FoundryGraphJobMerged, finish)
+	}
+
 	for _, refresh := range []struct {
 		name, tag string
 		job       func(tag string) *model.FoundryGraphJob
@@ -58,7 +84,6 @@ func TestFoundryRefreshAging(t *testing.T) {
 		// Each extract of B is queued as the one before ends, so a user's job
 		// is always due: only age lets the refresh in.
 		t.Run(refresh.name+" queued long ago goes before a chain of user extracts", func(t *testing.T) {
-			ctx := context.Background()
 			job := refresh.job("c1")
 			_, b := refreshQueued(t, refresh.tag, job)
 			for i := range 3 {
@@ -69,9 +94,9 @@ func TestFoundryRefreshAging(t *testing.T) {
 				assert.Equal(t, model.FoundryGraphJobEnded, finish)
 			}
 
-			queuedAgo(t, job.ID, old)
+			backdate(t, "created_at", job.ID, old)
 			doc := b.uploaded(t, "d3")
-			claimed, err := b.db.ClaimFoundryGraphJob(ctx, "w", time.Minute)
+			claimed, err := b.db.ClaimFoundryGraphJob(context.Background(), "w", time.Minute)
 			require.NoError(t, err)
 			require.NotNil(t, claimed)
 			assert.Equal(t, job.ID, claimed.ID, "the old refresh goes before the user's newer extract")
@@ -80,19 +105,76 @@ func TestFoundryRefreshAging(t *testing.T) {
 		})
 	}
 
-	// Every retry moves next_attempt_at to its retry time, so the refresh ages
-	// on when it was queued.
-	t.Run("a retried apply ages on when it was queued", func(t *testing.T) {
+	// An extract that merges uploads that came while it ran is queued again on
+	// the same row, keeping its created_at: it is due again only from then.
+	t.Run("an old apply goes before an extract that keeps merging", func(t *testing.T) {
+		job := applyJob("m1")
+		a, b := refreshQueued(t, "GM", job)
+		doc := b.uploaded(t, "m0")
+		extract := b.claimedBy(t, "w", model.FoundryGraphJobExtract)
+		// The extract was queued before the apply.
+		backdate(t, "created_at", extract.ID, old+time.Minute)
+		finishMerged(t, b, extract, doc, "m1")
+		again := b.claimedBy(t, "w", model.FoundryGraphJobExtract)
+		require.Equal(t, extract.ID, again.ID, "a fresh apply waits behind the merged extract")
+
+		backdate(t, "created_at", job.ID, old)
+		finishMerged(t, b, again, id26("FD-m1"), "m2")
+		a.claimed(t, "w", job.ID)
+		b.claimed(t, "w", extract.ID)
+	})
+
+	// Users' jobs go in the order they became due: a merged one goes behind a
+	// job queued while it ran.
+	t.Run("a merged extract goes behind a user job queued while it ran", func(t *testing.T) {
+		b := newFoundryFixture(t, "GU")
+		b.load(t, "L")
+		b.loaded(t, "w")
+		c := foundryFixture{db: b.db, ontology: sampleOntology(t, b.db, id26("FWS-GUC"), "GUC")}
+		doc := b.uploaded(t, "u0")
+		extract := b.claimedBy(t, "w", model.FoundryGraphJobExtract)
+		backdate(t, "created_at", extract.ID, time.Hour)
+		load := c.load(t, "U")
+		finishMerged(t, b, extract, doc, "u1")
+		c.claimed(t, "w", load)
+		b.claimed(t, "w", extract.ID)
+	})
+
+	// A full refresh's load becomes current; what users queue into it after
+	// is theirs.
+	t.Run("an extract into a refresh's load ranks as a user's", func(t *testing.T) {
+		ctx := context.Background()
+		job := refreshJob("x1")
+		a, b := refreshQueued(t, "GX", job)
+		a.claimed(t, "w", job.ID)
+		finish, err := a.db.FinishFoundryGraphJob(ctx, job.ID, "w", model.FoundryGraphJobOutcome{
+			Status: model.FoundryGraphJobSucceeded, IngestDone: true, Next: next("x1"),
+		})
+		require.NoError(t, err)
+		require.Equal(t, model.FoundryGraphJobEnded, finish)
+		require.NotNil(t, a.ontologyNow(t).CurrentLoadID)
+		require.Equal(t, job.LoadID, *a.ontologyNow(t).CurrentLoadID, "the refresh's load is current")
+
+		a.uploaded(t, "x0")
+		user := b.load(t, "U")
+		a.claimedBy(t, "w", model.FoundryGraphJobExtract)
+		b.claimed(t, "w", user)
+	})
+
+	// A retry moves next_attempt_at: once past its wait, a refresh is due from
+	// its retry time, as anyone's retry is, and goes before jobs queued after.
+	t.Run("a retried refresh past its wait goes from its retry time", func(t *testing.T) {
 		ctx := context.Background()
 		job := applyJob("r1")
 		a, b := refreshQueued(t, "GR", job)
 		first := a.claimed(t, "w", job.ID)
-		retryAt := time.Now()
+		// A second back, so MySQL's clock has passed it.
+		retryAt := time.Now().Add(-time.Second)
 		_, err := a.db.FinishFoundryGraphJob(ctx, first.ID, "w", model.FoundryGraphJobOutcome{
 			RetryAt: &retryAt, Error: "Helix answered 503", Next: next("r1"),
 		})
 		require.NoError(t, err)
-		queuedAgo(t, job.ID, old)
+		backdate(t, "created_at", job.ID, old)
 		var nextAttempt, created time.Time
 		require.NoError(t, testDB.QueryRow(`SELECT next_attempt_at, created_at FROM foundry_load_jobs WHERE id=?`, job.ID).
 			Scan(&nextAttempt, &created))
@@ -104,14 +186,31 @@ func TestFoundryRefreshAging(t *testing.T) {
 		b.claimed(t, "w", user)
 	})
 
-	// Past its wait a refresh ranks with users' jobs, in the order they were
-	// all queued: a user's job queued before it still goes first.
-	t.Run("an old refresh takes its turn in created order", func(t *testing.T) {
+	// A fresh refresh's retry still gives way until its wait is over.
+	t.Run("a retried fresh refresh still waits", func(t *testing.T) {
+		ctx := context.Background()
+		job := applyJob("q1")
+		a, b := refreshQueued(t, "GQ", job)
+		first := a.claimed(t, "w", job.ID)
+		retryAt := time.Now().Add(-time.Second)
+		_, err := a.db.FinishFoundryGraphJob(ctx, first.ID, "w", model.FoundryGraphJobOutcome{
+			RetryAt: &retryAt, Error: "Helix answered 503", Next: next("q1"),
+		})
+		require.NoError(t, err)
+		user := b.load(t, "U")
+		b.claimed(t, "w", user)
+		a.claimed(t, "w", job.ID)
+	})
+
+	// Past its wait a refresh takes its turn among users' jobs: one due before
+	// it still goes first.
+	t.Run("an old refresh goes after a user job due before it", func(t *testing.T) {
 		job := applyJob("o1")
 		a, b := refreshQueued(t, "GO", job)
 		user := b.load(t, "U")
-		queuedAgo(t, job.ID, old)
-		queuedAgo(t, user, old+time.Minute)
+		backdate(t, "created_at", job.ID, old)
+		backdate(t, "next_attempt_at", job.ID, old)
+		backdate(t, "next_attempt_at", user, old+time.Minute)
 		b.claimed(t, "w", user)
 		a.claimed(t, "w", job.ID)
 	})
@@ -120,7 +219,7 @@ func TestFoundryRefreshAging(t *testing.T) {
 	t.Run("a fresh refresh waits behind a newer user job", func(t *testing.T) {
 		job := applyJob("f1")
 		a, b := refreshQueued(t, "GF", job)
-		queuedAgo(t, job.ID, store.FoundryRefreshAging-time.Minute)
+		backdate(t, "created_at", job.ID, store.FoundryRefreshAging-time.Minute)
 		user := b.load(t, "U")
 		b.claimed(t, "w", user)
 		a.claimed(t, "w", job.ID)

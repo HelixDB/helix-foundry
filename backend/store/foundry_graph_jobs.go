@@ -118,24 +118,28 @@ WHERE workspace_id=? AND created_at >= ?`, workspaceID, since.UTC()).Scan(&micro
 	return micros, err
 }
 
-// foundryRefreshAging is how long a refresh's job (an apply, or a job of a
-// load a refresh started) waits behind users' jobs before it ranks with
-// them. Counted from created_at: every retry moves next_attempt_at.
+// foundryRefreshAging is how long a refresh's job (an apply, or the load job
+// of a load a refresh started) gives way to users' jobs. Counted from
+// created_at: every retry moves next_attempt_at.
 const foundryRefreshAging = 15 * time.Minute
 
 // foundryGraphJobClaim selects the job a claim leases, given
-// foundryRefreshAging in microseconds. A user's job goes before a refresh's
-// queued under foundryRefreshAging ago, so a refresh never delays a load
-// someone waits for by more than the job running; one queued longer ranks
-// with users' jobs, so a chain of them never holds it back for good. Each
-// rank goes in created order. The subquery takes no lock: a locking clause
-// locks only the outer query's rows.
+// foundryRefreshAging in microseconds. Jobs go in the order they became due
+// (next_attempt_at), so a retried or merged job goes behind those due before
+// it, except that a refresh's job ranks as due no sooner than
+// foundryRefreshAging after it was queued. So a refresh queued under
+// foundryRefreshAging ago yields to every job users queue meanwhile, and
+// after that waits only for the jobs due before it, at most one live job an
+// ontology: a chain of users' jobs can't hold it back for good. Extracts and
+// resends into a refresh's load are users' work, as is anything else. The
+// subquery takes no lock: a locking clause locks only the outer query's rows.
 const foundryGraphJobClaim = "SELECT " + foundryGraphJobColumns + `
 FROM foundry_load_jobs j
 WHERE (status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6))
-ORDER BY j.created_at > NOW(6) - INTERVAL ? MICROSECOND
-    AND (j.kind = 'apply' OR EXISTS (SELECT 1 FROM foundry_loads l WHERE l.id = j.load_id AND l.origin = 'refresh')),
-  j.created_at, j.id
+ORDER BY IF(j.kind = 'apply'
+      OR j.kind = 'load' AND EXISTS (SELECT 1 FROM foundry_loads l WHERE l.id = j.load_id AND l.origin = 'refresh'),
+    GREATEST(j.next_attempt_at, j.created_at + INTERVAL ? MICROSECOND), j.next_attempt_at),
+  j.id
 LIMIT 1 FOR UPDATE SKIP LOCKED`
 
 // ClaimFoundryGraphJob leases the first due job (foundryGraphJobClaim) to
