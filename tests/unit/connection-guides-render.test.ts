@@ -250,6 +250,21 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain("no longer creates private apps");
   });
 
+  it("Convex says Convex Cloud needs its Pro plan, and links the docs and a read-only deploy key", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("convex"));
+    expect(hrefs(markup)).toEqual([
+      "https://docs.convex.dev/production/integrations/streaming-import-export",
+      "https://docs.convex.dev/deployment-api/data-sync",
+      "https://www.convex.dev/plans",
+      "https://dashboard.convex.dev/deployment/settings",
+      "https://docs.convex.dev/cli/deploy-key-types",
+    ]);
+    expect(text(markup)).toContain("Pro plan only");
+    expect(text(markup)).toContain("deployment:data:view");
+    expect(text(markup)).toContain(".convex.site");
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));

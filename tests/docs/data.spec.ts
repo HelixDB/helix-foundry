@@ -337,6 +337,7 @@ test("data: each connector's form", async ({ page }) => {
         "Databases (optional)": "shop",
       },
     ],
+    ["Convex", { "Deployment URL": "https://happy-otter-123.convex.cloud" }],
     [
       "Power BI",
       {
