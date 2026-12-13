@@ -139,7 +139,7 @@ func TestHTTPSecurityMatchesTheContract(t *testing.T) {
 	assert.True(t, strings.HasSuffix(flow.AuthorizationURL, "/apps/oauth/authorize"), flow.AuthorizationURL)
 	assert.True(t, strings.HasSuffix(flow.TokenURL, "/apps/oauth/token"), flow.TokenURL)
 	assert.Equal(t, flow.TokenURL, flow.RefreshURL)
-	assert.ElementsMatch(t, []string{HTTPScopeRead, HTTPScopeAsk}, slices.Collect(maps.Keys(flow.Scopes)))
+	assert.ElementsMatch(t, []string{HTTPScopeRead, HTTPScopeAsk, HTTPScopeWrite}, slices.Collect(maps.Keys(flow.Scopes)))
 	assert.Contains(t, contract.Components.Responses["Unauthorized"].Description, "invalid_token")
 	assert.Contains(t, contract.Components.Responses["Unauthorized"].Description, "unauthenticated")
 	assert.Contains(t, contract.Components.Responses["Forbidden"].Description, "insufficient_scope")

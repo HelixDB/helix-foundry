@@ -70,6 +70,11 @@ type Actor struct {
 	// QueryRead and QueryWrite are the projects of WorkspaceID whose
 	// databases the caller may read and write with queries.
 	QueryRead, QueryWrite ProjectScope
+	// SendsToSources says the front end lets this grantee send to the API
+	// sources its grants cover, and list them (access.Sources): a partner
+	// app's install whose token holds foundry.write. Only a service
+	// credential's grantee carries it.
+	SendsToSources bool
 }
 
 // Scope returns the caller's read and write scopes for workspaceID: none

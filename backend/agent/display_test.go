@@ -291,6 +291,44 @@ func TestAReplayedPrepareIsNotDrawnAgain(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(strings.Join(h.db.eventTypes(), " "), "action_card"), "one card")
 }
 
+// A version made current that lacks what the current one defines names it on
+// its card, which new loads stop writing; one that lacks nothing, or one of
+// another format, names nothing.
+func TestASetCurrentCardNamesWhatTheVersionDrops(t *testing.T) {
+	draft := func(n int, ontology string) *model.OntologyVersion {
+		def, err := json.Marshal(map[string]string{"ontology_toml": ontology, "mappings_toml": ""})
+		require.NoError(t, err)
+		return &model.OntologyVersion{ID: fmt.Sprint("ver", n), Version: n, Format: model.OntologyFormatAgentBundle, Definition: def}
+	}
+	for _, c := range []struct {
+		name, next, current, display string
+	}{
+		{"what it drops", "ver3", "ver2", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},
+			"current":{"id":"ver2","number":2},"removes":[{"kind":"type","name":"Shipment"},{"kind":"prop","name":"Customer.email"},{"kind":"rule","name":"late"}]}`},
+		{"nothing it drops", "ver4", "ver3", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver4","number":4},
+			"current":{"id":"ver3","number":3}}`},
+		{"another format", "ver3", "ver1", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},
+			"current":{"id":"ver1","number":1}}`},
+		{"a current version gone", "ver3", "gone", `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},
+			"current":{"id":"gone"}}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := workspaceHarness(t)
+			two := "[types.Customer]\nprops = { id = \"string\", email = \"string\" }\n[types.Shipment]\n[rules.late]\ndatalog = \"late(X) :- a(X).\"\n"
+			h.db.versions = map[string]*model.OntologyVersion{
+				"ver2": draft(2, two),
+				"ver3": draft(3, "[types.Customer]\nprops = { id = \"string\" }\n[types.Order]\n"),
+				"ver4": draft(4, two+"[types.Order]\n"),
+				"ver1": {ID: "ver1", Version: 1, Format: model.OntologyFormatFoundryV1, Definition: json.RawMessage(`{"entities":[{"name":"Customer"}]}`)},
+			}
+			a, result := prepared(t, h, "Make it current", "set_current_version", "ontology:ws1/ont1",
+				fmt.Sprintf(`{"version_id":%q,"expected_current_version_id":%q}`, c.next, c.current))
+			require.NotNil(t, a, result.Content)
+			assert.JSONEq(t, c.display, string(a.Display))
+		})
+	}
+}
+
 // A card reads nothing of an ontology the workspace doesn't hold: its
 // versions and loads are another workspace's.
 func TestAnOntologyTheWorkspaceDoesntHoldIsRefused(t *testing.T) {

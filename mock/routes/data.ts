@@ -215,7 +215,8 @@ const SIGN_IN_KINDS: readonly ConnectorKindName[] = PROD_STAMP
  * (both prepared), as the WFE's widensReach decides: GitHub's repositories
  * (none named where some were, or one not named before, case aside; from
  * every repository any list narrows it), PostHog's project changed (its
- * region is US Cloud, fixed). No other kind's settings reach further.
+ * region is US Cloud, fixed), Google's Drive folders as GitHub's
+ * repositories (by id). No other kind's settings reach further.
  */
 export function widensReach(
   was: ConnectorConfig,
@@ -233,6 +234,15 @@ export function widensReach(
   if ("posthog" in now) {
     const before = "posthog" in was ? was.posthog : {};
     return (before.projectId || "") !== (now.posthog.projectId || "");
+  }
+  if ("google" in now) {
+    const before = "google" in was ? was.google.driveFolders : undefined,
+      after = now.google.driveFolders;
+    if (!after) return !!before;
+    if (!before) return false;
+    return (after.folderIds || []).some(
+      (id) => !(before.folderIds || []).includes(id),
+    );
   }
   return false;
 }
@@ -791,6 +801,9 @@ function responseConfig(
         serviceAccountKey: "",
         subject: settings.google.subject || "",
         eventDays: settings.google.eventDays || 0,
+        ...(settings.google.driveFolders
+          ? { driveFolders: settings.google.driveFolders }
+          : {}),
       },
     };
   if ("oracle" in settings)
@@ -1661,7 +1674,7 @@ export const dataRoutes: MockRoute[] = [
               "ACCOUNT_OWNER_ONLY",
               c.kind === "posthog"
                 ? `Only ${connectedBy(c, c.account)} can change its project: ${c.name} reads with their ${kindName(c.kind)} access`
-                : `Only ${connectedBy(c, c.account)} can add repositories, or read every one: ${c.name} reads with their ${kindName(c.kind)} access. You can narrow them`,
+                : `Only ${connectedBy(c, c.account)} can ${c.kind === "google" ? "add Drive folders" : "add repositories"}, or read every one: ${c.name} reads with their ${kindName(c.kind)} access. You can narrow them`,
             );
           const tested = testSource(c.workspaceId, config, true);
           if ("status" in tested) return tested;

@@ -44,6 +44,8 @@ import { MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
+import { VersionChanges } from "./version-changes";
+import { comparedWith, type ComparedWith } from "./version-changes-model";
 import {
   AgentLinks,
   AgentMappings,
@@ -187,6 +189,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
   // The WFE's current pointer, as loaded: set-current compares against it.
   const currentId = ontology.currentVersionId || "";
   const isCurrent = currentId === v.id;
+  const against = comparedWith(v.id, currentId, generation.data?.generation);
   const title = `Version ${v.version ?? "?"}`;
   // Which sets of its scope an agent draft's routes read.
   const reads = scopeReads(
@@ -257,7 +260,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
         }
         actions={
           <>
-            <MakeCurrent version={{ ...v, isCurrent }} currentId={currentId} />
+            <MakeCurrent version={v} currentId={currentId} />
             <LoadButton
               key={v.id}
               version={{ ...v, isCurrent }}
@@ -267,7 +270,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
         }
         tabs={<Tabs label="Version" items={tabsOf(r)} />}
       />
-      <VersionTabs key={v.id} r={r} v={v} sources={sources} />
+      <VersionTabs key={v.id} r={r} v={v} sources={sources} against={against} />
     </Page>
   );
 }
@@ -276,10 +279,12 @@ function VersionTabs({
   r,
   v,
   sources,
+  against,
 }: {
   r: Read;
   v: OntologyVersion;
   sources: Sources;
+  against?: ComparedWith;
 }) {
   // This owner stays mounted when a tab panel is hidden, so the staged
   // edits, a running revision and the base of a staged Enrich people try
@@ -294,6 +299,7 @@ function VersionTabs({
     return (
       <>
         <TabPanel id="graph" value={tab}>
+          <VersionChanges version={v} against={against} />
           <GraphView
             graph={r.graph}
             sources={sources}
@@ -323,6 +329,7 @@ function VersionTabs({
     <>
       <TabPanel id="graph" value={tab}>
         <AgentSummary bundle={bundle} onQuestions={() => setTab("questions")} />
+        <VersionChanges version={v} against={against} />
         {bundle.ontology.ok ? (
           <GraphView
             graph={graph}

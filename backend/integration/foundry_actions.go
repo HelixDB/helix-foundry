@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 
 	"github.com/helixdb/helix-foundry/backend/document"
@@ -255,11 +256,17 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 			InputSchema: foundryOperationSchema(s, func(op string) bool { return offered(op) && person.Sink.Allows(op) }),
 			Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
 		}, func(ctx context.Context, identity *Identity, call *Call, input FoundryOperationInput) (PreparedForPersonOutput, int, error) {
-			recorded, err := s.prepareForPerson(ctx, identity, call, input, person.Sink)
+			recorded, operation, err := s.prepareForPerson(ctx, identity, call, input, person.Sink)
 			if err != nil {
 				return PreparedForPersonOutput{}, 0, err
 			}
-			return preparedForPerson(recorded), 1, nil
+			out := preparedForPerson(recorded)
+			// A note is for the person before they run it: one that ran at once is past it.
+			_, waiting := recorded.(AwaitingPerson)
+			if noted, ok := operation.(notedOperation); ok && waiting {
+				out.Note = noted.note(ctx, s)
+			}
+			return out, 1, nil
 		})
 		return
 	}
@@ -348,10 +355,20 @@ func (s *Service) PrepareFoundryOperation(
 	if err != nil {
 		return confirmationOutput{}, 0, FoundryError(err)
 	}
-	return confirmationOutput{
+	out := confirmationOutput{
 		ConfirmationID: prepared.ID, ConfirmationToken: prepared.Token, PayloadHash: payloadHash,
 		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano),
-	}, 1, nil
+	}
+	if noted, ok := operation.(notedOperation); ok {
+		out.Note = noted.note(ctx, s)
+	}
+	return out, 1, nil
+}
+
+// notedOperation is an operation whose confirmation tells the user something before they run
+// it: read when it is prepared, never when it runs.
+type notedOperation interface {
+	note(ctx context.Context, s *Service) string
 }
 
 func (s *Service) ExecuteFoundryOperation(
@@ -1068,6 +1085,53 @@ type SetCurrentVersionOperation struct {
 }
 
 func (o SetCurrentVersionOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// maxNotedItems is how many items a note names; the rest it counts.
+const maxNotedItems = 30
+
+// note names what the version lacks that the expected current version defines, which new loads
+// stop writing once it is current, and says when making it current deletes review decisions
+// for good (ontologyagent.DropsDecisions): nothing when nothing is current, when either can't
+// be read or the two can't be compared (ontologyagent.VersionDefinitionChanges), or when it
+// lacks nothing.
+func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string {
+	if o.payload.ExpectedCurrentVersionID == "" || o.payload.ExpectedCurrentVersionID == o.payload.VersionID {
+		return ""
+	}
+	read := func(id string) *foundryv1.OntologyVersion {
+		response, err := s.Foundry.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{
+			WorkspaceId: o.req.GetWorkspaceId(), OntologyId: o.req.GetOntologyId(), Id: id,
+		})
+		if err != nil {
+			return nil
+		}
+		return response.GetVersion()
+	}
+	next, current := read(o.payload.VersionID), read(o.payload.ExpectedCurrentVersionID)
+	if next == nil || current == nil {
+		return ""
+	}
+	stored := storedVersion(next)
+	changes, ok := ontologyagent.VersionDefinitionChanges(storedVersion(current), stored)
+	if !ok || len(changes.Removed) == 0 {
+		return ""
+	}
+	removed := changes.Removed
+	things, them := "1 thing", "it"
+	if len(removed) > 1 {
+		things, them = fmt.Sprintf("%d things", len(removed)), "them"
+	}
+	decisions := ""
+	if ontologyagent.DropsDecisions(stored.Format, removed) {
+		decisions = fmt.Sprintf("Review decisions about the types and properties it lacks are deleted, and making version %d current again doesn't bring them back. ",
+			current.GetVersion())
+	}
+	return fmt.Sprintf("Version %d lacks %s that version %d, the current version, defines: %s. "+
+		"Once it is current, new loads no longer write %s. %sTell the user before they run it; to keep %s, keep version %d current "+
+		"(a new generation builds on the current version).",
+		next.GetVersion(), things, current.GetVersion(), ontologyagent.ItemsInWords(removed, maxNotedItems), them, decisions, them, current.GetVersion())
+}
+
 func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SetCurrentOntologyVersion(ctx, o.req)
 	if err != nil {

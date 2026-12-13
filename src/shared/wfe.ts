@@ -727,6 +727,14 @@ export type GoogleWorkspaceConnectorConfig = {
   subject?: string;
   // Days of past calendar events to keep, 1 to 365; 0 means 90.
   eventDays?: number;
+  // The Drive folders whose files (and the Docs, transcripts and PDFs among
+  // them) are read, with every folder under them; unset reads every file
+  // the user can open. Set, it names 1 to 50: empty is refused.
+  driveFolders?: GoogleDriveFolders;
+};
+/** v1GoogleDriveFolders: Drive folder ids, a shared drive's id being its top folder's. */
+export type GoogleDriveFolders = {
+  folderIds?: string[];
 };
 /** v1DatabuddyConnectorConfig: a Databuddy API key (dbdy_…) with the read:data scope. */
 export type DatabuddyConnectorConfig = {
@@ -2261,6 +2269,9 @@ export type ExtractionStatus =
 /**
  * v1FoundryExtractionError: why reading a document failed. `unsupported` or
  * `too_large` for a PDF: its read failed so (FoundryFileRead.error says why).
+ * `too_large` for any document is also more than one Extract takes (its text,
+ * its sections or what the model read from it, or the decisions it carries);
+ * only the code is recorded, not which limit it passed.
  */
 export type ExtractionError = {
   code?: "too_large" | "unsupported" | "model" | "store";
@@ -3585,6 +3596,22 @@ export type AgentRef = { id: string; name?: string };
 export type AgentConnectorRef = AgentRef & { kind?: string; sample?: true };
 /** An ontology version by its number (v3). */
 export type AgentVersionRef = { id: string; number?: number };
+/**
+ * A kind of what a version defines (the backend's
+ * ontologyagent.DefinitionKind), in the order lists keep them.
+ */
+export type DefinitionKind =
+  | "type"
+  | "prop"
+  | "link"
+  | "relation"
+  | "mapping"
+  | "route"
+  | "enrichment"
+  | "rule"
+  | "constraint";
+/** One thing a version defines, by name: a property's is "Type.prop". */
+export type DefinitionItem = { kind: DefinitionKind; name: string };
 /** A load: the version it wrote, its status and when it started. */
 export type AgentLoadRef = {
   id: string;
@@ -3677,11 +3704,14 @@ export type AgentActionDisplays = {
     // "acme": the sample company's ready-made draft.
     sample?: string;
   };
-  // current: the version current now; missing when none is.
+  // current: the version current now; missing when none is. removes: what
+  // current defines and the version doesn't, which new loads stop writing;
+  // missing when it lacks nothing or the two can't be compared.
   set_current_version: {
     ontology: AgentRef;
     version: AgentVersionRef;
     current?: AgentVersionRef;
+    removes?: DefinitionItem[];
   };
   create_load: { ontology: AgentRef; version: AgentVersionRef };
   set_current_load: {

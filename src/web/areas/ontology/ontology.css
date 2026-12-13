@@ -1738,3 +1738,70 @@ button.on-stepper-button:hover {
 .on-job-card-link.is-quiet {
   color: var(--hf-muted);
 }
+
+/* A version's Changes from vN: counts as tags, then each list on request,
+   by kind (its name, then its items). What it removed reads apart: struck
+   through in the danger tone. The same list in Make current's
+   confirmation scrolls inside the dialog. */
+.on-changes {
+  margin-bottom: var(--hf-space-3);
+}
+.on-changes-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-1);
+}
+.on-changes-list > summary {
+  margin-top: var(--hf-space-15);
+}
+.on-changes-groups {
+  display: grid;
+  gap: var(--hf-space-1);
+  margin: 0;
+}
+.on-changes-groups > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) 1fr;
+  gap: var(--hf-space-1);
+}
+.on-changes-groups dt {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  font-weight: 500;
+}
+.on-changes-groups dd,
+.on-changes-groups ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.on-changes-groups li {
+  overflow-wrap: anywhere;
+}
+.on-changes-groups.is-removed .on-changes-name {
+  color: var(--hf-danger-text);
+  text-decoration: line-through;
+}
+.on-changes-failed {
+  margin-bottom: var(--hf-space-3);
+}
+.on-changes-removed {
+  max-height: min(320px, 45dvh);
+  overflow: auto;
+}
+/* Both of Make current's ways are long: they wrap rather than run off a
+   narrow dialog, and stack full width on a phone. */
+.on-removed-dialog .hf-dialog-foot {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .on-changes-groups > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .on-removed-dialog .hf-dialog-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

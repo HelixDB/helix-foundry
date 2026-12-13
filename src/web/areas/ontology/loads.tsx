@@ -55,7 +55,14 @@ import {
 import { connectorsQuery } from "../data/data-api";
 import { lastSyncedAt } from "../data/model";
 import { needsSignIn } from "../data/sign-ins";
-import { andList, formatBytes, formatUsd, liveRead } from "../documents/model";
+import {
+  andList,
+  formatBytes,
+  formatUsd,
+  isTooLarge,
+  liveRead,
+  tooLargeText,
+} from "../documents/model";
 import { loadCountsQuery } from "../explore/load-counts";
 import { rulesOf } from "../explore/graph-read";
 import { startingOf } from "../explore/reads";
@@ -1170,6 +1177,11 @@ export function LoadPage({ loadId }: { loadId: string }) {
   const paused = loadPaused(j);
   const loadBadgeShown = loadBadge(l);
   const unread = loadUnreadText(l, now);
+  // The documents it found too large: the WFE records only the code, on the
+  // current load's documents (`unread` counts the model's failures alone).
+  const tooLarge = l.current
+    ? (documents.data?.documents || []).filter(isTooLarge).length
+    : 0;
   return (
     <Page>
       <PageHeader
@@ -1350,6 +1362,18 @@ export function LoadPage({ loadId }: { loadId: string }) {
                   See what wasn’t read
                 </ButtonLink>
               )
+            }
+          />
+        )}
+        {tooLarge > 0 && (
+          <Callout
+            icon={TriangleAlert}
+            title={`${plural(tooLarge, "document")} too large to read`}
+            text={tooLargeText(tooLarge)}
+            action={
+              <ButtonLink size="sm" to={paths.ontologyConnections(o, "failed")}>
+                See what wasn’t read
+              </ButtonLink>
             }
           />
         )}

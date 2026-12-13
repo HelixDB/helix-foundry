@@ -20,6 +20,10 @@ const (
 	QueryRead   Grant = "database.query.read"
 	QueryWrite  Grant = "database.query.write"
 	ProjectRead Grant = "project.read"
+	// SourceSend lists the API sources a caller may send to, and sends to one. A host grants it
+	// only to a partner app's install whose token holds HTTPScopeWrite, which calls as a grantee:
+	// Foundry then admits it only to the API sources its grants cover (access.Sources).
+	SourceSend Grant = "foundry.source.send"
 )
 
 type Permission string
