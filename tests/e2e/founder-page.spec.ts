@@ -173,6 +173,40 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
   ).toHaveAttribute("aria-checked", "true");
 });
 
+test("takes the focus as it arrives only while nothing has it, so what the reader focused while it loaded keeps it", async ({
+  page,
+}) => {
+  await signIn(page);
+  // The page waits for its ontology: held, it arrives after the reader has
+  // moved on.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve)),
+    ontology = (url: URL) =>
+      url.pathname.endsWith("/foundry/ontologies/ont_acme_contracts");
+  await page.route(ontology, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/ask/ont_acme_contracts");
+  const handle = page.getByRole("separator", { name: "Resize sidebar" }),
+    box = composerOf(page).getByRole("textbox", { name: "Message" });
+  await handle.focus();
+  release();
+  await expect(box).toBeVisible();
+  await expect(handle).toBeFocused();
+  // The keys still move the handle, after the composer's later frame.
+  await page.keyboard.press("ArrowRight");
+  await expect(handle).toHaveAttribute("aria-valuenow", "304");
+  await page.keyboard.press("ArrowLeft");
+  await expect(handle).toHaveAttribute("aria-valuenow", "288");
+  await expect(box).not.toBeFocused();
+
+  // With nothing focused, it opens ready to write.
+  await page.unroute(ontology);
+  await page.reload();
+  await expect(box).toBeFocused();
+});
+
 test("keeps the Questions tab for a member who can't ask about the load in one click", async ({
   page,
 }) => {

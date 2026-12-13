@@ -20,6 +20,7 @@ import {
   Composer,
   RuntimeLine,
   Transcript,
+  useComposerFocus,
   useThreadRuntime,
 } from "../agent/dock";
 import { resultLink } from "../agent/model";
@@ -91,7 +92,8 @@ function NewChat() {
     enabled: !!threadId,
     retry: false,
   });
-  const where = useThreadRuntime(threadId, thread.data);
+  const where = useThreadRuntime(threadId, thread.data),
+    takeFocus = useComposerFocus();
   const disabled = threads.data === "off";
   // A thread deleted elsewhere starts afresh.
   const gone = thread.error instanceof ApiError && thread.error.status === 404;
@@ -174,6 +176,7 @@ function NewChat() {
             <div className="au-new-composer">
               <Composer
                 key={seed.n}
+                takeFocus={takeFocus}
                 threadId=""
                 runtime={where?.runtime ?? "api"}
                 hostState={where?.state ?? "ready"}
@@ -219,6 +222,7 @@ function NewChat() {
           <Composer
             threadId={threadId}
             thread={thread.data}
+            takeFocus={takeFocus}
             runtime={where?.runtime ?? "api"}
             hostState={where?.state ?? "ready"}
             placeholder="Reply to Founder…"
