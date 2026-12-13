@@ -1124,6 +1124,8 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
                 : "error",
       });
     },
+    // Cancelled while it was written (load_cancelled said so): no end.
+    deleting: null,
   },
   question: {
     answered: (p, q) => {
