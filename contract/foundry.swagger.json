@@ -4676,6 +4676,56 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:cancel": {
+      "post": {
+        "operationId": "FoundryService_CancelFoundryLoad",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryLoadResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCancelFoundryLoadBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}:set-current": {
       "post": {
         "operationId": "FoundryService_SetCurrentFoundryLoad",
@@ -7461,6 +7511,10 @@
     "FoundryServiceCancelFoundryAutomationRunBody": {
       "type": "object",
       "description": "CancelFoundryAutomationRunRequest ends a live run cancelled, with the step\nit was running: the automation's owner, or an owner or admin. A run that\nended otherwise is FAILED_PRECONDITION, reason FOUNDRY_AUTOMATION_RUN_ENDED."
+    },
+    "FoundryServiceCancelFoundryLoadBody": {
+      "type": "object",
+      "description": "CancelFoundryLoadRequest stops a load a job is writing (its load job\nqueued or running) and deletes what it wrote so far in the background; it\nis deleting until then, and never becomes current. The current load and\nthe current version stay as they are. Cancelling it again while it is\nbeing deleted returns it; the current load, a load no job is writing, or\none being deleted that wasn't cancelled is FAILED_PRECONDITION."
     },
     "FoundryServiceCancelFoundryQuestionBody": {
       "type": "object",
