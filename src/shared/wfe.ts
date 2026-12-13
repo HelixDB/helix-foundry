@@ -582,7 +582,8 @@ export type ConnectorKindName =
   | "oracle"
   | "redshift"
   | "databricks"
-  | "sap_hana";
+  | "sap_hana"
+  | "convex";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1018,6 +1019,21 @@ export type MongoDBConnectorConfig = {
   // capture.
   changeStreams?: boolean;
 };
+/**
+ * v1ConvexConnectorConfig: the tables of a Convex deployment's app, on
+ * Convex Cloud or self-hosted, read through Convex's Data Sync API
+ * (streaming export, which Convex Cloud offers on its Pro plan), each table
+ * keyed by _id.
+ */
+export type ConvexConnectorConfig = {
+  // https://<name>.convex.cloud, or a self-hosted deployment's HTTPS origin;
+  // comes back as https:// and its host.
+  deploymentUrl?: string;
+  // Write-only: a deploy key with the deployment:data:view permission.
+  apiKey?: string;
+  // Empty means every table.
+  tables?: string[];
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1170,7 +1186,8 @@ export type ConnectorConfig =
   | { oracle: OracleConnectorConfig }
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
-  | { sapHana: SapHanaConnectorConfig };
+  | { sapHana: SapHanaConnectorConfig }
+  | { convex: ConvexConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
@@ -2760,8 +2777,10 @@ export type DraftGoalResponse = { goal?: string; name?: string };
 // creates it, and every node and edge it writes carries that id as
 // `foundry_load`, so loads of different versions sit side by side. The
 // current load serves reads; a document uploaded later is read into it by an
-// extract job. Foundry keeps the current load and the newest others (five in
-// all) and deletes the rest in the background, with delete jobs.
+// extract job. Foundry keeps the current load, one ready or partial load to
+// roll back to (at the end of the job that made a new load current, the one
+// it replaced; at any other job's end, the newest) and the newest others
+// (five in all) and deletes the rest in the background, with delete jobs.
 
 /** v1FoundryLoad.status */
 export type LoadStatus =

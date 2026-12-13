@@ -60,7 +60,7 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // hubspot, postgres, mysql, s3, sqlserver, snowflake or events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -723,6 +723,23 @@ message PowerBIConnectorConfig {
   repeated string tables = 5;
 }
 
+// ConvexConnectorConfig reads the tables of a Convex deployment's app (its
+// root component), on Convex Cloud or self-hosted, through Convex's Data
+// Sync API (streaming export, which Convex Cloud offers on its Pro plan):
+// each table keyed by _id, its columns the shape Convex keeps of its
+// documents. Plans that follow changes read only what changed since the
+// last sync, deletes included, from the stream's cursor.
+message ConvexConnectorConfig {
+  // The deployment's URL, https://<name>.convex.cloud, or a self-hosted
+  // deployment's public HTTPS origin.
+  string deployment_url = 1;
+  // A deploy key with the deployment:data:view permission, made under
+  // Deploy keys in the deployment's Settings; write-only.
+  string api_key = 2;
+  // Tables to sync; empty means every table.
+  repeated string tables = 3;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -758,6 +775,7 @@ message ConnectorConfig {
     MongoDBConnectorConfig mongodb = 31;
     PowerBIConnectorConfig powerbi = 32;
     HubSpotConnectorConfig hubspot = 33;
+    ConvexConnectorConfig convex = 34;
   }
 }
 
@@ -1852,8 +1870,10 @@ message FoundryGraphJob {
 // FoundryLoad is one write of an approved version into an ontology's
 // database. Its id is the id of the load job that creates it, and every node
 // and edge it writes carries that id as foundry_load, so loads of different
-// versions sit side by side. Foundry keeps the current load and the newest
-// others, five in all, and deletes the rest in the background.
+// versions sit side by side. Foundry keeps the current load, one ready or
+// partial load to roll back to (at the end of the job that made a new load
+// current, the one it replaced; at any other job's end, the newest) and the
+// newest others, five in all, and deletes the rest in the background.
 message FoundryLoad {
   string id = 1;
   string version_id = 2;

@@ -685,8 +685,12 @@ type GraphConfig struct {
 	// brings it up to date queues a full load of the same snapshots, which is
 	// compared with it: drift is what applies left unlike a fresh load.
 	RebuildEvery time.Duration `koanf:"rebuild_every"`
-	// RetainLoads is how many loads an ontology keeps: the current one and
-	// the newest ready, partial or failed others. Older ones are deleted.
+	// RetainLoads is how many loads an ontology keeps: the current one; when
+	// it is at least 2, one ready or partial load to roll back to that holds
+	// no purged People enrichment profiles (at the end of the job that made a
+	// new load current, the one it replaced; at any other job's end, the
+	// newest); and the newest ready, partial or failed others. Older ones are
+	// deleted.
 	RetainLoads int `koanf:"retain_loads"`
 	// DeleteBatch is the most nodes or edges one request of a load's delete
 	// removes, 1 to 5,000.
@@ -2047,7 +2051,7 @@ func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and the pushed kinds, event sources and
 	// SharePoint Server, whose rows Helix holds.
 	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "sharepoint_server"}
-	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana")
+	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
 			Every: 24 * time.Hour, Shortest: 24 * time.Hour, Capture: []string{"full"}, RefreshEvery: 24 * time.Hour}},
