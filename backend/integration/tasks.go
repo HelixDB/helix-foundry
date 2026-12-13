@@ -84,7 +84,7 @@ func (t syncTask) get(ctx context.Context, s *Service, identity *Identity, req *
 }
 
 func (t questionTask) cancel(ctx context.Context, s *Service, identity *Identity, req *mcp.CallToolRequest) error {
-	input := GetFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID}
+	input := CancelFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID}
 	_, _, err := callFoundryTool(ctx, s, identity, toolFoundryCancelQuestion, req, input, s.CancelFoundryQuestion)
 	return err
 }

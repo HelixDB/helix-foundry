@@ -247,6 +247,13 @@ type GetFoundryQuestionInput struct {
 	IncludeOutputs bool `json:"include_outputs,omitempty" jsonschema:"Also return visual_outputs: the rows each of the answer's visuals showed, as recorded when it was answered (up to 512 KiB in all). Off by default, which keeps the answer to a few KB."`
 }
 
+// CancelFoundryQuestionInput names the question to stop: get_question's input without its
+// include_outputs, which a cancel has no use for.
+type CancelFoundryQuestionInput struct {
+	OntologyInput
+	QuestionID string `json:"question_id" jsonschema:"The question's id, as helix_foundry_ask returned it."`
+}
+
 type GetFoundryGenerationInput struct {
 	OntologyInput
 	GenerationID string `json:"generation_id" jsonschema:"The generation's id, as helix_foundry_get_ontology or a generate_ontology or revise_version action returned it."`
@@ -2044,7 +2051,7 @@ func (s *Service) ListFoundryQuestions(
 }
 
 func (s *Service) CancelFoundryQuestion(
-	ctx context.Context, identity *Identity, call *Call, input GetFoundryQuestionInput,
+	ctx context.Context, identity *Identity, call *Call, input CancelFoundryQuestionInput,
 ) (FoundryQuestionOutput, int, error) {
 	call.ResourceKind, call.ResourceID = "ontology", input.OntologyID
 	if !ValidIDs([]string{input.WorkspaceID, input.OntologyID, input.QuestionID}) {
