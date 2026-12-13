@@ -514,9 +514,9 @@ WHERE l.id=? AND l.ontology_id=?`, id, ontologyID))
 }
 
 // ListFoundryLoads returns the ontology's loads not yet deleted, newest
-// first. Retention keeps them few: the current load and the newest others up
-// to foundry.graph.retain_loads, the one being written, and those being or
-// failing to be deleted.
+// first. Retention keeps them few: the current load, one to roll back to and
+// the newest others up to foundry.graph.retain_loads (retainFoundryLoads),
+// the one being written, and those being or failing to be deleted.
 func (s *mysqlDB) ListFoundryLoads(ctx context.Context, ontologyID string) ([]*model.FoundryLoad, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryLoadColumns+foundryLoadFrom+`
 WHERE l.ontology_id=? AND l.status<>'deleted' ORDER BY l.created_at DESC, l.id DESC`, ontologyID)
@@ -800,40 +800,59 @@ WHERE d.id=? AND c.id=? AND c.lease_until > d.next_attempt_at`, deleteJobID, liv
 }
 
 // retainFoundryLoads marks deleting the ontology's ready, partial and failed
-// loads past the newest keep, counting the current load, which is always
-// kept. The caller holds the ontology's lock and has ended its live job, so
-// no job targets them.
-func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_loads
-WHERE ontology_id=? AND status IN ('ready', 'partial', 'failed') ORDER BY created_at DESC, id DESC`, o.ID)
+// loads past the newest keep. The current load is always kept and, when keep
+// is at least two, so is one load to roll back to: replacedID, the current
+// load the ending job just replaced, if SetCurrentFoundryLoad would take it
+// (ready or partial, holding no purged People enrichment profiles), else the
+// newest other load it would take. The caller holds the ontology's lock and
+// has ended its live job, so no job targets them.
+func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int, replacedID string) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT l.id,
+  l.status IN ('ready', 'partial') AND NOT (COALESCE(e.applied_key, '') <> '' AND e.purged_at IS NOT NULL)
+FROM foundry_loads l LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id
+WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.created_at DESC, l.id DESC`, o.ID)
 	if err != nil {
 		return err
 	}
-	var loads []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		loads = append(loads, id)
+	type retained struct {
+		id         string
+		selectable bool
 	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+	loads, err := scanAll(rows, func(row rowScanner) (l retained, err error) {
+		err = row.Scan(&l.id, &l.selectable)
+		return l, err
+	})
+	if err != nil {
 		return err
 	}
-	kept := 0
+	current, rollback, kept := "", "", 0
 	if o.CurrentLoadID != nil {
-		kept = 1
+		current, kept = *o.CurrentLoadID, 1
+	}
+	if keep >= 2 {
+		for _, l := range loads {
+			if l.id == current || !l.selectable {
+				continue
+			}
+			if rollback == "" || l.id == replacedID {
+				rollback = l.id
+			}
+			if l.id == replacedID {
+				break
+			}
+		}
+		if rollback != "" {
+			kept++
+		}
 	}
 	var drop []string
-	for _, id := range loads {
+	for _, l := range loads {
 		switch {
-		case o.CurrentLoadID != nil && id == *o.CurrentLoadID:
+		case l.id == current, l.id == rollback:
 		case kept < keep:
 			kept++
 		default:
-			drop = append(drop, id)
+			drop = append(drop, l.id)
 		}
 	}
 	if len(drop) == 0 {

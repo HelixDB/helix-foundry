@@ -130,7 +130,8 @@ import { useAccessCheck } from "../workspace/access-guard";
 // current, cancel one being written, delete); /ontology/:ontologyId/loads/:id, one load, shown like a generation as its data
 // feed. Each load writes a full copy of the version beside the others (every
 // node and edge carries its id), the newest that finishes becomes current,
-// and Foundry keeps the last five.
+// and Foundry keeps five: the current one, one to switch back to and the
+// newest others.
 
 // Live times tick every second; finished ones only need minutes.
 const tick = (live: boolean) => (live ? 1000 : 30_000);
@@ -336,7 +337,7 @@ export function LoadButton({
           title={`Load version ${version.version} into ${ontology.databaseName || "the database"}?`}
           description={
             loadedBefore
-              ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps the last ${RETAINED} loads and deletes older ones.`
+              ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted in the background.`
               : "Foundry writes the ontology’s entities and facts into its database, beside anything already there. The Explorer reads them from it."
           }
           onClose={() => setOpen(false)}
@@ -654,8 +655,8 @@ export function NotLoaded({ version }: { version: OntologyVersion }) {
   );
 }
 
-// How many loads Foundry keeps: the current one and the newest others
-// (foundry.graph.retain_loads).
+// How many loads Foundry keeps: the current one, one to roll back to and the
+// newest others (foundry.graph.retain_loads).
 const RETAINED = 5;
 
 /**
@@ -814,7 +815,7 @@ export function LoadsSection() {
       <Section
         id="on-loads"
         title="Data loads"
-        description={`Each one writes your tables, as a schema version maps them, then your documents, into ${ontology.databaseName || "the ontology’s database"}, beside the others. Reads go to the current one. Foundry keeps the last ${RETAINED}: the current one and the newest others; older ones are deleted from the database in the background.`}
+        description={`Each one writes your tables, as a schema version maps them, then your documents, into ${ontology.databaseName || "the ontology’s database"}, beside the others. Reads go to the current one. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted from the database in the background.`}
       >
         {loads.data && <RefreshFailed query={loads} />}
         {access.dialog}
