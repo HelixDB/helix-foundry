@@ -96,11 +96,19 @@ serviceAccount:
 team:
   # The one workspace's name.
   workspaceName: Foundry
-  # Always owners: they can't be demoted or removed in Foundry. Change this
-  # list (and redeploy) to hand ownership over.
+  # Always owners: they can't be demoted or removed in Foundry. Each is tied
+  # to the first account that signs in with it. Taking an email out doesn't
+  # demote its person: they stay an owner until another owner changes their
+  # role in Settings > Members. To hand ownership over, add the new owner's
+  # email, redeploy, and have them demote the old one (after taking the old
+  # email out, or it stays protected).
   ownerEmails: []
   # Empty lets in anyone the identity provider lets in.
   allowedDomains: []
+  # Sign-in takes only an email the identity provider says it verified
+  # (email_verified true): owner emails and roles given by email depend on
+  # it. Microsoft Entra sends no email_verified: add the optional claim
+  # xms_edov to the app's ID token there.
   oidc:
     # Such as https://acme.okta.com or
     # https://login.microsoftonline.com/<tenant>/v2.0.

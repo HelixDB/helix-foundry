@@ -57,7 +57,7 @@ describe("papi allowlist", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("never lets the browser reach sign-in, SSO, roles or member removal", () => {
+  it("never lets the hosted site reach sign-in, SSO, roles or member removal", () => {
     for (const r of papiRoutes) {
       expect(r.path).not.toMatch(/^\/v1\/auth\//);
       expect(r.path).not.toMatch(/\/sso/);
