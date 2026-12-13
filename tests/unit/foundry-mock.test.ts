@@ -2476,7 +2476,8 @@ describe("mock documents and loads", () => {
     const base = await runLoad("base");
     Object.assign(config, { loadOutcome: "fail" });
     const failed: string[] = [];
-    for (const token of ["f1", "f2", "f3", "f4"]) failed.push(await runLoad(token));
+    for (const token of ["f1", "f2", "f3", "f4"])
+      failed.push(await runLoad(token));
 
     Object.assign(config, { loadOutcome: "succeed" });
     const next = await runLoad("next");
@@ -2504,7 +2505,8 @@ describe("mock documents and loads", () => {
   it("keeps an older current load for rollback when a new load replaces it", async () => {
     Object.assign(config, { loadStepMs: 50 });
     const ids: string[] = [];
-    for (const token of ["1", "2", "3", "4", "5"]) ids.push(await runLoad(token));
+    for (const token of ["1", "2", "3", "4", "5"])
+      ids.push(await runLoad(token));
     expect(
       (await call("POST", `${O}/loads/${ids[0]}:set-current`, {})).status,
     ).toBe(200);
