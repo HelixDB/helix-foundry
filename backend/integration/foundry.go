@@ -953,7 +953,7 @@ type FoundryQuestionOutput struct {
 	Status string `json:"status"`
 	Done   bool   `json:"done"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
-	Result     any    `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: the rows the answer's visuals showed, as recorded when it was answered, are in visual_outputs when helix_foundry_get_question is called with include_outputs. Reading a query (queries[].query) again with helix_foundry_read_graph on the question's load_id is a fresh read of the load as it is now, which a later sync applied in place may have changed since: it can differ from what the answer read."`
+	Result     any    `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: the rows the answer's visuals showed, as recorded when it was answered, are in visual_outputs when helix_foundry_get_question is called with include_outputs. Reading a query (queries[].query) again with helix_foundry_read_graph on the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since: it can differ from what the answer read."`
 	Error      string `json:"error,omitempty"`
 	Attempts   int32  `json:"attempts"`
 	USDMicros  int64  `json:"usd_micros"`
@@ -1107,7 +1107,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		}, s.AskFoundryQuestion)
 		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish. "+
 			"With include_outputs, also the rows each of its answer's visuals showed, as recorded when it was answered (visual_outputs): "+
-			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which a later sync applied in place may have changed.")
+			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.")
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
@@ -1746,6 +1746,9 @@ func (s *Service) GetFoundryQuestion(
 	for id, output := range out.view.Outputs {
 		out.VisualOutputs[id] = UntrustedJSON(string(output))
 	}
+	// The answer view reads them from visual_outputs then, so the result carries them once in
+	// structuredContent (and once in its JSON text), not again in _meta.
+	out.view.Outputs = nil
 	return out, 1, nil
 }
 

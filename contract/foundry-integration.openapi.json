@@ -1315,7 +1315,7 @@
           "result": {
             "type": "object",
             "additionalProperties": true,
-            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations, queries and usage when available. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with include_outputs=true for the rows its visuals showed (visual_outputs). POSTing a query (queries[].query) to reads with the question's load_id is a fresh read of the load as it is now, which a later sync applied in place may have changed since, so it can differ from what the answer read."
+            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations, queries and usage when available. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with include_outputs=true for the rows its visuals showed (visual_outputs). POSTing a query (queries[].query) to reads with the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since, so it can differ from what the answer read."
           },
           "visual_outputs": {
             "type": "object",

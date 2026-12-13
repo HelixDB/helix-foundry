@@ -120,7 +120,8 @@ func TestAnswerViewReadsOutputsTheAgentDoesNot(t *testing.T) {
 }
 
 // get_question with include_outputs gives the agent the outputs its visuals show, as recorded, in
-// visual_outputs; ask, and get_question without it, never do (TestAnswerViewReadsOutputsTheAgentDoesNot).
+// visual_outputs, and then only there: the view reads them from it, not _meta; ask, and get_question
+// without it, never do (TestAnswerViewReadsOutputsTheAgentDoesNot).
 func TestGetQuestionIncludesOutputsWhenAsked(t *testing.T) {
 	question := &foundryv1.FoundryQuestion{Id: "question-1", ThreadId: "thread-1", LoadId: "load-1", Question: "How many are paid?",
 		Status: "answered", ResultJson: visualAnswer}
@@ -146,6 +147,10 @@ func TestGetQuestionIncludesOutputsWhenAsked(t *testing.T) {
 		assert.NotContains(t, string(structured), "hidden-output", "an output no visual shows is never sent")
 		text := result.Content[len(result.Content)-1].(*mcp.TextContent).Text
 		assert.Equal(t, c.want != nil, strings.Contains(text, "shown-output"), "content says what structuredContent does")
+		// The view reads visual_outputs when they are sent, so _meta doesn't repeat them.
+		view, err := json.Marshal(result.Meta[appMetaKey])
+		require.NoError(t, err)
+		assert.Equal(t, c.want == nil, strings.Contains(string(view), "shown-output"), "_meta carries the outputs only without visual_outputs")
 	}
 
 	// ask takes no include_outputs.
