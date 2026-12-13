@@ -1503,10 +1503,6 @@ export function ConnectionForm({
                 value={form.deploymentUrl}
                 onChange={(e) => update("deploymentUrl", e.target.value)}
               />
-              <small className="muted">
-                On the deployment’s Settings page, or your self-hosted
-                deployment’s HTTPS address.
-              </small>
             </label>
             <label className="span2">
               Deploy key
@@ -1524,19 +1520,19 @@ export function ConnectionForm({
                 value={form.apiKey}
                 onChange={(e) => update("apiKey", e.target.value)}
               />
-              <small className="muted">
-                Foundry reads through Convex’s streaming export, which Convex
-                Cloud offers on its{" "}
-                <a
-                  href="https://www.convex.dev/plans"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Pro plan
-                </a>
-                . Self-hosted deployments have it.
-              </small>
             </label>
+            <p className="span2 muted small">
+              Foundry reads through Convex’s streaming export, which Convex
+              Cloud offers on its{" "}
+              <a
+                href="https://www.convex.dev/plans"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Pro plan
+              </a>
+              . Self-hosted deployments have it.
+            </p>
           </>
         )}
         {form.kind === "databricks" && (
