@@ -27,9 +27,11 @@ var sfSettings = json.RawMessage(`{"my_domain":"` + sfDomain + `","consumer_key"
 
 // sfOrg is a fake Salesforce org: describeGlobal's objects, each object's
 // fields and records, the deletes getDeleted answers, and every SOQL query
-// it was sent. It runs the queries the kind writes (salesforceSOQL) over
-// the records, and answers batch records per response, following with a
-// nextRecordsUrl.
+// it was sent ("ALL " before one sent to queryAll). It runs the queries the
+// kind writes (salesforceSOQL) over the records, and answers batch records
+// per response, following with a nextRecordsUrl. As Salesforce does, query
+// leaves out records whose IsDeleted or IsArchived is true; queryAll
+// returns them.
 type sfOrg struct {
 	t        *testing.T
 	mu       sync.Mutex
@@ -134,29 +136,35 @@ func (o *sfOrg) handle(r *http.Request) (int, string) {
 			counts = append(counts, map[string]any{"name": name, "count": len(o.records[name])})
 		}
 		return http.StatusOK, encode(o.t, map[string]any{"sObjects": counts})
-	case path == "/query":
+	case path == "/query" || path == "/queryAll":
 		soql := r.URL.Query().Get("q")
-		o.queries = append(o.queries, soql)
-		return o.respond("q"+strconv.Itoa(len(o.queries)), o.run(soql))
-	case strings.HasPrefix(path, "/query/"):
-		locator := strings.TrimPrefix(path, "/query/")
+		all := path == "/queryAll"
+		if all {
+			o.queries = append(o.queries, "ALL "+soql)
+		} else {
+			o.queries = append(o.queries, soql)
+		}
+		return o.respond(path, "q"+strconv.Itoa(len(o.queries)), o.run(soql, all))
+	case strings.HasPrefix(path, "/query/") || strings.HasPrefix(path, "/queryAll/"):
+		resource, locator, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 		rows, ok := o.pending[locator]
 		if !ok {
 			return http.StatusBadRequest, `[{"message":"invalid query locator","errorCode":"INVALID_QUERY_LOCATOR"}]`
 		}
 		delete(o.pending, locator)
-		return o.respond(locator+"x", rows)
+		return o.respond("/"+resource, locator+"x", rows)
 	}
 	o.t.Errorf("unexpected request %s", r.URL)
 	return http.StatusNotFound, `[]`
 }
 
-// respond answers rows, batch at a time.
-func (o *sfOrg) respond(locator string, rows []map[string]any) (int, string) {
+// respond answers rows of a query sent to resource (/query or /queryAll),
+// batch at a time.
+func (o *sfOrg) respond(resource, locator string, rows []map[string]any) (int, string) {
 	page := map[string]any{"totalSize": len(rows), "done": true, "records": rows}
 	if o.batch > 0 && len(rows) > o.batch {
 		o.pending[locator] = rows[o.batch:]
-		page["done"], page["records"], page["nextRecordsUrl"] = false, rows[:o.batch], "/services/data/v62.0/query/"+locator
+		page["done"], page["records"], page["nextRecordsUrl"] = false, rows[:o.batch], "/services/data/v62.0"+resource+"/"+locator
 	}
 	return http.StatusOK, encode(o.t, page)
 }
@@ -169,14 +177,27 @@ var (
 	sfAfterRE   = regexp.MustCompile(`^\(SystemModstamp > (\S+) OR \(SystemModstamp = (\S+) AND Id > '(\w+)'\)\)$`)
 )
 
-// run is the records a query of the kind's selects, with their attributes.
-func (o *sfOrg) run(soql string) []map[string]any {
+// run is the records a query of the kind's selects, with their attributes;
+// all is a query sent to queryAll.
+func (o *sfOrg) run(soql string, all bool) []map[string]any {
 	m := sfSelectRE.FindStringSubmatch(soql)
 	if m == nil {
 		o.t.Errorf("unexpected SOQL %s", soql)
 		return nil
 	}
 	fields, object, where, order := strings.Split(m[1], ","), m[2], m[3], m[4]
+	flag := func(r map[string]any, name string) bool { return r[name] == true }
+	// The kind puts IsDeleted first, then the page's own condition.
+	deleted := ""
+	for _, value := range []string{"true", "false"} {
+		cond := "IsDeleted = " + value
+		switch rest, ok := strings.CutPrefix(where, cond+" AND "); {
+		case ok:
+			deleted, where = value, rest
+		case where == cond:
+			deleted, where = value, ""
+		}
+	}
 	stamp := func(r map[string]any) time.Time {
 		t, _ := salesforceTime(fmt.Sprint(r["SystemModstamp"]))
 		return t
@@ -211,7 +232,8 @@ func (o *sfOrg) run(soql string) []map[string]any {
 	}
 	var rows []map[string]any
 	for _, r := range o.records[object] {
-		if keep(r) {
+		gone := flag(r, "IsDeleted") || flag(r, "IsArchived")
+		if keep(r) && (all || !gone) && (deleted == "" || fmt.Sprint(flag(r, "IsDeleted")) == deleted) {
 			rows = append(rows, r)
 		}
 	}
@@ -730,11 +752,65 @@ func TestSalesforceSync(t *testing.T) {
 			t.Fatalf("Sync error = %v", err)
 		}
 	})
+	// query leaves out a task or event Salesforce archived (a year past),
+	// and a full read through it would drop them from the table: one that
+	// archives is read through queryAll, which returns them, without the
+	// deleted ones it returns besides.
+	t.Run("reads an object that archives through queryAll, without its deleted records", func(t *testing.T) {
+		o := newSFOrg(t)
+		o.batch = 700
+		o.object("Task", true, nil)
+		for i := range 2003 {
+			o.records["Task"] = append(o.records["Task"], map[string]any{"Id": sfID("00T", i+1), "Subject": fmt.Sprintf("Call %d", i+1),
+				"IsArchived": i%2 == 0, "IsDeleted": i == 2002, "SystemModstamp": sfStamp(time.Date(2024, 1, 2, 10, 0, 0, 0, time.UTC))})
+		}
+		task := Table{Name: "Task", Columns: []Column{{Name: "Id"}, {Name: "Subject"}, {Name: "IsArchived"}, {Name: "IsDeleted"},
+			{Name: "SystemModstamp"}}}
+		sink := &rowSink{}
+		if _, err := sfKind(t, o.serve()).Sync(ctx, sfSource(), task, sink); err != nil {
+			t.Fatal(err)
+		}
+		if len(sink.rows) != 2002 || sink.rows[0]["IsArchived"] != true || sink.rows[2001]["Subject"] != "Call 2002" {
+			t.Fatalf("rows = %d, first %v", len(sink.rows), sink.rows[0])
+		}
+		want := []string{
+			"ALL SELECT Id,SystemModstamp,Subject,IsArchived,IsDeleted FROM Task WHERE IsDeleted = false ORDER BY Id LIMIT 2000",
+			"ALL SELECT Id,SystemModstamp,Subject,IsArchived,IsDeleted FROM Task WHERE IsDeleted = false AND Id > '00T000000000002000' ORDER BY Id LIMIT 2000",
+		}
+		if !slices.Equal(o.queries, want) {
+			t.Fatalf("queries = %q", o.queries)
+		}
+
+		// A wide one reads its other fields through queryAll too.
+		o.queries = nil
+		wide := task
+		for i := range 400 {
+			wide.Columns = append(wide.Columns, Column{Name: fmt.Sprintf("Field_%03d_%s__c", i, strings.Repeat("x", 30))})
+		}
+		sink = &rowSink{}
+		if _, err := sfKind(t, o.serve()).Sync(ctx, sfSource(), wide, sink); err != nil || len(sink.rows) != 2002 {
+			t.Fatalf("Sync = %v, rows = %d", err, len(sink.rows))
+		}
+		for _, q := range o.queries {
+			if !strings.HasPrefix(q, "ALL ") || !strings.Contains(q, " WHERE IsDeleted = false") {
+				t.Fatalf("query = %.120s", q)
+			}
+		}
+	})
 	t.Run("fails settings it never stored", func(t *testing.T) {
 		if _, err := sfKind(t, "").Sync(ctx, Source{Settings: json.RawMessage(`{}`)}, table, &rowSink{}); err == nil {
 			t.Fatal("Sync read settings without an org")
 		}
 	})
+}
+
+// A query may run 120 seconds before Salesforce answers: a client that
+// gave up sooner would fail the sync and start it again from scratch.
+func TestSalesforceTimeout(t *testing.T) {
+	k := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "salesforce").(*salesforceKind)
+	if k.http.Timeout <= 120*time.Second || k.http.CheckRedirect == nil {
+		t.Fatalf("timeout = %s, redirects followed = %t", k.http.Timeout, k.http.CheckRedirect == nil)
+	}
 }
 
 func TestSalesforceChunks(t *testing.T) {

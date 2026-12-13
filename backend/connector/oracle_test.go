@@ -180,8 +180,13 @@ func TestOracleURL(t *testing.T) {
 		cfg.PrefetchRows != 20 || len(cfg.Servers) != 1 || cfg.Servers[0].Addr != "2001:db8::1" || cfg.Servers[0].Port != 2484 {
 		t.Fatalf("config = %+v", cfg)
 	}
+	if cfg.EncServiceLevel != 0 || cfg.IntServiceLevel != 0 {
+		t.Fatalf("TLS asks for network encryption too: %+v", cfg)
+	}
+	// Without TLS, Native Network Encryption and its checksums are requested
+	// (go-ora's level 2).
 	s.DisableTLS = true
-	if cfg, err := goora.ParseConfig(oracleURL(s, password, 1000)); err != nil || cfg.SSL {
+	if cfg, err := goora.ParseConfig(oracleURL(s, password, 1000)); err != nil || cfg.SSL || cfg.EncServiceLevel != 2 || cfg.IntServiceLevel != 2 {
 		t.Fatalf("no TLS = (%+v, %v)", cfg, err)
 	}
 }

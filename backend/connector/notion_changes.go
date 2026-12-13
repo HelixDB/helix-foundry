@@ -100,6 +100,9 @@ func (k *notionKind) Start(ctx context.Context, src Source, tables []Table) (Sta
 //  5. The other pages a search lists, newest edit first, back to
 //     notionSearchLag before the cursor.
 //
+// A search Notion cuts at its result limit before it reaches back expires
+// the cursor, so the syncer reads in full.
+//
 // Each page the pages table upserts has its document offered as a full
 // read offers it (document) when the stream holds one, when it was made
 // since the last full read of the pages table began, or when a change read
@@ -183,7 +186,7 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		if trash {
 			filter["in_trash"] = true
 		}
-		err := c.search(ctx, filter, "descending", titles, func(item map[string]any) error {
+		cut, err := c.search(ctx, filter, "descending", titles, func(item map[string]any) error {
 			p, err := notionPageOf("/v1/search", item)
 			switch {
 			case err != nil:
@@ -193,8 +196,13 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 			}
 			return each(p)
 		})
-		if errors.Is(err, errNotionEnough) {
+		switch {
+		case errors.Is(err, errNotionEnough):
 			return nil
+		case err == nil && cut:
+			// More pages were edited since the cursor than Notion's search
+			// lists: a full read lists them from both ends, or fails.
+			return fmt.Errorf("notion: the search of pages edited since %s was cut at its result limit: %w", back.Format(time.RFC3339), ErrCursorExpired)
 		}
 		return err
 	}

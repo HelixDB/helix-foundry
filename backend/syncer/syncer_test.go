@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,6 +42,9 @@ type memoryStore struct {
 	replaced []string
 	// failPrune fails the next prune, as an attempt that dies after writing its tables does.
 	failPrune bool
+	// reconciles are the tables owed a reconcile, and stopped those whose
+	// full read stopped at a limit, in order.
+	reconciles, stopped []string
 	// breaks are the accounts broken, as connector@generation:reason;
 	// checked counts the tokens vended.
 	breaks  []string
@@ -190,11 +194,24 @@ func (m *memoryStore) TouchConnectorTable(_ context.Context, _, table, syncID st
 	if workerID != m.leaseOwner {
 		return foundrystore.ErrNotFound
 	}
-	t := m.tables[table]
-	t.SyncID = syncID
+	// One NOW(6) stamps both, as MySQL's statement does.
+	t, now := m.tables[table], time.Now()
+	t.SyncID, t.SyncedAt = syncID, now
 	if reconciled {
-		now := time.Now()
 		t.ReconciledAt = &now
+	}
+	return nil
+}
+
+func (m *memoryStore) SetConnectorTableReconciled(_ context.Context, _, table, _ string, at *time.Time, workerID string) error {
+	if workerID != m.leaseOwner {
+		return foundrystore.ErrNotFound
+	}
+	m.tables[table].ReconciledAt = at
+	if at == nil {
+		m.reconciles = append(m.reconciles, table)
+	} else {
+		m.stopped = append(m.stopped, table)
 	}
 	return nil
 }
@@ -546,21 +563,27 @@ func TestSyncerRun(t *testing.T) {
 			t.Fatalf("failure = %+v", fl)
 		}
 	})
-	t.Run("stops a table over the row limit", func(t *testing.T) {
+	// A table over the limit fails alone; the others still sync.
+	t.Run("fails a table over the row limit alone", func(t *testing.T) {
 		f := newFixture(t, stripeServer(t, http.StatusOK), "stripe", `{}`, nil)
 		f.syncer.MaxRows = 1
-		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || fl.Message != "table customers has more than 1 rows, the most one table may hold" {
+		res, err := f.syncer.Run(context.Background(), f.sync)
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table customers has more than 1 rows, the most one table may hold; the other tables synced" ||
+			!errors.Is(err, snapshot.ErrRowLimit) {
 			t.Fatalf("failure = %+v", fl)
+		}
+		if _, ok := f.store.tables["customers"]; ok || f.store.tables["charges"] == nil || res.Rows != 1 {
+			t.Fatalf("tables = %v, rows = %d", f.store.tables, res.Rows)
 		}
 	})
 	t.Run("writes the row limit for a person", func(t *testing.T) {
 		r := &run{s: &Syncer{MaxRows: 2_000_000}}
-		if fl := failure(t, r.limitFailure("ARInvoice", snapshot.ErrRowLimit)); !fl.Permanent ||
-			fl.Message != "table ARInvoice has more than 2,000,000 rows, the most one table may hold" {
+		if fl := r.limitFailure("ARInvoice", snapshot.ErrRowLimit, tableOverInFull); fl == nil || fl.table != "ARInvoice" || fl.cause != tableOverInFull ||
+			fl.message != "table ARInvoice has more than 2,000,000 rows, the most one table may hold" {
 			t.Fatalf("failure = %+v", fl)
 		}
-		if r.limitFailure("ARInvoice", errors.New("disk full")) != nil {
+		if r.limitFailure("ARInvoice", errors.New("disk full"), tableOverInFull) != nil {
 			t.Fatal("an error that is no limit is a limit failure")
 		}
 	})
@@ -572,8 +595,10 @@ type fakeKind struct {
 	rows      map[string][]string
 	written   map[string]connector.Table
 	syncErr   error
-	synced    []string
-	sources   []connector.Source
+	// failOnce fails the next read of each table it names, once.
+	failOnce map[string]error
+	synced   []string
+	sources  []connector.Source
 }
 
 func (k *fakeKind) Name() string                                          { return "fake" }
@@ -591,6 +616,10 @@ func (k *fakeKind) Sync(_ context.Context, src connector.Source, table connector
 	k.synced = append(k.synced, table.Name)
 	if k.syncErr != nil {
 		return connector.Table{}, k.syncErr
+	}
+	if err := k.failOnce[table.Name]; err != nil {
+		delete(k.failOnce, table.Name)
+		return connector.Table{}, err
 	}
 	for _, row := range k.rows[table.Name] {
 		if err := w.WriteJSON([]byte(row)); err != nil {
@@ -621,29 +650,50 @@ func TestSyncerUnavailableTables(t *testing.T) {
 	}
 	rows := map[string][]string{"orders": {`{"id":1}`}}
 	// The default choice syncs every table, so one synced before must not
-	// silently disappear because it cannot be read now.
-	t.Run("fails a stored table that turned unavailable", func(t *testing.T) {
+	// silently disappear because it cannot be read now. It fails alone,
+	// keeping its snapshot, and owes a full read once it can be read again.
+	t.Run("fails a stored table that turned unavailable alone", func(t *testing.T) {
 		for name, want := range map[string]string{
-			"big":     "table big can't be synced: is 3.1 GB, over the 2 GB limit",
-			"charges": "table charges can't be synced: the connection cannot read it",
+			"big":     "table big can't be synced: is 3.1 GB, over the 2 GB limit; the other tables synced",
+			"charges": "table charges can't be synced: the connection cannot read it; the other tables synced",
 		} {
 			f := newFakeFixture(t, &fakeKind{discovery: discovery, rows: rows}, `{}`)
+			reconciled := time.Now()
 			f.store.tables[name] = storedTable(name, "old-key", "sync-0")
+			f.store.tables[name].ReconciledAt = &reconciled
 			f.snapshots.objects["old-key"] = []byte("x")
-			_, err := f.syncer.Run(context.Background(), f.sync)
-			if fl := failure(t, err); !fl.Permanent || fl.Message != want {
+			res, err := f.syncer.Run(context.Background(), f.sync)
+			if fl := failure(t, err); fl.Permanent || !fl.TablesFailed || fl.Message != want {
 				t.Fatalf("failure = %+v", fl)
 			}
-			if _, ok := f.store.tables[name]; !ok || f.snapshots.objects["old-key"] == nil {
-				t.Fatalf("pruned %s: tables %v", name, f.store.tables)
+			kept, ok := f.store.tables[name]
+			if !ok || kept.S3Key != "old-key" || kept.ReconciledAt != nil || f.snapshots.objects["old-key"] == nil || !slices.Equal(f.store.reconciles, []string{name}) {
+				t.Fatalf("pruned or not owed %s: tables %v, owed %v", name, f.store.tables, f.store.reconciles)
+			}
+			if f.store.tables["orders"] == nil || res.Rows != 5 {
+				t.Fatalf("orders = %+v, rows = %d", f.store.tables["orders"], res.Rows)
 			}
 		}
 	})
-	t.Run("fails an unavailable table chosen by name", func(t *testing.T) {
+	t.Run("fails an unavailable table chosen by name alone", func(t *testing.T) {
 		f := newFakeFixture(t, &fakeKind{discovery: discovery, rows: rows}, `{"tables":["orders","big"]}`)
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || !strings.HasPrefix(fl.Message, "table big can't be synced") {
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table big can't be synced: is 3.1 GB, over the 2 GB limit; the other tables synced" || f.store.tables["orders"] == nil {
+			t.Fatalf("failure = %+v, tables = %v", fl, f.store.tables)
+		}
+	})
+	// Nothing would sync: the owner must change the choice or the source.
+	t.Run("fails for good when every table in scope is unavailable", func(t *testing.T) {
+		f := newFakeFixture(t, &fakeKind{discovery: discovery, rows: rows}, `{"tables":["big","charges"]}`)
+		f.store.tables["big"] = storedTable("big", "old-key", "sync-0")
+		_, err := f.syncer.Run(context.Background(), f.sync)
+		if fl := failure(t, err); !fl.Permanent || fl.TablesFailed ||
+			fl.Message != "table big can't be synced: is 3.1 GB, over the 2 GB limit; table charges can't be synced: the connection cannot read it" {
 			t.Fatalf("failure = %+v", fl)
+		}
+		if f.store.tables["big"] == nil || f.store.tables["big"].S3Key != "old-key" {
+			t.Fatalf("tables = %v", f.store.tables)
 		}
 	})
 	t.Run("ignores an unavailable table out of scope", func(t *testing.T) {
@@ -693,8 +743,12 @@ func TestSyncerUnavailableTables(t *testing.T) {
 		f := newFixture(t, stripeServer(t, http.StatusOK), "stripe", `{"mode":"test"}`, nil)
 		f.store.tables["subscriptions"] = storedTable("subscriptions", "sub-key", "sync-0")
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || fl.Message != "table subscriptions can't be synced: the connection cannot read it" {
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table subscriptions can't be synced: the connection cannot read it; the other tables synced" {
 			t.Fatalf("failure = %+v", fl)
+		}
+		if f.store.tables["subscriptions"].S3Key != "sub-key" || f.store.tables["customers"] == nil {
+			t.Fatalf("tables = %v", f.store.tables)
 		}
 	})
 }
@@ -745,11 +799,25 @@ func TestSyncerWrittenTables(t *testing.T) {
 			t.Fatalf("synced = %v, total = %d, orders = %+v", kind.synced, res.Rows, f.store.tables["orders"])
 		}
 	})
-	t.Run("stops a table over the byte limit", func(t *testing.T) {
+	t.Run("fails a table over the byte limit alone", func(t *testing.T) {
+		f := newFakeFixture(t, &fakeKind{discovery: discovery, rows: rows}, `{}`)
+		f.syncer.MaxBytes = 12
+		_, err := f.syncer.Run(context.Background(), f.sync)
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table orders holds more than 12 bytes, the most one table may hold; the other tables synced" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if _, ok := f.store.tables["orders"]; ok || f.store.tables["items"] == nil {
+			t.Fatalf("tables = %v", f.store.tables)
+		}
+	})
+	// Nothing synced, and nothing will until the owner changes the source or the choice.
+	t.Run("fails for good when every table is over a limit", func(t *testing.T) {
 		f := newFakeFixture(t, &fakeKind{discovery: discovery, rows: rows}, `{}`)
 		f.syncer.MaxBytes = 10
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || fl.Message != "table orders holds more than 10 bytes, the most one table may hold" {
+		if fl := failure(t, err); !fl.Permanent || fl.TablesFailed || fl.Message !=
+			"table orders holds more than 10 bytes, the most one table may hold; table items holds more than 10 bytes, the most one table may hold" {
 			t.Fatalf("failure = %+v", fl)
 		}
 	})
@@ -764,6 +832,12 @@ func TestSyncerWrittenTables(t *testing.T) {
 
 // s3Bucket serves a path-style bucket of objects: listings and reads.
 func s3Bucket(t *testing.T, objects map[string]string) string {
+	t.Helper()
+	return s3BucketCounting(t, objects, nil)
+}
+
+// s3BucketCounting is s3Bucket counting the objects it reads in gets, when set.
+func s3BucketCounting(t *testing.T, objects map[string]string, gets *atomic.Int64) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.URL.Path, "/acme-exports/")
@@ -780,6 +854,9 @@ func s3Bucket(t *testing.T, objects map[string]string) string {
 			}
 			_, _ = w.Write([]byte(`</ListBucketResult>`))
 			return
+		}
+		if gets != nil {
+			gets.Add(1)
 		}
 		body, ok := objects[key]
 		if !ok || r.Header.Get("If-Match") != fmt.Sprintf(`"%d"`, len(body)) {
@@ -835,8 +912,8 @@ func TestSyncerS3(t *testing.T) {
 			t.Fatalf("tables = %v", f.store.tables)
 		}
 	})
-	// A stored table now over the source limit fails the sync rather than vanishing.
-	t.Run("fails a stored table that turned unavailable", func(t *testing.T) {
+	// A stored table now over the source limit fails alone rather than vanishing.
+	t.Run("fails a stored table that turned unavailable alone", func(t *testing.T) {
 		f := s3Fixture(t, objects, fmt.Sprintf(settings, ""))
 		f.syncer.Catalog = connector.NewCatalog(connector.Endpoints{S3: s3Bucket(t, objects)}, connector.Guard{AllowPrivate: true}, connector.S3Options{
 			MaxSourceBytes: 30, MaxConnectorBytes: 1 << 20, MaxTableBytes: 1 << 20, TempDir: t.TempDir(),
@@ -844,11 +921,46 @@ func TestSyncerS3(t *testing.T) {
 		f.store.tables["events"] = &model.ConnectorTable{TableName: "events", S3Key: "events-key", SyncID: "sync-0"}
 		f.snapshots.objects["events-key"] = []byte("x")
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || fl.Message != "table events can't be synced: is 44 bytes, over the 30 bytes limit" {
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table events can't be synced: is 44 bytes, over the 30 bytes limit; the other tables synced" {
 			t.Fatalf("failure = %+v", fl)
 		}
-		if f.store.tables["events"].S3Key != "events-key" || f.snapshots.objects["events-key"] == nil {
+		if f.store.tables["events"].S3Key != "events-key" || f.snapshots.objects["events-key"] == nil || f.store.tables["customers"] == nil {
 			t.Fatalf("pruned: %v", f.store.tables)
+		}
+	})
+	// A table without a unique id can't merge rows, but an unchanged one
+	// needs no download: the kind Resets it whenever its files change. Its
+	// first full read takes its file list, so the second sync follows it.
+	t.Run("downloads a keyless table only when its files change", func(t *testing.T) {
+		notes := map[string]string{"e2e/notes/2026-10-01.jsonl": "{\"text\":\"a\"}\n"}
+		var gets atomic.Int64
+		f := s3Fixture(t, nil, fmt.Sprintf(settings, ""))
+		bucket := func(objects map[string]string) *connector.Catalog {
+			endpoints := connector.DefaultEndpoints()
+			endpoints.S3 = s3BucketCounting(t, objects, &gets)
+			return connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{
+				MaxSourceBytes: 1 << 20, MaxConnectorBytes: 1 << 20, MaxTableBytes: 1 << 20, TempDir: t.TempDir(),
+			}, connector.EventsOptions{})
+		}
+		f.syncer.Catalog = bucket(notes)
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		key := f.store.tables["notes"].S3Key
+		if string(f.store.tables["notes"].PrimaryKey) != `[]` || f.store.connectors["conn-1"].ChangeCursor == nil || gets.Load() != 1 {
+			t.Fatalf("notes = %+v, cursor = %s, gets = %d", f.store.tables["notes"], f.store.connectors["conn-1"].ChangeCursor, gets.Load())
+		}
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || gets.Load() != 1 || f.store.tables["notes"].S3Key != key {
+			t.Fatalf("unchanged: Run = (%+v, %v), gets = %d", res, err, gets.Load())
+		}
+		appended := maps.Clone(notes)
+		appended["e2e/notes/2026-10-02.jsonl"] = "{\"text\":\"b\"}\n"
+		f.syncer.Catalog = bucket(appended)
+		res, err = f.syncer.Run(context.Background(), newSync("sync-3"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || gets.Load() != 3 || f.store.tables["notes"].RowCount != 2 {
+			t.Fatalf("appended: Run = (%+v, %v), gets = %d, notes = %+v", res, err, gets.Load(), f.store.tables["notes"])
 		}
 	})
 	t.Run("fails for good on a malformed file", func(t *testing.T) {
@@ -914,6 +1026,19 @@ func (k *changeKind) Release(_ context.Context, src connector.Source, cursor jso
 
 func (k *changeKind) Name() string { return "fake" }
 
+// behindKind is a changeKind that reads one read behind: Behind records the
+// cursor each full read began from and the one stored before it, and
+// hands back "b".
+type behindKind struct {
+	*changeKind
+	behind []string
+}
+
+func (k *behindKind) Behind(next, prev json.RawMessage) json.RawMessage {
+	k.behind = append(k.behind, string(next)+" after "+string(prev))
+	return json.RawMessage(`"b"`)
+}
+
 // refreshes records the graph refreshes a sync owes, the sync that owed
 // each and the spacing each asked for; fail refuses them.
 type refreshes struct {
@@ -938,6 +1063,19 @@ func ordersKind(rows ...string) *changeKind {
 	}}
 }
 
+// keylessKind is a changeKind that follows keyless tables too.
+type keylessKind struct{ *changeKind }
+
+func (keylessKind) FollowsKeyless() {}
+
+// twoTablesKind follows orders and items, each with one row.
+func twoTablesKind() *changeKind {
+	kind := ordersKind(`{"id":1}`)
+	kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "items", PrimaryKey: []string{"id"}})
+	kind.rows["items"] = []string{`{"id":1}`}
+	return kind
+}
+
 func newChangeFixture(t *testing.T, kind connector.Kind, code string) fixture {
 	t.Helper()
 	f := newFixture(t, "http://unused", "fake", `{}`, plan{code: code})
@@ -951,6 +1089,27 @@ func (f fixture) snapshotRows(t *testing.T, table string) []string {
 	rows := lines(t, f.snapshots.objects[f.store.tables[table].S3Key])
 	slices.Sort(rows)
 	return rows
+}
+
+func TestReconcileAfter(t *testing.T) {
+	// Tables one full read reconciled come due at different syncs, each
+	// always at the same point, never later than the plan's interval.
+	every := 24 * time.Hour
+	seen := map[time.Duration]bool{}
+	for i := range 50 {
+		table := fmt.Sprintf("table_%d", i)
+		after := reconcileAfter(every, "conn-1", table)
+		if after > every || after <= every*3/4 || after != reconcileAfter(every, "conn-1", table) {
+			t.Fatalf("reconcileAfter(%s) = %s", table, after)
+		}
+		seen[after.Truncate(time.Hour)] = true
+	}
+	if len(seen) < 4 {
+		t.Fatalf("50 tables come due in only %d hours of the last six", len(seen))
+	}
+	if reconcileAfter(every, "conn-1", "orders") == reconcileAfter(every, "conn-2", "orders") {
+		t.Fatal("two connectors' tables of one name come due together")
+	}
 }
 
 func TestSyncerChanges(t *testing.T) {
@@ -1143,17 +1302,79 @@ func TestSyncerChanges(t *testing.T) {
 		}
 	})
 	// The daily full read is what catches deletes a change read can't see.
-	t.Run("reads in full when the reconcile is due", func(t *testing.T) {
-		kind := ordersKind(`{"id":1}`)
+	// It reads the table due after the change read, keeping the cursor
+	// moving: the other tables take their changes as usual.
+	t.Run("reads in full only the tables whose reconcile is due", func(t *testing.T) {
+		kind := twoTablesKind()
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			return w.UpsertJSON("items", []byte(`{"id":2}`))
+		}}
 		f := newChangeFixture(t, kind, "pro")
 		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
 			t.Fatal(err)
 		}
 		old := time.Now().Add(-25 * time.Hour)
 		f.store.tables["orders"].ReconciledAt = &old
+		kind.synced, kind.rows["orders"] = nil, nil
 		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
-		if err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 2 || len(kind.cursors) != 0 {
+		if err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 1 || !slices.Equal(kind.cursors, []string{`"c0"`}) ||
+			!slices.Equal(kind.synced, []string{"orders"}) || string(f.store.connectors["conn-1"].ChangeCursor) != `"c1"` {
+			t.Fatalf("Run = (%+v, %v), starts = %d, cursors = %v, synced = %v", res, err, kind.starts, kind.cursors, kind.synced)
+		}
+		// The full read deleted orders' row; items merged its change.
+		if got := f.store.tables["orders"]; got.RowCount != 0 || !got.ReconciledAt.After(old) {
+			t.Fatalf("orders = %+v", got)
+		}
+		if got := f.snapshotRows(t, "items"); !slices.Equal(got, []string{`{"id":1}`, `{"id":2}`}) {
+			t.Fatalf("items = %v", got)
+		}
+	})
+	// Tables reconciled in one attempt are no longer due in the next, so a
+	// reconcile longer than an attempt finishes rather than starting over.
+	t.Run("finishes a reconcile that outlasts an attempt", func(t *testing.T) {
+		kind := twoTablesKind()
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-25 * time.Hour)
+		f.store.tables["orders"].ReconciledAt, f.store.tables["items"].ReconciledAt = &old, &old
+		kind.synced, kind.failOnce = nil, map[string]error{"items": context.DeadlineExceeded}
+		retried := newSync("sync-2")
+		if _, err := f.syncer.Run(context.Background(), retried); err == nil || failure(t, err).Permanent {
+			t.Fatalf("first attempt = %v, want a retried failure", err)
+		}
+		retried.Attempts = 2
+		res, err := f.syncer.Run(context.Background(), retried)
+		if err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 1 {
 			t.Fatalf("Run = (%+v, %v), starts = %d", res, err, kind.starts)
+		}
+		if !slices.Equal(kind.synced, []string{"orders", "items", "items"}) || !f.store.tables["items"].ReconciledAt.After(old) {
+			t.Fatalf("synced = %v, items = %+v", kind.synced, f.store.tables["items"])
+		}
+	})
+	// A table its database's log follows sees its deletes in the log: its
+	// full read is a weekly safety net, not a daily one.
+	t.Run("reconciles a table the log follows less often", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		kind.capture = connector.CaptureLog
+		f := newChangeFixture(t, kind, "max")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range []struct {
+			age  time.Duration
+			full bool
+		}{{25 * time.Hour, false}, {5 * 24 * time.Hour, false}, {7 * 24 * time.Hour, true}} {
+			old := time.Now().Add(-c.age)
+			f.store.tables["orders"].ReconciledAt = &old
+			kind.synced = nil
+			if _, err := f.syncer.Run(context.Background(), newSync(fmt.Sprintf("sync-%d", i+2))); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(kind.synced) == 1; got != c.full {
+				t.Fatalf("reconciled %s ago: read in full = %t, want %t", c.age, got, c.full)
+			}
 		}
 	})
 	t.Run("reads in full when asked to", func(t *testing.T) {
@@ -1166,6 +1387,30 @@ func TestSyncerChanges(t *testing.T) {
 		full.Mode = model.ConnectorSyncFull
 		if res, err := f.syncer.Run(context.Background(), full); err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 2 {
 			t.Fatalf("Run = (%+v, %v)", res, err)
+		}
+	})
+	// A kind that reads one read behind gives each full read's cursor the
+	// bound of the one stored before it, so the read after a reconcile isn't
+	// a second full scan; a change read's cursor is its own.
+	t.Run("gives a full read's cursor the cursor before it", func(t *testing.T) {
+		kind := &behindKind{changeKind: ordersKind(`{"id":1}`)}
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := f.syncer.Run(context.Background(), newSync("sync-2")); err != nil || res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("Run = (%+v, %v)", res, err)
+		}
+		full := newSync("sync-3")
+		full.Mode = model.ConnectorSyncFull
+		if res, err := f.syncer.Run(context.Background(), full); err != nil || res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("Run = (%+v, %v)", res, err)
+		}
+		if want := []string{`"c0" after `, `"c0" after "b"`}; !slices.Equal(kind.behind, want) {
+			t.Fatalf("Behind calls = %q, want %q", kind.behind, want)
+		}
+		if got := string(f.store.connectors["conn-1"].ChangeCursor); got != `"b"` {
+			t.Fatalf("cursor = %s", got)
 		}
 	})
 	// A source that no longer holds the changes after the cursor starts over from a full read.
@@ -1332,6 +1577,182 @@ func TestSyncerChanges(t *testing.T) {
 			t.Fatalf("starts = %d, cursors = %v, synced = %v", kind.starts, kind.cursors, kind.synced)
 		}
 	})
+	// A kind that follows keyless tables only Resets them; a row it writes
+	// anyway can't merge by key, so the table is read in full.
+	t.Run("reads a keyless table in full when a keyless follower writes it a row", func(t *testing.T) {
+		kind := ordersKind(`{"n":"a"}`)
+		kind.discovery.Tables[0].PrimaryKey = nil
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			return w.UpsertJSON("orders", []byte(`{"n":"b"}`))
+		}}
+		f := newChangeFixture(t, keylessKind{kind}, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		if kind.starts != 1 {
+			t.Fatalf("starts = %d, want the keyless table followed", kind.starts)
+		}
+		kind.rows["orders"] = []string{`{"n":"c"}`}
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || len(kind.synced) != 2 || !slices.Equal(f.snapshotRows(t, "orders"), []string{`{"n":"c"}`}) {
+			t.Fatalf("Run = (%+v, %v), synced = %v", res, err, kind.synced)
+		}
+	})
+	// A merge over the limit fails its table alone: the table keeps its
+	// snapshot, the rest merge, and the cursor moves on, so the table owes
+	// a full read, which the next sync makes.
+	t.Run("fails a table whose changes go over the limit alone", func(t *testing.T) {
+		kind := twoTablesKind()
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			for _, row := range []string{`{"id":2}`, `{"id":3}`} {
+				if err := w.UpsertJSON("orders", []byte(row)); err != nil {
+					return err
+				}
+			}
+			return w.UpsertJSON("items", []byte(`{"id":2}`))
+		}}
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		orders := f.store.tables["orders"].S3Key
+		f.syncer.MaxRows, kind.synced = 2, nil
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); fl.Permanent || !fl.TablesFailed ||
+			fl.Message != "table orders has more than 2 rows, the most one table may hold; the other tables synced" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if res.Mode != model.ConnectorSyncChanges || f.store.tables["orders"].S3Key != orders || f.store.tables["orders"].ReconciledAt != nil ||
+			!slices.Equal(f.snapshotRows(t, "items"), []string{`{"id":1}`, `{"id":2}`}) || string(f.store.connectors["conn-1"].ChangeCursor) != `"c1"` {
+			t.Fatalf("mode = %s, tables = %v, cursor = %s", res.Mode, f.store.tables, f.store.connectors["conn-1"].ChangeCursor)
+		}
+		f.syncer.MaxRows, kind.rows["orders"] = 100, []string{`{"id":1}`, `{"id":2}`, `{"id":3}`}
+		res, err = f.syncer.Run(context.Background(), newSync("sync-3"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || !slices.Equal(kind.synced, []string{"orders"}) ||
+			len(f.snapshotRows(t, "orders")) != 3 || f.store.tables["orders"].ReconciledAt == nil {
+			t.Fatalf("Run = (%+v, %v), synced = %v", res, err, kind.synced)
+		}
+	})
+	// Each full read of a table over a limit stops at the limit again, so
+	// once one has, the table is read in full no more than once a
+	// reconcile interval: changes that take it over the limit meanwhile owe
+	// nothing, and its snapshot stays as it is.
+	t.Run("reads a table over a limit in full once a reconcile interval", func(t *testing.T) {
+		upsert := func(ids ...int) func(connector.ChangeWriter) error {
+			return func(w connector.ChangeWriter) error {
+				for _, id := range ids {
+					if err := w.UpsertJSON("orders", []byte(fmt.Sprintf(`{"id":%d}`, id))); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		}
+		kind := twoTablesKind()
+		kind.changes = []func(connector.ChangeWriter) error{upsert(2, 3), upsert(), upsert(4, 5), upsert()}
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		orders := f.store.tables["orders"].S3Key
+		f.syncer.MaxRows, kind.synced = 2, nil
+		// Its changes take it over: it owes a reconcile, which says whether it still is.
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).TablesFailed ||
+			f.store.tables["orders"].ReconciledAt != nil || !slices.Equal(f.store.reconciles, []string{"orders"}) {
+			t.Fatalf("sync-2: err = %v, orders = %+v, owed = %v", err, f.store.tables["orders"], f.store.reconciles)
+		}
+		// The reconcile stops at the limit and records that read.
+		kind.rows["orders"] = []string{`{"id":1}`, `{"id":2}`, `{"id":3}`}
+		res, err := f.syncer.Run(context.Background(), newSync("sync-3"))
+		if fl := failure(t, err); !fl.TablesFailed || res.Mode != model.ConnectorSyncChanges || !slices.Equal(kind.synced, []string{"orders"}) {
+			t.Fatalf("sync-3: failure = %+v, mode = %s, synced = %v", fl, res.Mode, kind.synced)
+		}
+		stopped := f.store.tables["orders"]
+		if !overLimit(stopped) || stopped.S3Key != orders || !slices.Equal(f.store.stopped, []string{"orders"}) {
+			t.Fatalf("sync-3: orders = %+v, stopped = %v", stopped, f.store.stopped)
+		}
+		reconciled := *stopped.ReconciledAt
+		// Changes that take it over again owe nothing, and nothing is read in full.
+		kind.synced = nil
+		res, err = f.syncer.Run(context.Background(), newSync("sync-4"))
+		if fl := failure(t, err); !fl.TablesFailed || res.Mode != model.ConnectorSyncChanges || len(kind.synced) != 0 {
+			t.Fatalf("sync-4: failure = %+v, mode = %s, synced = %v", fl, res.Mode, kind.synced)
+		}
+		if got := f.store.tables["orders"]; got.S3Key != orders || !got.ReconciledAt.Equal(reconciled) || len(f.store.reconciles) != 1 || len(f.store.stopped) != 1 ||
+			!slices.Equal(f.snapshotRows(t, "items"), []string{`{"id":1}`}) {
+			t.Fatalf("sync-4: orders = %+v, owed = %v, stopped = %v", got, f.store.reconciles, f.store.stopped)
+		}
+		// A reconcile interval later, it is read in full again, as items is.
+		f.syncer.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+		res, err = f.syncer.Run(context.Background(), newSync("sync-5"))
+		if fl := failure(t, err); !fl.TablesFailed || res.Mode != model.ConnectorSyncChanges || !slices.Contains(kind.synced, "orders") ||
+			!slices.Equal(f.store.stopped, []string{"orders", "orders"}) {
+			t.Fatalf("sync-5: failure = %+v, mode = %s, synced = %v, stopped = %v", fl, res.Mode, kind.synced, f.store.stopped)
+		}
+	})
+	// With every table failed nothing is stored: the cursor stays where the
+	// snapshots are, and the schedule pauses for the owner.
+	t.Run("fails for good when every table's changes go over the limit", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		kind.changes = []func(connector.ChangeWriter) error{func(w connector.ChangeWriter) error {
+			return w.UpsertJSON("orders", []byte(`{"id":2}`))
+		}}
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		f.syncer.MaxRows = 1
+		_, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.Permanent || fl.Message != "table orders has more than 1 rows, the most one table may hold" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if string(f.store.connectors["conn-1"].ChangeCursor) != `"c0"` || f.store.tables["orders"].ReconciledAt != nil {
+			t.Fatalf("cursor = %s, orders = %+v", f.store.connectors["conn-1"].ChangeCursor, f.store.tables["orders"])
+		}
+	})
+	// A new table no change read follows needs no Start, so it is read in
+	// full inside the change read, and failing it alone leaves the rest
+	// following their changes on every later sync.
+	t.Run("reads a new table it doesn't follow inside the change read, over a limit or not", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "visits"})
+		kind.rows["visits"] = []string{`{"at":1}`, `{"at":2}`, `{"at":3}`}
+		f.syncer.MaxRows = 2
+		for _, id := range []string{"sync-2", "sync-3"} {
+			kind.synced = nil
+			res, err := f.syncer.Run(context.Background(), newSync(id))
+			if fl := failure(t, err); !fl.TablesFailed {
+				t.Fatalf("%s: failure = %+v", id, fl)
+			}
+			if res.Mode != model.ConnectorSyncChanges || !slices.Equal(kind.synced, []string{"visits"}) || kind.starts != 1 {
+				t.Fatalf("%s: mode = %s, synced = %v, starts = %d", id, res.Mode, kind.synced, kind.starts)
+			}
+		}
+	})
+	// A new followed table that fails alone would leave nothing saying the
+	// cursor covers it, and every later sync would read in full, so it
+	// fails the sync for good, as before tables failed alone.
+	t.Run("fails for good when a new table it follows goes over a limit", func(t *testing.T) {
+		kind := ordersKind(`{"id":1}`)
+		f := newChangeFixture(t, kind, "pro")
+		if _, err := f.syncer.Run(context.Background(), f.sync); err != nil {
+			t.Fatal(err)
+		}
+		kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "items", PrimaryKey: []string{"id"}})
+		kind.rows["items"] = []string{`{"id":1}`, `{"id":2}`, `{"id":3}`}
+		f.syncer.MaxRows = 2
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.Permanent || fl.TablesFailed || fl.Message != "table items has more than 2 rows, the most one table may hold" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if res.Mode != model.ConnectorSyncFull || f.store.tables["items"] != nil || f.store.tables["orders"] == nil {
+			t.Fatalf("mode = %s, tables = %v", res.Mode, f.store.tables)
+		}
+	})
 	// Only a table whose content moved makes the graphs that read it stale.
 	t.Run("owes refreshes for the tables it changed", func(t *testing.T) {
 		kind := ordersKind(`{"id":1}`)
@@ -1391,6 +1812,24 @@ func (k *pushedKind) Backlog(_ context.Context, _ connector.Source, cursor json.
 	return k.backlog, k.backlogErr
 }
 
+// startSourceKind is a pushedKind whose full read takes the Source its
+// Start returned, as an event source's does.
+type startSourceKind struct{ *pushedKind }
+
+func (k startSourceKind) Start(ctx context.Context, src connector.Source, tables []connector.Table) (connector.Start, error) {
+	start, err := k.pushedKind.Start(ctx, src, tables)
+	src.Secret = "started"
+	start.Source = &src
+	return start, err
+}
+
+func (k startSourceKind) Sync(ctx context.Context, src connector.Source, table connector.Table, w connector.RowWriter) (connector.Table, error) {
+	if src.Secret != "started" {
+		return connector.Table{}, errors.New("a full read takes the Source its Start returned")
+	}
+	return k.pushedKind.Sync(ctx, src, table, w)
+}
+
 // newPushedKind follows one table, events, whose first read holds rows; its
 // change reads upsert a piece each, as many times as scripted.
 func newPushedKind(changes int, rows ...string) *pushedKind {
@@ -1440,9 +1879,118 @@ func TestSyncerPushed(t *testing.T) {
 		if res, err := f.syncer.Run(context.Background(), newSync("sync-2")); err != nil || res.Mode != model.ConnectorSyncChanges {
 			t.Fatalf("Run with a reconcile due = (%+v, %v)", res, err)
 		}
+	})
+	// A pushed table a sync kept while its cursor moved on (failTable) is
+	// owed a full read, which only a full sync can make: its full read takes
+	// the Source Start returns, as an event source's does.
+	// A pushed table is never reconciled, so the full read that says it
+	// is over a limit is its last: later syncs merge its arrivals, which
+	// fail it alone, rather than reading the whole connector in full.
+	t.Run("reads a pushed table over a limit in full once", func(t *testing.T) {
+		pieces := func(ids ...string) func(connector.ChangeWriter) error {
+			return func(w connector.ChangeWriter) error {
+				for _, id := range ids {
+					if err := w.UpsertJSON("events", []byte(fmt.Sprintf(`{"id":%q}`, id))); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		}
+		kind := newPushedKind(0, `{"id":"a"}`)
+		kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "users", PrimaryKey: []string{"id"}})
+		kind.rows["users"] = []string{`{"id":"u"}`}
+		kind.changes = []func(connector.ChangeWriter) error{pieces("b", "c"), pieces("d", "e")}
+		f := newChangeFixture(t, kind, "max")
+		if res, err := f.syncer.Run(context.Background(), f.sync); err != nil || res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("first sync = (%+v, %v)", res, err)
+		}
+		f.syncer.MaxRows = 2
+		// Arrivals take it over: it owes a full read, which says whether it still is.
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if fl := failure(t, err); !fl.TablesFailed || res.Mode != model.ConnectorSyncChanges || res.Pushed == nil ||
+			f.store.tables["events"].ReconciledAt != nil {
+			t.Fatalf("sync-2: failure = %+v, res = %+v, events = %+v", fl, res, f.store.tables["events"])
+		}
+		kind.rows["events"] = []string{`{"id":"a"}`, `{"id":"b"}`, `{"id":"c"}`}
+		res, err = f.syncer.Run(context.Background(), newSync("sync-3"))
+		if fl := failure(t, err); !fl.TablesFailed || res.Mode != model.ConnectorSyncFull || kind.starts != 2 || !overLimit(f.store.tables["events"]) {
+			t.Fatalf("sync-3: failure = %+v, mode = %s, starts = %d, events = %+v", fl, res.Mode, kind.starts, f.store.tables["events"])
+		}
+		// More arrivals fail it alone again, read as changes.
+		res, err = f.syncer.Run(context.Background(), newSync("sync-4"))
+		if fl := failure(t, err); !fl.TablesFailed || res.Mode != model.ConnectorSyncChanges || kind.starts != 2 ||
+			!slices.Equal(f.store.reconciles, []string{"events"}) || !slices.Equal(f.store.stopped, []string{"events"}) {
+			t.Fatalf("sync-4: failure = %+v, mode = %s, starts = %d, owed = %v, stopped = %v", fl, res.Mode, kind.starts, f.store.reconciles, f.store.stopped)
+		}
+		// With nothing arriving, nothing fails and nothing is read in full.
+		if res, err := f.syncer.Run(context.Background(), newSync("sync-5")); err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 2 {
+			t.Fatalf("sync-5 = (%+v, %v), starts = %d", res, err, kind.starts)
+		}
+	})
+	// The arrivals a pushed table over a limit dropped are past the cursor,
+	// and no reconcile reads them back: the first merge that fits again,
+	// once the limit rises, owes the full read that does.
+	t.Run("reads a pushed table back in full once a merge fits again", func(t *testing.T) {
+		pieces := func(ids ...string) func(connector.ChangeWriter) error {
+			return func(w connector.ChangeWriter) error {
+				for _, id := range ids {
+					if err := w.UpsertJSON("events", []byte(fmt.Sprintf(`{"id":%q}`, id))); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		}
+		kind := newPushedKind(0, `{"id":"a"}`)
+		kind.discovery.Tables = append(kind.discovery.Tables, connector.Table{Name: "users", PrimaryKey: []string{"id"}})
+		kind.rows["users"] = []string{`{"id":"u"}`}
+		kind.changes = []func(connector.ChangeWriter) error{pieces("b", "c"), pieces("d", "e"), pieces("f")}
+		f := newChangeFixture(t, kind, "max")
+		if res, err := f.syncer.Run(context.Background(), f.sync); err != nil || res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("first sync = (%+v, %v)", res, err)
+		}
+		f.syncer.MaxRows = 2
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-2")); !failure(t, err).TablesFailed {
+			t.Fatalf("sync-2: err = %v", err)
+		}
+		kind.rows["events"] = []string{`{"id":"a"}`, `{"id":"b"}`, `{"id":"c"}`}
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-3")); !failure(t, err).TablesFailed || !overLimit(f.store.tables["events"]) {
+			t.Fatalf("sync-3: err = %v, events = %+v", err, f.store.tables["events"])
+		}
+		// d and e go over the limit: dropped, owing nothing.
+		if _, err := f.syncer.Run(context.Background(), newSync("sync-4")); !failure(t, err).TablesFailed ||
+			!slices.Equal(f.store.reconciles, []string{"events"}) || !slices.Equal(f.snapshotRows(t, "events"), []string{`{"id":"a"}`}) {
+			t.Fatalf("sync-4: err = %v, owed = %v, rows = %v", err, f.store.reconciles, f.snapshotRows(t, "events"))
+		}
+		// The limit rises: f merges onto the snapshot that lacks d and e,
+		// and owes the full read that brings them back.
+		f.syncer.MaxRows = 100
+		kind.rows["events"] = []string{`{"id":"a"}`, `{"id":"b"}`, `{"id":"c"}`, `{"id":"d"}`, `{"id":"e"}`, `{"id":"f"}`}
+		res, err := f.syncer.Run(context.Background(), newSync("sync-5"))
+		if err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 2 || f.store.tables["events"].ReconciledAt != nil ||
+			!slices.Equal(f.store.reconciles, []string{"events", "events"}) ||
+			!slices.Equal(f.snapshotRows(t, "events"), []string{`{"id":"a"}`, `{"id":"f"}`}) {
+			t.Fatalf("sync-5 = (%+v, %v), starts = %d, events = %+v, owed = %v, rows = %v", res, err, kind.starts,
+				f.store.tables["events"], f.store.reconciles, f.snapshotRows(t, "events"))
+		}
+		res, err = f.syncer.Run(context.Background(), newSync("sync-6"))
+		if err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 3 || overLimit(f.store.tables["events"]) ||
+			f.store.tables["events"].ReconciledAt == nil || !slices.Equal(f.snapshotRows(t, "events"), kind.rows["events"]) {
+			t.Fatalf("sync-6 = (%+v, %v), starts = %d, events = %+v, rows = %v", res, err, kind.starts,
+				f.store.tables["events"], f.snapshotRows(t, "events"))
+		}
+	})
+	t.Run("reads a pushed table owed a reconcile in full, from Start's Source", func(t *testing.T) {
+		kind := startSourceKind{newPushedKind(1, `{"id":"a"}`)}
+		f := newChangeFixture(t, kind, "max")
+		if res, err := f.syncer.Run(context.Background(), f.sync); err != nil || res.Mode != model.ConnectorSyncFull {
+			t.Fatalf("first sync = (%+v, %v)", res, err)
+		}
 		f.store.tables["events"].ReconciledAt = nil
-		if res, err := f.syncer.Run(context.Background(), newSync("sync-3")); err != nil || res.Mode != model.ConnectorSyncChanges || kind.starts != 1 {
-			t.Fatalf("Run never reconciled = (%+v, %v), starts = %d", res, err, kind.starts)
+		res, err := f.syncer.Run(context.Background(), newSync("sync-2"))
+		if err != nil || res.Mode != model.ConnectorSyncFull || kind.starts != 2 || f.store.tables["events"].ReconciledAt == nil {
+			t.Fatalf("Run = (%+v, %v), starts = %d", res, err, kind.starts)
 		}
 	})
 	// The reads that need the whole table still happen: a full sync asked

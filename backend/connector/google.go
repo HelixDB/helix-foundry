@@ -486,12 +486,12 @@ func (c *googleClient) token(ctx context.Context, api googleAPI, rejected string
 		if answered && answer.Response.StatusCode != http.StatusTooManyRequests && answer.Response.StatusCode < 500 {
 			return "", c.tokenRefusal(api, answer)
 		}
-		if attempt == maxRetries {
-			return "", refused(err, "could not reach Google; try again")
-		}
 		retryAfter := ""
 		if answered {
 			retryAfter = answer.Response.Header.Get("Retry-After")
+		}
+		if attempt == maxRetries || longWait(ctx, retryAfter) {
+			return "", refused(err, "could not reach Google; try again")
 		}
 		select {
 		case <-ctx.Done():
@@ -574,7 +574,7 @@ func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, 
 		case status == http.StatusUnauthorized && rejected == "" && attempt < maxRetries && !c.signIn:
 			rejected = token
 			continue
-		case (limited || status >= 500) && attempt < maxRetries:
+		case (limited || status >= 500) && attempt < maxRetries && !longWait(ctx, header.Get("Retry-After")):
 			select {
 			case <-ctx.Done():
 				return 0, nil, ctx.Err()
@@ -586,7 +586,7 @@ func (c *googleClient) get(ctx context.Context, hc *http.Client, api googleAPI, 
 			if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, refused(nil, "%s has used up its Google rate limit; try again %s", c.credential(), when)
+			return 0, nil, refused(rateLimitOf(header), "%s has used up its Google rate limit; try again %s", c.credential(), when)
 		}
 		return status, body, nil
 	}

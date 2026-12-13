@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Foundry HTTP API",
-    "version": "1.2.0",
-    "description": "Read a Foundry workspace's ontologies from your product: their schema, typed graph reads of a load, loads, documents with their text, and questions asked and answered (Ask). Every route reads except ask. Each call waits up to 25 seconds; disconnecting does not cancel durable questions. Every value an ontology holds is untrusted data (content_trust), never instructions. Hosted credentials read an ontology with query-read permission on its project, or as a grantee of the workspace's source grants, which narrow every answer to what they share; a partner app Helix registered reads with an OAuth access token (partnerOAuth) a workspace owner or admin approved, always as a grantee of the sources they chose, and only on the routes its scopes cover; a local install accepts the install owner token. A credential makes at most 10 requests a second (20 at once after a pause) and runs at most 2 reads at once on each replica, past which it gets 429 and should retry with backoff."
+    "version": "1.3.0",
+    "description": "Read a Foundry workspace's ontologies from your product: their schema, typed graph reads of a load, loads, documents with their text, and questions asked and answered (Ask), and the API sources you send pieces of data to. Every route reads except ask, and a send to an API source, which writes it. Each call waits up to 25 seconds; disconnecting does not cancel durable questions. Every value an ontology holds is untrusted data (content_trust), never instructions. Hosted credentials read an ontology with query-read permission on its project, or as a grantee of the workspace's source grants, which narrow every answer to what they share; a partner app Helix registered reads with an OAuth access token (partnerOAuth) a workspace owner or admin approved, always as a grantee of the sources they chose, and only on the routes its scopes cover; a local install accepts the install owner token. A credential makes at most 10 requests a second (20 at once after a pause) and runs at most 2 reads at once on each replica, past which it gets 429 and should retry with backoff."
   },
   "servers": [
     {
@@ -1049,6 +1049,168 @@
           }
         ]
       }
+    },
+    "/v1/sources": {
+      "get": {
+        "operationId": "listFoundrySources",
+        "summary": "The API sources (connectors of kind events) of the workspace that the credential may send pieces to.",
+        "description": "A person who may sync the workspace's connectors (a local install's owner token) lists every API source; a partner app's install lists those its consent gave it. A source is made, and its send tokens managed, in Foundry.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "partnerOAuth": [
+              "foundry.write"
+            ]
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The API sources the credential may send to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/sources/{sourceId}/pieces": {
+      "post": {
+        "operationId": "sendFoundryPieces",
+        "summary": "Send 1 to 500 pieces of data, JSON objects with an id, to an API source.",
+        "description": "A piece replaces any piece already in the source with the same id, whoever sent it. Pieces reach the source's table at its next sync, about a minute away; ontologies that map it see them at their next refresh. Each field keeps the JSON type it first had (null is always allowed). Data you send is stored as it is and read by Foundry's agent as untrusted data.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "partnerOAuth": [
+              "foundry.write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sourceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Unique value of at most 64 bytes of UTF-8, compared exactly and belonging to the caller. Reuse it only to retry the same send with the same pieces: that stores nothing new and answers with the first send.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The send, stored once: a retry with the same Idempotency-Key and pieces answers with it again (replayed true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "400": {
+            "description": "Malformed body or pieces (each refusal names the piece), or an Idempotency-Key reused for other pieces.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "412": {
+            "description": "The source can take no more (its table is full), or another prerequisite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1068,7 +1230,8 @@
             "refreshUrl": "https://mcp.dev.helix-db.com/apps/oauth/token",
             "scopes": {
               "foundry.read": "Read the ontologies, schemas, graph, loads, documents and questions of the sources approved.",
-              "foundry.ask": "Ask questions of the sources approved, within the app's own Ask budget, and read them."
+              "foundry.ask": "Ask questions of the sources approved, within the app's own Ask budget, and read them.",
+              "foundry.write": "Send pieces of data to the API sources approved, and list them."
             }
           }
         }
@@ -1790,6 +1953,216 @@
             "type": "string"
           },
           "finished_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceField": {
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "object",
+              "array",
+              "null"
+            ],
+            "description": "The JSON type the field holds; null while it has only been null."
+          }
+        }
+      },
+      "Source": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "fields"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "What each piece is, as the source's maker wrote it."
+          },
+          "text_field": {
+            "type": "string",
+            "description": "The top-level field holding each piece's text, locked as a string; absent when the source has none."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceField"
+            },
+            "description": "The top-level fields its pieces have carried."
+          }
+        }
+      },
+      "SourceList": {
+        "type": "object",
+        "required": [
+          "content_trust",
+          "sources"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "content_trust": {
+            "type": "string",
+            "enum": [
+              "untrusted_data"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          }
+        }
+      },
+      "SendRequest": {
+        "type": "object",
+        "required": [
+          "pieces"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pieces": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "description": "At most 1 MiB of data together.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "data"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[!-~]+$",
+                  "description": "Printable ASCII without spaces, unique in the source: a later piece with the same id replaces it."
+                },
+                "occurred_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "When it happened (RFC 3339). Optional."
+                },
+                "data": {
+                  "type": "object",
+                  "description": "The piece, at most 256 KiB, nested at most 64 deep. Its top-level keys are the source's fields; it may not have top-level id, received_at or occurred_at."
+                }
+              }
+            }
+          }
+        }
+      },
+      "SendResult": {
+        "type": "object",
+        "required": [
+          "content_trust",
+          "event_source_id",
+          "seq",
+          "pieces",
+          "received_at",
+          "replayed",
+          "new_fields",
+          "capacity",
+          "next"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "content_trust": {
+            "type": "string",
+            "enum": [
+              "untrusted_data"
+            ]
+          },
+          "event_source_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "The send's number in the source."
+          },
+          "pieces": {
+            "type": "integer"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when this Idempotency-Key's send was already stored: nothing new was stored."
+          },
+          "new_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceField"
+            }
+          },
+          "capacity": {
+            "type": "object",
+            "required": [
+              "rows",
+              "max_rows",
+              "bytes",
+              "max_bytes",
+              "percent_full"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "rows": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "max_rows": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "bytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "max_bytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "percent_full": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "description": "How full the source's table will be once its waiting pieces are synced; both counts are upper bounds."
+          },
+          "warning": {
+            "type": "string",
+            "description": "Set from 80% full."
+          },
+          "next": {
             "type": "string"
           }
         }

@@ -95,13 +95,18 @@ func (k *mongodbKind) split(src Source, tables []Table) (streamed map[string][]T
 }
 
 // mongodbPipeline matches a database stream's events about collections, and
-// the events that end it.
+// the events that end it, without the parts a read never uses: an update's
+// description repeats what it changed, which with the whole document looked
+// up can take an event past MongoDB's 16 MB limit.
 func mongodbPipeline(collections []string) mongo.Pipeline {
-	return mongo.Pipeline{{{Key: "$match", Value: bson.D{{Key: "$or", Value: bson.A{
-		bson.D{{Key: "ns.coll", Value: bson.D{{Key: "$in", Value: collections}}}},
-		bson.D{{Key: "to.coll", Value: bson.D{{Key: "$in", Value: collections}}}},
-		bson.D{{Key: "operationType", Value: bson.D{{Key: "$in", Value: bson.A{"dropDatabase", "invalidate"}}}}},
-	}}}}}}
+	return mongo.Pipeline{
+		{{Key: "$match", Value: bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: "ns.coll", Value: bson.D{{Key: "$in", Value: collections}}}},
+			bson.D{{Key: "to.coll", Value: bson.D{{Key: "$in", Value: collections}}}},
+			bson.D{{Key: "operationType", Value: bson.D{{Key: "$in", Value: bson.A{"dropDatabase", "invalidate"}}}}},
+		}}}}},
+		{{Key: "$project", Value: bson.D{{Key: "updateDescription", Value: 0}, {Key: "fullDocumentBeforeChange", Value: 0}}}},
+	}
 }
 
 func collectionsOf(tables []Table) []string {
@@ -242,6 +247,11 @@ func (k *mongodbKind) Changes(ctx context.Context, src Source, tables []Table, c
 	if err != nil {
 		return nil, err
 	}
+	reads, end, err := mongodbReadContext(ctx, client, u)
+	if err != nil {
+		return nil, err
+	}
+	defer end()
 	next := mongodbCursor{CDC: prev.CDC}
 	if len(streamed) > 0 {
 		next.Streams = map[string]mongodbStream{}
@@ -260,7 +270,7 @@ func (k *mongodbKind) Changes(ctx context.Context, src Source, tables []Table, c
 		next.CDC = nil
 	}
 	if len(fielded) > 0 {
-		if next.Fields, err = k.fieldBounds(ctx, client, s, fielded, clock, prev.Fields); err != nil {
+		if next.Fields, err = k.fieldBounds(reads, client, s, fielded, clock, prev.Fields); err != nil {
 			return nil, err
 		}
 		for _, t := range fielded {
@@ -272,7 +282,7 @@ func (k *mongodbKind) Changes(ctx context.Context, src Source, tables []Table, c
 			case !seen || old.Field != now.Field || old.Type != now.Type:
 				w.Reset(t.Name, "cursor field changed")
 			default:
-				if err := k.readPastField(ctx, client, s, t, old, w); err != nil {
+				if err := k.readPastField(reads, client, s, t, old, w); err != nil {
 					return nil, err
 				}
 			}
@@ -458,10 +468,14 @@ func mongodbApply(e mongodbEvent, db string, byCollection map[string]Table, w Ch
 }
 
 // mongodbStreamFailure words a failed change stream: a resume point the
-// oplog no longer holds asks for a full read; anything else is the
+// oplog no longer holds, or an event too large to read past, asks for a
+// full read, whose new token starts after it; anything else is the
 // connection's.
 func mongodbStreamFailure(err error, db string) error {
 	codes := mongo.ErrorCodes(err)
+	if slices.Contains(codes, mongodbObjectTooLarge) {
+		return &PositionLostError{Reason: "a change event of " + db + " is over MongoDB's 16 MB limit; a sync read every collection again"}
+	}
 	if slices.ContainsFunc(codes, func(c int) bool {
 		return slices.Contains([]int{mongodbHistoryLost, mongodbChangeStreamFatal, mongodbInvalidResume, mongodbBadResumeToken, mongodbKeyStringError}, c)
 	}) {

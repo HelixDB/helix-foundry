@@ -41,10 +41,16 @@ const install = (over: Partial<PartnerAppInstall> = {}): PartnerAppInstall => ({
 });
 
 describe("scopes", () => {
-  it("are read and ask, in that order, each with its copy", () => {
-    expect(PARTNER_SCOPES).toEqual(["foundry.read", "foundry.ask"]);
+  it("are read, ask and write, in that order, each with its copy", () => {
+    expect(PARTNER_SCOPES).toEqual([
+      "foundry.read",
+      "foundry.ask",
+      "foundry.write",
+    ]);
     expect(SCOPE_COPY["foundry.read"].label).toBe("Read");
     expect(SCOPE_COPY["foundry.ask"].text).toContain("monthly Ask budget");
+    expect(SCOPE_COPY["foundry.write"].label).toBe("Send");
+    expect(SCOPE_COPY["foundry.write"].text).toContain("API sources");
   });
   it("shows only known ones, once each, in canonical order", () => {
     expect(
@@ -65,6 +71,12 @@ describe("scopes", () => {
     expect(scopesEvent(["foundry.read", "foundry.ask"])).toBe("read_ask");
     expect(scopesEvent(["foundry.read"])).toBe("read");
     expect(scopesEvent(["foundry.ask"])).toBe("ask");
+    expect(scopesEvent(["foundry.write"])).toBe("write");
+    expect(scopesEvent(["foundry.write", "foundry.read"])).toBe("read_write");
+    expect(scopesEvent(["foundry.ask", "foundry.write"])).toBe("ask_write");
+    expect(scopesEvent(["foundry.write", "foundry.ask", "foundry.read"])).toBe(
+      "read_ask_write",
+    );
   });
   it("names an install's in words", () => {
     expect(scopesText(["foundry.ask", "foundry.read"])).toBe("Read, Ask");

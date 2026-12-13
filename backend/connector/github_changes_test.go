@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -146,6 +148,88 @@ func TestGitHubChanges(t *testing.T) {
 		}
 		assertTimeCursor(t, cursor.Repositories["1"]["issues"], before, after)
 		assertTimeCursor(t, cursor.Repositories["1"]["issue_comments"], before, after)
+	})
+	// Listed oldest update first, a row updated during the read moves to the
+	// end; paging by number would then skip the row that shifts onto a page
+	// already read. Each page asks again from its last update instead.
+	t.Run("reads every issue when one moves during the read", func(t *testing.T) {
+		start := time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
+		updated := map[int]time.Time{}
+		for n := 1; n <= 250; n++ {
+			updated[n] = start.Add(time.Duration(n) * time.Minute)
+		}
+		var mu sync.Mutex
+		moved := false
+		url := routeServer(t, map[string]func(*http.Request) (int, string){
+			"/repos/acme/api": repo,
+			"/repos/acme/api/issues": func(r *http.Request) (int, string) {
+				mu.Lock()
+				defer mu.Unlock()
+				q := r.URL.Query()
+				since, err := time.Parse(time.RFC3339, q.Get("since"))
+				page, _ := strconv.Atoi(q.Get("page"))
+				if err != nil || q.Get("sort") != "updated" || q.Get("direction") != "asc" || page < 1 {
+					t.Errorf("query = %s", r.URL.RawQuery)
+				}
+				var numbers []int
+				for n, at := range updated {
+					if !at.Before(since) {
+						numbers = append(numbers, n)
+					}
+				}
+				slices.SortFunc(numbers, func(a, b int) int { return updated[a].Compare(updated[b]) })
+				var rows []string
+				for _, n := range numbers[min((page-1)*100, len(numbers)):min(page*100, len(numbers))] {
+					rows = append(rows, fmt.Sprintf(`{"id":%d,"number":%d,"updated_at":%q}`, n, n, updated[n].Format(time.RFC3339)))
+				}
+				// Issue 1, already read, is edited after the first page.
+				if !moved {
+					moved = true
+					updated[1] = start.Add(time.Hour * 24)
+				}
+				return http.StatusOK, "[" + strings.Join(rows, ",") + "]"
+			},
+		})
+		changes := &cursorChanges{}
+		if _, err := reader(t, url).Changes(ctx, githubSource(t, `{"repos":["acme/api"]}`), []Table{{Name: "issues"}},
+			json.RawMessage(`{"repositories":{"1":{"issues":"`+start.Format(time.RFC3339)+`"}}}`), changes); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, row := range changes.upserts["issues"] {
+			seen[fmt.Sprint(row["issue_key"])] = true
+		}
+		for n := 1; n <= 250; n++ {
+			if !seen[fmt.Sprintf("1#%d", n)] {
+				t.Fatalf("issue %d was never read; read %d rows", n, len(changes.upserts["issues"]))
+			}
+		}
+	})
+	// More rows than a page in one second can't move since on; the read
+	// turns the page instead of asking for the same one forever.
+	t.Run("turns the page when a page shares one second", func(t *testing.T) {
+		at := "2026-10-20T08:00:00Z"
+		url := routeServer(t, map[string]func(*http.Request) (int, string){
+			"/repos/acme/api": repo,
+			"/repos/acme/api/issues/comments": func(r *http.Request) (int, string) {
+				page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+				count := map[int]int{1: 100, 2: 100, 3: 20}[page]
+				var rows []string
+				for i := range count {
+					n := (page-1)*100 + i
+					rows = append(rows, fmt.Sprintf(`{"id":%d,"updated_at":%q,"issue_url":"https://api.github.com/repos/acme/api/issues/1"}`, n, at))
+				}
+				return http.StatusOK, "[" + strings.Join(rows, ",") + "]"
+			},
+		})
+		changes := &cursorChanges{}
+		if _, err := reader(t, url).Changes(ctx, githubSource(t, `{"repos":["acme/api"]}`), []Table{{Name: "issue_comments"}},
+			json.RawMessage(`{"repositories":{"1":{"issue_comments":"`+at+`"}}}`), changes); err != nil {
+			t.Fatal(err)
+		}
+		if len(changes.upserts["issue_comments"]) != 220 {
+			t.Fatalf("read %d comments", len(changes.upserts["issue_comments"]))
+		}
 	})
 	// An upsert replaces the stored row, so a changed row must be exactly what a full read would have stored.
 	t.Run("writes rows exactly as a full read writes them", func(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The test databases come from compose.test.yaml (docker compose -f compose.test.yaml up -d --wait).
@@ -249,7 +250,8 @@ func TestPostgresConnector(t *testing.T) {
 	// An analyzed empty table reads 0 over no pages, as a never-analyzed one
 	// did before PostgreSQL 14: unknown, never "about 0 rows". A partitioned
 	// table sums its leaf partitions' estimates, at any depth, leaving out
-	// the ones never analyzed, and is unknown while none is known.
+	// the ones never analyzed, and is unknown while none is known. Its
+	// partitions, whose rows it reads, are listed only when the settings name them.
 	t.Run("estimates partitioned tables from their partitions, and no pages as unknown", func(t *testing.T) {
 		schema := postgresFixture(t)
 		seedPostgres(t, schema, `CREATE TABLE events (id INT PRIMARY KEY) PARTITION BY RANGE (id);
@@ -267,12 +269,55 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 		if err != nil {
 			t.Fatal(err)
 		}
-		events, high, later, fresh, customers := findTable(t, d, "events"), findTable(t, d, "events_high"), findTable(t, d, "events_later"),
-			findTable(t, d, "fresh"), findTable(t, d, "customers")
-		if events.EstimatedRows == nil || *events.EstimatedRows != 175 || high.EstimatedRows == nil || *high.EstimatedRows != 75 ||
-			later.EstimatedRows != nil || fresh.EstimatedRows != nil || customers.EstimatedRows != nil {
-			t.Fatalf("estimates: events %v, events_high %v, events_later %v, fresh %v, customers %v",
-				events.EstimatedRows, high.EstimatedRows, later.EstimatedRows, fresh.EstimatedRows, customers.EstimatedRows)
+		if got := tableNames(d); !slices.Equal(got, []string{"customers", "events", "fresh", "notes", "orders"}) {
+			t.Fatalf("tables = %v, want no partitions", got)
+		}
+		// A test names the partitions it leaves out, which a connection
+		// that read them before no longer reads.
+		left := "partitions aren't read as tables of their own, since their partitioned tables read their rows: " +
+			"events_high, events_high_a, events_high_b, events_later, events_low, and 1 more. One a connection read before is read no longer; choose it by name to keep it"
+		if !slices.Equal(d.Warnings, []string{left}) {
+			t.Fatalf("warnings = %q", d.Warnings)
+		}
+		events, fresh, customers := findTable(t, d, "events"), findTable(t, d, "fresh"), findTable(t, d, "customers")
+		if events.EstimatedRows == nil || *events.EstimatedRows != 175 || fresh.EstimatedRows != nil || customers.EstimatedRows != nil {
+			t.Fatalf("estimates: events %v, fresh %v, customers %v", events.EstimatedRows, fresh.EstimatedRows, customers.EstimatedRows)
+		}
+		settings := base(schema)
+		settings["tables"] = []string{"events_high", "events_later"}
+		d, err = discoverDatabase(t, kindOf(t, local, "postgres"), settings, "helix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		high, later := findTable(t, d, "events_high"), findTable(t, d, "events_later")
+		if high.EstimatedRows == nil || *high.EstimatedRows != 75 || later.EstimatedRows != nil || slices.Contains(tableNames(d), "events_low") || len(d.Warnings) != 0 {
+			t.Fatalf("chosen partitions: %v, events_high %v, events_later %v", tableNames(d), high.EstimatedRows, later.EstimatedRows)
+		}
+		// A partition a cursor column names is listed under every table, so
+		// a connector that follows one keeps discovering.
+		settings = base(schema)
+		settings["cursor_columns"] = map[string]string{"events_later": "id"}
+		d, err = discoverDatabase(t, kindOf(t, local, "postgres"), settings, "helix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNames(d); !slices.Equal(got, []string{"customers", "events", "events_later", "fresh", "notes", "orders"}) {
+			t.Fatalf("tables with a partition's cursor column = %v", got)
+		}
+		left = "partitions aren't read as tables of their own, since their partitioned tables read their rows: " +
+			"events_high, events_high_a, events_high_b, events_low, fresh_all. One a connection read before is read no longer; choose it by name to keep it"
+		if !slices.Equal(d.Warnings, []string{left}) {
+			t.Fatalf("warnings with a partition's cursor column = %q", d.Warnings)
+		}
+	})
+	// The server's own refusal is worded by its SQLSTATE.
+	t.Run("words a database the server lacks", func(t *testing.T) {
+		settings := base(postgresFixture(t))
+		settings["database"] = "no_such_database"
+		_, err := discoverDatabase(t, kindOf(t, local, "postgres"), settings, "helix")
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "the server has no such database; check the database name, then test again" {
+			t.Fatalf("Discover error = %v", err)
 		}
 	})
 	// TLS is on unless turned off; a server without it must fail, never fall back to plaintext.
@@ -293,4 +338,40 @@ ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE custom
 			t.Fatalf("Discover error = %v, want InvalidError", err)
 		}
 	})
+}
+
+// A PostgreSQL refusal is worded by its SQLSTATE, never by its text, which
+// names the host and user and says whether the connection used TLS: a
+// pg_hba.conf rejection of a TLS connection is the address, not the CA.
+func TestPostgresConnectFailure(t *testing.T) {
+	for _, c := range []struct {
+		code, message, want string
+	}{
+		{"28000", `no pg_hba.conf entry for host "203.0.113.9", user "auth_ssl_reader", database "shop", SSL encryption`,
+			"the server refused this user from Helix's address (pg_hba.conf or a firewall)"},
+		{"28000", `no pg_hba.conf entry for host "203.0.113.9", user "reader", database "shop", SSL on`, "allow Helix's outbound addresses"},
+		{"28000", `no pg_hba.conf entry for host "203.0.113.9", user "reader", database "shop", no encryption`,
+			"the server refused a connection without TLS; require TLS"},
+		{"28000", `no pg_hba.conf entry for host "203.0.113.9", user "reader", database "shop", SSL off`, "a connection without TLS"},
+		{"28000", `pg_hba.conf rejects connection for host "203.0.113.9", user "reader", database "shop", SSL encryption`,
+			"allow Helix's outbound addresses"},
+		{"28000", `role "raeder" does not exist`, "authentication failed; check the username, password and that the role may log in"},
+		{"28000", `role "reader" is not permitted to log in`, "that the role may log in"},
+		{"28P01", `password authentication failed for user "tls_user"`, "authentication failed; check the username, password"},
+		{"3D000", `database "ssl_db" does not exist`, "the server has no such database"},
+		{"42501", `permission denied for table orders`, "the user lacks a privilege it needs"},
+		{"53300", `too many connections for role "reader"`, "no connection free for this user"},
+		{"57014", `canceling statement due to statement timeout`, "as its statement_timeout does"},
+		{"XX000", `Tenant or user not found`, "could not connect; check the host, port and connection settings"},
+	} {
+		err := connectFailure(fmt.Errorf("connect: %w", &pgconn.PgError{Severity: "FATAL", Code: c.code, Message: c.message}))
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, c.want) {
+			t.Errorf("%s %q = %v, want %q", c.code, c.message, err, c.want)
+		}
+	}
+	// Errors before the server answers keep their words.
+	if err := connectFailure(errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")); !strings.Contains(err.Error(), "TLS verification failed") {
+		t.Errorf("x509 = %v", err)
+	}
 }

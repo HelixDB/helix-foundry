@@ -31,9 +31,12 @@ import (
 // with a column per field its describe lists (compound addresses and
 // locations as one JSON object, binary fields left out) and a foreign key
 // per lookup to one other table. Every read is a REST query paged by keyset
-// (salesforceClient.page). Changes are read by SystemModstamp, and deletes
-// from the getDeleted resource (salesforce_changes.go). Every request names
-// the one API version salesforceAPIVersion.
+// (salesforceClient.page); an object that archives its old records, as
+// tasks and events do, is read through queryAll, which alone returns them
+// (salesforceArchives). Changes are read by SystemModstamp, and deletes
+// from the getDeleted resource, or the recycle bin for an object Salesforce
+// keeps no deletes of (salesforce_changes.go). Every request names the one
+// API version salesforceAPIVersion.
 var (
 	_ Targeted     = (*salesforceKind)(nil)
 	_ ChangeReader = (*salesforceKind)(nil)
@@ -81,6 +84,9 @@ const (
 	// salesforceMaxField bounds a consumer key and secret, which Salesforce
 	// makes far shorter.
 	salesforceMaxField = 255
+	// salesforceTimeout is how long a request may take: a query runs for up
+	// to 120 seconds before Salesforce answers, and its page then arrives.
+	salesforceTimeout = 150 * time.Second
 )
 
 // salesforceDomainSuffixes are the hosts a My Domain may end in, as
@@ -309,7 +315,8 @@ func (k *salesforceKind) Discover(ctx context.Context, src Source) (Discovery, e
 	}
 	for i := range d.Tables[:min(len(d.Tables), salesforcePreviews)] {
 		t := &d.Tables[i]
-		rows, _, err := c.page(ctx, t.Name, salesforceChunks(t.Columns), "", "Id", salesforcePreviewRows)
+		scope := salesforceScopeOf(*t, salesforceCurrent)
+		rows, _, err := c.page(ctx, t.Name, salesforceChunks(t.Columns), scope, salesforceWhere(scope.keep), "Id", salesforcePreviewRows)
 		// An object Salesforce won't query as a sync would says so on its
 		// table, which the sync then fails on; the others still show.
 		var refusal *salesforceAPIError
@@ -334,7 +341,7 @@ func (k *salesforceKind) Sync(ctx context.Context, src Source, table Table, w Ro
 	if err != nil {
 		return table, err
 	}
-	return table, c.read(ctx, table, "", w.WriteJSON)
+	return table, c.read(ctx, table, salesforceCurrent, "", w.WriteJSON)
 }
 
 // salesforceClient is one read's requests to an org, with the session its
@@ -371,6 +378,7 @@ func (c *salesforceClient) token(ctx context.Context, stale string) (string, err
 		if err == nil {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			req.Header.Set("Accept", "application/json")
+			readOnly(req) // a token exchange changes nothing
 		}
 		return req, err
 	})
@@ -646,12 +654,63 @@ func salesforceChunks(columns []Column) [][]string {
 	return chunks
 }
 
-// read writes every record of table where cond holds (a SOQL condition, or
-// none), as one JSON object each. A full read pages by Id, a change read
-// (cond on SystemModstamp) by SystemModstamp then Id: each page starts
-// after the last record of the one before, which needs no server cursor
-// and reads a record changed meanwhile again, never skips one.
-func (c *salesforceClient) read(ctx context.Context, table Table, cond string, write func([]byte) error) error {
+// salesforceRecords are which of an object's records a read takes.
+type salesforceRecords int
+
+const (
+	// salesforceCurrent are the records not deleted, archived ones included.
+	salesforceCurrent salesforceRecords = iota
+	// salesforceRecycled are the deleted records the recycle bin still holds.
+	salesforceRecycled
+)
+
+// salesforceScope is how a read of an object's records asks for them:
+// through queryAll or query, and the conditions every page keeps.
+type salesforceScope struct {
+	all  bool
+	keep []string
+}
+
+// salesforceArchives says an object archives its old records (IsArchived:
+// tasks and events a year past), which query leaves out and only queryAll
+// returns, with the deleted ones besides.
+func salesforceArchives(t Table) bool {
+	has := func(name string) bool {
+		return slices.ContainsFunc(t.Columns, func(c Column) bool { return c.Name == name })
+	}
+	return has("IsArchived") && has("IsDeleted")
+}
+
+// salesforceScopeOf is how a read of table takes records. query takes the
+// live ones but leaves out what an object archived, so an object that
+// archives is read through queryAll, without its deleted records; the
+// recycle bin's are read through queryAll too.
+func salesforceScopeOf(table Table, records salesforceRecords) salesforceScope {
+	switch {
+	case records == salesforceRecycled:
+		return salesforceScope{all: true, keep: []string{"IsDeleted = true"}}
+	case salesforceArchives(table):
+		return salesforceScope{all: true, keep: []string{"IsDeleted = false"}}
+	}
+	return salesforceScope{}
+}
+
+// salesforceWhere is a WHERE clause of every condition given, or none.
+func salesforceWhere(conds []string) string {
+	conds = slices.DeleteFunc(slices.Clone(conds), func(c string) bool { return c == "" })
+	if len(conds) == 0 {
+		return ""
+	}
+	return " WHERE " + strings.Join(conds, " AND ")
+}
+
+// read writes every record of table among records where cond holds (a SOQL
+// condition, or none), as one JSON object each. A full read pages by Id, a
+// change read (cond on SystemModstamp) by SystemModstamp then Id: each
+// page starts after the last record of the one before, which needs no
+// server cursor and reads a record changed meanwhile again, never skips
+// one.
+func (c *salesforceClient) read(ctx context.Context, table Table, records salesforceRecords, cond string, write func([]byte) error) error {
 	chunks := salesforceChunks(table.Columns)
 	limit := salesforcePage
 	if len(chunks) > 1 {
@@ -661,12 +720,10 @@ func (c *salesforceClient) read(ctx context.Context, table Table, cond string, w
 	if byTime {
 		order = "SystemModstamp, Id"
 	}
-	where := ""
-	if cond != "" {
-		where = " WHERE " + cond
-	}
+	scope := salesforceScopeOf(table, records)
+	where := salesforceWhere(append(slices.Clone(scope.keep), cond))
 	for previous := ""; ; {
-		rows, last, err := c.page(ctx, table.Name, chunks, where, order, limit)
+		rows, last, err := c.page(ctx, table.Name, chunks, scope, where, order, limit)
 		if err != nil {
 			return err
 		}
@@ -683,7 +740,8 @@ func (c *salesforceClient) read(ctx context.Context, table Table, cond string, w
 		if id == previous {
 			return fmt.Errorf("salesforce %s: a page ends where the one before did", table.Name)
 		}
-		previous, where = id, fmt.Sprintf(" WHERE Id > '%s'", id)
+		previous = id
+		after := fmt.Sprintf("Id > '%s'", id)
 		if byTime {
 			var text string
 			_ = json.Unmarshal(last["SystemModstamp"], &text) // salesforceTime refuses what isn't text
@@ -692,8 +750,9 @@ func (c *salesforceClient) read(ctx context.Context, table Table, cond string, w
 				return fmt.Errorf("salesforce %s: a record's SystemModstamp: %w", table.Name, err)
 			}
 			stamp := at.Format(salesforceSOQLTime)
-			where = fmt.Sprintf(" WHERE (SystemModstamp > %s OR (SystemModstamp = %s AND Id > '%s'))", stamp, stamp, id)
+			after = fmt.Sprintf("(SystemModstamp > %s OR (SystemModstamp = %s AND Id > '%s'))", stamp, stamp, id)
 		}
+		where = salesforceWhere(append(slices.Clone(scope.keep), after))
 	}
 }
 
@@ -703,10 +762,10 @@ func (c *salesforceClient) read(ctx context.Context, table Table, cond string, w
 // and a record one of them no longer finds (deleted meanwhile) is left
 // out. last is the first query's last record when it filled the page, so
 // more may follow; nil when the object holds no more.
-func (c *salesforceClient) page(ctx context.Context, object string, chunks [][]string, where, order string,
+func (c *salesforceClient) page(ctx context.Context, object string, chunks [][]string, scope salesforceScope, where, order string,
 	limit int) (rows []map[string]json.RawMessage, last map[string]json.RawMessage, err error) {
 	soql := fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s LIMIT %d", strings.Join(chunks[0], ","), object, where, order, limit)
-	rows, err = c.query(ctx, soql)
+	rows, err = c.query(ctx, soql, scope.all)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -726,8 +785,9 @@ func (c *salesforceClient) page(ctx context.Context, object string, chunks [][]s
 		if len(rows) == 0 {
 			break
 		}
-		soql := fmt.Sprintf("SELECT %s FROM %s WHERE Id IN ('%s')", strings.Join(chunk, ","), object, strings.Join(ids, "','"))
-		more, err := c.query(ctx, soql)
+		in := fmt.Sprintf("Id IN ('%s')", strings.Join(ids, "','"))
+		soql := fmt.Sprintf("SELECT %s FROM %s%s", strings.Join(chunk, ","), object, salesforceWhere(append(slices.Clone(scope.keep), in)))
+		more, err := c.query(ctx, soql, scope.all)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -755,11 +815,15 @@ func (c *salesforceClient) page(ctx context.Context, object string, chunks [][]s
 	return rows, last, nil
 }
 
-// query runs one SOQL query, following nextRecordsUrl until Salesforce says
-// it is done (a wide object's batches can be smaller than asked), and
-// returns its records without their attributes.
-func (c *salesforceClient) query(ctx context.Context, soql string) ([]map[string]json.RawMessage, error) {
+// query runs one SOQL query, through queryAll when all is set, following
+// nextRecordsUrl until Salesforce says it is done (a wide object's batches
+// can be smaller than asked), and returns its records without their
+// attributes.
+func (c *salesforceClient) query(ctx context.Context, soql string, all bool) ([]map[string]json.RawMessage, error) {
 	path, params := salesforceData+"/query", url.Values{"q": {soql}}
+	if all {
+		path = salesforceData + "/queryAll"
+	}
 	var out []map[string]json.RawMessage
 	for {
 		body, err := c.get(ctx, path, params)
@@ -781,7 +845,7 @@ func (c *salesforceClient) query(ctx context.Context, soql string) ([]map[string
 		if *page.Done {
 			return out, nil
 		}
-		if !strings.HasPrefix(page.NextRecordsURL, salesforceData+"/query/") {
+		if !strings.HasPrefix(page.NextRecordsURL, salesforceData+"/query/") && !strings.HasPrefix(page.NextRecordsURL, salesforceData+"/queryAll/") {
 			return nil, fmt.Errorf("salesforce query: a page says more follow but gives no next page")
 		}
 		path, params = page.NextRecordsURL, nil

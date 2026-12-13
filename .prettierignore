@@ -18,3 +18,5 @@ tests/unit/__fixtures__/reminder-schedule.json
 backend
 # The helper's build
 agent-host/dist
+# The Zapier app's build
+integrations/zapier/build

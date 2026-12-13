@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -62,6 +63,10 @@ type documents struct {
 	// streams are by name; tables lists each read table's streams.
 	streams map[string]*stream
 	tables  map[string][]*stream
+	// kept are the on streams whose table failed alone before the read
+	// (failTable: unavailable): prune leaves their sets as they are, as the
+	// table keeps its snapshot.
+	kept map[string]bool
 	// sets are the connector's sets when the attempt began.
 	sets []*model.FoundryDocumentSet
 	// systemOnly is set when the kind has an allowance (Syncer.Allowances):
@@ -153,7 +158,7 @@ func (b *batch) empty() bool { return len(b.add)+len(b.update)+len(b.remove)+len
 // A kind with no streams has none. For a kind with an allowance, it then
 // decides which streams pause (pause).
 func (r *run) openDocuments(ctx context.Context, tables []connector.Table) (*documents, error) {
-	d := &documents{r: r, streams: map[string]*stream{}, tables: map[string][]*stream{}}
+	d := &documents{r: r, streams: map[string]*stream{}, tables: map[string][]*stream{}, kept: map[string]bool{}}
 	kind, ok := r.kind.(connector.DocumentKind)
 	if !ok {
 		return d, nil
@@ -174,6 +179,9 @@ func (r *run) openDocuments(ctx context.Context, tables []connector.Table) (*doc
 	for _, s := range kind.Streams(r.src) {
 		i := slices.IndexFunc(tables, func(t connector.Table) bool { return t.Name == s.Table })
 		if i < 0 {
+			if slices.ContainsFunc(r.failed, func(f *tableFailure) bool { return f.table == s.Table }) {
+				d.kept[s.Name] = true
+			}
 			continue
 		}
 		var problem string
@@ -568,6 +576,22 @@ func (d *documents) Held(name, externalID string) (string, bool) {
 	return held.Version, ok
 }
 
+// keep has a full read of table keep what its streams hold of a stored row
+// the read kept (connector.RowKeeper), by the row's key: as offered at the
+// held version, counted against no cap, so finish removes none of it.
+func (d *documents) keep(table string, fields map[string]json.RawMessage) {
+	for _, s := range d.tables[table] {
+		var externalID string
+		if s.reading != readingFull || json.Unmarshal(fields[s.key], &externalID) != nil {
+			continue
+		}
+		if _, ok := s.held[externalID]; ok && !s.seen[externalID] {
+			s.seen[externalID] = true
+			d.count("kept", 1)
+		}
+	}
+}
+
 func (d *documents) Paused(name string) bool {
 	s := d.streams[name]
 	return s != nil && s.pause == paused
@@ -712,10 +736,10 @@ func (d *documents) finish(ctx context.Context, table string, key []string, pair
 // prune empties the connector's sets that this sync writes no stream of:
 // the stream was turned off, or its table is no longer synced. Each set
 // stays, so turning the stream on again fills the same one. A paused
-// stream is written, so its set stays as it is.
+// stream is written, so its set stays as it is, and so does a kept one's.
 func (d *documents) prune(ctx context.Context) error {
 	for _, set := range d.sets {
-		if d.streams[set.Owner.Stream] != nil || set.Documents == 0 {
+		if d.streams[set.Owner.Stream] != nil || d.kept[set.Owner.Stream] || set.Documents == 0 {
 			continue
 		}
 		held, err := d.index(ctx, set.ID)

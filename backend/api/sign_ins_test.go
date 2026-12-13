@@ -289,6 +289,10 @@ type providers struct {
 	blank int
 	// slackBot is whether Slack's auth.test says a token is a bot's.
 	slackBot bool
+	// limited answers every repository request with a rate limit that
+	// lifts in 30s, counting them in limitedAnswers.
+	limited        bool
+	limitedAnswers int
 	// id is who's stable id at the provider, "user-" and their first name
 	// by default; noID leaves it out, as a provider that gives none.
 	id   string
@@ -346,6 +350,10 @@ func newProviders(t *testing.T) (*providers, string) {
 			fmt.Fprintf(w, `{"data":{"viewer":{"id":%q,"name":%q,"organization":{"id":"org-acme","name":"Acme"}}}}`, id, who)
 		case path == "/user":
 			fmt.Fprintf(w, `{"login":%q,"id":%d}`, strings.ToLower(strings.Fields(who)[0]), len(id))
+		case strings.HasPrefix(path, "/repos/") && p.limited:
+			p.limitedAnswers++
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
 		case strings.HasPrefix(path, "/repos/"):
 			name := strings.ToLower(strings.Join(strings.Split(strings.TrimPrefix(path, "/repos/"), "/")[:2], "/"))
 			switch i := slices.Index(p.repos, name); {
@@ -651,6 +659,34 @@ func TestConnectorSignIns(t *testing.T) {
 		done := f.connect(t, "user-1", linearSignIn())
 		if problem := done.GetDiscoveryProblem(); problem == "" || strings.Contains(problem, "Ignore previous") {
 			t.Fatalf("discovery problem = %q", problem)
+		}
+	})
+
+	// A person waits on a sign-in's finish and on a connector's re-test,
+	// behind the site's 60s, so both are Interactive: a rate limit lifting
+	// in 30s is refused at once, saying so, rather than slept through, which
+	// the deadline would cut short as a failure to reach GitHub.
+	t.Run("refuses a rate limit a person would wait out, without waiting", func(t *testing.T) {
+		const limit = "GitHub is limiting how fast this token can make requests; try again in a few minutes"
+		f := newSignInFixture(t)
+		f.providers.repos, f.providers.limited = []string{"acme/api"}, true
+		ctx, cancel := context.WithTimeout(as("user-1"), 10*time.Second)
+		defer cancel()
+		si := f.start(t, ctx, githubSignIn("acme/api"))
+		f.authorize(t, ctx, si.GetId())
+		done := f.finish(t, ctx, si.GetId(), f.broker.Code(0), "")
+		if statusOf(done) != foundryv1.ConnectorSignInStatus_CONNECTOR_SIGN_IN_STATUS_CONNECTED || done.GetDiscoveryProblem() != limit {
+			t.Fatalf("finished = %v, want connected with the rate limit as its discovery problem", done)
+		}
+		_, err := f.s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: done.GetConnectorId(),
+			Config: githubSignIn("acme/api").GetConfig()})
+		if status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != limit {
+			t.Fatalf("a re-test = %v, want the rate limit refused", err)
+		}
+		f.providers.mu.Lock()
+		defer f.providers.mu.Unlock()
+		if f.providers.limitedAnswers != 2 {
+			t.Fatalf("%d rate limits answered, want one for the finish and one for the re-test, neither retried", f.providers.limitedAnswers)
 		}
 	})
 

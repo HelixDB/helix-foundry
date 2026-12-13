@@ -161,7 +161,11 @@ func (k *sqlserverKind) cursorChanges(ctx context.Context, src Source, tables []
 		case kind == sqlserverCursorInt && old.After != "" && unreadable != nil:
 			w.Reset(t.Name, "cursor unreadable")
 		default:
-			if err := sqlserverReadPastCursor(ctx, tx, name, column, typ, kind, old.After, func(row []byte) error {
+			query, err := sqlserverSelect(s.Schema, t)
+			if err != nil {
+				return nil, err
+			}
+			if err := sqlserverReadPastCursor(ctx, tx, query, column, typ, kind, old.After, func(row []byte) error {
 				return w.UpsertJSON(t.Name, row)
 			}); err != nil {
 				return nil, fmt.Errorf("read changed rows of %s: %w", t.Name, err)
@@ -174,12 +178,12 @@ func (k *sqlserverKind) cursorChanges(ctx context.Context, src Source, tables []
 	return json.Marshal(next)
 }
 
-// sqlserverReadPastCursor writes the rows of name whose column reached
-// after. A time bound is converted to the column's own type, so an index on
-// the column can seek; rounding to a datetime's 3 ms or a smalldatetime's
-// minute stays inside ChangeOverlap.
-func sqlserverReadPastCursor(ctx context.Context, tx *sql.Tx, name, column, typ, kind, after string, write func([]byte) error) error {
-	query := "SELECT * FROM " + name + " WHERE " + sqlserverIdentifier(column)
+// sqlserverReadPastCursor writes the rows that query (sqlserverSelect's)
+// reads whose column reached after. A time bound is converted to the
+// column's own type, so an index on the column can seek; rounding to a
+// datetime's 3 ms or a smalldatetime's minute stays inside ChangeOverlap.
+func sqlserverReadPastCursor(ctx context.Context, tx *sql.Tx, query, column, typ, kind, after string, write func([]byte) error) error {
+	query += " WHERE t." + sqlserverIdentifier(column)
 	var args []any
 	switch kind {
 	case sqlserverCursorTime:

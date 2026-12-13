@@ -11,7 +11,11 @@ import type { SlackReturn } from "./slack-return";
 // Settings › Connected apps.
 
 /** The scopes a partner app's token may hold, in canonical order (partneroauth). */
-export const PARTNER_SCOPES = ["foundry.read", "foundry.ask"] as const;
+export const PARTNER_SCOPES = [
+  "foundry.read",
+  "foundry.ask",
+  "foundry.write",
+] as const;
 export type PartnerScope = (typeof PARTNER_SCOPES)[number];
 /** At least one scope: what an approval allows. */
 export type AllowedScopes = readonly [PartnerScope, ...PartnerScope[]];
@@ -26,6 +30,10 @@ export const SCOPE_COPY: Record<PartnerScope, { label: string; text: string }> =
     "foundry.ask": {
       label: "Ask",
       text: "Ask questions of them, within this app’s own monthly Ask budget",
+    },
+    "foundry.write": {
+      label: "Send",
+      text: "Send data to the API sources among them",
     },
   };
 
@@ -53,20 +61,27 @@ export function allowedScopes(scopes: readonly string[]): AllowedScopes | null {
   return first ? [first, ...rest] : null;
 }
 
+/** What an approval allows, in a word for analytics: its scopes' names, in canonical order. */
+export type ScopesEvent =
+  | "read"
+  | "ask"
+  | "write"
+  | "read_ask"
+  | "read_write"
+  | "ask_write"
+  | "read_ask_write";
+
 /**
  * What an approval allows, in a word for analytics.
  *
  * @example
- * scopesEvent(["foundry.read", "foundry.ask"]); // "read_ask"
+ * scopesEvent(["foundry.ask", "foundry.read"]); // "read_ask"
+ * scopesEvent(["foundry.write"]); // "write"
  */
-export const scopesEvent = (
-  scopes: AllowedScopes,
-): "read" | "ask" | "read_ask" =>
-  scopes.includes("foundry.read")
-    ? scopes.includes("foundry.ask")
-      ? "read_ask"
-      : "read"
-    : "ask";
+export const scopesEvent = (scopes: AllowedScopes): ScopesEvent =>
+  scopesShown(scopes)
+    .map((s) => s.slice("foundry.".length))
+    .join("_") as ScopesEvent;
 
 /** A kept /oauth/authorize request the page may act on. */
 export type PartnerRequest = Omit<

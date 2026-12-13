@@ -683,6 +683,17 @@ func TestSlackChanges(t *testing.T) {
 			}
 		})
 	}
+	// What a message's blocks, attachments and files add is held too, and counts.
+	t.Run("counts a held row's attached text", func(t *testing.T) {
+		saved := slackHeldBytes
+		slackHeldBytes = 1000
+		t.Cleanup(func() { slackHeldBytes = saved })
+		h := &slackHeldRows{w: newSlackChanges(&granolaDocs{}), rows: map[string]map[string][]map[string]any{}}
+		row := map[string]any{"channel_id": "C1", "day": "2026-10-29", "text": "", "attached_text": strings.Repeat("a", 1000)}
+		if err := h.Write(row); err != nil || !h.through {
+			t.Fatalf("Write = %v, holding %d bytes, through %v", err, h.bytes, h.through)
+		}
+	})
 	// Past what it holds, it writes each row as it reads it, and every day it read.
 	t.Run("rewrites every day it read once the rows it holds are over their bound", func(t *testing.T) {
 		saved := slackHeldBytes

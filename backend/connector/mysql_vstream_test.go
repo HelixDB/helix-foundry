@@ -512,3 +512,31 @@ func TestVStreamEvents(t *testing.T) {
 		}
 	})
 }
+
+// A table with no key to page by is read in one statement, which Vitess
+// refuses past its row limit (PlanetScale's 100,000; vttestserver's 10,000)
+// inside a transaction: outside one, in its OLAP workload, it streams.
+func TestMySQLVitessKeylessFullRead(t *testing.T) {
+	host := vitessHost(t)
+	kind := vitessKind(t, host)
+	name := vitessTable(t, host, "n INT NOT NULL, note VARCHAR(20)")
+	const rows = 12000
+	values := make([]string, rows)
+	for i := range values {
+		values[i] = fmt.Sprintf("(%d, 'row')", i)
+	}
+	vitessExec(t, host, "INSERT INTO "+name+" VALUES "+strings.Join(values, ", "))
+	raw, err := json.Marshal(map[string]any{"host": host, "port": testVitessMySQLPort, "database": testVitessKeyspace,
+		"user": "root", "disable_tls": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := kind.Prepare(Source{Settings: raw, Secret: "vitess"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := Source{Settings: prepared, Secret: "vitess", Captures: everyCapture}
+	if got := mysqlFullRead(t, kind, src, name, "n"); len(got) != rows {
+		t.Fatalf("read %d rows, want %d", len(got), rows)
+	}
+}

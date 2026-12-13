@@ -150,6 +150,32 @@ func TestPostgresSourceSnapshot(t *testing.T) {
 		}
 		waitPostgresGone(t, role)
 	})
+	// A role's statement_timeout would cancel a large table's one read on
+	// every sync: reads lift it for their own transaction.
+	t.Run("reads a table past the role's statement_timeout", func(t *testing.T) {
+		schema := postgresFixture(t)
+		seedPostgres(t, schema, "CREATE TABLE big AS SELECT g AS id, md5(g::text) AS pad FROM generate_series(1, 500000) g")
+		role := postgresReader(t, schema)
+		if _, err := postgresTestConn(t).Exec(ctx, "ALTER ROLE "+role+" SET statement_timeout = '20ms'"); err != nil {
+			t.Fatal(err)
+		}
+		settings := postgresTestSettings(schema)
+		settings["user"] = role
+		src, _ := postgresTestSource(t, settings, "reader", "")
+		if rows := postgresFullRead(t, src, "big"); len(rows) != 500000 {
+			t.Fatalf("read %d rows of big", len(rows))
+		}
+		snap, err := k.SourceSnapshot(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := postgresFullRead(t, snap.Source, "big")
+		snap.Close()
+		if len(rows) != 500000 {
+			t.Fatalf("read %d rows of big at the snapshot", len(rows))
+		}
+		waitPostgresGone(t, role)
+	})
 	// A snapshot whose session ended (a terminated backend, a dropped
 	// connection) fails the table's read: the sync's retry reads on, and
 	// nothing reads around it at another moment unannounced.

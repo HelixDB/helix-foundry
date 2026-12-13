@@ -166,8 +166,16 @@ func (s *Service) SendFoundryPieces(
 	if !ValidIDs([]string{input.WorkspaceID, input.EventSourceID}, input.WorkflowRunID) {
 		return SendPiecesOutput{}, 0, errCodeInvalidArguments
 	}
-	if sender == nil {
+	// A person sends as they would sync the source; a partner app's install as a grantee of the
+	// API sources it was given (SourceSend), which Foundry checks again for this source.
+	switch {
+	case sender != nil:
+	case identity.User:
 		if err := s.AuthorizeFoundry(ctx, identity, &foundryv1.SendFoundryEventsRequest{WorkspaceId: input.WorkspaceID}, foundryUserOnly, "SyncConnector"); err != nil {
+			return SendPiecesOutput{}, 0, err
+		}
+	default:
+		if err := s.AuthorizeFoundry(ctx, identity, &foundryv1.SendFoundryEventsRequest{WorkspaceId: input.WorkspaceID, ConnectorId: input.EventSourceID}, SourceSend, "SendFoundryEvents"); err != nil {
 			return SendPiecesOutput{}, 0, err
 		}
 	}
@@ -198,6 +206,57 @@ func (s *Service) SendFoundryPieces(
 		Next: "Pieces reach the source's table at its next sync, about a minute away; ontologies that map it see them at their next refresh.",
 	}
 	return out, int(batch.GetPieces()), nil
+}
+
+// FoundrySendSourceOutput is an API source as the HTTP API lists it to a sender: what it is and
+// the fields its pieces have carried. Its name, description and field names come from people and
+// senders, so they are data.
+type FoundrySendSourceOutput struct {
+	ID          string                   `json:"id"`
+	Name        string                   `json:"name"`
+	Description string                   `json:"description"`
+	TextField   string                   `json:"text_field,omitempty"`
+	Fields      []EventSourceFieldOutput `json:"fields"`
+}
+
+type ListFoundrySendSourcesOutput struct {
+	ContentTrust string                    `json:"content_trust"`
+	Sources      []FoundrySendSourceOutput `json:"sources"`
+}
+
+// ListFoundrySendSources lists the API sources of the Workspace the caller may send to: every one
+// for a person who may sync its connectors, and for a partner app's install (SourceSend) those its
+// grants cover, which Foundry narrows the list to.
+func (s *Service) ListFoundrySendSources(
+	ctx context.Context, identity *Identity, call *Call, input FoundryWorkspaceInput,
+) (ListFoundrySendSourcesOutput, int, error) {
+	call.ResourceKind, call.ResourceID = "workspace", input.WorkspaceID
+	if !ValidIDs([]string{input.WorkspaceID}) {
+		return ListFoundrySendSourcesOutput{}, 0, errCodeInvalidArguments
+	}
+	req := &foundryv1.ListConnectorsRequest{WorkspaceId: input.WorkspaceID}
+	grant, methods := SourceSend, []string{"ListConnectors"}
+	if identity.User {
+		grant, methods = foundryUserOnly, []string{"ListConnectors", "SyncConnector"}
+	}
+	if err := s.AuthorizeFoundry(ctx, identity, req, grant, methods...); err != nil {
+		return ListFoundrySendSourcesOutput{}, 0, err
+	}
+	response, err := s.Foundry.ListConnectors(ctx, req)
+	if err != nil {
+		return ListFoundrySendSourcesOutput{}, 0, FoundryError(err)
+	}
+	out := ListFoundrySendSourcesOutput{ContentTrust: contentTrustUntrusted, Sources: []FoundrySendSourceOutput{}}
+	for _, c := range response.GetConnectors() {
+		if c.GetKind() != foundrymodel.ConnectorKindEvents {
+			continue
+		}
+		config := c.GetConfig().GetEvents()
+		out.Sources = append(out.Sources, FoundrySendSourceOutput{
+			ID: c.GetId(), Name: c.GetName(), Description: config.GetDescription(), TextField: config.GetTextField(), Fields: EventSourceFields(config.GetFields()),
+		})
+	}
+	return out, len(out.Sources), nil
 }
 
 type RecallInput struct {

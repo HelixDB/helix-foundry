@@ -1128,6 +1128,7 @@ func TestGoogleSync(t *testing.T) {
 		if early, late := before.Add(2*time.Minute).UTC().Format("15:04 UTC"), after.Add(2*time.Minute).UTC().Format("15:04 UTC"); at != early && at != late {
 			t.Fatalf("retry at %q, want %s", at, early)
 		}
+		liftsIn(t, err, 2*time.Minute)
 	})
 	t.Run("paces requests to every API together", func(t *testing.T) {
 		if googleInterval < 100*time.Millisecond {

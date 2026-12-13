@@ -16,9 +16,10 @@ import (
 const salesforceDeletedWindow = 30 * 24 * time.Hour
 
 // salesforceCursor is where each table's next change read begins: Changed
-// for records whose SystemModstamp is later, Deleted for deletes, no later
-// than Salesforce had covered (getDeleted's latestDateCovered lags the
-// clock). Org is the My Domain the cursor was taken in.
+// for records whose SystemModstamp is later, Deleted for deletes, each no
+// later than Salesforce had covered (getDeleted's latestDateCovered lags
+// the clock, and stays at the start of a transaction still open). Org is
+// the My Domain the cursor was taken in.
 type salesforceCursor struct {
 	Org     string               `json:"org"`
 	Changed map[string]time.Time `json:"changed"`
@@ -47,10 +48,11 @@ func (k *salesforceKind) Start(_ context.Context, src Source, tables []Table) (S
 // Changes writes each table's deletes since its cursor, then its records
 // whose SystemModstamp is later than its cursor, in that order, so a record
 // deleted and restored since stays. An object Salesforce keeps no deletes
-// of (not replicateable) has its upserts only: the next reconcile finds its
-// deletes. A table the cursor has no time for, or without a SystemModstamp,
-// is reset and read in full. A cursor of another org, or older than
-// Salesforce keeps deletes, is expired.
+// of (not replicateable) has its deletes read from the recycle bin, which
+// holds them 15 days, when it has IsDeleted; without, the next reconcile
+// finds them. A table the cursor has no time for, or without a
+// SystemModstamp, is reset and read in full. A cursor of another org, or
+// older than Salesforce keeps deletes, is expired.
 func (k *salesforceKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	now := time.Now().UTC()
 	next := timeCursor(now)
@@ -79,24 +81,47 @@ func (k *salesforceKind) Changes(ctx context.Context, src Source, tables []Table
 			w.Reset(t.Name, "the object has no SystemModstamp to follow")
 			continue
 		}
-		if objects[t.Name].Replicateable {
+		recycles := slices.ContainsFunc(t.Columns, func(c Column) bool { return c.Name == "IsDeleted" })
+		switch {
+		case objects[t.Name].Replicateable:
 			covered, err := c.deleted(ctx, t.Name, deleted, now, func(id string) error {
 				return w.Delete(t.Name, map[string]any{"Id": id})
 			})
 			if err != nil {
 				return nil, err
 			}
-			// Never past the next change read's start, nor back before this one's.
-			out.Deleted[t.Name] = deleted
-			if covered.After(deleted) {
-				out.Deleted[t.Name] = covered
+			// Never past the next change read's start, nor back before this
+			// one's. A record changed in a transaction Salesforce hadn't
+			// covered may carry an earlier SystemModstamp than it commits
+			// at, so the changes are read again from there too.
+			clamp := func(from time.Time) time.Time {
+				if covered.After(from) {
+					from = covered
+				}
+				if from.After(next) {
+					return next
+				}
+				return from
 			}
-			if covered.After(next) {
-				out.Deleted[t.Name] = next
+			out.Deleted[t.Name], out.Changed[t.Name] = clamp(deleted), clamp(changed)
+		case recycles:
+			bin := Table{Name: t.Name, Columns: []Column{{Name: "Id"}, {Name: "SystemModstamp"}}}
+			since := "SystemModstamp > " + deleted.UTC().Format(salesforceSOQLTime)
+			err := c.read(ctx, bin, salesforceRecycled, since, func(row []byte) error {
+				var r struct {
+					ID string `json:"Id"`
+				}
+				if err := json.Unmarshal(row, &r); err != nil {
+					return fmt.Errorf("salesforce %s: a deleted record: %w", t.Name, err)
+				}
+				return w.Delete(t.Name, map[string]any{"Id": r.ID})
+			})
+			if err != nil {
+				return nil, err
 			}
 		}
 		since := "SystemModstamp > " + changed.UTC().Format(salesforceSOQLTime)
-		if err := c.read(ctx, t, since, func(row []byte) error { return w.UpsertJSON(t.Name, row) }); err != nil {
+		if err := c.read(ctx, t, salesforceCurrent, since, func(row []byte) error { return w.UpsertJSON(t.Name, row) }); err != nil {
 			return nil, err
 		}
 	}

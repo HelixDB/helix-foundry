@@ -773,6 +773,37 @@ func TestNotionChanges(t *testing.T) {
 			}
 		})
 	}
+	// More pages edited since the cursor than Notion's search lists: a full
+	// read lists them from both ends, or fails. A search that reaches back
+	// before its cut needs none.
+	for name, trash := range map[string]bool{"pages": false, "trash": true} {
+		t.Run("asks for a full read when Notion cuts the search of "+name+" before it reaches back", func(t *testing.T) {
+			e := workspace(t, map[string]notionEdit{"pg_2": {edited: after, properties: title("Busy"), trashed: trash}})
+			cut := func(edited string) func(r *http.Request) (int, string) {
+				return func(r *http.Request) (int, string) {
+					body := notionBody(t, r)
+					filter, _ := body["filter"].(map[string]any)
+					switch {
+					case filter["value"] == "data_source":
+						return http.StatusOK, notionResults(e.sources["ds_1"], e.sources["ds_2"])
+					case (filter["in_trash"] == true) == trash:
+						return http.StatusOK, notionCut(notionEdit{edited: edited, properties: title("Busy"), trashed: trash}.item("pg_2"))
+					}
+					return http.StatusOK, notionResults()
+				}
+			}
+			_, err := e.kind(notionRoutes{"/v1/search": cut(after)}).Changes(ctx, src, tables, cursorOf(t, e, nil), newNotionChanges())
+			if !errors.Is(err, ErrCursorExpired) {
+				t.Fatalf("Changes error = %v, want ErrCursorExpired", err)
+			}
+			w := newNotionChanges()
+			if _, err := e.kind(notionRoutes{"/v1/search": cut(before), "/v1/pages/pg_2/markdown": func(*http.Request) (int, string) {
+				return http.StatusOK, notionMarkdownJSON("pg_2", "Busy.", false)
+			}}).Changes(ctx, src, tables, cursorOf(t, e, nil), w); err != nil {
+				t.Fatalf("Changes error = %v for a cut search that reached back", err)
+			}
+		})
+	}
 	// A spool that fails must fail the read at the first change it refuses.
 	t.Run("stops at the writer's error", func(t *testing.T) {
 		full := errors.New("disk full")

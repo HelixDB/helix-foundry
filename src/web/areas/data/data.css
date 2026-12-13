@@ -607,10 +607,15 @@
 
 /* Tailwind's preflight drops list markers; a guide's steps keep numbers,
    indented so they line up with the fields below and wrapped lines hang
-   under the text, as the S3 steps do. */
+   under the text, as the S3 steps do; a list of choices (S3's other
+   stores) keeps bullets. */
 .connection-guide ol {
   padding-left: 20px;
   list-style: decimal;
+}
+.connection-guide ul {
+  padding-left: 20px;
+  list-style: disc;
 }
 /* A SharePoint Server connection's gateway steps, in its setup callout. */
 .dc-gateway-steps {

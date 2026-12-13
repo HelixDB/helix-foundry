@@ -123,15 +123,75 @@ func TestLinearSync(t *testing.T) {
 			}
 		})
 	}
-	// A spent rate limit fails the attempt with a message the syncer retries on.
-	t.Run("reports a spent rate limit", func(t *testing.T) {
-		url := linearServer(t, func(string, map[string]any) (int, string) {
-			return http.StatusBadRequest, `{"errors":[{"message":"Rate limit exceeded","extensions":{"code":"RATELIMITED"}}]}`
+	// Linear answers a spent rate limit with HTTP 429, Retry-After and a
+	// RATELIMITED error: it is retried, and once the retries run out the
+	// attempt fails with a message the syncer retries on.
+	t.Run("retries a rate limit, then reports it spent", func(t *testing.T) {
+		noBackoff(t)
+		for name, limited := range map[string]int{"retried": 2, "spent": maxRetries + 1} {
+			t.Run(name, func(t *testing.T) {
+				calls := 0
+				url := routeServer(t, map[string]func(*http.Request) (int, string){
+					"/graphql": func(*http.Request) (int, string) {
+						calls++
+						if calls <= limited {
+							return http.StatusTooManyRequests, `{"errors":[{"message":"Rate limit exceeded","extensions":{"code":"RATELIMITED"}}]}`
+						}
+						return http.StatusOK, `{"data":{"teams":{"nodes":[{"id":"t1"}],"pageInfo":{"hasNextPage":false}}}}`
+					},
+				})
+				sink := &rowSink{}
+				_, err := kindOf(t, catalogFor(url), "linear").Sync(context.Background(), Source{Secret: linearTestKey}, Table{Name: "teams"}, sink)
+				if limited <= maxRetries {
+					if err != nil || len(sink.rows) != 1 || calls != limited+1 {
+						t.Fatalf("rows = %v, calls = %d, err = %v", sink.rows, calls, err)
+					}
+					return
+				}
+				var refusedErr *RefusedError
+				if !errors.As(err, &refusedErr) || refusedErr.Message != "this key has used up its Linear rate limit; try again later" ||
+					calls != maxRetries+1 || len(sink.rows) != 0 {
+					t.Fatalf("calls = %d, Sync error = %v, want a spent rate limit", calls, err)
+				}
+			})
+		}
+	})
+	// Linear leaves disabled and suspended users out unless asked; they
+	// still own issues and comments, so they are read, inactive.
+	t.Run("reads disabled users", func(t *testing.T) {
+		url := linearServer(t, func(query string, _ map[string]any) (int, string) {
+			if !strings.Contains(query, "users(first: 100, after: $after, includeArchived: true, includeDisabled: true, orderBy: createdAt)") {
+				t.Errorf("query = %s", query)
+			}
+			return http.StatusOK, `{"data":{"users":{"nodes":[{"id":"u1","active":true},{"id":"u2","active":false}],"pageInfo":{"hasNextPage":false}}}}`
 		})
-		_, err := kindOf(t, catalogFor(url), "linear").Sync(context.Background(), Source{Secret: linearTestKey}, Table{Name: "teams"}, &rowSink{})
-		var refusedErr *RefusedError
-		if !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, "rate limit") {
-			t.Fatalf("Sync error = %v, want a rate limit", err)
+		sink := &rowSink{}
+		if _, err := kindOf(t, catalogFor(url), "linear").Sync(context.Background(), Source{Secret: linearTestKey}, Table{Name: "users"}, sink); err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(sink.rows) != "[map[active:true user_id:u1] map[active:false user_id:u2]]" {
+			t.Fatalf("rows = %v", sink.rows)
+		}
+	})
+	// Deleting an issue or project in Linear trashes it: archived, to be
+	// purged later. A full read leaves it out, and no row carries trashed.
+	t.Run("leaves trashed issues and projects out", func(t *testing.T) {
+		for _, table := range []string{"issues", "projects"} {
+			root, key := table, map[string]string{"issues": "issue_id", "projects": "project_id"}[table]
+			url := linearServer(t, func(query string, _ map[string]any) (int, string) {
+				if !strings.Contains(query, " trashed ") {
+					t.Errorf("query = %s", query)
+				}
+				return http.StatusOK, `{"data":{"` + root + `":{"nodes":[{"id":"a","trashed":null},{"id":"b","trashed":true,"archivedAt":"2026-10-21T00:00:00.000Z"},` +
+					`{"id":"c","trashed":false}],"pageInfo":{"hasNextPage":false}}}}`
+			})
+			sink := &rowSink{}
+			if _, err := kindOf(t, catalogFor(url), "linear").Sync(context.Background(), Source{Secret: linearTestKey}, Table{Name: table}, sink); err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(sink.rows) != "[map["+key+":a] map["+key+":c]]" {
+				t.Fatalf("%s rows = %v", table, sink.rows)
+			}
 		}
 	})
 }

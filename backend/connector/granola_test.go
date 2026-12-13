@@ -499,6 +499,7 @@ func TestGranolaSync(t *testing.T) {
 		if early, late := before.Add(2*time.Minute).UTC().Format("15:04 UTC"), after.Add(2*time.Minute).UTC().Format("15:04 UTC"); at != early && at != late {
 			t.Fatalf("retry at %q, want %s", at, early)
 		}
+		liftsIn(t, err, 2*time.Minute)
 	})
 	// Granola allows 5 requests a second sustained; reads stay under it.
 	t.Run("paces requests under Granola's rate limit", func(t *testing.T) {

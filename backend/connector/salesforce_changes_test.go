@@ -113,12 +113,14 @@ func TestSalesforceChanges(t *testing.T) {
 		if err := json.Unmarshal(next, &cursor); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"Lead", "Note__c", "Odd__c", "Contact"} {
+		for _, name := range []string{"Note__c", "Odd__c", "Contact"} {
 			assertTimeCursor(t, cursor.Changed[name], before, after)
 		}
-		// Salesforce had covered deletes only so far: the next read starts there.
-		if !cursor.Deleted["Lead"].Equal(covered) {
-			t.Fatalf("deleted cursor = %s, want %s", cursor.Deleted["Lead"], covered)
+		// Salesforce had covered only so far: a transaction still open may
+		// commit records stamped before it, so the next read of deletes and
+		// changes both starts there.
+		if !cursor.Deleted["Lead"].Equal(covered) || !cursor.Changed["Lead"].Equal(covered) {
+			t.Fatalf("deleted cursor = %s, changed cursor = %s, want %s", cursor.Deleted["Lead"], cursor.Changed["Lead"], covered)
 		}
 		assertTimeCursor(t, cursor.Deleted["Note__c"], before, after)
 	})
@@ -145,8 +147,77 @@ func TestSalesforceChanges(t *testing.T) {
 			if got, want := cursor.Deleted["Lead"], tc.want(next); got.Sub(want).Abs() > 2*time.Second {
 				t.Fatalf("deleted cursor = %s, want %s", got, want)
 			}
+			if got, want := cursor.Changed["Lead"], tc.want(next); got.Sub(want).Abs() > 2*time.Second {
+				t.Fatalf("changed cursor = %s, want %s", got, want)
+			}
 		})
 	}
+	// A record a long transaction (batch Apex, a bulk load) wrote is stamped
+	// when it was written but seen once the transaction commits: until then,
+	// latestDateCovered stays at the transaction's start, and the next read
+	// of changes starts there, not at the clock, which would skip it.
+	t.Run("reads changes again from where Salesforce had covered", func(t *testing.T) {
+		o := newSFOrg(t)
+		o.object("Lead", true, nil)
+		covered := since.Add(30 * time.Minute).Truncate(time.Second)
+		o.covered = sfStamp(covered)
+		k := sfKind(t, o.serve())
+		raw, err := k.Changes(ctx, sfSource(), []Table{lead},
+			sfCursor(t, sfDomain, map[string]time.Time{"Lead": since}, map[string]time.Time{"Lead": since}), &sfChanges{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The transaction commits a record stamped after covered, before the
+		// first read's clock.
+		o.records["Lead"] = append(o.records["Lead"], map[string]any{"Id": sfID("00Q", 7), "SystemModstamp": sfStamp(covered.Add(time.Minute))})
+		o.covered = sfStamp(now)
+		changes := &sfChanges{}
+		if _, err := k.Changes(ctx, sfSource(), []Table{lead}, raw, changes); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(changes.ops, []string{"upsert Lead 00Q000000000000007"}) {
+			t.Fatalf("ops = %v, queries = %q", changes.ops, o.queries)
+		}
+	})
+	// Salesforce keeps no deletes of an object that isn't replicateable,
+	// but its recycle bin holds them 15 days, which queryAll reads.
+	t.Run("reads the deletes of an object Salesforce keeps none of from the recycle bin", func(t *testing.T) {
+		o := newSFOrg(t)
+		o.object("Note__c", false, nil,
+			map[string]any{"Id": sfID("a02", 1), "IsDeleted": true, "SystemModstamp": sfStamp(since.Add(time.Minute))},
+			map[string]any{"Id": sfID("a02", 2), "IsDeleted": true, "SystemModstamp": sfStamp(since.Add(-time.Minute))},
+			map[string]any{"Id": sfID("a02", 3), "IsDeleted": false, "SystemModstamp": sfStamp(since.Add(time.Minute))})
+		note := Table{Name: "Note__c", Columns: []Column{{Name: "Id"}, {Name: "IsDeleted"}, {Name: "SystemModstamp"}}}
+		changes := &sfChanges{}
+		_, err := sfKind(t, o.serve()).Changes(ctx, sfSource(), []Table{note},
+			sfCursor(t, sfDomain, map[string]time.Time{"Note__c": since}, map[string]time.Time{"Note__c": since}), changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"delete Note__c a02000000000000001", "upsert Note__c a02000000000000003"}; !slices.Equal(changes.ops, want) {
+			t.Fatalf("ops = %v", changes.ops)
+		}
+		stamp := since.Format("2006-01-02T15:04:05.000Z")
+		if len(o.queries) != 2 || o.queries[0] != "ALL SELECT Id,SystemModstamp FROM Note__c WHERE IsDeleted = true AND SystemModstamp > "+stamp+
+			" ORDER BY SystemModstamp, Id LIMIT 2000" || slices.Contains(o.paths, "/services/data/v62.0/sobjects/Note__c/deleted/") {
+			t.Fatalf("queries = %q, paths = %q", o.queries, o.paths)
+		}
+	})
+	// An archived task changed since is read too.
+	t.Run("reads the changes of an object that archives through queryAll", func(t *testing.T) {
+		o := newSFOrg(t)
+		o.object("Task", true, nil,
+			map[string]any{"Id": sfID("00T", 1), "IsArchived": true, "IsDeleted": false, "SystemModstamp": sfStamp(since.Add(time.Minute))},
+			map[string]any{"Id": sfID("00T", 2), "IsArchived": false, "IsDeleted": true, "SystemModstamp": sfStamp(since.Add(time.Minute))})
+		o.covered = sfStamp(now)
+		task := Table{Name: "Task", Columns: []Column{{Name: "Id"}, {Name: "IsArchived"}, {Name: "IsDeleted"}, {Name: "SystemModstamp"}}}
+		changes := &sfChanges{}
+		_, err := sfKind(t, o.serve()).Changes(ctx, sfSource(), []Table{task},
+			sfCursor(t, sfDomain, map[string]time.Time{"Task": since}, map[string]time.Time{"Task": since}), changes)
+		if err != nil || !slices.Equal(changes.ops, []string{"upsert Task 00T000000000000001"}) {
+			t.Fatalf("Changes = %v, ops = %v", err, changes.ops)
+		}
+	})
 	// Records changed at one instant across a page boundary are read by
 	// (SystemModstamp, Id), so none is skipped or read twice.
 	t.Run("pages records changed at one instant by Id", func(t *testing.T) {

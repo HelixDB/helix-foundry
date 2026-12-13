@@ -3713,6 +3713,9 @@ describe("S3", () => {
       redshiftRoleUser(" arn:aws:iam::123456789012:role/svc/helix-foundry "),
     ).toBe('"IAMR:helix-foundry"');
     expect(redshiftRoleUser("")).toBe('"IAMR:<role name>"');
+    expect(redshiftRoleUser('arn:aws:iam::123456789012:role/a"b')).toBe(
+      '"IAMR:<role name>"',
+    );
   });
 
   it("writes a Redshift role's permissions for a cluster, a workgroup, or either", () => {

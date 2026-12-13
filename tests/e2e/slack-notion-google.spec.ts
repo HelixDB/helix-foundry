@@ -196,12 +196,11 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   ).toBeVisible();
   await chooseKeyForm(addData(page));
   const guide = addData(page).locator(".connection-guide");
+  // Notion's developer portal, where internal connections are made now.
   await expect(
-    guide.getByRole("link", { name: "Integrations in Notion" }),
-  ).toHaveAttribute("href", "https://www.notion.so/profile/integrations");
-  await expect(guide).toContainText(
-    "Read user information including email addresses",
-  );
+    guide.getByRole("link", { name: "Developer connections in Notion" }),
+  ).toHaveAttribute("href", "https://app.notion.com/developers/connections");
+  await expect(guide).toContainText("User information with email addresses");
   const secretField = addData(page).getByLabel("Integration secret");
   await expect(secretField).toHaveAttribute("placeholder", "ntn_…");
   await secretField.fill("ntn-not-a-secret");
@@ -226,7 +225,7 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   await runTest(page);
   await expect(listed(objects)).toHaveCount(3);
   await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
-    "users: turn on Read user information in the integration's capabilities",
+    "users: choose User information with email addresses on the connection's Configuration tab",
   ]);
 
   await secretField.fill(secret);
@@ -301,8 +300,11 @@ test("connects Google Workspace, keeps its stored key on an edit, and keeps its 
   await openPicker(page, "Google Workspace");
   const guide = addData(page).locator(".connection-guide");
   await expect(
-    guide.getByRole("link", { name: "Admin console" }),
-  ).toHaveAttribute("href", "https://admin.google.com");
+    guide.getByRole("link", { name: "Manage Domain Wide Delegation" }),
+  ).toHaveAttribute(
+    "href",
+    "https://admin.google.com/ac/owl/domainwidedelegation",
+  );
   await expect(guide.locator("pre")).toHaveText(
     "https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/admin.directory.user.readonly",
   );

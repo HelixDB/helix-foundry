@@ -468,7 +468,8 @@ function advance(s: StoredSync) {
     s.error = "the connector was deleted during the sync";
     return;
   }
-  const gone = c.slackApp && !c.slackApp.staged ? slackAppFailure(c) : "";
+  const gone = c.slackApp && !c.slackApp.staged ? slackAppFailure(c) : "",
+    held = tables.get(s.connectorId);
   const written = gone
     ? { error: gone, permanent: true }
     : c.kind === "events"
@@ -481,8 +482,17 @@ function advance(s: StoredSync) {
             knobs.rejectStoredKeys && !c.source.signIn
               ? { ...c.source, secret: `bad${c.source.secret}` }
               : c.source,
+            {
+              tables: new Set(held?.keys()),
+              // Pro adds cursor capture, and Max the database's log.
+              captures: isFoundryMax(c.workspaceId)
+                ? ["cursor", "log"]
+                : isFoundryPro(c.workspaceId)
+                  ? ["cursor"]
+                  : [],
+            },
           );
-  if ("error" in written) {
+  if ("permanent" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
     s.error = written.error;
     // A failure for good pauses its schedule, as the worker's outcome does,
@@ -490,29 +500,43 @@ function advance(s: StoredSync) {
     if (written.permanent) c.paused = written.error;
     return;
   }
+  // Tables over a limit fail alone: the sync fails naming them, keeps
+  // their tables as they were, and neither retries nor pauses.
+  const partial = "written" in written ? written : undefined,
+    synced = "written" in written ? written.written : written;
   delete c.paused;
-  s.status = "CONNECTOR_SYNC_STATUS_SUCCEEDED";
-  s.rowsSynced = written.reduce((n, t) => n + t.rows, 0);
-  // A successful sync drops the tables it did not write.
+  s.status = partial
+    ? "CONNECTOR_SYNC_STATUS_FAILED"
+    : "CONNECTOR_SYNC_STATUS_SUCCEEDED";
+  if (partial) s.error = partial.error;
+  // A sync drops the tables it did not write, but those that failed alone.
+  const kept = (partial?.failed ?? []).flatMap((name) => held?.get(name) ?? []),
+    fresh = synced.map(
+      (t): SyncedTable => ({
+        name: t.name,
+        rowCount: String(t.rows),
+        syncedAt: s.finishedAt,
+        syncId: s.id,
+        columns: (t.columns || []).map((col) => ({
+          name: col.name,
+          type: col.type || "",
+          nullable: !!col.nullable,
+        })),
+        primaryKey: t.primaryKey || [],
+        foreignKeys: t.foreignKeys || [],
+      }),
+    );
+  // The failed tables' kept rows count, as the syncer's keep counts them.
+  s.rowsSynced = [...kept, ...fresh].reduce(
+    (n, t) => n + Number(t.rowCount),
+    0,
+  );
   tables.set(
     s.connectorId,
     new Map(
-      written.map((t) => [
-        t.name,
-        {
-          name: t.name,
-          rowCount: String(t.rows),
-          syncedAt: s.finishedAt,
-          syncId: s.id,
-          columns: (t.columns || []).map((col) => ({
-            name: col.name,
-            type: col.type || "",
-            nullable: !!col.nullable,
-          })),
-          primaryKey: t.primaryKey || [],
-          foreignKeys: t.foreignKeys || [],
-        },
-      ]),
+      [...kept, ...fresh]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((t) => [t.name, t]),
     ),
   );
   writeConnectorDocuments(
