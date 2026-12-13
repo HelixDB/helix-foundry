@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { posixSh, posixShellEnv } from "./posix-sh";
+import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 import {
   eventSourceCurl,
   eventSourcePiecesExample,
@@ -385,7 +385,7 @@ describe("eventSourcePrompt", () => {
 // starts, and the arguments are the only ones any process gets.
 const run = (command: string, env: Record<string, string> = {}) => {
   const [args, stdin] = execFileSync(
-    posixSh!,
+    posixSh,
     [
       "-c",
       `curl() { printf '%s\\n' "$@" '<stdin>'; while IFS= read -r l; do printf '%s\\n' "$l"; done; }\n${command}`,
@@ -413,7 +413,7 @@ describe("eventSourceCurl", () => {
     );
   });
 
-  it.skipIf(!posixSh).each([
+  it.skipIf(noPosixSh).each([
     { name: "a plain token", token: "hx_ev_abc123" },
     { name: "one a shell would split or expand", token: 'hx_ev_a b"$c`d`%s\\' },
     { name: "none set", token: undefined },
@@ -443,7 +443,7 @@ describe("eventSourceCurl", () => {
     },
   );
 
-  it.skipIf(!posixSh).each([
+  it.skipIf(noPosixSh).each([
     { name: "a plain id", sourceId: "c1", segment: "c1" },
     {
       name: "a UUID",

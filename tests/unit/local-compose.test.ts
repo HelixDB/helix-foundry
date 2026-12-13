@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { posixSh, posixShellEnv } from "./posix-sh";
+import { noPosixSh, posixSh, posixShellEnv } from "./posix-sh";
 
 // local/compose.yaml as Compose reads it: a fresh clone runs with nothing
 // set, its secrets written once into a volume (init-secrets) that every
@@ -118,10 +118,10 @@ function stackShell(models: boolean) {
       readFileSync("tests/stack/run.sh", "utf8"),
     )?.[0];
   expect(block, "run.sh's FOUNDRY_STACK_MODELS block").toBeDefined();
-  const run = spawnSync(posixSh!, ["-c", `${block}\nenv`], {
+  const run = spawnSync(posixSh, ["-c", `${block}\nenv`], {
     encoding: "utf8",
     env: posixShellEnv({
-      PATH: [dirname(posixSh!), process.env.PATH]
+      PATH: [dirname(posixSh), process.env.PATH]
         .filter(Boolean)
         .join(delimiter),
       FOUNDRY_STACK_MODELS: models ? "1" : "",
@@ -239,7 +239,7 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     ).toEqual(NONE);
   });
 
-  it.skipIf(!posixSh)(
+  it.skipIf(noPosixSh)(
     "passes run.sh's Claude, or none, alone, whatever kind local/.env holds",
     () => {
       // Every FOUNDRY_AI_* the AI default reads, as another kind would set it.
