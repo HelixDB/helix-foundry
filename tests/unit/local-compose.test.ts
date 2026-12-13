@@ -812,11 +812,11 @@ describe.skipIf(!compose)("local/compose.yaml's ollama profile", () => {
 });
 
 // The release images local/compose.yaml pins, as local/README.md names
-// them, and the agent contract their pair speaks. On main (RELEASE_PINS,
-// which CI sets for pull requests into main and pushes to it) that must be
-// the contract this checkout vendors: foundry refuses an agent of another,
-// so a compose file shipped with stale pins fails every draft, load and
-// question for good. Read from the file, so it needs no Docker.
+// them. That the pinned foundry and ontology agent speak one agent contract
+// is checked against the images themselves, by the Foundry image workflow's
+// agent-contract job, on every change to local/compose.yaml and before every
+// foundry release (.github/workflows/foundry-image.yml). Read from the file,
+// so it needs no Docker.
 describe("local/compose.yaml's release pins", () => {
   const file = readFileSync("local/compose.yaml", "utf8"),
     readme = readFileSync("local/README.md", "utf8");
@@ -830,18 +830,4 @@ describe("local/compose.yaml's release pins", () => {
       `\`foundry-site\` ${tag("foundry-site")}, \`foundry\` ${tag("foundry")} and \`ontology-agent\` ${tag("ontology-agent")}`,
     );
   });
-
-  it.runIf(process.env.RELEASE_PINS === "true")(
-    "speak the agent contract this checkout vendors",
-    () => {
-      const pinned = readme.match(
-        /on one agent contract \((\d+\.\d+\.\d+) for these\)/,
-      )?.[1];
-      const vendored = readFileSync(
-        "contract/ontology_agent/VERSION",
-        "utf8",
-      ).split(" ")[0];
-      expect(pinned).toBe(vendored);
-    },
-  );
 });

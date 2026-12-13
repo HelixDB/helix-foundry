@@ -7,8 +7,15 @@
 #   workflow_dispatch  the same; with release_version, then publish exactly the
 #                      tested images as ghcr.io/helixdb/foundry:<version>
 #                      and :latest, from the default branch, refusing a
-#                      version that is already published, or a build whose
-#                      helper pin (agent-host) is not on npm
+#                      version that is already published, a build whose
+#                      helper pin (agent-host) is not on npm, or one whose
+#                      ontology agent (agent_image, else the one
+#                      local/compose.yaml pins) doesn't speak the agent
+#                      contract it vendors (agent-contract, below)
+#
+# A local release goes: release the ontology agent; release foundry here
+# with agent_image naming it; then one pull request moves both pins in
+# local/compose.yaml, which agent-contract checks again as a pair.
 #
 # backend.yml builds the image on every change to backend/.
 name: Foundry image
@@ -23,6 +30,7 @@ on:
       - "backend/cmd/foundry/**"
       - "backend/integration/**"
       - "backend/local/**"
+      - "local/compose.yaml"
   # Merges into dev and main build too, so their layer cache is there for the
   # next pull request: a PR reads its base branch's cache, never another PR's.
   push:
@@ -35,10 +43,16 @@ on:
       - "backend/cmd/foundry/**"
       - "backend/integration/**"
       - "backend/local/**"
+      - "local/compose.yaml"
   workflow_dispatch:
     inputs:
       release_version:
         description: "Publish the tested images under this new version (for example 0.1.0); empty builds and tests only"
+        type: string
+        required: false
+        default: ""
+      agent_image:
+        description: "The ontology agent image this release runs beside (ghcr.io/helixdb/ontology-agent:<version>@sha256:<digest>); empty is the one local/compose.yaml pins"
         type: string
         required: false
         default: ""
@@ -164,10 +178,83 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # foundry refuses every draft, load and question of an ontology agent that
+  # speaks another agent contract, so the two ship as a pair. The agent is
+  # asked which contract it speaks, over gRPC (cmd/foundry's
+  # TestPinnedAgentContract): its images carry no label naming it. A
+  # release's agent (agent_image, else local/compose.yaml's) must speak the
+  # contract this checkout vendors. A change to local/compose.yaml (or a
+  # dispatch without a release) checks the pair the file pins: its agent must
+  # speak the contract its foundry was built with, the VERSION at the foundry
+  # image's org.opencontainers.image.revision. Other builds check nothing.
+  agent-contract:
+    name: Agent contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The pinned foundry's revision is read from history.
+          fetch-depth: 0
+      - name: Choose the agent and the contract it must speak
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          AGENT_IMAGE: ${{ inputs.agent_image }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: &$1-image \${[A-Z_]*:-\(.*\)}$/\1/p" local/compose.yaml; }
+          if [[ "$EVENT" == workflow_dispatch && -n "$RELEASE_VERSION" ]]; then
+            agent=${AGENT_IMAGE:-$(pin agent)}
+            want=$(cut -d' ' -f1 contract/ontology_agent/VERSION)
+            why="this checkout's"
+          else
+            if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]] && git diff --quiet "$BASE" HEAD -- local/compose.yaml; then
+              echo "local/compose.yaml is unchanged: nothing to check"
+              exit 0
+            fi
+            agent=$(pin agent)
+            foundry=$(pin foundry)
+            [[ -n "$foundry" ]] || { echo "No foundry pin found in local/compose.yaml" >&2; exit 1; }
+            docker pull -q "$foundry" >/dev/null
+            revision=$(docker image inspect "$foundry" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+            want=$(git show "$revision:backend/pb/proto/ontology_agent/v1/schema/VERSION" | cut -d' ' -f1)
+            why="that of $foundry (built from $revision)"
+          fi
+          [[ -n "$agent" ]] || { echo "No ontology agent pin found in local/compose.yaml" >&2; exit 1; }
+          [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No agent contract found to check against" >&2; exit 1; }
+          echo "$agent must speak contract $want, $why"
+          { echo "agent=$agent"; echo "want=$want"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: steps.pick.outputs.agent != ''
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Ask the agent its contract
+        if: steps.pick.outputs.agent != ''
+        working-directory: backend
+        env:
+          AGENT: ${{ steps.pick.outputs.agent }}
+          FOUNDRY_AGENT_CONTRACT: ${{ steps.pick.outputs.want }}
+          FOUNDRY_AGENT_CONTRACT_ADDR: 127.0.0.1:50061
+        run: |
+          set -euo pipefail
+          docker run -d --name agent --network host "$AGENT" serve --addr "$FOUNDRY_AGENT_CONTRACT_ADDR" --files-root /tmp
+          healthy() { docker exec agent ontology-agent health --addr "$FOUNDRY_AGENT_CONTRACT_ADDR" >/dev/null 2>&1; }
+          for _ in $(seq 60); do
+            healthy && break
+            sleep 2
+          done
+          healthy || { docker logs agent; exit 1; }
+          go test -count=1 -run '^TestPinnedAgentContract$' -v ./cmd/foundry/
+          docker rm -f agent
+
   publish:
     name: Publish the tested images
     if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
-    needs: [image]
+    needs: [image, agent-contract]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
