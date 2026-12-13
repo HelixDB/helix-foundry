@@ -1,0 +1,104 @@
+#!/bin/sh
+# Lints and renders deploy/chart/foundry in both modes, and checks what each
+# renders and what each refuses. Needs helm 3.14+ (or 4). CI runs it
+# (.github/workflows/chart.yml); run it before changing the chart:
+#
+#   deploy/chart/test.sh
+set -eu
+chart=$(cd "$(dirname "$0")/foundry" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+fail() {
+  echo "FAIL: $*" >&2
+  failures=$((failures + 1))
+}
+
+# has FILE PATTERN WHAT: FILE holds a line matching PATTERN.
+has() { grep -Eq -- "$2" "$1" || fail "$3"; }
+# lacks FILE PATTERN WHAT: FILE holds no line matching PATTERN.
+lacks() { ! grep -Eq -- "$2" "$1" || fail "$3"; }
+# kinds FILE: each kind:name the render holds, one a line.
+kinds() { awk '/^kind:/{k=$2} /^  name:/{if(k!=""){print k":"$2; k=""}}' "$1" | sort; }
+
+for mode in local team; do
+  echo "== $mode"
+  helm lint --strict "$chart" -f "$chart/ci/$mode-values.yaml" >/dev/null
+  helm template t "$chart" -f "$chart/ci/$mode-values.yaml" >"$work/$mode.yaml"
+  kinds "$work/$mode.yaml" | sed 's/^/  /'
+done
+
+# Local mode: the POC's install, unchanged.
+local=$work/local.yaml
+has "$local" '^kind: StatefulSet$' "local renders StatefulSets"
+has "$local" 'name: t-foundry-mysql$' "local runs its own MySQL"
+has "$local" 'chrislusf/seaweedfs' "local runs SeaweedFS beside foundry"
+has "$local" 'HELIX_LOCAL__SECRETS_DIR' "local reads the secrets directory"
+has "$local" 'ghcr.io/helixdb/foundry-site:' "local runs the local site"
+lacks "$local" 'HELIX_LOCAL__TEAM__' "local sets no team config"
+lacks "$local" '^kind: (Route|Ingress)$' "local is never exposed"
+
+# Team mode: RDS, S3, the team site, a Route, and nothing for Helix.
+team=$work/team.yaml
+lacks "$team" 'name: t-foundry-mysql$' "team runs no MySQL"
+lacks "$team" 'seaweedfs' "team runs no SeaweedFS"
+lacks "$team" 'HELIX_LOCAL__SECRETS_DIR' "team reads no secrets directory"
+has "$team" '^kind: Route$' "team renders a Ryvn Route"
+has "$team" '- foundry\.acme\.example' "the Route serves the domain"
+has "$team" 'ghcr.io/helixdb/foundry-site-team:0\.1\.11' "team runs the team site"
+has "$team" 'serviceAccountName: foundry$' "the pod runs as the named service account"
+has "$team" 'name: HELIX_LOCAL__TEAM__ENABLED, value: "true"' "team mode is on"
+has "$team" 'HELIX_LOCAL__TEAM__OWNER_EMAILS, value: "ada@acme\.example,grace@acme\.example"' "owners are comma-separated"
+has "$team" 'HELIX_LOCAL__AWS_SECRETS__DB' "the database password comes from Secrets Manager"
+has "$team" 'value: "foundry@tcp\(foundry-acme\.abc123\.us-east-2\.rds\.amazonaws\.com:3306\)/foundry\?parseTime=true&multiStatements=true&tls=preferred"' "the DSN names RDS without a password"
+has "$team" 'HELIX_LOCAL__S3__ENDPOINT, value: ""' "S3 is AWS's own"
+has "$team" 'HELIX_FOUNDRY__SYNC__DATA_BUCKET, value: "foundry-acme-data-123456789012"' "the bucket is set"
+has "$team" 'HELIX_FOUNDRY__SLACK__ENABLED, value: "false"' "Slack (Helix's relay) is off"
+has "$team" 'FOUNDRY_SSO_LABEL, value: "Sign in with Acme SSO"' "the site's SSO label"
+has "$team" 'HELIX_TELEMETRY_LEVEL, value: "off"' "HelixDB sends no telemetry"
+has "$team" 'FOUNDRY_TELEMETRY, value: "off"' "the site sends no telemetry"
+lacks "$team" 'storageClassName: ""' "an empty storage class is left out"
+
+# Team mode on a cluster without Ryvn's Routes: a plain Ingress, its host
+# taken from site.origin.
+ingress=$work/ingress.yaml
+helm template t "$chart" -f "$chart/ci/team-values.yaml" --set route.enabled=false --set ingress.enabled=true >"$ingress"
+has "$ingress" '^kind: Ingress$' "an Ingress when asked"
+lacks "$ingress" '^kind: Route$' "no Route once it is off"
+has "$ingress" 'cert-manager.io/cluster-issuer: "external-issuer"' "the Ingress names its issuer"
+has "$ingress" 'host: "foundry\.acme\.example"' "the Ingress host is site.origin's"
+has "$ingress" 'secretName: "t-foundry-tls"' "the Ingress has a TLS secret"
+
+# What each mode refuses.
+refuses() {
+  what=$1
+  shift
+  if helm template t "$chart" "$@" >/dev/null 2>"$work/err"; then
+    fail "renders despite: $what"
+  else
+    echo "  refuses: $what ($(sed -n 's/.*: \(.*\)$/\1/p' "$work/err" | tail -1))"
+  fi
+}
+team_args="-f $chart/ci/team-values.yaml"
+# shellcheck disable=SC2086
+refuses "team without owners" $team_args --set team.ownerEmails=null
+# shellcheck disable=SC2086
+refuses "team on http" $team_args --set site.origin=http://foundry.acme.example
+# shellcheck disable=SC2086
+refuses "team without the team site" $team_args --set images.siteTeam.tag=
+# shellcheck disable=SC2086
+refuses "team without RDS" $team_args --set mysql.external.host=
+# shellcheck disable=SC2086
+refuses "team without the database secret" $team_args --set aws.secrets.db=
+# shellcheck disable=SC2086
+refuses "team without a bucket" $team_args --set storage.s3.bucket=
+refuses "local exposed" --set route.enabled=true
+refuses "local on a shared origin" --set site.origin=https://foundry.acme.example
+refuses "an unknown mode" --set mode=hosted
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures check(s) failed" >&2
+  exit 1
+fi
+echo "chart checks passed"

@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import { Cable, FileText, Table2 } from "lucide-react";
 import { connectorLabel, plural } from "../../kit";
+import { TEAM } from "../../../shared/deployment";
 import type { AreaShell } from "../../shell/types";
 import { paths } from "../../paths";
 import {
@@ -52,11 +53,16 @@ export const dataShell: AreaShell = {
             paths.dataCategory("applications"),
             "Apps and API sources",
           ],
-          [
-            "Slack",
-            paths.dataCategory("slack"),
-            "Slack’s connections and Founder in Slack",
-          ],
+          // A team install has no Slack: Slack's app is Helix's.
+          ...(TEAM
+            ? []
+            : [
+                [
+                  "Slack",
+                  paths.dataCategory("slack"),
+                  "Slack’s connections and Founder in Slack",
+                ],
+              ]),
           ["Documents", paths.dataDocuments(), "Document sets and uploads"],
         ].map(([title, href, subtitle]) => ({
           id: href!,

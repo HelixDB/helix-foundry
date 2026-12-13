@@ -6,7 +6,7 @@ import {
   matchPath,
   useLocation,
 } from "react-router-dom";
-import { LOCAL } from "../shared/deployment";
+import { SELF_HOSTED } from "../shared/deployment";
 import { partnerApps } from "./areas/workspace/partner-apps";
 import { granteeRedirect } from "./areas/workspace/access-model";
 import { paths } from "./paths";
@@ -149,7 +149,7 @@ export function WorkspaceRoutes({
       <Route path="/automations/*" element={<ToAgents />} />
       <Route path="/settings/*" element={<SettingsRoutes />} />
       <Route path="/slack/*" element={<SlackRoutes />} />
-      {!LOCAL && <Route path="/relay/*" element={<RelayRoutes />} />}
+      {!SELF_HOSTED && <Route path="/relay/*" element={<RelayRoutes />} />}
       {partnerApps && <Route path="/oauth/*" element={<OAuthRoutes />} />}
       <Route path="/connect/callback" element={<ConnectCallback />} />
       <Route path="/connect/github" element={<ConnectGitHub />} />

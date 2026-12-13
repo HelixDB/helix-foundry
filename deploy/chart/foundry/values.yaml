@@ -1,0 +1,195 @@
+# How the install runs:
+#   local  one owner, no sign-in: the build in local/compose.yaml, on
+#          Kubernetes. Its own MySQL and object store run in the cluster, and
+#          people reach it through a port-forward (the site answers only a
+#          loopback origin).
+#   team   a company's install in its own cloud: people sign in with the
+#          company's identity provider (OIDC), with owner, admin and member
+#          roles. MySQL is RDS and objects are in AWS S3, both made outside
+#          the chart (the customer-installs repo's Terraform); the pod reaches
+#          them as its service account's IAM role (EKS Pod Identity), and its
+#          secrets are read from AWS Secrets Manager. Nothing talks to Helix.
+mode: local
+
+# Every image is one Foundry release's, each pinned by tag and multi-arch
+# digest, as local/compose.yaml pins them. foundry and ontologyAgent must move
+# together: each refuses the other on a different contract version.
+images:
+  foundry:
+    repository: ghcr.io/helixdb/foundry
+    tag: "0.1.9"
+    digest: sha256:9d916ccc8bc1bfb4ec5cc8db4d8052c9374592e124b9161db400baec569e5e3f
+  # The local build of the site (NEXT_PUBLIC_FOUNDRY_MODE=local).
+  site:
+    repository: ghcr.io/helixdb/foundry-site
+    tag: "0.1.10"
+    digest: sha256:a8867f5963d608fcfb54fdba9cf9ffe1437fe2923d08863d0dd8bf069aca3dea
+  # The team build of the site (NEXT_PUBLIC_FOUNDRY_MODE=team). Empty until
+  # its first release: team mode refuses to render without it.
+  siteTeam:
+    repository: ghcr.io/helixdb/foundry-site-team
+    tag: ""
+    digest: ""
+  ontologyAgent:
+    repository: ghcr.io/helixdb/ontology-agent
+    tag: "0.1.6"
+    digest: sha256:0265de731813903324ef805bb0c3d12c09d90b640af08cbef6025e094577191b
+  helix:
+    repository: ghcr.io/helixdb/helixdb
+    tag: v0.0.22
+    digest: sha256:6fb507d4ae9ebd8bdcae0280a1ffb72fbd4a8614675b2a157bc8ec0bf538bfd0
+  # Local mode only.
+  storage:
+    repository: chrislusf/seaweedfs
+    tag: "4.47"
+    digest: sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882
+  mysql:
+    repository: mysql
+    tag: 8.0.46
+    digest: sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+  # The init-secrets Job's kubectl.
+  kubectl:
+    repository: alpine/k8s
+    tag: 1.33.13
+    digest: sha256:e521cee1f1cb8699bc6e906b4ce6fe50e84addae97f52d5dcf05d3974002ac26
+
+site:
+  # Where people's browsers reach the site. Local: a loopback origin (the
+  # site refuses any other), reached through a port-forward. Team: the
+  # install's https origin, such as https://foundry.acme.com.
+  origin: http://localhost:3000
+  # Team only: the sign-in button's text, such as "Sign in with Acme SSO".
+  ssoLabel: ""
+
+# A Ryvn Route to the site (networking.ryvn.app/v1alpha1, on clusters Ryvn
+# provisions): Ryvn serves the domains on its public or internal gateway,
+# issues and renews their certificates, and shows the DNS records a custom
+# domain needs. The way a team install is exposed on Ryvn.
+route:
+  enabled: false
+  # public or internal.
+  exposure: public
+  # Such as [foundry.acme.com]. Empty uses the host of site.origin.
+  domains: []
+
+# A plain Ingress to the site, for a cluster without Ryvn's Routes. On Ryvn,
+# external-nginx and external-issuer (or internal-nginx and internal-issuer)
+# also work; a Route is preferred there.
+ingress:
+  enabled: false
+  className: external-nginx
+  # The cert-manager ClusterIssuer; empty adds no annotation.
+  clusterIssuer: external-issuer
+  # Empty uses the host of site.origin.
+  host: ""
+  # Empty is <release>-foundry-tls.
+  tlsSecretName: ""
+  annotations: {}
+
+# The foundry pod's service account. In team mode the customer's Terraform
+# binds the pod's IAM role to this name in this namespace (EKS Pod Identity),
+# so the two must match. Empty is <release>-foundry-api.
+serviceAccount:
+  name: ""
+
+# Team mode: who may sign in and how.
+team:
+  # The one workspace's name.
+  workspaceName: Foundry
+  # Always owners: they can't be demoted or removed in Foundry. Each is tied
+  # to the first account that signs in with it. Taking an email out doesn't
+  # demote its person: they stay an owner until another owner changes their
+  # role in Settings > Members. To hand ownership over, add the new owner's
+  # email, redeploy, and have them demote the old one (after taking the old
+  # email out, or it stays protected).
+  ownerEmails: []
+  # Empty lets in anyone the identity provider lets in.
+  allowedDomains: []
+  # Sign-in takes only an email the identity provider says it verified
+  # (email_verified true): owner emails and roles given by email depend on
+  # it. Microsoft Entra sends no email_verified: add the optional claim
+  # xms_edov to the app's ID token there.
+  oidc:
+    # Such as https://acme.okta.com or
+    # https://login.microsoftonline.com/<tenant>/v2.0.
+    issuer: ""
+    clientId: ""
+  sessionIdle: 12h
+  sessionMax: 168h
+
+aws:
+  # The region of the bucket, the secrets and RDS.
+  region: us-east-1
+  # Team mode: AWS Secrets Manager secret ids (name or ARN).
+  secrets:
+    # The connector key, which seals every credential Foundry stores. Made
+    # by foundry on first start when the secret has no value yet.
+    connectorKey: ""
+    # The OIDC client secret, a plain string the customer puts there.
+    # Sign-in waits until it has a value.
+    oidcClientSecret: ""
+    # RDS's own secret for the master user (manage_master_user_password):
+    # JSON {"username", "password"}, rotated by RDS.
+    db: ""
+
+# Team mode: the MySQL 8.0 database (RDS). Its password is aws.secrets.db's.
+mysql:
+  external:
+    host: ""
+    port: 3306
+    database: foundry
+    username: foundry
+    # go-sql-driver's tls parameter. preferred encrypts the connection
+    # without verifying RDS's certificate (signed by RDS's own CA). Turn on
+    # require_secure_transport on the server so it is never plaintext.
+    tls: preferred
+
+# Team mode: the AWS S3 bucket Foundry keeps synced tables and documents in.
+# Browsers upload to it through presigned URLs, so its CORS must allow
+# site.origin.
+storage:
+  s3:
+    bucket: ""
+
+# Nothing leaves the cluster for analytics unless this is changed (local mode
+# only: team mode is always off).
+telemetry: "off"
+
+# The install's AI default. none: owners choose a provider in Settings › AI
+# models. Team installs leave this none: the customer's own key is entered in
+# Foundry, never in values.
+ai:
+  provider: none
+  baseUrl: ""
+  model: ""
+
+persistence:
+  # Empty uses the cluster's default storage class (gp3 on Ryvn's EKS).
+  storageClassName: ""
+  # Local mode only.
+  mysql: 10Gi
+  storage: 20Gi
+  # Both modes: HelixDB's disk.
+  helix: 20Gi
+  # The scratch space foundry shares with the ontology agent.
+  work: 8Gi
+
+resources:
+  foundry:
+    requests: { cpu: 200m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  ontologyAgent:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 1Gi }
+  storage:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  site:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  mysql:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1Gi }
+  helix:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }

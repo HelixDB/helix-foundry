@@ -11,6 +11,7 @@
     "dev": "sh scripts/dev-local.sh",
     "dev:mock": "tsx scripts/dev-mock.ts",
     "dev:mock:local": "tsx scripts/dev-mock.ts local",
+    "dev:mock:team": "tsx scripts/dev-mock.ts team",
     "mock": "tsx mock/server.ts",
     "postinstall": "node scripts/pdfjs-assets.mjs",
     "build": "next build",

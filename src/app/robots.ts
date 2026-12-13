@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 import { PROD } from "@/server/agent-context";
-import { LOCAL } from "@/shared/deployment";
+import { SELF_HOSTED } from "@/shared/deployment";
 
 // robots.txt. On prod, crawlers, AI ones included, may read the agent files,
 // `/` and its Markdown alone: here they go to the landing page on
@@ -8,9 +8,9 @@ import { LOCAL } from "@/shared/deployment";
 // foundry.new, whose robots.txt redirects here, `/` is the setup prompt,
 // which agents some users point at it fetch only where robots.txt allows.
 // Everything else is the signed-in app. Every other build (dev, the mock, a
-// local install) asks them to read nothing.
+// local or team install) asks them to read nothing.
 export default function robots(): MetadataRoute.Robots {
-  if (!PROD || LOCAL) return { rules: { userAgent: "*", disallow: "/" } };
+  if (!PROD || SELF_HOSTED) return { rules: { userAgent: "*", disallow: "/" } };
   return {
     rules: {
       userAgent: "*",

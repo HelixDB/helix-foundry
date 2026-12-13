@@ -20,3 +20,5 @@ backend
 agent-host/dist
 # The Zapier app's build
 integrations/zapier/build
+# Helm's templates: Go templates that render YAML, not YAML
+deploy/chart/foundry/templates

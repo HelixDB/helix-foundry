@@ -10,7 +10,7 @@
 import { useState, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { Button, ButtonLink, formatNumber, plural } from "../../kit";
 import { paths } from "../../paths";
 import { useOntology } from "../ontology/scope";
@@ -158,7 +158,7 @@ export function WalkDone({
           Ask about it
         </ButtonLink>
       </div>
-      {!member && !LOCAL && (
+      {!member && !SELF_HOSTED && (
         <p className="on-muted">
           <Link
             className="on-link"

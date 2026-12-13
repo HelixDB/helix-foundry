@@ -1,0 +1,38 @@
+# A team install as the customer-installs blueprint sets it, with made-up
+# values: the shape of every customer's.
+mode: team
+images:
+  siteTeam:
+    tag: "0.1.11"
+    digest: ""
+site:
+  origin: https://foundry.acme.example
+  ssoLabel: Sign in with Acme SSO
+route:
+  enabled: true
+  exposure: public
+  domains: [foundry.acme.example]
+serviceAccount:
+  name: foundry
+team:
+  workspaceName: Acme
+  ownerEmails: [ada@acme.example, grace@acme.example]
+  allowedDomains: [acme.example]
+  oidc:
+    issuer: https://acme.okta.example
+    clientId: 0oa1example
+aws:
+  region: us-east-2
+  secrets:
+    connectorKey: foundry/acme/connector-key
+    oidcClientSecret: foundry/acme/oidc-client-secret
+    db: arn:aws:secretsmanager:us-east-2:123456789012:secret:rds!db-example
+mysql:
+  external:
+    host: foundry-acme.abc123.us-east-2.rds.amazonaws.com
+storage:
+  s3:
+    bucket: foundry-acme-data-123456789012
+persistence:
+  storageClassName: gp3
+  helix: 200Gi

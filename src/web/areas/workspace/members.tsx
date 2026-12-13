@@ -42,12 +42,22 @@ export const membersQuery = (workspaceId: string) =>
   });
 
 // A role this build does not know reads as the least privileged one.
-const roleOf = (m: WorkspaceMember) =>
+export const roleOf = (m: { role?: WfeRole }) =>
   shellRoles[m.role || "WORKSPACE_ROLE_UNSPECIFIED"] ?? "member";
 // The Helix dashboard of this stamp (next.config.ts).
 export const DASHBOARD_URL =
   process.env.NEXT_PUBLIC_HELIX_DASHBOARD_URL || "https://dev.app.helix-db.com";
 const rank = { owner: 0, admin: 1, member: 2 };
+
+/**
+ * Owners first, then admins, then members, each by name; pages load in the
+ * API's order, so a later page can add to any group.
+ */
+export const byRank = (a: WorkspaceMember, b: WorkspaceMember) =>
+  rank[roleOf(a)] - rank[roleOf(b)] ||
+  (a.user?.displayName || a.user?.email || "").localeCompare(
+    b.user?.displayName || b.user?.email || "",
+  );
 
 // Roles Foundry invites as. Inviting an owner is an ownership change, which
 // stays in the dashboard with the other role changes.
@@ -181,17 +191,9 @@ export function MembersTab() {
   const { id, name, role, user } = useWorkspace(),
     [inviting, setInviting] = useState(false);
   const members = useInfiniteQuery(membersQuery(id));
-  // Owners first, then admins, then members, each by name; pages load in the
-  // WFE's order, so a later page can add to any group.
   const list = (members.data?.pages || [])
     .flatMap((p) => p.members || [])
-    .sort(
-      (a, b) =>
-        rank[roleOf(a)] - rank[roleOf(b)] ||
-        (a.user?.displayName || a.user?.email || "").localeCompare(
-          b.user?.displayName || b.user?.email || "",
-        ),
-    );
+    .sort(byRank);
   const manager = canManage(role);
   return (
     <>

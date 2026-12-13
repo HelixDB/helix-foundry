@@ -188,7 +188,11 @@ describe("sendFeedback", () => {
     vi.resetModules();
     const api = vi.fn(async () => ({ id: "fb_1" }));
     vi.doMock("@/web/api", () => ({ api }));
-    vi.doMock("@/shared/deployment", () => ({ LOCAL: local }));
+    vi.doMock("@/shared/deployment", () => ({
+      LOCAL: local,
+      TEAM: false,
+      SELF_HOSTED: local,
+    }));
     return { api, ...(await import("@/web/feedback")) };
   };
 

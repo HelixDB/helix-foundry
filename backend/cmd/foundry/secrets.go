@@ -200,12 +200,15 @@ func (c *Config) fillSecrets() error {
 	for _, field := range []struct {
 		file string
 		to   *string
+		// elsewhere is that the secret comes from somewhere else: AWS S3 with
+		// the default credentials, or local.aws_secrets.
+		elsewhere bool
 	}{
-		{secretSiteToken, &c.Local.SiteToken},
-		{secretS3, &c.Local.S3.SecretAccessKey},
-		{secretConnectorKey, &c.Foundry.Connectors.CurrentKey},
+		{secretSiteToken, &c.Local.SiteToken, false},
+		{secretS3, &c.Local.S3.SecretAccessKey, c.Local.S3.AccessKeyID == ""},
+		{secretConnectorKey, &c.Foundry.Connectors.CurrentKey, c.Local.AWSSecrets.ConnectorKey != ""},
 	} {
-		if *field.to != "" {
+		if *field.to != "" || field.elsewhere {
 			continue
 		}
 		v, err := read(field.file)
@@ -214,7 +217,7 @@ func (c *Config) fillSecrets() error {
 		}
 		*field.to = v
 	}
-	if strings.TrimSpace(c.DB.DSN) == "" {
+	if strings.TrimSpace(c.DB.DSN) == "" || c.Local.AWSSecrets.DB != "" {
 		return nil
 	}
 	dsn, err := gomysql.ParseDSN(c.DB.DSN)

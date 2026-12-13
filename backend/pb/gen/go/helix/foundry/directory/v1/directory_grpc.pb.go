@@ -6,9 +6,12 @@
 
 // The directory of a standalone Foundry install: its one owner, the
 // workspaces they make, and the projects and HelixDB databases (tenants)
-// ontologies load into. A hosted deployment serves the same routes from its
-// own control plane; these are the ones the Foundry site calls, with the same
-// paths, verbs and JSON, carrying the fields the site reads.
+// ontologies load into; or, on a team install (local.team.enabled), the
+// people who sign in with the customer's identity provider, their roles in
+// its one workspace, and the roles given to emails before they sign in. A
+// hosted deployment serves the same routes from its own control plane; these
+// are the ones the Foundry site calls, with the same paths, verbs and JSON,
+// carrying the fields the site reads.
 
 package directoryv1
 
@@ -26,18 +29,24 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DirectoryService_Whoami_FullMethodName                   = "/helix.foundry.directory.v1.DirectoryService/Whoami"
-	DirectoryService_ListWorkspaces_FullMethodName           = "/helix.foundry.directory.v1.DirectoryService/ListWorkspaces"
-	DirectoryService_CreateWorkspace_FullMethodName          = "/helix.foundry.directory.v1.DirectoryService/CreateWorkspace"
-	DirectoryService_GetWorkspace_FullMethodName             = "/helix.foundry.directory.v1.DirectoryService/GetWorkspace"
-	DirectoryService_ListProjects_FullMethodName             = "/helix.foundry.directory.v1.DirectoryService/ListProjects"
-	DirectoryService_CreateProject_FullMethodName            = "/helix.foundry.directory.v1.DirectoryService/CreateProject"
-	DirectoryService_ListTenants_FullMethodName              = "/helix.foundry.directory.v1.DirectoryService/ListTenants"
-	DirectoryService_CreateTenant_FullMethodName             = "/helix.foundry.directory.v1.DirectoryService/CreateTenant"
-	DirectoryService_CreateServiceCredential_FullMethodName  = "/helix.foundry.directory.v1.DirectoryService/CreateServiceCredential"
-	DirectoryService_ListServiceCredentials_FullMethodName   = "/helix.foundry.directory.v1.DirectoryService/ListServiceCredentials"
-	DirectoryService_RevokeServiceCredential_FullMethodName  = "/helix.foundry.directory.v1.DirectoryService/RevokeServiceCredential"
-	DirectoryService_ExecuteDatabaseReadQuery_FullMethodName = "/helix.foundry.directory.v1.DirectoryService/ExecuteDatabaseReadQuery"
+	DirectoryService_Whoami_FullMethodName                    = "/helix.foundry.directory.v1.DirectoryService/Whoami"
+	DirectoryService_ListWorkspaces_FullMethodName            = "/helix.foundry.directory.v1.DirectoryService/ListWorkspaces"
+	DirectoryService_CreateWorkspace_FullMethodName           = "/helix.foundry.directory.v1.DirectoryService/CreateWorkspace"
+	DirectoryService_GetWorkspace_FullMethodName              = "/helix.foundry.directory.v1.DirectoryService/GetWorkspace"
+	DirectoryService_ListProjects_FullMethodName              = "/helix.foundry.directory.v1.DirectoryService/ListProjects"
+	DirectoryService_CreateProject_FullMethodName             = "/helix.foundry.directory.v1.DirectoryService/CreateProject"
+	DirectoryService_ListTenants_FullMethodName               = "/helix.foundry.directory.v1.DirectoryService/ListTenants"
+	DirectoryService_CreateTenant_FullMethodName              = "/helix.foundry.directory.v1.DirectoryService/CreateTenant"
+	DirectoryService_CreateServiceCredential_FullMethodName   = "/helix.foundry.directory.v1.DirectoryService/CreateServiceCredential"
+	DirectoryService_ListServiceCredentials_FullMethodName    = "/helix.foundry.directory.v1.DirectoryService/ListServiceCredentials"
+	DirectoryService_RevokeServiceCredential_FullMethodName   = "/helix.foundry.directory.v1.DirectoryService/RevokeServiceCredential"
+	DirectoryService_ListWorkspaceMembers_FullMethodName      = "/helix.foundry.directory.v1.DirectoryService/ListWorkspaceMembers"
+	DirectoryService_InviteWorkspaceMember_FullMethodName     = "/helix.foundry.directory.v1.DirectoryService/InviteWorkspaceMember"
+	DirectoryService_ListWorkspaceInvitations_FullMethodName  = "/helix.foundry.directory.v1.DirectoryService/ListWorkspaceInvitations"
+	DirectoryService_RevokeWorkspaceInvitation_FullMethodName = "/helix.foundry.directory.v1.DirectoryService/RevokeWorkspaceInvitation"
+	DirectoryService_RemoveWorkspaceMember_FullMethodName     = "/helix.foundry.directory.v1.DirectoryService/RemoveWorkspaceMember"
+	DirectoryService_UpdateMemberRole_FullMethodName          = "/helix.foundry.directory.v1.DirectoryService/UpdateMemberRole"
+	DirectoryService_ExecuteDatabaseReadQuery_FullMethodName  = "/helix.foundry.directory.v1.DirectoryService/ExecuteDatabaseReadQuery"
 )
 
 // DirectoryServiceClient is the client API for DirectoryService service.
@@ -60,6 +69,19 @@ type DirectoryServiceClient interface {
 	CreateServiceCredential(ctx context.Context, in *CreateServiceCredentialRequest, opts ...grpc.CallOption) (*CreateServiceCredentialResponse, error)
 	ListServiceCredentials(ctx context.Context, in *ListServiceCredentialsRequest, opts ...grpc.CallOption) (*ListServiceCredentialsResponse, error)
 	RevokeServiceCredential(ctx context.Context, in *RevokeServiceCredentialRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// A team install's members, owners first. A standalone install refuses the
+	// member and invitation routes: it has one owner.
+	ListWorkspaceMembers(ctx context.Context, in *ListWorkspaceMembersRequest, opts ...grpc.CallOption) (*ListWorkspaceMembersResponse, error)
+	// Gives an email a role: its person gets it the first time they sign in
+	// (no email is sent), or at once when they are a member already.
+	InviteWorkspaceMember(ctx context.Context, in *InviteWorkspaceMemberRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// The roles given to emails nobody has signed in with yet.
+	ListWorkspaceInvitations(ctx context.Context, in *ListWorkspaceInvitationsRequest, opts ...grpc.CallOption) (*ListWorkspaceInvitationsResponse, error)
+	RevokeWorkspaceInvitation(ctx context.Context, in *RevokeWorkspaceInvitationRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// Removes a member: they can't sign in again until given a role again, and
+	// their sessions end.
+	RemoveWorkspaceMember(ctx context.Context, in *RemoveWorkspaceMemberRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	UpdateMemberRole(ctx context.Context, in *UpdateMemberRoleRequest, opts ...grpc.CallOption) (*UpdateMemberRoleResponse, error)
 	// Runs a read query on a database and returns its answer as it gave it.
 	ExecuteDatabaseReadQuery(ctx context.Context, in *ExecuteDatabaseReadQueryRequest, opts ...grpc.CallOption) (*ExecuteDatabaseReadQueryResponse, error)
 }
@@ -182,6 +204,66 @@ func (c *directoryServiceClient) RevokeServiceCredential(ctx context.Context, in
 	return out, nil
 }
 
+func (c *directoryServiceClient) ListWorkspaceMembers(ctx context.Context, in *ListWorkspaceMembersRequest, opts ...grpc.CallOption) (*ListWorkspaceMembersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWorkspaceMembersResponse)
+	err := c.cc.Invoke(ctx, DirectoryService_ListWorkspaceMembers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) InviteWorkspaceMember(ctx context.Context, in *InviteWorkspaceMemberRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, DirectoryService_InviteWorkspaceMember_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) ListWorkspaceInvitations(ctx context.Context, in *ListWorkspaceInvitationsRequest, opts ...grpc.CallOption) (*ListWorkspaceInvitationsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWorkspaceInvitationsResponse)
+	err := c.cc.Invoke(ctx, DirectoryService_ListWorkspaceInvitations_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) RevokeWorkspaceInvitation(ctx context.Context, in *RevokeWorkspaceInvitationRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, DirectoryService_RevokeWorkspaceInvitation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) RemoveWorkspaceMember(ctx context.Context, in *RemoveWorkspaceMemberRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, DirectoryService_RemoveWorkspaceMember_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) UpdateMemberRole(ctx context.Context, in *UpdateMemberRoleRequest, opts ...grpc.CallOption) (*UpdateMemberRoleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateMemberRoleResponse)
+	err := c.cc.Invoke(ctx, DirectoryService_UpdateMemberRole_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *directoryServiceClient) ExecuteDatabaseReadQuery(ctx context.Context, in *ExecuteDatabaseReadQueryRequest, opts ...grpc.CallOption) (*ExecuteDatabaseReadQueryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ExecuteDatabaseReadQueryResponse)
@@ -212,6 +294,19 @@ type DirectoryServiceServer interface {
 	CreateServiceCredential(context.Context, *CreateServiceCredentialRequest) (*CreateServiceCredentialResponse, error)
 	ListServiceCredentials(context.Context, *ListServiceCredentialsRequest) (*ListServiceCredentialsResponse, error)
 	RevokeServiceCredential(context.Context, *RevokeServiceCredentialRequest) (*emptypb.Empty, error)
+	// A team install's members, owners first. A standalone install refuses the
+	// member and invitation routes: it has one owner.
+	ListWorkspaceMembers(context.Context, *ListWorkspaceMembersRequest) (*ListWorkspaceMembersResponse, error)
+	// Gives an email a role: its person gets it the first time they sign in
+	// (no email is sent), or at once when they are a member already.
+	InviteWorkspaceMember(context.Context, *InviteWorkspaceMemberRequest) (*emptypb.Empty, error)
+	// The roles given to emails nobody has signed in with yet.
+	ListWorkspaceInvitations(context.Context, *ListWorkspaceInvitationsRequest) (*ListWorkspaceInvitationsResponse, error)
+	RevokeWorkspaceInvitation(context.Context, *RevokeWorkspaceInvitationRequest) (*emptypb.Empty, error)
+	// Removes a member: they can't sign in again until given a role again, and
+	// their sessions end.
+	RemoveWorkspaceMember(context.Context, *RemoveWorkspaceMemberRequest) (*emptypb.Empty, error)
+	UpdateMemberRole(context.Context, *UpdateMemberRoleRequest) (*UpdateMemberRoleResponse, error)
 	// Runs a read query on a database and returns its answer as it gave it.
 	ExecuteDatabaseReadQuery(context.Context, *ExecuteDatabaseReadQueryRequest) (*ExecuteDatabaseReadQueryResponse, error)
 }
@@ -255,6 +350,24 @@ func (UnimplementedDirectoryServiceServer) ListServiceCredentials(context.Contex
 }
 func (UnimplementedDirectoryServiceServer) RevokeServiceCredential(context.Context, *RevokeServiceCredentialRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RevokeServiceCredential not implemented")
+}
+func (UnimplementedDirectoryServiceServer) ListWorkspaceMembers(context.Context, *ListWorkspaceMembersRequest) (*ListWorkspaceMembersResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListWorkspaceMembers not implemented")
+}
+func (UnimplementedDirectoryServiceServer) InviteWorkspaceMember(context.Context, *InviteWorkspaceMemberRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InviteWorkspaceMember not implemented")
+}
+func (UnimplementedDirectoryServiceServer) ListWorkspaceInvitations(context.Context, *ListWorkspaceInvitationsRequest) (*ListWorkspaceInvitationsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListWorkspaceInvitations not implemented")
+}
+func (UnimplementedDirectoryServiceServer) RevokeWorkspaceInvitation(context.Context, *RevokeWorkspaceInvitationRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RevokeWorkspaceInvitation not implemented")
+}
+func (UnimplementedDirectoryServiceServer) RemoveWorkspaceMember(context.Context, *RemoveWorkspaceMemberRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RemoveWorkspaceMember not implemented")
+}
+func (UnimplementedDirectoryServiceServer) UpdateMemberRole(context.Context, *UpdateMemberRoleRequest) (*UpdateMemberRoleResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateMemberRole not implemented")
 }
 func (UnimplementedDirectoryServiceServer) ExecuteDatabaseReadQuery(context.Context, *ExecuteDatabaseReadQueryRequest) (*ExecuteDatabaseReadQueryResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ExecuteDatabaseReadQuery not implemented")
@@ -477,6 +590,114 @@ func _DirectoryService_RevokeServiceCredential_Handler(srv interface{}, ctx cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DirectoryService_ListWorkspaceMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWorkspaceMembersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).ListWorkspaceMembers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_ListWorkspaceMembers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).ListWorkspaceMembers(ctx, req.(*ListWorkspaceMembersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_InviteWorkspaceMember_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InviteWorkspaceMemberRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).InviteWorkspaceMember(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_InviteWorkspaceMember_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).InviteWorkspaceMember(ctx, req.(*InviteWorkspaceMemberRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_ListWorkspaceInvitations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWorkspaceInvitationsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).ListWorkspaceInvitations(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_ListWorkspaceInvitations_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).ListWorkspaceInvitations(ctx, req.(*ListWorkspaceInvitationsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_RevokeWorkspaceInvitation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeWorkspaceInvitationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).RevokeWorkspaceInvitation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_RevokeWorkspaceInvitation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).RevokeWorkspaceInvitation(ctx, req.(*RevokeWorkspaceInvitationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_RemoveWorkspaceMember_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveWorkspaceMemberRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).RemoveWorkspaceMember(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_RemoveWorkspaceMember_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).RemoveWorkspaceMember(ctx, req.(*RemoveWorkspaceMemberRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_UpdateMemberRole_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateMemberRoleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).UpdateMemberRole(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_UpdateMemberRole_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).UpdateMemberRole(ctx, req.(*UpdateMemberRoleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DirectoryService_ExecuteDatabaseReadQuery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ExecuteDatabaseReadQueryRequest)
 	if err := dec(in); err != nil {
@@ -545,6 +766,30 @@ var DirectoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevokeServiceCredential",
 			Handler:    _DirectoryService_RevokeServiceCredential_Handler,
+		},
+		{
+			MethodName: "ListWorkspaceMembers",
+			Handler:    _DirectoryService_ListWorkspaceMembers_Handler,
+		},
+		{
+			MethodName: "InviteWorkspaceMember",
+			Handler:    _DirectoryService_InviteWorkspaceMember_Handler,
+		},
+		{
+			MethodName: "ListWorkspaceInvitations",
+			Handler:    _DirectoryService_ListWorkspaceInvitations_Handler,
+		},
+		{
+			MethodName: "RevokeWorkspaceInvitation",
+			Handler:    _DirectoryService_RevokeWorkspaceInvitation_Handler,
+		},
+		{
+			MethodName: "RemoveWorkspaceMember",
+			Handler:    _DirectoryService_RemoveWorkspaceMember_Handler,
+		},
+		{
+			MethodName: "UpdateMemberRole",
+			Handler:    _DirectoryService_UpdateMemberRole_Handler,
 		},
 		{
 			MethodName: "ExecuteDatabaseReadQuery",

@@ -26,6 +26,7 @@ import { ontologiesRoutes } from "./ontologies";
 import { ontologyRoutes } from "./ontology";
 import { questionRoutes } from "./questions";
 import { suggestionRoutes } from "./suggestions";
+import { teamRoutes } from "./team";
 import { usageRoutes } from "./usage";
 import { workflowRoutes } from "./workflows";
 import { workspaceRoutes } from "./workspaces";
@@ -65,4 +66,5 @@ export const routes: MockRoute[] = [
   ...slackRoutes,
   ...relayRoutes,
   ...partnerAppRoutes,
+  ...teamRoutes,
 ].map(guarded);

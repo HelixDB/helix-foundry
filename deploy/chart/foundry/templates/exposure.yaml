@@ -1,0 +1,55 @@
+{{- $fullname := include "foundry.fullname" . -}}
+{{- $host := default (include "foundry.siteHost" .) .Values.ingress.host -}}
+{{- if .Values.route.enabled }}
+# The site on Ryvn's gateway. Ryvn issues the domains' certificates and, for a
+# domain of the customer's, shows the two DNS records to create (one for the
+# certificate, one pointing at the gateway). Only the site is exposed: the API
+# stays inside the cluster.
+apiVersion: networking.ryvn.app/v1alpha1
+kind: Route
+metadata:
+  name: {{ $fullname }}-site
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  exposure: [{{ .Values.route.exposure }}]
+  domains:
+    {{- if .Values.route.domains }}
+    {{- toYaml .Values.route.domains | nindent 4 }}
+    {{- else }}
+    - {{ include "foundry.siteHost" . | quote }}
+    {{- end }}
+  rules:
+    - to: [{ name: {{ $fullname }}-site, port: http }]
+{{- end }}
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}-site
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+  {{- if or .Values.ingress.clusterIssuer .Values.ingress.annotations }}
+  annotations:
+    {{- with .Values.ingress.clusterIssuer }}
+    cert-manager.io/cluster-issuer: {{ . | quote }}
+    {{- end }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-site
+                port: { name: http }
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ default (printf "%s-tls" $fullname) .Values.ingress.tlsSecretName | quote }}
+{{- end }}

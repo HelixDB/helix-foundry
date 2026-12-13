@@ -1,4 +1,4 @@
-import { LOCAL } from "../shared/deployment";
+import { SELF_HOSTED } from "../shared/deployment";
 import { STAR_REPOSITORY_URL } from "../shared/github-star";
 import type {
   FeedbackCategory,
@@ -118,7 +118,7 @@ export async function sendFeedback(
   request: SendFeedbackRequest,
   title: string,
 ): Promise<"sent" | "opened"> {
-  if (LOCAL) {
+  if (SELF_HOSTED) {
     window.open(
       githubIssueUrl(
         title,

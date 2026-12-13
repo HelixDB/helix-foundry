@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type {
   Connector,
   ConnectorDiscovery,
@@ -227,7 +227,7 @@ export function ConnectionForm({
       // An edit keeps the stored access, so a stored role stays one.
       if (editing) return formFromConfig(kind, stored);
       const f = emptyForm(kind);
-      if (f.kind === "slack" && slack && !LOCAL)
+      if (f.kind === "slack" && slack && !SELF_HOSTED)
         return { ...f, credential: "app", historyDays: "90" };
       if (f.kind === "microsoft365" && teams) return { ...f, teams: true };
       // A Supabase project's database is always postgres.
@@ -256,7 +256,7 @@ export function ConnectionForm({
     // PostHog signs in to US Cloud only: EU Cloud and self-hosted keep a key.
     keyOnly = form.kind === "posthog" && form.region !== "us",
     signingIn =
-      !editing && !LOCAL && signIn && !useKey && !!signInKind && !keyOnly,
+      !editing && !SELF_HOSTED && signIn && !useKey && !!signInKind && !keyOnly,
     // No credential field: signing in, or signed in already.
     noKey = signingIn || !!account;
   // Slack through Helix's app: what its side shows, and whether this save
@@ -327,9 +327,9 @@ export function ConnectionForm({
   // local build has no plans. A stored CDC setting can always be turned off.
   // A plan that can't be read leaves it to the WFE, whose refusal shows the gate.
   const method = cdcMethod(form),
-    plan = useQuery({ ...planQuery(id), enabled: !LOCAL && !!method }),
+    plan = useQuery({ ...planQuery(id), enabled: !SELF_HOSTED && !!method }),
     cdcAllowed =
-      LOCAL || plan.isError || plan.data?.tier === "FOUNDRY_TIER_MAX";
+      SELF_HOSTED || plan.isError || plan.data?.tier === "FOUNDRY_TIER_MAX";
   // Counts changes to the settings, so a test can tell they changed while
   // it ran (an S3 test can take most of a minute).
   const edits = useRef(0);
@@ -647,7 +647,7 @@ export function ConnectionForm({
         )}
         {form.kind === "slack" && (
           <>
-            {slack && !LOCAL && !account && (
+            {slack && !SELF_HOSTED && !account && (
               <div className="span2 dc-slack-choice">
                 <Segmented
                   label="Read Slack with"
@@ -1223,7 +1223,7 @@ export function ConnectionForm({
                 />
               </label>
             )}
-            {!editing && !LOCAL && signIn && keyOnly && (
+            {!editing && !SELF_HOSTED && signIn && keyOnly && (
               <p className="span2 muted small">
                 EU Cloud and self-hosted PostHog connect with a personal API
                 key: signing in reaches US Cloud only.
@@ -2344,7 +2344,7 @@ export function ConnectionForm({
             </button>
           </div>
         )}
-        {!editing && !LOCAL && signIn && useKey && (
+        {!editing && !SELF_HOSTED && signIn && useKey && (
           <div className="span2">
             <button
               type="button"

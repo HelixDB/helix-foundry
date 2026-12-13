@@ -11,7 +11,7 @@ import {
   Sun,
   Users,
 } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SELF_HOSTED } from "../../../shared/deployment";
 import { signOut } from "../../api";
 import {
   DropdownMenu,
@@ -141,7 +141,7 @@ export function AccountMenu({
           Members
         </MenuItem>
       )}
-      {!LOCAL && !grantee && (
+      {!SELF_HOSTED && !grantee && (
         <MenuItem
           icon={CreditCard}
           to={paths.settings("billing")}
@@ -150,13 +150,13 @@ export function AccountMenu({
           Plan & billing
         </MenuItem>
       )}
-      {!LOCAL && grantee && (
+      {!SELF_HOSTED && grantee && (
         <MenuItem icon={MessageSquare} to={paths.dataCategory("slack")}>
           Slack
         </MenuItem>
       )}
       {(!grantee || !LOCAL) && <MenuSeparator />}
-      {!LOCAL && !grantee && <Usage workspaceId={current.id} />}
+      {!SELF_HOSTED && !grantee && <Usage workspaceId={current.id} />}
       <MenuLabel>Theme</MenuLabel>
       {themeOptions.map(({ value, label }) => (
         <MenuItem

@@ -13,7 +13,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type { Connector, ConnectorSync } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import { paths } from "../../paths";
@@ -179,7 +179,7 @@ function details(
       },
       // Hosted, a grant of it gives someone restricted only the channels
       // they're in (Settings › Access › Source permissions).
-      ...(LOCAL
+      ...(SELF_HOSTED
         ? []
         : [
             {
@@ -273,7 +273,7 @@ function details(
       // Hosted, a grant of it gives someone restricted only the files,
       // teams and channels shared with them (Settings › Access › Source
       // permissions).
-      ...(LOCAL
+      ...(SELF_HOSTED
         ? []
         : [
             {
