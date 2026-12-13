@@ -80,6 +80,9 @@ const BAND_SCORE = {
   "0.6": 0.65,
   low: 0.4,
 };
+const TWO_READINGS =
+  "another held statement shares this one's claim and place in its document, and an approval names the place, not the statement: " +
+  "none of them can be approved in this load, and a reject rejects every statement of the claim at this place";
 const READS_DIFFERENTLY =
   "this claim reads differently now; reload the review and decide on what it says";
 
@@ -277,6 +280,32 @@ function reviewOf(tenantId: string, load: string, reviewId: string) {
 }
 
 /**
+ * Whether another held statement shares the place of the held claim `r` of
+ * load `load`: its document's reviews with its claim key and place state
+ * more than one thing (the backend's twoReadings). A release names the
+ * place, not the statement, so none of them can be approved.
+ */
+function twoReadings(
+  tenantId: string,
+  load: string,
+  r: Record<string, unknown>,
+): boolean {
+  const stated = new Set<string>();
+  for (const n of tenantGraph(tenantId).nodes.values())
+    if (
+      n.label === N.Review &&
+      n.props[FOUNDRY_LOAD] === load &&
+      n.props.doc_id === r.doc_id &&
+      n.props.claim_key === r.claim_key &&
+      n.props.section === r.section &&
+      n.props.start === r.start &&
+      n.props.end === r.end
+    )
+      stated.add(text(n.props.statement));
+  return stated.size > 1;
+}
+
+/**
  * Another person's decision of the card `decision` decides (decidesCard,
  * as the open cards read it), refused as DECIDED with it, as a settle that
  * expects its card open is; undefined when none is, or it is `user`'s own.
@@ -406,6 +435,11 @@ function settleOne(
       .digest("hex");
     if (read !== statementHash)
       return refuse("STALE", "FAILED_PRECONDITION", READS_DIFFERENTLY);
+    // A release names the claim's place, not its statement: the engine
+    // refuses one where two statements share the place (differs), so the
+    // settle refuses it first. A reject is taken, and rejects them all.
+    if (choice.release && twoReadings(s.o.tenantId, load, r))
+      return refuse("INVALID", "FAILED_PRECONDITION", TWO_READINGS);
     // The claim's decisions: at its place, under its key or of what was
     // read there under another (a rebuild moves keys), as the engine
     // binds a release from contract 4.14.0 and the backend keeps them.

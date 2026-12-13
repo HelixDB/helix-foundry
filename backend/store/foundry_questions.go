@@ -296,7 +296,9 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 //     claim.Defer from now, behind the questions after it.
 //  3. Otherwise it runs, reserving its cap, charged to the month; a
 //     reservation a dead attempt left is charged as spent first, since what
-//     that attempt spent is unknown.
+//     that attempt spent is unknown. Taken from the queue, it loses the error
+//     a retry left (why the attempt before failed, and that it waited), as
+//     claimLease's rows do; one deferred (2) keeps it, since it still waits.
 //
 // A backlog asked before the month and claimed in it is held to the month's
 // budget like any other question.
@@ -360,7 +362,8 @@ WHERE id=?`, claim.Defer.Microseconds(), q.ID)
 			}
 			leaseUntil := time.Now().UTC().Add(claim.Lease)
 			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_questions
-SET status='running', attempts=attempts+1, lease_owner=?, lease_until=?, usd_micros=usd_micros+reserved_micros,
+SET error=IF(status='queued', NULL, error),
+    status='running', attempts=attempts+1, lease_owner=?, lease_until=?, usd_micros=usd_micros+reserved_micros,
     reserved_micros=max_usd_micros, charged_at=NOW(6), started_at=COALESCE(started_at, NOW(6))
 WHERE id=?`, workerID, leaseUntil, q.ID); err != nil {
 				return err

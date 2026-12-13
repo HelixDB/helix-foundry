@@ -311,6 +311,84 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		assert.Zero(t, f.get(t, id).LastSeq, "the old worker stored no event")
 	})
 
+	// A retry's error says why the attempt before failed and that the
+	// question waits: neither is true of the attempt a claim starts. The
+	// attempt given back (a worker that was stopping) leaves attempts at 0.
+	t.Run("a claim from the queue clears the retry's error", func(t *testing.T) {
+		f := newQuestionFixture(t, "E1")
+		id := f.ask(t, 1, "")
+		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
+		require.NoError(t, err)
+		due := time.Now().Add(-time.Minute)
+		require.NoError(t, f.db.SettleFoundryQuestion(ctx, id, "w1", model.FoundryQuestionOutcome{
+			Status: model.FoundryQuestionQueued, RetryAt: &due, Uncounted: true,
+			Error: "the question stopped before an answer; Helix will retry",
+		}))
+		waiting := f.get(t, id)
+		require.Equal(t, model.FoundryQuestionQueued, waiting.Status)
+		require.NotNil(t, waiting.Error, "a queued retry says why it waits")
+		assert.Zero(t, waiting.Attempts, "with no attempt counted")
+
+		q, err := f.db.ClaimFoundryQuestion(ctx, "w2", f.claim(f.limits()))
+		require.NoError(t, err)
+		require.NotNil(t, q)
+		require.Equal(t, id, q.ID)
+		assert.Equal(t, model.FoundryQuestionRunning, q.Status)
+		assert.Nil(t, q.Error, "the claimed question says what the row says")
+		assert.Nil(t, f.get(t, id).Error, "a running attempt shows no earlier attempt's error")
+	})
+
+	// Only a row taken from the queue is cleared: what a running row holds
+	// when its lease runs out is not a retry's, and the claim leaves it.
+	t.Run("a running question claimed after its lease ran out keeps its error", func(t *testing.T) {
+		f := newQuestionFixture(t, "E2")
+		id := f.ask(t, 1, "")
+		claim := f.claim(f.limits())
+		claim.Lease = time.Millisecond
+		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", claim)
+		require.NoError(t, err)
+		_, err = testDB.ExecContext(ctx, `UPDATE foundry_questions SET error='written while it ran' WHERE id=?`, id)
+		require.NoError(t, err)
+		time.Sleep(20 * time.Millisecond)
+		q, err := f.db.ClaimFoundryQuestion(ctx, "w2", f.claim(f.limits()))
+		require.NoError(t, err)
+		require.NotNil(t, q)
+		require.NotNil(t, q.Error)
+		assert.Equal(t, "written while it ran", *q.Error)
+		stored := f.get(t, id)
+		require.NotNil(t, stored.Error)
+		assert.Equal(t, "written while it ran", *stored.Error)
+	})
+
+	// A retry held back at its claim (its workspace runs as many questions
+	// as it may) still waits, so it still says why.
+	t.Run("a deferred question keeps its error", func(t *testing.T) {
+		f := newQuestionFixture(t, "E3")
+		first, second := f.ask(t, 1, ""), f.ask(t, 2, "")
+		limits := f.limits()
+		limits.Running = 1
+		q, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(limits))
+		require.NoError(t, err)
+		require.Equal(t, first, q.ID)
+		later := time.Now().Add(time.Hour)
+		require.NoError(t, f.db.SettleFoundryQuestion(ctx, first, "w1", model.FoundryQuestionOutcome{
+			Status: model.FoundryQuestionQueued, RetryAt: &later, Error: "the agent is unavailable",
+		}))
+		q, err = f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(limits))
+		require.NoError(t, err)
+		require.NotNil(t, q)
+		require.Equal(t, second, q.ID)
+		f.due(t, first)
+		q, err = f.db.ClaimFoundryQuestion(ctx, "w2", f.claim(limits))
+		require.NoError(t, err)
+		assert.Nil(t, q, "the workspace runs its one question")
+		held := f.get(t, first)
+		assert.Equal(t, model.FoundryQuestionQueued, held.Status)
+		assert.True(t, held.NextAttemptAt.After(time.Now().Add(30*time.Minute)), "deferred by claim.Defer")
+		require.NotNil(t, held.Error, "it still waits to be tried again")
+		assert.Equal(t, "the agent is unavailable", *held.Error)
+	})
+
 	// The month's side of the budget: what its questions spent and what the
 	// running ones reserve. A question charged before the month doesn't
 	// count, nor does another workspace's.
@@ -547,24 +625,45 @@ func TestFoundryQuestionRun(t *testing.T) {
 		assert.Equal(t, 1, page[0].Seq)
 	})
 
+	// An attempt given back did nothing and is charged nothing; one that is
+	// charged is counted, so attempts and usd_micros say the same.
 	t.Run("settles a retry, giving back the reservation and, when uncounted, the attempt", func(t *testing.T) {
 		f := newQuestionFixture(t, "R2")
 		id := f.ask(t, 1, "")
 		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
 		require.NoError(t, err)
-		retryAt := time.Now().Add(time.Minute)
-		require.NoError(t, f.db.SettleFoundryQuestion(ctx, id, "w1", model.FoundryQuestionOutcome{
-			Status: model.FoundryQuestionQueued, RetryAt: &retryAt, Uncounted: true, Error: "the agent is unavailable",
+		retryAt := time.Now().Add(-time.Minute)
+		require.ErrorContains(t, f.db.SettleFoundryQuestion(ctx, id, "w1", model.FoundryQuestionOutcome{
+			Status: model.FoundryQuestionQueued, RetryAt: &retryAt, Uncounted: true, Error: "the agent is busy",
 			Spend: model.FoundryGraphJobSpend{USDMicros: 7},
+		}), "an attempt given back is charged nothing")
+		require.Equal(t, model.FoundryQuestionRunning, f.get(t, id).Status, "the refused outcome recorded nothing")
+		require.NoError(t, f.db.SettleFoundryQuestion(ctx, id, "w1", model.FoundryQuestionOutcome{
+			Status: model.FoundryQuestionQueued, RetryAt: &retryAt, Uncounted: true, Error: "the agent is busy",
 		}))
 		q := f.get(t, id)
 		assert.Equal(t, model.FoundryQuestionQueued, q.Status)
 		assert.Zero(t, q.Attempts)
 		assert.Zero(t, q.ReservedMicros)
-		assert.Equal(t, int64(7), q.Spend.USDMicros)
+		assert.Zero(t, q.Spend.USDMicros)
 		assert.Nil(t, q.LeaseOwner)
 		assert.WithinDuration(t, retryAt, q.NextAttemptAt, time.Second)
 		assert.ErrorIs(t, f.db.SettleFoundryQuestion(ctx, id, "w1", answered(1)), store.ErrNotFound, "the retry gave the lease up")
+
+		// The attempt that follows began and stopped before its result: charged, and counted.
+		_, err = f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
+		require.NoError(t, err)
+		later := time.Now().Add(time.Minute)
+		require.NoError(t, f.db.SettleFoundryQuestion(ctx, id, "w1", model.FoundryQuestionOutcome{
+			Status: model.FoundryQuestionQueued, RetryAt: &later, Error: "the question stopped before an answer; Helix will retry",
+			Spend: model.FoundryGraphJobSpend{USDMicros: 7},
+		}))
+		q = f.get(t, id)
+		assert.Equal(t, model.FoundryQuestionQueued, q.Status)
+		assert.Equal(t, 1, q.Attempts)
+		assert.Zero(t, q.ReservedMicros)
+		assert.Equal(t, int64(7), q.Spend.USDMicros)
+		assert.WithinDuration(t, later, q.NextAttemptAt, time.Second)
 	})
 
 	t.Run("settles an answer with its result and spend", func(t *testing.T) {

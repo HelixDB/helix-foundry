@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -313,7 +314,25 @@ func (s *Service) GetOntologyGeneration(ctx context.Context, req *foundryv1.GetO
 	if req.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "id is required")
 	}
-	return s.ontologyGenerationResponse(ctx, o.ID, req.GetId(), loadEvidence(ctx, o))
+	evidence := loadEvidence(ctx, o)
+	gen, err := s.ontologyGeneration(ctx, o.ID, req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	out := ontologyGenerationToProto(gen, evidence, s.deps.Cfg.Foundry.Ontology.AnswerWait())
+	// Only this read says where a queued one stands in the worker's queue,
+	// which every workspace shares: a number, of no one's generations by
+	// name. A count that fails leaves it unsaid; the generation is still read.
+	if gen.Status == foundrymodel.OntologyGenerationQueued {
+		ahead, err := s.deps.DB.CountOntologyGenerationsAhead(ctx, gen)
+		if err != nil {
+			log.From(ctx).Warn("count ontology generations ahead failed", "generation", gen.ID, "err", err)
+		} else {
+			count := int32(min(ahead, math.MaxInt32))
+			out.QueueAhead = &count
+		}
+	}
+	return &foundryv1.OntologyGenerationResponse{Generation: out}, nil
 }
 
 func (s *Service) ListOntologyGenerations(ctx context.Context, req *foundryv1.ListOntologyGenerationsRequest) (*foundryv1.ListOntologyGenerationsResponse, error) {
@@ -424,6 +443,15 @@ func (s *Service) CancelOntologyGeneration(ctx context.Context, req *foundryv1.C
 }
 
 func (s *Service) ontologyGenerationResponse(ctx context.Context, ontologyID, generationID string, evidence bool) (*foundryv1.OntologyGenerationResponse, error) {
+	gen, err := s.ontologyGeneration(ctx, ontologyID, generationID)
+	if err != nil {
+		return nil, err
+	}
+	return &foundryv1.OntologyGenerationResponse{Generation: ontologyGenerationToProto(gen, evidence, s.deps.Cfg.Foundry.Ontology.AnswerWait())}, nil
+}
+
+// ontologyGeneration reads one generation of an ontology, its failure a status.
+func (s *Service) ontologyGeneration(ctx context.Context, ontologyID, generationID string) (*foundrymodel.OntologyGeneration, error) {
 	gen, err := s.deps.DB.GetOntologyGeneration(ctx, ontologyID, generationID)
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return nil, status.Error(codes.NotFound, "ontology generation not found")
@@ -431,7 +459,7 @@ func (s *Service) ontologyGenerationResponse(ctx context.Context, ontologyID, ge
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get ontology generation: %v", err)
 	}
-	return &foundryv1.OntologyGenerationResponse{Generation: ontologyGenerationToProto(gen, evidence, s.deps.Cfg.Foundry.Ontology.AnswerWait())}, nil
+	return gen, nil
 }
 
 var generationStatusToProto = map[foundrymodel.OntologyGenerationStatus]foundryv1.OntologyGenerationStatus{

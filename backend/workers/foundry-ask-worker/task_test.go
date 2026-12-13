@@ -170,14 +170,19 @@ type memStore struct {
 	slack   bool
 	sharing map[string][]model.FoundrySourceSharing
 	// botScopes are the scopes of the workspace's Slack bot, by its key;
-	// botErr fails reading them.
-	botScopes map[string]model.SlackBotScope
-	botErr    error
+	// botErr fails reading them, and onBotScope runs first at each read (a
+	// key's access being read), when set.
+	botScopes  map[string]model.SlackBotScope
+	botErr     error
+	onBotScope func()
 }
 
 func (s *memStore) FoundrySlackBotScope(_ context.Context, _, credentialID string) (model.SlackBotScope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.onBotScope != nil {
+		s.onBotScope()
+	}
 	if s.botErr != nil {
 		return nil, s.botErr
 	}
@@ -351,8 +356,10 @@ func (s *memStore) FoundryTeamsOf(_ context.Context, _, userID string) ([]string
 	return s.teams[userID], nil
 }
 
+// ListFoundryQuestionHistory answers a slice of its own, as the store does:
+// the runner drops turns from what it is given.
 func (s *memStore) ListFoundryQuestionHistory(context.Context, *model.FoundryQuestion, int) ([]*model.FoundryQuestion, error) {
-	return s.history, nil
+	return slices.Clone(s.history), nil
 }
 
 func (s *memStore) AppendFoundryQuestionEvents(_ context.Context, _, workerID string, events []json.RawMessage) error {
@@ -628,6 +635,32 @@ func answer(result string) func(string, agentv1.Agent_AskServer) error {
 			time.Sleep(10 * time.Millisecond)
 		}
 		return stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_ResultJson{ResultJson: result}})
+	}
+}
+
+// stoppedAfter is an agent that sends the first n of askEvents, waits until
+// the worker stored them, then has the worker stop (stop cancels the
+// context process runs under) and ends as a cancelled call does.
+func stoppedAfter(h *harness, stop func(), n int) func(string, agentv1.Agent_AskServer) error {
+	return func(_ string, stream agentv1.Agent_AskServer) error {
+		for _, e := range askEvents[:n] {
+			if err := stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_EventJson{EventJson: e}}); err != nil {
+				return err
+			}
+		}
+		for stored := 0; stored < n; {
+			select {
+			case <-stream.Context().Done():
+				return stream.Context().Err()
+			case <-time.After(time.Millisecond):
+			}
+			h.store.mu.Lock()
+			stored = len(h.store.events)
+			h.store.mu.Unlock()
+		}
+		stop()
+		<-stream.Context().Done()
+		return stream.Context().Err()
 	}
 }
 
@@ -1143,7 +1176,25 @@ func TestRetries(t *testing.T) {
 		h := newHarness(t)
 		h.agent.ask = failing(codes.ResourceExhausted, 0)
 		settled := h.run(t, question(2))
-		if len(settled) != 1 || settled[0].RetryAt == nil || !settled[0].Uncounted {
+		if len(settled) != 1 || settled[0].RetryAt == nil || !settled[0].Uncounted || settled[0].Spend.USDMicros != 0 {
+			t.Fatalf("settled %+v", settled)
+		}
+	})
+
+	// An agent that turned the call away after it began is charged its cap,
+	// so its attempt is counted: only an attempt charged nothing is given back.
+	t.Run("counts a busy agent's attempt that began", func(t *testing.T) {
+		h := newHarness(t)
+		h.agent.ask = failing(codes.ResourceExhausted, 2)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 500_000 {
+			t.Fatalf("settled %+v", settled)
+		}
+		h = newHarness(t)
+		h.agent.ask = failing(codes.ResourceExhausted, 2)
+		settled = h.run(t, question(2))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || !strings.Contains(settled[0].Error, "gave up after 2 attempts") ||
+			settled[0].Spend.USDMicros != 500_000 {
 			t.Fatalf("settled %+v", settled)
 		}
 	})
@@ -1207,18 +1258,94 @@ func TestRetries(t *testing.T) {
 		}
 	})
 
-	// A worker that stops gives the question back, its attempt uncounted.
+	// A worker that stops before the agent began gives the question back, its
+	// attempt uncounted and charged nothing, whatever attempt it was.
 	t.Run("gives a stopping worker's attempt back", func(t *testing.T) {
+		for _, n := range []int{1, 2} {
+			h := newHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			h.agent.ask = stoppedAfter(h, cancel, 0)
+			h.task.process(ctx, question(n))
+			if len(h.store.settled) != 1 || h.store.settled[0].RetryAt == nil || !h.store.settled[0].Uncounted || h.store.settled[0].Spend.USDMicros != 0 {
+				t.Fatalf("attempt %d: settled %+v", n, h.store.settled)
+			}
+		}
+	})
+
+	// One it stops after the agent began is charged its cap, as any attempt
+	// that stopped before its result, so it is counted: max_attempts bounds
+	// how often a question is charged a cap.
+	t.Run("counts a stopping worker's attempt that began, charged its cap", func(t *testing.T) {
 		h := newHarness(t)
 		ctx, cancel := context.WithCancel(context.Background())
-		h.agent.ask = func(_ string, stream agentv1.Agent_AskServer) error {
-			cancel()
-			<-stream.Context().Done()
-			return stream.Context().Err()
-		}
+		h.agent.ask = stoppedAfter(h, cancel, 2)
 		h.task.process(ctx, question(1))
-		if len(h.store.settled) != 1 || h.store.settled[0].RetryAt == nil || !h.store.settled[0].Uncounted {
-			t.Fatalf("settled %+v", h.store.settled)
+		settled := h.store.settled
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 500_000 ||
+			settled[0].Error != "the question stopped before an answer; Helix will retry" || len(h.store.events) != 2 {
+			t.Fatalf("settled %+v with %d events", settled, len(h.store.events))
+		}
+	})
+
+	t.Run("fails a question stopped on its last attempt", func(t *testing.T) {
+		h := newHarness(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.agent.ask = stoppedAfter(h, cancel, 2)
+		h.task.process(ctx, question(2))
+		settled := h.store.settled
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].RetryAt != nil ||
+			settled[0].Error != "the question stopped before an answer; Helix will retry (gave up after 2 attempts)" || settled[0].Spend.USDMicros != 500_000 {
+			t.Fatalf("settled %+v", settled)
+		}
+	})
+
+	// A result whose asker's access couldn't be read again isn't kept, and
+	// the attempt is retried: it began, so it is counted and charged what its
+	// result says it spent, not its cap, also when the worker stops meanwhile.
+	t.Run("counts an attempt whose result wasn't kept, charged what it spent", func(t *testing.T) {
+		for name, stops := range map[string]bool{"while the worker runs": false, "while the worker stops": true} {
+			h, q := granteeHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			answerIt := h.agent.ask
+			h.agent.ask = func(req string, stream agentv1.Agent_AskServer) error {
+				// The next read of its access, after the answer, fails.
+				h.store.mu.Lock()
+				h.store.botErr = errors.New("connection reset")
+				if stops {
+					h.store.onBotScope = cancel
+				}
+				h.store.mu.Unlock()
+				return answerIt(req, stream)
+			}
+			h.task.process(ctx, q)
+			cancel()
+			settled := h.store.settled
+			if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Result != nil ||
+				settled[0].Error != "could not read your access; Helix will retry" || settled[0].Spend.USDMicros != 31_000 {
+				t.Fatalf("%s: settled %+v", name, settled)
+			}
+		}
+	})
+
+	// A result alone says the attempt began, whatever events came before it:
+	// one the agent sent no event of, not kept while the worker stops, is
+	// still counted and charged what it spent, never given back with a charge
+	// (which the store refuses).
+	t.Run("counts an attempt whose result came with no event", func(t *testing.T) {
+		h, q := granteeHarness(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.agent.ask = func(_ string, stream agentv1.Agent_AskServer) error {
+			h.store.mu.Lock()
+			h.store.botErr, h.store.onBotScope = errors.New("connection reset"), cancel
+			h.store.mu.Unlock()
+			return stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_ResultJson{ResultJson: answeredResult}})
+		}
+		h.task.process(ctx, q)
+		cancel()
+		settled := h.store.settled
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Result != nil ||
+			settled[0].Spend.USDMicros != 31_000 || len(h.store.events) != 0 {
+			t.Fatalf("settled %+v with %d events", settled, len(h.store.events))
 		}
 	})
 }

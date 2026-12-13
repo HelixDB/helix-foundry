@@ -1526,7 +1526,10 @@ function advance(q: StoredQuestion) {
       q.heldAt = t;
       return;
     }
+    // A claim from the queue clears the error an attempt before left, as
+    // the backend's does (the mock retries none).
     q.status = "running";
+    q.error = "";
     q.attempts += 1;
     q.claimedAt = Math.max(due, q.heldAt);
     q.startedAt = new Date(q.claimedAt).toISOString();

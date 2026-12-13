@@ -72,7 +72,7 @@ export function productionPrompt({
     "",
     `1. Check that \`helix_foundry_list_ontologies\` lists \`${o}\`. If it doesn’t, stop and tell me.`,
     `2. Read it with \`helix_foundry_get_ontology\` (\`{"workspace_id": "${ws}", "ontology_id": "${o}"}\`). If it has no \`current_load\`, it holds nothing to query yet: give me its \`url\`, tell me it needs loading, and wait until I say it’s done.`,
-    "3. Ask me what I’d like to ask it, then ask it with `helix_foundry_ask`. Show me the answer, and give me its `ask_url`, where I can ask it myself.",
+    "3. Ask me what I’d like to ask it, then ask it with `helix_foundry_ask`, any date in the question written in full: “today” is the day it is asked. Show me the answer, and give me its `ask_url`, where I can ask it myself.",
     "",
     "### 3. Wire it into my app or agent",
     "",

@@ -437,6 +437,22 @@ func TestReviseInternalError(t *testing.T) {
 	}
 }
 
+// A revised version the store refuses for good fails the revision, and its
+// report (the findings and cards the page shows) is kept with the failure.
+func TestReviseKeepsReportOfRefusedVersion(t *testing.T) {
+	_, task, q := newRevisionFixture(t)
+	q.finishErrs = []error{fmt.Errorf("ontology version v2 has no document scope: %w", store.ErrInvalidOutcome)}
+	task.process(context.Background(), q.pending[0])
+	got := q.outcomes["revise"]
+	if len(q.finishes) != 2 || got.Status != model.OntologyGenerationFailed || got.Result != nil || got.RetryAt != nil ||
+		got.Error != "Helix could not store the draft" {
+		t.Fatalf("outcome = %+v after %d finishes", got, len(q.finishes))
+	}
+	if sent := q.finishes[0].ReviseResult; len(sent) == 0 || string(got.ReviseResult) != string(sent) {
+		t.Fatalf("report = %s, want the one sent with the version: %s", got.ReviseResult, sent)
+	}
+}
+
 type queryFunc func(context.Context, string, string, []byte, http.Header) (helixgateway.Response, error)
 
 func (f queryFunc) Query(c context.Context, e, t string, b []byte, h http.Header) (helixgateway.Response, error) {

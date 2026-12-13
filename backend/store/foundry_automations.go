@@ -1045,6 +1045,7 @@ FROM foundry_automation_runs WHERE `+dueFoundryAutomationRun+` ORDER BY next_att
 			return r, r.ID, nil
 		},
 		func(_ *sql.Tx, r *model.FoundryAutomationRun, now, leaseUntil time.Time) error {
+			r.Error = retryErrorCleared(r.Status == model.FoundryAutomationRunQueued, r.Error)
 			r.Status, r.LeaseOwner, r.LeaseUntil, r.Attempts = model.FoundryAutomationRunRunning, &workerID, &leaseUntil, r.Attempts+1
 			if r.StartedAt == nil {
 				r.StartedAt = &now

@@ -134,9 +134,10 @@ type FoundryQuestionClaim struct {
 }
 
 // FoundryQuestionOutcome ends an attempt. A non-nil RetryAt requeues the
-// question (Uncounted gives its attempt back); otherwise Status is answered
-// or cannot_answer, with Result, or failed, with Error. Spend adds to what
-// earlier attempts spent.
+// question; otherwise Status is answered or cannot_answer, with Result, or
+// failed, with Error. Spend adds to what earlier attempts were charged.
+// Uncounted gives a retry's attempt back: only an attempt the agent never
+// began, which is charged nothing, so every charged attempt is counted.
 type FoundryQuestionOutcome struct {
 	Status    FoundryQuestionStatus
 	RetryAt   *time.Time
@@ -153,6 +154,8 @@ func (o FoundryQuestionOutcome) Validate() error {
 		return fmt.Errorf("a retried question is queued, not %s", o.Status)
 	case o.RetryAt == nil && o.Uncounted:
 		return fmt.Errorf("only a retry gives its attempt back")
+	case o.Uncounted && o.Spend.USDMicros > 0:
+		return fmt.Errorf("an attempt given back is charged nothing")
 	case o.RetryAt != nil:
 	case o.Status == FoundryQuestionAnswered || o.Status == FoundryQuestionCannotAnswer:
 		if len(o.Result) == 0 {

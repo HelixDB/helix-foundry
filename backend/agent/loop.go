@@ -608,6 +608,8 @@ func toolServer(session integration.Session, own func(*mcp.Server), allowed map[
 	if own != nil {
 		own(server)
 	}
+	// Before anyone lists them: offered is what the model is shown.
+	server.AddReceivingMiddleware(withoutCompact)
 	// The SDK lists a server's tools only to a client: list them to one of
 	// its own, in memory.
 	serverSide, clientSide := mcp.NewInMemoryTransports()

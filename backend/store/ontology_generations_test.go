@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/stretchr/testify/assert"
@@ -297,6 +298,209 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		assert.Nil(t, again, "nothing to run")
 	})
 
+	// A retry's error says why the attempt before failed and that the
+	// generation waits: neither is true of the attempt a claim starts.
+	t.Run("a claim from the queue clears the retry's error", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		require.NoError(t, err)
+		due := time.Now().Add(-time.Minute)
+		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
+			RetryAt: &due, Error: "Claude is unavailable",
+		}))
+		waiting, err := db.GetActiveOntologyGeneration(ctx, ontologyID)
+		require.NoError(t, err)
+		require.NotNil(t, waiting.Error, "a queued retry says why it waits")
+		assert.Equal(t, "Claude is unavailable", *waiting.Error)
+
+		retried, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, retried)
+		assert.Equal(t, model.OntologyGenerationRunning, retried.Status)
+		assert.Nil(t, retried.Error, "the claimed generation says what the row says")
+		stored, err := db.GetActiveOntologyGeneration(ctx, ontologyID)
+		require.NoError(t, err)
+		assert.Equal(t, model.OntologyGenerationRunning, stored.Status)
+		assert.Nil(t, stored.Error, "a running attempt shows no earlier attempt's error")
+	})
+
+	// A running generation whose lease ran out recorded nothing of the
+	// attempt before: its worker was killed, or the store refused what it
+	// ended with. The claim that takes it back says so, so an agent reading
+	// attempts rise never finds them rising with no word. Only this claim
+	// writes it: one from the queue leaves a running attempt no error.
+	t.Run("says so when it takes back a lapsed lease", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", -time.Second)
+		require.NoError(t, err)
+		assert.Nil(t, claimed.Error, "a first attempt has nothing to say")
+		again, err := db.ClaimOntologyGeneration(ctx, "worker-2", -time.Second)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		assert.Equal(t, 2, again.Attempts)
+		require.NotNil(t, again.Error, "the claimed generation says what the row says")
+		assert.Equal(t, model.OntologyGenerationLapsed, *again.Error)
+		stored, err := db.GetActiveOntologyGeneration(ctx, ontologyID)
+		require.NoError(t, err)
+		assert.Equal(t, model.OntologyGenerationRunning, stored.Status)
+		assert.Equal(t, 2, stored.Attempts)
+		require.NotNil(t, stored.Error)
+		assert.Equal(t, model.OntologyGenerationLapsed, *stored.Error)
+
+		// Whatever the row held: the note is of the attempt before this one.
+		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET error='written while it ran' WHERE id=?`, claimed.ID)
+		require.NoError(t, err)
+		third, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, third)
+		assert.Equal(t, 3, third.Attempts)
+		assert.Equal(t, model.OntologyGenerationLapsed, *third.Error)
+
+		// The attempt that then records an outcome replaces it.
+		require.NoError(t, db.FinishOntologyGeneration(ctx, third.ID, "worker-3", model.OntologyGenerationOutcome{
+			Status: model.OntologyGenerationFailed, Error: "not valid",
+		}))
+		ended, err := db.GetOntologyGeneration(ctx, ontologyID, third.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "not valid", *ended.Error)
+		assert.Equal(t, 3, ended.Attempts, "a failure that ran is counted")
+	})
+
+	// A worker that stops ends its attempt itself: that is no failure of the
+	// generation's, so the attempt is given back, with the reason it waits.
+	t.Run("gives an uncounted retry's attempt back", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, 1, claimed.Attempts)
+		due := time.Now().Add(-time.Minute)
+		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
+			RetryAt: &due, Uncounted: true, Error: "Helix restarted during the attempt; Helix will retry", InputTokens: 300, OutputTokens: 30,
+		}))
+		waiting, err := db.GetActiveOntologyGeneration(ctx, ontologyID)
+		require.NoError(t, err)
+		assert.Equal(t, model.OntologyGenerationQueued, waiting.Status)
+		assert.Equal(t, 0, waiting.Attempts, "the stopped attempt is given back")
+		require.NotNil(t, waiting.Error)
+		assert.Equal(t, "Helix restarted during the attempt; Helix will retry", *waiting.Error)
+		assert.Equal(t, 300, *waiting.InputTokens, "what it spent is still recorded")
+
+		retried, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, retried)
+		assert.Equal(t, 1, retried.Attempts)
+		// A counted retry keeps its attempt, as before.
+		require.NoError(t, db.FinishOntologyGeneration(ctx, retried.ID, "worker-2", model.OntologyGenerationOutcome{
+			RetryAt: &due, Error: "Claude is unavailable",
+		}))
+		counted, err := db.GetActiveOntologyGeneration(ctx, ontologyID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, counted.Attempts)
+
+		// Never below none, whatever the row holds.
+		third, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, third)
+		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET attempts=0 WHERE id=?`, third.ID)
+		require.NoError(t, err)
+		require.NoError(t, db.FinishOntologyGeneration(ctx, third.ID, "worker-3", model.OntologyGenerationOutcome{RetryAt: &due, Uncounted: true}))
+		floor, err := db.GetActiveOntologyGeneration(ctx, ontologyID)
+		require.NoError(t, err)
+		assert.Equal(t, 0, floor.Attempts)
+	})
+
+	// The claim past max_attempts runs nothing and fails the generation: it
+	// is given back, so attempts agrees with "gave up after N attempts".
+	t.Run("an unrun failure reads the attempts that ran", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		require.NoError(t, err)
+		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET attempts=4 WHERE id=?`, claimed.ID)
+		require.NoError(t, err)
+		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
+			Status: model.OntologyGenerationFailed, Unrun: true, Error: "the last attempt stopped without finishing; Helix gave up after 3 attempts",
+		}))
+		ended, err := db.GetOntologyGeneration(ctx, ontologyID, claimed.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.OntologyGenerationFailed, ended.Status)
+		assert.Equal(t, 3, ended.Attempts)
+		assert.Equal(t, "the last attempt stopped without finishing; Helix gave up after 3 attempts", *ended.Error)
+	})
+
+	// An attempt is given back only by a retry (the worker stopped it) or by
+	// the failure of a claim that ran nothing. Whatever else says so, or any
+	// outcome that doesn't hold together, is refused the same whenever it is
+	// sent (ErrInvalidOutcome), and stores nothing.
+	t.Run("refuses an outcome that doesn't hold together, for good", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		require.NoError(t, err)
+		due := time.Now().Add(time.Minute)
+		uncounted, unrun := succeeded("A"), succeeded("A")
+		uncounted.Uncounted, unrun.Unrun = true, true
+		noScope, noFormat := succeeded("A"), succeeded("A")
+		noScope.Result.DocumentSetIDs, noFormat.Result.Format = nil, "toml"
+		for name, outcome := range map[string]model.OntologyGenerationOutcome{
+			"an uncounted success":       uncounted,
+			"an unrun success":           unrun,
+			"an uncounted failure":       {Status: model.OntologyGenerationFailed, Uncounted: true},
+			"an unrun retry":             {RetryAt: &due, Unrun: true},
+			"needs input without asking": {Status: model.OntologyGenerationNeedsInput},
+			"asking without state": {Status: model.OntologyGenerationNeedsInput, Asked: &model.OntologyGenerationAsked{
+				Questions: []model.OntologyQuestion{{Question: agentquestion.Question{ID: "q1", Text: "?", Blocking: true}}}}},
+			"no status":                        {},
+			"a draft without a scope":          noScope,
+			"a draft of no format Helix knows": noFormat,
+		} {
+			err := db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", outcome)
+			assert.ErrorIs(t, err, store.ErrInvalidOutcome, name)
+			assert.NotErrorIs(t, err, store.ErrNotFound, name)
+		}
+		stored, err := db.GetActiveOntologyGeneration(ctx, ontologyID)
+		require.NoError(t, err)
+		assert.Equal(t, model.OntologyGenerationRunning, stored.Status, "nothing was stored")
+		assert.Equal(t, 1, stored.Attempts)
+		_, err = db.GetOntologyVersion(ctx, ontologyID, id26("GEN-V-A"))
+		assert.ErrorIs(t, err, store.ErrNotFound, "a refused draft is rolled back")
+		// The same worker can still record what the attempt ended as.
+		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", succeeded("A")))
+	})
+
+	// While it was live its error said why its last attempt ended and that
+	// Helix would run it again. Cancelled, it never is.
+	t.Run("a cancel clears a retry's error", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		require.NoError(t, err)
+		due := time.Now().Add(time.Hour)
+		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
+			RetryAt: &due, Error: "Claude is unavailable; Helix will retry",
+		}))
+		require.NoError(t, db.CancelOntologyGeneration(ctx, ontologyID, claimed.ID))
+		ended, err := db.GetOntologyGeneration(ctx, ontologyID, claimed.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.OntologyGenerationCancelled, ended.Status)
+		assert.Nil(t, ended.Error)
+	})
+
 	// Every attempt is billed, so retries add to the totals rather than replace them.
 	t.Run("adds up tokens across a retry and a failure", func(t *testing.T) {
 		ctx := context.Background()
@@ -527,4 +731,108 @@ func TestFirstDraftLoad(t *testing.T) {
 		assert.Nil(t, f.ontologyNow(t).CurrentVersionID)
 		assert.Nil(t, f.liveJob(t))
 	})
+}
+
+// A queued generation is told how many the claim takes before it: every
+// running one, and each queued one whose turn comes earlier in the claim's
+// own order, whatever its workspace.
+func TestOntologyGenerationsAhead(t *testing.T) {
+	ctx := context.Background()
+	db := newTestStore(t)
+	// One live generation an ontology: each has an ontology of its own, in a
+	// workspace of its own.
+	queue := func(tag string) *model.OntologyGeneration {
+		t.Helper()
+		o := sampleOntology(t, db, id26("QA-WS-"+tag), "QA-"+tag)
+		gen := &model.OntologyGeneration{ID: id26("QA-GEN-" + tag), WorkspaceID: o.WorkspaceID, OntologyID: o.ID}
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, 10))
+		return gen
+	}
+	// due sets when gen is due, seconds from a fixed time in the past.
+	due := func(gen *model.OntologyGeneration, seconds int) {
+		t.Helper()
+		_, err := testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations
+SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE id=?`, seconds, gen.ID)
+		require.NoError(t, err)
+	}
+	ahead := func(gen *model.OntologyGeneration) int {
+		t.Helper()
+		stored, err := db.GetOntologyGeneration(ctx, gen.OntologyID, gen.ID)
+		require.NoError(t, err)
+		n, err := db.CountOntologyGenerationsAhead(ctx, stored)
+		require.NoError(t, err)
+		return n
+	}
+	// ended queues tag's generation, claims it and ends its attempt with outcome.
+	ended := func(tag string, outcome model.OntologyGenerationOutcome) *model.OntologyGeneration {
+		t.Helper()
+		gen := queue(tag)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-0", time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, gen.ID, claimed.ID)
+		if outcome.Result != nil {
+			outcome.Result.ID, outcome.Result.WorkspaceID, outcome.Result.OntologyID, outcome.Result.GenerationID = id26("QA-V-"+tag), gen.WorkspaceID, gen.OntologyID, &gen.ID
+		}
+		require.NoError(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-0", outcome))
+		return gen
+	}
+
+	// Those that never start ahead of anyone: one waiting for answers, and
+	// the ended. Each would be due before every other.
+	asking := ended("ASKING", model.OntologyGenerationOutcome{Status: model.OntologyGenerationNeedsInput, Asked: &model.OntologyGenerationAsked{
+		State: json.RawMessage(`{"draft":{"rev":1}}`), DraftRev: 1,
+		Questions: []model.OntologyQuestion{{Question: agentquestion.Question{ID: "q1", Text: "Is a customer an account?", Blocking: true}, Items: []string{}}}}})
+	done := ended("DONE", model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded, Result: &model.OntologyVersion{
+		Source: model.OntologySourceGenerated, Format: model.OntologyFormatAgentBundle, Definition: json.RawMessage(`{"format":"agent_bundle"}`), DocumentSetIDs: &[]string{}}})
+	failed := ended("FAILED", model.OntologyGenerationOutcome{Status: model.OntologyGenerationFailed, Error: "the draft failed"})
+	cancelled := queue("CANCELLED")
+	require.NoError(t, db.CancelOntologyGeneration(ctx, cancelled.OntologyID, cancelled.ID))
+	for _, gen := range []*model.OntologyGeneration{asking, done, failed, cancelled} {
+		due(gen, 1)
+	}
+
+	first, tieA, tieB, last := queue("FIRST"), queue("TIE-A"), queue("TIE-B"), queue("LAST")
+	due(first, 10)
+	due(tieA, 20)
+	due(tieB, 20)
+	// Not due for two hours: a retry's wait.
+	_, err := testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET next_attempt_at=NOW(6) + INTERVAL 2 HOUR WHERE id=?`, last.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, ahead(first), "nothing is ahead of the oldest")
+	assert.Equal(t, 1, ahead(tieA))
+	assert.Equal(t, 2, ahead(tieB), "the same time: the smaller id goes first")
+	assert.Equal(t, 3, ahead(last))
+
+	// One waiting to retry later than now is still ahead of those due after it.
+	retrying := queue("RETRYING")
+	_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET next_attempt_at=NOW(6) + INTERVAL 1 HOUR WHERE id=?`, retrying.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, ahead(tieB))
+	assert.Equal(t, 4, ahead(last))
+
+	// The claim takes them in the order the count says.
+	for want, gen := range []*model.OntologyGeneration{first, tieA, tieB, retrying, last} {
+		assert.Equal(t, want, ahead(gen), gen.ID)
+	}
+	claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, claimed.ID)
+	// A running one is ahead of every queued one, whenever it was due.
+	assert.Equal(t, 1, ahead(tieA), "the running one")
+	assert.Equal(t, 4, ahead(last))
+	assert.Equal(t, 0, ahead(first), "a running one is not ahead of itself")
+	// Read as queued, then claimed before the count: still not ahead of itself.
+	stale, err := db.GetOntologyGeneration(ctx, tieA.OntologyID, tieA.ID)
+	require.NoError(t, err)
+	claimed, err = db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, tieA.ID, claimed.ID, "the claim's order is the count's")
+	n, err := db.CountOntologyGenerationsAhead(ctx, stale)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "the other running one, not itself")
+
+	// Its turn comes as the ones ahead end.
+	require.NoError(t, db.FinishOntologyGeneration(ctx, first.ID, "worker-1", model.OntologyGenerationOutcome{
+		Status: model.OntologyGenerationFailed, Error: "the draft failed"}))
+	assert.Equal(t, 1, ahead(tieB), "one still runs")
 }

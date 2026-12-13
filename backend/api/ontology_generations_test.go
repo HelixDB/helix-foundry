@@ -14,6 +14,8 @@ import (
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -49,6 +51,16 @@ type generationStore struct {
 	// the documents each set holds that are read as text.
 	files []*foundrymodel.FoundryDocument
 	text  map[string]int
+	// ahead is what CountOntologyGenerationsAhead answers, or aheadErr;
+	// counted are the generations it was asked of.
+	ahead    int
+	aheadErr error
+	counted  []string
+}
+
+func (s *generationStore) CountOntologyGenerationsAhead(_ context.Context, gen *foundrymodel.OntologyGeneration) (int, error) {
+	s.counted = append(s.counted, gen.ID)
+	return s.ahead, s.aheadErr
 }
 
 func (s *generationStore) ListReadFoundryTableDocuments(_ context.Context, workspaceID string, setIDs []string) ([]*foundrymodel.FoundryDocument, error) {
@@ -194,6 +206,66 @@ func (w *titleWriter) Title(_ context.Context, in *foundryreadv1.TitleRequest, _
 func titleModel(text string, err error) (*ontologygen.Titler, *titleWriter) {
 	w := &titleWriter{text: text, err: err}
 	return ontologygen.NewTitler(w, slog.New(slog.DiscardHandler)), w
+}
+
+// Only the read of one generation says how many the worker takes before it,
+// and only while it is queued: a list, the answer to queuing it and a
+// generation that started say nothing of the queue.
+func TestGetOntologyGenerationSaysWhatIsAhead(t *testing.T) {
+	ctx := context.Background()
+	queued := func(t *testing.T) (*Service, *generationStore, *foundryv1.OntologyGeneration) {
+		t.Helper()
+		s, store := generationService(t, 50)
+		resp, err := s.GenerateOntology(ports.WithActor(ctx, person), &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Goal: "customer billing health"})
+		require.NoError(t, err)
+		return s, store, resp.GetGeneration()
+	}
+	get := func(t *testing.T, s *Service, id string) *foundryv1.OntologyGeneration {
+		t.Helper()
+		got, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		require.NoError(t, err)
+		return got.GetGeneration()
+	}
+
+	t.Run("a queued one read alone", func(t *testing.T) {
+		s, store, gen := queued(t)
+		store.ahead = 3
+		assert.Nil(t, gen.QueueAhead, "queuing it says nothing of the queue")
+		assert.Empty(t, store.counted)
+
+		got := get(t, s, gen.GetId())
+		require.NotNil(t, got.QueueAhead)
+		assert.Equal(t, int32(3), got.GetQueueAhead())
+		assert.Equal(t, []string{gen.GetId()}, store.counted)
+
+		store.ahead = 0
+		got = get(t, s, gen.GetId())
+		require.NotNil(t, got.QueueAhead, "none ahead is said, as 0")
+		assert.Equal(t, int32(0), got.GetQueueAhead())
+
+		listed, err := s.ListOntologyGenerations(ctx, &foundryv1.ListOntologyGenerationsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		require.NoError(t, err)
+		require.Len(t, listed.GetGenerations(), 1)
+		assert.Nil(t, listed.GetGenerations()[0].QueueAhead, "a list counts nothing")
+		assert.Len(t, store.counted, 2)
+	})
+	t.Run("not once it started or ended", func(t *testing.T) {
+		for _, state := range []foundrymodel.OntologyGenerationStatus{foundrymodel.OntologyGenerationRunning, foundrymodel.OntologyGenerationNeedsInput,
+			foundrymodel.OntologyGenerationSucceeded, foundrymodel.OntologyGenerationFailed, foundrymodel.OntologyGenerationCancelled} {
+			s, store, gen := queued(t)
+			store.ahead = 3
+			store.generations[0].Status = state
+			assert.Nil(t, get(t, s, gen.GetId()).QueueAhead, state)
+			assert.Empty(t, store.counted, state)
+		}
+	})
+	t.Run("a count that fails leaves it unsaid", func(t *testing.T) {
+		s, store, gen := queued(t)
+		store.aheadErr = errors.New("the database is away")
+		got := get(t, s, gen.GetId())
+		assert.Equal(t, gen.GetId(), got.GetId(), "the generation is still read")
+		assert.Nil(t, got.QueueAhead)
+	})
 }
 
 func TestFoundryOntologyGenerationRPCs(t *testing.T) {

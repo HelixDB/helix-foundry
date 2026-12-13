@@ -112,6 +112,56 @@ func TestConnectorSyncQueue(t *testing.T) {
 		assert.Equal(t, 1, again.Attempts, "the stopped attempt is not counted")
 	})
 
+	// A retry's error says why the attempt before failed and that the sync
+	// waits: neither is true of the attempt a claim starts, nor of a sync its
+	// worker then gives back.
+	t.Run("a claim from the queue clears the retry's error", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
+		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", time.Minute)
+		require.NoError(t, err)
+		due := time.Now().Add(-time.Minute)
+		require.NoError(t, db.FinishConnectorSync(ctx, claimed.ID, "worker-1", model.ConnectorSyncOutcome{RetryAt: &due, Error: "stripe 500"}))
+
+		retried, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, retried)
+		assert.Equal(t, model.ConnectorSyncRunning, retried.Status)
+		assert.Nil(t, retried.Error, "the claimed sync says what the row says")
+		stored, err := db.GetConnectorSync(ctx, workspaceID, claimed.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.ConnectorSyncRunning, stored.Status)
+		assert.Nil(t, stored.Error, "a running attempt shows no earlier attempt's error")
+
+		require.NoError(t, db.RequeueConnectorSync(ctx, claimed.ID, "worker-2"))
+		stored, err = db.GetConnectorSync(ctx, workspaceID, claimed.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.ConnectorSyncQueued, stored.Status)
+		assert.Nil(t, stored.Error, "given back, it waits for no failure")
+	})
+
+	// Only a row taken from the queue is cleared: what a running row holds
+	// when its lease runs out is not a retry's, and the claim leaves it.
+	t.Run("a running sync claimed after its lease ran out keeps its error", func(t *testing.T) {
+		ctx := context.Background()
+		db := newTestStore(t)
+		require.NoError(t, db.EnqueueConnectorSync(ctx, newSync("A")))
+		claimed, err := db.ClaimConnectorSync(ctx, "worker-1", -time.Second)
+		require.NoError(t, err)
+		_, err = testDB.ExecContext(ctx, `UPDATE connector_syncs SET error='written while it ran' WHERE id=?`, claimed.ID)
+		require.NoError(t, err)
+		again, err := db.ClaimConnectorSync(ctx, "worker-2", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, again)
+		require.NotNil(t, again.Error)
+		assert.Equal(t, "written while it ran", *again.Error)
+		stored, err := db.GetConnectorSync(ctx, workspaceID, claimed.ID)
+		require.NoError(t, err)
+		require.NotNil(t, stored.Error)
+		assert.Equal(t, "written while it ran", *stored.Error)
+	})
+
 	// A workspace with many connectors must not hold every worker while others wait.
 	t.Run("runs one sync per workspace at a time", func(t *testing.T) {
 		ctx := context.Background()

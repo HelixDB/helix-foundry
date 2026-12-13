@@ -1,10 +1,13 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"maps"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Tools is every tool the Assistant may offer its model: a closed list,
@@ -63,6 +66,60 @@ var Tools = map[string]bool{
 	toolAskPerson: true,
 }
 
+// toolGetGeneration takes compact from an outside agent that polls it: the
+// answer then leaves out the generation's goal and API sources and has empty
+// tables, files and sets whatever it drafts from. The Assistant reads a
+// generation's sources from this tool (a gap draft repeats them, the prompt
+// says), and an empty list would read as a draft from none, so it is never
+// offered compact: withoutCompact takes it out of the tool as listed, input
+// and output, and out of every call, the worker's model's and a helper's
+// CLI's alike.
+const (
+	toolGetGeneration = "helix_foundry_get_generation"
+	compactField      = "compact"
+)
+
+// withoutCompact is the receiving middleware of the Assistant's tool server
+// that keeps compact from it (toolGetGeneration).
+func withoutCompact(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil && call.Params.Name == toolGetGeneration {
+			call.Params.Arguments = withoutArg(call.Params.Arguments, compactField)
+		}
+		result, err := next(ctx, method, req)
+		listed, ok := result.(*mcp.ListToolsResult)
+		if err != nil || !ok {
+			return result, err
+		}
+		for i, tool := range listed.Tools {
+			if tool == nil || tool.Name != toolGetGeneration {
+				continue
+			}
+			// A copy: the listed tool is the server's own.
+			shown := *tool
+			if shown.InputSchema, err = schemaWithout(tool.InputSchema, compactField); err != nil {
+				return nil, err
+			}
+			if tool.OutputSchema != nil {
+				if shown.OutputSchema, err = schemaWithout(tool.OutputSchema, compactField); err != nil {
+					return nil, err
+				}
+			}
+			listed.Tools[i] = &shown
+		}
+		return listed, nil
+	}
+}
+
+// schemaWithout is a listed tool's schema without its property field.
+func schemaWithout(schema any, field string) (json.RawMessage, error) {
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return nil, err
+	}
+	return withoutProperty(raw, field), nil
+}
+
 // GranteeTools are the tools a restricted member's turn offers (ReachGrants),
 // within Tools: reads and asks whose every call the API narrows to their
 // grants, and toolAskPerson. Left out: documents (a grantee reads one only by
@@ -106,9 +163,11 @@ const (
 // confirmed: upload_document (the person's browser holds the file),
 // create_event_source (an API source is set up with its send tokens, in
 // Foundry), answer_generation_questions (the person sends a relayed
-// generation's answers themselves, from the questions in the dock) and
+// generation's answers themselves, from the questions in the dock),
 // pair_assistant_helper (its result is a credential, which
-// would pass through the model's provider). publish_dashboard and
+// would pass through the model's provider) and remove_review_decision (the
+// site removes a decision in one click: Saved decisions, and the review
+// walk's Undo). publish_dashboard and
 // unpublish_dashboard are prepared only where the host offers public links.
 var Operations = map[string]bool{
 	"create_ontology":     true,

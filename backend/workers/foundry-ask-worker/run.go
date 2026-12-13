@@ -67,8 +67,9 @@ type resolver interface {
 
 // failure is why an attempt did not end with the agent's result, worded for
 // the user. Permanent fails the question; anything else is retried, and an
-// Uncounted one (the agent too busy to start) gives its attempt back. An
-// Internal one (the agent's own error, gRPC INTERNAL) is retried within
+// Uncounted one (the agent too busy) gives its attempt back when the agent
+// hadn't begun (attempt.began): one that began is counted, as it is charged.
+// An Internal one (the agent's own error, gRPC INTERNAL) is retried within
 // ontologyagent.InternalAttempts attempts.
 type failure struct {
 	Message   string
@@ -97,6 +98,10 @@ func permanent(message string, err error) error {
 // result, and what it spent either way.
 type attempt struct {
 	outcome model.FoundryQuestionOutcome
+	// began says the agent sent an event or a result: the attempt is charged
+	// (its cap until a result says what it spent), its events are stored, and
+	// it is counted however it ended. One that never began is charged nothing.
+	began bool
 }
 
 // runner runs one attempt of a question.
@@ -581,6 +586,7 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 	<-flushing
 	// Until a result says what it spent, an attempt that started is charged its cap.
 	if events.started() {
+		a.began = true
 		a.outcome.Spend.USDMicros = q.MaxUSDMicros
 	}
 	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
@@ -599,6 +605,7 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 		return retry("the agent's answer could not be read; Helix will retry", err)
 	}
 	u := result.Usage
+	a.began = true
 	a.outcome = model.FoundryQuestionOutcome{
 		Result: raw,
 		Spend: model.FoundryGraphJobSpend{
@@ -641,7 +648,8 @@ var failureMessages = map[ontologyagent.AskFailure]string{
 
 // askFailure words a failed Ask call. A request the agent can't take, or an
 // agent that can't answer questions, won't change on a retry; an agent too
-// busy to start did nothing; an attempt past its time stopped for good.
+// busy to start did nothing (Uncounted, while it sent no event); an attempt
+// past its time stopped for good.
 // INTERNAL is the agent's own bug on this input: retried within
 // ontologyagent.InternalAttempts, worded as any stopped attempt is.
 func askFailure(ctx context.Context, err error) error {
