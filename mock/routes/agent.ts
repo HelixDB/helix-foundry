@@ -881,6 +881,7 @@ function loadOutput(ontologyId: string, loadId: string) {
         version: `foundry-v${versionNumber(ontologyId, l.versionId)}`,
         status: l.status,
         current: currentLoadId(ontologyId) === l.id,
+        origin: l.origin,
         created_at: l.createdAt,
         ...(l.finishedAt && { finished_at: l.finishedAt }),
         usd_micros: 0,

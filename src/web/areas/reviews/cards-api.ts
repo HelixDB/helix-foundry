@@ -89,12 +89,9 @@ export const cardQueries = {
     refetchInterval: (q: {
       state: { data?: GetFoundryReviewSummaryResponse };
     }) =>
-      [
-        ...(q.state.data?.ontologies ?? []),
-        ...(q.state.data?.staged ?? []),
-      ].some((s) => s.indexing)
-        ? 10_000
-        : 60_000,
+      // A staged load being written reads as indexing until its job ends:
+      // only the current loads' indexing is waited for so closely.
+      q.state.data?.ontologies?.some((s) => s.indexing) ? 10_000 : 60_000,
     queryFn: () =>
       api<GetFoundryReviewSummaryResponse>(
         `/v1/workspaces/${enc(ws)}/foundry/review-summary`,

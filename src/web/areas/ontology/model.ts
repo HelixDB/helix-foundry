@@ -2565,15 +2565,15 @@ export const shortDate = (iso?: string | null) => {
 
 /**
  * A load in a picker: "Current · v3" for the current one, else its version,
- * whether it is staged, its date and anything amiss ("v3 · 18 Oct ·
- * partial", "v4 · staged · 19 Oct"); one being written or deleted says how
- * far it got.
+ * whether it is staged and waiting (`stagedLoad`: a failed or discarded one
+ * isn't), its date and anything amiss ("v3 · 18 Oct · partial", "v4 · staged
+ * · 19 Oct"); one being written or deleted says how far it got.
  */
 export function loadOptionLabel(l: FoundryLoad): string {
   if (l.current) return `Current · ${loadVersion(l)}`;
   const parts = [
     loadVersion(l),
-    l.origin === "staged" ? "staged" : "",
+    stagedLoad([l]) ? "staged" : "",
     shortDate(l.createdAt),
   ].filter(Boolean);
   const live = l.jobs?.find(

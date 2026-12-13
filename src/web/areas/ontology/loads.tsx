@@ -122,7 +122,9 @@ import {
   setCurrentVersion,
   stopLoadEnrichment,
 } from "./queries";
-import { useStagedReviewSummary } from "../reviews/cards-api";
+import { cardQueries, useStagedReviewSummary } from "../reviews/cards-api";
+import { ChangeList, useComparison } from "./version-changes";
+import { dropsDecisions } from "./version-changes-model";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type SourceInfo } from "./sources";
 import { useAccessCheck } from "../workspace/access-guard";
@@ -247,7 +249,9 @@ export function LoadButton({
     [token, setToken] = useState(() => (opened ? crypto.randomUUID() : "")),
     // Written beside the current load, which keeps serving until a person
     // makes this one current.
-    [keepServing, setKeepServing] = useState(false);
+    [keepServing, setKeepServing] = useState(false),
+    // Once sent, the token is that choice's: a retry can't change it.
+    [sent, setSent] = useState(false);
   const current = loads.data?.loads?.find((l) => l.current),
     waitingStaged = stagedLoad(loads.data?.loads);
   // A version that isn't current is only staged: beside the current load,
@@ -315,6 +319,7 @@ export function LoadButton({
       }))
     )
       return setPending(false);
+    setSent(true);
     try {
       const { load } = await createLoad(id, o, {
         versionId: version.id,
@@ -348,6 +353,7 @@ export function LoadButton({
           icon={DatabaseZap}
           onClick={() => {
             setToken(crypto.randomUUID());
+            setSent(false);
             setError("");
             setOpen(true);
           }}
@@ -447,7 +453,7 @@ export function LoadButton({
               <input
                 type="checkbox"
                 checked={staged}
-                disabled={!!waitingStaged}
+                disabled={!!waitingStaged || sent}
                 onChange={(e) => setKeepServing(e.target.checked)}
               />
               <span>
@@ -513,7 +519,21 @@ export function LiveLoad() {
       <Callout
         icon={ListChecks}
         title={`${loadVersion(staged)} is staged, ready to review`}
-        text={`${current ? `${loadVersion(current)}, the current load, keeps serving.` : "The current load keeps serving."} Explore it and read its review cards, then make it current or discard it from Data loads.`}
+        text={
+          <>
+            {current
+              ? `${loadVersion(current)}, the current load, keeps serving.`
+              : "The current load keeps serving."}{" "}
+            {canManage(role) ? (
+              <>
+                Explore it and read its review cards, then make it current or
+                discard it from <Link to={paths.loads(o)}>Data loads</Link>.
+              </>
+            ) : (
+              "Explore it and read its review cards; an owner or admin makes it current or discards it."
+            )}
+          </>
+        }
         action={
           <span className="on-card-actions">
             <ButtonLink
@@ -838,6 +858,164 @@ function jobsText(
 }
 
 /** Kept, or on its way out: what retention says of a load. */
+/**
+ * Make current for the staged load, from the Loads list or its Review page:
+ * the access check, then the load; then, ticked while the load's version
+ * isn't current, its version, checked as the version page's Make current
+ * checks one (`useComparison`): what it lacks of the current version, and
+ * whether making it current deletes review decisions about them
+ * (`dropsDecisions`), held until that is known. A load made current stays
+ * so if the version's change then fails: the dialog closes saying so.
+ */
+export function PromoteStagedDialog({
+  load,
+  onClose,
+}: {
+  load: FoundryLoad;
+  onClose: () => void;
+}) {
+  const { id, notify } = useWorkspace(),
+    { id: o, ontology } = useOntology(),
+    qc = useQueryClient();
+  const loads = useQuery(ontologyQueries.loads(id, o)),
+    currentLoad = loads.data?.loads?.find((l) => l.current);
+  const versionId = load.versionId || "",
+    currentVersionId = ontology.currentVersionId || "",
+    otherVersion = !!versionId && versionId !== currentVersionId;
+  const [withVersion, setWithVersion] = useState(otherVersion),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const access = useAccessCheck();
+  // The load's version whole (the comparison reads the same query), for
+  // its format and number.
+  const version = useQuery({
+    ...ontologyQueries.version(id, o, versionId),
+    enabled: otherVersion,
+  }).data?.version;
+  const comparison = useComparison(
+    version ?? ({ id: versionId } as OntologyVersion),
+    currentVersionId,
+    otherVersion && withVersion,
+  );
+  const removed =
+    comparison.state === "ready" ? comparison.changes.removed : [];
+  const v = loadVersion(load);
+  const run = async () => {
+    setBusy(true);
+    setError("");
+    if (
+      !(await access.check({
+        loadVersion: { ontologyId: o, versionId },
+      }))
+    ) {
+      setBusy(false);
+      return;
+    }
+    try {
+      await setCurrentLoad(id, o, load.id, true);
+    } catch (e) {
+      setError(sentence((e as Error).message));
+      setBusy(false);
+      return;
+    }
+    void qc.invalidateQueries({ queryKey: cardQueries.summary(id).queryKey });
+    if (withVersion && otherVersion) {
+      try {
+        await setCurrentVersion(id, o, {
+          versionId,
+          expectedCurrentVersionId: currentVersionId,
+        });
+        notify(`${v} is the current load and version`);
+      } catch (e) {
+        notify(
+          `${v} is the current load, but its version couldn’t be made current: ${sentence((e as Error).message)} Make it current from the version’s page.`,
+          true,
+        );
+      }
+    } else notify(`${v} is the current load`);
+    await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
+    setBusy(false);
+    onClose();
+  };
+  return (
+    <>
+      <ConfirmDialog
+        title={`Make the staged ${v} current?`}
+        description={`The Explorer, Records, Founder and review cards read it from then on${currentLoad ? `, and ${loadVersion(currentLoad)} stays as the load to switch back to` : ""}. Nothing is written or deleted.`}
+        // Unchecked, or lacking what the current version defines, it says
+        // so in the danger tone.
+        confirmLabel={
+          comparison.state === "failed"
+            ? "Make current without checking"
+            : removed.length
+              ? `Make current without ${removed.length === 1 ? "it" : "them"}`
+              : "Make current"
+        }
+        tone={
+          comparison.state === "failed" || removed.length ? "danger" : "default"
+        }
+        pending={busy || comparison.state === "loading"}
+        onConfirm={run}
+        onCancel={onClose}
+      >
+        {otherVersion && (
+          <label className="checkbox on-load-stage">
+            <input
+              type="checkbox"
+              checked={withVersion}
+              onChange={(e) => setWithVersion(e.target.checked)}
+            />
+            <span>
+              Also make {v} the current version, so new loads write it
+            </span>
+          </label>
+        )}
+        {comparison.state === "loading" && (
+          <p className="on-muted" role="status">
+            Checking what it changes from the current version…
+          </p>
+        )}
+        {comparison.state === "failed" && (
+          <p className="on-muted" role="status">
+            Couldn’t read the versions to check what {v} lacks of the current
+            one, which new loads would stop writing.{" "}
+            <button
+              type="button"
+              className="on-link"
+              onClick={comparison.retry}
+            >
+              Check again
+            </button>
+          </p>
+        )}
+        {removed.length > 0 && (
+          <>
+            <p>
+              {v} lacks{" "}
+              {removed.length === 1
+                ? "one thing"
+                : `${formatNumber(removed.length)} things`}{" "}
+              the current version defines, which new loads stop writing.{" "}
+              {version && dropsDecisions(versionFormat(version), removed)
+                ? "Review decisions about the types and properties it lacks are deleted, and making the current version current again doesn’t bring them back."
+                : "You can switch back at any time."}
+            </p>
+            <div className="on-changes-removed">
+              <ChangeList items={removed} removed />
+            </div>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="hf-form-error">
+            {error}
+          </p>
+        )}
+      </ConfirmDialog>
+      {access.dialog}
+    </>
+  );
+}
+
 const retentionText = (l: FoundryLoad) =>
   l.status === "deleting"
     ? "Deleting"
@@ -869,9 +1047,7 @@ export function LoadsSection() {
   const now = useNow(tick(rows.some((l) => l.jobs?.some(isLiveJob))));
   const [pending, setPending] = useState<Pending | null>(null),
     [busy, setBusy] = useState(""),
-    [error, setError] = useState(""),
-    // Making a staged load current also makes its version current.
-    [withVersion, setWithVersion] = useState(true);
+    [error, setError] = useState("");
   const currentLoad = rows.find((l) => l.current),
     staged = stagedLoad(rows),
     stagedOpen = useStagedReviewSummary().get(o);
@@ -1138,11 +1314,9 @@ export function LoadsSection() {
                               <MenuItem
                                 icon={CircleCheck}
                                 disabled={busy === l.id}
-                                onSelect={() => {
-                                  setError("");
-                                  setWithVersion(true);
-                                  setPending({ kind: "promote", load: l });
-                                }}
+                                onSelect={() =>
+                                  setPending({ kind: "promote", load: l })
+                                }
                               >
                                 Make current
                               </MenuItem>
@@ -1230,62 +1404,10 @@ export function LoadsSection() {
         />
       )}
       {pending?.kind === "promote" && (
-        <ConfirmDialog
-          title={`Make the staged ${loadVersion(pending.load)} current?`}
-          description={`The Explorer, Records, Founder and review cards read it from then on${currentLoad ? `, and ${loadVersion(currentLoad)} stays as the load to switch back to` : ""}. Nothing is written or deleted.`}
-          confirmLabel="Make current"
-          pending={busy === pending.load.id}
-          onConfirm={() =>
-            void access
-              .check({
-                loadVersion: {
-                  ontologyId: o,
-                  versionId: pending.load.versionId || "",
-                },
-              })
-              .then((go) => {
-                if (!go) return;
-                const also =
-                  withVersion &&
-                  !!pending.load.versionId &&
-                  pending.load.versionId !== ontology.currentVersionId;
-                return act(
-                  pending.load,
-                  async () => {
-                    await setCurrentLoad(id, o, pending.load.id, true);
-                    if (also)
-                      await setCurrentVersion(id, o, {
-                        versionId: pending.load.versionId!,
-                        expectedCurrentVersionId:
-                          ontology.currentVersionId || "",
-                      });
-                  },
-                  `${loadVersion(pending.load)} is the current load`,
-                );
-              })
-          }
-          onCancel={() => setPending(null)}
-        >
-          {!!pending.load.versionId &&
-            pending.load.versionId !== ontology.currentVersionId && (
-              <label className="checkbox on-load-stage">
-                <input
-                  type="checkbox"
-                  checked={withVersion}
-                  onChange={(e) => setWithVersion(e.target.checked)}
-                />
-                <span>
-                  Also make {loadVersion(pending.load)} the current version, so
-                  new loads write it
-                </span>
-              </label>
-            )}
-          {error && (
-            <p role="alert" className="hf-form-error">
-              {error}
-            </p>
-          )}
-        </ConfirmDialog>
+        <PromoteStagedDialog
+          load={pending.load}
+          onClose={() => setPending(null)}
+        />
       )}
       {pending?.kind === "delete" && (
         <ConfirmDialog

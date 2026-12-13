@@ -788,6 +788,16 @@ describe("mock staged loads", () => {
       "client_token was already used for a load staged differently",
     ]);
     expect((await load("s1", true)).body.load.id).toBe(staged.id);
+    // Another version is refused before anything else, as the backend's.
+    expect(
+      refusal(
+        await call("POST", `${O}/loads`, {
+          versionId: "ver_seed_1",
+          clientToken: "s1",
+          staged: true,
+        }),
+      ),
+    ).toEqual([400, "client_token was already used for another version"]);
     vi.setSystemTime(Date.now() + 10_000);
     // Its end never makes it current.
     expect(
@@ -802,6 +812,22 @@ describe("mock staged loads", () => {
     ]);
     // A person's load still goes ahead beside it.
     expect((await load("u2")).status).toBe(200);
+  });
+
+  it("refuses a person's failed load replayed as staged", async () => {
+    await loaded();
+    Object.assign(config, { loadOutcome: "fail" });
+    await load("u1");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await loads())[0]).toMatchObject({
+      status: "failed",
+      origin: "user",
+    });
+    // A staged load that fails stays staged, so this one never was.
+    expect(refusal(await load("u1", true))).toEqual([
+      400,
+      "client_token was already used for a load staged differently",
+    ]);
   });
 
   it("reads a staged load's cards, then makes it the person's load", async () => {

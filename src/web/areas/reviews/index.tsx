@@ -19,7 +19,6 @@ import {
   useInfiniteQuery,
   useQueries,
   useQuery,
-  useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { ListChecks } from "lucide-react";
@@ -32,10 +31,9 @@ import { readQueries } from "../explore/reads";
 import { useTenantReads } from "../explore/tenant-reads";
 import { useNaming } from "../explore/use-naming";
 import { loadVersion, stagedLoad } from "../ontology/model";
-import { ontologyQueries, setCurrentLoad } from "../ontology/queries";
+import { PromoteStagedDialog } from "../ontology/loads";
+import { ontologyQueries } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
-import { sentence } from "../../api";
-import { useAccessCheck } from "../workspace/access-guard";
 import { adviceContext } from "./advice";
 import {
   reviewReads,
@@ -378,14 +376,11 @@ export type ReviewCards = ReturnType<typeof useReviewCards>;
 
 /** The Review page's Facts tab: the cards `useReviewCards` read, walked. */
 export function FactsReview({ queue: q }: { queue: ReviewCards }) {
-  const { id: ws, role, notify } = useWorkspace(),
-    { id: o, ontology } = useOntology(),
-    qc = useQueryClient();
+  const { role } = useWorkspace(),
+    { id: o, ontology } = useOntology();
   const { access, loads, load, all, failed, retry } = q;
-  const [promoting, setPromoting] = useState(false),
-    [promoteError, setPromoteError] = useState("");
-  // Who would stop reading through source grants, asked before it serves.
-  const accessCheck = useAccessCheck();
+  const [promoting, setPromoting] = useState(false);
+  const current = loads.data?.loads?.find((l) => l.current);
   if (access !== "database")
     return (
       <EmptyState
@@ -450,50 +445,31 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
       {q.readOnly && (
         <div className="rq-summary rq-staged" role="note">
           <p>
-            <strong>Make {loadVersion(load)} current to settle these.</strong>{" "}
+            <strong>
+              {canManage(role)
+                ? `Make ${loadVersion(load)} current to settle these.`
+                : `These can be settled once an owner or admin makes ${loadVersion(load)} current.`}
+            </strong>{" "}
             These are the staged load’s cards, read only:{" "}
-            {loads.data?.loads?.find((l) => l.current)
-              ? `${loadVersion(loads.data.loads.find((l) => l.current)!)}, the current load, keeps serving until then.`
+            {current
+              ? `${loadVersion(current)}, the current load, keeps serving until then.`
               : "the current load keeps serving until then."}
           </p>
           {canManage(role) && (
             <Button
               size="sm"
               variant="primary"
-              pending={promoting}
-              onClick={() => {
-                setPromoting(true);
-                setPromoteError("");
-                accessCheck
-                  .check({
-                    loadVersion: {
-                      ontologyId: o,
-                      versionId: load.versionId || "",
-                    },
-                  })
-                  .then(async (go) => {
-                    if (!go) return;
-                    await setCurrentLoad(ws, o, load.id, true);
-                    notify(`${loadVersion(load)} is the current load`);
-                    await qc.invalidateQueries({
-                      queryKey: [ws, "ontology", o],
-                    });
-                  })
-                  .catch((e: unknown) =>
-                    setPromoteError(sentence((e as Error).message)),
-                  )
-                  .finally(() => setPromoting(false));
-              }}
+              onClick={() => setPromoting(true)}
             >
               Make {loadVersion(load)} current
             </Button>
           )}
-          {promoteError && (
-            <p role="alert" className="hf-form-error">
-              {promoteError}
-            </p>
+          {promoting && (
+            <PromoteStagedDialog
+              load={load}
+              onClose={() => setPromoting(false)}
+            />
           )}
-          {accessCheck.dialog}
         </div>
       )}
       {(q.indexing || !canManage(role)) && (

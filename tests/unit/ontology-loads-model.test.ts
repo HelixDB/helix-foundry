@@ -763,6 +763,13 @@ describe("versioned loads", () => {
         }),
       ),
     ).toMatch(/^v3 · staged · .+$/);
+    // A failed or discarded staged load isn't staged any more.
+    expect(
+      loadOptionLabel(load({ origin: "staged", status: "failed" })),
+    ).not.toMatch(/staged/);
+    expect(loadOptionLabel(load({ origin: "staged", status: "deleting" }))).toBe(
+      "v3 · deleting",
+    );
     expect(isPickable(load({}))).toBe(true);
     expect(isPickable(load({ status: "deleting" }))).toBe(false);
     expect(loadActions(load({ current: true }))).toEqual({
