@@ -165,7 +165,7 @@ type ReadStore interface {
 
 	// The review cards index (foundry_review_cards.go)
 	ListFoundryClaimDecisions(ctx context.Context, ontologyID string, docIDs []string) ([]*model.FoundryReviewDecision, error)
-	ListFoundryReviewSummaries(ctx context.Context, workspaceID string) ([]model.FoundryReviewSummary, error)
+	ListFoundryReviewSummaries(ctx context.Context, workspaceID string) (model.FoundryReviewSummaries, error)
 	FoundryReviewIndexing(ctx context.Context, loadID string) (bool, error)
 	ListFoundryReviewCards(ctx context.Context, ontologyID, loadID string, filter model.FoundryReviewCardFilter,
 		after *model.FoundryReviewCardCursor, limit int) ([]*model.FoundryReviewListedCard, error)

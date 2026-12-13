@@ -45,6 +45,12 @@ const (
 	FoundryLoadByUser FoundryLoadOrigin = "user"
 	// FoundryLoadByRefresh is a load a changed table queued.
 	FoundryLoadByRefresh FoundryLoadOrigin = "refresh"
+	// FoundryLoadStaged is a load a person started beside the current load
+	// that its end never makes current: it waits, written, for them to make
+	// it current (when it becomes FoundryLoadByUser) or discard it. A failed
+	// or deleted one keeps the origin; it is pending only while writing,
+	// ready or partial.
+	FoundryLoadStaged FoundryLoadOrigin = "staged"
 )
 
 // FoundryRebuildToken prefixes the client token of a rebuild's load job

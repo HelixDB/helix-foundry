@@ -25,7 +25,7 @@ type cardStore struct {
 	foundrystore.Unimplemented
 	ontology  *foundrymodel.FoundryOntology
 	load      *foundrymodel.FoundryLoad
-	summaries []foundrymodel.FoundryReviewSummary
+	summaries foundrymodel.FoundryReviewSummaries
 	cards     []*foundrymodel.FoundryReviewListedCard
 	// after are the cursors the card lists were asked from.
 	after     []*foundrymodel.FoundryReviewCardCursor
@@ -53,9 +53,9 @@ func (s *cardStore) GetFoundryLoad(_ context.Context, _, id string) (*foundrymod
 	}
 	return s.load, nil
 }
-func (s *cardStore) ListFoundryReviewSummaries(_ context.Context, ws string) ([]foundrymodel.FoundryReviewSummary, error) {
+func (s *cardStore) ListFoundryReviewSummaries(_ context.Context, ws string) (foundrymodel.FoundryReviewSummaries, error) {
 	if ws != s.ontology.WorkspaceID {
-		return nil, nil
+		return foundrymodel.FoundryReviewSummaries{}, nil
 	}
 	return s.summaries, nil
 }
@@ -156,7 +156,7 @@ func reviewerContext() context.Context { return ports.WithActor(context.Backgrou
 
 func TestGetFoundryReviewSummary(t *testing.T) {
 	s, db := cardService(t, nil)
-	db.summaries = []foundrymodel.FoundryReviewSummary{{OntologyID: "o", LoadID: "load-1", Open: 1284, More: false, Indexing: true}}
+	db.summaries = foundrymodel.FoundryReviewSummaries{Ontologies: []foundrymodel.FoundryReviewSummary{{OntologyID: "o", LoadID: "load-1", Open: 1284, More: false, Indexing: true}}}
 	resp, err := s.GetFoundryReviewSummary(reviewerContext(), &foundryv1.GetFoundryReviewSummaryRequest{WorkspaceId: "workspace-a"})
 	require.NoError(t, err)
 	require.Len(t, resp.GetOntologies(), 1)

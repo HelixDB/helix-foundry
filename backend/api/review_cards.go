@@ -55,7 +55,7 @@ func (s *Service) GetFoundryReviewSummary(ctx context.Context, req *foundryv1.Ge
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the review summary: %v", err)
 	}
-	for _, r := range summaries {
+	for _, r := range summaries.Ontologies {
 		out.Ontologies = append(out.Ontologies, &foundryv1.FoundryReviewSummary{OntologyId: r.OntologyID, LoadId: r.LoadID, Open: int32(r.Open),
 			More: r.More, Indexing: r.Indexing})
 	}
