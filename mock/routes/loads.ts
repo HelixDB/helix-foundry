@@ -20,6 +20,7 @@ import type {
   FoundryLoadEnrichment,
   FoundryLoadEnrichmentStatus,
   FoundryReviewDecision,
+  CancelLoadResponse,
   CreateLoadRequest,
   DocumentReadOutcome,
   FoundryLoad,
@@ -2782,6 +2783,56 @@ export const loadRoutes: MockRoute[] = [
           create(s.o.id, l, "extract", "person");
       }
       return ok({ load: toLoad(l) } satisfies LoadResponse);
+    },
+  },
+  {
+    // As the WFE's CancelFoundryLoad: the live load job is cancelled, its
+    // load deleting (never current), its People enrichment step cancelled,
+    // and a delete removes what it wrote; its end runs what was owed.
+    method: "POST",
+    path: `${BASE}/{id}:cancel`,
+    handle: (req) => {
+      const s = ontologyOf(req, true);
+      if (!isScope(s)) return s;
+      advanceLoads(s.o.id);
+      const l = loadsOf(s.o.id).find((x) => x.id === req.params.id);
+      if (!l) return fail("NOT_FOUND", "load not found");
+      if (currentLoadId(s.o.id) === l.id)
+        return fail(
+          "FAILED_PRECONDITION",
+          "the current load can't be cancelled; it keeps serving",
+        );
+      const job = jobsOf(s.o.id).find(
+        (j) => live(j) && j.kind === "load" && j.loadId === l.id,
+      );
+      if (!job) {
+        if (l.status !== "deleting")
+          return fail(
+            "FAILED_PRECONDITION",
+            "only a load being written can be cancelled",
+          );
+        // A second cancel changes nothing.
+        const own = jobsOf(s.o.id).find((j) => j.id === l.id);
+        return own?.status === "cancelled"
+          ? ok({ load: toLoad(l) } satisfies CancelLoadResponse)
+          : fail("FAILED_PRECONDITION", "this load is being deleted already");
+      }
+      Object.assign(job, {
+        status: "cancelled",
+        error: "the load was cancelled",
+        finishedAt: now(),
+      });
+      l.status = "deleting";
+      l.finishedAt ??= now();
+      if (enrichmentLive(l.enrichment))
+        endEnrichment(undefined, l, l.enrichment!, Date.now(), {
+          status: "cancelled",
+        });
+      const oldest = loadsOf(s.o.id)
+        .filter((x) => x.status === "deleting")
+        .at(-1)!;
+      create(s.o.id, oldest, "delete", "system");
+      return ok({ load: toLoad(l) } satisfies CancelLoadResponse);
     },
   },
   {

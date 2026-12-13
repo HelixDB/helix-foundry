@@ -429,6 +429,7 @@ export type AnalyticsEvents = {
   // An ontology's versions, loads and reviews.
   version_made_current: undefined;
   load_made_current: undefined;
+  load_cancelled: undefined;
   review_settled: { kind: "resolve" | "prop" | "release" | "reject" };
   review_decision_removed: undefined;
   // The review walkthrough (areas/reviews/walkthrough.tsx): a card decided

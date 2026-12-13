@@ -2922,11 +2922,21 @@ export type CreateLoadRequest = { versionId: string; clientToken: string };
 
 /**
  * helixwfev1FoundryLoadResponse: create, get, :set-current (ready or partial
- * loads only) and delete (not the current load, nor one being written: then
- * FAILED_PRECONDITION). Deleting a load also deletes the edges anyone added
- * to its nodes.
+ * loads only), :cancel and delete (not the current load, nor one being
+ * written: then FAILED_PRECONDITION). Deleting a load also deletes the edges
+ * anyone added to its nodes.
  */
 export type LoadResponse = { load: FoundryLoad };
+
+/**
+ * v1WfeServiceCancelFoundryLoadBody: POST .../loads/{id}:cancel, `{}`. Stops
+ * a load a job is writing (queued or writing) and deletes what it wrote in
+ * the background: it answers the load `deleting`, which never becomes
+ * current. The current load and version stay as they are. Cancelling it
+ * again while it is deleting answers the same; the current load, a load no
+ * job is writing, or one deleted after its job ended is FAILED_PRECONDITION.
+ */
+export type CancelLoadResponse = LoadResponse;
 
 /** helixwfev1ListFoundryLoadsResponse: newest first, every load not deleted yet. */
 export type ListLoadsResponse = { loads?: FoundryLoad[] };

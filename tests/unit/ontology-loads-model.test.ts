@@ -737,33 +737,48 @@ describe("versioned loads", () => {
       setCurrent: false,
       remove: false,
       retryDelete: false,
+      cancel: false,
     });
     expect(loadActions(load({}))).toEqual({
       setCurrent: true,
       remove: true,
       retryDelete: false,
+      cancel: false,
     });
     expect(loadActions(load({ status: "failed" }))).toEqual({
       setCurrent: false,
       remove: true,
       retryDelete: false,
+      cancel: false,
     });
+    // Only a load being written is cancelled, never the current one.
     expect(loadActions(load({ status: "writing" }))).toEqual({
       setCurrent: false,
       remove: false,
       retryDelete: false,
+      cancel: true,
     });
+    expect(
+      loadActions(load({ status: "writing", current: true })).cancel,
+    ).toBe(false);
+    expect(loadActions(load({ status: "deleting" })).cancel).toBe(false);
     expect(loadActions(load({ status: "delete_failed" }))).toEqual({
       setCurrent: false,
       remove: false,
       retryDelete: true,
+      cancel: false,
     });
     // A load whose extract is running is neither made current nor deleted.
     expect(
       loadActions(
         load({ jobs: [{ id: "x", kind: "extract", status: "running" }] }),
       ),
-    ).toEqual({ setCurrent: false, remove: false, retryDelete: false });
+    ).toEqual({
+      setCurrent: false,
+      remove: false,
+      retryDelete: false,
+      cancel: false,
+    });
     expect(loadBadge(load({ status: "partial" }))).toEqual({
       status: "stale",
       label: "Partial",
