@@ -745,6 +745,164 @@ describe("mock ontologies", () => {
   });
 });
 
+describe("mock staged loads", () => {
+  // As the backend's staged loads (store/foundry_staged_loads_test.go):
+  // written beside the current load, never made current by their end.
+  const summary = async () =>
+    (await call("GET", "/v1/workspaces/ws_acme/foundry/review-summary")).body;
+  const loaded = async () => {
+    await call("POST", `${O}:set-current`, {
+      versionId: "ver_seed_3",
+      expectedCurrentVersionId: "ver_seed_1",
+    });
+    Object.assign(config, { loadStepMs: 100 });
+  };
+  const load = async (clientToken: string, staged?: boolean) =>
+    call("POST", `${O}/loads`, {
+      versionId: "ver_seed_3",
+      clientToken,
+      ...(staged === undefined ? {} : { staged }),
+    });
+  const loads = async () =>
+    (await call("GET", `${O}/loads`)).body.loads as {
+      id: string;
+      status: string;
+      current: boolean;
+      origin: string;
+    }[];
+
+  it("needs a current load, and stages one at a time", async () => {
+    await loaded();
+    expect(refusal(await load("s0", true))).toEqual([
+      400,
+      "a staged load keeps the current load serving; load the ontology first",
+    ]);
+    const first = (await load("u1")).body.load;
+    expect(first.origin).toBe("user");
+    vi.setSystemTime(Date.now() + 10_000);
+    const staged = (await load("s1", true)).body.load;
+    expect(staged).toMatchObject({ origin: "staged", status: "writing" });
+    // The same token, staged differently, while the load shows it.
+    expect(refusal(await load("s1"))).toEqual([
+      400,
+      "client_token was already used for a load staged differently",
+    ]);
+    expect((await load("s1", true)).body.load.id).toBe(staged.id);
+    vi.setSystemTime(Date.now() + 10_000);
+    // Its end never makes it current.
+    expect(
+      (await loads()).map((l) => [l.id, l.status, l.current, l.origin]),
+    ).toEqual([
+      [staged.id, "ready", false, "staged"],
+      [first.id, "ready", true, "user"],
+    ]);
+    expect(refusal(await load("s2", true))).toEqual([
+      400,
+      "a staged load is already waiting; make it current or discard it first",
+    ]);
+    // A person's load still goes ahead beside it.
+    expect((await load("u2")).status).toBe(200);
+  });
+
+  it("reads a staged load's cards, then makes it the person's load", async () => {
+    await loaded();
+    const first = (await load("u1")).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    const staged = (await load("s1", true)).body.load;
+    // Being written: counted as indexing, its cards not served yet.
+    expect((await summary()).staged).toEqual([
+      {
+        ontologyId: "ont_acme_contracts",
+        loadId: staged.id,
+        open: 0,
+        indexing: true,
+      },
+    ]);
+    const cards = (loadId: string) =>
+      call(
+        "GET",
+        `${O}/review-cards?lane=FOUNDRY_REVIEW_LANE_DECIDE&loadId=${loadId}`,
+      );
+    expect(refusal(await cards(staged.id))).toEqual([
+      400,
+      "the load is not ready",
+    ]);
+    vi.setSystemTime(Date.now() + 10_000);
+    const ready = await summary();
+    expect(ready.staged).toEqual([
+      expect.objectContaining({ loadId: staged.id, indexing: false }),
+    ]);
+    expect(ready.ontologies).toContainEqual(
+      expect.objectContaining({
+        ontologyId: "ont_acme_contracts",
+        loadId: first.id,
+      }),
+    );
+    expect((await cards(staged.id)).body.loadId).toBe(staged.id);
+    expect((await cards(first.id)).body.loadId).toBe(first.id);
+    expect(refusal(await cards("load_missing"))).toEqual([
+      404,
+      "load not found",
+    ]);
+    // Made current, it is the person's load, and no longer staged.
+    const promoted = (
+      await call("POST", `${O}/loads/${staged.id}:set-current`, {})
+    ).body.load;
+    expect(promoted).toMatchObject({ current: true, origin: "user" });
+    expect((await summary()).staged).toEqual([]);
+    // The load it replaced is neither current nor staged: its cards aren't
+    // read.
+    expect(refusal(await cards(first.id))).toEqual([
+      400,
+      "only the current load's reviews, or a staged load's, can be read",
+    ]);
+  });
+
+  it("discards a staged load, keeping the current one serving", async () => {
+    await loaded();
+    const first = (await load("u1")).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    // Cancelled while it is written.
+    const writing = (await load("s1", true)).body.load;
+    expect(
+      (await call("POST", `${O}/loads/${writing.id}:cancel`, {})).body.load,
+    ).toMatchObject({ status: "deleting", origin: "staged" });
+    vi.setSystemTime(Date.now() + 10_000);
+    // Deleted once ready.
+    const ready = (await load("s2", true)).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(
+      (await call("DELETE", `${O}/loads/${ready.id}`)).body.load.status,
+    ).toBe("deleting");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await loads()).map((l) => [l.id, l.current])).toEqual([
+      [first.id, true],
+    ]);
+    // Nothing waits: another may be staged.
+    expect((await load("s3", true)).status).toBe(200);
+  });
+
+  it("keeps a waiting staged load outside the loads retention keeps", async () => {
+    await loaded();
+    await load("u0");
+    vi.setSystemTime(Date.now() + 10_000);
+    const staged = (await load("s1", true)).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    for (const t of ["u1", "u2", "u3", "u4", "u5", "u6"]) {
+      expect((await load(t)).status).toBe(200);
+      vi.setSystemTime(Date.now() + 10_000);
+    }
+    const kept = (await loads()).filter((l) => l.status !== "deleting");
+    // The five retention keeps, and the staged load beside them.
+    expect(kept).toHaveLength(6);
+    expect(kept.find((l) => l.id === staged.id)).toMatchObject({
+      status: "ready",
+      current: false,
+      origin: "staged",
+    });
+  });
+});
+
 describe("mock document sets", () => {
   it("starts Acme with General, and keeps names unique in the workspace", async () => {
     const list = async () =>

@@ -395,6 +395,15 @@ describe("cardsQuery", () => {
       "lane=FOUNDRY_REVIEW_LANE_FYI&type=A+B&pageToken=L%3Ax",
     );
   });
+
+  it("names the load read: a staged one, or none for the current load", () => {
+    expect(cardsQuery({ lane: "decide", kinds: [] }, "", "load_9")).toBe(
+      "lane=FOUNDRY_REVIEW_LANE_DECIDE&loadId=load_9",
+    );
+    expect(cardsQuery({ lane: "decide", kinds: [] }, "", "")).toBe(
+      "lane=FOUNDRY_REVIEW_LANE_DECIDE",
+    );
+  });
 });
 
 describe("withOwnDecisions", () => {

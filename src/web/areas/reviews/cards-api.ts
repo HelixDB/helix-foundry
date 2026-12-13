@@ -44,12 +44,17 @@ export type CardFilter = {
 
 /**
  * A list's query string: its lane, each kind (none: every kind), the type
- * and document, and the page.
+ * and document, the page, and the load (the current one, or a staged one;
+ * empty: the current load).
  *
  * @example
  * cardsQuery({ lane: "decide", kinds: ["name"] }, ""); // "lane=FOUNDRY_REVIEW_LANE_DECIDE&kind=FOUNDRY_REVIEW_CARD_KIND_NAME"
  */
-export function cardsQuery(f: CardFilter, pageToken: string): string {
+export function cardsQuery(
+  f: CardFilter,
+  pageToken: string,
+  loadId = "",
+): string {
   const q = new URLSearchParams({
     lane:
       f.lane === "fyi"
@@ -60,6 +65,7 @@ export function cardsQuery(f: CardFilter, pageToken: string): string {
   if (f.type) q.set("type", f.type);
   if (f.documentId) q.set("documentId", f.documentId);
   if (pageToken) q.set("pageToken", pageToken);
+  if (loadId) q.set("loadId", loadId);
   return q.toString();
 }
 
@@ -82,14 +88,21 @@ export const cardQueries = {
     staleTime: 60_000,
     refetchInterval: (q: {
       state: { data?: GetFoundryReviewSummaryResponse };
-    }) => (q.state.data?.ontologies?.some((s) => s.indexing) ? 10_000 : 60_000),
+    }) =>
+      [
+        ...(q.state.data?.ontologies ?? []),
+        ...(q.state.data?.staged ?? []),
+      ].some((s) => s.indexing)
+        ? 10_000
+        : 60_000,
     queryFn: () =>
       api<GetFoundryReviewSummaryResponse>(
         `/v1/workspaces/${enc(ws)}/foundry/review-summary`,
       ),
   }),
-  // The walk's cards of one load under a filter, 50 a page in its order.
-  // Under the ontology, so a job's end reads the pages again.
+  // The walk's cards of one load (the current one, or a staged one) under a
+  // filter, 50 a page in its order. Under the ontology, so a job's end reads
+  // the pages again.
   pages: (ws: string, o: string, loadId: string, f: CardFilter) =>
     infiniteQueryOptions({
       queryKey: [ws, "ontology", o, "review-cards", loadId, f],
@@ -97,7 +110,7 @@ export const cardQueries = {
       staleTime: 30_000,
       queryFn: ({ pageParam }) =>
         api<ListFoundryReviewCardsResponse>(
-          `${base(ws, o)}/review-cards?${cardsQuery(f, pageParam)}`,
+          `${base(ws, o)}/review-cards?${cardsQuery(f, pageParam, loadId)}`,
         ),
       getNextPageParam: (last) => last.nextPageToken || undefined,
     }),
@@ -153,6 +166,19 @@ export function useReviewSummary(): ReadonlyMap<string, FoundryReviewSummary> {
   const { id: ws, grantee } = useWorkspace();
   const read = useQuery({ ...cardQueries.summary(ws), enabled: !grantee });
   return new Map((read.data?.ontologies ?? []).map((s) => [s.ontologyId, s]));
+}
+
+/**
+ * Each ontology's staged load's summary (writing, ready or partial; one being
+ * written is indexing), by ontology: read with the current loads'.
+ */
+export function useStagedReviewSummary(): ReadonlyMap<
+  string,
+  FoundryReviewSummary
+> {
+  const { id: ws, grantee } = useWorkspace();
+  const read = useQuery({ ...cardQueries.summary(ws), enabled: !grantee });
+  return new Map((read.data?.staged ?? []).map((s) => [s.ontologyId, s]));
 }
 
 /**
