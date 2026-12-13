@@ -63,7 +63,11 @@ var cardsOf = map[string][]any{
 			{Kind: ontologyagent.KindType, Name: "Shipment"}, {Kind: ontologyagent.KindProp, Name: "Person.country"}, {Kind: ontologyagent.KindEnrichment, Name: "people"}}},
 		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2, Removes: removedMany()},
 	},
-	"create_load": {agent.CreateLoadDisplay{Ontology: sales, Version: v3}},
+	"create_load": {agent.CreateLoadDisplay{Ontology: sales, Version: v3}, agent.CreateLoadDisplay{Ontology: sales, Version: v3, Staged: true}},
+	"delete_load": {
+		agent.DeleteLoadDisplay{Ontology: sales, Load: agent.LoadRef{ID: "load_3", Version: v3, Status: "ready", CreatedAt: &createdAt}},
+		agent.DeleteLoadDisplay{Ontology: sales, Load: agent.LoadRef{ID: "load_3"}},
+	},
 	"set_current_load": {
 		agent.SetCurrentLoadDisplay{Ontology: sales, Load: agent.LoadRef{ID: "load_2", Version: v3, Status: "ready", CreatedAt: &createdAt},
 			Current: &agent.LoadRef{ID: "load_1", Version: v2, Status: "partial"}},

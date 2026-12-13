@@ -321,6 +321,7 @@ type ListFoundryReviewsInput struct {
 	OntologyInput
 	ReviewKeys []string `json:"review_keys,omitempty" jsonschema:"Only these reviews, by review_key, at most 50; never with page_token."`
 	PageToken  string   `json:"page_token,omitempty" jsonschema:"Opaque continuation token from the previous call, of the same load: once another load is current it is refused, and the list starts again."`
+	LoadID     string   `json:"load_id,omitempty" jsonschema:"The load to read: empty for the current load, or a staged load (origin staged) that is ready or partial. A staged load's reviews are read only: settle_review acts on the current load."`
 }
 
 type GetFoundrySyncInput struct {
@@ -463,6 +464,7 @@ type FoundryLoadOutput struct {
 	Version          string  `json:"version"`
 	Status           string  `json:"status"`
 	Current          bool    `json:"current"`
+	Origin           string  `json:"origin,omitempty" jsonschema:"user (a person's load), refresh (a changed table queued it) or staged (written beside the current load and not made current yet: set_current_load promotes it, delete_load discards it)."`
 	CreatedAt        string  `json:"created_at"`
 	FinishedAt       string  `json:"finished_at,omitempty"`
 	USDMicros        int64   `json:"usd_micros"`
@@ -1215,7 +1217,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 		}, s.CancelFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviews,
-			"List the reviews a Foundry ontology's current load holds: what its documents state that it didn't write as it stands. "+
+			"List the reviews a Foundry ontology's current load holds, or a staged load's (load_id): what its documents state that it didn't write as it stands. "+
 				"A name it matched to no one record (settle resolve, with its candidates), a property its documents state differently (prop, with each value and its quote), "+
 				"a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; no decision settles it, and values holds the value read), "+
 				"or a statement it held back (release: approve or reject it by its statement_hash), each with the entities it concerns by name. "+
@@ -2246,11 +2248,11 @@ func (s *Service) ListFoundryReviews(
 	ctx context.Context, identity *Identity, call *Call, input ListFoundryReviewsInput,
 ) (ListFoundryReviewsOutput, int, error) {
 	call.ResourceKind, call.ResourceID = "ontology", input.OntologyID
-	if !ValidIDs([]string{input.WorkspaceID, input.OntologyID}) || len(input.PageToken) > 160 || len(input.ReviewKeys) > 50 {
+	if !ValidIDs([]string{input.WorkspaceID, input.OntologyID}, input.LoadID) || len(input.PageToken) > 160 || len(input.ReviewKeys) > 50 {
 		return ListFoundryReviewsOutput{}, 0, errCodeInvalidArguments
 	}
 	req := &foundryv1.ListFoundryReviewsRequest{WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID, ReviewKeys: input.ReviewKeys,
-		PageToken: input.PageToken}
+		PageToken: input.PageToken, LoadId: input.LoadID}
 	if err := s.AuthorizeFoundry(ctx, identity, req, QueryRead, "ListFoundryReviews"); err != nil {
 		return ListFoundryReviewsOutput{}, 0, err
 	}
@@ -2556,7 +2558,7 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 func (s *Service) FoundryLoad(workspaceID, ontologyID string, load *foundryv1.FoundryLoad) FoundryLoadOutput {
 	return FoundryLoadOutput{
 		ID: load.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "loads", load.GetId()), VersionID: load.GetVersionId(), Version: load.GetVersion(), Status: load.GetStatus(), Current: load.GetCurrent(),
-		CreatedAt: protoTimestamp(load.GetCreatedAt()), FinishedAt: protoTimestamp(load.GetFinishedAt()),
+		Origin: load.GetOrigin(), CreatedAt: protoTimestamp(load.GetCreatedAt()), FinishedAt: protoTimestamp(load.GetFinishedAt()),
 		USDMicros: load.GetUsdMicros(), IngestViolations: load.IngestViolations, Unread: foundryLoadUnread(load.GetUnread()),
 	}
 }
