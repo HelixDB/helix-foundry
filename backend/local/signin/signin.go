@@ -32,6 +32,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/helixdb/helix-foundry/backend/local"
 	"github.com/helixdb/helix-foundry/backend/local/directory"
@@ -67,7 +68,8 @@ type Config struct {
 	ClientID string
 	// ClientSecret reads the app's secret; "" with no error while it isn't
 	// there yet (sign-in then answers not_configured, and asks again next
-	// time). Once read it is kept.
+	// time). Once read it is kept until the identity provider refuses it as
+	// invalid_client, when it is read again (a rotated secret).
 	ClientSecret func(ctx context.Context) (string, error)
 	// SecretName says where the secret goes, for not_configured's message.
 	SecretName string
@@ -92,10 +94,18 @@ type Handler struct {
 	origin *url.URL
 	token  [sha256.Size]byte
 
+	// mu guards provider and secret, never held while either is fetched:
+	// fetches share one call each (fetches), so a slow one keeps no other
+	// sign-in waiting on the lock.
 	mu       sync.Mutex
 	provider *oidc.Provider
 	secret   string
+	fetches  singleflight.Group
 }
+
+// fetchTimeout bounds a fetch of the secret or the provider's configuration,
+// which runs apart from the request that started it (others share it).
+const fetchTimeout = 30 * time.Second
 
 // New is the sign-in of cfg.
 func New(cfg Config) (*Handler, error) {
@@ -187,37 +197,84 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
-// setup is the provider and the client secret, read once each: not_configured
-// while the secret isn't there, and an error while the provider can't be
-// read (asked again next time).
+// setup is the provider and the client secret, each read once and kept:
+// not_configured while the secret isn't there, and an error while the
+// provider can't be read (asked again next time). Each is fetched outside
+// the lock, one fetch at a time however many sign-ins wait for it.
 func (h *Handler) setup(ctx context.Context) (*oidc.Provider, string, error) {
 	h.mu.Lock()
+	p, secret := h.provider, h.secret
+	h.mu.Unlock()
+	if secret == "" {
+		v, err, _ := h.fetches.Do("secret", func() (any, error) { return h.readSecret(ctx) })
+		if err != nil {
+			return nil, "", err
+		}
+		secret = v.(string)
+	}
+	if p == nil {
+		v, err, _ := h.fetches.Do("provider", func() (any, error) { return h.readProvider(ctx) })
+		if err != nil {
+			return nil, "", err
+		}
+		p = v.(*oidc.Provider)
+	}
+	return p, secret, nil
+}
+
+// readSecret reads the client secret and keeps it.
+func (h *Handler) readSecret(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+	defer cancel()
+	secret, err := h.cfg.ClientSecret(ctx)
+	if err != nil {
+		h.cfg.Logger.Error("signin: read the client secret", "err", err)
+		return "", errInternal
+	}
+	if secret = strings.TrimSpace(secret); secret == "" {
+		where := "the install's OIDC client secret"
+		if h.cfg.SecretName != "" {
+			where = h.cfg.SecretName
+		}
+		return "", fail(http.StatusPreconditionFailed, "not_configured",
+			"Sign-in isn't set up yet: put the identity provider's client secret in "+where+".")
+	}
+	h.mu.Lock()
+	h.secret = secret
+	h.mu.Unlock()
+	return secret, nil
+}
+
+// readProvider reads the identity provider's configuration and keeps it.
+func (h *Handler) readProvider(ctx context.Context) (*oidc.Provider, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+	defer cancel()
+	p, err := oidc.NewProvider(oidc.ClientContext(ctx, h.cfg.HTTPClient), h.cfg.Issuer)
+	if err != nil {
+		h.cfg.Logger.Error("signin: read the identity provider's configuration", "issuer", h.cfg.Issuer, "err", err)
+		return nil, fail(http.StatusBadGateway, "provider_unavailable", "The identity provider didn't answer; try again.")
+	}
+	h.mu.Lock()
+	h.provider = p
+	h.mu.Unlock()
+	return p, nil
+}
+
+// forgetSecret drops the kept secret if it is still secret, so the next
+// setup reads it again.
+func (h *Handler) forgetSecret(secret string) {
+	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.secret == "" {
-		secret, err := h.cfg.ClientSecret(ctx)
-		if err != nil {
-			h.cfg.Logger.Error("signin: read the client secret", "err", err)
-			return nil, "", errInternal
-		}
-		if secret = strings.TrimSpace(secret); secret == "" {
-			where := "the install's OIDC client secret"
-			if h.cfg.SecretName != "" {
-				where = h.cfg.SecretName
-			}
-			return nil, "", fail(http.StatusPreconditionFailed, "not_configured",
-				"Sign-in isn't set up yet: put the identity provider's client secret in "+where+".")
-		}
-		h.secret = secret
+	if h.secret == secret {
+		h.secret = ""
 	}
-	if h.provider == nil {
-		p, err := oidc.NewProvider(oidc.ClientContext(ctx, h.cfg.HTTPClient), h.cfg.Issuer)
-		if err != nil {
-			h.cfg.Logger.Error("signin: read the identity provider's configuration", "issuer", h.cfg.Issuer, "err", err)
-			return nil, "", fail(http.StatusBadGateway, "provider_unavailable", "The identity provider didn't answer; try again.")
-		}
-		h.provider = p
-	}
-	return h.provider, h.secret, nil
+}
+
+// invalidClient reports whether err is the token endpoint refusing the
+// client's credentials (RFC 6749 §5.2), as it does once the secret rotated.
+func invalidClient(err error) bool {
+	var re *oauth2.RetrieveError
+	return errors.As(err, &re) && re.ErrorCode == "invalid_client"
 }
 
 func (h *Handler) oauth(p *oidc.Provider, secret, redirectURI string) *oauth2.Config {
@@ -332,8 +389,24 @@ func (h *Handler) signIn(ctx context.Context, req finishRequest) (Session, error
 	if err != nil {
 		return Session{}, err
 	}
-	ctx = oidc.ClientContext(ctx, h.cfg.HTTPClient)
-	tok, err := h.oauth(p, secret, req.RedirectURI).Exchange(ctx, req.Code, oauth2.VerifierOption(req.CodeVerifier))
+	client := oidc.ClientContext(ctx, h.cfg.HTTPClient)
+	tok, err := h.oauth(p, secret, req.RedirectURI).Exchange(client, req.Code, oauth2.VerifierOption(req.CodeVerifier))
+	if invalidClient(err) {
+		// The secret was rotated: read it again, and trade the code once more
+		// with a new one (a refused client spends no code).
+		h.forgetSecret(secret)
+		var again string
+		if p, again, err = h.setup(ctx); err != nil {
+			return Session{}, err
+		}
+		if again == secret {
+			h.cfg.Logger.Error("signin: the identity provider refused the client secret")
+			return Session{}, fail(http.StatusUnauthorized, "exchange_failed",
+				"The identity provider refused this Foundry's client secret; ask your admin to check it.")
+		}
+		tok, err = h.oauth(p, again, req.RedirectURI).Exchange(client, req.Code, oauth2.VerifierOption(req.CodeVerifier))
+	}
+	ctx = client
 	if err != nil {
 		h.cfg.Logger.Warn("signin: the identity provider refused the code", "err", err)
 		return Session{}, fail(http.StatusUnauthorized, "exchange_failed", "The identity provider didn't accept this sign-in; sign in again.")
@@ -379,33 +452,43 @@ func (h *Handler) signIn(ctx context.Context, req finishRequest) (Session, error
 
 // claims are what sign-in reads of an ID token.
 type claims struct {
-	Email             string          `json:"email"`
-	EmailVerified     json.RawMessage `json:"email_verified"`
-	Name              string          `json:"name"`
-	GivenName         string          `json:"given_name"`
-	FamilyName        string          `json:"family_name"`
-	PreferredUsername string          `json:"preferred_username"`
+	Email         string          `json:"email"`
+	EmailVerified json.RawMessage `json:"email_verified"`
+	// EmailDomainOwnerVerified is Entra's optional claim xms_edov: the
+	// email's domain is one the tenant verified. Entra sends no
+	// email_verified, and its email claim is an attribute admins set.
+	EmailDomainOwnerVerified json.RawMessage `json:"xms_edov"`
+	Name                     string          `json:"name"`
+	GivenName                string          `json:"given_name"`
+	FamilyName               string          `json:"family_name"`
 }
 
-// identityOf is who idt names: its email unless the provider says it isn't
-// verified (one that says nothing, as Entra, is taken as it is, else its
-// preferred_username when that is an email), and their name.
+// truthy reports whether a claim is true: JSON true, or the string "true"
+// (some providers send booleans as strings).
+func truthy(raw json.RawMessage) bool {
+	v := strings.TrimSpace(string(raw))
+	return v == "true" || v == `"true"`
+}
+
+// identityOf is who idt names: its email, only when the identity provider
+// says it verified it (email_verified, or Entra's xms_edov), since owner
+// emails and invitations give roles by email; and their name. No other
+// claim stands for the email: preferred_username (Entra's UPN, say) is no
+// address anyone verified.
 func identityOf(idt *oidc.IDToken) (directory.Identity, error) {
 	var c claims
 	if err := idt.Claims(&c); err != nil {
 		return directory.Identity{}, fail(http.StatusUnauthorized, "exchange_failed", "The identity provider's ID token didn't check out; sign in again.")
 	}
 	email := strings.TrimSpace(c.Email)
-	if email == "" && strings.Contains(c.PreferredUsername, "@") {
-		email = strings.TrimSpace(c.PreferredUsername)
-	}
-	if v := strings.Trim(strings.TrimSpace(string(c.EmailVerified)), `"`); v == "false" {
-		return directory.Identity{}, fail(http.StatusForbidden, "not_allowed",
-			"Your identity provider says "+email+" isn't verified.")
-	}
 	if email == "" {
 		return directory.Identity{}, fail(http.StatusForbidden, "not_allowed",
 			"Your identity provider didn't send an email address; ask your admin to add the email claim.")
+	}
+	if !truthy(c.EmailVerified) && !truthy(c.EmailDomainOwnerVerified) {
+		return directory.Identity{}, fail(http.StatusForbidden, "not_allowed",
+			"Your identity provider didn't say "+email+" is verified; ask your admin to send email_verified "+
+				"(on Microsoft Entra, add the optional claim xms_edov to the app's ID token).")
 	}
 	name := strings.TrimSpace(c.Name)
 	if name == "" {

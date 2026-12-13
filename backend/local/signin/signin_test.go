@@ -42,6 +42,8 @@ type provider struct {
 	mu     sync.Mutex
 	codes  map[string]grant
 	claims map[string]any
+	// secret is the app's secret as the provider holds it now.
+	secret string
 }
 
 type grant struct{ challenge, nonce, redirect string }
@@ -52,7 +54,7 @@ func newProvider(t *testing.T) *provider {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &provider{key: key, codes: map[string]grant{}}
+	p := &provider{key: key, codes: map[string]grant{}, secret: secret}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -70,13 +72,22 @@ func newProvider(t *testing.T) *provider {
 			id, pass = r.Form.Get("client_id"), r.Form.Get("client_secret")
 		}
 		p.mu.Lock()
+		if id != clientID || pass != p.secret {
+			// A refused client spends no code (RFC 6749 §5.2).
+			p.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"invalid_client"}`)
+			return
+		}
 		g, found := p.codes[r.Form.Get("code")]
 		delete(p.codes, r.Form.Get("code"))
 		claims := p.claims
 		p.mu.Unlock()
 		sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-		if id != clientID || pass != secret || !found || g.redirect != r.Form.Get("redirect_uri") ||
+		if !found || g.redirect != r.Form.Get("redirect_uri") ||
 			base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge {
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
 			return
@@ -262,16 +273,78 @@ func TestSignIn(t *testing.T) {
 	}
 }
 
-// Entra sends no email_verified, and may send the address only as the
-// preferred username.
-func TestSignInWithPreferredUsername(t *testing.T) {
+// Owner emails and invitations give roles by email, so only an email the
+// identity provider verified signs anyone in: email_verified true (or
+// "true"), or Entra's xms_edov, as Entra sends no email_verified. No other
+// claim stands for the email.
+func TestSignInNeedsAVerifiedEmail(t *testing.T) {
 	h := newHarness(t)
-	status, out := h.signIn(map[string]any{"sub": "entra-1", "preferred_username": "bob@acme.com", "given_name": "Bob", "family_name": "Smith"})
-	if status != http.StatusOK {
-		t.Fatalf("finish = %d %v", status, out)
+	for name, claims := range map[string]map[string]any{
+		"unsaid":             {"sub": "u1", "email": "bob@acme.com"},
+		"false":              {"sub": "u2", "email": "bob@acme.com", "email_verified": false},
+		"edov false":         {"sub": "u3", "email": "bob@acme.com", "xms_edov": false},
+		"preferred username": {"sub": "u4", "preferred_username": "bob@acme.com"},
+	} {
+		if status, out := h.signIn(claims); status != http.StatusForbidden || out["code"] != "not_allowed" {
+			t.Errorf("%s: %d %v", name, status, out)
+		}
 	}
-	if who := h.store.who[0]; who.Email != "bob@acme.com" || who.Name != "Bob Smith" {
+	status, out := h.signIn(map[string]any{"sub": "u1", "email": "bob@acme.com"})
+	if msg, _ := out["message"].(string); status != http.StatusForbidden || !strings.Contains(msg, "xms_edov") {
+		t.Errorf("unsaid: %d %v", status, out)
+	}
+	if len(h.store.who) != 0 {
+		t.Fatalf("signed in %+v", h.store.who)
+	}
+
+	for name, claims := range map[string]map[string]any{
+		"verified":      {"sub": "okta-1", "email": "bob@acme.com", "email_verified": true},
+		"as a string":   {"sub": "okta-2", "email": "bob@acme.com", "email_verified": "true"},
+		"entra's edov":  {"sub": "entra-1", "email": "bob@acme.com", "xms_edov": true, "given_name": "Bob", "family_name": "Smith"},
+		"edov a string": {"sub": "entra-2", "email": "bob@acme.com", "xms_edov": "true"},
+	} {
+		if status, out := h.signIn(claims); status != http.StatusOK {
+			t.Errorf("%s: %d %v", name, status, out)
+		}
+	}
+	if who := h.store.who; len(who) != 4 {
 		t.Fatalf("signed in %+v", who)
+	}
+	for _, who := range h.store.who {
+		if who.Subject == "entra-1" && who.Name != "Bob Smith" {
+			t.Fatalf("entra-1 = %+v", who)
+		}
+	}
+}
+
+// A rotated client secret is read again when the identity provider refuses
+// the one kept, without a restart; a secret still refused says so.
+func TestRotatedSecret(t *testing.T) {
+	h := newHarness(t)
+	verified := func(sub string) map[string]any {
+		return map[string]any{"sub": sub, "email": sub + "@acme.com", "email_verified": true}
+	}
+	if status, out := h.signIn(verified("ada")); status != http.StatusOK {
+		t.Fatalf("first = %d %v", status, out)
+	}
+	h.p.mu.Lock()
+	h.p.secret = "rotated"
+	h.p.mu.Unlock()
+	h.secret = "rotated"
+	if status, out := h.signIn(verified("bob")); status != http.StatusOK {
+		t.Fatalf("after the rotation = %d %v", status, out)
+	}
+	// Rotated at the provider, not yet in Secrets Manager.
+	h.p.mu.Lock()
+	h.p.secret = "rotated-again"
+	h.p.mu.Unlock()
+	status, out := h.signIn(verified("cat"))
+	if msg, _ := out["message"].(string); status != http.StatusUnauthorized || out["code"] != "exchange_failed" || !strings.Contains(msg, "client secret") {
+		t.Fatalf("a refused secret = %d %v", status, out)
+	}
+	h.secret = "rotated-again"
+	if status, out := h.signIn(verified("cat")); status != http.StatusOK {
+		t.Fatalf("once Secrets Manager has it = %d %v", status, out)
 	}
 }
 
@@ -339,7 +412,7 @@ func TestNotConfigured(t *testing.T) {
 		t.Fatalf("start = %d %v", status, out)
 	}
 	h.secret = secret
-	if status, out := h.signIn(map[string]any{"sub": "u1", "email": "ada@acme.com"}); status != http.StatusOK {
+	if status, out := h.signIn(map[string]any{"sub": "u1", "email": "ada@acme.com", "email_verified": true}); status != http.StatusOK {
 		t.Fatalf("after the secret arrived: %d %v", status, out)
 	}
 }
