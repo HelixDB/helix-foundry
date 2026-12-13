@@ -717,6 +717,28 @@ func (s *foundryStore) DeleteFoundryLoad(ctx context.Context, _, ontologyID, loa
 	return nil
 }
 
+// CancelFoundryLoad stands for the store's: the live load job is cancelled,
+// its load deleting and a delete queued; a second cancel changes nothing.
+func (s *foundryStore) CancelFoundryLoad(ctx context.Context, _, ontologyID, loadID, deleteJobID string) error {
+	l := s.load(loadID)
+	o := s.ontologies[ontologyID]
+	live, liveErr := s.GetActiveFoundryGraphJob(ctx, ontologyID)
+	switch {
+	case l == nil || l.OntologyID != ontologyID || l.Status == foundrymodel.FoundryLoadDeleted:
+		return foundrystore.ErrNotFound
+	case o.CurrentLoadID != nil && *o.CurrentLoadID == loadID:
+		return foundrystore.FoundryLoadCurrentNotCancellable
+	case l.Status == foundrymodel.FoundryLoadDeleting:
+		return nil
+	case liveErr != nil || live.LoadID != loadID:
+		return foundrystore.FoundryLoadNotWriting
+	}
+	live.Status = foundrymodel.FoundryGraphJobCancelled
+	l.Status = foundrymodel.FoundryLoadDeleting
+	s.deletesQueued = append(s.deletesQueued, deleteJobID)
+	return nil
+}
+
 func (s *foundryStore) GetFoundryGraphJobByClientToken(_ context.Context, ontologyID, token string) (*foundrymodel.FoundryGraphJob, error) {
 	for _, j := range s.jobs {
 		if j.OntologyID == ontologyID && j.ClientToken != nil && *j.ClientToken == token {
@@ -2303,6 +2325,48 @@ func TestFoundryLoadRPCs(t *testing.T) {
 			}
 		}
 		if _, err := s.DeleteFoundryLoad(ctx, &foundryv1.DeleteFoundryLoadRequest{WorkspaceId: "ws-2", OntologyId: "ont-1", Id: "x"}); status.Code(err) != codes.NotFound {
+			t.Fatalf("another workspace's ontology: %v", err)
+		}
+	})
+
+	// Cancelling a load being written stops its job and deletes what it
+	// wrote; the current load keeps serving. A second cancel returns it
+	// again, and a load no job writes is refused.
+	t.Run("cancels a load being written", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, _ := load(s, "v-done", "load-1")
+		ended(store, first.GetLoad().GetId(), foundrymodel.FoundryLoadReady, true)
+		second, _ := load(s, "v-done", "load-2")
+		cancel := func(id string) (*foundryv1.FoundryLoadResponse, error) {
+			return s.CancelFoundryLoad(ctx, &foundryv1.CancelFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		}
+		if _, err := cancel(first.GetLoad().GetId()); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "current load") {
+			t.Fatalf("cancel the current load: %v", err)
+		}
+		for range 2 {
+			resp, err := cancel(second.GetLoad().GetId())
+			if err != nil || resp.GetLoad().GetStatus() != "deleting" || resp.GetLoad().GetCurrent() {
+				t.Fatalf("cancel = (%+v, %v)", resp, err)
+			}
+		}
+		if len(store.deletesQueued) != 1 || store.deletesQueued[0] == "" {
+			t.Fatalf("deletes queued = %v", store.deletesQueued)
+		}
+		if got := *store.ontologies["ont-1"].CurrentLoadID; got != first.GetLoad().GetId() {
+			t.Fatalf("current load = %s, want %s", got, first.GetLoad().GetId())
+		}
+		third, _ := load(s, "v-done", "load-3")
+		ended(store, third.GetLoad().GetId(), foundrymodel.FoundryLoadReady, false)
+		if _, err := cancel(third.GetLoad().GetId()); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "being written") {
+			t.Fatalf("cancel a finished load: %v", err)
+		}
+		for id, code := range map[string]codes.Code{"missing": codes.NotFound, "": codes.InvalidArgument} {
+			if _, err := cancel(id); status.Code(err) != code {
+				t.Fatalf("%q: %v, want %s", id, err, code)
+			}
+		}
+		if _, err := s.CancelFoundryLoad(ctx, &foundryv1.CancelFoundryLoadRequest{WorkspaceId: "ws-2", OntologyId: "ont-1", Id: "x"}); status.Code(err) != codes.NotFound {
 			t.Fatalf("another workspace's ontology: %v", err)
 		}
 	})
