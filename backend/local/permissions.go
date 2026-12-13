@@ -71,8 +71,13 @@ func actorFor(u directory.User) ports.Actor {
 
 // teamRefused are the methods a team install serves to nobody: Helix's
 // Slack relay and its Slack app's install (a team install talks to no
-// Helix), and the Assistant's helpers on someone's own machine.
+// Helix), the Assistant's helpers on someone's own machine, and agent keys
+// (Phase 2: a key will record the member who made it, and go when they are
+// removed; until then none is made, so a removed member keeps none).
 var teamRefused = map[string]bool{
+	directoryv1.DirectoryService_CreateServiceCredential_FullMethodName: true,
+	directoryv1.DirectoryService_ListServiceCredentials_FullMethodName:  true,
+	directoryv1.DirectoryService_RevokeServiceCredential_FullMethodName: true,
 	foundry("GetFoundrySlack"):               true,
 	foundry("StartFoundrySlackInstall"):      true,
 	foundry("UpdateFoundrySlack"):            true,

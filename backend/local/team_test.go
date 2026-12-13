@@ -143,8 +143,10 @@ func TestTeamPermissions(t *testing.T) {
 			t.Errorf("%s %s: err = %v, want PermissionDenied", c.who, c.method, err)
 		}
 	}
-	// What a team install serves no one: Helix's Slack relay, the helpers.
-	for _, method := range []string{foundry("GetFoundryRelay"), foundry("CreateFoundryAgentHostPairing"), foundry("StartFoundrySlackInstall")} {
+	// What a team install serves no one: Helix's Slack relay, the helpers,
+	// agent keys (an owner's included).
+	for _, method := range []string{foundry("GetFoundryRelay"), foundry("CreateFoundryAgentHostPairing"), foundry("StartFoundrySlackInstall"),
+		directoryv1.DirectoryService_CreateServiceCredential_FullMethodName, directoryv1.DirectoryService_ListServiceCredentials_FullMethodName} {
 		_, err := call(a, bearer("Bearer "+SessionPrefix+"ada"), method, request{workspace: "ws"})
 		if status.Code(err) != codes.FailedPrecondition || reason(err) != UnsupportedReason+"@foundry.helix-db.com" {
 			t.Errorf("%s: err = %v", method, err)
