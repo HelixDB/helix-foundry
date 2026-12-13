@@ -56,8 +56,8 @@ const foundryLoadFrom = ` FROM foundry_loads l JOIN foundry_ontology_versions v 
 // its load is deleted with its People enrichment step, and the owed refresh
 // is forgotten, since the new load reads the newest data. A staged load
 // (job.Origin model.FoundryLoadStaged) is never made current by its end, so
-// the refresh it stops stays owed, for the current load, and runs once it
-// ends. A staged load needs a current load (FoundryLoadStagedNoCurrent) and
+// the refresh it stops stays owed, for the current load, with the
+// automation run that caused the refresh load, and runs once it ends. A staged load needs a current load (FoundryLoadStagedNoCurrent) and
 // no other staged load writing, ready or partial (FoundryLoadStagedPending):
 // one is refused, never replaced, so what it spent is not thrown away.
 // ErrConflict means a load or extract is live, or the ontology already used
@@ -125,6 +125,15 @@ WHERE id=? AND status='writing'`, live.LoadID); err != nil {
 			}
 			if err := tx.cancelFoundryLoadEnrichment(ctx, live.LoadID); err != nil {
 				return err
+			}
+			// The refresh a staged load leaves owed keeps the automation run
+			// that caused it, unless another sync owes it since.
+			if staged {
+				if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontologies o JOIN foundry_loads l ON l.id=?
+SET o.refresh_cause_run_id=l.started_by_automation_run_id, o.refresh_cause_depth=l.automation_chain_depth
+WHERE o.id=? AND o.refresh_due_at IS NULL`, live.LoadID, job.OntologyID); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.db.ExecContext(ctx, owed, job.OntologyID); err != nil {
 				return err
@@ -656,8 +665,10 @@ WHERE m.load_id=? GROUP BY m.set_id ORDER BY m.set_id`, loadID)
 // queued for their documents, as a job's end does (queueFoundryResend); a
 // live or queued job's end carries them otherwise. The resolves saved since
 // join it at once (makeFoundryLoadCurrent), their documents owed, sent by
-// that resend or the job's end. ErrNotFound means the ontology is not live
-// or has no such load not yet deleted.
+// that resend or the job's end. A staged load also takes the moves the load
+// it replaces made, or had under way, from its version
+// (carryFoundryHealFills), as a load job's end does. ErrNotFound means the
+// ontology is not live or has no such load not yet deleted.
 func (s *mysqlDB) SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID string, extract, resend *model.FoundryGraphJob,
 	budget model.FoundryGraphBudget) (queued bool, err error) {
 	err = s.WithTx(ctx, func(txDB Store) error {
@@ -690,8 +701,18 @@ FROM foundry_load_enrichments WHERE load_id=?`, loadID).Scan(&purged); {
 		if err != nil {
 			return err
 		}
+		was := o.CurrentLoadID
 		if err := tx.makeFoundryLoadCurrent(ctx, o, loadID); err != nil {
 			return err
+		}
+		// A staged load is a person's new load, as one whose job's end made it
+		// current: a move the load it replaces made, or had under way, from
+		// its version follows it, owed there, sent by the resend below or the
+		// live job's end.
+		if load.Origin == model.FoundryLoadStaged && was != nil && *was != loadID {
+			if err := tx.carryFoundryHealFills(ctx, o.ID, *was, loadID); err != nil {
+				return err
+			}
 		}
 		// What the load waits for is what joined it: the uploads since it was
 		// written join it now.

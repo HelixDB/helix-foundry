@@ -79,13 +79,16 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 	if userID := actor(ctx).UserID; userID != "" {
 		job.RequestedByUserID = &userID
 	}
-	switch err := s.deps.DB.CreateFoundryLoad(ctx, job); {
-	case errors.Is(err, foundrystore.ErrConflict):
-		// The same click again won the race, or a load or extract is live.
-		raced, lookupErr := s.deps.DB.GetFoundryGraphJobByClientToken(ctx, o.ID, token)
-		if lookupErr == nil {
+	err = s.deps.DB.CreateFoundryLoad(ctx, job)
+	if errors.Is(err, foundrystore.ErrConflict) || errors.Is(err, foundrystore.FoundryLoadStagedPending) {
+		// The same click again may have won the race: its load is live, or,
+		// staged, waits beside the current load.
+		if raced, lookupErr := s.deps.DB.GetFoundryGraphJobByClientToken(ctx, o.ID, token); lookupErr == nil {
 			return s.replayedFoundryLoad(ctx, o, raced, req)
 		}
+	}
+	switch {
+	case errors.Is(err, foundrystore.ErrConflict):
 		return nil, status.Error(codes.FailedPrecondition, "a load or extract of this ontology is already queued or running")
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "ontology not found")
@@ -101,9 +104,9 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 // job: its load, unless the request differs from what queued it, which is
 // InvalidArgument. Another version always differs; staged differs only
 // while the load still shows how it was asked for: a staged load replayed
-// without staged, or a user's load still being written replayed with it. A
-// staged load made current is a user's, so its replay with staged returns
-// it.
+// without staged, or a user's load being written or failed replayed with it
+// (a staged load that failed stays staged). A staged load made current is a
+// user's, ready or partial, so its replay with staged returns it.
 func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.FoundryOntology, job *foundrymodel.FoundryGraphJob,
 	req *foundryv1.CreateFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
 	if job.VersionID != req.GetVersionId() {
@@ -114,7 +117,8 @@ func (s *Service) replayedFoundryLoad(ctx context.Context, o *foundrymodel.Found
 		return nil, status.Errorf(codes.Internal, "get load: %v", err)
 	}
 	if err == nil && (load.Origin == foundrymodel.FoundryLoadStaged && !req.GetStaged() ||
-		load.Origin == foundrymodel.FoundryLoadByUser && load.Status == foundrymodel.FoundryLoadWriting && req.GetStaged()) {
+		load.Origin == foundrymodel.FoundryLoadByUser && req.GetStaged() &&
+			(load.Status == foundrymodel.FoundryLoadWriting || load.Status == foundrymodel.FoundryLoadFailed)) {
 		return nil, status.Error(codes.InvalidArgument, "client_token was already used for a load staged differently")
 	}
 	return s.foundryLoadResponse(ctx, o, job.LoadID)

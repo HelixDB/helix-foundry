@@ -62,6 +62,9 @@ type foundryStore struct {
 	resumeErr error
 	// listErr fails every list, as a database outage does.
 	listErr error
+	// tokenMisses is how many client token lookups miss, as a request racing
+	// the same token's commit does.
+	tokenMisses int
 }
 
 // listPage is how the fake lists answer a page token and an outage.
@@ -758,6 +761,10 @@ func (s *foundryStore) CancelFoundryLoad(ctx context.Context, _, ontologyID, loa
 }
 
 func (s *foundryStore) GetFoundryGraphJobByClientToken(_ context.Context, ontologyID, token string) (*foundrymodel.FoundryGraphJob, error) {
+	if s.tokenMisses > 0 {
+		s.tokenMisses--
+		return nil, foundrystore.ErrNotFound
+	}
 	for _, j := range s.jobs {
 		if j.OntologyID == ontologyID && j.ClientToken != nil && *j.ClientToken == token {
 			return j, nil
@@ -1910,6 +1917,16 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		if again, err := stage("u-1", true); err != nil || again.GetLoad().GetId() != first.GetLoad().GetId() {
 			t.Fatalf("a user's load written, replayed staged: (%+v, %v)", again, err)
 		}
+		// A user's load that failed was never staged (a staged one that fails
+		// stays staged).
+		failed, err := load(s, "v-done", "u-2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended(store, failed.GetLoad().GetId(), foundrymodel.FoundryLoadFailed, false)
+		if _, err := stage("u-2", true); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("a user's failed load, replayed staged: %v", err)
+		}
 
 		resp, err := stage("s-1", true)
 		if err != nil || resp.GetLoad().GetOrigin() != "staged" || resp.GetLoad().GetCurrent() {
@@ -1921,6 +1938,12 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		}
 		if again, err := stage("s-1", true); err != nil || again.GetLoad().GetId() != stagedID {
 			t.Fatalf("replay = (%+v, %v)", again, err)
+		}
+		// The same click racing the first's commit misses its token, then is
+		// refused as a second staged load: it replays the first all the same.
+		store.tokenMisses = 1
+		if again, err := stage("s-1", true); err != nil || again.GetLoad().GetId() != stagedID {
+			t.Fatalf("raced replay = (%+v, %v)", again, err)
 		}
 		ended(store, stagedID, foundrymodel.FoundryLoadReady, false)
 		if _, err := stage("s-2", true); status.Code(err) != codes.FailedPrecondition {

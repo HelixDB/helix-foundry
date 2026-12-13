@@ -171,6 +171,12 @@ func TestFoundryStagedLoadEnd(t *testing.T) {
 				refresh := f.liveJob(t)
 				require.Equal(t, kind, refresh.Kind)
 				require.Nil(t, f.ontologyNow(t).RefreshDueAt)
+				if kind == model.FoundryGraphJobLoad {
+					// The automation run whose sync owed it, as QueueFoundryRefresh stamps it.
+					_, err = testDB.Exec(`UPDATE foundry_loads SET started_by_automation_run_id='RUN-SR', automation_chain_depth=2 WHERE id=?`,
+						refresh.LoadID)
+					require.NoError(t, err)
+				}
 
 				staged := f.staged(t, "S1")
 				assert.Equal(t, staged, f.liveJob(t).ID, "the refresh gave way")
@@ -201,6 +207,16 @@ func TestFoundryStagedLoadEnd(t *testing.T) {
 				assert.Equal(t, model.FoundryLoadByRefresh, refreshing.Origin)
 				require.NotNil(t, refreshing.RefreshesLoadID)
 				assert.Equal(t, current, *refreshing.RefreshesLoadID, "of the current load, never the staged one")
+				if kind == model.FoundryGraphJobLoad {
+					var run *string
+					var depth *int
+					require.NoError(t, testDB.QueryRow(`SELECT started_by_automation_run_id, automation_chain_depth FROM foundry_loads WHERE id=?`,
+						refreshing.ID).Scan(&run, &depth))
+					require.NotNil(t, run)
+					require.NotNil(t, depth)
+					assert.Equal(t, "RUN-SR", *run, "the refresh owed again keeps its cause")
+					assert.Equal(t, 2, *depth)
+				}
 			})
 		}
 	})
@@ -383,5 +399,192 @@ func TestFoundryStagedLoadDeletions(t *testing.T) {
 		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, job.LoadID))
 		_, err = f.db.SetCurrentFoundryLoad(ctx, ws, f.ontology.ID, job.LoadID, extractJob("spu"), resendJob("spu"), noBudget)
 		assert.ErrorIs(t, err, store.FoundryLoadNotServable)
+	})
+}
+
+func TestFoundryStagedLoadCancel(t *testing.T) {
+	// Discarding a staged load being written cancels it as any load: its job
+	// stops, it is marked deleting with its People enrichment step cancelled,
+	// and deletes are queued, oldest first. The refresh it stopped stays owed
+	// for the current load, and runs once the deletes end.
+	ctx := context.Background()
+	f, connectorID, current := refreshFixture(t, "SCN")
+	ws, o := f.ontology.WorkspaceID, f.ontology.ID
+	require.NoError(t, f.db.SetFoundryOntologyAutoRefresh(ctx, ws, o, true))
+	require.NoError(t, f.db.OweFoundryRefreshes(ctx, ws, connectorID, "", []string{"customers"}, time.Millisecond))
+	queued, err := f.db.QueueFoundryRefresh(ctx, ws, o, refreshJob("SCN"))
+	require.NoError(t, err)
+	require.True(t, queued)
+	refresh := f.liveJob(t)
+	staged := f.staged(t, "S1")
+	f.claimed(t, "w1", staged)
+	_, err = testDB.Exec(`INSERT INTO foundry_load_enrichments (load_id, workspace_id, ontology_id, job_id, status) VALUES (?, ?, ?, ?, 'preparing')`,
+		staged, ws, o, staged)
+	require.NoError(t, err)
+
+	require.NoError(t, f.db.CancelFoundryLoad(ctx, ws, o, staged, id26("FN-D-SCN")))
+	job, err := f.db.GetFoundryGraphJob(ctx, o, staged)
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryGraphJobCancelled, job.Status)
+	assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, staged))
+	assert.Equal(t, model.FoundryLoadStaged, f.origin(t, staged), "a discarded staged load keeps its origin")
+	var step string
+	require.NoError(t, testDB.QueryRow(`SELECT status FROM foundry_load_enrichments WHERE load_id=?`, staged).Scan(&step))
+	assert.Equal(t, "cancelled", step)
+	now := f.ontologyNow(t)
+	assert.Equal(t, current, *now.CurrentLoadID, "the current load keeps serving")
+	assert.NotNil(t, now.RefreshDueAt, "the refresh it stopped is still owed")
+	del := f.liveJob(t)
+	require.NotNil(t, del)
+	assert.Equal(t, model.FoundryGraphJobDelete, del.Kind)
+	assert.Equal(t, refresh.LoadID, del.LoadID, "the stopped refresh's load, older, is deleted first")
+
+	for i, loadID := range []string{refresh.LoadID, staged} {
+		del := f.liveJob(t)
+		require.NotNil(t, del)
+		require.Equal(t, loadID, del.LoadID)
+		_, err = testDB.Exec(`UPDATE foundry_load_jobs SET next_attempt_at=NOW(6) WHERE id=?`, del.ID)
+		require.NoError(t, err)
+		f.ended(t, "w2", f.claimed(t, "w2", del.ID).ID, model.FoundryGraphJobSucceeded, next("scn-"+string(rune('a'+i))))
+		assert.Equal(t, model.FoundryLoadDeleted, f.loadStatus(t, loadID))
+	}
+	assert.Nil(t, f.liveJob(t))
+	queued, err = f.db.QueueFoundryRefresh(ctx, ws, o, refreshJob("SCN2"))
+	require.NoError(t, err)
+	require.True(t, queued, "the owed refresh runs")
+	refreshing, err := f.db.GetFoundryLoad(ctx, o, f.liveJob(t).LoadID)
+	require.NoError(t, err)
+	require.NotNil(t, refreshing.RefreshesLoadID)
+	assert.Equal(t, current, *refreshing.RefreshesLoadID)
+}
+
+func TestFoundryStagedLoadUploads(t *testing.T) {
+	// An upload while a staged load is written joins it, as it joins any load
+	// being written, and is owed an extract. The staged job's end is not
+	// merged for it (the load isn't current): the extract goes into the
+	// current load. Made current, the staged load gets the uploads it lacks
+	// and an extract of what it never recorded.
+	ctx := context.Background()
+	f := newFoundryFixture(t, "SUP")
+	ws, o := f.ontology.WorkspaceID, f.ontology.ID
+	current := f.load(t, "L1")
+	f.loaded(t, "w1")
+	staged := f.staged(t, "S1")
+	member := func(loadID, doc string) bool {
+		t.Helper()
+		var n int
+		require.NoError(t, testDB.QueryRow(`SELECT COUNT(*) FROM foundry_load_documents WHERE load_id=? AND document_id=?`, loadID, doc).Scan(&n))
+		return n == 1
+	}
+
+	during := f.uploaded(t, "d1")
+	assert.True(t, member(staged, during), "it joins the load being written")
+	assert.False(t, member(current, during))
+	assert.True(t, f.ontologyNow(t).ExtractOwed)
+
+	job, finish := f.finish(t, "w1", "sup", model.FoundryGraphJobSucceeded)
+	require.Equal(t, staged, job.ID)
+	assert.Equal(t, model.FoundryGraphJobEnded, finish, "not merged: the staged load isn't current")
+	assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, staged))
+	now := f.ontologyNow(t)
+	assert.Equal(t, current, *now.CurrentLoadID)
+	assert.False(t, now.ExtractOwed)
+	extract := f.liveJob(t)
+	require.NotNil(t, extract)
+	assert.Equal(t, model.FoundryGraphJobExtract, extract.Kind)
+	assert.Equal(t, current, extract.LoadID, "the owed extract goes into the current load, never the staged one")
+	assert.True(t, member(current, during))
+	f.finish(t, "w1", "sup-x", model.FoundryGraphJobSucceeded, during)
+
+	// One after its end joins the current load alone.
+	after := f.uploaded(t, "d2")
+	assert.False(t, member(staged, after))
+	require.Equal(t, current, f.liveJob(t).LoadID)
+	f.finish(t, "w1", "sup-y", model.FoundryGraphJobSucceeded, after)
+	require.Nil(t, f.liveJob(t))
+
+	queued, err := f.db.SetCurrentFoundryLoad(ctx, ws, o, staged, extractJob("sup"), resendJob("sup"), noBudget)
+	require.NoError(t, err)
+	assert.True(t, queued)
+	assert.True(t, member(staged, after), "the uploads since join it")
+	promoted := f.liveJob(t)
+	require.NotNil(t, promoted)
+	assert.Equal(t, id26("FX-sup"), promoted.ID)
+	assert.Equal(t, model.FoundryGraphJobExtract, promoted.Kind)
+	assert.Equal(t, staged, promoted.LoadID, "it extracts what it never recorded")
+}
+
+func TestFoundryStagedLoadPromotion(t *testing.T) {
+	// Made current, a staged load takes what a load job's end gives a load
+	// that becomes current: a move the load it replaces made from its
+	// version follows it, owed there and resent.
+	t.Run("carries a move from its version", func(t *testing.T) {
+		ctx := context.Background()
+		f := newResendFixture(t, "SPM")
+		from, _ := f.loadVersion(t)
+		f.generated(t, from, "customers")
+		to := f.draftVersion(t, "SPM-2", customerTOML)
+		f.generated(t, to.ID, "customers")
+		fill, err := f.press(t, "1", to.ID, f.ontologyNow(t).CurrentVersionID, fingerprint("SPM"))
+		require.NoError(t, err)
+		job := f.claim(t)
+		require.NoError(t, f.db.RecordFoundryLoadMove(ctx, job.ID, f.worker, fill,
+			model.FoundryFoldOutcome{State: model.FoundryFillMoved, LinksAdded: []string{"ceo_of"}}))
+		f.end(t, job, "moved", model.FoundryGraphJobSucceeded)
+		staged := stagedJob(f.ontology, "SPM-S")
+		staged.VersionID = from
+		require.NoError(t, f.db.CreateFoundryLoad(ctx, staged))
+		f.finish(t, f.worker, "spm-s", model.FoundryGraphJobSucceeded, f.a, f.b)
+		require.Equal(t, f.load, *f.ontologyNow(t).CurrentLoadID)
+		fills, err := f.db.ListFoundryHealFills(ctx, staged.LoadID)
+		require.NoError(t, err)
+		assert.Empty(t, fills, "nothing moves while it waits")
+		require.Nil(t, f.liveJob(t))
+
+		_, err = f.db.SetCurrentFoundryLoad(ctx, f.ontology.WorkspaceID, f.ontology.ID, staged.LoadID, extractJob("spm"), resendJob("spm"), noBudget)
+		require.NoError(t, err)
+		fills, err = f.db.ListFoundryHealFills(ctx, staged.LoadID)
+		require.NoError(t, err)
+		carried := fills[fingerprint("SPM")]
+		require.NotNil(t, carried)
+		assert.Equal(t, model.FoundryFillMoving, carried.State)
+		assert.Equal(t, to.ID, carried.ToVersionID)
+		owed, err := f.db.FoundryLoadMoveOwed(ctx, staged.LoadID)
+		require.NoError(t, err)
+		assert.NotNil(t, owed)
+		resend := f.liveJob(t)
+		require.NotNil(t, resend, "a resend is queued to move it")
+		assert.Equal(t, model.FoundryGraphJobResend, resend.Kind)
+		assert.Equal(t, staged.LoadID, resend.LoadID)
+	})
+
+	// A value chosen while it waited is not in the list it copied when it was
+	// created: made current, it is carried there and resent.
+	t.Run("carries the decisions saved since it was created", func(t *testing.T) {
+		ctx := context.Background()
+		f := newResendFixture(t, "SPV")
+		f.draftVersion(t, "SPV-S", customerTOML)
+		require.NoError(t, f.db.CreateFoundryLoad(ctx, stagedJob(f.ontology, "SPV-S")))
+		f.finish(t, f.worker, "spv-s", model.FoundryGraphJobSucceeded, f.a, f.b)
+		staged := id26("FJ-SPV-S")
+		v := f.value("1", "acme", "gold")
+		require.True(t, f.decide(t, "1", v), "decided against the current load")
+		job := f.claim(t)
+		f.carry(t, job, 1)
+		f.end(t, job, "spv", model.FoundryGraphJobSucceeded)
+		require.Nil(t, f.liveJob(t))
+		assert.Empty(t, f.values(t, staged), "it holds the decisions saved when it was created")
+
+		queued, err := f.db.SetCurrentFoundryLoad(ctx, f.ontology.WorkspaceID, f.ontology.ID, staged, extractJob("SPV"),
+			&model.FoundryGraphJob{ID: id26("FR-SPV"), RequestedByUserID: ptr(id26("user"))}, noBudget)
+		require.NoError(t, err)
+		assert.False(t, queued, "no document waits for an extract")
+		assert.Equal(t, map[string]string{"acme": "gold"}, f.values(t, staged))
+		assert.Equal(t, 1, f.requests(t, staged))
+		resend := f.liveJob(t)
+		require.NotNil(t, resend)
+		assert.Equal(t, id26("FR-SPV"), resend.ID)
+		assert.Equal(t, model.FoundryGraphJobResend, resend.Kind)
+		assert.Equal(t, staged, resend.LoadID)
 	})
 }
