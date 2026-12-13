@@ -240,12 +240,14 @@ function MemberRow({ member }: { member: WorkspaceMember }) {
 }
 
 function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
-  const { id, notify } = useWorkspace(),
+  const { id, notify, role: viewer } = useWorkspace(),
     qc = useQueryClient();
   const [pending, setPending] = useState(false);
   const email = invitation.email || "Unknown email",
     role = roleOf(invitation),
     at = invitation.timestamps?.createdAt;
+  // Only an owner revokes an invitation that gives owner, as the API says.
+  const revocable = role !== "owner" || viewer === "owner";
   return (
     <li className="wk-member">
       <span className="hf-avatar" aria-hidden>
@@ -258,29 +260,31 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
           {at ? ` · Added ${formatDate(at, false)}` : ""}
         </small>
       </div>
-      <Button
-        size="sm"
-        variant="ghost"
-        pending={pending}
-        aria-label={`Revoke ${email}`}
-        onClick={async () => {
-          setPending(true);
-          try {
-            await api(
-              `${ws(id)}/invitations/${encodeURIComponent(invitation.id)}`,
-              undefined,
-              "DELETE",
-            );
-            await qc.invalidateQueries({ queryKey: [id, "invitations"] });
-            notify(`${email} no longer gets a role.`);
-          } catch (err) {
-            notify((err as Error).message, true);
-            setPending(false);
-          }
-        }}
-      >
-        Revoke
-      </Button>
+      {revocable && (
+        <Button
+          size="sm"
+          variant="ghost"
+          pending={pending}
+          aria-label={`Revoke ${email}`}
+          onClick={async () => {
+            setPending(true);
+            try {
+              await api(
+                `${ws(id)}/invitations/${encodeURIComponent(invitation.id)}`,
+                undefined,
+                "DELETE",
+              );
+              await qc.invalidateQueries({ queryKey: [id, "invitations"] });
+              notify(`${email} no longer gets a role.`);
+            } catch (err) {
+              notify((err as Error).message, true);
+              setPending(false);
+            }
+          }}
+        >
+          Revoke
+        </Button>
+      )}
     </li>
   );
 }

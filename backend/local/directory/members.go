@@ -82,13 +82,14 @@ func (s *Service) ListWorkspaceInvitations(ctx context.Context, req *directoryv1
 }
 
 func (s *Service) RevokeWorkspaceInvitation(ctx context.Context, req *directoryv1.RevokeWorkspaceInvitationRequest) (*emptypb.Empty, error) {
-	if _, err := s.teamCaller(ctx); err != nil {
+	actor, err := s.teamCaller(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if req.GetInvitationId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "invitation_id is required")
 	}
-	if err := teamError(s.store.RevokeInvitation(ctx, req.GetInvitationId()), "revoke invitation"); err != nil {
+	if err := teamError(s.store.RevokeInvitation(ctx, actor, req.GetInvitationId()), "revoke invitation"); err != nil {
 		return nil, err
 	}
 	return &emptypb.Empty{}, nil

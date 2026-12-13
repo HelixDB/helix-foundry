@@ -109,13 +109,19 @@ func (e *NotAllowedError) Error() string { return e.Reason }
 
 const teamMembers = `issuer IS NOT NULL AND removed_at IS NULL`
 
-// SignIn records a sign-in of id and returns its user, as policy says:
-// found by issuer and subject, else by email (a person the identity
-// provider named anew keeps their row); an owner email is an owner, a
-// pending invitation of the email gives its role (and goes), and anyone else
-// new is a member. Email and name are refreshed from id. A removed member
-// signs in again only through a new invitation (or an owner email): else
-// NotAllowedError, as is an email policy doesn't allow.
+// SignIn records a sign-in of who and returns its user, as policy says. A
+// user is their account at the identity provider (issuer and subject): an
+// owner email is an owner, a pending invitation of the email gives its role
+// (and goes), and anyone else new is a member; email and name are refreshed
+// from who. who's email must be one the identity provider verified (signin
+// checks it), since owner emails and invitations give roles by email.
+//
+// A row is never taken over by email: an email a live member's row holds
+// (owner emails included, once their owner has signed in) refuses any other
+// account. Only a removed member's row passes to another account, through a
+// new invitation or an owner email, as a removed member signs in again.
+// Every refusal is a NotAllowedError, as is an email policy doesn't allow,
+// or an email another row already holds.
 func (s *Store) SignIn(ctx context.Context, who Identity, policy TeamPolicy) (User, error) {
 	email := NormalizeEmail(who.Email)
 	if who.Issuer == "" || who.Subject == "" || !validEmail(email) {
@@ -135,6 +141,7 @@ func (s *Store) SignIn(ctx context.Context, who Identity, policy TeamPolicy) (Us
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		u, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE issuer = ? AND subject = ? FOR UPDATE`,
 			who.Issuer, who.Subject))
+		bySubject := err == nil
 		if errors.Is(err, store.ErrNotFound) {
 			u, err = scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE email = ? FOR UPDATE`, email))
 		}
@@ -142,11 +149,33 @@ func (s *Store) SignIn(ctx context.Context, who Identity, policy TeamPolicy) (Us
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("find user: %w", err)
 		}
+		if bySubject && u.Email != email {
+			// The identity provider gives this account another email: refused
+			// while another row holds it, as the email is unique.
+			var other string
+			err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ? AND id <> ? FOR UPDATE`, email, u.ID).Scan(&other)
+			if err == nil {
+				return &NotAllowedError{Reason: "your identity provider now gives you the email " + email +
+					", which another account in this Foundry already has; ask your identity provider's admin to check your email"}
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("find email: %w", err)
+			}
+		}
 		var inviteID, inviteRole string
 		err = tx.QueryRowContext(ctx, `SELECT id, role FROM foundry_local_invitations WHERE email = ? FOR UPDATE`, email).Scan(&inviteID, &inviteRole)
 		invited := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("find invitation: %w", err)
+		}
+		if found && !bySubject {
+			// Another account's row holds this email. A live member's is
+			// theirs, and the standalone owner's is no team member's: refused.
+			// A removed member's falls to the rule below.
+			if u.Issuer == "" || u.RemovedAt == nil {
+				return &NotAllowedError{Reason: email + " already signs in to this Foundry with another account at your identity provider; " +
+					"ask an owner or admin to remove that member first"}
+			}
 		}
 		role := RoleMember
 		switch {
@@ -154,9 +183,9 @@ func (s *Store) SignIn(ctx context.Context, who Identity, policy TeamPolicy) (Us
 			role = RoleOwner
 		case invited:
 			role = Role(inviteRole)
-		case found && u.RemovedAt == nil && u.Issuer != "":
+		case found && u.RemovedAt == nil:
 			role = u.Role
-		case found && u.RemovedAt != nil:
+		case found:
 			return &NotAllowedError{Reason: "you were removed from this Foundry; ask an owner or admin to add you again"}
 		}
 		if !role.Valid() {
@@ -332,10 +361,18 @@ func checkChange(ctx context.Context, tx *sql.Tx, actor, target User, role Role,
 	return nil
 }
 
-// SetRole changes a member's role as actorID, by checkChange's rules.
+// errOwnRole refuses a change of one's own role: another owner or admin
+// makes it.
+var errOwnRole = status.Error(codes.FailedPrecondition, "you can't change your own role; ask another owner or admin")
+
+// SetRole changes a member's role as actorID, by checkChange's rules. Nobody
+// changes their own.
 func (s *Store) SetRole(ctx context.Context, actorID, userID string, role Role, policy TeamPolicy) (User, error) {
 	if !role.Valid() {
 		return User{}, status.Error(codes.InvalidArgument, "role must be owner, admin or member")
+	}
+	if actorID == userID {
+		return User{}, errOwnRole
 	}
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		actor, err := lockMember(ctx, tx, actorID)
@@ -400,8 +437,9 @@ type Invitation struct {
 
 // Invite gives email role as actorID: at once to the member who has it, else
 // at that person's first sign-in (inviting again changes the role). Only an
-// owner gives owner; an owner set by the install, or an email the policy
-// doesn't allow, is refused.
+// owner gives owner or changes an owner's invitation; nobody invites
+// themselves; an owner set by the install, or an email the policy doesn't
+// allow, is refused.
 func (s *Store) Invite(ctx context.Context, actorID, email string, role Role, policy TeamPolicy) error {
 	email = NormalizeEmail(email)
 	switch {
@@ -425,6 +463,9 @@ func (s *Store) Invite(ctx context.Context, actorID, email string, role Role, po
 		member, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE email = ? AND `+teamMembers+` FOR UPDATE`, email))
 		switch {
 		case err == nil:
+			if member.ID == actor.ID {
+				return errOwnRole
+			}
 			if member.Role == role {
 				return nil
 			}
@@ -435,6 +476,14 @@ func (s *Store) Invite(ctx context.Context, actorID, email string, role Role, po
 			return err
 		case !errors.Is(err, store.ErrNotFound):
 			return fmt.Errorf("find member: %w", err)
+		}
+		var pending string
+		err = tx.QueryRowContext(ctx, `SELECT role FROM foundry_local_invitations WHERE email = ? FOR UPDATE`, email).Scan(&pending)
+		switch {
+		case err == nil && Role(pending) == RoleOwner && actor.Role != RoleOwner:
+			return errOwnerInvitation
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("find invitation: %w", err)
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO foundry_local_invitations (id, email, role, created_by) VALUES (?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE role = VALUES(role), created_by = VALUES(created_by)`, id.New(), email, string(role), actorID)
@@ -463,14 +512,30 @@ ORDER BY created_at DESC, id DESC`)
 	return out, rows.Err()
 }
 
-// RevokeInvitation deletes a pending invitation; NotFound when there is none.
-func (s *Store) RevokeInvitation(ctx context.Context, invitationID string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM foundry_local_invitations WHERE id = ?`, invitationID)
-	if err != nil {
+// errOwnerInvitation refuses an admin changing or revoking an invitation
+// that gives owner.
+var errOwnerInvitation = status.Error(codes.PermissionDenied, "only an owner can change or revoke an owner's invitation")
+
+// RevokeInvitation deletes a pending invitation as actorID: an owner or an
+// admin, and only an owner an invitation that gives owner. NotFound when
+// there is none.
+func (s *Store) RevokeInvitation(ctx context.Context, actorID, invitationID string) error {
+	return inTx(ctx, s.db, func(tx *sql.Tx) error {
+		actor, err := lockMember(ctx, tx, actorID)
+		if err != nil || actor.Role != RoleOwner && actor.Role != RoleAdmin {
+			return status.Error(codes.PermissionDenied, "only owners and admins manage members")
+		}
+		var role string
+		err = tx.QueryRowContext(ctx, `SELECT role FROM foundry_local_invitations WHERE id = ? FOR UPDATE`, invitationID).Scan(&role)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return status.Error(codes.NotFound, "invitation not found")
+		case err != nil:
+			return fmt.Errorf("find invitation: %w", err)
+		case Role(role) == RoleOwner && actor.Role != RoleOwner:
+			return errOwnerInvitation
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM foundry_local_invitations WHERE id = ?`, invitationID)
 		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return status.Error(codes.NotFound, "invitation not found")
-	}
-	return nil
+	})
 }

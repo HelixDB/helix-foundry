@@ -158,6 +158,18 @@ test("owners and admins manage the install's people", async ({ page }) => {
   const waiting = page.getByRole("list", { name: "Waiting to sign in" });
   await expect(waiting).toContainText("grace@example.com");
   await expect(waiting).toContainText("Admin once they sign in");
+  // And an owner: only an owner revokes that.
+  await page.getByRole("button", { name: "Add people" }).click();
+  await add.getByLabel("Email").fill("katherine@example.com");
+  await add.getByRole("combobox", { name: "Role" }).click();
+  await page.getByRole("option", { name: "Owner" }).click();
+  await add.getByRole("button", { name: "Add" }).click();
+  await expect(
+    page.getByText("katherine@example.com gets the Owner role."),
+  ).toBeVisible();
+  await expect(
+    waiting.getByRole("button", { name: "Revoke katherine@example.com" }),
+  ).toBeVisible();
 
   // Change a role.
   await page.getByRole("combobox", { name: "Role of Alan Turing" }).click();
@@ -185,8 +197,10 @@ test("owners and admins manage the install's people", async ({ page }) => {
   await expect(
     page.getByRole("combobox", { name: "Role of Alan Turing" }),
   ).toBeVisible();
+  // Nor revokes an owner's invitation.
+  await expect(waiting).toContainText("katherine@example.com");
   await expect(
-    page.getByRole("list", { name: "Waiting to sign in" }),
+    waiting.getByRole("button", { name: "Revoke katherine@example.com" }),
   ).toHaveCount(0);
 
   // Eve was removed: she can't sign in again until added back.

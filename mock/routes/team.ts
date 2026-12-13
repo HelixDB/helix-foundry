@@ -413,6 +413,13 @@ function mayChange(
   return null;
 }
 
+/** An admin changing or revoking an invitation that gives owner, refused. */
+const ownerInvitation = () =>
+  fail(
+    "PERMISSION_DENIED",
+    "only an owner can change or revoke an owner's invitation",
+  );
+
 /** POST .../members:invite in a team install: a role given to an email. */
 export function teamInvite(
   caller: Membership,
@@ -444,6 +451,8 @@ export function teamInvite(
   const pending = invitations.find(
     (i) => i.workspaceId === caller.workspaceId && i.email === email,
   );
+  if (pending?.role === OWNER && caller.role !== OWNER)
+    return ownerInvitation();
   if (pending) pending.role = body.role;
   else
     invitations.push({
@@ -497,6 +506,8 @@ export const teamRoutes: MockRoute[] = [
         (x) => x.id === params.invitationId && x.workspaceId === m.workspaceId,
       );
       if (i < 0) return fail("NOT_FOUND", "invitation not found");
+      if (invitations[i]!.role === OWNER && m.role !== OWNER)
+        return ownerInvitation();
       invitations.splice(i, 1);
       return ok({});
     },

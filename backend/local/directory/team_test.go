@@ -3,6 +3,7 @@ package directory_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,22 +74,62 @@ func TestSignIn(t *testing.T) {
 	if again.ID != bob.ID || again.Email != "robert@acme.com" || again.DisplayName != "Robert" || again.Role != directory.RoleMember {
 		t.Fatalf("bob again = %+v", again)
 	}
-	// The identity provider named a person anew: their email keeps their row.
-	moved := signIn(t, st, "sub-robert-2", "robert@acme.com", "Robert")
-	if moved.ID != bob.ID || moved.Subject != "sub-robert-2" {
-		t.Fatalf("moved = %+v", moved)
-	}
 	// Outside the domains, without an email, or no email at all: refused.
 	for _, who := range []directory.Identity{
 		{Issuer: issuer, Subject: "eve", Email: "eve@evil.com"},
 		{Issuer: issuer, Subject: "nobody", Email: ""},
 		{Issuer: issuer, Subject: "two", Email: "a@acme.com, b@acme.com"},
 	} {
-		_, err := st.SignIn(context.Background(), who, policy)
-		var refused *directory.NotAllowedError
-		if !errors.As(err, &refused) {
-			t.Errorf("%+v: err = %v, want NotAllowedError", who, err)
-		}
+		wantRefused(t, st, who, "")
+	}
+}
+
+// wantRefused signs who in and wants a NotAllowedError saying says.
+func wantRefused(t *testing.T, st *directory.Store, who directory.Identity, says string) {
+	t.Helper()
+	_, err := st.SignIn(context.Background(), who, policy)
+	var refused *directory.NotAllowedError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), says) {
+		t.Errorf("%+v: err = %v, want NotAllowedError saying %q", who, err, says)
+	}
+}
+
+// Another account never takes a row over by its email: not a member's, not
+// an owner's (an owner email binds to the first account that signs in with
+// it), and an email change that runs into another row is refused, not a
+// failure. Only a removed member's row passes on, through an invitation.
+func TestSignInKeepsAccountsApart(t *testing.T) {
+	st := teamDB(t)
+	ctx := context.Background()
+	ada := signIn(t, st, "sub-ada", "ada@acme.com", "Ada")
+	bob := signIn(t, st, "sub-bob", "bob@acme.com", "Bob")
+
+	wantRefused(t, st, directory.Identity{Issuer: issuer, Subject: "mallory", Email: "ada@acme.com"}, "another account")
+	wantRefused(t, st, directory.Identity{Issuer: issuer, Subject: "mallory", Email: "bob@acme.com"}, "another account")
+	wantRefused(t, st, directory.Identity{Issuer: "https://other.example", Subject: "sub-ada", Email: "ada@acme.com"}, "another account")
+	if u, _ := st.User(ctx, ada.ID); u.Subject != "sub-ada" || u.Role != directory.RoleOwner {
+		t.Fatalf("ada = %+v", u)
+	}
+	if u, _ := st.User(ctx, bob.ID); u.Subject != "sub-bob" {
+		t.Fatalf("bob = %+v", u)
+	}
+
+	// Bob's identity provider gives him Ada's email: refused, and his row stays.
+	wantRefused(t, st, directory.Identity{Issuer: issuer, Subject: "sub-bob", Email: "ada@acme.com"}, "another account in this Foundry")
+	if u, _ := st.User(ctx, bob.ID); u.Email != "bob@acme.com" {
+		t.Fatalf("bob = %+v", u)
+	}
+
+	// Removed, Bob's row passes to another account only through an invitation.
+	if err := st.RemoveMember(ctx, ada.ID, bob.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	wantRefused(t, st, directory.Identity{Issuer: issuer, Subject: "sub-bob-2", Email: "bob@acme.com"}, "removed")
+	if err := st.Invite(ctx, ada.ID, "bob@acme.com", directory.RoleMember, policy); err != nil {
+		t.Fatal(err)
+	}
+	if back := signIn(t, st, "sub-bob-2", "bob@acme.com", "Bob"); back.ID != bob.ID || back.Subject != "sub-bob-2" || back.RemovedAt != nil {
+		t.Fatalf("bob back = %+v", back)
 	}
 }
 
@@ -145,10 +186,34 @@ func TestInvitations(t *testing.T) {
 	if len(invitations) != 1 {
 		t.Fatalf("invitations = %+v", invitations)
 	}
-	if err := st.RevokeInvitation(ctx, invitations[0].ID); err != nil {
+	wantCode(t, st.RevokeInvitation(ctx, bob.ID, invitations[0].ID), codes.PermissionDenied, "owners and admins")
+	if err := st.RevokeInvitation(ctx, carol.ID, invitations[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, st.RevokeInvitation(ctx, invitations[0].ID), codes.NotFound, "invitation")
+	wantCode(t, st.RevokeInvitation(ctx, carol.ID, invitations[0].ID), codes.NotFound, "invitation")
+
+	// Nobody invites themselves.
+	wantCode(t, st.Invite(ctx, carol.ID, "carol@acme.com", directory.RoleMember, policy), codes.FailedPrecondition, "your own role")
+
+	// An owner's invitation is an owner's to change or revoke: an admin
+	// neither overwrites it nor revokes it.
+	if err := st.Invite(ctx, ada.ID, "erin@acme.com", directory.RoleOwner, policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []directory.Role{directory.RoleAdmin, directory.RoleMember} {
+		wantCode(t, st.Invite(ctx, carol.ID, "erin@acme.com", role, policy), codes.PermissionDenied, "owner's invitation")
+	}
+	invitations, _ = st.ListInvitations(ctx)
+	if len(invitations) != 1 || invitations[0].Role != directory.RoleOwner {
+		t.Fatalf("invitations = %+v", invitations)
+	}
+	wantCode(t, st.RevokeInvitation(ctx, carol.ID, invitations[0].ID), codes.PermissionDenied, "owner's invitation")
+	if err := st.Invite(ctx, ada.ID, "erin@acme.com", directory.RoleAdmin, policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeInvitation(ctx, carol.ID, invitations[0].ID); err != nil {
+		t.Fatalf("an admin revokes an admin's invitation: %v", err)
+	}
 }
 
 func TestRolesAndRemoval(t *testing.T) {
@@ -158,14 +223,19 @@ func TestRolesAndRemoval(t *testing.T) {
 	bob := signIn(t, st, "sub-bob", "bob@acme.com", "Bob")
 	carol := signIn(t, st, "sub-carol", "carol@acme.com", "Carol")
 
-	// Ada, an owner set by the install, stays one.
+	// Nobody changes their own role; Ada, an owner set by the install, stays
+	// one whoever asks.
 	_, err := st.SetRole(ctx, ada.ID, ada.ID, directory.RoleMember, policy)
-	wantCode(t, err, codes.FailedPrecondition, "owner set by the install")
+	wantCode(t, err, codes.FailedPrecondition, "your own role")
 	// Bob made an owner, then the last owner rule: two owners, so Bob may go
 	// back to member.
 	if _, err := st.SetRole(ctx, ada.ID, bob.ID, directory.RoleOwner, policy); err != nil {
 		t.Fatal(err)
 	}
+	_, err = st.SetRole(ctx, bob.ID, ada.ID, directory.RoleMember, policy)
+	wantCode(t, err, codes.FailedPrecondition, "owner set by the install")
+	_, err = st.SetRole(ctx, bob.ID, bob.ID, directory.RoleAdmin, policy)
+	wantCode(t, err, codes.FailedPrecondition, "your own role")
 	if u, err := st.SetRole(ctx, ada.ID, bob.ID, directory.RoleAdmin, policy); err != nil || u.Role != directory.RoleAdmin {
 		t.Fatalf("bob = %+v, %v", u, err)
 	}
@@ -214,7 +284,8 @@ func TestRolesAndRemoval(t *testing.T) {
 	}
 }
 
-// The last owner stays one.
+// The last owner stays one: nobody changes their own role, and only an
+// owner changes an owner's.
 func TestLastOwner(t *testing.T) {
 	st := teamDB(t)
 	ctx := context.Background()
@@ -229,7 +300,16 @@ func TestLastOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = st.SetRole(ctx, first.ID, first.ID, directory.RoleAdmin, loose)
-	wantCode(t, err, codes.FailedPrecondition, "needs an owner")
+	wantCode(t, err, codes.FailedPrecondition, "your own role")
+	second, err := st.SignIn(ctx, directory.Identity{Issuer: issuer, Subject: "second", Email: "second@acme.com"}, loose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testDB.Exec("UPDATE users SET role = 'admin' WHERE id = ?", second.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.SetRole(ctx, second.ID, first.ID, directory.RoleAdmin, loose)
+	wantCode(t, err, codes.PermissionDenied, "only an owner")
 }
 
 func TestSessions(t *testing.T) {
