@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +116,50 @@ func TestAnswerViewReadsOutputsTheAgentDoesNot(t *testing.T) {
 				assert.NotContains(t, agent, "ask_url")
 			}
 		})
+	}
+}
+
+// get_question with include_outputs gives the agent the outputs its visuals show, as recorded, in
+// visual_outputs, and then only there: the view reads them from it, not _meta; ask, and get_question
+// without it, never do (TestAnswerViewReadsOutputsTheAgentDoesNot).
+func TestGetQuestionIncludesOutputsWhenAsked(t *testing.T) {
+	question := &foundryv1.FoundryQuestion{Id: "question-1", ThreadId: "thread-1", LoadId: "load-1", Question: "How many are paid?",
+		Status: "answered", ResultJson: visualAnswer}
+	session := questionSession(t, &Service{Foundry: &questionBackend{question: question}})
+	for _, c := range []struct {
+		args map[string]any
+		want any
+	}{
+		{map[string]any{"include_outputs": true}, map[string]any{"e2": map[string]any{"kind": "count", "count": "shown-output"}}},
+		{map[string]any{"include_outputs": false}, nil},
+		{map[string]any{}, nil},
+	} {
+		args := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "question_id": "question-1"}
+		maps.Copy(args, c.args)
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: toolFoundryGetQuestion, Arguments: args})
+		require.NoError(t, err)
+		require.False(t, result.IsError, result.Content)
+		structured, err := json.Marshal(result.StructuredContent)
+		require.NoError(t, err)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(structured, &out))
+		assert.Equal(t, c.want, out["visual_outputs"], c.args)
+		assert.NotContains(t, string(structured), "hidden-output", "an output no visual shows is never sent")
+		text := result.Content[len(result.Content)-1].(*mcp.TextContent).Text
+		assert.Equal(t, c.want != nil, strings.Contains(text, "shown-output"), "content says what structuredContent does")
+		// The view reads visual_outputs when they are sent, so _meta doesn't repeat them.
+		view, err := json.Marshal(result.Meta[appMetaKey])
+		require.NoError(t, err)
+		assert.Equal(t, c.want == nil, strings.Contains(string(view), "shown-output"), "_meta carries the outputs only without visual_outputs")
+	}
+
+	// ask takes no include_outputs.
+	tools, err := session.ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	for _, tool := range tools.Tools {
+		schema, err := json.Marshal(tool.InputSchema)
+		require.NoError(t, err)
+		assert.Equal(t, tool.Name == toolFoundryGetQuestion, strings.Contains(string(schema), "include_outputs"), tool.Name)
 	}
 }
 

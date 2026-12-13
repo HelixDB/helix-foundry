@@ -146,7 +146,7 @@ func (b *readsBackend) GetFoundryDocumentContent(_ context.Context, r *foundryv1
 
 func (b *readsBackend) ListFoundryQuestions(_ context.Context, r *foundryv1.ListFoundryQuestionsRequest, _ ...grpc.CallOption) (*foundryv1.ListFoundryQuestionsResponse, error) {
 	b.saw("ListFoundryQuestions", r)
-	return &foundryv1.ListFoundryQuestionsResponse{Questions: []*foundryv1.FoundryQuestion{{Id: "question-1", Status: "answered"}}}, nil
+	return &foundryv1.ListFoundryQuestionsResponse{Questions: []*foundryv1.FoundryQuestion{{Id: "question-1", Status: "answered", ResultJson: visualAnswer}}}, nil
 }
 
 // readsHost is a host of the read routes: the ontology each request resolved, and its caller from
@@ -292,6 +292,10 @@ func TestHTTPReadRoutes(t *testing.T) {
 		w := h.do(t, "GET", "/v1/ontologies/ontology-1/questions?thread_id=thread-1", "")
 		require.Equal(t, 200, w.Code, w.Body.String())
 		assert.Equal(t, "thread-1", h.backend.last("ListFoundryQuestions").(*foundryv1.ListFoundryQuestionsRequest).GetThreadId())
+		// A list never carries outputs: a page holds many answers of up to 512 KiB each.
+		assert.NotContains(t, w.Body.String(), "visual_outputs")
+		assert.NotContains(t, w.Body.String(), "shown-output")
+		assert.Equal(t, 400, h.do(t, "GET", "/v1/ontologies/ontology-1/questions?include_outputs=true", "").Code)
 	})
 	t.Run("another ontology is not found", func(t *testing.T) {
 		h := readsFixture(t, false, false)

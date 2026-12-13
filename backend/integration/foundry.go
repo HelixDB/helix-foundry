@@ -243,6 +243,15 @@ type AskFoundryInput struct {
 type GetFoundryQuestionInput struct {
 	OntologyInput
 	QuestionID string `json:"question_id" jsonschema:"The question's id, as helix_foundry_ask returned it."`
+	// IncludeOutputs adds visual_outputs: up to 512 KiB, so off unless asked.
+	IncludeOutputs bool `json:"include_outputs,omitempty" jsonschema:"Also return visual_outputs: the rows each of the answer's visuals showed, as recorded when it was answered (up to 512 KiB in all). Off by default, which keeps the answer to a few KB."`
+}
+
+// CancelFoundryQuestionInput names the question to stop: get_question's input without its
+// include_outputs, which a cancel has no use for.
+type CancelFoundryQuestionInput struct {
+	OntologyInput
+	QuestionID string `json:"question_id" jsonschema:"The question's id, as helix_foundry_ask returned it."`
 }
 
 type GetFoundryGenerationInput struct {
@@ -944,12 +953,15 @@ type FoundryQuestionOutput struct {
 	Status string `json:"status"`
 	Done   bool   `json:"done"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
-	Result     any    `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: to see the rows one of the answer's visuals shows, read its query (queries[].query) again with helix_foundry_read_graph, as a query read on the question's load_id."`
+	Result     any    `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: the rows the answer's visuals showed, as recorded when it was answered, are in visual_outputs when helix_foundry_get_question is called with include_outputs. Reading a query (queries[].query) again with helix_foundry_read_graph on the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since: it can differ from what the answer read."`
 	Error      string `json:"error,omitempty"`
 	Attempts   int32  `json:"attempts"`
 	USDMicros  int64  `json:"usd_micros"`
 	CreatedAt  string `json:"created_at"`
 	FinishedAt string `json:"finished_at,omitempty"`
+	// VisualOutputs are the outputs the answer's visuals show, as recorded, only on
+	// get_question with IncludeOutputs: never on ask or in a list (up to 512 KiB a question).
+	VisualOutputs map[string]any `json:"visual_outputs,omitempty" jsonschema:"Untrusted rows each of the answer's visuals showed, by the evidence_id its visual and query name (answer.visuals[].evidence_id, queries[].evidence_id), each the query's output exactly as recorded when the question was answered. Only helix_foundry_get_question with include_outputs returns it; absent otherwise, and for an answer whose visuals recorded no output. An integer past 2^53 comes as a string of its digits."`
 	// view is what ask's and get_question's view reads besides (appView), never the agent.
 	view questionView
 }
@@ -1093,7 +1105,9 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
-		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish.")
+		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish. "+
+			"With include_outputs, also the rows each of its answer's visuals showed, as recorded when it was answered (visual_outputs): "+
+			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.")
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
@@ -1692,7 +1706,7 @@ func (s *Service) AskFoundryQuestion(
 	call.QuestionID = asked.GetQuestion().GetId()
 	question, err := s.WaitForQuestion(ctx, started, &foundryv1.GetFoundryQuestionRequest{
 		WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID, Id: asked.GetQuestion().GetId(),
-	}, asked.GetQuestion())
+	}, asked.GetQuestion(), false)
 	if err != nil {
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
@@ -1719,24 +1733,34 @@ func (s *Service) GetFoundryQuestion(
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
 	call.QuestionID = response.GetQuestion().GetId()
-	question, err := s.WaitForQuestion(ctx, started, req, response.GetQuestion())
+	question, err := s.WaitForQuestion(ctx, started, req, response.GetQuestion(), input.IncludeOutputs)
 	if err != nil {
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
 	out := FoundryQuestion(question)
 	out.view = s.questionView(input.WorkspaceID, input.OntologyID, question)
+	if !input.IncludeOutputs || len(out.view.Outputs) == 0 {
+		return out, 1, nil
+	}
+	out.VisualOutputs = make(map[string]any, len(out.view.Outputs))
+	for id, output := range out.view.Outputs {
+		out.VisualOutputs[id] = UntrustedJSON(string(output))
+	}
+	// The answer view reads them from visual_outputs then, so the result carries them once in
+	// structuredContent (and once in its JSON text), not again in _meta.
+	out.view.Outputs = nil
 	return out, 1, nil
 }
 
 // WaitForQuestion waits for the question to be done, or hands it to a task when the call's client
-// takes tasks.
-func (s *Service) WaitForQuestion(ctx context.Context, started time.Time, req *foundryv1.GetFoundryQuestionRequest, question *foundryv1.FoundryQuestion) (*foundryv1.FoundryQuestion, error) {
+// takes tasks; outputs is whether that task's result carries the visuals' outputs.
+func (s *Service) WaitForQuestion(ctx context.Context, started time.Time, req *foundryv1.GetFoundryQuestionRequest, question *foundryv1.FoundryQuestion, outputs bool) (*foundryv1.FoundryQuestion, error) {
 	return waitOrTask(ctx, s, started, question, func(q *foundryv1.FoundryQuestion) bool { return !QuestionDone(q.GetStatus()) },
 		func(ctx context.Context) (*foundryv1.FoundryQuestion, error) {
 			response, err := s.Foundry.GetFoundryQuestion(ctx, req)
 			return response.GetQuestion(), err
 		},
-		questionTask{req.GetWorkspaceId(), req.GetOntologyId(), req.GetId()},
+		questionTask{req.GetWorkspaceId(), req.GetOntologyId(), req.GetId(), outputs},
 		func(q *foundryv1.FoundryQuestion) string { return "Question " + q.GetStatus() })
 }
 
@@ -2030,7 +2054,7 @@ func (s *Service) ListFoundryQuestions(
 }
 
 func (s *Service) CancelFoundryQuestion(
-	ctx context.Context, identity *Identity, call *Call, input GetFoundryQuestionInput,
+	ctx context.Context, identity *Identity, call *Call, input CancelFoundryQuestionInput,
 ) (FoundryQuestionOutput, int, error) {
 	call.ResourceKind, call.ResourceID = "ontology", input.OntologyID
 	if !ValidIDs([]string{input.WorkspaceID, input.OntologyID, input.QuestionID}) {
@@ -2575,8 +2599,8 @@ func FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
 		CreatedAt: protoTimestamp(q.GetCreatedAt()), FinishedAt: protoTimestamp(q.GetFinishedAt()),
 	}
 	if q.GetResultJson() != "" {
-		// A result's outputs are up to 512 KiB of rows for the website's visuals: an agent
-		// reads a query again instead, so a question stays a few KB of tool output.
+		// A result's outputs are up to 512 KiB of rows for the website's visuals, so a question
+		// stays a few KB of tool output: get_question adds its visuals' outputs only when asked.
 		out.Result = UntrustedJSON(string(ontologyagent.WithoutOutputs(json.RawMessage(q.GetResultJson()))))
 	}
 	return out
