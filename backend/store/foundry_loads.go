@@ -730,10 +730,14 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 // under its lock, as a user's load stops a refresh in createFoundryLoad: the
 // job is cancelled, the load marked deleting (it never becomes current), its
 // People enrichment step cancelled, and a delete job (deleteJobID) queued
-// for the oldest load being deleted, which removes what it wrote. An
-// attempt still running may write until its lease ends, so the delete
-// waits for that. The delete's end queues what the ontology owes, as any
-// job's end does (queueAfterFoundryGraphJob). The current load and version
+// for the oldest load being deleted (this one, or an older one whose end
+// queues this one's), which removes what it wrote. An attempt still running
+// may write until its lease ends, so the delete waits for that and no more:
+// a worker stops its attempt HelixTimeoutSecs before its lease would lapse
+// (renewLease's fence), so its last write has settled by lease_until. The
+// delete's end queues what the ontology owes, as any job's end does
+// (queueAfterFoundryGraphJob). A cancelled refresh load is not owed again:
+// the ontology refreshes at its next sync. The current load and version
 // are left as they are. A load being deleted whose job was cancelled is
 // left as it is, so a second cancel changes nothing; one deleted after its
 // job ended is FoundryLoadDeleting. The current load is

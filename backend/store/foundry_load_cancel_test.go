@@ -80,6 +80,52 @@ func TestFoundryLoadCancel(t *testing.T) {
 		assert.ErrorIs(t, f.db.CancelFoundryLoad(ctx, ws, o, writing, id26("FN-D-gone")), store.ErrNotFound, "a deleted load is gone")
 	})
 
+	// Deletes run oldest load first: with an older load already deleting, the
+	// first delete (the older load's) waits for the cancelled attempt's lease,
+	// and its end queues the cancelled load's.
+	t.Run("deletes an older deleting load first, after the lease", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "CL5")
+		ws, o := f.ontology.WorkspaceID, f.ontology.ID
+		older := f.load(t, "L1")
+		f.loaded(t, "w1")
+		current := f.load(t, "L2")
+		f.loaded(t, "w1")
+		require.NoError(t, f.db.DeleteFoundryLoad(ctx, ws, o, older, id26("FN-D-older")))
+		require.Equal(t, model.FoundryGraphJobDelete, f.liveJob(t).Kind)
+		writing := f.load(t, "L3") // a new load goes before the delete
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, older))
+		f.claimed(t, "w1", writing)
+
+		require.NoError(t, f.db.CancelFoundryLoad(ctx, ws, o, writing, id26("FN-D-cancel")))
+		job, err := f.db.GetFoundryGraphJob(ctx, o, writing)
+		require.NoError(t, err)
+		del := f.liveJob(t)
+		require.NotNil(t, del)
+		assert.Equal(t, id26("FN-D-cancel"), del.ID)
+		assert.Equal(t, older, del.LoadID, "the oldest load being deleted goes first")
+		require.NotNil(t, job.LeaseUntil)
+		assert.False(t, del.NextAttemptAt.Before(*job.LeaseUntil), "it waits for the cancelled attempt's lease")
+		due, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		require.NoError(t, err)
+		assert.Nil(t, due, "nothing is due while the attempt may still write")
+
+		_, err = testDB.Exec(`UPDATE foundry_load_jobs SET next_attempt_at=NOW(6) WHERE id=?`, del.ID)
+		require.NoError(t, err)
+		f.ended(t, "w2", f.claimed(t, "w2", del.ID).ID, model.FoundryGraphJobSucceeded, next("a"))
+		assert.Equal(t, model.FoundryLoadDeleted, f.loadStatus(t, older))
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, writing))
+		second := f.liveJob(t)
+		require.NotNil(t, second, "the first delete's end queues the cancelled load's")
+		assert.Equal(t, model.FoundryGraphJobDelete, second.Kind)
+		assert.Equal(t, writing, second.LoadID)
+
+		f.ended(t, "w2", f.claimed(t, "w2", second.ID).ID, model.FoundryGraphJobSucceeded, next("b"))
+		assert.Equal(t, model.FoundryLoadDeleted, f.loadStatus(t, writing))
+		assert.Equal(t, current, *f.ontologyNow(t).CurrentLoadID)
+		assert.Nil(t, f.liveJob(t))
+	})
+
 	// A load still queued wrote nothing: its delete is due at once.
 	t.Run("cancels a queued load", func(t *testing.T) {
 		ctx := context.Background()
