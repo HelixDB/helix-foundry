@@ -1023,6 +1023,11 @@ func (b *versionBackend) GetOntologyVersion(context.Context, *foundryv1.GetOntol
 	return &foundryv1.OntologyVersionResponse{Version: b.version}, nil
 }
 
+// GetFoundryOntology answers with no current version, so get_version compares with nothing.
+func (b *versionBackend) GetFoundryOntology(context.Context, *foundryv1.GetFoundryOntologyRequest, ...grpc.CallOption) (*foundryv1.FoundryOntologyResponse, error) {
+	return &foundryv1.FoundryOntologyResponse{Ontology: &foundryv1.FoundryOntology{}}, nil
+}
+
 func (b *versionBackend) GetOntologyGeneration(_ context.Context, req *foundryv1.GetOntologyGenerationRequest, _ ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error) {
 	b.generations++
 	if b.generationErr != nil || req.GetId() != b.generation.GetId() {

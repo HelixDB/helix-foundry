@@ -19,6 +19,7 @@ import (
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -398,6 +399,9 @@ type FoundryVersionOutput struct {
 	// The description keeps this schema an object: an any's schema without one marshals as true,
 	// which some clients refuse.
 	Definition any `json:"definition,omitempty" jsonschema:"Untrusted ontology definition, in the shape format names. An agent bundle's questions are the draft's open questions: a question's default is the agent's suggestion, not a decision, so read what the draft does from its files and document_reads. Its left_out lists what the draft left out of the sources it was given, each {what, reason} and, when the agent said, because (helix_foundry_get_version gives its three shapes): what starts with a source's id, then names the field when it is one. A synced table's id is src_ and 16 hex digits, and its entry also has connector_id and table (the version's tables lists every one); a table file's is its document id, which helix_foundry_list_documents names; a document set's is the set's id, which helix_foundry_get_ontology names."`
+	// Changes is how the version differs from the ontology's current version. Only get_version
+	// sets it.
+	Changes *FoundryVersionChangesOutput `json:"changes,omitempty" jsonschema:"How this version differs from the ontology's current version by what each defines: types, each property of a type (Type.prop), links, relations, table mappings, document routes, People enrichment, rules and constraints, added, changed (other than its description) and removed. Before making it current, tell the user what it removes: new loads no longer write those, and making an agent draft current deletes the review decisions on a type or property it removes for good. A renamed item is one removed and one added. Only helix_foundry_get_version returns it; absent for the current version, when nothing is current, when the two are of different formats or either doesn't read, and for a caller who reads part of a load."`
 	// definitionBytes is the size of Definition encoded, for get_version's cap.
 	definitionBytes int
 	// draftStatus is how an agent bundle's own draft ended (its definition's status: done or
@@ -406,6 +410,22 @@ type FoundryVersionOutput struct {
 	// version read without its definition and for a Definition v1.
 	draftStatus string
 	draftUSD    *float64
+}
+
+// FoundryVersionChangesOutput is a version against the current version
+// (ontologyagent.VersionDefinitionChanges), each list in kind order, then by name.
+type FoundryVersionChangesOutput struct {
+	AgainstVersionID string                        `json:"against_version_id" jsonschema:"The current version, which it is compared with."`
+	AgainstVersion   int32                         `json:"against_version" jsonschema:"The current version's number."`
+	Added            []FoundryDefinitionItemOutput `json:"added" jsonschema:"What this version defines and the current version doesn't."`
+	Changed          []FoundryDefinitionItemOutput `json:"changed" jsonschema:"What both define, differently."`
+	Removed          []FoundryDefinitionItemOutput `json:"removed" jsonschema:"What the current version defines and this version doesn't."`
+}
+
+// FoundryDefinitionItemOutput is one thing a version defines.
+type FoundryDefinitionItemOutput struct {
+	Kind string `json:"kind" jsonschema:"type, prop, link, relation, mapping (a table mapping), route (a document route), enrichment (People enrichment), rule or constraint."`
+	Name string `json:"name" jsonschema:"Its name; a prop's is Type.prop."`
 }
 
 // FoundryVersionReadsOutput splits a version's scope by whether an extraction route of its
@@ -500,7 +520,7 @@ type FoundryLoadDocumentsOutput struct {
 	// NotReadByVersion are documents of sets no extraction route of the load's version reads.
 	NotReadByVersion int32 `json:"not_read_by_version" jsonschema:"Documents the load's version does not read: no extraction route names their set. They are stored and their text is searchable, and nothing from them is in the graph. A new version whose goal covers them reads them."`
 	Duplicate        int32 `json:"duplicate" jsonschema:"Documents whose text repeats another document's."`
-	Failed           int32 `json:"failed" jsonschema:"Documents whose extraction failed."`
+	Failed           int32 `json:"failed" jsonschema:"Documents whose extraction failed: unread counts those the model failed; the rest were too large for a load to take in one document, or unreadable, or the database couldn't store what was read. For each one's reason, list the ontology's documents with helix_foundry_list_documents (with its ontology_id): a failed one's extraction.error_message says why, and for too_large that splitting it helps."`
 	Waiting          int32 `json:"waiting" jsonschema:"Documents the load has not extracted yet."`
 	// FactsWritten adds up each document's created and updated facts: not distinct facts.
 	FactsWritten int64 `json:"facts_written" jsonschema:"Fact writes by the documents: each document counts the facts it created and the stored facts it added its evidence to, so a fact two documents state counts twice. It is not the number of distinct facts in the graph."`
@@ -638,15 +658,15 @@ type GetFoundryGenerationOutput struct {
 type FoundryExtractionOutput struct {
 	// Status is extracted, duplicate, failed or out_of_scope (no extraction route names the
 	// document's set, so no model read it).
-	Status      string `json:"status"`
-	DuplicateOf string `json:"duplicate_of,omitempty"`
-	// ErrorCode is too_large, unsupported, model or store, for failed.
-	ErrorCode string `json:"error_code,omitempty"`
-	Retryable bool   `json:"retryable,omitempty"`
-	Sections  int32  `json:"sections"`
-	Entities  int32  `json:"entities"`
-	Facts     int32  `json:"facts"`
-	Values    int32  `json:"values" jsonschema:"Values written: property values it stated that were written as evidence. A value another document or a table row disputes is still counted here: see value_conflicts."`
+	Status       string `json:"status"`
+	DuplicateOf  string `json:"duplicate_of,omitempty"`
+	ErrorCode    string `json:"error_code,omitempty" jsonschema:"For failed: too_large, unsupported, model or store. too_large is more than a load takes in one document, for any of these: its text is past what one read takes; its record and sections, or what the model read from it, are more than one write stores; or it carries more than 10000 decisions people made of one kind, or 50000 in all, such as names they linked anywhere in the ontology, so it depends on the load. The load goes on without it and never retries it; splitting the document into smaller documents helps with each limit. Which limit it passed is not recorded. A PDF whose read failed is recorded with its read's code, and read.error_message says why."`
+	ErrorMessage string `json:"error_message,omitempty" jsonschema:"For failed: why, in a sentence or two, as the site says it: for too_large every limit it may have passed and that splitting helps; for model the model's failure class; for a PDF recorded with its read's code, its read's message; and whether Helix or the next load reads it again. Absent for a code this build doesn't know."`
+	Retryable    bool   `json:"retryable,omitempty"`
+	Sections     int32  `json:"sections"`
+	Entities     int32  `json:"entities"`
+	Facts        int32  `json:"facts"`
+	Values       int32  `json:"values" jsonschema:"Values written: property values it stated that were written as evidence. A value another document or a table row disputes is still counted here: see value_conflicts."`
 	// ValuesHeldBack, ValueConflicts, ValuesLeftOut and EntitiesCreated are the engine's
 	// attribute_reviews, prop_conflicts, attributes_over_entries and created, as of the commit
 	// that first wrote the document into the load: a resend recounts none of them.
@@ -678,7 +698,7 @@ type FoundryFileReadOutput struct {
 	State        string `json:"state" jsonschema:"ready (ontologies can read it: text, or a file whose read succeeded), reading (being read, or waiting to be: a generation started now leaves it out, and a load holding a PDF waits and reads it once the read ends) or failed (it can't be read: error_code and error_message say why, and a load records a failed PDF with the same code; upload a fixed file, or fix a connection's at its source)."`
 	Rows         *int64 `json:"rows,omitempty" jsonschema:"A table file's rows, once read."`
 	Pages        *int32 `json:"pages,omitempty" jsonschema:"A PDF's pages, once read."`
-	ErrorCode    string `json:"error_code,omitempty" jsonschema:"For failed: too_large (past a reading limit, such as a PDF of more than 150 pages or with more than 1 MiB of text) or unsupported (not what its type says, or a PDF that is damaged, encrypted, or scanned with no text layer)."`
+	ErrorCode    string `json:"error_code,omitempty" jsonschema:"For failed: too_large (past a reading limit, such as a PDF of more than 150 pages or with more than 1 MiB of text, or a table file past its size, record, column or nesting limits) or unsupported (not what its type says, or a PDF that is damaged, encrypted, or scanned with no text layer). This is the file's read; a document a load found too large says so in extraction.error_code."`
 	ErrorMessage string `json:"error_message,omitempty" jsonschema:"For failed: why, and what to fix."`
 	Retrying     bool   `json:"retrying,omitempty" jsonschema:"A reading read waiting to run again after a failure that was not the file's."`
 }
@@ -1063,7 +1083,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"each with, when the agent said, because: \"not_assessed\" (it ran out of budget before it looked; a new generation can pick it up), "+
 				"{\"user_asked\": {\"said\": the user's own words}} (the user asked to leave it out) or "+
 				"{\"documents_state\": {\"route\", \"item\"}} (documents already state it through the route extraction.<route>; item is a link or Type.prop), "+
-				"but not the agent's working draft: to act on an answer, or to read what it left out, generate again with that in the goal. A definition past 256 KiB is refused, with its load_refusal."), s.GetFoundryVersion)
+				"but not the agent's working draft: to act on an answer, or to read what it left out, generate again with that in the goal. "+
+				"changes compares it with the current version: what it adds, changes and removes; say what it removes before the user makes it current. A definition past 256 KiB is refused, with its load_refusal."), s.GetFoundryVersion)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetContext,
 			"Learn what a business's Foundry ontology holds before you ask or read it: its schema (each type's properties, key, names and identifiers, and its links, rules and constraints) "+
 				"and example questions it answers, the ones Foundry suggests. "+
@@ -1522,6 +1543,7 @@ func (s *Service) GetFoundryVersion(
 	// A definition already past the cap is refused as it is: its tables aren't read.
 	if version.definitionBytes <= maxFoundryDefinitionBytes {
 		s.nameVersionTables(ctx, identity, input, &version)
+		version.Changes = s.versionChanges(ctx, identity, input, response.GetVersion())
 	}
 	if version.definitionBytes > maxFoundryDefinitionBytes {
 		message := fmt.Sprintf("the definition is %d KiB, past the %d KiB this tool returns", version.definitionBytes>>10, maxFoundryDefinitionBytes>>10)
@@ -2386,6 +2408,59 @@ func FoundryJobProgress(p *foundryv1.FoundryGraphJobProgress) *FoundryJobProgres
 	return &FoundryJobProgressOutput{ChunksDone: p.GetChunksDone(), DocumentsDone: p.GetDocumentsDone(), DocumentsTotal: p.GetDocumentsTotal()}
 }
 
+// versionChanges is how v differs from its ontology's current version, as the caller reads
+// both: nil for a caller who reads part of a load, when v is current or nothing is, when the
+// caller may not read the ontology or the current version can't be read, and when the two
+// can't be compared (ontologyagent.VersionDefinitionChanges).
+func (s *Service) versionChanges(ctx context.Context, identity *Identity, input GetFoundryVersionInput, v *foundryv1.OntologyVersion) *FoundryVersionChangesOutput {
+	// A grantee reads part of a load and makes no version current: it is told nothing more.
+	if v.GetIsCurrent() || identity.IsGrantee != nil && identity.IsGrantee(ctx) {
+		return nil
+	}
+	req := &foundryv1.GetFoundryOntologyRequest{WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID}
+	if s.AuthorizeFoundry(ctx, identity, req, QueryRead, "GetFoundryOntology") != nil {
+		return nil
+	}
+	ontology, err := s.Foundry.GetFoundryOntology(ctx, req)
+	currentID := ontology.GetOntology().GetCurrentVersionId()
+	if err != nil || currentID == "" || currentID == v.GetId() {
+		return nil
+	}
+	current, err := s.Foundry.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID, Id: currentID})
+	if err != nil {
+		return nil
+	}
+	changes, ok := ontologyagent.VersionDefinitionChanges(storedVersion(current.GetVersion()), storedVersion(v))
+	if !ok {
+		return nil
+	}
+	items := func(list []ontologyagent.DefinitionItem) []FoundryDefinitionItemOutput {
+		out := make([]FoundryDefinitionItemOutput, 0, len(list))
+		for _, item := range list {
+			out = append(out, FoundryDefinitionItemOutput{Kind: string(item.Kind), Name: item.Name})
+		}
+		return out
+	}
+	return &FoundryVersionChangesOutput{
+		AgainstVersionID: currentID, AgainstVersion: current.GetVersion().GetVersion(),
+		Added: items(changes.Added), Changed: items(changes.Changed), Removed: items(changes.Removed),
+	}
+}
+
+// storedVersion is v as the store holds it, its definition whole, for what reads a stored
+// version (ontologyagent.VersionDefinitionChanges).
+func storedVersion(v *foundryv1.OntologyVersion) *foundrymodel.OntologyVersion {
+	out := &foundrymodel.OntologyVersion{ID: v.GetId(), Version: int(v.GetVersion()), Format: foundrymodel.OntologyFormatFoundryV1}
+	if v.GetFormat() == foundryv1.OntologyFormat_ONTOLOGY_FORMAT_AGENT_BUNDLE {
+		out.Format = foundrymodel.OntologyFormatAgentBundle
+	}
+	if v.GetDefinition() != nil {
+		// AsMap turns the numbers JSON can't hold into strings, so the definition always encodes.
+		out.Definition, _ = json.Marshal(v.GetDefinition().AsMap())
+	}
+	return out
+}
+
 func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.OntologyVersion, withDefinition bool) FoundryVersionOutput {
 	out := FoundryVersionOutput{
 		ID: v.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "versions", v.GetId()), Version: v.GetVersion(), Format: "foundry_v1", Source: EnumName(v.GetSource().String(), "ONTOLOGY_SOURCE_"),
@@ -2527,6 +2602,68 @@ func FoundryDocumentSet(set *foundryv1.FoundryDocumentSet) FoundryDocumentSetOut
 	return out
 }
 
+// extractionErrorMessages say what each code a failed extraction carries means, as the site's
+// failureText does: the load records the code alone, not which limit a too_large document passed.
+var extractionErrorMessages = map[foundrymodel.FoundryExtractionErrorCode]string{
+	foundrymodel.FoundryExtractionTooLarge: fmt.Sprintf("It is more than a load takes in one document, so the load went on without it and won't retry it: "+
+		"its text is past what one read takes, its sections or what the model read from it are more than one write stores, "+
+		"or it carries more than %d decisions people made of one kind (%d in all), such as names they linked anywhere in the ontology, "+
+		"which depends on the load. Splitting it into smaller documents helps with each.",
+		foundrymodel.FoundryExtractKindDecisionsMax, foundrymodel.FoundryExtractAllDecisionsMax),
+	foundrymodel.FoundryExtractionUnsupported: "Ontologies don't read its format, or its text couldn't be read.",
+	foundrymodel.FoundryExtractionModel:       "The model couldn't read it.",
+	foundrymodel.FoundryExtractionStore:       "The database couldn't store what was read.",
+}
+
+// modelFailureMessages say why the model couldn't read a document, by the few words for its
+// failure class (ai.UnreadReason); any other class is extractionErrorMessages' model sentence.
+var modelFailureMessages = map[string]string{
+	"provider quota":         "The model provider's quota or credit ran out, so the model couldn't read it.",
+	"provider account":       "The model provider refused the account or its model, so the model couldn't read it.",
+	"provider busy":          "The model provider was busy, so the model couldn't read it.",
+	"too long for the model": "It was too long for the model to read.",
+}
+
+// extractionErrorMessage is why a load failed doc's extraction x, in a sentence, and whether a
+// load reads it again, as the site's failureText says it; empty for no code, or one this build
+// doesn't know. A PDF a load failed with its read's code (unsupported, or too_large before its
+// text was read) is its read's: why the read failed, else that a later load reads its text.
+func extractionErrorMessage(x *foundryv1.FoundryExtractionError, doc *foundryv1.FoundryDocument) string {
+	c, read := foundrymodel.FoundryExtractionErrorCode(x.GetCode()), doc.GetRead()
+	pdf := read.GetKind() == foundryv1.FoundryReadKind_FOUNDRY_READ_KIND_PDF ||
+		read.GetKind() == foundryv1.FoundryReadKind_FOUNDRY_READ_KIND_UNSPECIFIED && doc.GetMediaType() == "application/pdf"
+	// A document whose upload didn't complete, or was deleted, has no read to speak of.
+	state := read.GetState()
+	if doc.GetStatus() != "uploaded" {
+		state = foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_UNSPECIFIED
+	}
+	ready := state == foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_READY
+	var why string
+	switch {
+	case pdf && (c == foundrymodel.FoundryExtractionUnsupported || c == foundrymodel.FoundryExtractionTooLarge && !ready):
+		switch state {
+		case foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_FAILED:
+			why = cmp.Or(read.GetError().GetMessage(), "Its text couldn't be read; read.error_code says why.")
+		case foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_READY:
+			why = "Its text wasn't read when this load ran. The next load reads it."
+		default:
+			why = "Foundry couldn't read its text."
+		}
+	case c == foundrymodel.FoundryExtractionModel && x.GetModelFailure() != "":
+		why = cmp.Or(modelFailureMessages[ai.UnreadReason(ontologyagent.ModelFailure(x.GetModelFailure()))], extractionErrorMessages[c])
+	default:
+		why = extractionErrorMessages[c]
+	}
+	if why == "" || !x.GetRetryable() {
+		return why
+	}
+	// A model failure whose class wasn't kept is read again as those Helix reads again on its own.
+	if c == foundrymodel.FoundryExtractionModel && ai.Rereads(ontologyagent.ModelFailure(x.GetModelFailure())) {
+		return why + " Helix tries again on its own."
+	}
+	return why + " The next load tries again."
+}
+
 func FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
 	out := FoundryDocumentOutput{
 		ID: doc.GetId(), Name: doc.GetName(), MediaType: doc.GetMediaType(), SizeBytes: doc.GetSizeBytes(), SHA256: doc.GetSha256(),
@@ -2545,7 +2682,8 @@ func FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
 	}
 	if x := doc.GetExtraction(); x != nil {
 		out.Extraction = &FoundryExtractionOutput{
-			Status: x.GetStatus(), DuplicateOf: x.GetDuplicateOf(), ErrorCode: x.GetError().GetCode(), Retryable: x.GetError().GetRetryable(),
+			Status: x.GetStatus(), DuplicateOf: x.GetDuplicateOf(), ErrorCode: x.GetError().GetCode(),
+			ErrorMessage: extractionErrorMessage(x.GetError(), doc), Retryable: x.GetError().GetRetryable(),
 			Sections: x.GetSections(), Entities: x.GetEntities(), Facts: x.GetFacts(), Values: x.GetAttributes(), Reviews: x.GetReviews(),
 			USDMicros: x.GetUsdMicros(), FinishedAt: protoTimestamp(x.GetFinishedAt()), Carried: x.GetResolvedCarried(),
 			ValuesHeldBack: x.GetAttributeReviews(), ValueConflicts: x.GetPropConflicts(), ValuesLeftOut: x.GetAttributesOverEntries(), EntitiesCreated: x.GetCreated(),

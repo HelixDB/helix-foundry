@@ -294,6 +294,13 @@ function details(
         label: "Event history",
         value: plural(config.google.eventDays || 90, "day"),
       },
+      {
+        label: "Drive folders",
+        value: config.google.driveFolders
+          ? (config.google.driveFolders.folderIds || []).join(", ")
+          : "Every folder",
+        mono: !!config.google.driveFolders,
+      },
     );
   if (config && "github" in config) {
     const g = config.github;

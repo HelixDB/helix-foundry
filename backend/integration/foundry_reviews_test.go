@@ -344,7 +344,7 @@ func TestRemoveReviewDecisionOperation(t *testing.T) {
 	require.Empty(t, refused)
 	assert.Equal(t, confirmationPayloadHash(foundryOperationPrefix+"remove_review_decision", decisionsTarget, []byte(`{"decision_id":"dec-1"}`)), prepared["payload_hash"],
 		"the confirmation binds the id alone")
-	assert.NotContains(t, prepared, "notes")
+	assert.NotContains(t, prepared, "note")
 	assert.Empty(t, b.deletes)
 	// The choice changes under the same id before execute: what is removed is what stands then.
 	b.decisions[0].EntityKey, b.decisions[0].Applied = proto.String("scus_2"), &foundryv1.FoundryDecisionApplied{Status: "pending"}
@@ -404,7 +404,7 @@ func TestPrepareSettleResolveNotes(t *testing.T) {
 	link := settle(map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}})
 	prepared, refused := call(t, session, toolPrepareFoundry, link)
 	require.Empty(t, refused)
-	assert.Equal(t, []any{resolveReachNote}, prepared["notes"])
+	assert.Equal(t, resolveReachNote, prepared["note"])
 	// Both cases, since the payload doesn't say which the review is: a name the load already
 	// links another way is the next load's, and the note never claims otherwise.
 	assert.Contains(t, resolveReachNote, "Where the current load still asks about the name (the review's reason is unresolved, ambiguous, collision or identifier_conflict)")
@@ -426,7 +426,7 @@ func TestPrepareSettleResolveNotes(t *testing.T) {
 		"payload": map[string]any{"review_id": "r-1", "Decision": map[string]any{"Resolve": map[string]any{"Entity_Key": "scus_1"}}}}
 	again, refused := call(t, session, toolPrepareFoundry, miscased)
 	require.Empty(t, refused)
-	assert.Equal(t, []any{resolveReachNote}, again["notes"])
+	assert.Equal(t, resolveReachNote, again["note"])
 	assert.Equal(t, prepared["payload_hash"], again["payload_hash"], "the same change, however its keys are cased")
 
 	// The prepared resolve still runs.
@@ -445,11 +445,11 @@ func TestPrepareSettleResolveNotes(t *testing.T) {
 	} {
 		prepared, refused := call(t, session, toolPrepareFoundry, settle(decision))
 		require.Empty(t, refused, name)
-		assert.NotContains(t, prepared, "notes", name)
+		assert.NotContains(t, prepared, "note", name)
 	}
 	prepared, refused = call(t, session, toolPrepareFoundry, map[string]any{"operation": "set_current_load", "target": decisionsTarget, "payload": map[string]any{"load_id": "load-1"}})
 	require.Empty(t, refused)
-	assert.NotContains(t, prepared, "notes")
+	assert.NotContains(t, prepared, "note")
 
 	// Read as it was sent, whatever its shape: execute's ask shows it before the payload is checked.
 	for name, payload := range map[string]map[string]any{
@@ -461,7 +461,7 @@ func TestPrepareSettleResolveNotes(t *testing.T) {
 		"an empty key":           {"decision": map[string]any{"resolve": map[string]any{"entity_key": ""}}},
 		"a review id of no text": {"review_id": 7, "decision": map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}}},
 	} {
-		assert.Nil(t, foundryOperationNotes("settle_review", payload), name)
+		assert.Empty(t, foundryOperationNote("settle_review", payload), name)
 	}
-	assert.Nil(t, foundryOperationNotes("create_load", map[string]any{"decision": map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}}}))
+	assert.Empty(t, foundryOperationNote("create_load", map[string]any{"decision": map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}}}))
 }

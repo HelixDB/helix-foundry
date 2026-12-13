@@ -69,7 +69,8 @@ var foundryOperationDocs = []foundryOperationDoc{
 			"Ask the user, never answer for them: show each question with its options, the recommended one marked, and let them answer in their own words too. " +
 			"Every blocking question needs an answer unless use_defaults, which answers each question left out with its recommended answer (or leaves it to the agent); " +
 			"questions no one answers take those at the generation's answers_due_at."},
-	{name: "set_current_version", doc: "{version_id, expected_current_version_id}: the current version as you read it, empty when there is none."},
+	{name: "set_current_version", doc: "{version_id, expected_current_version_id}: the current version as you read it, empty when there is none. " +
+		"Its confirmation's note names what the version lacks that the current version defines, which new loads stop writing: tell the user before they run it."},
 	{name: "create_load", doc: "{version_id}."},
 	{name: "set_current_load", doc: "{load_id}."},
 	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version. " +

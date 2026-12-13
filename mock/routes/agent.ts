@@ -95,6 +95,7 @@ import {
   validZone,
   type Weekday,
 } from "../../src/web/areas/automations/model";
+import { definitionChanges } from "../../src/web/areas/ontology/version-changes-model";
 import { automationRoutes, workspaceAutomations } from "./automations";
 import {
   VISUALS,
@@ -1602,6 +1603,10 @@ const currentPlan = (
 ): Plan => {
   const current = currentVersionOf(o.id);
   const number = versionNumber(o.id, versionId);
+  // What it lacks of the current version, as display.go reads both.
+  const was = current && ontologyVersion(o.id, current),
+    next = ontologyVersion(o.id, versionId);
+  const removes = (was && next && definitionChanges(was, next)?.removed) || [];
   return onOntology(
     ws,
     o,
@@ -1612,6 +1617,7 @@ const currentPlan = (
       ontology: ref(o),
       version: vref(o.id, versionId),
       ...(current && { current: vref(o.id, current) }),
+      ...(removes.length > 0 && { removes }),
     },
     `I've prepared making v${number} current for ${o.name}. Run it from the card, and I'll offer to load it next.`,
   );

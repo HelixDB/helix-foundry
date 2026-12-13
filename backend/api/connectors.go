@@ -391,7 +391,7 @@ func (s *Service) signedInSettings(ctx context.Context, kind connector.Kind, cur
 	if widens := widening(kind.Name(), current.Config, settings); widens != "" && actor(ctx).UserID != current.Account.UserID {
 		msg := fmt.Sprintf("Only %s can %s: %s reads with their %s access", s.connectedBy(ctx, current.Account), widens, current.Name,
 			kind.DisplayName())
-		if kind.Name() == "github" {
+		if kind.Name() == "github" || kind.Name() == "google" {
 			msg += ". You can narrow them"
 		}
 		return foundryPrecondition(current.WorkspaceID, "ACCOUNT_OWNER_ONLY", msg)
@@ -404,7 +404,9 @@ func (s *Service) signedInSettings(ctx context.Context, kind connector.Kind, cur
 //   - GitHub: a repository current doesn't name, or none named (every one
 //     it can reach) where current names some;
 //   - PostHog: another project of what the member can see (signed in, it
-//     reads one region only).
+//     reads one region only);
+//   - Google Workspace: a Drive folder current doesn't name, or none named
+//     (every file) where current names some.
 //
 // Every other kind reads all its account can, whatever its settings.
 func widening(kind string, current, settings json.RawMessage) string {
@@ -423,6 +425,23 @@ func widening(kind string, current, settings json.RawMessage) string {
 		}
 		for _, repo := range now.Repos {
 			if !slices.ContainsFunc(was.Repos, func(w string) bool { return strings.EqualFold(w, repo) }) {
+				return widens
+			}
+		}
+	case "google":
+		const widens = "add Drive folders, or read every one"
+		var was, now connector.GoogleSettings
+		if json.Unmarshal(current, &was) != nil || json.Unmarshal(settings, &now) != nil {
+			return widens
+		}
+		switch {
+		case now.Folders == nil && was.Folders != nil:
+			return widens
+		case now.Folders == nil, was.Folders == nil:
+			return ""
+		}
+		for _, id := range now.Folders.IDs {
+			if !slices.Contains(was.Folders.IDs, id) {
 				return widens
 			}
 		}
@@ -656,7 +675,12 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Google:
 		g := k.Google
 		name, secret = "google", strings.TrimSpace(g.GetServiceAccountKey())
-		settings = connector.GoogleSettings{Subject: g.GetSubject(), EventDays: int(g.GetEventDays())}
+		google := connector.GoogleSettings{Subject: g.GetSubject(), EventDays: int(g.GetEventDays())}
+		// Unset reads every file; set, even empty, is a scope, which Prepare checks.
+		if folders := g.GetDriveFolders(); folders != nil {
+			google.Folders = &connector.GoogleFolders{IDs: folders.GetFolderIds()}
+		}
+		settings = google
 	case *foundryv1.ConnectorConfig_Databuddy:
 		d := k.Databuddy
 		name, secret = "databuddy", strings.TrimSpace(d.GetApiKey())
@@ -871,9 +895,11 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if err := json.Unmarshal(settings, &g); err != nil {
 			return nil, err
 		}
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Google{Google: &foundryv1.GoogleWorkspaceConnectorConfig{
-			Subject: g.Subject, EventDays: int32(g.EventDays),
-		}}}, nil
+		out := &foundryv1.GoogleWorkspaceConnectorConfig{Subject: g.Subject, EventDays: int32(g.EventDays)}
+		if g.Folders != nil {
+			out.DriveFolders = &foundryv1.GoogleDriveFolders{FolderIds: g.Folders.IDs}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Google{Google: out}}, nil
 	case "databuddy":
 		var d connector.DatabuddySettings
 		if err := json.Unmarshal(settings, &d); err != nil {

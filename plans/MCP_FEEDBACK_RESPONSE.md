@@ -77,7 +77,7 @@ The three descriptions say what the engine counts: evidence, also when documents
 ### E. A resolve's reach, and removing a decision (problem 5)
 
 - `remove_review_decision {decision_id}`: a new operation through prepare and execute, for owners and admins, over the existing `DeleteFoundryReviewDecision`. Its result says what the current load does with the removal (an approval taken back, a value withdrawn, a reject listed again, a resolve the load already wrote kept, and still applied to documents that load reads later, until a new load). Not offered to Founder: the site removes a decision in one click.
-- Prepare answers `notes` for a resolve that chooses an entity: it links the name in every document of the load that asks about it, and `not_in_data` settles this document alone. The count of those documents is a follow-up: it needs a read at prepare, which hosted's tests assert never happens.
+- Prepare answers a `note` for a resolve that chooses an entity: it links the name in every document of the load that asks about it, and `not_in_data` settles this document alone. The count of those documents is a follow-up: it needs a read at prepare, which hosted's tests assert never happens.
 
 ### H. What agents are told (problems 4, 10, 13)
 

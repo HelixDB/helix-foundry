@@ -15350,6 +15350,19 @@
       },
       "description": "GitHubConnectorSetup is what a GitHub connector that signs in needs from\nthe customer."
     },
+    "v1GoogleDriveFolders": {
+      "type": "object",
+      "properties": {
+        "folderIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Folder ids, as in a folder's link after /folders/ (a shared drive's id\nis its top folder's), 1 to 50; repeats are dropped."
+        }
+      },
+      "description": "GoogleDriveFolders are the Drive folders a Google Workspace connector\nreads the files of. Set, it names at least one: an empty list is refused,\nnever read as every folder."
+    },
     "v1GoogleWorkspaceConnectorConfig": {
       "type": "object",
       "properties": {
@@ -15365,6 +15378,10 @@
           "type": "integer",
           "format": "int32",
           "description": "Days of past calendar events to keep, 1 to 365; 0 is 90."
+        },
+        "driveFolders": {
+          "$ref": "#/definitions/v1GoogleDriveFolders",
+          "description": "The Drive folders whose files are read, with every folder under them;\nunset reads every file the user can open. It scopes the files table and\nthe Docs, transcripts and PDFs made of it, not Calendar or the\nDirectory."
         }
       },
       "description": "GoogleWorkspaceConnectorConfig reads Drive, Calendar and the Directory\nas one Workspace user, through a service account with domain-wide\ndelegation."

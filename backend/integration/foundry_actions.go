@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 
 	"github.com/helixdb/helix-foundry/backend/document"
@@ -179,16 +180,6 @@ type FoundryOperationOutput struct {
 	Result any `json:"result" jsonschema:"Untrusted result: what the operation made or changed: an ontology, sync, generation, version, load, document (with its reads), document set, review decision, the sample's data (add_sample_data: its connector, sync, document set and documents), dashboard, workflow, a workflow's run (run_workflow), or the Assistant's runtime or helper; a delete_dashboard or delete_workflow gives {deleted: true} with its dashboard_id or workflow_id; a remove_review_decision gives {removed: true, decision_id, effect, decision}."`
 }
 
-// PreparedFoundryOutput is a prepared action's confirmation, and what to say of it first.
-type PreparedFoundryOutput struct {
-	ConfirmationID    string `json:"confirmation_id"`
-	ConfirmationToken string `json:"confirmation_token"`
-	PayloadHash       string `json:"payload_hash"`
-	ExpiresAt         string `json:"expires_at"`
-	// Notes are foundryOperationNotes: fixed sentences chosen by the payload's shape.
-	Notes []string `json:"notes,omitempty" jsonschema:"What to tell the person before you execute, beyond the payload: Helix's own sentences, never text from the data. Absent for most actions."`
-}
-
 type CompleteFoundryUploadInput struct {
 	OntologyInput
 	DocumentID    string `json:"document_id" jsonschema:"The document upload_document created."`
@@ -270,11 +261,17 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 			InputSchema: foundryOperationSchema(s, func(op string) bool { return offered(op) && person.Sink.Allows(op) }),
 			Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
 		}, func(ctx context.Context, identity *Identity, call *Call, input FoundryOperationInput) (PreparedForPersonOutput, int, error) {
-			recorded, err := s.prepareForPerson(ctx, identity, call, input, person.Sink)
+			recorded, operation, err := s.prepareForPerson(ctx, identity, call, input, person.Sink)
 			if err != nil {
 				return PreparedForPersonOutput{}, 0, err
 			}
-			return preparedForPerson(recorded), 1, nil
+			out := preparedForPerson(recorded)
+			// A note is for the person before they run it: one that ran at once is past it.
+			_, waiting := recorded.(AwaitingPerson)
+			if noted, ok := operation.(notedOperation); ok && waiting {
+				out.Note = noted.note(ctx, s)
+			}
+			return out, 1, nil
 		})
 		return
 	}
@@ -299,7 +296,7 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 		change := fmt.Sprintf("Run the Helix Foundry action %s on %s?", input.Operation, input.Target)
 		// What prepare told the agent to say, said to the person too: the payload alone
 		// doesn't show how far a resolve reaches.
-		for _, note := range foundryOperationNotes(input.Operation, input.Payload) {
+		if note := foundryOperationNote(input.Operation, input.Payload); note != "" {
 			change += "\n\n" + note
 		}
 		if ask, _ := PersonConfirms(req, ConfirmMessage(change, input.Payload)); ask != nil {
@@ -355,24 +352,33 @@ func FoundryDocumentReads(reads []*foundryv1.FoundryDocumentRead) []FoundryDocum
 
 func (s *Service) PrepareFoundryOperation(
 	ctx context.Context, identity *Identity, call *Call, input FoundryOperationInput,
-) (PreparedFoundryOutput, int, error) {
+) (confirmationOutput, int, error) {
 	call.ResourceKind, call.ResourceID = TargetKind(input.Target), input.Target
 	operation, err := s.ValidateFoundryOperation(ctx, identity, input)
 	if err != nil {
-		return PreparedFoundryOutput{}, 0, err
+		return confirmationOutput{}, 0, err
 	}
 	payloadHash := confirmationPayloadHash(foundryOperationPrefix+input.Operation, input.Target, operation.CanonicalPayload())
 	prepared, err := s.Confirmations.Prepare(ctx, ConfirmationBinding{
 		Operation: foundryOperationPrefix + input.Operation, Target: input.Target, Audience: s.ResourceURI, PayloadHash: payloadHash,
 	})
 	if err != nil {
-		return PreparedFoundryOutput{}, 0, FoundryError(err)
+		return confirmationOutput{}, 0, FoundryError(err)
 	}
-	// The notes are no part of what is confirmed: the hash is the payload's alone.
-	return PreparedFoundryOutput{
+	out := confirmationOutput{
 		ConfirmationID: prepared.ID, ConfirmationToken: prepared.Token, PayloadHash: payloadHash,
-		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano), Notes: foundryOperationNotes(input.Operation, input.Payload),
-	}, 1, nil
+		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano),
+	}
+	if noted, ok := operation.(notedOperation); ok {
+		out.Note = noted.note(ctx, s)
+	}
+	return out, 1, nil
+}
+
+// notedOperation is an operation whose confirmation tells the user something before they run
+// it: read when it is prepared, never when it runs.
+type notedOperation interface {
+	note(ctx context.Context, s *Service) string
 }
 
 // resolveReachNote is what preparing a resolve that chooses an entity says: how far it reaches.
@@ -387,25 +393,32 @@ const resolveReachNote = "A resolve that chooses an entity reaches past this rev
 	"A first name or a short name often means different entities in different documents: say so to the person before you execute. " +
 	"remove_review_decision removes the decision for later loads, but the current load keeps a link it already wrote until a new load."
 
-// foundryOperationNotes are the sentences an agent tells its person before it executes
-// operation with payload, beyond what the payload shows: Helix's own words, chosen by the
-// payload's shape and never read from the data. It makes no call, as prepare makes none of its
-// own. It reads the payload as validating does (the same JSON, whose field names match
-// whatever their case), but without refusing anything: execute's ask is shown before the
-// payload is checked, so a payload validation would refuse just gets no note.
-func foundryOperationNotes(operation string, payload map[string]any) []string {
+// foundryOperationNote is what execute's ask tells the person beyond the payload, as prepare's
+// note does: Helix's own words, chosen by the payload's shape and never read from the data. It
+// makes no call. It reads the payload as validating does (the same JSON, whose field names match
+// whatever their case), but without refusing anything: the ask is shown before the payload is
+// checked, so a payload validation would refuse just gets no note.
+func foundryOperationNote(operation string, payload map[string]any) string {
 	if operation != "settle_review" {
-		return nil
+		return ""
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return nil
+		return ""
 	}
 	var settle SettleReviewPayload
-	if json.Unmarshal(raw, &settle) != nil || settle.Decision.Resolve == nil || settle.Decision.Resolve.EntityKey == "" {
-		return nil
+	if json.Unmarshal(raw, &settle) != nil {
+		return ""
 	}
-	return []string{resolveReachNote}
+	return settle.reachNote()
+}
+
+// reachNote is resolveReachNote for a resolve that chooses an entity, else nothing.
+func (p SettleReviewPayload) reachNote() string {
+	if p.Decision.Resolve == nil || p.Decision.Resolve.EntityKey == "" {
+		return ""
+	}
+	return resolveReachNote
 }
 
 func (s *Service) ExecuteFoundryOperation(
@@ -1146,6 +1159,53 @@ type SetCurrentVersionOperation struct {
 }
 
 func (o SetCurrentVersionOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// maxNotedItems is how many items a note names; the rest it counts.
+const maxNotedItems = 30
+
+// note names what the version lacks that the expected current version defines, which new loads
+// stop writing once it is current, and says when making it current deletes review decisions
+// for good (ontologyagent.DropsDecisions): nothing when nothing is current, when either can't
+// be read or the two can't be compared (ontologyagent.VersionDefinitionChanges), or when it
+// lacks nothing.
+func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string {
+	if o.payload.ExpectedCurrentVersionID == "" || o.payload.ExpectedCurrentVersionID == o.payload.VersionID {
+		return ""
+	}
+	read := func(id string) *foundryv1.OntologyVersion {
+		response, err := s.Foundry.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{
+			WorkspaceId: o.req.GetWorkspaceId(), OntologyId: o.req.GetOntologyId(), Id: id,
+		})
+		if err != nil {
+			return nil
+		}
+		return response.GetVersion()
+	}
+	next, current := read(o.payload.VersionID), read(o.payload.ExpectedCurrentVersionID)
+	if next == nil || current == nil {
+		return ""
+	}
+	stored := storedVersion(next)
+	changes, ok := ontologyagent.VersionDefinitionChanges(storedVersion(current), stored)
+	if !ok || len(changes.Removed) == 0 {
+		return ""
+	}
+	removed := changes.Removed
+	things, them := "1 thing", "it"
+	if len(removed) > 1 {
+		things, them = fmt.Sprintf("%d things", len(removed)), "them"
+	}
+	decisions := ""
+	if ontologyagent.DropsDecisions(stored.Format, removed) {
+		decisions = fmt.Sprintf("Review decisions about the types and properties it lacks are deleted, and making version %d current again doesn't bring them back. ",
+			current.GetVersion())
+	}
+	return fmt.Sprintf("Version %d lacks %s that version %d, the current version, defines: %s. "+
+		"Once it is current, new loads no longer write %s. %sTell the user before they run it; to keep %s, keep version %d current "+
+		"(a new generation builds on the current version).",
+		next.GetVersion(), things, current.GetVersion(), ontologyagent.ItemsInWords(removed, maxNotedItems), them, decisions, them, current.GetVersion())
+}
+
 func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SetCurrentOntologyVersion(ctx, o.req)
 	if err != nil {
@@ -1411,6 +1471,10 @@ type SettleReviewOperation struct {
 }
 
 func (o SettleReviewOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// note says how far a resolve that chooses an entity reaches. It reads nothing: hosted's tests
+// assert a settle's prepare makes no call.
+func (o SettleReviewOperation) note(context.Context, *Service) string { return o.payload.reachNote() }
 func (o SettleReviewOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SettleFoundryReview(ctx, o.Req)
 	if err != nil {

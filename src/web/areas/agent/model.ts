@@ -22,6 +22,7 @@ import type {
   AgentStopReason,
   AgentHelperRuntime,
   AgentRuntime,
+  DefinitionItem,
   FoundryAgentHost,
   FoundryAgentRuntime,
   FoundryAgentTurn,
@@ -44,6 +45,10 @@ import { BLOCKING } from "../reviews/queue";
 import { entityId } from "../explore/model";
 import { LOAD_LIMITS } from "../ontology/model";
 import { ontologyPaths } from "../ontology/paths";
+import {
+  DEFINITION_KINDS,
+  itemsInWords,
+} from "../ontology/version-changes-model";
 import { workspacePaths } from "../workspace/paths";
 
 export type { AgentOperation };
@@ -1243,6 +1248,12 @@ function connectorRef(x: unknown): AgentConnectorRef | undefined {
       }
     : r;
 }
+function definitionItem(x: unknown): DefinitionItem | undefined {
+  if (!isRecord(x)) return undefined;
+  const kind = DEFINITION_KINDS.find((k) => k.kind === x.kind)?.kind,
+    name = str(x.name);
+  return kind && name ? { kind, name } : undefined;
+}
 function versionRef(x: unknown): AgentVersionRef | undefined {
   if (!isRecord(x)) return undefined;
   const id = ids(x.id),
@@ -1481,9 +1492,16 @@ const DISPLAYS: {
   set_current_version: (d) => {
     const ontology = ref(d.ontology),
       version = versionRef(d.version),
-      current = d.current === undefined ? null : versionRef(d.current);
-    if (!ontology || !version || current === undefined) return undefined;
-    return { ontology, version, ...opt("current", current ?? undefined) };
+      current = d.current === undefined ? null : versionRef(d.current),
+      removes = d.removes === undefined ? [] : list(d.removes, definitionItem);
+    if (!ontology || !version || current === undefined || !removes)
+      return undefined;
+    return {
+      ontology,
+      version,
+      ...opt("current", current ?? undefined),
+      ...opt("removes", removes.length ? removes : undefined),
+    };
   },
   create_load: (d) => {
     const ontology = ref(d.ontology),
@@ -1720,6 +1738,9 @@ export type CardView = {
 const nameOf = (r: AgentRef) => r.name || r.id;
 const quoted = (r: AgentRef) => (r.name ? `“${r.name}”` : r.id);
 const vN = (v: AgentVersionRef) => (v.number ? `v${v.number}` : "a version");
+// How many items a set_current_version card names of what the version
+// drops; the rest it counts, as Slack's card (removedOnCard) does.
+const REMOVED_ON_CARD = 12;
 const listOf = (rs: AgentRef[]) => rs.map(nameOf).join(", ");
 // As the payload names them (generate_ontology's event_sources mode).
 const MODES: Record<string, string> = {
@@ -1922,17 +1943,27 @@ const VIEWS: {
     run: "Generate",
     target: nameOf(d.ontology),
   }),
-  set_current_version: (d) => ({
-    title: `Make ${vN(d.version)} current for ${quoted(d.ontology)}`,
-    facts: [
-      { label: "Ontology", value: nameOf(d.ontology) },
-      { label: "Version", value: vN(d.version) },
-      { label: "Current now", value: d.current ? vN(d.current) : "None yet" },
-    ],
-    does: "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped.",
-    run: "Make current",
-    target: nameOf(d.ontology),
-  }),
+  set_current_version: (d) => {
+    const n = d.removes?.length ?? 0;
+    return {
+      title: `Make ${vN(d.version)} current for ${quoted(d.ontology)}`,
+      facts: [
+        { label: "Ontology", value: nameOf(d.ontology) },
+        { label: "Version", value: vN(d.version) },
+        { label: "Current now", value: d.current ? vN(d.current) : "None yet" },
+      ],
+      does: "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped.",
+      // What it lacks of the current version, as Slack's card words it.
+      ...opt(
+        "caution",
+        n
+          ? `It lacks ${n === 1 ? "1 thing" : `${n} things`} ${d.current ? vN(d.current) : "the current version"} defines, and new loads stop writing ${n === 1 ? "it" : "them"}: ${itemsInWords(d.removes ?? [], REMOVED_ON_CARD)}.`
+          : undefined,
+      ),
+      run: "Make current",
+      target: nameOf(d.ontology),
+    };
+  },
   create_load: (d) => ({
     title: `Load ${vN(d.version)} of ${quoted(d.ontology)}`,
     facts: [

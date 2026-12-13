@@ -280,6 +280,20 @@ message GoogleWorkspaceConnectorConfig {
   string subject = 2;
   // Days of past calendar events to keep, 1 to 365; 0 is 90.
   int32 event_days = 3;
+  // The Drive folders whose files are read, with every folder under them;
+  // unset reads every file the user can open. It scopes the files table and
+  // the Docs, transcripts and PDFs made of it, not Calendar or the
+  // Directory.
+  GoogleDriveFolders drive_folders = 4;
+}
+
+// GoogleDriveFolders are the Drive folders a Google Workspace connector
+// reads the files of. Set, it names at least one: an empty list is refused,
+// never read as every folder.
+message GoogleDriveFolders {
+  // Folder ids, as in a folder's link after /folders/ (a shared drive's id
+  // is its top folder's), 1 to 50; repeats are dropped.
+  repeated string folder_ids = 1;
 }
 
 // DatabuddyConnectorConfig reads a Databuddy organization's web analytics:

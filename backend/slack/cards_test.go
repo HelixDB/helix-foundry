@@ -12,6 +12,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/slack"
 )
 
@@ -58,6 +59,9 @@ var cardsOf = map[string][]any{
 	"set_current_version": {
 		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2},
 		agent.SetCurrentVersionDisplay{Ontology: unnamed, Version: agent.VersionRef{ID: "ver_x"}},
+		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2, Removes: []ontologyagent.DefinitionItem{
+			{Kind: ontologyagent.KindType, Name: "Shipment"}, {Kind: ontologyagent.KindProp, Name: "Person.country"}, {Kind: ontologyagent.KindEnrichment, Name: "people"}}},
+		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2, Removes: removedMany()},
 	},
 	"create_load": {agent.CreateLoadDisplay{Ontology: sales, Version: v3}},
 	"set_current_load": {
@@ -139,6 +143,15 @@ var cardsOf = map[string][]any{
 		agent.AssistantHelperDisplay{Host: agent.Ref{ID: "host_1", Name: "Ada's laptop"}, Runtimes: []string{"claude_code", "codex"}, Online: true},
 		agent.AssistantHelperDisplay{Host: agent.Ref{ID: "host_2"}, Runtimes: []string{}},
 	},
+}
+
+// removedMany is more than a card names: 14 rules.
+func removedMany() []ontologyagent.DefinitionItem {
+	out := make([]ontologyagent.DefinitionItem, 0, 14)
+	for i := range 14 {
+		out = append(out, ontologyagent.DefinitionItem{Kind: ontologyagent.KindRule, Name: fmt.Sprintf("r%02d", i)})
+	}
+	return out
 }
 
 // settle is a resolve review of "globex" in msa.md, decided as d.
