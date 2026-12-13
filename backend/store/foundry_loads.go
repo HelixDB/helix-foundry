@@ -507,9 +507,9 @@ WHERE l.id=? AND l.ontology_id=?`, id, ontologyID))
 }
 
 // ListFoundryLoads returns the ontology's loads not yet deleted, newest
-// first. Retention keeps them few: the current load and the newest others up
-// to foundry.graph.retain_loads, the one being written, and those being or
-// failing to be deleted.
+// first. Retention keeps them few: the current load, one to roll back to and
+// the newest others up to foundry.graph.retain_loads (retainFoundryLoads),
+// the one being written, and those being or failing to be deleted.
 func (s *mysqlDB) ListFoundryLoads(ctx context.Context, ontologyID string) ([]*model.FoundryLoad, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryLoadColumns+foundryLoadFrom+`
 WHERE l.ontology_id=? AND l.status<>'deleted' ORDER BY l.created_at DESC, l.id DESC`, ontologyID)
@@ -720,58 +720,45 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 }
 
 // retainFoundryLoads marks deleting the ontology's ready, partial and failed
-// loads past the newest keep, counting the current load, which is always kept,
-// and, when keep is at least two, one servable load to roll back to:
-// replacedID when it is servable, else the newest other servable load. The
-// caller holds the ontology's lock and has ended its live job, so no job
-// targets them.
+// loads past the newest keep. The current load is always kept and, when keep
+// is at least two, so is one load to roll back to: replacedID, the current
+// load the ending job just replaced, if SetCurrentFoundryLoad would take it
+// (ready or partial, holding no purged People enrichment profiles), else the
+// newest other load it would take. The caller holds the ontology's lock and
+// has ended its live job, so no job targets them.
 func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int, replacedID string) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, status FROM foundry_loads
-WHERE ontology_id=? AND status IN ('ready', 'partial', 'failed') ORDER BY created_at DESC, id DESC`, o.ID)
+	rows, err := s.db.QueryContext(ctx, `SELECT l.id,
+  l.status IN ('ready', 'partial') AND NOT (COALESCE(e.applied_key, '') <> '' AND e.purged_at IS NOT NULL)
+FROM foundry_loads l LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id
+WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.created_at DESC, l.id DESC`, o.ID)
 	if err != nil {
 		return err
 	}
-	type retainedLoad struct {
-		id     string
-		status model.FoundryLoadStatus
+	type retained struct {
+		id         string
+		selectable bool
 	}
-	var loads []retainedLoad
-	for rows.Next() {
-		var l retainedLoad
-		var status string
-		if err := rows.Scan(&l.id, &status); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		l.status = model.FoundryLoadStatus(status)
-		loads = append(loads, l)
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+	loads, err := scanAll(rows, func(row rowScanner) (l retained, err error) {
+		err = row.Scan(&l.id, &l.selectable)
+		return l, err
+	})
+	if err != nil {
 		return err
 	}
-	current := ""
-	kept := 0
+	current, rollback, kept := "", "", 0
 	if o.CurrentLoadID != nil {
-		current = *o.CurrentLoadID
-		kept = 1
+		current, kept = *o.CurrentLoadID, 1
 	}
-	rollback := ""
-	if keep >= 2 && kept < keep {
-		if replacedID != "" && replacedID != current {
-			for _, l := range loads {
-				if l.id == replacedID && l.status.Servable() {
-					rollback = l.id
-					break
-				}
+	if keep >= 2 {
+		for _, l := range loads {
+			if l.id == current || !l.selectable {
+				continue
 			}
-		}
-		if rollback == "" {
-			for _, l := range loads {
-				if l.id != current && l.status.Servable() {
-					rollback = l.id
-					break
-				}
+			if rollback == "" || l.id == replacedID {
+				rollback = l.id
+			}
+			if l.id == replacedID {
+				break
 			}
 		}
 		if rollback != "" {
@@ -781,8 +768,7 @@ WHERE ontology_id=? AND status IN ('ready', 'partial', 'failed') ORDER BY create
 	var drop []string
 	for _, l := range loads {
 		switch {
-		case current != "" && l.id == current:
-		case rollback != "" && l.id == rollback:
+		case l.id == current, l.id == rollback:
 		case kept < keep:
 			kept++
 		default:

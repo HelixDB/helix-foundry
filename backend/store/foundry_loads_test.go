@@ -473,6 +473,64 @@ func TestFoundryLoadRetention(t *testing.T) {
 		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, r1))
 		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, userLoad))
 	})
+
+	// A load that applied People enrichment profiles the workspace then
+	// withdrew can't be made current again, so it is no load to roll back
+	// to: the newest one that can be is kept in its place.
+	t.Run("keeps no load holding purged profiles to roll back to", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "RT6")
+		ws, o := f.ontology.WorkspaceID, f.ontology.ID
+		older := f.load(t, "R0")
+		f.finish(t, "w1", "R0", model.FoundryGraphJobSucceeded)
+		dirty := f.claimedLoad(t, "RT6-D")
+		_, err := f.db.StartFoundryLoadEnrichment(ctx, "graph", dirty)
+		require.NoError(t, err)
+		require.NoError(t, f.db.EndPreparedFoundryLoadEnrichment(ctx, dirty.LoadID, "graph", model.FoundryEnrichmentPrepared{
+			End: model.EndFoundryEnrichment(model.FoundryEnrichmentDone), CarriedKey: "c", ResultsKey: "r",
+			Applied: model.FoundryEnrichmentApplied{Key: "c", SHA256: "cc"},
+		}))
+		_, err = f.db.FinishFoundryGraphJob(ctx, dirty.ID, "graph", model.FoundryGraphJobOutcome{
+			Status: model.FoundryGraphJobSucceeded, IngestDone: true, Next: next("RT6-D"),
+		})
+		require.NoError(t, err)
+		require.Equal(t, dirty.LoadID, *f.ontologyNow(t).CurrentLoadID)
+		require.NoError(t, f.db.SetFoundryEnrichmentConsent(ctx, consent(ws, "RT6-off", false, 0)))
+
+		var failed []string
+		for _, tag := range []string{"RT6-F1", "RT6-F2", "RT6-F3"} {
+			failed = append(failed, f.load(t, tag))
+			f.finish(t, "w1", tag, model.FoundryGraphJobFailed)
+		}
+		clean := f.load(t, "RT6-C")
+		f.finish(t, "w1", "RT6-C", model.FoundryGraphJobSucceeded)
+		assert.Equal(t, clean, *f.ontologyNow(t).CurrentLoadID)
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, dirty.LoadID), "the replaced load holds purged profiles")
+		assert.Equal(t, model.FoundryLoadReady, f.loadStatus(t, older), "the newest load set-current takes is kept instead")
+		for _, id := range failed {
+			assert.Equal(t, model.FoundryLoadFailed, f.loadStatus(t, id))
+		}
+		_, err = f.db.SetCurrentFoundryLoad(ctx, ws, o, older, extractJob("RT6-rb"), resendJob("RT6-rb"), noBudget)
+		require.NoError(t, err)
+		assert.Equal(t, older, *f.ontologyNow(t).CurrentLoadID)
+	})
+
+	// Keeping one load keeps the current one alone: there is no room for one
+	// to roll back to.
+	t.Run("keeps no load to roll back to when it keeps one", func(t *testing.T) {
+		f := newFoundryFixture(t, "RT7")
+		keep1 := func(tag string) model.FoundryGraphNext {
+			n := next(tag)
+			n.RetainLoads = 1
+			return n
+		}
+		first := f.load(t, "RT7-1")
+		f.ended(t, "w1", f.claimed(t, "w1", first).ID, model.FoundryGraphJobSucceeded, keep1("RT7-1"))
+		second := f.load(t, "RT7-2")
+		f.ended(t, "w1", f.claimed(t, "w1", second).ID, model.FoundryGraphJobSucceeded, keep1("RT7-2"))
+		assert.Equal(t, second, *f.ontologyNow(t).CurrentLoadID)
+		assert.Equal(t, model.FoundryLoadDeleting, f.loadStatus(t, first))
+	})
 }
 
 func TestFoundryLoadDeletes(t *testing.T) {
