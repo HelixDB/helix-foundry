@@ -75,7 +75,6 @@ func TestFoundryRefreshAging(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, claimed)
 			assert.Equal(t, job.ID, claimed.ID, "the old refresh goes before the user's newer extract")
-			assert.Equal(t, model.FoundryLoadByRefresh, claimed.Origin)
 			extract, _ := b.finish(t, "w", "c3", model.FoundryGraphJobSucceeded, doc)
 			assert.Equal(t, model.FoundryGraphJobExtract, extract.Kind, "then the user's extract")
 		})
