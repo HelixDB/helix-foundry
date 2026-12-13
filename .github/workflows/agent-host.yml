@@ -111,6 +111,11 @@ jobs:
           pinned=$(sed -n 's/^const HelperPackage = "\(.*\)"$/\1/p' ../backend/agent/host.go)
           [[ "$pinned" == "$package" ]] || { echo "backend/agent/host.go pins $pinned, not $package" >&2; exit 1; }
           [[ -z "$(npm view "$package" version 2>/dev/null || true)" ]] || { echo "$package is already published" >&2; exit 1; }
+          # npm's provenance refuses (E422) a package whose repository isn't
+          # this run's.
+          repository=$(jq -er .repository.url package.json)
+          [[ "$repository" == "git+https://github.com/$GITHUB_REPOSITORY.git" ]] || { echo "package.json's repository is $repository, not $GITHUB_REPOSITORY" >&2; exit 1; }
+          [[ "$(jq -er .repository.directory package.json)" == agent-host ]] || { echo "package.json's repository.directory is not agent-host" >&2; exit 1; }
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: npm publish --provenance --access public

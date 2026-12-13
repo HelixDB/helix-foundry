@@ -1833,6 +1833,17 @@ describe("where Founder runs", () => {
       install: `npx -y ${HELPER_PACKAGE} install`,
     });
   });
+
+  it("names the repository it is built from, which npm's provenance checks", () => {
+    // `npm publish --provenance` refuses (E422) a package whose repository
+    // isn't the GitHub repository of the workflow run that publishes it.
+    const pkg = JSON.parse(readFileSync("agent-host/package.json", "utf8"));
+    expect(pkg.repository).toEqual({
+      type: "git",
+      url: "git+https://github.com/HelixDB/helix-foundry.git",
+      directory: "agent-host",
+    });
+  });
 });
 
 describe("stepLabel", () => {
