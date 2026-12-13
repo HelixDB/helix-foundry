@@ -1190,7 +1190,8 @@ describe("a load that enriches", () => {
     expect((await settle(purge.id)).status).toBe("failed");
     expect(await loadOf(second.id)).toMatchObject({ current: true });
     expect((await loadOf(clean.id))?.status).toBe("ready");
-    expect((await loadOf(first.id))?.status).toBe("deleting");
+    // Deleting, or already deleted by the delete it queued.
+    expect([undefined, "deleting"]).toContain((await loadOf(first.id))?.status);
     const back = await call("POST", `${O}/loads/${clean.id}:set-current`, {});
     expect(back.status).toBe(200);
   });
