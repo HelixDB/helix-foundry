@@ -514,6 +514,20 @@ function details(
       },
     );
   }
+  if (config && "convex" in config) {
+    const c = config.convex;
+    items.push(
+      {
+        label: "Deployment",
+        value: (c.deploymentUrl || "").replace(/^https:\/\//, ""),
+        mono: true,
+      },
+      {
+        label: "Tables",
+        value: c.tables?.length ? c.tables.join(", ") : "Every table",
+      },
+    );
+  }
   if (config && "sapHana" in config) {
     const h = config.sapHana,
       cursors = Object.entries(h.cursorColumns || {});

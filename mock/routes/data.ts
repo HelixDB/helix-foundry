@@ -727,6 +727,8 @@ function responseConfig(
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
+  if ("convex" in settings)
+    return { convex: { apiKey: "", tables: [], ...settings.convex } };
   if ("salesforce" in settings)
     return {
       salesforce: {
@@ -1725,11 +1727,12 @@ export const dataRoutes: MockRoute[] = [
           // to the server it was entered for (a database's host, port, TLS
           // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
-          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA).
+          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA, a Convex deployment).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([
               s.workspaceUrl,
+              s.deploymentUrl,
               s.oauth?.clientId,
               !!s.token,
               s.host,

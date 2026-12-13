@@ -342,6 +342,7 @@ func (s *Syncer) Run(ctx context.Context, sync *model.ConnectorSync) (res Result
 // earlier attempt's are.
 func (s *Syncer) read(ctx context.Context, sync *model.ConnectorSync, c *model.Connector, kind connector.Kind,
 	plan *foundryplan.Plan, src *connector.Source, res Result, again bool) (Result, error) {
+	src.Limits = connector.Limits{MaxRows: s.MaxRows, MaxBytes: s.MaxBytes, TempDir: s.TempDir}
 	discovery, err := kind.Discover(ctx, *src)
 	if err != nil {
 		return res, classify(err)

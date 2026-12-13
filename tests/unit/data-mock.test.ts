@@ -159,6 +159,7 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "powerbi:true",
       "hubspot:true",
+      "convex:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -192,6 +193,7 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "powerbi:true",
       "hubspot:true",
+      "convex:false",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1122,6 +1124,148 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks a Convex deployment and deploy key, lists its tables, and follows a change page with a truncate and a delete", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A production deploy key (built here, never written whole).
+    const key = (word = "") =>
+      ["prod:happy-otter-123", `eyJ${word}0b2tlbiI6ImFiYyJ94f2a`].join("|");
+    const url = "https://happy-otter-123.convex.cloud";
+    const example =
+      "enter the deployment's URL, such as https://happy-otter-123.convex.cloud";
+    for (const [deploymentUrl, message] of [
+      ["", example],
+      [`${url}/api`, example],
+      [`${url}?x=1`, example],
+      [`https://ada:pw@happy-otter-123.convex.cloud`, example],
+      [
+        "http://happy-otter-123.convex.cloud",
+        "Helix sends the deploy key over HTTPS only: enter the deployment's https:// URL",
+      ],
+      [
+        "https://happy-otter-123.convex.site",
+        "enter the deployment's URL, which ends in .convex.cloud (on its Settings page), not its HTTP actions URL (.convex.site)",
+      ],
+      [
+        "https://sad-cat-9.convex.cloud",
+        "this deploy key is for deployment happy-otter-123, not sad-cat-9; make one in sad-cat-9's settings",
+      ],
+    ])
+      expect(test({ convex: { deploymentUrl, apiKey: key() } })).toEqual({
+        status: 400,
+        message,
+      });
+    for (const apiKey of ["", "prod:x|has space", "k".repeat(4097)])
+      expect(test({ convex: { deploymentUrl: url, apiKey } })).toEqual({
+        status: 400,
+        message:
+          "enter a deploy key with the deployment:data:view permission, from the Deploy keys of the deployment's Settings",
+      });
+    expect(
+      test({
+        convex: { deploymentUrl: "https://127.0.0.1:3210", apiKey: key() },
+      }),
+    ).toEqual({
+      status: 400,
+      message:
+        "https://127.0.0.1:3210 is not on the public internet; Helix can only reach public deployments",
+    });
+    expect(
+      test({ convex: { deploymentUrl: url, apiKey: key("bad") } }).message,
+    ).toMatch(/^Convex rejected the deploy key \(.*\); make a new one/);
+    expect(
+      test({ convex: { deploymentUrl: url, apiKey: key("free") } }).message,
+    ).toContain("on its Pro plan only");
+    expect(
+      test({ convex: { deploymentUrl: url, apiKey: key("noread") } }).message,
+    ).toContain("make one with the deployment:data:view permission");
+
+    // A bare host is https; a self-hosted deployment's key names no deployment.
+    const all = tested({
+      convex: {
+        deploymentUrl: " Happy-Otter-123.convex.cloud ",
+        apiKey: ` ${key()}\n`,
+        tables: ["users", " messages", "users", "gone"],
+      },
+    });
+    expect(all.config).toEqual({
+      convex: {
+        deploymentUrl: url,
+        apiKey: "",
+        tables: ["users", "messages", "gone"],
+      },
+    });
+    expect(keys(all)).toEqual({
+      channels: "_id",
+      messages: "_id",
+      users: "_id",
+    });
+    expect(links(all, "messages")).toEqual([
+      "author>users._id",
+      "channel>channels._id",
+    ]);
+    expect(all.discovery.unavailable).toEqual([
+      "rateLimiter/rateLimits: a table of the rateLimiter component; Helix reads the app's own tables",
+      "gone: the deployment has no table gone; choose the tables again",
+    ]);
+    expect(
+      tested({
+        convex: {
+          deploymentUrl: "https://convex.example.com:8443",
+          apiKey: "convex-self-hosted|0123abcd",
+        },
+      }).config,
+    ).toEqual({
+      convex: {
+        deploymentUrl: "https://convex.example.com:8443",
+        apiKey: "",
+        tables: [],
+      },
+    });
+
+    // Free has no Convex.
+    expect(
+      call("POST", `${base(GLOBEX)}/connectors`, {
+        name: "Convex",
+        config: { convex: { deploymentUrl: url, apiKey: key() } },
+      }).body,
+    ).toMatchObject({
+      code: 9,
+      message: "Convex connectors need Foundry Pro",
+      details: [{ reason: "FOUNDRY_PRO_REQUIRED" }],
+    });
+
+    const c = create({
+      convex: {
+        deploymentUrl: url,
+        apiKey: key(),
+        tables: ["users", "messages"],
+      },
+    });
+    expect(c.secretHint).toBe("prod:happy-otter-123|…4f2a");
+    expect(c.config).toEqual({
+      convex: { deploymentUrl: url, apiKey: "", tables: ["users", "messages"] },
+    });
+    const rows = () =>
+      Object.fromEntries(
+        ok<{ connector: Connector }>(
+          call("GET", `${base()}/connectors/${c.id}`),
+        ).connector.tables!.map((t) => [t.name, t.rowCount]),
+      );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    expect(rows()).toEqual({ messages: "9830", users: "412" });
+    // The next sync's change page truncates messages and deletes a user.
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    expect(rows()).toEqual({ messages: "9612", users: "411" });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key());
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

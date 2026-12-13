@@ -8947,6 +8947,9 @@
         },
         "hubspot": {
           "$ref": "#/definitions/v1HubSpotConnectorConfig"
+        },
+        "convex": {
+          "$ref": "#/definitions/v1ConvexConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9007,7 +9010,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
         },
         "displayName": {
           "type": "string"
@@ -9374,6 +9377,27 @@
         }
       },
       "description": "ConnectorTableChange is one sync's change to one table."
+    },
+    "v1ConvexConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "deploymentUrl": {
+          "type": "string",
+          "description": "The deployment's URL, https://\u003cname\u003e.convex.cloud, or a self-hosted\ndeployment's public HTTPS origin."
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "A deploy key with the deployment:data:view permission, made under\nDeploy keys in the deployment's Settings; write-only."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync; empty means every table."
+        }
+      },
+      "description": "ConvexConnectorConfig reads the tables of a Convex deployment's app (its\nroot component), on Convex Cloud or self-hosted, through Convex's Data\nSync API (streaming export, which Convex Cloud offers on its Pro plan):\neach table keyed by _id, its columns the shape Convex keeps of its\ndocuments. Plans that follow changes read only what changed since the\nlast sync, deletes included, from the stream's cursor."
     },
     "v1CreateFoundryDocumentResponse": {
       "type": "object",
