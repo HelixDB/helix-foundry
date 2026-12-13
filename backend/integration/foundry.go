@@ -280,7 +280,7 @@ type CancelFoundryQuestionInput struct {
 type GetFoundryGenerationInput struct {
 	OntologyInput
 	GenerationID string `json:"generation_id" jsonschema:"The generation's id, as helix_foundry_get_ontology or a generate_ontology or revise_version action returned it."`
-	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way; call again until it ends."`
+	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way. A draft runs for a long time: check once when asked, never call again until it ends."`
 	// Compact is for an outside agent's polling. Founder is never offered it (the agent
 	// package takes it out of the schema and the call): it reads a generation's sources here.
 	// Neither description names the API sources it also leaves out: a host without them
@@ -291,7 +291,7 @@ type GetFoundryGenerationInput struct {
 type GetFoundryLoadInput struct {
 	OntologyInput
 	LoadID string `json:"load_id" jsonschema:"The load's id, as helix_foundry_get_ontology or a create_load action returned it."`
-	Wait   bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is writing or one of its jobs is queued or running, then return it either way; call again until it ends."`
+	Wait   bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is writing or one of its jobs is queued or running, then return it either way. A load runs for minutes: check once when asked, never call again until it ends."`
 }
 
 type ListFoundryDocumentsInput struct {
@@ -1114,7 +1114,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, tool(toolFoundryReadGuide,
 			"Describe the reads helix_foundry_read_graph takes: without kind, each kind and what it reads; with kind, the JSON Schema of a read of it. Read the kind of each read you send."), s.FoundryReadGuide)
 		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetGeneration,
-			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to "+jobWait+" while it runs (queued or running); call again until it ends. "+
+			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to "+jobWait+" while it runs (queued or running), then returns it as it stands. "+
+				"A draft runs for a long time, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
 				"While it is queued, queue_ahead says how many generations Foundry takes before it: one with no started_at has not started yet, and a number above 0 is a queue, not a stuck job. "+
 				generationStatesText+" "+
 				"succeeded means a draft was stored, or a preview ended: draft says how a stored draft itself ended and why a load would refuse it, and a draft that ended budget_exhausted can't be loaded. "+
@@ -1125,7 +1126,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"their values written (values_written: evidence, counted even where documents disagree and the property holds no value; for the current load, helix_foundry_list_documents without set_id says which documents), "+
 				"the reviews they left (left_for_review: counted as each document was written, so not the number still open) and names matched to no one record (names_unresolved, which overlaps the reviews). "+
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
-				"documents can be absent though the load holds documents: its description says when. With wait, waits up to "+jobWait+" while it runs; call again until it ends. "+
+				"documents can be absent though the load holds documents: its description says when. With wait, waits up to "+jobWait+" while it runs, then returns it as it stands. "+
+				"A load runs for several minutes, and a new database's first may wait up to 15 more for it to start, so it isn't followed until it ends: an agent that started it gives its url and stops, and checks once, with wait, when asked. "+
 				"A queued job with an error is waiting to try again and the error says why; a job claimed from the queue has none while its attempt runs. A job's phase is the step it is on, described on the field."), schemaFor[GetFoundryLoadInput]()), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,
 			"List the documents a Foundry ontology reads, with what extracting each into the current load made of it; or every document of one of the workspace's document sets. "+

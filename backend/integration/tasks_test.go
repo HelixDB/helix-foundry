@@ -419,6 +419,14 @@ func TestJobToolsSayTheirWait(t *testing.T) {
 				}
 				said[tool.Name] = true
 				assert.Contains(t, tool.Description, "With wait, waits up to "+c.says+" while it runs")
+				// A draft or a load runs for minutes: an agent starts it and checks once when asked,
+				// as the onboarding prompts say. A sync is followed until it ends.
+				if tool.Name == toolFoundryGetSync {
+					assert.Contains(t, tool.Description, "call again until it ends")
+				} else {
+					assert.NotContains(t, tool.Description, "call again until it ends")
+					assert.Contains(t, tool.Description, "gives its url and stops, and checks once, with wait, when asked")
+				}
 				raw, err := json.Marshal(tool.InputSchema)
 				require.NoError(t, err)
 				var schema struct {
@@ -428,6 +436,11 @@ func TestJobToolsSayTheirWait(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(raw, &schema))
 				assert.True(t, strings.HasPrefix(schema.Properties["wait"].Description, "Wait up to "+c.says+" while it is "), schema.Properties["wait"].Description)
+				if tool.Name == toolFoundryGetSync {
+					assert.Contains(t, schema.Properties["wait"].Description, "call again until it ends")
+				} else {
+					assert.Contains(t, schema.Properties["wait"].Description, "check once when asked, never call again until it ends")
+				}
 				assert.NotContains(t, tool.Description+string(raw), "local install")
 			}
 			assert.Len(t, said, 3, "the three job tools are listed")
