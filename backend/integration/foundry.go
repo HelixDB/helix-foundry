@@ -18,6 +18,7 @@ import (
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -463,7 +464,7 @@ type FoundryLoadDocumentsOutput struct {
 	// NotReadByVersion are documents of sets no extraction route of the load's version reads.
 	NotReadByVersion int32 `json:"not_read_by_version" jsonschema:"Documents the load's version does not read: no extraction route names their set. They are stored and their text is searchable, and nothing from them is in the graph. A new version whose goal covers them reads them."`
 	Duplicate        int32 `json:"duplicate" jsonschema:"Documents whose text repeats another document's."`
-	Failed           int32 `json:"failed" jsonschema:"Documents whose extraction failed."`
+	Failed           int32 `json:"failed" jsonschema:"Documents whose extraction failed: unread counts those the model failed; the rest were too large for a load to take in one document, or unreadable, or the database couldn't store what was read. For each one's reason, list the ontology's documents with helix_foundry_list_documents (with its ontology_id): a failed one's extraction.error_message says why, and for too_large that splitting it helps."`
 	Waiting          int32 `json:"waiting" jsonschema:"Documents the load has not extracted yet."`
 	// FactsWritten adds up each document's created and updated facts: not distinct facts.
 	FactsWritten int64 `json:"facts_written" jsonschema:"Fact writes by the documents: each document counts the facts it created and the stored facts it added its evidence to, so a fact two documents state counts twice. It is not the number of distinct facts in the graph."`
@@ -583,20 +584,20 @@ type GetFoundryGenerationOutput struct {
 type FoundryExtractionOutput struct {
 	// Status is extracted, duplicate, failed or out_of_scope (no extraction route names the
 	// document's set, so no model read it).
-	Status      string `json:"status"`
-	DuplicateOf string `json:"duplicate_of,omitempty"`
-	// ErrorCode is too_large, unsupported, model or store, for failed.
-	ErrorCode  string                        `json:"error_code,omitempty"`
-	Retryable  bool                          `json:"retryable,omitempty"`
-	Sections   int32                         `json:"sections"`
-	Entities   int32                         `json:"entities"`
-	Facts      int32                         `json:"facts"`
-	Values     int32                         `json:"values" jsonschema:"Values written: property values it stated that were written as evidence."`
-	Reviews    int32                         `json:"reviews"`
-	USDMicros  int64                         `json:"usd_micros"`
-	FinishedAt string                        `json:"finished_at,omitempty"`
-	Carried    int32                         `json:"carried,omitempty" jsonschema:"Entities linked by a name a person linked to that entity in another document, which the load carries to every document."`
-	Names      []FoundryExtractionNameOutput `json:"names,omitempty" jsonschema:"What the load did with each decision on a name that met the document: its own resolve decisions, and the names carried from other documents where the load would otherwise have asked a person."`
+	Status       string                        `json:"status"`
+	DuplicateOf  string                        `json:"duplicate_of,omitempty"`
+	ErrorCode    string                        `json:"error_code,omitempty" jsonschema:"For failed: too_large, unsupported, model or store. too_large is more than a load takes in one document, for any of these: its text is past what one read takes; its record and sections, or what the model read from it, are more than one write stores; or it carries more than 10000 decisions people made of one kind, or 50000 in all, such as names they linked anywhere in the ontology, so it depends on the load. The load goes on without it and never retries it; splitting the document into smaller documents helps with each limit. Which limit it passed is not recorded. A PDF whose read failed is recorded with its read's code, and read.error_message says why."`
+	ErrorMessage string                        `json:"error_message,omitempty" jsonschema:"For failed: why, in a sentence or two, as the site says it: for too_large every limit it may have passed and that splitting helps; for model the model's failure class; for a PDF recorded with its read's code, its read's message; and whether Helix or the next load reads it again. Absent for a code this build doesn't know."`
+	Retryable    bool                          `json:"retryable,omitempty"`
+	Sections     int32                         `json:"sections"`
+	Entities     int32                         `json:"entities"`
+	Facts        int32                         `json:"facts"`
+	Values       int32                         `json:"values" jsonschema:"Values written: property values it stated that were written as evidence."`
+	Reviews      int32                         `json:"reviews"`
+	USDMicros    int64                         `json:"usd_micros"`
+	FinishedAt   string                        `json:"finished_at,omitempty"`
+	Carried      int32                         `json:"carried,omitempty" jsonschema:"Entities linked by a name a person linked to that entity in another document, which the load carries to every document."`
+	Names        []FoundryExtractionNameOutput `json:"names,omitempty" jsonschema:"What the load did with each decision on a name that met the document: its own resolve decisions, and the names carried from other documents where the load would otherwise have asked a person."`
 }
 
 // FoundryExtractionNameOutput is what a load did with one decision on a name of a document.
@@ -616,7 +617,7 @@ type FoundryFileReadOutput struct {
 	State        string `json:"state" jsonschema:"ready (ontologies can read it: text, or a file whose read succeeded), reading (being read, or waiting to be: a generation started now leaves it out, and a load holding a PDF waits and reads it once the read ends) or failed (it can't be read: error_code and error_message say why, and a load records a failed PDF with the same code; upload a fixed file, or fix a connection's at its source)."`
 	Rows         *int64 `json:"rows,omitempty" jsonschema:"A table file's rows, once read."`
 	Pages        *int32 `json:"pages,omitempty" jsonschema:"A PDF's pages, once read."`
-	ErrorCode    string `json:"error_code,omitempty" jsonschema:"For failed: too_large (past a reading limit, such as a PDF of more than 150 pages or with more than 1 MiB of text) or unsupported (not what its type says, or a PDF that is damaged, encrypted, or scanned with no text layer)."`
+	ErrorCode    string `json:"error_code,omitempty" jsonschema:"For failed: too_large (past a reading limit, such as a PDF of more than 150 pages or with more than 1 MiB of text, or a table file past its size, record, column or nesting limits) or unsupported (not what its type says, or a PDF that is damaged, encrypted, or scanned with no text layer). This is the file's read; a document a load found too large says so in extraction.error_code."`
 	ErrorMessage string `json:"error_message,omitempty" jsonschema:"For failed: why, and what to fix."`
 	Retrying     bool   `json:"retrying,omitempty" jsonschema:"A reading read waiting to run again after a failure that was not the file's."`
 }
@@ -2353,6 +2354,68 @@ func FoundryDocumentSet(set *foundryv1.FoundryDocumentSet) FoundryDocumentSetOut
 	return out
 }
 
+// extractionErrorMessages say what each code a failed extraction carries means, as the site's
+// failureText does: the load records the code alone, not which limit a too_large document passed.
+var extractionErrorMessages = map[foundrymodel.FoundryExtractionErrorCode]string{
+	foundrymodel.FoundryExtractionTooLarge: fmt.Sprintf("It is more than a load takes in one document, so the load went on without it and won't retry it: "+
+		"its text is past what one read takes, its sections or what the model read from it are more than one write stores, "+
+		"or it carries more than %d decisions people made of one kind (%d in all), such as names they linked anywhere in the ontology, "+
+		"which depends on the load. Splitting it into smaller documents helps with each.",
+		foundrymodel.FoundryExtractKindDecisionsMax, foundrymodel.FoundryExtractAllDecisionsMax),
+	foundrymodel.FoundryExtractionUnsupported: "Ontologies don't read its format, or its text couldn't be read.",
+	foundrymodel.FoundryExtractionModel:       "The model couldn't read it.",
+	foundrymodel.FoundryExtractionStore:       "The database couldn't store what was read.",
+}
+
+// modelFailureMessages say why the model couldn't read a document, by the few words for its
+// failure class (ai.UnreadReason); any other class is extractionErrorMessages' model sentence.
+var modelFailureMessages = map[string]string{
+	"provider quota":         "The model provider's quota or credit ran out, so the model couldn't read it.",
+	"provider account":       "The model provider refused the account or its model, so the model couldn't read it.",
+	"provider busy":          "The model provider was busy, so the model couldn't read it.",
+	"too long for the model": "It was too long for the model to read.",
+}
+
+// extractionErrorMessage is why a load failed doc's extraction x, in a sentence, and whether a
+// load reads it again, as the site's failureText says it; empty for no code, or one this build
+// doesn't know. A PDF a load failed with its read's code (unsupported, or too_large before its
+// text was read) is its read's: why the read failed, else that a later load reads its text.
+func extractionErrorMessage(x *foundryv1.FoundryExtractionError, doc *foundryv1.FoundryDocument) string {
+	c, read := foundrymodel.FoundryExtractionErrorCode(x.GetCode()), doc.GetRead()
+	pdf := read.GetKind() == foundryv1.FoundryReadKind_FOUNDRY_READ_KIND_PDF ||
+		read.GetKind() == foundryv1.FoundryReadKind_FOUNDRY_READ_KIND_UNSPECIFIED && doc.GetMediaType() == "application/pdf"
+	// A document whose upload didn't complete, or was deleted, has no read to speak of.
+	state := read.GetState()
+	if doc.GetStatus() != "uploaded" {
+		state = foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_UNSPECIFIED
+	}
+	ready := state == foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_READY
+	var why string
+	switch {
+	case pdf && (c == foundrymodel.FoundryExtractionUnsupported || c == foundrymodel.FoundryExtractionTooLarge && !ready):
+		switch state {
+		case foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_FAILED:
+			why = cmp.Or(read.GetError().GetMessage(), "Its text couldn't be read; read.error_code says why.")
+		case foundryv1.FoundryFileReadState_FOUNDRY_FILE_READ_STATE_READY:
+			why = "Its text wasn't read when this load ran. The next load reads it."
+		default:
+			why = "Foundry couldn't read its text."
+		}
+	case c == foundrymodel.FoundryExtractionModel && x.GetModelFailure() != "":
+		why = cmp.Or(modelFailureMessages[ai.UnreadReason(ontologyagent.ModelFailure(x.GetModelFailure()))], extractionErrorMessages[c])
+	default:
+		why = extractionErrorMessages[c]
+	}
+	if why == "" || !x.GetRetryable() {
+		return why
+	}
+	// A model failure whose class wasn't kept is read again as those Helix reads again on its own.
+	if c == foundrymodel.FoundryExtractionModel && ai.Rereads(ontologyagent.ModelFailure(x.GetModelFailure())) {
+		return why + " Helix tries again on its own."
+	}
+	return why + " The next load tries again."
+}
+
 func FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
 	out := FoundryDocumentOutput{
 		ID: doc.GetId(), Name: doc.GetName(), MediaType: doc.GetMediaType(), SizeBytes: doc.GetSizeBytes(), SHA256: doc.GetSha256(),
@@ -2371,7 +2434,8 @@ func FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
 	}
 	if x := doc.GetExtraction(); x != nil {
 		out.Extraction = &FoundryExtractionOutput{
-			Status: x.GetStatus(), DuplicateOf: x.GetDuplicateOf(), ErrorCode: x.GetError().GetCode(), Retryable: x.GetError().GetRetryable(),
+			Status: x.GetStatus(), DuplicateOf: x.GetDuplicateOf(), ErrorCode: x.GetError().GetCode(),
+			ErrorMessage: extractionErrorMessage(x.GetError(), doc), Retryable: x.GetError().GetRetryable(),
 			Sections: x.GetSections(), Entities: x.GetEntities(), Facts: x.GetFacts(), Values: x.GetAttributes(), Reviews: x.GetReviews(),
 			USDMicros: x.GetUsdMicros(), FinishedAt: protoTimestamp(x.GetFinishedAt()), Carried: x.GetResolvedCarried(),
 		}

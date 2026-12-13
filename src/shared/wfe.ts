@@ -2269,6 +2269,9 @@ export type ExtractionStatus =
 /**
  * v1FoundryExtractionError: why reading a document failed. `unsupported` or
  * `too_large` for a PDF: its read failed so (FoundryFileRead.error says why).
+ * `too_large` for any document is also more than one Extract takes (its text,
+ * its sections or what the model read from it, or the decisions it carries);
+ * only the code is recorded, not which limit it passed.
  */
 export type ExtractionError = {
   code?: "too_large" | "unsupported" | "model" | "store";
