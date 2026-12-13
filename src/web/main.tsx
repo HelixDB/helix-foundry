@@ -348,12 +348,12 @@ function Authenticated() {
         retry={() => void me.refetch()}
       />
     );
-  // Opened on another name for this computer (127.0.0.1 for localhost): the
-  // site says which one it answers.
+  // Opened on another name than the install's (127.0.0.1 for localhost, or
+  // a team install's other address): the site says which one it answers.
   if (
     me.error instanceof ApiError &&
     me.error.code === "HOST_REJECTED" &&
-    LOCAL
+    SELF_HOSTED
   )
     return (
       <GateError text={me.error.message} retry={() => void me.refetch()} />
