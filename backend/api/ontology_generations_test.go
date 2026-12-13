@@ -52,14 +52,16 @@ type generationStore struct {
 	files []*foundrymodel.FoundryDocument
 	text  map[string]int
 	// ahead is what CountOntologyGenerationsAhead answers, or aheadErr;
-	// counted are the generations it was asked of.
+	// counted are the generations it was asked of, lanes the lane of each.
 	ahead    int
 	aheadErr error
 	counted  []string
+	lanes    []foundrymodel.OntologyGenerationLane
 }
 
-func (s *generationStore) CountOntologyGenerationsAhead(_ context.Context, gen *foundrymodel.OntologyGeneration) (int, error) {
+func (s *generationStore) CountOntologyGenerationsAhead(_ context.Context, gen *foundrymodel.OntologyGeneration, lane foundrymodel.OntologyGenerationLane) (int, error) {
 	s.counted = append(s.counted, gen.ID)
+	s.lanes = append(s.lanes, lane)
 	return s.ahead, s.aheadErr
 }
 
@@ -266,6 +268,16 @@ func TestGetOntologyGenerationSaysWhatIsAhead(t *testing.T) {
 			assert.Nil(t, get(t, s, gen.GetId()).QueueAhead, state)
 			assert.Empty(t, store.counted, state)
 		}
+	})
+	t.Run("counts in the lane whose claim takes it", func(t *testing.T) {
+		s, store, gen := queued(t)
+		get(t, s, gen.GetId())
+		s.deps.Cfg.Foundry.Ontology.RevisionLane = true
+		get(t, s, gen.GetId())
+		store.generations[0].Input.Revise = &foundrymodel.OntologyRevision{}
+		get(t, s, gen.GetId())
+		assert.Equal(t, []foundrymodel.OntologyGenerationLane{foundrymodel.OntologyAnyLane, foundrymodel.OntologyDraftLane, foundrymodel.OntologyRevisionLane}, store.lanes,
+			"one lane for both, else a draft's or a revision's own")
 	})
 	t.Run("a count that fails leaves it unsaid", func(t *testing.T) {
 		s, store, gen := queued(t)

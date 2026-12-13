@@ -167,17 +167,20 @@ FROM foundry_ontology_generations WHERE id=? AND ontology_id=?`, id, ontologyID)
 // CountOntologyGenerationsAhead is how many other generations the claim takes
 // before gen while gen is queued: those running, and those queued whose turn
 // comes earlier in ClaimOntologyGeneration's own order (next_attempt_at, then
-// id), of every workspace. One waiting for answers is never due, so never
-// ahead. It reads live rows only, by the claim's index.
+// id), of every workspace, in lane (both kinds for model.OntologyAnyLane),
+// the lane whose claim takes gen. One waiting for answers is never due, so
+// never ahead. It reads live rows only, by the claim's index.
 //
 // gen was read by an earlier statement, so it may have been claimed since:
 // it is never counted ahead of itself.
-func (s *mysqlDB) CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration) (int, error) {
+func (s *mysqlDB) CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration, lane model.OntologyGenerationLane) (int, error) {
 	due := gen.NextAttemptAt.UTC()
 	var ahead int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_ontology_generations
-WHERE (status='running' AND id <> ?)
-   OR (status='queued' AND (next_attempt_at < ? OR (next_attempt_at = ? AND id < ?)))`, gen.ID, due, due, gen.ID).Scan(&ahead)
+WHERE ((status='running' AND id <> ?)
+   OR (status='queued' AND (next_attempt_at < ? OR (next_attempt_at = ? AND id < ?))))
+  AND (? OR (JSON_EXTRACT(input, '$.revise') IS NOT NULL) = ?)`, gen.ID, due, due, gen.ID,
+		lane == model.OntologyAnyLane, lane == model.OntologyRevisionLane).Scan(&ahead)
 	if err != nil {
 		return 0, fmt.Errorf("count ontology generations ahead: %w", err)
 	}

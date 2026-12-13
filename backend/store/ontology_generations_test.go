@@ -789,7 +789,7 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 		t.Helper()
 		stored, err := db.GetOntologyGeneration(ctx, gen.OntologyID, gen.ID)
 		require.NoError(t, err)
-		n, err := db.CountOntologyGenerationsAhead(ctx, stored)
+		n, err := db.CountOntologyGenerationsAhead(ctx, stored, model.OntologyAnyLane)
 		require.NoError(t, err)
 		return n
 	}
@@ -857,7 +857,7 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 	claimed, err = db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyAnyLane)
 	require.NoError(t, err)
 	require.Equal(t, tieA.ID, claimed.ID, "the claim's order is the count's")
-	n, err := db.CountOntologyGenerationsAhead(ctx, stale)
+	n, err := db.CountOntologyGenerationsAhead(ctx, stale, model.OntologyAnyLane)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n, "the other running one, not itself")
 
@@ -865,4 +865,23 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 	require.NoError(t, db.FinishOntologyGeneration(ctx, first.ID, "worker-1", model.OntologyGenerationOutcome{
 		Status: model.OntologyGenerationFailed, Error: "the draft failed"}))
 	assert.Equal(t, 1, ahead(tieB), "one still runs")
+
+	// With a lane for revisions, only those of its own lane are ahead: the
+	// running draft and the queued revision are not ahead of each other.
+	revision := queue("REVISION")
+	_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations
+SET input=JSON_SET(input, '$.revise', JSON_OBJECT()), next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') WHERE id=?`, revision.ID)
+	require.NoError(t, err)
+	inLane := func(gen *model.OntologyGeneration, lane model.OntologyGenerationLane) int {
+		t.Helper()
+		stored, err := db.GetOntologyGeneration(ctx, gen.OntologyID, gen.ID)
+		require.NoError(t, err)
+		n, err := db.CountOntologyGenerationsAhead(ctx, stored, lane)
+		require.NoError(t, err)
+		return n
+	}
+	assert.Equal(t, 2, inLane(tieB, model.OntologyAnyLane), "one lane: the running draft and the revision due first")
+	assert.Equal(t, 1, inLane(tieB, model.OntologyDraftLane), "the running draft, not the revision")
+	assert.Equal(t, 0, inLane(revision, model.OntologyRevisionLane), "no draft is ahead of a revision")
+	assert.Equal(t, 1, inLane(revision, model.OntologyAnyLane), "one lane: the running draft")
 }

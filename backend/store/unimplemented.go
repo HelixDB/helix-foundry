@@ -557,7 +557,7 @@ func (u Unimplemented) GetOntologyGeneration(context.Context, string, string) (*
 	u.unimplemented("GetOntologyGeneration")
 	return nil, nil
 }
-func (u Unimplemented) CountOntologyGenerationsAhead(context.Context, *model.OntologyGeneration) (int, error) {
+func (u Unimplemented) CountOntologyGenerationsAhead(context.Context, *model.OntologyGeneration, model.OntologyGenerationLane) (int, error) {
 	u.unimplemented("CountOntologyGenerationsAhead")
 	return 0, nil
 }
