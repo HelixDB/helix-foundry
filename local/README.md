@@ -185,6 +185,44 @@ After a few questions, the site asks once whether you'd like to star helixdb/hel
 
 Foundry connects from inside Docker: a database on this machine is `host.docker.internal`. Private addresses are allowed.
 
+## Start a sync from your own pipeline
+
+When another job publishes into a database Foundry reads, sync after the publication commits instead of on a clock: a scheduled sync can start before it ends and read the previous state, which an ontology with **auto-refresh** then loads. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/connectors`, turn the connection's automatic syncs off once:
+
+```sh
+curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors/CONNECTOR_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"syncEverySeconds":"-1"}'
+```
+
+Its `schedule.everySeconds` then reads `-1` (`0` returns to the default interval). Then make this the publisher's last step, run only once its transaction has committed (a systemd `OnSuccess=` unit, a CI job's next step). It queues a full sync and waits for it to end:
+
+```sh
+api=http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry
+auth="Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
+# 409 (ALREADY_EXISTS): a sync is queued or running, and may have read the
+# old state, so wait for it and queue one of our own.
+while :; do
+  code=$(curl -sS -o sync.json -w '%{http_code}' -X POST "$api/connectors/CONNECTOR_ID:sync" \
+    -H "$auth" -H 'Content-Type: application/json' -d '{"full":true}')
+  [ "$code" = 200 ] && break
+  [ "$code" = 409 ] || { cat sync.json >&2; exit 1; }
+  sleep 10
+done
+sync=$(jq -r .sync.id sync.json)
+while :; do
+  status=$(curl -fsS "$api/connector-syncs/$sync" -H "$auth" | jq -r .sync.status)
+  case $status in
+    CONNECTOR_SYNC_STATUS_SUCCEEDED) break ;;
+    CONNECTOR_SYNC_STATUS_FAILED) echo "sync $sync failed" >&2; exit 1 ;;
+  esac
+  sleep 5
+done
+```
+
+A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `{"full":true}` reads every table in full; `{}` reads only what changed where the connection can tell.
+
 ## Ports
 
 The site must stay on `http://localhost:3000` and the store on `http://localhost:8333`: the site refuses any other host, and documents upload to the address Foundry signs. To move them, edit `local/compose.yaml`:
@@ -239,6 +277,61 @@ curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/fo
 This replaces the credential's source grants; list every set it should retain. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents.
 
 List credentials with `GET /v1/workspaces/WORKSPACE_ID/service-credentials`. Revoke one with `DELETE /v1/workspaces/WORKSPACE_ID/service-credentials/CREDENTIAL_ID`, using the owner's bearer. Revocation, expiration and source-grant changes are checked on subsequent calls; removing every grant does not restore owner access. No restart is needed.
+
+## Reach the MCP from another container only
+
+To let an agent in another container on this machine call the MCP without reaching the site, the store or anything else of Foundry's, put a small proxy between them. Foundry's MCP answers only for the names above, so a container calling `pod:8081/mcp` is refused, and joining the `pod`'s network would also reach the store on 8333. The proxy forwards `/mcp` alone to the `pod`, as `localhost`, and answers 404 to everything else; the agent's network holds only the proxy. Bearers pass through unchanged, so the agent still needs one: give it a [scoped credential](#scoped-credentials-for-agents) rather than the owner token.
+
+Add a `compose.override.yaml` at the repository's root (Compose reads it beside `compose.yaml`, so run `docker compose` from the root; it needs Compose 2.23.1 or newer for `configs.content`):
+
+```yaml
+services:
+  mcp-proxy:
+    image: caddy:2-alpine
+    configs: [{ source: mcp-proxy, target: /etc/caddy/Caddyfile }]
+    networks: [default, foundry-mcp]
+    depends_on:
+      foundry: { condition: service_healthy }
+    restart: unless-stopped
+
+networks:
+  # The agent's side: no route out, and nothing on it but the proxy.
+  foundry-mcp:
+    name: foundry-mcp
+    internal: true
+
+configs:
+  mcp-proxy:
+    content: |
+      :8081 {
+        handle /mcp {
+          reverse_proxy pod:8081 {
+            header_up Host localhost
+          }
+        }
+        handle {
+          respond 404
+        }
+      }
+```
+
+Then `docker compose up -d --wait`. In the agent's own compose project, join it to that network and point it at the proxy:
+
+```yaml
+services:
+  agent:
+    image: your-agent
+    environment:
+      FOUNDRY_MCP_URL: http://mcp-proxy:8081/mcp
+      FOUNDRY_TOKEN: ${FOUNDRY_TOKEN} # a scoped credential
+    networks: [foundry-mcp]
+
+networks:
+  foundry-mcp:
+    external: true
+```
+
+An internal network has no route out: if the agent needs one (to reach its model, say), give it a second network of its own, never one Foundry's services are on. The MCP refuses a request whose `Origin` header names another host, as a browser's would; MCP clients outside a browser send none.
 
 ## The Assistant on your Claude or ChatGPT subscription
 
