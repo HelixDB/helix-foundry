@@ -45,6 +45,7 @@ import type { SignInError } from "./sign-in";
 import { inAppBrowser, type InApp, type InAppBrowser } from "./in-app-browser";
 import type { ShellWorkspace, WorkspaceRole } from "./ui";
 import type { SignInFailureCode } from "./areas/data/sign-ins";
+import type { ScopesEvent } from "./areas/workspace/partner-apps-model";
 import * as localUsage from "./local-usage";
 import { storedFirstTouch, type FirstTouchProperties } from "./first-touch";
 
@@ -497,7 +498,7 @@ export type AnalyticsEvents = {
   // `sources`) or the install revoked. Never the app's name or id.
   partner_app_consent_shown: undefined;
   partner_app_approved: {
-    scopes: "read" | "ask" | "read_ask";
+    scopes: ScopesEvent;
     sources: "everything" | "chosen";
   };
   partner_app_denied: undefined;
