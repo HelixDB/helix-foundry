@@ -579,6 +579,34 @@ func klaviyoIDsOf(rows []map[string]any, columns ...string) []string {
 
 func TestKlaviyoSync(t *testing.T) {
 	settings := `{"history_start":"2025-01-01","event_metric_ids":["MSHOP"],"segment_ids":["S1"],"conversion_metric_id":"MSHOP"}`
+	t.Run("a pass pages each listing once, however many of its tables it reads", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		names := []string{"campaigns", "campaign_audiences", "flows", "flow_actions", "flow_messages"}
+		sinks, rows := map[string]*rowSink{}, map[string]RowWriter{}
+		var tables []Table
+		for _, name := range names {
+			sinks[name] = &rowSink{}
+			rows[name] = sinks[name]
+			tables = append(tables, Table{Name: name})
+		}
+		if _, err := f.kind().SyncPass(context.Background(), klaviyoSource(settings), tables, rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		listed := map[string]int{}
+		for _, get := range f.gets {
+			path, _, _ := strings.Cut(get, "?")
+			listed[path]++
+		}
+		if listed["/api/campaigns"] != 1 || listed["/api/flows"] != 1 {
+			t.Fatalf("listings = %v", listed)
+		}
+		for _, name := range []string{"campaigns", "campaign_audiences", "flows"} {
+			if len(sinks[name].rows) == 0 {
+				t.Errorf("%s has no rows", name)
+			}
+		}
+	})
 	t.Run("objects, members and their children", func(t *testing.T) {
 		f := newKlaviyoFake(t)
 		f.seed()

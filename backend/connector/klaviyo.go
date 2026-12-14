@@ -647,21 +647,65 @@ func (c *klaviyoClient) segmentIDs(ctx context.Context) ([]string, error) {
 	return ids, err
 }
 
-// Sync writes every row of table: an object's every record, a group's
-// every member, the events of the chosen metrics and every report from the
-// history start. A page Klaviyo refuses fails the table, so a part is
-// never published.
+// Streams: Klaviyo writes no documents.
+func (k *klaviyoKind) Streams(Source) []Stream { return nil }
+
+// Sync and SyncDocuments read one table through SyncPass. The syncer reads
+// a PassKind's tables in one pass and calls neither.
 func (k *klaviyoKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	return k.SyncDocuments(ctx, src, table, w, noDocuments{})
+}
+
+func (k *klaviyoKind) SyncDocuments(ctx context.Context, src Source, table Table, rows RowWriter, docs DocumentWriter) (Table, error) {
+	written, err := k.SyncPass(ctx, src, []Table{table}, map[string]RowWriter{table.Name: rows}, docs)
+	return written[0], err
+}
+
+// klaviyoListing is the listing a table's full read pages: tables of one
+// listing (a campaign and its audiences, a flow, its actions and messages)
+// are read together.
+func klaviyoListing(table string) string {
+	switch table {
+	case "campaign_audiences":
+		return "campaigns"
+	case "campaign_variations":
+		return "campaign_messages"
+	case "flow_actions", "flow_messages":
+		return "flows"
+	}
+	return table
+}
+
+// SyncPass writes every row of each table: an object's every record, a
+// group's every member, the events of the chosen metrics and every report
+// from the history start, paging each listing once however many of its
+// tables are asked for. A page Klaviyo refuses fails the read, so a part is
+// never published.
+func (k *klaviyoKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	s, err := klaviyoSettingsOf(src.Settings)
 	if err != nil {
-		return table, err
+		return tables, err
 	}
-	if _, ok := klaviyoTableOf(table.Name); !ok {
-		return table, invalid("Klaviyo has no table %q", table.Name)
+	r := klaviyoRead{c: k.client(src), s: s, now: klaviyoNow().UTC(), write: map[string]func(map[string]any) error{}}
+	for _, t := range tables {
+		if _, ok := klaviyoTableOf(t.Name); !ok {
+			return tables, invalid("Klaviyo has no table %q", t.Name)
+		}
+		if w := rows[t.Name]; w != nil {
+			r.write[t.Name] = w.Write
+		}
 	}
-	c := k.client(src)
-	r := klaviyoRead{c: c, s: s, now: klaviyoNow().UTC(), write: map[string]func(map[string]any) error{table.Name: w.Write}}
-	return table, r.full(ctx, table.Name)
+	read := map[string]bool{}
+	for _, t := range tables {
+		if r.write[t.Name] == nil || read[klaviyoListing(t.Name)] {
+			continue
+		}
+		read[klaviyoListing(t.Name)] = true
+		if err := r.full(ctx, t.Name); err != nil {
+			return tables, err
+		}
+	}
+	return tables, nil
 }
 
 // klaviyoRead is one read of some tables: its settings, its moment, each
