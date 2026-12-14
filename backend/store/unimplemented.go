@@ -8,6 +8,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/gateway"
@@ -2635,5 +2636,25 @@ func (u Unimplemented) PutGatewayAudiencePart(context.Context, model.FoundryGate
 
 func (u Unimplemented) SweepGateway(context.Context, time.Time, int) (int, error) {
 	u.unimplemented("SweepGateway")
+	return 0, nil
+}
+
+func (u Unimplemented) AppendFoundryAuditEvent(context.Context, audit.Event) error {
+	u.unimplemented("AppendFoundryAuditEvent")
+	return nil
+}
+
+func (u Unimplemented) ListFoundryAuditEvents(context.Context, audit.Query) (audit.Page, error) {
+	u.unimplemented("ListFoundryAuditEvents")
+	return audit.Page{}, nil
+}
+
+func (u Unimplemented) SweepFoundryAuditEvents(context.Context, time.Time, int) (int, error) {
+	u.unimplemented("SweepFoundryAuditEvents")
+	return 0, nil
+}
+
+func (u Unimplemented) PurgeDeletedWorkspacesAudit(context.Context, int) (int, error) {
+	u.unimplemented("PurgeDeletedWorkspacesAudit")
 	return 0, nil
 }
