@@ -4,6 +4,7 @@ import type {
   AgentRuntime,
   FoundryAgentHost,
   FoundryAgentHostAccount,
+  FoundryAgentModel,
   FoundryAgentHostPairingResponse,
   FoundryAgentHostResponse,
   FoundryAgentRuntimeResponse,
@@ -33,7 +34,10 @@ import { foundryPrecondition as refused } from "./ai";
 //   Max subscription for Claude Code and a Plus plan for Codex; null is a
 //   helper that hasn't said yet; online false was last seen an hour ago;
 //   codexVersion, CODEX_MIN by default, is its Codex's, "" a Codex that
-//   didn't start and said no version, which runs nothing either);
+//   didn't start and said no version, which runs nothing either; an
+//   account's models, HELPER_MODELS' once signed in by default, are what
+//   its CLI offers a message to pick, [] a helper too old to list them,
+//   which offers none);
 // - POST /__mock/agent-host/pair {code, name?, runtimes?, account?,
 //   codexVersion?} spends a pairing code as a helper's pair command does
 //   (once, within ten minutes): the helper it pairs offers runtimes (Claude
@@ -88,6 +92,41 @@ const RUNTIMES: AgentRuntime[] = ["api", "claude_code", "codex"];
 const PAIRING_MS = 10 * 60_000;
 const ONLINE_MS = 30_000;
 const MAX_SUBSCRIPTION = { state: "signed_in", subscription: "max" } as const;
+const ALL_EFFORTS: FoundryAgentModel["efforts"] = [
+  "FOUNDRY_AGENT_EFFORT_LOW",
+  "FOUNDRY_AGENT_EFFORT_MEDIUM",
+  "FOUNDRY_AGENT_EFFORT_HIGH",
+];
+/**
+ * What each CLI offers a message to pick on its subscription, as a helper
+ * reports it (Claude Code's models by alias, Codex's model/list): its
+ * default first.
+ */
+export const HELPER_MODELS: Record<AgentHelperRuntime, FoundryAgentModel[]> = {
+  claude_code: [
+    {
+      id: "default",
+      label: "Default (Opus)",
+      efforts: ALL_EFFORTS,
+      default: true,
+    },
+    { id: "sonnet", label: "Sonnet", efforts: ALL_EFFORTS },
+    { id: "haiku", label: "Haiku" },
+  ],
+  codex: [
+    {
+      id: "gpt-6-codex",
+      label: "GPT-6 Codex",
+      efforts: ALL_EFFORTS,
+      default: true,
+    },
+    {
+      id: "gpt-6-codex-mini",
+      label: "GPT-6 Codex Mini",
+      efforts: ["FOUNDRY_AGENT_EFFORT_MEDIUM", "FOUNDRY_AGENT_EFFORT_HIGH"],
+    },
+  ],
+};
 const PLUS_PLAN = { state: "signed_in", subscription: "plus" } as const;
 // When the mock's helpers paired: they have been paired a day.
 const PAIRED_AT = () => new Date(Date.now() - 86_400_000).toISOString();
@@ -118,18 +157,24 @@ function accountsOf(
   codexVersion = CODEX_MIN,
 ): FoundryAgentHostAccount[] {
   if (a === null) return [];
-  return runtimes.map((runtime) =>
-    runtime === "codex"
-      ? {
-          runtime,
-          ...(a ?? PLUS_PLAN),
-          ...(codexVersion && {
-            version: codexVersion,
-            outdated: !versionAtLeast(codexVersion, CODEX_MIN),
-          }),
-        }
-      : { runtime, ...(a ?? MAX_SUBSCRIPTION) },
-  );
+  return runtimes.map((runtime) => {
+    const account: Account =
+      a ?? (runtime === "codex" ? PLUS_PLAN : MAX_SUBSCRIPTION);
+    // A CLI lists its models once signed in.
+    const models =
+      account.models ??
+      (account.state === "signed_in" ? HELPER_MODELS[runtime] : undefined);
+    return {
+      runtime,
+      ...account,
+      ...(runtime === "codex" &&
+        codexVersion && {
+          version: codexVersion,
+          outdated: !versionAtLeast(codexVersion, CODEX_MIN),
+        }),
+      ...(models && { models: structuredClone(models) }),
+    };
+  });
 }
 
 /** What a helper runs of what it offers: not an outdated Codex, nor one of no version or it said nothing of. */
@@ -190,6 +235,18 @@ const running = (runtime: AgentHelperRuntime) =>
       Date.now() - Date.parse(h.lastSeenAt!) < ONLINE_MS &&
       h.runtimes!.includes(runtime),
   );
+
+/**
+ * The models a message to a thread of runtime may pick: those the online
+ * helpers that run it report, one per id (the newest helper's), as the
+ * backend checks a helper's pick. None from helpers that list none.
+ */
+export function helperModels(runtime: AgentHelperRuntime): FoundryAgentModel[] {
+  const all = running(runtime).flatMap(
+    (h) => h.accounts!.find((a) => a.runtime === runtime)?.models ?? [],
+  );
+  return all.filter((m, i) => all.findIndex((x) => x.id === m.id) === i);
+}
 
 /** Whether a helper that runs runtime is online. */
 export const helperOnline = (runtime: AgentHelperRuntime) =>

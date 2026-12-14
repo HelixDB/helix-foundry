@@ -2,6 +2,7 @@ import type {
   AgentModelFailure,
   AgentProbeDetail,
   AgentProviderKind,
+  FoundryAgentModel,
   FoundryAi,
   FoundryAiAssistantCheck,
   FoundryAiConfig,
@@ -26,11 +27,14 @@ import {
   PROVIDERS,
   ROLE_IDS,
   azureEndpoint,
+  EFFORTS,
   baseUrl,
+  bedrockProfile,
   canReuseKey,
   contextProblem,
   endpointProblem,
   ollamaServer,
+  pricedModels,
   pricedRow,
   privateHost,
   providerKind,
@@ -553,7 +557,78 @@ function view(ws: string, owner = true): FoundryAi {
     privateHostsAllowed: !!LOCAL_TOKEN,
     proRequired: !LOCAL_TOKEN && !isFoundryPro(ws),
     ...(found && { detected: found }),
+    agentModels: agentModels(ws),
   };
+}
+
+/**
+ * The models Founder's own worker offers a message on the setting in
+ * force, as the backend's llm.Offers: the ask model first (the default),
+ * the setting's others, then on Claude, OpenAI and Bedrock the price
+ * table's other rows of the kind (Bedrock's under the ask model's
+ * inference profile). A model takes Low, Medium and High where the row it
+ * is priced by reasons and its kind's wire takes an effort (Claude, OpenAI,
+ * Azure OpenAI and a custom server; the mock's probes never opt out). None
+ * while the setting can't run model work, or Founder is off
+ * (`agentEnabled` false, ./agent.ts's knob).
+ */
+export function agentModels(ws: string): FoundryAgentModel[] {
+  if (
+    (config as typeof config & { agentEnabled?: boolean }).agentEnabled ===
+    false
+  )
+    return [];
+  if (aiRefusal(ws)) return [];
+  const c = active(ws),
+    def = deploymentDefault()!;
+  const kind = c?.kind ?? def.kind,
+    setting: Record<FoundryAiRole, { name: string } & FoundryAiPrice> =
+      c?.models ??
+      (Object.fromEntries(
+        ROLE_IDS.map((r) => [
+          r,
+          kind === "FOUNDRY_AI_KIND_OLLAMA"
+            ? { name: def.models[r], free: {} }
+            : { name: def.models[r], table: {} },
+        ]),
+      ) as Record<FoundryAiRole, { name: string } & FoundryAiPrice>);
+  const ask = setting.ask.name;
+  const named: ({ name: string } & FoundryAiPrice)[] = [
+    setting.ask,
+    ...ROLE_IDS.map((r) => setting[r]),
+    ...(kind === "FOUNDRY_AI_KIND_ANTHROPIC" ||
+    kind === "FOUNDRY_AI_KIND_OPENAI" ||
+    kind === "FOUNDRY_AI_KIND_BEDROCK"
+      ? pricedModels(kind)
+          .filter(
+            (r) =>
+              kind !== "FOUNDRY_AI_KIND_BEDROCK" ||
+              bedrockProfile(r.model) === bedrockProfile(ask),
+          )
+          .map((r) => ({ name: r.model, table: {} as Record<string, never> }))
+      : []),
+  ];
+  const picks =
+    kind === "FOUNDRY_AI_KIND_ANTHROPIC" ||
+    kind === "FOUNDRY_AI_KIND_OPENAI" ||
+    kind === "FOUNDRY_AI_KIND_AZURE_OPENAI" ||
+    kind === COMPAT;
+  return named
+    .filter((m, i) => named.findIndex((x) => x.name === m.name) === i)
+    .map((m) => {
+      const row =
+        "table" in m
+          ? pricedRow(kind, m.name)
+          : "tableAs" in m
+            ? pricedRow(kind, m.tableAs)
+            : undefined;
+      return {
+        id: m.name,
+        label: m.name,
+        ...(picks && row?.reasoning && { efforts: [...EFFORTS] }),
+        ...(m.name === ask && { default: true }),
+      };
+    });
 }
 
 /** FailedPrecondition with the ErrorInfo the WFE's foundryPrecondition adds. */

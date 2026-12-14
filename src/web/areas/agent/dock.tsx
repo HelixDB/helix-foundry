@@ -1386,6 +1386,8 @@ function AskedBlock({
                 threadId: turn.threadId || "",
                 answers: { turnId: turn.id, answers },
                 clientToken: token,
+                // Answers run on the pick of the turn that asked.
+                ...turnPick(turn),
               },
               activeSection(location.pathname) ?? "none",
             );

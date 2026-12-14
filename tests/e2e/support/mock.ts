@@ -172,6 +172,9 @@ export const mock = {
     // false: Founder is off (foundry.agent.enabled): every one of its routes
     // refuses, so /ask is the Analyst's page, its composer and all.
     agentEnabled?: boolean;
+    // The provider refuses these models: a turn that picked one fails for
+    // good as it starts.
+    agentModelsRefused?: string[];
     // Automations (mock/routes/automations.ts): the worker's clock moved
     // this far ahead (a schedule fires without waiting), each step's time,
     // the runs a workspace starts a day, automations off on this stamp,
