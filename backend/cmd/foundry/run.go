@@ -396,7 +396,9 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		return nil, err
 	}
 	f := &front{ep: ep, api: foundrySvc, sessions: sessions, hosts: dir, logger: logger.With("component", "agent")}
-	directoryv1.RegisterDirectoryServiceServer(ep.GRPC, directorySvc)
+	// The directory's changes (members, keys, workspaces) are in the
+	// workspace's audit log, as FoundryService's are.
+	ep.GRPC.RegisterService(foundrySvc.Audited(&directoryv1.DirectoryService_ServiceDesc), directorySvc)
 	foundrySvc.Register(ep.GRPC)
 	for _, register := range []func(context.Context, *runtime.ServeMux, *grpc.ClientConn) error{
 		directoryv1.RegisterDirectoryServiceHandler, foundryv1.RegisterFoundryServiceHandler,
