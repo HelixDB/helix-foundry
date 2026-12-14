@@ -9843,7 +9843,7 @@
             "type": "object",
             "$ref": "#/definitions/v1FoundryAgentModel"
           },
-          "description": "The models Founder's own worker may run a message on, on the setting in\nforce (active, else default), the ask model first and default: the\nsetting's models, and on Claude, OpenAI and Amazon Bedrock the price\ntable's other models of the kind (Bedrock's under the ask model's\ninference profile). Empty while the setting can't run model work\n(none, or a key off Pro). A helper's thread offers its account's\ninstead (FoundryAgentHostAccount.models)."
+          "description": "The models Founder's own worker may run a message on, on the setting in\nforce (active, else default), the ask model first and default: the\nsetting's models, and on Claude, OpenAI and Amazon Bedrock the price\ntable's other models of the kind (Bedrock's under the ask model's\ninference profile); then, on the deployment's default, the price\ntable's models of each provider configured or found beside it (Helix's\nOpenAI beside its Claude, say), each run on that provider (kind).\nEmpty while the setting can't run model work (none, or a key off Pro).\nA helper's thread offers its account's instead\n(FoundryAgentHostAccount.models)."
         }
       },
       "description": "FoundryAI is a workspace's AI setting."
@@ -10535,6 +10535,10 @@
         "default": {
           "type": "boolean",
           "description": "The model a turn runs on with no pick: the setting's ask model, or the\nCLI's default. At most one of a list is."
+        },
+        "kind": {
+          "$ref": "#/definitions/v1FoundryAIKind",
+          "description": "The provider Foundry's worker runs it on: the setting's kind, or that of\na provider beside the deployment's default. Unset for a helper's."
         }
       },
       "description": "FoundryAgentModel is a model a Founder turn may run on, and the reasoning\nefforts it may run at: one Foundry's worker offers on the workspace's AI\nsetting (FoundryAI.agent_models), or a helper's CLI on its subscription\n(FoundryAgentHostAccount.models)."

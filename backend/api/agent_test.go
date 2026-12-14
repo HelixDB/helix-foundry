@@ -1183,6 +1183,15 @@ func TestSendFoundryAgentMessagePicks(t *testing.T) {
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
 		assert.Empty(t, f.store.turns, "%s: nothing is queued", name)
 	}
+
+	// With Helix's OpenAI beside its Claude, OpenAI's models may be picked.
+	f = newAgentFixture(t)
+	withOpenAI := aiConfig(modeCloud, false)
+	withOpenAI.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {APIKey: "sk-helix-openai"}}
+	f.s.deps.AI = deployment(t, withOpenAI)
+	resp, err = send(f, "c5", func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "gpt-6.1-sol" })
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-6.1-sol", resp.GetTurn().GetModel())
 }
 
 // An action's continuation goes on in its turn's pick: the store copies it,

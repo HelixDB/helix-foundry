@@ -3649,6 +3649,10 @@ export type FoundryAgentModel = {
   efforts?: FoundryAgentEffort[];
   // The model a turn runs on with no pick; at most one of a list.
   default?: boolean;
+  // The provider Foundry's worker runs it on: the setting's kind, or that of
+  // a provider beside the deployment's default (Helix's OpenAI beside its
+  // Claude). Missing for a helper's.
+  kind?: FoundryAiKind;
 };
 
 /**
@@ -6286,9 +6290,10 @@ export type FoundryAi = {
   // The models Founder's own worker may run a message on, on the setting in
   // force, the ask model first and default: the setting's models, and on
   // Claude, OpenAI and Amazon Bedrock the price table's other models of the
-  // kind (Bedrock's under the ask model's inference profile). Missing while
-  // the setting can't run model work. A helper's thread offers its
-  // account's models instead.
+  // kind (Bedrock's under the ask model's inference profile); then, on the
+  // deployment's default, the price table's models of each provider beside
+  // it, each with its `kind`. Missing while the setting can't run model
+  // work. A helper's thread offers its account's models instead.
   agentModels?: FoundryAgentModel[];
 };
 

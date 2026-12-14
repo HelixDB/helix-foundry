@@ -320,6 +320,41 @@ func TestGetFoundryAI(t *testing.T) {
 		}
 	})
 
+	// Helix's OpenAI beside its Claude: a workspace on the default is offered
+	// OpenAI's models too, each saying it runs on OpenAI; one on its own key
+	// keeps to its own provider's.
+	t.Run("lists an extra's models on the default only", func(t *testing.T) {
+		cfg := aiConfig(modeCloud, false)
+		cfg.Foundry.Agent.Enabled = true
+		cfg.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {APIKey: "sk-helix-openai"}}
+		s, store := aiService(t, cfg, "pro")
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]foundryv1.FoundryAIKind{}
+		var ids []string
+		for _, m := range out.GetAi().GetAgentModels() {
+			ids, kinds[m.GetId()] = append(ids, m.GetId()), m.GetKind()
+		}
+		want := []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5", "claude-opus-4-8",
+			"gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("agent_models = %v, want %v", ids, want)
+		}
+		if kinds["claude-sonnet-5-5"] != foundryv1.FoundryAIKind_FOUNDRY_AI_KIND_ANTHROPIC || kinds["gpt-6-luna"] != foundryv1.FoundryAIKind_FOUNDRY_AI_KIND_OPENAI {
+			t.Fatalf("kinds = %v", kinds)
+		}
+		if len(out.GetAi().GetOffered()) != 1 {
+			t.Fatalf("an extra is offered to owners: %v", out.GetAi().GetOffered())
+		}
+
+		store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+		if out, err = s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 5 {
+			t.Fatalf("own key: %v, %v", out.GetAi().GetAgentModels(), err)
+		}
+	})
+
 	// The page says a key needs Pro before an owner tries, and still loads
 	// when the billing system can't say.
 	t.Run("says when bringing a key needs Pro", func(t *testing.T) {

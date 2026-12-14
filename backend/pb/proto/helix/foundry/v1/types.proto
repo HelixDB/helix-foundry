@@ -3020,9 +3020,12 @@ message FoundryAI {
   // force (active, else default), the ask model first and default: the
   // setting's models, and on Claude, OpenAI and Amazon Bedrock the price
   // table's other models of the kind (Bedrock's under the ask model's
-  // inference profile). Empty while the setting can't run model work
-  // (none, or a key off Pro). A helper's thread offers its account's
-  // instead (FoundryAgentHostAccount.models).
+  // inference profile); then, on the deployment's default, the price
+  // table's models of each provider configured or found beside it (Helix's
+  // OpenAI beside its Claude, say), each run on that provider (kind).
+  // Empty while the setting can't run model work (none, or a key off Pro).
+  // A helper's thread offers its account's instead
+  // (FoundryAgentHostAccount.models).
   repeated FoundryAgentModel agent_models = 9;
 }
 
@@ -3735,6 +3738,9 @@ message FoundryAgentModel {
   // The model a turn runs on with no pick: the setting's ask model, or the
   // CLI's default. At most one of a list is.
   bool default = 4;
+  // The provider Foundry's worker runs it on: the setting's kind, or that of
+  // a provider beside the deployment's default. Unset for a helper's.
+  FoundryAIKind kind = 5;
 }
 
 // FoundryAgentEffort is how hard a turn's model reasons, as its person

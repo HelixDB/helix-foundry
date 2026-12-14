@@ -386,7 +386,7 @@ func (s *Service) agentPick(ctx context.Context, workspaceID string, runtime fou
 
 // agentModelToProto is an offer as FoundryAI.agent_models lists it.
 func agentModelToProto(o llm.Offer) *foundryv1.FoundryAgentModel {
-	out := &foundryv1.FoundryAgentModel{Id: o.Model.Name, Label: o.Model.Name, Default: o.Default}
+	out := &foundryv1.FoundryAgentModel{Id: o.Model.Name, Label: o.Model.Name, Default: o.Default, Kind: kindToProto[o.Kind]}
 	for _, e := range o.Efforts {
 		out.Efforts = append(out.Efforts, llmEfforts[e])
 	}
