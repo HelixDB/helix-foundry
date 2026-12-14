@@ -450,5 +450,4 @@ func TestPrepareSettleResolveNotes(t *testing.T) {
 	prepared, refused = call(t, session, toolPrepareFoundry, map[string]any{"operation": "set_current_load", "target": decisionsTarget, "payload": map[string]any{"load_id": "load-1"}})
 	require.Empty(t, refused)
 	assert.NotContains(t, prepared, "note")
-
 }
