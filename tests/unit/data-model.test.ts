@@ -2602,6 +2602,13 @@ describe("credential forms", () => {
       refreshToken: "",
     };
     expect(toConfig(blank)).toEqual({ googleAds: {} });
+    // A partial grant is never sent: blank parts would replace the stored
+    // credential with a broken one.
+    expect(
+      toConfig({ ...blank, clientSecret: "client-part" } as ConnectionForm),
+    ).toEqual({
+      googleAds: {},
+    });
     expect(hasCredential(emptyForm("google_ads"))).toBe(false);
     expect(hasCredential(key)).toBe(true);
     expect(hasCredential(oauth)).toBe(true);
@@ -2628,6 +2635,17 @@ describe("credential forms", () => {
     expect(formFromConfig("google_ads", { googleAds: {} })).toEqual(
       emptyForm("google_ads"),
     );
+    // An edit opens on how the stored credential signs in, from its hint.
+    expect(
+      formFromConfig("google_ads", stored, "OAuth client …0042"),
+    ).toMatchObject({ auth: "oauth" });
+    expect(
+      formFromConfig(
+        "google_ads",
+        stored,
+        "ads-reader@x.iam.gserviceaccount.com",
+      ),
+    ).toMatchObject({ auth: "key" });
     expect(suggestedName(back)).toBe("Google Ads");
     expect(
       suggestedName({ ...back, customerIds: "2222222222" } as ConnectionForm),

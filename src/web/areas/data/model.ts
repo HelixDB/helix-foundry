@@ -2531,6 +2531,7 @@ function databaseOf(
 export function formFromConfig(
   kind: CredentialKind,
   config?: ConnectorConfig | null,
+  secretHint?: string,
 ): ConnectionForm {
   const form = emptyForm(kind);
   if (!config || configKind(config) !== kind) return form;
@@ -2760,6 +2761,9 @@ export function formFromConfig(
       const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
       return {
         ...form,
+        // The config never says how it signs in; the WFE's hint names an
+        // OAuth client ("OAuth client …1234") and a key by its account.
+        auth: secretHint?.startsWith("OAuth client") ? "oauth" : "key",
         loginCustomerId: g.loginCustomerId
           ? googleAdsCustomer(g.loginCustomerId)
           : "",
@@ -3492,14 +3496,15 @@ export function toConfig(
         },
       };
     case "google_ads": {
-      // Blank parts of the OAuth grant keep the stored credential.
+      // An OAuth grant is sent whole or not at all: a blank one keeps the
+      // stored credential, and the form requires every part once one is set.
       const grant = [form.clientId, form.clientSecret, form.refreshToken].map(
           (part) => part.trim(),
         ),
         credentialsJson =
           form.auth === "key"
             ? form.credentialsJson.trim()
-            : grant.some(Boolean)
+            : grant.every(Boolean)
               ? JSON.stringify({
                   type: "authorized_user",
                   client_id: grant[0],

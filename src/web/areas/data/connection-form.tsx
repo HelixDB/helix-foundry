@@ -237,7 +237,7 @@ export function ConnectionForm({
   const roleOff = !setup?.principalArn;
   const [form, setForm] = useState<Form>(() => {
       // An edit keeps the stored access, so a stored role stays one.
-      if (editing) return formFromConfig(kind, stored);
+      if (editing) return formFromConfig(kind, stored, connector?.secretHint);
       const f = emptyForm(kind);
       if (f.kind === "slack" && slack && !SELF_HOSTED)
         return { ...f, credential: "app", historyDays: "90" };
@@ -574,6 +574,13 @@ export function ConnectionForm({
       convexMoved ||
       shopifyMoved ||
       amazonMoved,
+    // An OAuth grant's parts go together: once one is set, all are needed.
+    grantStarted =
+      form.kind === "google_ads" &&
+      form.auth === "oauth" &&
+      [form.clientId, form.clientSecret, form.refreshToken].some((part) =>
+        part.trim(),
+      ),
     // A role can't be tested where role access is off.
     untestable =
       (form.kind === "s3" || form.kind === "redshift") &&
@@ -1017,7 +1024,7 @@ export function ConnectionForm({
               <input
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Placed Order"
+                placeholder="Metric id"
                 value={form.conversionMetricId}
                 onChange={(e) => update("conversionMetricId", e.target.value)}
               />
@@ -1184,6 +1191,7 @@ export function ConnectionForm({
               <input
                 type="date"
                 min="2015-01-01"
+                max={new Date().toISOString().slice(0, 10)}
                 value={form.historyStart}
                 onChange={(e) => update("historyStart", e.target.value)}
               />
@@ -1910,7 +1918,7 @@ export function ConnectionForm({
                 <label>
                   Client ID
                   <input
-                    required={credentialRequired}
+                    required={credentialRequired || grantStarted}
                     autoComplete="off"
                     spellCheck={false}
                     placeholder={
@@ -1929,7 +1937,7 @@ export function ConnectionForm({
                     type="password"
                     autoComplete="off"
                     spellCheck={false}
-                    required={credentialRequired}
+                    required={credentialRequired || grantStarted}
                     value={form.clientSecret}
                     onChange={(e) => update("clientSecret", e.target.value)}
                   />
@@ -1940,7 +1948,7 @@ export function ConnectionForm({
                     type="password"
                     autoComplete="off"
                     spellCheck={false}
-                    required={credentialRequired}
+                    required={credentialRequired || grantStarted}
                     value={form.refreshToken}
                     onChange={(e) => update("refreshToken", e.target.value)}
                   />
@@ -1962,6 +1970,8 @@ export function ConnectionForm({
               First day of history (optional)
               <input
                 type="date"
+                min="2000-01-01"
+                max={new Date().toISOString().slice(0, 10)}
                 value={form.historyStart}
                 onChange={(e) => update("historyStart", e.target.value)}
               />

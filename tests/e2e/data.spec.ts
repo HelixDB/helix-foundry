@@ -2206,7 +2206,14 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
     "777-777-7777 is not an account this credential is a user of; use the manager account it was added to",
   );
   await manager.fill("111-111-1111");
-  await form.getByLabel("First day of history (optional)").fill("2001-01-01");
+  const history = form.getByLabel("First day of history (optional)");
+  // The WFE takes 2000-01-01 to today.
+  await expect(history).toHaveAttribute("min", "2000-01-01");
+  await expect(history).toHaveAttribute(
+    "max",
+    new Date().toISOString().slice(0, 10),
+  );
+  await history.fill("2001-01-01");
   await test();
   await expect(
     form
@@ -2228,6 +2235,25 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
     SYNCED,
   );
   await expect(page.getByText("2001-01-01", { exact: true })).toBeVisible();
+
+  // Editing it opens on its OAuth client, and a partial grant is refused
+  // rather than sent with blank parts.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Google Ads" });
+  await expect(edit.getByRole("radio", { name: "OAuth client" })).toBeChecked();
+  const clientId = edit.getByLabel("Client ID", { exact: true });
+  await expect(clientId).toHaveAttribute(
+    "placeholder",
+    /^Leave blank to keep OAuth client …8210$/,
+  );
+  await expect(clientId).not.toHaveAttribute("required");
+  await edit.getByLabel("Client secret", { exact: true }).fill(secret);
+  await expect(clientId).toHaveAttribute("required");
+  await expect(
+    edit.getByLabel("Refresh token", { exact: true }),
+  ).toHaveAttribute("required");
+  await page.keyboard.press("Escape");
   for (const body of bodies) expect(body).not.toContain(secret);
 });
 
