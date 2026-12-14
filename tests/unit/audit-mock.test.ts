@@ -245,6 +245,8 @@ describe("mock audit log", () => {
     await invalid({ query: "x".repeat(101) });
     await invalid({ queryActorIds: ["usr_ada"] });
     await invalid({ query: "ab", queryActorIds: Array(51).fill("usr_ada") });
+    await invalid({ query: "ab", queryActorIds: ["usr_ada", ""] });
+    await invalid({ pageSize: "-1" });
     await invalid({ startTime: "yesterday" });
     await invalid({
       startTime: "2026-11-10T00:00:00Z",
@@ -264,6 +266,23 @@ describe("mock audit log", () => {
         await list({
           area: "FOUNDRY_AUDIT_AREA_ONTOLOGY",
           pageToken: first.nextPageToken!,
+        })
+      ).status,
+    ).toBe(200);
+    // The same actor ids in another order, or repeated, are the same filter.
+    const people = (
+      await list({
+        query: "Alan",
+        queryActorIds: ["usr_grace", "usr_alan"],
+        pageSize: "2",
+      })
+    ).body as Page;
+    expect(
+      (
+        await list({
+          query: "Alan",
+          queryActorIds: ["usr_alan", "usr_grace", "usr_alan"],
+          pageToken: people.nextPageToken!,
         })
       ).status,
     ).toBe(200);

@@ -1412,7 +1412,9 @@ function parseQuery(q: URLSearchParams): Query {
     startMs = timeParam(q, "startTime"),
     endMs = timeParam(q, "endTime"),
     text = (q.get("query") || "").trim(),
-    ids = q.getAll("queryActorIds").filter(Boolean);
+    asked = q.getAll("queryActorIds"),
+    // Sorted and without repeats, as the API keys a page token's filter.
+    ids = [...new Set(asked)].sort();
   if (actorId && !actorKind)
     throw new Invalid("an actor id needs its actor kind");
   if (resourceId && !resourceType)
@@ -1421,9 +1423,12 @@ function parseQuery(q: URLSearchParams): Query {
     throw new Invalid("the start time must be before the end time");
   if (text && ([...text].length < 2 || [...text].length > 100))
     throw new Invalid("a search is 2 to 100 characters");
-  if (!text && ids.length) throw new Invalid("query actor ids need a query");
-  if (ids.length > MAX_ACTOR_IDS)
+  if (!text && asked.length) throw new Invalid("query actor ids need a query");
+  if (asked.length > MAX_ACTOR_IDS)
     throw new Invalid(`at most ${MAX_ACTOR_IDS} query actor ids`);
+  if (ids.includes("")) throw new Invalid("query actor ids hold an empty id");
+  if (Number(q.get("pageSize") || 0) < 0)
+    throw new Invalid("the page size is negative");
   return {
     actorKind,
     actorId,
