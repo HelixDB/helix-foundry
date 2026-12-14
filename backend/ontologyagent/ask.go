@@ -75,7 +75,7 @@ type AskRequest struct {
 	// they were then and refuses the reads that can only show the load now.
 	ValidAt string `json:"valid_at,omitempty"`
 	// Style is how the workspace wants its answers written (contract
-	// 4.39.0), sent only when its owners or admins set one that changes
+	// 4.40.0), sent only when its owners or admins set one that changes
 	// something (StyleOf): nil asks exactly as before.
 	Style  *AskStyle `json:"style,omitempty"`
 	Limits AskLimits `json:"limits"`
