@@ -257,6 +257,9 @@ func WindowedTable(kind, table string) bool {
 		return table == "messages" || table == "channel_days"
 	case "google":
 		return table == "calendar_events" || table == "event_attendees"
+	case "amazon_seller":
+		t, ok := amazonTableOf(table)
+		return ok && t.windowed
 	case "databuddy":
 		return table == "daily_metrics" || table == "custom_events_daily" || table == "custom_event_occurrences" || table == "sessions" || table == "profiles"
 	}
@@ -395,6 +398,12 @@ type Endpoints struct {
 	// Convex replaces every Convex deployment's URL in tests; empty sends
 	// each connector's requests to its own deployment.
 	Convex string
+	// AmazonSeller is the Selling Partner API's root, "{region}" where the
+	// region goes (na, eu, fe); tests give one without it, which every
+	// region's requests reach. AmazonLWA is Login with Amazon's token
+	// endpoint, where a refresh token is exchanged.
+	AmazonSeller string
+	AmazonLWA    string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -421,6 +430,8 @@ func DefaultEndpoints() Endpoints {
 		MicrosoftLogin: "https://login.microsoftonline.com",
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
 		Fabric:         "https://api.fabric.microsoft.com/v1",
+		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
+		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 	}
 }
 
@@ -484,6 +495,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// 64 MiB or more.
 		&convexKind{origin: endpoints.Convex,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 5 * time.Minute, CheckRedirect: noRedirects}},
+		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}
