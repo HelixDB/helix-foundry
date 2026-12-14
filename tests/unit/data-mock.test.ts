@@ -160,6 +160,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:true",
+      "sevdesk:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -194,6 +195,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:false",
+      "sevdesk:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1119,6 +1121,119 @@ describe("testing and creating", () => {
     ).connector;
     expect(read.tables!.find((t) => t.name === "deals")).toMatchObject({
       rowCount: "85",
+      primaryKey: ["id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key);
+  });
+
+  it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // 32 hexadecimal characters, a trigger word among them.
+    const token = (word = "") => word + "0".repeat(28 - word.length) + "4f2a";
+    for (const apiKey of [
+      "",
+      token().slice(0, -1),
+      token() + "0",
+      "g" + token().slice(1),
+    ])
+      expect(test({ sevdesk: { apiKey } })).toEqual({
+        status: 400,
+        message:
+          "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+      });
+    expect(test({ sevdesk: { apiKey: token("bad") } })).toEqual({
+      status: 400,
+      message:
+        "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+    });
+    expect(test({ sevdesk: { apiKey: token("fee") } })).toEqual({
+      status: 400,
+      message:
+        "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher",
+    });
+
+    const all = tested({ sevdesk: { apiKey: ` ${token().toUpperCase()}\n` } });
+    expect(all.config).toEqual({ sevdesk: { apiKey: "" } });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toEqual([
+      "contacts",
+      "contact_addresses",
+      "communication_ways",
+      "accounting_contacts",
+      "invoices",
+      "invoice_positions",
+      "credit_notes",
+      "credit_note_positions",
+      "orders",
+      "order_positions",
+      "vouchers",
+      "voucher_positions",
+      "check_accounts",
+      "check_account_transactions",
+      "transaction_bookings",
+      "accounts",
+      "accounting_types",
+      "parts",
+      "tags",
+      "tag_relations",
+    ]);
+    expect(keys(all)).toMatchObject({
+      contacts: "id",
+      accounts: "account_datev_id",
+    });
+    expect(links(all, "voucher_positions")).toEqual([
+      "voucher_id>vouchers.id",
+      "account_datev_id>accounts.account_datev_id",
+      "accounting_type_id>accounting_types.id",
+    ]);
+    expect(links(all, "credit_notes")).toEqual([
+      "contact_id>contacts.id",
+      "ref_src_invoice_id>invoices.id",
+    ]);
+
+    // Bookkeeping system 1.0: no accounts, so no link to them.
+    const legacy = tested({ sevdesk: { apiKey: token("decade") } });
+    expect(legacy.discovery.unavailable).toEqual([
+      "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+    ]);
+    expect(legacy.discovery.warnings).toEqual([
+      "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
+    ]);
+    expect(links(legacy, "voucher_positions")).toEqual([
+      "voucher_id>vouchers.id",
+      "accounting_type_id>accounting_types.id",
+    ]);
+    expect(
+      tested({ sevdesk: { apiKey: token("face") } }).discovery.unavailable,
+    ).toEqual([
+      "check_accounts: the sevdesk user this token belongs to may not read check accounts; use an administrator's API token",
+      "check_account_transactions: the sevdesk user this token belongs to may not read check account transactions; use an administrator's API token",
+      "transaction_bookings: the sevdesk user this token belongs to may not read transaction bookings; use an administrator's API token",
+    ]);
+    expect(
+      tested({ sevdesk: { apiKey: token("dead") } }).discovery.unavailable,
+    ).toEqual([
+      "transaction_bookings: sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API",
+      "accounting_types: sevdesk no longer serves /AccountingType, which is not part of its published API",
+    ]);
+
+    const key = token();
+    const c = create({ sevdesk: { apiKey: key } });
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({ sevdesk: { apiKey: "" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "invoices")).toMatchObject({
+      rowCount: "1840",
       primaryKey: ["id"],
     });
     expect(

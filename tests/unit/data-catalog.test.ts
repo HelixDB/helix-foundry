@@ -63,6 +63,7 @@ describe("categories", () => {
       "salesforce",
       "google",
       "hubspot",
+      "sevdesk",
       "events",
       "nope",
     ])
@@ -130,6 +131,7 @@ describe("the catalog", () => {
       "databuddy",
       "attio",
       "hubspot",
+      "sevdesk",
       "events",
     ]);
   });
@@ -291,6 +293,8 @@ describe("the kinds a workspace may add", () => {
     expect(found("  STRIPE ")).toEqual(["stripe"]);
     expect(found("jira")).toEqual(["atlassian"]);
     expect(found("crm")).toEqual(["salesforce", "attio", "hubspot"]);
+    expect(found("bookkeeping")).toEqual(["sevdesk"]);
+    expect(found("Invoices")).toContain("sevdesk");
     expect(
       addableKinds(every, { gateway: true, term: "aurora" }).map(catalogSlug),
     ).toEqual(["rds"]);

@@ -244,6 +244,7 @@ test("data: each connector's form", async ({ page }) => {
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
     ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
+    ["sevdesk", { "API token": "DocsExample" }],
     [
       "Atlassian",
       {

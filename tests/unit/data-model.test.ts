@@ -128,6 +128,7 @@ describe("kinds and roles", () => {
       "powerbi",
       "hubspot",
       "convex",
+      "sevdesk",
       "events",
       "sharepoint_server",
     ]);
@@ -164,6 +165,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("hubspot")).toBe(false);
     expect(isKnownKind("convex")).toBe(true);
     expect(isDatabase("convex")).toBe(false);
+    expect(isKnownKind("sevdesk")).toBe(true);
+    expect(isDatabase("sevdesk")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -2780,6 +2783,37 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…wxyz");
+  });
+
+  it("sends a sevdesk API token, trimmed, and nothing else", () => {
+    const token = "0a1b".repeat(8);
+    expect(emptyForm("sevdesk")).toEqual({ kind: "sevdesk", apiKey: "" });
+    expect(toConfig({ kind: "sevdesk", apiKey: ` ${token}\n` })).toEqual({
+      sevdesk: { apiKey: token },
+    });
+    // A blank token on an edit keeps the stored one.
+    expect(toConfig(emptyForm("sevdesk"))).toEqual({
+      sevdesk: { apiKey: "" },
+    });
+    // The token never comes back, and sevdesk has no other setting.
+    expect(formFromConfig("sevdesk", { sevdesk: { apiKey: "" } })).toEqual(
+      emptyForm("sevdesk"),
+    );
+    expect(hasCredential(emptyForm("sevdesk"))).toBe(false);
+    expect(hasCredential({ kind: "sevdesk", apiKey: token })).toBe(true);
+    expect(suggestedName({ kind: "sevdesk", apiKey: token })).toBe("sevdesk");
+    // No sign-in: sevdesk offers third parties no OAuth.
+    expect(signInConfig({ kind: "sevdesk", apiKey: token })).toBeUndefined();
+    expect(configKind({ sevdesk: {} })).toBe("sevdesk");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "sevdesk",
+          config: { sevdesk: {} },
+          secretHint: "…0a1b",
+        }),
+      ),
+    ).toBe("…0a1b");
   });
 
   it("sends an Atlassian site, account and token with the products on and their keys", () => {
