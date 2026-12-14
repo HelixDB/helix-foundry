@@ -144,7 +144,11 @@ test("stays where its reader scrolled up to, until they send again", async ({
   const card = dock.getByRole("region", {
     name: "Action: Load v3 of “Customer contracts”",
   });
-  await card.getByText("Full request").click();
+  // Opened from the keyboard: the card moves while Founder's words still
+  // arrive under it, and a click on a moving target makes Playwright scroll
+  // it to the log's edge first, which the log reads, as it reads find in
+  // page, as its reader moving up.
+  await card.getByText("Full request").press("Enter");
   // It followed the card in, past what the log holds at once.
   await expect(card.getByRole("button", { name: "Load" })).toBeInViewport();
   await expect
