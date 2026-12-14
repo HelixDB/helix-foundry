@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -103,6 +105,26 @@ func TestFoundryDocumentRemovals(t *testing.T) {
 	})
 }
 
+// windowDeletes are the loads of workspace ws let go for documents that
+// left their source's window, as the audit log records them, each checked
+// to name its load's ontology, version and reason.
+func windowDeletes(t *testing.T, st store.Store, ws string) []string {
+	t.Helper()
+	var out []string
+	for _, ev := range systemAudit(t, st, ws) {
+		if ev.Action != audit.ActionLoadRetentionDeleted {
+			continue
+		}
+		l, err := st.GetFoundryLoad(context.Background(), ev.OntologyID, ev.Resource.ID)
+		require.NoError(t, err)
+		require.Equal(t, audit.System{Worker: audit.WorkerGraph}, ev.Actor)
+		require.Equal(t, map[string]string{"version": l.OntologyVersion(), "reason": "source_window"}, ev.Details.Fields)
+		out = append(out, ev.Resource.ID)
+	}
+	slices.Sort(out)
+	return out
+}
+
 func TestFoundryDocumentExpiry(t *testing.T) {
 	day := time.Date(2026, 8, 1, 9, 0, 0, 0, time.UTC)
 
@@ -171,6 +193,8 @@ func TestFoundryDocumentExpiry(t *testing.T) {
 		require.NotNil(t, live)
 		assert.Equal(t, model.FoundryGraphJobDelete, live.Kind, "a failed load is still read")
 		assert.Equal(t, broken, live.LoadID)
+		assert.Equal(t, slices.Sorted(slices.Values([]string{older, held, broken})), windowDeletes(t, c.db, ws),
+			"each load let go is recorded once")
 	})
 
 	// Deleting a connector read through Helix's Slack app (its orphan
@@ -195,6 +219,7 @@ VALUES (?, ?, ?, 'T1', ?, 1, 'u')`, id26("FEED-EXS"), c.connector.ID, ws, id26("
 		assert.Equal(t, model.FoundryGraphJobExtract, live.Kind)
 		assert.Equal(t, current, live.LoadID)
 		assert.Equal(t, model.FoundryLoadDeleting, c.loadStatus(t, older), "deleted once the extract ends")
+		assert.Equal(t, []string{older}, windowDeletes(t, c.db, ws))
 	})
 
 	// Its other loads go with any deleted document of the set as old at the
@@ -231,6 +256,7 @@ VALUES (?, ?, ?, 'T1', ?, 1, 'u')`, id26("FEED-EXS"), c.connector.ID, ws, id26("
 		c.published(t, p)
 		assert.Equal(t, model.FoundryLoadReady, c.loadStatus(t, kept), "it holds only a newer day")
 		assert.Equal(t, model.FoundryLoadDeleting, c.loadStatus(t, retried), "its failed delete is tried again")
+		assert.Equal(t, []string{retried}, windowDeletes(t, c.db, ws), "a load it keeps records nothing")
 		live := c.liveJob(t)
 		require.NotNil(t, live)
 		assert.Equal(t, model.FoundryGraphJobExtract, live.Kind)

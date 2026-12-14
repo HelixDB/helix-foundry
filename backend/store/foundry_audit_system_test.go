@@ -380,7 +380,8 @@ func TestAuditFoundryLoads(t *testing.T) {
 		}, events[1])
 	})
 
-	// Each load past the ones kept is let go with its version.
+	// Each load past the ones kept is let go with its version, as kept
+	// out.
 	t.Run("records each load retention lets go", func(t *testing.T) {
 		ctx := context.Background()
 		f := newFoundryFixture(t, "AUL3")
@@ -406,7 +407,7 @@ func TestAuditFoundryLoads(t *testing.T) {
 			requireSystemEvent(t, audit.Event{
 				WorkspaceID: ws, Action: audit.ActionLoadRetentionDeleted, Actor: graph(""),
 				Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: loads[i]}, OntologyID: o,
-				Details: audit.Details{Fields: map[string]string{"version": l.OntologyVersion()}},
+				Details: audit.Details{Fields: map[string]string{"version": l.OntologyVersion(), "reason": "keep"}},
 			}, ev)
 		}
 	})

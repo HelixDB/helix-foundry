@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -155,7 +156,9 @@ func (s *mysqlDB) expireFoundryDocuments(ctx context.Context, ontologies []*mode
 // expireFoundryLoads has the deleted documents of each set of expired, up to
 // the newest at the source it maps the set to, leave every load of
 // ontologies, whose locks the caller holds, as expireFoundryDocuments says;
-// every deleted document leaves the live and current loads.
+// every deleted document leaves the live and current loads. Each load it
+// lets go is recorded in the audit log (load_retention_deleted, reason
+// retentionSourceWindow).
 func (s *mysqlDB) expireFoundryLoads(ctx context.Context, ontologies []*model.FoundryOntology, expired map[string]time.Time) error {
 	var deleting []*model.FoundryOntology
 	for _, o := range ontologies {
@@ -174,24 +177,52 @@ func (s *mysqlDB) expireFoundryLoads(ctx context.Context, ontologies []*model.Fo
 		if live != nil {
 			writing = live.LoadID
 		}
-		var marked int64
+		// Each load is marked deleting once, and recorded in the audit log
+		// with its version, as retention's are.
+		versions := map[string]int{}
 		for _, setID := range slices.Sorted(maps.Keys(expired)) {
-			res, err := s.db.ExecContext(ctx, `UPDATE foundry_loads l SET l.status='deleting'
+			rows, err := s.db.QueryContext(ctx, `SELECT l.id, v.version FROM foundry_loads l JOIN foundry_ontology_versions v ON v.id = l.version_id
 WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed', 'delete_failed') AND l.id NOT IN (?, ?)
   AND EXISTS (SELECT 1 FROM foundry_load_documents m JOIN foundry_documents d ON d.id=m.document_id
-    WHERE m.load_id=l.id AND m.set_id=? AND d.status='deleted' AND d.source_at <= ?)`, o.ID, current, writing, setID, expired[setID])
+    WHERE m.load_id=l.id AND m.set_id=? AND d.status='deleted' AND d.source_at <= ?)
+ORDER BY l.created_at, l.id FOR UPDATE`, o.ID, current, writing, setID, expired[setID])
 			if err != nil {
-				return fmt.Errorf("delete the loads of ontology %s holding expired documents: %w", o.ID, err)
+				return fmt.Errorf("read the loads of ontology %s holding expired documents: %w", o.ID, err)
 			}
-			n, err := res.RowsAffected()
+			type held struct {
+				id      string
+				version int
+			}
+			loads, err := scanAll(rows, func(row rowScanner) (l held, err error) {
+				err = row.Scan(&l.id, &l.version)
+				return l, err
+			})
 			if err != nil {
 				return err
 			}
-			marked += n
+			for _, l := range loads {
+				versions[l.id] = l.version
+			}
 		}
-		if marked > 0 {
-			deleting = append(deleting, o)
+		if len(versions) == 0 {
+			continue
 		}
+		ids := slices.Sorted(maps.Keys(versions))
+		if _, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id IN (`+idPlaceholders(len(ids))+`)`,
+			toAnySlice(ids)...); err != nil {
+			return fmt.Errorf("delete the loads of ontology %s holding expired documents: %w", o.ID, err)
+		}
+		for _, loadID := range ids {
+			if err := appendSystemAudit(ctx, s.db, audit.Event{
+				WorkspaceID: o.WorkspaceID, Action: audit.ActionLoadRetentionDeleted, Actor: audit.System{Worker: audit.WorkerGraph},
+				Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: loadID}, OntologyID: o.ID,
+				Details: audit.Details{Fields: map[string]string{
+					"version": (&model.FoundryLoad{Version: versions[loadID]}).OntologyVersion(), "reason": retentionSourceWindow}},
+			}); err != nil {
+				return err
+			}
+		}
+		deleting = append(deleting, o)
 	}
 	if err := s.oweFoundryRemovals(ctx, ontologies, false); err != nil {
 		return err

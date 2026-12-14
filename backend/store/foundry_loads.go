@@ -861,6 +861,18 @@ WHERE d.id=? AND c.id=? AND c.lease_until > d.next_attempt_at`, deleteJobID, liv
 	})
 }
 
+// Why a load_retention_deleted event's load was let go (its details'
+// "reason").
+const (
+	// retentionKeep is a load past the newest an ontology keeps
+	// (retainFoundryLoads).
+	retentionKeep = "keep"
+	// retentionSourceWindow is a load holding documents that left their
+	// source's retention window, or whose connector was deleted
+	// (expireFoundryLoads).
+	retentionSourceWindow = "source_window"
+)
+
 // retainFoundryLoads marks deleting the ontology's ready, partial and failed
 // loads past the newest keep. The current load is always kept and, when keep
 // is at least two, so is one load to roll back to: replacedID, the current
@@ -939,7 +951,7 @@ WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.
 		if err := appendSystemAudit(ctx, s.db, audit.Event{
 			WorkspaceID: o.WorkspaceID, Action: audit.ActionLoadRetentionDeleted, Actor: audit.System{Worker: audit.WorkerGraph},
 			Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: l.id}, OntologyID: o.ID,
-			Details: audit.Details{Fields: map[string]string{"version": (&model.FoundryLoad{Version: l.version}).OntologyVersion()}},
+			Details: audit.Details{Fields: map[string]string{"version": (&model.FoundryLoad{Version: l.version}).OntologyVersion(), "reason": retentionKeep}},
 		}); err != nil {
 			return err
 		}
