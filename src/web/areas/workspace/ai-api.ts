@@ -317,15 +317,39 @@ function everyHelper(
  * founderAlso({ default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" } }); // ""
  */
 export function founderAlso(ai: FoundryAi): string {
-  if (ai.active || !ai.default) return "";
-  const beside = PROVIDER_KINDS.filter(
+  const beside = besideDefault(ai);
+  return beside.length
+    ? `Founder can also run on ${new Intl.ListFormat("en").format(beside.map((k) => `${PROVIDERS[k].title}’s`))} models.`
+    : "";
+}
+
+/**
+ * Where Founder's turns on the providers beside the default send the work,
+ * for a self-hosted default's card, whose own line names the default's
+ * provider only; "" as founderAlso is.
+ *
+ * @example
+ * founderAlsoDisclosure({ default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "gpt-6.1-sol", kind: "FOUNDRY_AI_KIND_OPENAI" }] });
+ * // "Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off."
+ * founderAlsoDisclosure({ active: { id: "ai-1", kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" } }); // ""
+ */
+export function founderAlsoDisclosure(ai: FoundryAi): string {
+  return besideDefault(ai)
+    .map(
+      (k) =>
+        `Founder’s turns on ${PROVIDERS[k].title}’s models: ${disclosure(k)}`,
+    )
+    .join(" ");
+}
+
+/** The kinds of agentModels other than the default's, while it is in force. */
+function besideDefault(ai: FoundryAi): FoundryAiProviderKind[] {
+  if (ai.active || !ai.default) return [];
+  return PROVIDER_KINDS.filter(
     (k) =>
       k !== ai.default?.kind &&
       (ai.agentModels || []).some((m) => m.kind === k),
   );
-  return beside.length
-    ? `Founder can also run on ${new Intl.ListFormat("en").format(beside.map((k) => `${PROVIDERS[k].title}’s`))} models.`
-    : "";
 }
 
 /** What founderChoices answers. */

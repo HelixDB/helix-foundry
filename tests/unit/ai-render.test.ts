@@ -351,11 +351,14 @@ describe("the install default", () => {
       ],
     };
     const ALSO = "Founder can also run on OpenAI’s models.";
+    // Self-hosted, the card also says where those turns send the work.
+    const SENT =
+      "Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off.";
     expect(await render(false, beside)).toContain(
       `Runs on hosted providers through us, pay for what you use. ${ALSO}`,
     );
     expect(await render(true, beside)).toContain(
-      `Claude, from .env. ${ALSO} Sent to Anthropic under your API key.`,
+      `Claude, from .env. ${ALSO} Sent to Anthropic under your API key. ${SENT}`,
     );
     // A found default's summary names them already.
     const found = await render(true, {
@@ -363,9 +366,11 @@ describe("the install default", () => {
       detected: { summary: "Using Claude: two keys." },
     });
     expect(found).toContain(
-      "Using Claude: two keys. Sent to Anthropic under your API key.",
+      `Using Claude: two keys. Sent to Anthropic under your API key. ${SENT}`,
     );
     expect(found).not.toContain(ALSO);
+    // Hosted, Helix's line already covers every provider it runs on.
+    expect(await render(false, beside)).not.toContain(SENT);
     // On the workspace's own key, Founder offers that provider's alone.
     expect(
       await render(false, {

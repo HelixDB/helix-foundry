@@ -590,6 +590,9 @@ function OwnerForm({
   const none = !ai.default && !offers.length;
   // The providers beside the default that Founder may also run on.
   const also = AI.founderAlso(ai);
+  // Where Founder's turns on them send the work: self-hosted, the default's
+  // own line names its provider only.
+  const alsoSent = AI.founderAlsoDisclosure(ai);
 
   return (
     <Panel
@@ -622,7 +625,7 @@ function OwnerForm({
                   // A found default's summary already names the keys beside
                   // it that Founder offers.
                   SELF_HOSTED
-                    ? `${ai.detected?.summary || `${ai.default.label || "Its provider"}, ${LOCAL ? "from .env" : "set by the install"}.${also && ` ${also}`}`} ${defaultDisclosure(ai)}`
+                    ? `${ai.detected?.summary || `${ai.default.label || "Its provider"}, ${LOCAL ? "from .env" : "set by the install"}.${also && ` ${also}`}`} ${defaultDisclosure(ai)}${alsoSent && ` ${alsoSent}`}`
                     : `${AI.HOUSE.disclosure}${also && ` ${also}`}`
                 }
                 icon={

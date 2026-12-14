@@ -6,6 +6,7 @@ import type {
 } from "@/shared/wfe";
 import {
   founderAlso,
+  founderAlsoDisclosure,
   founderChoices,
   modelVendor,
   type FounderChoices,
@@ -352,6 +353,35 @@ describe("founderChoices beside the default", () => {
     ).toBe("");
     expect(founderAlso({ ...ai, active: { id: "c", kind: OPENAI } })).toBe("");
     expect(founderAlso({ agentModels: ai.agentModels })).toBe("");
+  });
+
+  it("says where Founder's turns on each provider beside the default send the work", () => {
+    expect(founderAlsoDisclosure(ai)).toBe(
+      "Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off.",
+    );
+    expect(
+      founderAlsoDisclosure({
+        ...ai,
+        agentModels: [
+          ...ai.agentModels!,
+          offer("command-a", { kind: "FOUNDRY_AI_KIND_COHERE" }),
+        ],
+      }),
+    ).toBe(
+      "Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off. " +
+        "Founder’s turns on Cohere’s models: Sent to Cohere under your API key.",
+    );
+    // None beside it, the workspace's own provider, or no default.
+    expect(
+      founderAlsoDisclosure({
+        ...ai,
+        agentModels: ai.agentModels!.slice(0, 2),
+      }),
+    ).toBe("");
+    expect(
+      founderAlsoDisclosure({ ...ai, active: { id: "c", kind: OPENAI } }),
+    ).toBe("");
+    expect(founderAlsoDisclosure({ agentModels: ai.agentModels })).toBe("");
   });
 });
 

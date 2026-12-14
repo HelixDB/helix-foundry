@@ -944,7 +944,7 @@ test("finds both keys: Claude is the default, and Founder offers OpenAI's models
   // Opening the page looks again, and says what it found.
   await holds(
     setting,
-    "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY. Sent to Anthropic under your API key.",
+    "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY. Sent to Anthropic under your API key. Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off.",
   );
   await openDock(page);
   const dock = dockOf(page);
