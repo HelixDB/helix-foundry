@@ -608,7 +608,8 @@ test("connects sevdesk with an API token and says what a token can't read", asyn
   await expect(
     addData(page).getByRole("list", { name: "Warnings" }).getByRole("listitem"),
   ).toHaveText([
-    "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
+    // The page says the backend's warning as a sentence.
+    "This account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types.",
   ]);
   await keyField.fill(key);
   await test();
