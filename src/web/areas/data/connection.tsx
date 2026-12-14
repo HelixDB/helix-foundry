@@ -528,6 +528,33 @@ function details(
       },
     );
   }
+  if (config && "klaviyo" in config) {
+    const k = config.klaviyo;
+    items.push(
+      { label: "History from", value: k.historyStart || "Two years back" },
+      {
+        label: "Event metrics",
+        value: k.eventMetricIds?.length
+          ? k.eventMetricIds.join(", ")
+          : "Placed Order",
+        mono: !!k.eventMetricIds?.length,
+      },
+      {
+        label: "Conversion metric",
+        value: k.conversionMetricId || "Placed Order",
+        mono: !!k.conversionMetricId,
+      },
+      {
+        label: "Segments",
+        value: k.segmentIds?.length ? k.segmentIds.join(", ") : "None",
+        mono: !!k.segmentIds?.length,
+      },
+      {
+        label: "Predictive analytics",
+        value: k.predictiveAnalytics ? "Read" : "Not read",
+      },
+    );
+  }
   if (config && "sapHana" in config) {
     const h = config.sapHana,
       cursors = Object.entries(h.cursorColumns || {});

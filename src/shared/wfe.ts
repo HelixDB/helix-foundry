@@ -622,7 +622,8 @@ export type ConnectorKindName =
   | "redshift"
   | "databricks"
   | "sap_hana"
-  | "convex";
+  | "convex"
+  | "klaviyo";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1073,6 +1074,27 @@ export type ConvexConnectorConfig = {
   // Empty means every table.
   tables?: string[];
 };
+/**
+ * v1KlaviyoConnectorConfig: a Klaviyo account read with a private API key
+ * (pk_…), best a Read-Only key: profiles, lists, segments' members,
+ * campaigns, flows, metrics, the chosen metrics' events, and daily
+ * statistics from the Reporting API.
+ */
+export type KlaviyoConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+  // YYYY-MM-DD, the first day of events and reports. Empty: two years
+  // before the connection is made, stored as that date.
+  historyStart?: string;
+  // Metrics whose events are read; empty: the account's Placed Order.
+  eventMetricIds?: string[];
+  // Segments whose members are read, at most 100; empty: none.
+  segmentIds?: string[];
+  // The reports' conversion metric; empty: Placed Order.
+  conversionMetricId?: string;
+  // Read profiles with Klaviyo's predictive analytics.
+  predictiveAnalytics?: boolean;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1226,7 +1248,8 @@ export type ConnectorConfig =
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
   | { sapHana: SapHanaConnectorConfig }
-  | { convex: ConvexConnectorConfig };
+  | { convex: ConvexConnectorConfig }
+  | { klaviyo: KlaviyoConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

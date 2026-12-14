@@ -22,6 +22,7 @@ import type {
   Microsoft365ConnectorConfig,
   MongoDBConnectorConfig,
   GranolaConnectorConfig,
+  KlaviyoConnectorConfig,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
   RedshiftConnectorConfig,
@@ -86,6 +87,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "powerbi",
   "hubspot",
   "convex",
+  "klaviyo",
   "events",
   "sharepoint_server",
 ];
@@ -1290,6 +1292,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "klaviyo",
+    "Klaviyo",
+    "Email and SMS marketing: profiles, campaigns, flows, events and their statistics",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -1864,6 +1872,21 @@ export type ConnectionForm =
       historyDays: string;
     }
   | {
+      kind: "klaviyo";
+      apiKey: string;
+      // YYYY-MM-DD; blank is two years before the connection is made.
+      historyStart: string;
+      // Metric ids, one per line or comma-separated; blank reads Placed
+      // Order's events.
+      eventMetricIds: string;
+      // Segment ids, one per line or comma-separated; blank reads no
+      // segment's members.
+      segmentIds: string;
+      // Blank is Placed Order.
+      conversionMetricId: string;
+      predictiveAnalytics: boolean;
+    }
+  | {
       kind: "github";
       token: string;
       // owner/name or repository URLs, one per line or comma-separated;
@@ -2122,6 +2145,16 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       return { kind, token: "", repos: "", reviewDays: "90" };
     case "databuddy":
       return { kind, apiKey: "", websiteIds: "", historyDays: "90" };
+    case "klaviyo":
+      return {
+        kind,
+        apiKey: "",
+        historyStart: "",
+        eventMetricIds: "",
+        segmentIds: "",
+        conversionMetricId: "",
+        predictiveAnalytics: false,
+      };
     case "posthog":
       return {
         kind,
@@ -2401,6 +2434,17 @@ export function formFromConfig(
         ...form,
         websiteIds: (d.websiteIds || []).join("\n"),
         historyDays: String(d.historyDays || 90),
+      };
+    }
+    case "klaviyo": {
+      const k = (config as { klaviyo: KlaviyoConnectorConfig }).klaviyo;
+      return {
+        ...form,
+        historyStart: k.historyStart || "",
+        eventMetricIds: (k.eventMetricIds || []).join("\n"),
+        segmentIds: (k.segmentIds || []).join("\n"),
+        conversionMetricId: k.conversionMetricId || "",
+        predictiveAnalytics: !!k.predictiveAnalytics,
       };
     }
     case "granola":
@@ -2869,6 +2913,17 @@ export function toConfig(
       return { attio: { apiKey: form.apiKey.trim() } };
     case "hubspot":
       return { hubspot: { apiKey: form.apiKey.trim() } };
+    case "klaviyo":
+      return {
+        klaviyo: {
+          apiKey: form.apiKey.trim(),
+          historyStart: form.historyStart.trim(),
+          eventMetricIds: form.eventMetricIds.split(/[\s,]+/).filter(Boolean),
+          segmentIds: form.segmentIds.split(/[\s,]+/).filter(Boolean),
+          conversionMetricId: form.conversionMetricId.trim(),
+          predictiveAnalytics: form.predictiveAnalytics,
+        },
+      };
     case "granola":
       return {
         granola: {
@@ -3384,6 +3439,8 @@ export function suggestedName(
       return "Attio";
     case "hubspot":
       return "HubSpot";
+    case "klaviyo":
+      return "Klaviyo";
     case "slack":
       return "Slack";
     case "notion":
@@ -3575,6 +3632,16 @@ export function sourceSummary(c: Connector): string {
     return repos.length > 2
       ? `${repos.length} repositories`
       : repos.join(", ") || "Every repository";
+  }
+  if ("klaviyo" in config) {
+    const k = config.klaviyo,
+      segments = k.segmentIds?.length || 0;
+    return [
+      k.historyStart && `From ${k.historyStart}`,
+      segments && `${segments} segment${segments === 1 ? "" : "s"}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   if ("databuddy" in config) {
     const sites = config.databuddy.websiteIds || [];
