@@ -8558,6 +8558,39 @@
         }
       }
     },
+    "v1AmazonSellerConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string",
+          "description": "The region the seller sells in: \"na\" (North America and Brazil), \"eu\"\n(Europe, Middle East, India and Africa) or \"fe\" (Far East)."
+        },
+        "marketplaceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Marketplaces to read, by id (A1PA6795UKMFR9 is Germany), all in the\nregion; empty reads every marketplace the seller sells in there."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The private app's LWA client identifier\n(amzn1.application-oa2-client.…), under View LWA credentials."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "The app's LWA client secret (amzn1.oa2-cs.v1.…); write-only. Amazon\nmakes you rotate it every 180 days."
+        },
+        "refreshToken": {
+          "type": "string",
+          "description": "The refresh token Seller Central shows when you authorize the app\n(Atzr|…); write-only. Authorize the app again after adding a role."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First day of history the date-windowed tables read, YYYY-MM-DD; empty\nis two years before the connector was made. Sales and traffic reach\nback 2 years and settlement reports 90 days, whatever this says."
+        }
+      },
+      "description": "AmazonSellerConnectorConfig reads an Amazon seller account through the\nSelling Partner API as the seller's own private app: order lines from\nAmazon's order reports (no buyer details), finances (transactions,\npayouts, the last 90 days of settlement reports), FBA inventory, listings\nand catalog items, returns, and daily sales and traffic, as far as the\napp's roles allow. An update that changes the client secret or the\nrefresh token enters both; both blank keep the stored ones."
+    },
     "v1AtlassianConnectorConfig": {
       "type": "object",
       "properties": {
@@ -9004,6 +9037,9 @@
         },
         "convex": {
           "$ref": "#/definitions/v1ConvexConnectorConfig"
+        },
+        "amazonSeller": {
+          "$ref": "#/definitions/v1AmazonSellerConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9064,7 +9100,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, amazon_seller\nor events."
         },
         "displayName": {
           "type": "string"
