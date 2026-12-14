@@ -309,7 +309,11 @@ func (c *Client) searchContext(ctx context.Context, p Person, q SearchQuery) ([]
 // and before: modifiers are whole days in the person's time zone, so it asks
 // for a page wide enough (two days either side, any zone) and leaves out the
 // matches q doesn't: of another kind, or outside q's times, to the ts. Even
-// so it may find fewer than q.Limit where more exist past the page. A
+// so it may find fewer than q.Limit where more exist past the page. Direct
+// messages are most of most people's matches, so a search of them alone adds
+// is:dm and one without them -is:dm, Slack's one modifier of a kind (it has
+// none for channels or group messages), to keep the page to the kinds asked
+// for. A
 // match's kind is read from its channel's flags, whichever Slack sends (its
 // documented example has is_private and is_mpim only), and its id: a D… is
 // a direct message.
@@ -320,6 +324,12 @@ func (c *Client) searchMessages(ctx context.Context, p Person, q SearchQuery) ([
 	}
 	if !q.Before.IsZero() {
 		query += " before:" + q.Before.UTC().AddDate(0, 0, 2).Format(time.DateOnly)
+	}
+	switch {
+	case slices.Equal(q.ChannelTypes, []ChannelType{DirectMessages}):
+		query += " is:dm"
+	case !slices.Contains(q.ChannelTypes, DirectMessages):
+		query += " -is:dm"
 	}
 	if len(q.ChannelTypes) < len(channelTypes) || !q.After.IsZero() || !q.Before.IsZero() {
 		count = legacyPage

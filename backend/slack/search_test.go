@@ -338,7 +338,14 @@ func TestLegacySearch(t *testing.T) {
 		Before: before, Limit: 5})
 	require.NoError(t, err)
 	require.Equal(t, []string{"renewal, between us"}, contents(found))
-	require.Equal(t, "renewal before:2026-11-20", fake.last().form.Get("query"))
+	require.Equal(t, "renewal before:2026-11-20 -is:dm", fake.last().form.Get("query"), "no direct messages: Slack leaves them out")
+	*now = now.Add(time.Minute)
+	found, err = client.Search(ctx, adaPerson, slack.LegacySearch, slack.SearchQuery{Query: "renewal", ChannelTypes: []slack.ChannelType{
+		slack.DirectMessages}, Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, []string{"renewal dm", "a bare dm"}, contents(found))
+	require.Equal(t, url.Values{"query": {"renewal is:dm"}, "count": {"100"}, "sort": {"score"}, "sort_dir": {"desc"}, "highlight": {"false"}},
+		fake.last().form, "direct messages alone: Slack's modifier for them")
 
 	// Slack's refusals come back as they are.
 	*now = now.Add(time.Minute)
