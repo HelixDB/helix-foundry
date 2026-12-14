@@ -38,11 +38,14 @@ const configure = (config: {
   refuseLocalToken?: boolean;
   // The install's AI provider (mock/routes/ai.ts), found on its machine
   // unless its .env names it (aiDefaultNamed): false, none; "ollama",
-  // Ollama's. aiDetect is what looking again finds.
+  // Ollama's. aiDetect is what looking again finds ("both": an
+  // ANTHROPIC_API_KEY and an OPENAI_API_KEY, OpenAI beside Claude for
+  // Founder); aiDefaultExtra, OpenAI beside the default.
   aiDefault?: boolean;
   aiDefaultKind?: "ollama";
   aiDefaultNamed?: boolean;
-  aiDetect?: "anthropic" | "ollama" | "none";
+  aiDetect?: "anthropic" | "both" | "ollama" | "none";
+  aiDefaultExtra?: boolean;
   // false: the bundled Ollama isn't running.
   ollamaBundled?: boolean;
   // Ada's one workspace is a new install's, "My workspace", with nothing in
@@ -928,6 +931,33 @@ test("finds a model pulled since the install started once Settings › AI models
     page.getByRole("button", { name: "Generate", exact: true }),
   ).toBeEnabled();
   await expect(gate).toHaveCount(0);
+});
+
+test("finds both keys: Claude is the default, and Founder offers OpenAI's models beside it", async ({
+  page,
+}) => {
+  await configure({ aiDetect: "both", agentStepMs: 100 });
+  await page.goto("/settings/ai");
+  const setting = page.locator(".hf-panel").filter({
+    has: page.getByRole("heading", { name: "Choose where AI runs" }),
+  });
+  // Opening the page looks again, and says what it found.
+  await holds(
+    setting,
+    "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY. Sent to Anthropic under your API key.",
+  );
+  await openDock(page);
+  const dock = dockOf(page);
+  await dock.getByRole("button", { name: /^Model: / }).click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await expect(menu.getByText("Claude", { exact: true })).toBeVisible();
+  await expect(menu.getByText("OpenAI", { exact: true })).toBeVisible();
+  await menu.getByRole("menuitemradio", { name: /gpt-6\.1-sol/ }).click();
+  await dock
+    .getByRole("textbox", { name: "Message" })
+    .fill("What ontologies do I have?");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dock.getByText("On gpt-6.1-sol", { exact: true })).toBeVisible();
 });
 
 test("runs AI on Amazon Bedrock without a plan, from no provider", async ({

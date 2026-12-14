@@ -929,3 +929,73 @@ test("offers a member the models to pick, but not the AI settings, and says why 
     ),
   ).toBeVisible();
 });
+
+test("offers Helix's OpenAI models beside its Claude on the default, runs a pick on them, and offers only the workspace's own provider's on its key", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100, aiProbeMs: 200 });
+  await signIn(page);
+  await page.goto(DOCK_PAGE);
+  await shortcut(page);
+  const dock = dockOf(page);
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await chip.click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  // Each provider's models under its name, the default's first, each priced
+  // by its own row next to the default.
+  await expect(menu.getByText("Claude", { exact: true })).toBeVisible();
+  await expect(menu.getByText("OpenAI", { exact: true })).toBeVisible();
+  await expect(
+    menu.getByRole("menuitemradio", { name: /gpt-6-astra/ }),
+  ).toContainText("5× cost");
+  await menu.getByRole("menuitemradio", { name: /gpt-6-astra/ }).click();
+  // OpenAI's wires run at Low with no effort picked.
+  await chip.click();
+  await expect(
+    menu.getByRole("menuitemradio", { name: /^Low/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await menu.getByRole("menuitemradio", { name: /^High/ }).click();
+  await expect(chip).toHaveAccessibleName(
+    "Model: gpt-6-astra, High effort. Choose the model Founder runs on",
+  );
+  await say(page, "What ontologies do I have?");
+  await expect(
+    dock.getByText("On gpt-6-astra · High effort", { exact: true }),
+  ).toBeVisible();
+
+  // The owner brings their own Claude key: Founder offers its models alone.
+  const saved = await page.request.put(
+    "/papi/v1/workspaces/ws_acme/foundry/ai",
+    {
+      data: {
+        provider: { anthropic: {} },
+        apiKey: "sk-ant-api03-e2e-0123456789abcd",
+      },
+      headers: {
+        origin: new URL(page.url()).origin,
+        "x-helix-csrf": await csrfToken(page),
+      },
+    },
+  );
+  expect(saved.status(), await saved.text()).toBe(200);
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(
+        "/papi/v1/workspaces/ws_acme/foundry/ai",
+      );
+      return (await res.json()).ai?.active?.kind;
+    })
+    .toBe("FOUNDRY_AI_KIND_ANTHROPIC");
+  // Read again: the dock stays open.
+  await page.reload();
+  await dockOf(page)
+    .getByRole("button", { name: /^Model: / })
+    .click();
+  await expect(
+    menu.getByRole("menuitemradio", { name: /claude-sonnet-5-5/ }),
+  ).toBeVisible();
+  await expect(menu.getByRole("menuitemradio", { name: /gpt-/ })).toHaveCount(
+    0,
+  );
+  await expect(menu.getByText("OpenAI", { exact: true })).toHaveCount(0);
+});
