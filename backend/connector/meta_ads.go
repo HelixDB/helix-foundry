@@ -75,9 +75,7 @@ const (
 	// metaAdsDefaultYears is the history a connector keeps when its
 	// history start is left empty.
 	metaAdsDefaultYears = 2
-	// metaAdsPage is the rows a page asks for, and metaAdsIDBatch the
-	// creatives one read asks for by id (Graph's most).
-	metaAdsPage    = 500
+	// metaAdsIDBatch is the creatives one read asks for by id (Graph's most).
 	metaAdsIDBatch = 50
 	// metaAdsPreviewRows are the rows a test shows of each object's table.
 	metaAdsPreviewRows = 5
@@ -86,10 +84,15 @@ const (
 )
 
 var (
-	// metaAdsPace spaces one read's requests; an answer that says the app
-	// or account has used most of its limit slows it (metaAdsPaceOf).
-	// Tests lift it.
-	metaAdsPace = rate.Limit(4)
+	// metaAdsPage is the rows a page asks for; the live test lowers it to
+	// page a small account.
+	metaAdsPage = 500
+	// metaAdsPace spaces one read's requests. Meta limits an app's calls
+	// to an ad account by the hour (its business use case limits, which
+	// grow with the account's active ads), not by the second, and says in
+	// every answer how much of them is used: a read starts at this pace and
+	// slows as they fill (metaAdsPaceOf). Tests lift it.
+	metaAdsPace = rate.Limit(20)
 	// metaAdsChunkDays are the days one report asks for; one Meta finds
 	// too large is halved. metaAdsPoll is the first wait between polls of
 	// a report, doubling to metaAdsPollMost. Tests shorten them.
