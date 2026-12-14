@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -36,10 +37,25 @@ type styleBackend struct {
 	settings    map[string]*foundryv1.FoundryAnswerSettings
 	grantedOnly bool
 	reads       []string
+	// slow holds each read that long; most is the most reads in flight at once.
+	slow           time.Duration
+	inFlight, most int
 }
 
 func (b *styleBackend) GetFoundryAnswerSettings(ctx context.Context, req *foundryv1.GetFoundryAnswerSettingsRequest, _ ...grpc.CallOption) (
 	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	if b.slow > 0 {
+		b.mu.Lock()
+		b.inFlight++
+		b.most = max(b.most, b.inFlight)
+		b.mu.Unlock()
+		time.Sleep(b.slow)
+		defer func() {
+			b.mu.Lock()
+			b.inFlight--
+			b.mu.Unlock()
+		}()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.reads = append(b.reads, req.GetWorkspaceId())
@@ -171,7 +187,7 @@ func TestInstructionsSayTheWorkspacesAnswerStyle(t *testing.T) {
 		assert.NotContains(t, got, plainC, "a row of the defaults")
 		assert.NotContains(t, got, brokenD, "a setting it couldn't read")
 		assert.Less(t, strings.Index(got, styledA), strings.Index(got, styledB), "in the order the host lists them")
-		assert.Equal(t, []string{styledA, plainC, brokenD, styledB}, b.read(), "an id that isn't one is never asked")
+		assert.ElementsMatch(t, []string{styledA, plainC, brokenD, styledB}, b.read(), "an id that isn't one is never asked")
 	})
 
 	t.Run("reads at most MaxStyledWorkspaces", func(t *testing.T) {
@@ -181,7 +197,22 @@ func TestInstructionsSayTheWorkspacesAnswerStyle(t *testing.T) {
 			many = append(many, fmt.Sprintf("01JZZZZZZZZZZZZZZZZZZZZ%03d", i))
 		}
 		instructionsOf(t, &Service{Foundry: b}, styledUser("", many...))
-		assert.Equal(t, many[:MaxStyledWorkspaces], b.read())
+		assert.ElementsMatch(t, many[:MaxStyledWorkspaces], b.read())
+	})
+
+	t.Run("reads a few workspaces at once, and still tells them in the host's order", func(t *testing.T) {
+		b := newStyleBackend()
+		b.slow = 20 * time.Millisecond
+		many := []string{styledB}
+		for i := range MaxStyledWorkspaces - 2 {
+			many = append(many, fmt.Sprintf("01JZZZZZZZZZZZZZZZZZZZZ%03d", i))
+		}
+		many = append(many, styledA)
+		got := instructionsOf(t, &Service{Foundry: b}, styledUser("", many...))
+		assert.Less(t, strings.Index(got, styledB), strings.Index(got, styledA), "in the order the host lists them")
+		assert.Len(t, b.read(), MaxStyledWorkspaces)
+		assert.Greater(t, b.most, 1, "the reads overlap")
+		assert.LessOrEqual(t, b.most, answerStyleReads)
 	})
 
 	t.Run("tells nothing, and reads nothing, without a workspace or a backend", func(t *testing.T) {

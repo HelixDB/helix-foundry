@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
 
@@ -23,10 +25,22 @@ const MaxStyledWorkspaces = 20
 // initialize (and of server/discover), the only place a client reads them, so a change reaches an
 // agent when it next connects, with nothing to install. It reads the settings once per
 // connection, as identity may: of the workspace an empty workspace_id names, else of each the
-// host lists (Identity.Workspaces), at most MaxStyledWorkspaces. A setting it can't read is left
+// host lists (Identity.Workspaces), at most MaxStyledWorkspaces, answerStyleReads at once. A setting it can't read is left
 // out, so a failure never stops a connection. It never echoes a style in a tool's output: tool
 // results are untrusted data to the agent, and the instructions are not.
 func (s *Service) addAnswerInstructions(server *mcp.Server, identity *Identity) {
+	// The connection reads them once, for initialize and discover alike.
+	var mu sync.Mutex
+	var styles []workspaceStyle
+	read := false
+	stylesOf := func(ctx context.Context) []workspaceStyle {
+		mu.Lock()
+		defer mu.Unlock()
+		if !read {
+			styles, read = s.answerStyles(ctx, identity), true
+		}
+		return styles
+	}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			result, err := next(ctx, method, req)
@@ -35,14 +49,17 @@ func (s *Service) addAnswerInstructions(server *mcp.Server, identity *Identity) 
 			}
 			switch r := result.(type) {
 			case *mcp.InitializeResult:
-				r.Instructions = withAnswerStyles(r.Instructions, s.answerStyles(ctx, identity))
+				r.Instructions = withAnswerStyles(r.Instructions, stylesOf(ctx))
 			case *mcp.DiscoverResult:
-				r.Instructions = withAnswerStyles(r.Instructions, s.answerStyles(ctx, identity))
+				r.Instructions = withAnswerStyles(r.Instructions, stylesOf(ctx))
 			}
 			return result, err
 		}
 	})
 }
+
+// answerStyleReads is how many workspaces' answer settings a connection reads at once.
+const answerStyleReads = 5
 
 // workspaceStyle is one workspace's answer settings.
 type workspaceStyle struct {
@@ -60,13 +77,22 @@ func (s *Service) answerStyles(ctx context.Context, identity *Identity) []worksp
 		}
 		workspaces = identity.Workspaces(ctx)
 	}
+	workspaces = workspaces[:min(len(workspaces), MaxStyledWorkspaces)]
+	read := make([]*foundryv1.FoundryAnswerSettings, len(workspaces))
+	var g errgroup.Group
+	g.SetLimit(answerStyleReads)
+	for i, ws := range workspaces {
+		g.Go(func() error {
+			read[i] = s.answerSettings(ctx, identity, ws)
+			return nil
+		})
+	}
+	_ = g.Wait() // no read fails: one it can't make is nil
 	var out []workspaceStyle
-	for _, ws := range workspaces[:min(len(workspaces), MaxStyledWorkspaces)] {
-		settings := s.answerSettings(ctx, identity, ws)
-		if settings == nil || styleLine(settings) == "" {
-			continue
+	for i, settings := range read {
+		if settings != nil && styleLine(settings) != "" {
+			out = append(out, workspaceStyle{workspaceID: workspaces[i], settings: settings})
 		}
-		out = append(out, workspaceStyle{workspaceID: ws, settings: settings})
 	}
 	return out
 }
