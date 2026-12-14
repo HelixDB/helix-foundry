@@ -1183,6 +1183,9 @@ const RULES: Record<string, Rule> = {
   [`POST ${W}/agent/turns/{id}:cancel`]: "workspace",
   // Slack: a grantee sees the install and links (and unlinks) its own Slack
   // account; its Slack turns are then read-only Founder, as here.
+  // How the workspace's answers read: a grantee reads them, and its
+  // answers follow them.
+  [`GET ${W}/answer-settings`]: "workspace",
   [`GET ${W}/slack`]: "workspace",
   [`POST ${W}/slack/links:preview`]: "workspace",
   [`POST ${W}/slack/links`]: "workspace",

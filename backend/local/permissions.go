@@ -173,6 +173,8 @@ var permissions = map[string][]permission{
 	foundry("GetFoundryDataLayout"):                  {permRead},
 	foundry("PutFoundryDataLayout"):                  {permConnectors},
 	foundry("GetFoundryEnrichment"):                  {permRead},
+	foundry("GetFoundryAnswerSettings"):              {permRead},
+	foundry("UpdateFoundryAnswerSettings"):           {permSettings},
 	foundry("GetFoundryAI"):                          {permRead},
 	foundry("UpdateFoundryAI"):                       {permAI},
 	foundry("DetectFoundryAIDefault"):                {permAI},

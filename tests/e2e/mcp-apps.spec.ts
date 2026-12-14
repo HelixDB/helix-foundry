@@ -267,6 +267,69 @@ test("a question it can't answer says what it lacks and drafts the version that 
   expect(url.searchParams.get("goal")).toContain("Which invoices are unpaid");
 });
 
+/** A result as the Foundry MCP returns it to a workspace with compact answer cards (Settings › Answers). */
+const compact = (r: ReturnType<typeof asked>) => ({
+  ...r,
+  _meta: { [META]: { ...r._meta[META], display: "compact" } },
+});
+
+test("a compact card leads with the result and folds the rest away", async ({
+  page,
+}) => {
+  for (const theme of ["light", "dark"] as const) {
+    const frame = await show(page, compact(ANSWERED), theme);
+    await expect(frame.getByText("Almost every invoice is paid")).toBeVisible();
+    await expect(
+      frame.getByRole("button", { name: /Source 1/ }).first(),
+    ).toBeVisible();
+    await expect(frame.getByText("Invoices by status")).toBeHidden();
+    await expect(frame.getByText(/Corbel HVAC Services owes/)).toBeHidden();
+    await page.screenshot({
+      path: `test-results/mcp-apps/compact-${theme}.png`,
+      fullPage: true,
+    });
+  }
+  const frame = page.frameLocator("iframe");
+  await frame.getByText("Show full answer").click();
+  await expect(frame.getByText(/Corbel HVAC Services owes/)).toBeVisible();
+  await expect(frame.getByText("Invoices by status")).toBeVisible();
+  await expect(frame.getByText("Largest unpaid invoices")).toBeVisible();
+  await frame.getByText("Sources (3)").click();
+  await expect(frame.getByText("Quote in a document")).toBeVisible();
+  await frame
+    .getByRole("listitem")
+    .filter({ hasText: "Quote in a document" })
+    .getByRole("button")
+    .click();
+  await expect
+    .poll(() => opened(page))
+    .toEqual([
+      "https://foundry.helix-db.com/ontology/ont_1/documents/doc_1?load=load_1&workspace=ws_1#s2-10-42",
+    ]);
+
+  // A question it can't answer: what is missing, the rest under Details.
+  const cannot = await show(page, compact(CANNOT));
+  await expect(
+    cannot.getByText(/^Missing: A cargo description on Shipment/),
+  ).toBeVisible();
+  await expect(cannot.getByText("This ontology can’t answer that")).toHaveCount(
+    0,
+  );
+  await expect(
+    cannot.getByRole("button", { name: "Draft a new version with this" }),
+  ).toBeHidden();
+  await cannot.getByText("Details").click();
+  await expect(cannot.getByText("Property not defined")).toBeVisible();
+  await cannot
+    .getByRole("button", { name: "Draft a new version with this" })
+    .click();
+  await expect.poll(async () => (await opened(page)).length).toBe(1);
+  await page.screenshot({
+    path: "test-results/mcp-apps/compact-cannot-answer.png",
+    fullPage: true,
+  });
+});
+
 test("while Foundry answers, the card says so", async ({ page }) => {
   let frame = await show(page, undefined);
   await expect(

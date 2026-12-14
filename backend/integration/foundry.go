@@ -161,6 +161,7 @@ const foundryUserOnly = UserOnly
 
 // FoundryBackendAPI is the backend's Foundry RPCs. The MCP adapter authorizes each call first.
 type FoundryBackendAPI interface {
+	GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (*foundryv1.FoundryAnswerSettingsResponse, error)
 	ListFoundryOntologies(context.Context, *foundryv1.ListFoundryOntologiesRequest, ...grpc.CallOption) (*foundryv1.ListFoundryOntologiesResponse, error)
 	GetFoundryOntology(context.Context, *foundryv1.GetFoundryOntologyRequest, ...grpc.CallOption) (*foundryv1.FoundryOntologyResponse, error)
 	GetCurrentOntologyVersion(context.Context, *foundryv1.GetCurrentOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyVersionResponse, error)
@@ -1070,6 +1071,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 	if identity.Agent {
 		return
 	}
+	s.addAnswerInstructions(server, identity)
 	user := !identity.ServiceKey
 	reads := identity.HasPermission(PermissionDatabaseQueryRead) || identity.FoundryGrants
 	// How long the get tools wait on a generation, load or sync, as their descriptions and wait
@@ -1319,7 +1321,7 @@ func callFoundryTool[In, Out any](
 		if result.Meta == nil {
 			result.Meta = mcp.Meta{}
 		}
-		result.Meta[appMetaKey] = viewed.appView()
+		result.Meta[appMetaKey] = viewed.appView(ctx, s, identity)
 	}
 	return result, out, err
 }

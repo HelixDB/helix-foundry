@@ -741,6 +741,19 @@ service FoundryService {
     };
   }
 
+  // How the workspace's answers read (FoundryAnswerSettings): any member,
+  // grantee or key of the workspace reads it, since their answers and
+  // answer cards follow it; only an owner or admin changes it.
+  rpc GetFoundryAnswerSettings(GetFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/answer-settings"};
+  }
+  rpc UpdateFoundryAnswerSettings(UpdateFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/answer-settings"
+      body: "*"
+    };
+  }
+
   // Automations (package automation): a person's graph of steps, WHEN its
   // trigger fires (a schedule, or a sync, load, upload or draft that ended)
   // THEN Assistant steps, approved actions, conditions and emails, run as
@@ -3077,6 +3090,27 @@ message UpdateFoundryDashboardSettingsRequest {
 }
 message FoundryDashboardSettingsResponse {
   FoundryDashboardSettings settings = 1;
+}
+
+message GetFoundryAnswerSettingsRequest {
+  string workspace_id = 1;
+}
+// UpdateFoundryAnswerSettingsRequest writes the whole of the workspace's
+// answer settings: owners and admins only. language must be a BCP 47 tag of
+// a known language (stored canonical) or empty, and instruction one line of
+// at most 300 characters once trimmed, without control characters, or
+// empty; else INVALID_ARGUMENT. An unset length is standard. The next
+// attempt of every question reads it, and agents read it when they next
+// connect.
+message UpdateFoundryAnswerSettingsRequest {
+  string workspace_id = 1;
+  string language = 2;
+  FoundryAnswerLength length = 3;
+  string instruction = 4;
+  bool compact_widgets = 5;
+}
+message FoundryAnswerSettingsResponse {
+  FoundryAnswerSettings settings = 1;
 }
 
 // ListFoundryAutomationsRequest lists the workspace's automations, most

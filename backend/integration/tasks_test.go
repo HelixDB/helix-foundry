@@ -32,6 +32,12 @@ type jobsBackend struct {
 	synced     int
 }
 
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*jobsBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
+}
+
 var jobCreated = timestamppb.New(time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC))
 
 func newJobsBackend() *jobsBackend {

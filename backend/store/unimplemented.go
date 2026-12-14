@@ -1630,6 +1630,16 @@ func (u Unimplemented) GetFoundryDashboardSettings(context.Context, string) (mod
 	return model.FoundryDashboardSettings{}, nil
 }
 
+func (u Unimplemented) GetFoundryAnswerSettings(context.Context, string) (model.FoundryAnswerSettings, error) {
+	u.unimplemented("GetFoundryAnswerSettings")
+	return model.FoundryAnswerSettings{}, nil
+}
+
+func (u Unimplemented) SetFoundryAnswerSettings(context.Context, model.FoundryAnswerSettings) error {
+	u.unimplemented("SetFoundryAnswerSettings")
+	return nil
+}
+
 func (u Unimplemented) SetFoundryDashboardSettings(context.Context, string, string, bool) error {
 	u.unimplemented("SetFoundryDashboardSettings")
 	return nil

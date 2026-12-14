@@ -4179,6 +4179,47 @@ message FoundryDashboardSettings {
   google.protobuf.Timestamp updated_at = 5;
 }
 
+// FoundryAnswerLength is how long a workspace's answers run.
+enum FoundryAnswerLength {
+  // Read as FOUNDRY_ANSWER_LENGTH_STANDARD; never answered.
+  FOUNDRY_ANSWER_LENGTH_UNSPECIFIED = 0;
+  // The result, or what is missing, first, in about 60 words, with at most
+  // one visual unless the question asks for more.
+  FOUNDRY_ANSWER_LENGTH_SHORT = 1;
+  // As answers always read.
+  FOUNDRY_ANSWER_LENGTH_STANDARD = 2;
+  // More of what the reads showed: the figures behind the result, what each
+  // part rests on, and what the reads didn't cover.
+  FOUNDRY_ANSWER_LENGTH_DETAILED = 3;
+}
+
+// FoundryAnswerSettings is how a workspace's answers read, as its owners and
+// admins set it: the ontology agent writes every answer of the workspace
+// (the Analyst's, Founder's and every agent's through the MCP) in its
+// language, length and style note, read when each attempt starts; agents'
+// answer cards (the MCP App) draw compactly with compact_widgets, and agents
+// connecting through the MCP are told the style in its instructions. It
+// shapes how answers read, never what they say or cite. Unset until someone
+// changes it: answers then read as they always have.
+message FoundryAnswerSettings {
+  // A canonical BCP 47 tag (such as fr or pt-BR) to write answers in,
+  // whatever the question's language; empty for the question's own.
+  string language = 1;
+  // Never UNSPECIFIED.
+  FoundryAnswerLength length = 2;
+  // A note on style in the workspace's own words: one trimmed line of at
+  // most 300 characters, shown to the model quoted; empty for none.
+  string instruction = 3;
+  // Whether agents' answer cards lead with the result, or the gap, and keep
+  // the rest of the answer and its sources one click away.
+  bool compact_widgets = 4;
+  // Whether the caller may change it: owners and admins.
+  bool can_change = 5;
+  // Who last changed it, and when; unset until someone did.
+  string updated_by_user_id = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+
 // FoundryDashboardShare is a dashboard's public snapshot.
 message FoundryDashboardShare {
   // The link's token, for owners and admins only: the site's page for it is

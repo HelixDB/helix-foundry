@@ -25,6 +25,26 @@ describe("the vendored agent contract", () => {
     expect(AGENT_CONTRACT_VERSION).toBe("4.39.0 sha256:7996ccbf5248b9cb");
   });
 
+  it("takes an answer style, every field optional, and refuses one out of its bounds", () => {
+    const style = (s: unknown) =>
+      contractErrors("ask_request#/$defs/AskStyle", s);
+    expect(style({})).toEqual([]);
+    expect(
+      style({
+        language: "pt-BR",
+        length: "short",
+        instruction: "Use British spelling.",
+      }),
+    ).toEqual([]);
+    expect(style({ language: null, instruction: null })).toEqual([]);
+    expect(style({ length: "brief" })).not.toEqual([]);
+    expect(style({ language: "french language" })).not.toEqual([]);
+    expect(style({ instruction: "x".repeat(301) })).not.toEqual([]);
+    expect(style({ instruction: "two\nlines" })).not.toEqual([]);
+    expect(style({ instruction: "   " })).not.toEqual([]);
+    expect(style({ tone: "warm" })).not.toEqual([]);
+  });
+
   it("takes asked_at for as_of, and refuses as_of", () => {
     const result = {
       asked_at: "2026-11-18",

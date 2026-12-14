@@ -127,6 +127,18 @@ export const papiRoutes = [
     method: "GET",
     path: "/v1/workspaces/{workspaceId}/foundry/ai/ollama-models",
   },
+  // Answers (Settings › Answers): how the workspace's answers read. Every
+  // member reads it; owners and admins change it.
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/answer-settings",
+  },
+  {
+    area: "workspace",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/foundry/answer-settings",
+  },
 
   // Data: connectors (kinds, test, create, read, edit, delete), their syncs
   // and synced tables (carried on the connector).

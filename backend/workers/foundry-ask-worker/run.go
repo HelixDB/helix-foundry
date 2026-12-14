@@ -52,6 +52,7 @@ type store interface {
 	FoundryTeamsOf(ctx context.Context, workspaceID, userID string) ([]string, error)
 	FoundrySlackBotScope(ctx context.Context, workspaceID, credentialID string) (model.SlackBotScope, error)
 	SourceSharingFor(ctx context.Context, workspaceID string, reader *connector.Email) ([]model.FoundrySourceSharing, error)
+	GetFoundryAnswerSettings(ctx context.Context, workspaceID string) (model.FoundryAnswerSettings, error)
 }
 
 // agent is the sidecar; *ontologyagent.Client calls it.
@@ -374,6 +375,13 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 			req.AskedAt = q.ValidAt.UTC().Format(time.RFC3339)
 		}
 	}
+	// The workspace's answer style as it is now, at each attempt: a change
+	// reaches every question's next attempt, and the question keeps none.
+	settings, err := r.db.GetFoundryAnswerSettings(ctx, q.WorkspaceID)
+	if err != nil {
+		return nil, retry("could not read the workspace's answer settings; Helix will retry", err)
+	}
+	req.Style = ontologyagent.StyleOf(settings.Style)
 	if len(q.Focus) > 0 {
 		// AskFoundryQuestion stored it as the lookup ParseFocus read.
 		focus, err := ontologyagent.ParseFocus(string(q.Focus))
