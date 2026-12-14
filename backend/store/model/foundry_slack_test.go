@@ -241,3 +241,18 @@ func TestSlackReplyValidate(t *testing.T) {
 		}
 	}
 }
+
+// An effort reads back as its column keeps it; no pick is the empty string,
+// stored NULL.
+func ExampleParseFoundryAgentEffort() {
+	high, err := ParseFoundryAgentEffort("high")
+	fmt.Println(high == FoundryAgentEffortHigh, err)
+	none, err := ParseFoundryAgentEffort("")
+	fmt.Println(none == FoundryAgentEffortDefault, err)
+	_, err = ParseFoundryAgentEffort("xhigh")
+	fmt.Println(err)
+	// Output:
+	// true <nil>
+	// true <nil>
+	// unknown foundry agent effort "xhigh"
+}

@@ -190,6 +190,45 @@ func ParseFoundryAgentSurface(s string) (FoundryAgentSurface, error) {
 	return 0, fmt.Errorf("unknown foundry agent surface %q", s)
 }
 
+// FoundryAgentEffort is how hard a turn's model reasons, as its person
+// picked it: a closed set. The zero value is no pick, the provider's own
+// default (Claude doesn't think; the OpenAI wires reason low), stored NULL.
+type FoundryAgentEffort uint8
+
+const (
+	FoundryAgentEffortDefault FoundryAgentEffort = iota
+	FoundryAgentEffortLow
+	FoundryAgentEffortMedium
+	FoundryAgentEffortHigh
+)
+
+// String is the effort as its column keeps it: "" for no pick, which the
+// column keeps as NULL.
+func (e FoundryAgentEffort) String() string {
+	switch e {
+	case FoundryAgentEffortDefault:
+		return ""
+	case FoundryAgentEffortLow:
+		return "low"
+	case FoundryAgentEffortMedium:
+		return "medium"
+	case FoundryAgentEffortHigh:
+		return "high"
+	}
+	return fmt.Sprintf("FoundryAgentEffort(%d)", uint8(e))
+}
+
+// ParseFoundryAgentEffort reads an effort as String writes it, refusing any
+// other.
+func ParseFoundryAgentEffort(s string) (FoundryAgentEffort, error) {
+	for _, e := range []FoundryAgentEffort{FoundryAgentEffortDefault, FoundryAgentEffortLow, FoundryAgentEffortMedium, FoundryAgentEffortHigh} {
+		if e.String() == s {
+			return e, nil
+		}
+	}
+	return 0, fmt.Errorf("unknown foundry agent effort %q", s)
+}
+
 // FoundryAgentTurnStatus is where a turn is in its life.
 type FoundryAgentTurnStatus string
 
@@ -239,6 +278,15 @@ type FoundryAgentTurn struct {
 	// turn's.
 	ReadOnly bool
 	Input    string
+	// Model is the model its person picked, by name, as the setting or the
+	// thread's helper offered it when it was sent; "" is no pick: the
+	// setting's ask model, or the helper's default. A continuation takes its
+	// action's turn's; an automation's turn picks none.
+	Model string
+	// Effort is the reasoning effort its person picked, which the model
+	// offered; FoundryAgentEffortDefault is no pick. A continuation takes its
+	// action's turn's.
+	Effort FoundryAgentEffort
 	// AutomationRunID and AutomationNodeID are set exactly on an automation's
 	// turn: the run and step it is.
 	AutomationRunID  *string
