@@ -7031,10 +7031,12 @@ export type FoundrySlackLinkResponse = { link?: FoundrySlackLink };
 
 /**
  * v1FoundrySlackConversationType: a kind of Slack conversation a member's
- * sign-in lets Founder search, each behind a user scope of its own:
- * PUBLIC_CHANNEL (search:read.public), PRIVATE_CHANNEL (search:read.private,
- * those they are in), GROUP_DM (search:read.mpim), DIRECT_MESSAGE
- * (search:read.im).
+ * sign-in lets Founder search. With search.messages (the deployment's
+ * `foundry.slack.user_search`) search:read covers all of them; with Real-time
+ * Search each is behind a user scope of its own: PUBLIC_CHANNEL
+ * (search:read.public), PRIVATE_CHANNEL (search:read.private, those they are
+ * in), GROUP_DM (search:read.mpim), DIRECT_MESSAGE (search:read.im). A
+ * sign-in to the other method's scopes has none: the member connects again.
  */
 export type FoundrySlackConversationType =
   | "FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED"

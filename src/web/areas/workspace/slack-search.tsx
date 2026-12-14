@@ -130,14 +130,19 @@ export function SlackSearchPanel() {
                   connected.connectedAt &&
                   formatDate(connected.connectedAt, false),
               },
-              {
-                label: "Founder searches",
-                value: connected.conversations.length
-                  ? connected.conversations
-                      .map((c) => CONVERSATION_WORDS[c])
-                      .join(", ")
-                  : "Nothing: connect again and allow it",
-              },
+              // Paused, the WFE names no kinds: the note below says why.
+              ...(connected.available
+                ? [
+                    {
+                      label: "Founder searches",
+                      value: connected.conversations.length
+                        ? connected.conversations
+                            .map((c) => CONVERSATION_WORDS[c])
+                            .join(", ")
+                        : "Nothing: connect again and allow it",
+                    },
+                  ]
+                : []),
             ]}
           />
         </div>
@@ -157,6 +162,7 @@ export function SlackSearchPanel() {
           </p>
         )}
         {connected?.available &&
+          connected.conversations.length > 0 &&
           connected.conversations.length <
             Object.keys(CONVERSATION_WORDS).length && (
             <p className="wk-note">

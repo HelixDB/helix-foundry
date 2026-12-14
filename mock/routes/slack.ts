@@ -110,10 +110,15 @@ import { relayLinked } from "./relay";
 // workspace, for a sign-in (an install's is no sign-in, nor the other way),
 // and the Slack user it signs in as (the caller's email's handle, as a link
 // token's, or `slackConnectUser`) is linked to no one else, nor the caller
-// to another Slack user; with no link it links them. `slackSearchScopes`
-// is what Slack grants (all five by default; none of search's refuses
-// FOUNDRY_SLACK_SCOPES). Unlinking the Slack user, or disconnecting the
-// app, deletes their sign-in. searchSlackAs is Real-time Search for the
+// to another Slack user; with no link it links them. `slackSearchApi` is
+// the deployment's `foundry.slack.user_search` method: search.messages
+// (the default, one scope, search:read, for every kind) or
+// assistant.search.context (Real-time Search, a scope per kind).
+// `slackSearchScopes` is what Slack grants (every scope asked by default;
+// none of the method's kinds refuses FOUNDRY_SLACK_SCOPES, and a sign-in
+// to the other method's scopes searches nothing). Unlinking the Slack
+// user, or disconnecting the app, deletes their sign-in. searchSlackAs is
+// the search for the
 // mock's Founder (./agent.ts): fixture messages in three conversations of
 // the install's Slack workspace, those the sign-in's scopes cover whose
 // words the query names; `slackSearchRevoked: true` is a token Slack
@@ -137,6 +142,7 @@ type Knobs = {
   slackEventsLimited?: boolean;
   slackBotBroken?: boolean;
   slackUserSearch?: boolean;
+  slackSearchApi?: "search.messages" | "assistant.search.context";
   slackSearchScopes?: string[];
   slackSearchRevoked?: boolean;
   slackConnectUser?: string;
@@ -175,15 +181,19 @@ type SearchSignIn = {
   scopes: string[];
   createdAt: string;
 };
-/** The user scopes a sign-in asks for (backend slack.UserSearchScopes). */
-const USER_SEARCH_SCOPES = [
-  "search:read.public",
-  "search:read.private",
-  "search:read.im",
-  "search:read.mpim",
-  "users:read",
-];
-/** Each kind of conversation, as the WFE and Slack name it, behind its scope (backend slack.ChannelTypesFor). */
+/** The user scopes a sign-in asks for under the method in force (backend SearchAPI.UserScopes). */
+function userSearchScopes(): string[] {
+  return (knobs.slackSearchApi ?? "search.messages") === "search.messages"
+    ? ["search:read"]
+    : [
+        "search:read.public",
+        "search:read.private",
+        "search:read.im",
+        "search:read.mpim",
+        "users:read",
+      ];
+}
+/** Each kind of conversation, as the WFE and Slack name it, behind its Real-time Search scope. */
 const SEARCH_KINDS: readonly (readonly [
   FoundrySlackConversationType,
   string,
@@ -202,6 +212,15 @@ const SEARCH_KINDS: readonly (readonly [
   ["FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM", "mpim", "search:read.mpim"],
   ["FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE", "im", "search:read.im"],
 ];
+
+/** The kinds a sign-in's scopes let the method in force search (backend SearchAPI.ChannelTypesFor). */
+function searchKinds(scopes: string[]) {
+  const legacy =
+    (knobs.slackSearchApi ?? "search.messages") === "search.messages";
+  return SEARCH_KINDS.filter(([, , scope]) =>
+    scopes.includes(legacy ? "search:read" : scope),
+  );
+}
 
 /** The Slack account that adds the app on a local install: its owner. */
 export const LOCAL_INSTALLER = "U0ADA";
@@ -266,6 +285,7 @@ onReset(() => {
   state.bots.clear();
   state.searches.clear();
   delete knobs.slackUserSearch;
+  delete knobs.slackSearchApi;
   delete knobs.slackSearchScopes;
   delete knobs.slackSearchRevoked;
   delete knobs.slackConnectUser;
@@ -1205,9 +1225,10 @@ function searchView(m: Membership): FoundrySlackUserSearchResponse {
           slackUserId: t.slackUserId,
           slackName: user ? displayName(user) : "",
           scopes: t.scopes,
-          conversationTypes: SEARCH_KINDS.filter(([, , scope]) =>
-            t.scopes.includes(scope),
-          ).map(([type]) => type),
+          // None while search is off, as the backend answers.
+          conversationTypes: searchOn()
+            ? searchKinds(t.scopes).map(([type]) => type)
+            : [],
           connectedAt: t.createdAt,
         }
       : { available },
@@ -1267,7 +1288,7 @@ function searchRoutes(): MockRoute[] {
         });
         const url = new URL("/mock/slack/authorize", process.env.MOCK_ORIGIN);
         url.searchParams.set("client_id", "mock-client");
-        url.searchParams.set("user_scope", USER_SEARCH_SCOPES.join(","));
+        url.searchParams.set("user_scope", userSearchScopes().join(","));
         url.searchParams.set("team", state.installs.get(m.workspaceId)!.teamId);
         url.searchParams.set(
           "redirect_uri",
@@ -1327,8 +1348,8 @@ function searchRoutes(): MockRoute[] {
             "Slack refused the sign-in (invalid_code): connect your Slack again",
           );
         state.codes.delete(req.code!);
-        const scopes = knobs.slackSearchScopes ?? USER_SEARCH_SCOPES;
-        if (!SEARCH_KINDS.some(([, , scope]) => scopes.includes(scope)))
+        const scopes = knobs.slackSearchScopes ?? userSearchScopes();
+        if (searchKinds(scopes).length === 0)
           return foundryPrecondition(
             ws,
             "FOUNDRY_SLACK_SCOPES",
@@ -1452,12 +1473,13 @@ const SLACK_MESSAGES: readonly (readonly [
 ];
 
 /**
- * Real-time Search as `userId`, for the mock's Founder: the fixture
+ * Slack's search as `userId`, for the mock's Founder: the fixture
  * messages their sign-in's scopes cover (of `kinds`, else every kind
  * granted) that share a word of four letters or more with the query, at
  * most `limit`, newest first, in the install's Slack workspace; or the
- * refusal Founder is told, in the backend's words: no sign-in, or one Slack
- * revoked (`slackSearchRevoked`), which is deleted.
+ * refusal Founder is told, in the backend's words: no sign-in, one Slack
+ * revoked (`slackSearchRevoked`), which is deleted, or one to the other
+ * method's scopes.
  */
 export function searchSlackAs(
   workspaceId: string,
@@ -1476,9 +1498,12 @@ export function searchSlackAs(
     );
     return { refusal: reconnect };
   }
-  const kinds = SEARCH_KINDS.filter(([, , scope]) =>
-    t.scopes.includes(scope),
-  ).map(([, kind]) => kind);
+  const kinds = searchKinds(t.scopes).map(([, kind]) => kind);
+  if (kinds.length === 0)
+    return {
+      refusal:
+        "The person's Slack sign-in doesn't cover the search Foundry uses now: they can connect their Slack account again in Foundry, under Data › Founder in Slack.",
+    };
   const words = new Set(query.toLowerCase().match(/[a-z0-9]{4,}/g) || []);
   // A workspace's Slack host: its slug, as Slack names a workspace.
   const host =

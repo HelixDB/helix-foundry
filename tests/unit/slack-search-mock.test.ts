@@ -85,7 +85,9 @@ async function signIn(
   expect(start.status).toBe(200);
   const url = new URL(start.body.authorizeUrl);
   expect(url.searchParams.get("user_scope")).toBe(
-    "search:read.public,search:read.private,search:read.im,search:read.mpim,users:read",
+    knobs.slackSearchApi === "assistant.search.context"
+      ? "search:read.public,search:read.private,search:read.im,search:read.mpim,users:read"
+      : "search:read",
   );
   expect(url.searchParams.has("scope")).toBe(false);
   expect(url.searchParams.get("redirect_uri")).toMatch(/\/slack\/connected$/);
@@ -206,8 +208,54 @@ describe("a member's Slack sign-in", () => {
       expect((await call("POST", `${S}:finish`, body)).body.code).toBe(3);
   });
 
-  it("refuses when Slack grants none of search's scopes", async () => {
+  it("with search.messages, asks for its one scope, which searches every kind", async () => {
     knobs.slackUserSearch = true;
+    await installAcme();
+    knobs.slackSearchScopes = ["users:read"];
+    expect(reason(await call("POST", `${S}:finish`, await signIn()))).toBe(
+      "FOUNDRY_SLACK_SCOPES",
+    );
+    knobs.slackSearchScopes = ["search:read.public", "search:read.im"];
+    expect(reason(await call("POST", `${S}:finish`, await signIn()))).toBe(
+      "FOUNDRY_SLACK_SCOPES",
+    );
+    delete knobs.slackSearchScopes;
+    const r = await call("POST", `${S}:finish`, await signIn());
+    expect(r.body.search.scopes).toEqual(["search:read"]);
+    expect(r.body.search.conversationTypes).toHaveLength(4);
+  });
+
+  it("keeps a sign-in to the other method's scopes, which searches nothing", async () => {
+    knobs.slackUserSearch = true;
+    knobs.slackSearchApi = "assistant.search.context";
+    await installAcme();
+    await call("POST", `${S}:finish`, await signIn());
+    delete knobs.slackSearchApi;
+    const r = await call("GET", S);
+    expect(r.body.search).toMatchObject({
+      connected: true,
+      conversationTypes: [],
+    });
+    expect(searchSlackAs("ws_acme", "usr_ada", "Globex")).toEqual({
+      refusal: expect.stringContaining("connect their Slack account again"),
+    });
+  });
+
+  it("names no kinds for a sign-in kept while search is off", async () => {
+    knobs.slackUserSearch = true;
+    await installAcme();
+    await call("POST", `${S}:finish`, await signIn());
+    knobs.slackUserSearch = false;
+    expect((await call("GET", S)).body.search).toMatchObject({
+      available: false,
+      connected: true,
+      conversationTypes: [],
+    });
+  });
+
+  it("with Real-time Search, refuses when Slack grants none of its scopes", async () => {
+    knobs.slackUserSearch = true;
+    knobs.slackSearchApi = "assistant.search.context";
     knobs.slackSearchScopes = ["users:read"];
     await installAcme();
     expect(reason(await call("POST", `${S}:finish`, await signIn()))).toBe(
@@ -289,7 +337,7 @@ describe("a member's Slack sign-in", () => {
   });
 });
 
-describe("the mock's Real-time Search", () => {
+describe("the mock's Slack search", () => {
   beforeEach(async () => {
     knobs.slackUserSearch = true;
     await installAcme();
