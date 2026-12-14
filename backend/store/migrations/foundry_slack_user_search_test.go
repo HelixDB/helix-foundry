@@ -8,7 +8,7 @@ import (
 
 // foundrySlackUserSearch stores each person's Slack user token for Founder's
 // live Slack search.
-const foundrySlackUserSearch = 20261231000000
+const foundrySlackUserSearch = 20261231020000
 
 // Rows from before keep their meaning (an install's state, a turn from no
 // Slack user, seen only by its person, a thread that never searched); a
