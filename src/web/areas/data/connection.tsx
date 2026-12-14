@@ -74,6 +74,7 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  amazonSummary,
   cdcLine,
   connectorBadge,
   isDatabase,
@@ -526,6 +527,14 @@ function details(
         label: "Tables",
         value: c.tables?.length ? c.tables.join(", ") : "Every table",
       },
+    );
+  }
+  if (config && "amazonSeller" in config) {
+    const a = config.amazonSeller;
+    items.push(
+      { label: "App", value: a.clientId || "", mono: true },
+      { label: "Marketplaces", value: amazonSummary(a) },
+      { label: "History from", value: a.historyStart || "" },
     );
   }
   if (config && "sapHana" in config) {
