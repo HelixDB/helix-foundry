@@ -74,6 +74,7 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  amazonSummary,
   cdcLine,
   connectorBadge,
   googleAdsCustomer,
@@ -595,6 +596,14 @@ function details(
           : "None: the credential is a user of each account",
       },
       { label: "History from", value: g.historyStart || "" },
+    );
+  }
+  if (config && "amazonSeller" in config) {
+    const a = config.amazonSeller;
+    items.push(
+      { label: "App", value: a.clientId || "", mono: true },
+      { label: "Marketplaces", value: amazonSummary(a) },
+      { label: "History from", value: a.historyStart || "" },
     );
   }
   if (config && "sapHana" in config) {

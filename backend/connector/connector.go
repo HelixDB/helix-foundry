@@ -258,6 +258,9 @@ func WindowedTable(kind, table string) bool {
 		return table == "messages" || table == "channel_days"
 	case "google":
 		return table == "calendar_events" || table == "event_attendees"
+	case "amazon_seller":
+		t, ok := amazonTableOf(table)
+		return ok && t.windowed
 	case "databuddy":
 		return table == "daily_metrics" || table == "custom_events_daily" || table == "custom_event_occurrences" || table == "sessions" || table == "profiles"
 	}
@@ -466,6 +469,12 @@ type Endpoints struct {
 	Meta string
 	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
 	GoogleAds string
+	// AmazonSeller is the Selling Partner API's root, "{region}" where the
+	// region goes (na, eu, fe); tests give one without it, which every
+	// region's requests reach. AmazonLWA is Login with Amazon's token
+	// endpoint, where a refresh token is exchanged.
+	AmazonSeller string
+	AmazonLWA    string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -496,6 +505,8 @@ func DefaultEndpoints() Endpoints {
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
 		Fabric:         "https://api.fabric.microsoft.com/v1",
 		Meta:           "https://graph.facebook.com",
+		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
+		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
 	}
 }
 
@@ -567,6 +578,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// A search stream of a quarter's search terms may take minutes to send.
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
+		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

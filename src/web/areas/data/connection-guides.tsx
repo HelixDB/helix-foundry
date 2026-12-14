@@ -1397,6 +1397,72 @@ db.createUser({
       </>
     );
   },
+  amazon_seller: () => (
+    <ol>
+      <li>
+        Foundry reads as a private app of your own, which only the Seller
+        Central account’s primary user can set up. In Seller Central, open{" "}
+        <strong>Apps and Services → Develop Apps</strong>. The first time,
+        register as a developer (
+        <External href="https://developer-docs.amazon/sp-api/docs/register-as-a-private-developer">
+          Amazon’s guide
+        </External>
+        ): under <strong>Data Access</strong> choose{" "}
+        <strong>Private Developer</strong> and tick the roles below. Amazon
+        reviews the profile, which can take a few days.
+      </li>
+      <li>
+        Choose <strong>Add new app client</strong>, name it “Helix Foundry”,
+        choose the API type <strong>SP API</strong> and give it the roles
+        Foundry reads with: <strong>Inventory and Order Tracking</strong>{" "}
+        (orders, merchant returns, listings),{" "}
+        <strong>Finance and Accounting</strong> (transactions, payouts,
+        settlements), <strong>Amazon Fulfillment</strong> (FBA inventory and
+        returns), <strong>Product Listing</strong> (listings, catalog items and
+        the marketplaces you sell in, which every read starts from) and, for a
+        brand owner, <strong>Brand Analytics</strong> (daily sales and traffic).
+        Tables whose role the app lacks aren’t read. Foundry needs no restricted
+        role: it never reads a buyer’s name, address, city or postal code.
+      </li>
+      <li>
+        Under <strong>LWA credentials</strong>, choose <strong>View</strong> and
+        copy the client identifier (<code>amzn1.application-oa2-client.…</code>)
+        and the client secret (<code>amzn1.oa2-cs.v1.…</code>).
+      </li>
+      <li>
+        Open the app’s menu beside <strong>Edit App</strong>, choose{" "}
+        <strong>Authorize</strong>, then <strong>Authorize app</strong>, and
+        copy the refresh token (<code>Atzr|…</code>) (
+        <External href="https://developer-docs.amazon/sp-api/docs/self-authorization">
+          Amazon’s guide
+        </External>
+        ). A private app has at most 10 self-authorizations. After adding a
+        role, authorize the app again and enter the new token.
+      </li>
+      <li>
+        Amazon makes you rotate the client secret every 180 days, under{" "}
+        <strong>LWA credentials → View → Rotate secret</strong> (
+        <External href="https://developer-docs.amazon/sp-api/docs/rotating-your-apps-lwa-credentials">
+          Amazon’s guide
+        </External>
+        ); the old one stops working seven days later. Edit this connection and
+        enter the new secret with the refresh token: the two are entered
+        together.
+      </li>
+      <li>
+        Foundry only reads. It keeps the history from the date you choose (two
+        years back by default; orders older than two years come from Amazon’s
+        archive), but Amazon serves settlement reports for 90 days and sales and
+        traffic for two years. Amazon builds about one report a minute for an
+        app, so the first sync takes about a minute for each month of orders and
+        returns, and each full read builds them all again, settlement reports of
+        the last 90 days included. In between, each sync reads the orders
+        updated since, the last 30 days of transactions and returns and the last
+        60 days of sales and traffic, whose returns Amazon fills in late. Remove
+        the app’s authorization in Seller Central to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   snowflake: () => (
     <>
       <p>

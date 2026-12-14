@@ -30,6 +30,9 @@ import {
   updateConnector,
 } from "./data-api";
 import {
+  AMAZON_MARKETPLACES,
+  AMAZON_REGIONS,
+  type AmazonRegion,
   DATABASE_DEFAULTS,
   ORACLE_PORT,
   DATABASE_PROVIDERS,
@@ -531,6 +534,19 @@ export function ConnectionForm({
       !!storedShopify &&
       (shopifyStore(form.shop) !== shopifyStore(storedShopify.shop || "") ||
         form.clientId.trim() !== (storedShopify.clientId || ""));
+  // An Amazon secret pair belongs to its region and app: another one takes
+  // its own.
+  const storedAmazon =
+      stored && "amazonSeller" in stored ? stored.amazonSeller : undefined,
+    amazonMoved =
+      form.kind === "amazon_seller" &&
+      !!storedAmazon &&
+      (form.region !== storedAmazon.region ||
+        form.clientId.trim() !== storedAmazon.clientId),
+    // Its client secret and refresh token go together: one asks for both.
+    amazonPair =
+      form.kind === "amazon_seller" &&
+      (!!form.clientSecret.trim() || !!form.refreshToken.trim());
   // An edit that changes the Drive folders reads Drive in full again.
   const storedFolders =
       stored && "google" in stored ? stored.google.driveFolders : undefined,
@@ -548,7 +564,8 @@ export function ConnectionForm({
       (form.kind === "slack" && storedApp) ||
       databricksMoved ||
       convexMoved ||
-      shopifyMoved,
+      shopifyMoved ||
+      amazonMoved,
     // A role can't be tested where role access is off.
     untestable =
       (form.kind === "s3" || form.kind === "redshift") &&
@@ -1136,6 +1153,120 @@ export function ConnectionForm({
                 onChange={(e) => update("consumerSecret", e.target.value)}
               />
             </label>
+          </>
+        )}
+        {form.kind === "amazon_seller" && (
+          <>
+            <label>
+              Region
+              <Select
+                label="Region"
+                value={form.region}
+                onChange={(region) =>
+                  change({ region, marketplaces: [] } as Partial<Form>)
+                }
+                options={(Object.keys(AMAZON_REGIONS) as AmazonRegion[]).map(
+                  (value) => ({ value, label: AMAZON_REGIONS[value] }),
+                )}
+              />
+            </label>
+            <label>
+              History start (optional)
+              <input
+                type="date"
+                min="2015-01-01"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Left blank, Foundry reads the last two years. Orders go back as
+              far as you choose (those older than two years from Amazon’s
+              archive), but Amazon keeps settlement reports for 90 days and
+              sales and traffic for two years, whatever this says. A longer
+              history takes Amazon’s report quota for longer: about a minute for
+              each month of orders.
+            </p>
+            <fieldset className="span2 plain-fieldset">
+              <legend>Marketplaces (optional)</legend>
+              <p className="muted small">
+                Leave them all unticked to read every marketplace you sell in in
+                this region.
+              </p>
+              <div className="table-selection">
+                {AMAZON_MARKETPLACES[form.region].map(([id, country]) => (
+                  <div className="selection-row" key={id}>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={form.marketplaces.includes(id)}
+                        onChange={(e) =>
+                          change({
+                            marketplaces: e.target.checked
+                              ? [...form.marketplaces, id]
+                              : form.marketplaces.filter((m) => m !== id),
+                          } as Partial<Form>)
+                        }
+                      />
+                      <span>
+                        {country}
+                        <small>{id}</small>
+                      </span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+            <label className="span2">
+              LWA client identifier
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="amzn1.application-oa2-client.…"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              LWA client secret
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired || amazonPair}
+                placeholder={
+                  secretHint && !amazonMoved && !amazonPair
+                    ? "Leave blank to keep the stored one"
+                    : "amzn1.oa2-cs.v1.…"
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label>
+              Refresh token
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired || amazonPair}
+                placeholder={
+                  secretHint && !amazonMoved && !amazonPair
+                    ? `Leave blank to keep ${secretHint}`
+                    : "Atzr|…"
+                }
+                value={form.refreshToken}
+                onChange={(e) => update("refreshToken", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Enter the client secret and the refresh token together: changing
+              either takes both. Amazon makes you rotate the client secret every
+              180 days; when you do, enter the new secret here with the refresh
+              token.
+            </p>
           </>
         )}
         {form.kind === "microsoft365" && (

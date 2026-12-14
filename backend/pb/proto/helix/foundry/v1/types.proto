@@ -61,7 +61,7 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads or events.
+  // meta_ads, google_ads, amazon_seller or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -836,6 +836,35 @@ message GoogleAdsConnectorConfig {
   string history_start = 4;
 }
 
+// AmazonSellerConnectorConfig reads an Amazon seller account through the
+// Selling Partner API as the seller's own private app: order lines from
+// Amazon's order reports (no buyer details), finances (transactions,
+// payouts, the last 90 days of settlement reports), FBA inventory, listings
+// and catalog items, returns, and daily sales and traffic, as far as the
+// app's roles allow. An update that changes the client secret or the
+// refresh token enters both; both blank keep the stored ones.
+message AmazonSellerConnectorConfig {
+  // The region the seller sells in: "na" (North America and Brazil), "eu"
+  // (Europe, Middle East, India and Africa) or "fe" (Far East).
+  string region = 1;
+  // Marketplaces to read, by id (A1PA6795UKMFR9 is Germany), all in the
+  // region; empty reads every marketplace the seller sells in there.
+  repeated string marketplace_ids = 2;
+  // The private app's LWA client identifier
+  // (amzn1.application-oa2-client.…), under View LWA credentials.
+  string client_id = 3;
+  // The app's LWA client secret (amzn1.oa2-cs.v1.…); write-only. Amazon
+  // makes you rotate it every 180 days.
+  string client_secret = 4;
+  // The refresh token Seller Central shows when you authorize the app
+  // (Atzr|…); write-only. Authorize the app again after adding a role.
+  string refresh_token = 5;
+  // First day of history the date-windowed tables read, YYYY-MM-DD; empty
+  // is two years before the connector was made. Sales and traffic reach
+  // back 2 years and settlement reports 90 days, whatever this says.
+  string history_start = 6;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -876,6 +905,7 @@ message ConnectorConfig {
     KlaviyoConnectorConfig klaviyo = 36;
     MetaAdsConnectorConfig meta_ads = 37;
     GoogleAdsConnectorConfig google_ads = 38;
+    AmazonSellerConnectorConfig amazon_seller = 39;
   }
 }
 

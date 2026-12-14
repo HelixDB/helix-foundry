@@ -1,4 +1,5 @@
 import type {
+  AmazonSellerConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
   Connector,
@@ -94,6 +95,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "klaviyo",
   "meta_ads",
   "google_ads",
+  "amazon_seller",
   "events",
   "sharepoint_server",
 ];
@@ -1322,6 +1324,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "amazon_seller",
+    "Amazon Seller Central",
+    "Orders, finances, inventory, listings, returns and sales and traffic",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -2143,6 +2151,20 @@ export type ConnectionForm =
       historyStart: string;
     }
   | {
+      kind: "amazon_seller";
+      region: AmazonRegion;
+      // Marketplace ids of the region; none reads every one the seller
+      // sells in there.
+      marketplaces: string[];
+      // The app's LWA client identifier (amzn1.application-oa2-client.…).
+      clientId: string;
+      // Entered together, or both left blank to keep the stored pair.
+      clientSecret: string;
+      refreshToken: string;
+      // YYYY-MM-DD; blank is two years back.
+      historyStart: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -2382,6 +2404,16 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "amazon_seller":
+      return {
+        kind,
+        region: "na",
+        marketplaces: [],
+        clientId: "",
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "",
+      };
     case "microsoft365":
       return {
         kind,
@@ -2734,6 +2766,17 @@ export function formFromConfig(
         endpoint: keys?.endpoint || "",
       };
     }
+    case "amazon_seller": {
+      const a = (config as { amazonSeller: AmazonSellerConnectorConfig })
+        .amazonSeller;
+      return {
+        ...form,
+        region: isAmazonRegion(a.region) ? a.region : "na",
+        marketplaces: a.marketplaceIds || [],
+        clientId: a.clientId || "",
+        historyStart: a.historyStart || "",
+      };
+    }
     case "salesforce": {
       const sf = (config as { salesforce: SalesforceConnectorConfig })
         .salesforce;
@@ -2955,6 +2998,81 @@ export function mongodbHost(text: string): string {
   return first.startsWith("[")
     ? first.slice(0, first.indexOf("]") + 1)
     : first.replace(/:\d*$/, "").toLowerCase();
+}
+
+/** Amazon's selling regions, as the Selling Partner API names them. */
+export const AMAZON_REGIONS = {
+  na: "North America and Brazil",
+  eu: "Europe, Middle East, India and Africa",
+  fe: "Far East",
+} as const;
+export type AmazonRegion = keyof typeof AMAZON_REGIONS;
+export const isAmazonRegion = (r?: string): r is AmazonRegion =>
+  !!r && Object.hasOwn(AMAZON_REGIONS, r);
+
+/**
+ * Each region's marketplaces, `[id, country]`, as the backend's table and
+ * Amazon's marketplace-ids page list them.
+ */
+export const AMAZON_MARKETPLACES: Record<
+  AmazonRegion,
+  readonly (readonly [string, string])[]
+> = {
+  na: [
+    ["ATVPDKIKX0DER", "United States"],
+    ["A2EUQ1WTGCTBG2", "Canada"],
+    ["A1AM78C64UM0Y8", "Mexico"],
+    ["A2Q3Y263D00KWC", "Brazil"],
+  ],
+  eu: [
+    ["A1F83G8C2ARO7P", "United Kingdom"],
+    ["A1PA6795UKMFR9", "Germany"],
+    ["A13V1IB3VIYZZH", "France"],
+    ["APJ6JRA9NG5V4", "Italy"],
+    ["A1RKKUPIHCS9HS", "Spain"],
+    ["A1805IZSGTT6HS", "Netherlands"],
+    ["AMEN7PMS3EDWL", "Belgium"],
+    ["A28R8C7NBKEWEA", "Ireland"],
+    ["A2NODRKZP88ZB9", "Sweden"],
+    ["A1C3SOZRARQ6R3", "Poland"],
+    ["A33AVAJ2PDY3EV", "Turkey"],
+    ["A2VIGQ35RCS4UG", "United Arab Emirates"],
+    ["A17E79C6D8DWNP", "Saudi Arabia"],
+    ["ARBP9OOSHTCHU", "Egypt"],
+    ["A21TJRUUN4KGV", "India"],
+    ["AE08WJ6YKNBMC", "South Africa"],
+  ],
+  fe: [
+    ["A1VC38T7YXB528", "Japan"],
+    ["A39IBJ37TRP1C6", "Australia"],
+    ["A19VAU5U5O7RUS", "Singapore"],
+  ],
+};
+
+/**
+ * An Amazon seller connection in a line: its region and marketplaces by
+ * country, or every one.
+ *
+ * @example
+ * amazonSummary({ region: "eu", marketplaceIds: ["A1PA6795UKMFR9"] }); // "EU · Germany"
+ * amazonSummary({ region: "na" }); // "NA · every marketplace"
+ */
+export function amazonSummary(a: AmazonSellerConnectorConfig): string {
+  const region = isAmazonRegion(a.region) ? a.region : undefined,
+    ids = a.marketplaceIds || [],
+    names = ids.map(
+      (id) =>
+        (region && AMAZON_MARKETPLACES[region].find(([m]) => m === id)?.[1]) ||
+        id,
+    );
+  return [
+    (a.region || "").toUpperCase(),
+    names.length > 3
+      ? `${names.length} marketplaces`
+      : names.join(", ") || "every marketplace",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /**
@@ -3405,6 +3523,17 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "amazon_seller":
+      return {
+        amazonSeller: {
+          region: form.region,
+          marketplaceIds: form.marketplaces,
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          refreshToken: form.refreshToken.trim(),
+          historyStart: form.historyStart.trim(),
+        },
+      };
     case "salesforce":
       return {
         salesforce: {
@@ -3531,6 +3660,8 @@ export function credentialName(form: ConnectionForm): string {
       return form.auth === "oauth"
         ? "the client secret and refresh token"
         : "the JSON key";
+    case "amazon_seller":
+      return "the client secret and the refresh token";
     default:
       return "the password";
   }
@@ -3583,6 +3714,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.serviceAccountKey.trim();
     case "salesforce":
       return !!form.consumerSecret.trim();
+    case "amazon_seller":
+      return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
       return !!form.apiToken.trim();
     case "microsoft365":
@@ -3746,6 +3879,8 @@ export function suggestedName(
     }
     case "salesforce":
       return "Salesforce";
+    case "amazon_seller":
+      return `Amazon Seller Central (${form.region.toUpperCase()})`;
     case "microsoft365":
       return "Microsoft 365";
     case "powerbi":
@@ -3798,6 +3933,7 @@ export function sourceSummary(c: Connector): string {
       .filter(Boolean)
       .join(" · ");
   }
+  if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
   if ("databricks" in config) {
     const d = config.databricks;
     return [

@@ -626,7 +626,8 @@ export type ConnectorKindName =
   | "shopify"
   | "klaviyo"
   | "meta_ads"
-  | "google_ads";
+  | "google_ads"
+  | "amazon_seller";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1156,6 +1157,28 @@ export type GoogleAdsConnectorConfig = {
   // YYYY-MM-DD; empty is two years before the connection is made.
   historyStart?: string;
 };
+/**
+ * v1AmazonSellerConnectorConfig: a seller's Seller Central data in one
+ * region, read through the Selling Partner API by a private app the seller
+ * self-authorized. Orders carry no buyer's name, address, city or postal
+ * code.
+ */
+export type AmazonSellerConnectorConfig = {
+  // "na", "eu" or "fe".
+  region?: string;
+  // Empty means every marketplace the seller sells in in the region.
+  marketplaceIds?: string[];
+  // The app's LWA client identifier (amzn1.application-oa2-client.…).
+  clientId?: string;
+  // Write-only: the app's LWA client secret. Sent with refreshToken, or
+  // neither to keep the stored pair.
+  clientSecret?: string;
+  // Write-only: the refresh token of the app's self-authorization (Atzr|…).
+  refreshToken?: string;
+  // YYYY-MM-DD, the first day read; comes back filled (two years before
+  // the connection was made when left empty).
+  historyStart?: string;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1313,7 +1336,8 @@ export type ConnectorConfig =
   | { shopify: ShopifyConnectorConfig }
   | { klaviyo: KlaviyoConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
-  | { googleAds: GoogleAdsConnectorConfig };
+  | { googleAds: GoogleAdsConnectorConfig }
+  | { amazonSeller: AmazonSellerConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

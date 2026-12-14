@@ -164,6 +164,7 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "amazon_seller:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -202,6 +203,7 @@ describe("connector kinds", () => {
       "klaviyo:true",
       "meta_ads:true",
       "google_ads:true",
+      "amazon_seller:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1927,6 +1929,171 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
     ).not.toContain("free-plan");
+  });
+
+  it("checks an Amazon seller's app, says which roles it lacks, warns of a long first read, and keeps the secret pair only together", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // Built here, so no fixture is a whole credential.
+    const clientId = "amzn1.application-oa2-client." + "0123abcd",
+      secret = (word = "") => "amzn1.oa2-cs.v1." + word + "s3cr3t",
+      token = (word = "") => "Atzr|" + word + "IwEBIrefresh9f2a";
+    const seller = (extra: Record<string, unknown> = {}) => ({
+      amazonSeller: {
+        region: "eu",
+        clientId,
+        clientSecret: secret(),
+        refreshToken: token(),
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [
+        { region: "us" },
+        "choose the region you sell in: na (North America and Brazil), eu (Europe, Middle East, India and Africa) or fe (Far East)",
+      ],
+      [
+        { clientId: "amzn1.sp.solution.abc" },
+        "that is the app's ID; copy the LWA client identifier under View LWA credentials (amzn1.application-oa2-client.…)",
+      ],
+      [
+        { clientId: "" },
+        "enter the app's LWA client identifier (amzn1.application-oa2-client.…)",
+      ],
+      [
+        { marketplaceIds: ["ATVPDKIKX0DER"] },
+        '"ATVPDKIKX0DER" is not a marketplace of the eu region',
+      ],
+      [
+        { historyStart: "01/06/2022" },
+        "enter the history start as a date, YYYY-MM-DD",
+      ],
+      [
+        { historyStart: "2026-10-19" },
+        "the history start can't be in the future",
+      ],
+      [
+        { historyStart: "2014-12-31" },
+        "the history start can't be before 2015-01-01",
+      ],
+      [
+        { clientSecret: "", refreshToken: "" },
+        "enter the app's client secret and the refresh token",
+      ],
+      [
+        { refreshToken: "" },
+        "enter the client secret and the refresh token together: a change to either needs both",
+      ],
+      [
+        { clientSecret: "sk_live_x" },
+        "enter the app's LWA client secret (amzn1.oa2-cs.v1.…), under View LWA credentials",
+      ],
+      [
+        { refreshToken: "Atza|x" },
+        "enter the refresh token Seller Central shows when you authorize the app (Atzr|…)",
+      ],
+    ] as const)
+      expect(test(seller(extra))).toEqual({ status: 400, message });
+    expect(test(seller({ refreshToken: token("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Amazon rejected the refresh token; authorize the app again in Seller Central › Apps and Services › Develop Apps and enter the new token with the client secret",
+    });
+    expect(test(seller({ clientSecret: secret("expired") })).message).toBe(
+      "Amazon rejected the app's client id or secret. Amazon requires a new client secret every 180 days: rotate it under View LWA credentials and enter it here with the refresh token",
+    );
+    expect(test(seller({ marketplaceIds: ["A1805IZSGTT6HS"] })).message).toBe(
+      "the seller doesn't sell in marketplace A1805IZSGTT6HS (NL); choose another",
+    );
+
+    // Every marketplace of five: two years of reports outlast an attempt.
+    const all = tested(seller({ region: " EU " }));
+    expect(all.config).toEqual({
+      amazonSeller: {
+        region: "eu",
+        marketplaceIds: [],
+        clientId,
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "2024-10-18",
+      },
+    });
+    expect(keys(all)).toMatchObject({
+      order_items: "amazon_order_id+order_item_id",
+      transactions: "transaction_id+line",
+      sales_traffic_asin_daily: "marketplace_id+date+asin",
+    });
+    expect(links(all, "transactions")).toEqual([
+      "financial_event_group_id>financial_event_groups.financial_event_group_id",
+    ]);
+    expect(all.discovery.warnings).toEqual([
+      "a full read asks Amazon for about 108 reports, which takes about 1.7 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
+    ]);
+    const lacking = tested(
+      seller({
+        refreshToken: token("nofinance"),
+        marketplaceIds: ["A1PA6795UKMFR9"],
+        historyStart: "2022-06-01",
+      }),
+    );
+    expect(lacking.discovery.unavailable).toEqual([
+      "transactions: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+      "financial_event_groups: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+      "settlement_lines: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+    ]);
+    expect(lacking.discovery.warnings).toEqual([
+      "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; orders older than 2 years come from Amazon's archived-orders report",
+      "a full read asks Amazon for about 137 reports, which takes about 2.2 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
+    ]);
+
+    const c = create(seller({ marketplaceIds: ["A1PA6795UKMFR9"] }));
+    expect(c.secretHint).toBe("Atzr|…9f2a");
+    const patch = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { name: c.name, config });
+    // Both blank keep the pair; one alone is refused; another app's or
+    // region's settings take the pair again.
+    expect(
+      ok<{ connector: Connector }>(
+        patch(
+          seller({
+            marketplaceIds: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+            clientSecret: "",
+            refreshToken: "",
+          }),
+        ),
+      ).connector.config,
+    ).toMatchObject({
+      amazonSeller: {
+        marketplaceIds: ["A13V1IB3VIYZZH", "A1PA6795UKMFR9"],
+        clientSecret: "",
+      },
+    });
+    expect(refusal(patch(seller({ refreshToken: "" }))).message).toBe(
+      "enter the client secret and the refresh token together: a change to either needs both",
+    );
+    expect(
+      refusal(
+        patch(
+          seller({
+            region: "na",
+            clientSecret: "",
+            refreshToken: "",
+          }),
+        ),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toContain("sales_traffic_daily");
+    const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
+    expect(listed).not.toContain(secret());
+    expect(listed).not.toContain(token());
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

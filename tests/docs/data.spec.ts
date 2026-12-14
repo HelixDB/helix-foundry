@@ -236,6 +236,7 @@ test("data: each connector's form", async ({ page }) => {
     "Power BI": "powerbi",
     "Meta Ads": "meta_ads",
     "Google Ads": "google-ads",
+    "Amazon Seller Central": "amazon_seller",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -349,6 +350,10 @@ test("data: each connector's form", async ({ page }) => {
         "Manager account ID (optional)": "123-456-7890",
         "Account IDs (optional)": "234-567-8901",
       },
+    ],
+    [
+      "Amazon Seller Central",
+      { "LWA client identifier": "amzn1.application-oa2-client.DocsExample" },
     ],
     [
       "Power BI",

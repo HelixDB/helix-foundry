@@ -2109,6 +2109,67 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
   for (const body of bodies) expect(body).not.toContain(secret);
 });
 
+test("connects an Amazon seller with a private app's credentials, keeping the pair together", async ({
+  page,
+}) => {
+  // Built here, never written whole.
+  const secret = (word: string) => "amzn1.oa2-cs.v1." + word + "0000",
+    token = (word: string) => "Atzr|" + word + "IwEBI9f2a";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=amazon_seller");
+  const form = addData(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Amazon Seller Central" }),
+  ).toBeVisible();
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Apps and Services → Develop Apps");
+  await expect(guide).toContainText("Finance and Accounting");
+  await expect(guide).toContainText("every 180 days");
+  await expect(form).toContainText(
+    "Enter the client secret and the refresh token together",
+  );
+  // Another region lists its own marketplaces.
+  await form.getByRole("combobox", { name: "Region" }).click();
+  await page
+    .getByRole("option", { name: "Europe, Middle East, India and Africa" })
+    .click();
+  await form.getByRole("checkbox", { name: /^Germany/ }).check();
+  await form
+    .getByLabel("LWA client identifier", { exact: true })
+    .fill("amzn1.application-oa2-client.e2e0000");
+  const clientSecret = form.getByLabel("LWA client secret", { exact: true }),
+    refreshToken = form.getByLabel("Refresh token", { exact: true });
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await clientSecret.fill(secret("e2eAmazonSecret"));
+  await refreshToken.fill(token("nofinance"));
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    /^transactions: the app lacks the Finance and Accounting role/,
+    /^financial_event_groups: /,
+    /^settlement_lines: /,
+  ]);
+  await refreshToken.fill(token("e2eAmazonToken"));
+  await test();
+  await form.getByRole("button", { name: /^Connect and sync/ }).click();
+
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "Amazon Seller Central (EU)",
+    }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("EU · Germany");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  for (const body of bodies) {
+    expect(body).not.toContain("e2eAmazonSecret");
+    expect(body).not.toContain("e2eAmazonToken");
+  }
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

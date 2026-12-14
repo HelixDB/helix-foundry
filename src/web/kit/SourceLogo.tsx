@@ -11,6 +11,7 @@ import {
   MessagesSquare,
   Orbit,
   ShoppingBag,
+  ShoppingCart,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -90,6 +91,7 @@ const labels: Record<string, string> = {
   klaviyo: "Klaviyo",
   meta_ads: "Meta Ads",
   google_ads: "Google Ads",
+  amazon_seller: "Amazon Seller Central",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -141,6 +143,9 @@ const generic: Record<string, LucideIcon> = {
   // Google's brand terms license the Google Ads mark case by case
   // (public/connectors/README.md): a megaphone stands for the ads.
   google_ads: Megaphone,
+  // Amazon licenses its marks case by case (public/connectors/README.md):
+  // a cart stands for Seller Central.
+  amazon_seller: ShoppingCart,
   // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
   // and Microsoft's trademark terms license them case by case): a
   // generic icon each (public/connectors/README.md), RDS's a managed

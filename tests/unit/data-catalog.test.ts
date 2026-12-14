@@ -67,6 +67,7 @@ describe("categories", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "amazon_seller",
       "events",
       "nope",
     ])
@@ -138,6 +139,7 @@ describe("the catalog", () => {
       "klaviyo",
       "meta_ads",
       "google_ads",
+      "amazon_seller",
       "events",
     ]);
   });
@@ -302,6 +304,7 @@ describe("the kinds a workspace may add", () => {
     expect(found("payouts")).toEqual(["shopify"]);
     expect(found("sms marketing")).toEqual(["klaviyo"]);
     expect(found("instagram")).toEqual(["meta_ads"]);
+    expect(found("seller central")).toEqual(["amazon_seller"]);
     expect(
       addableKinds(every, { gateway: true, term: "aurora" }).map(catalogSlug),
     ).toEqual(["rds"]);

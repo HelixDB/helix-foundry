@@ -1420,6 +1420,50 @@ func TestGoogleAdsConnectorConfig(t *testing.T) {
 	}
 }
 
+// An Amazon seller connector stores its region, marketplaces, client id
+// and history start; the client secret and refresh token are sealed
+// together and never come back. Both blank keep the stored credential (the
+// update path's), and one alone is refused: a change to either enters both.
+func TestAmazonSellerConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixtures for real credentials.
+	secret, token := "amzn1.oa2-cs.v1."+"fake-secret-0000", "Atzr|"+"fake-refresh-token-0000wxyz"
+	cfg := func(secret, token string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+			Region: " EU ", MarketplaceIds: []string{"a1pa6795ukmfr9", "A1F83G8C2ARO7P", "A1PA6795UKMFR9"},
+			ClientId: " amzn1.application-oa2-client.fake0000 ", ClientSecret: secret, RefreshToken: token, HistoryStart: "2022-06-01"}}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, cfg(" "+secret+"\n", token+" "))
+	if err != nil || kind.Name() != "amazon_seller" || kind.DisplayName() != "Amazon Seller Central" || secretless {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	if src.Secret != `{"client_secret":"`+secret+`","refresh_token":"`+token+`"}` {
+		t.Fatalf("secret was not sealed as one trimmed credential")
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"region":"eu","marketplace_ids":["A1F83G8C2ARO7P","A1PA6795UKMFR9"],`+
+		`"client_id":"amzn1.application-oa2-client.fake0000","history_start":"2022-06-01"}` || kind.Hint(src.Secret) != "Atzr|…wxyz" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("amazon_seller", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+		Region: "eu", MarketplaceIds: []string{"A1F83G8C2ARO7P", "A1PA6795UKMFR9"}, ClientId: "amzn1.application-oa2-client.fake0000",
+		HistoryStart: "2022-06-01"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetAmazonSeller().GetClientSecret() != "" || got.GetAmazonSeller().GetRefreshToken() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, src, _, _ := sourceFromProto(catalog, cfg("", " ")); src.Secret != "" {
+		t.Fatal("both secrets blank did not keep the stored credential")
+	}
+	_, src, _, _ = sourceFromProto(catalog, cfg(secret, ""))
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("a client secret without its refresh token = %v", err)
+	}
+	if _, err := configToProto("amazon_seller", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.
