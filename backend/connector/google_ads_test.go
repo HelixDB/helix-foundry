@@ -629,6 +629,22 @@ func TestGoogleAdsSync(t *testing.T) {
 		}
 	})
 
+	t.Run("a Cloud project's rate limit is waited out, not split as too large", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		limited := `{"error":{"code":429,"message":"Quota exceeded for quota metric 'Requests' of service 'googleads.googleapis.com'.","status":"RESOURCE_EXHAUSTED",` +
+			`"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","domain":"googleapis.com"}]}}`
+		var asked []string
+		f.hook = func(customer, query string) (int, string, bool) {
+			asked = append(asked, query)
+			return http.StatusTooManyRequests, limited, true
+		}
+		_, err := sync(t, f, "campaign_daily")
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || strings.Contains(err.Error(), "64 MB") || len(asked) != maxRetries+1 || len(slices.Compact(slices.Clone(asked))) != 1 {
+			t.Fatalf("err = %v after %d queries; want the same query retried, then when the limit lifts", err, len(asked))
+		}
+	})
+
 	t.Run("a broken answer fails the read", func(t *testing.T) {
 		for name, body := range map[string]string{
 			"an error batch":        `[{"results":[{"campaign":{"id":"9001"}}]},{"error":{"code":500,"message":"Internal error encountered.","status":"INTERNAL"}}]`,

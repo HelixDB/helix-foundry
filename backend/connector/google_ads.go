@@ -756,7 +756,8 @@ type GoogleAdsError struct {
 	Message string
 	Wait    time.Duration
 	// Ads is whether the answer held a GoogleAdsFailure, and Retry a
-	// RetryInfo: a 429 with neither is an answer over Google's 64 MB.
+	// RetryInfo: a 429 with neither, and no ErrorInfo reason in Codes, is
+	// an answer over Google's 64 MB.
 	Ads, Retry bool
 }
 
@@ -836,7 +837,9 @@ func googleAdsFailureOf(status int, body []byte) *GoogleAdsError {
 }
 
 // googleAdsTooLarge is an answer over Google's 64 MB: a 429 that names no
-// Google Ads failure and no delay. A read of several days splits them.
+// Google Ads failure, no reason and no delay. A Cloud project's rate limit
+// names its reason (an ErrorInfo's RATE_LIMIT_EXCEEDED), so it is waited
+// out, not split. A read of several days splits them.
 type googleAdsTooLarge struct{ err *GoogleAdsError }
 
 func (e *googleAdsTooLarge) Error() string {
@@ -955,7 +958,7 @@ func (c *googleAdsClient) call(ctx context.Context, method, path string, body an
 			continue
 		case res.StatusCode == http.StatusUnauthorized:
 			return nil, rejectedCredential("Google Ads", e, "Google Ads rejected the credential's access token; check the credential and enter it again")
-		case res.StatusCode == http.StatusTooManyRequests && !e.Ads && !e.Retry:
+		case res.StatusCode == http.StatusTooManyRequests && !e.Ads && !e.Retry && len(e.Codes) == 0:
 			return nil, &googleAdsTooLarge{err: e}
 		case res.StatusCode == http.StatusTooManyRequests:
 			wait = e.Wait
