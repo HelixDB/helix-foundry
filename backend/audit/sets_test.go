@@ -93,14 +93,17 @@ func TestEveryAreaHasActions(t *testing.T) {
 	}
 }
 
-// Free text matches a worker by its key, with or without underscores.
+// Free text matches a worker by its key, with or without underscores, or by
+// the label the site shows it with ("System · Founder helpers").
 func TestMatchWorkers(t *testing.T) {
 	for text, want := range map[string][]Worker{
-		"agent hosts": {WorkerAgentHosts},
-		"AGENT_HOSTS": {WorkerAgentHosts},
-		"sched":       {WorkerScheduler},
-		"":            nil,
-		"nobody":      nil,
+		"Founder helpers": {WorkerAgentHosts},
+		"helpers":         {WorkerAgentHosts},
+		"agent hosts":     {WorkerAgentHosts},
+		"AGENT_HOSTS":     {WorkerAgentHosts},
+		"sched":           {WorkerScheduler},
+		"":                nil,
+		"nobody":          nil,
 	} {
 		if got := MatchWorkers(text); !slices.Equal(got, want) {
 			t.Errorf("MatchWorkers(%q) = %v, want %v", text, got, want)

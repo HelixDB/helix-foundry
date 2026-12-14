@@ -12,21 +12,25 @@ import (
 
 var update = flag.Bool("update", false, "write testdata/actions.json from the actions")
 
-// golden is testdata/actions.json: every action's key and area, in order.
+// golden is testdata/actions.json: every action's key, area and label, in
+// order.
 const golden = "testdata/actions.json"
 
 // The actions' keys and areas are pinned: a key is stored for the retention
 // period, and the site's labels and the proto's values are checked against
-// this file, so renaming, reordering or removing an action fails here.
+// this file, so renaming, reordering or removing an action fails here. The
+// labels are in it too, since free-text search matches them: the site shows
+// these very words.
 // Write it again with `go test ./audit -update` after adding one.
 func TestActionsGolden(t *testing.T) {
 	type row struct {
-		Key  string `json:"key"`
-		Area string `json:"area"`
+		Key   string `json:"key"`
+		Area  string `json:"area"`
+		Label string `json:"label"`
 	}
 	rows := make([]row, 0, len(Actions()))
 	for _, a := range Actions() {
-		rows = append(rows, row{a.Key(), a.Area().Key()})
+		rows = append(rows, row{a.Key(), a.Area().Key(), a.Label()})
 	}
 	got, err := json.MarshalIndent(rows, "", "  ")
 	if err != nil {
@@ -97,15 +101,21 @@ func TestActionOutsideTheSet(t *testing.T) {
 }
 
 // Free text matches an action by its key, with or without underscores, or
-// its English label, ignoring case; blank text matches none.
+// its English label, ignoring case and the apostrophe's form (the label as
+// the site shows it, ’, and as a keyboard types it, ' or ‘); blank text
+// matches none.
 func TestMatchActions(t *testing.T) {
 	for text, want := range map[string][]Action{
-		"connector_deleted":    {ActionConnectorDeleted},
-		"Connector Deleted":    {ActionConnectorDeleted},
-		"deleted a connection": {ActionConnectorDeleted},
-		"exported":             {ActionAuditLogExported},
-		"  ":                   nil,
-		"zzz":                  nil,
+		"Changed a member’s role": {ActionMemberRoleChanged},
+		"changed a member's role": {ActionMemberRoleChanged},
+		"member‘s role":           {ActionMemberRoleChanged},
+		"answers read":            {ActionAnswerSettingsUpdated},
+		"connector_deleted":       {ActionConnectorDeleted},
+		"Connector Deleted":       {ActionConnectorDeleted},
+		"deleted a connection":    {ActionConnectorDeleted},
+		"exported":                {ActionAuditLogExported},
+		"  ":                      nil,
+		"zzz":                     nil,
 	} {
 		if got := MatchActions(text); !slices.Equal(got, want) {
 			t.Errorf("MatchActions(%q) = %v, want %v", text, got, want)

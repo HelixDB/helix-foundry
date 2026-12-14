@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import actionAreas from "../../contract/audit-actions.json";
+import contractActions from "../../contract/audit-actions.json";
 import type {
   FoundryAuditAction,
   FoundryAuditActorKind,
@@ -59,136 +59,21 @@ type ResourceKey = KeyOf<
 type ActorKindKey = KeyOf<FoundryAuditActorKind, "FOUNDRY_AUDIT_ACTOR_KIND_">;
 type SourceKey = KeyOf<FoundryAuditSource, "FOUNDRY_AUDIT_SOURCE_">;
 
+/** Each action's key, area and English label: the backend's golden file. */
+const ACTIONS = contractActions as {
+  key: string;
+  area: string;
+  label: string;
+}[];
 /**
  * Each action's English label, as backend/audit/action.go has it: free text
- * matches them. A Record, so a new action in the contract fails to compile
- * until it has one.
+ * matches them.
  */
-const LABELS: Record<ActionKey, string> = {
-  plan_checkout_started: "Started a plan checkout",
-  plan_cancelled: "Cancelled the plan",
-  plan_resumed: "Resumed the plan",
-  connector_created: "Created a connection",
-  connector_updated: "Updated a connection",
-  connector_deleted: "Deleted a connection",
-  connector_sync_started: "Started a sync",
-  connector_sign_in_started: "Started a connection sign-in",
-  connector_sign_in_authorized: "Authorized a connection sign-in",
-  connector_sign_in_finished: "Finished a connection sign-in",
-  event_source_token_created: "Created an API source send token",
-  event_source_token_revoked: "Revoked an API source send token",
-  document_upload_started: "Started a document upload",
-  document_renamed: "Renamed a document",
-  document_deleted: "Deleted a document",
-  document_uploaded: "Uploaded a document",
-  document_moved: "Moved a document",
-  document_set_created: "Created a document set",
-  document_set_updated: "Updated a document set",
-  document_set_deleted: "Deleted a document set",
-  data_layout_updated: "Rearranged the Data explorer",
-  ontology_created: "Created an ontology",
-  ontology_deleted: "Deleted an ontology",
-  ontology_updated: "Updated an ontology",
-  ontology_version_created: "Created an ontology version",
-  ontology_version_made_current: "Made an ontology version current",
-  ontology_revision_started: "Started a revision",
-  ontology_generation_started: "Started a generation",
-  ontology_generation_answered: "Answered a generation's questions",
-  ontology_generation_cancelled: "Cancelled a generation",
-  review_settled: "Settled a review",
-  reviews_settled: "Settled reviews",
-  review_decision_deleted: "Removed a review decision",
-  review_label_saved: "Labelled a review",
-  review_spot_checks_drawn: "Drew spot checks",
-  heal_finding_dismissed: "Dismissed a finding",
-  workflow_created: "Created a workflow",
-  workflow_deleted: "Deleted a workflow",
-  workflow_run_started: "Started a workflow run",
-  workflow_run_finished: "Finished a workflow run",
-  workflow_run_assessed: "Assessed a workflow run",
-  load_started: "Started a load",
-  load_made_current: "Made a load current",
-  load_deleted: "Deleted a load",
-  load_cancelled: "Cancelled a load",
-  load_enrichment_stopped: "Stopped a load's People enrichment",
-  question_asked: "Asked a question",
-  question_cancelled: "Cancelled a question",
-  question_rated: "Rated an answer",
-  founder_message_sent: "Sent Founder a message",
-  founder_thread_deleted: "Deleted a Founder thread",
-  founder_turn_cancelled: "Cancelled a Founder turn",
-  founder_turn_edited: "Edited a Founder turn",
-  founder_action_executed: "Ran a Founder action",
-  founder_action_refreshed: "Refreshed a Founder action",
-  founder_action_dismissed: "Dismissed a Founder action",
-  founder_runtime_updated: "Changed where Founder runs",
-  agent_host_pairing_created: "Started pairing a Founder helper",
-  agent_host_revoked: "Revoked a Founder helper",
-  dashboard_created: "Created a dashboard",
-  dashboard_updated: "Updated a dashboard",
-  dashboard_deleted: "Deleted a dashboard",
-  dashboard_pinned: "Pinned or unpinned a dashboard",
-  dashboard_visual_added: "Added an answer's visual to a dashboard",
-  dashboard_published: "Published a dashboard link",
-  dashboard_unpublished: "Unpublished a dashboard link",
-  public_links_updated: "Changed public dashboard links",
-  automation_created: "Created an automation",
-  automation_updated: "Updated an automation",
-  automation_deleted: "Deleted an automation",
-  automation_approved: "Approved an automation",
-  automation_paused: "Paused an automation",
-  automation_resumed: "Resumed an automation",
-  automation_run_started: "Ran an automation",
-  automation_run_cancelled: "Cancelled an automation run",
-  enrichment_updated: "Changed People enrichment",
-  ai_settings_updated: "Changed AI models",
-  answer_settings_updated: "Changed how answers read",
-  access_grants_set: "Changed source grants",
-  member_restriction_set: "Changed a member's restriction",
-  team_created: "Created a team",
-  team_updated: "Updated a team",
-  team_deleted: "Deleted a team",
-  slack_install_started: "Started adding Slack",
-  slack_installed: "Added Slack",
-  slack_disconnected: "Disconnected Slack",
-  slack_settings_updated: "Changed Slack settings",
-  slack_link_created: "Linked a Slack account",
-  slack_link_deleted: "Unlinked a Slack account",
-  slack_access_set: "Changed a Slack account's access",
-  slack_user_search_started: "Started connecting Slack search",
-  slack_user_search_connected: "Connected Slack search",
-  slack_user_search_disconnected: "Disconnected Slack search",
-  relay_link_started: "Started linking Slack through Helix",
-  relay_linked: "Linked Slack through Helix",
-  relay_updated: "Changed the Slack relay",
-  relay_unlinked: "Unlinked the Slack relay",
-  relay_link_authorized: "Authorized a local install's Slack link",
-  relay_link_revoked: "Revoked a local install's Slack link",
-  audit_log_exported: "Exported the audit log",
-  workspace_created: "Created a workspace",
-  project_created: "Created a project",
-  database_created: "Created a database",
-  agent_key_created: "Created an agent key",
-  agent_key_revoked: "Revoked an agent key",
-  member_invited: "Invited a member",
-  invitation_revoked: "Revoked an invitation",
-  member_removed: "Removed a member",
-  member_role_changed: "Changed a member's role",
-  connector_syncs_scheduled: "Scheduled syncs",
-  connector_account_broken: "Lost a connection's sign-in",
-  ontology_refresh_queued: "Queued a refresh",
-  load_ended: "A load ended",
-  generation_ended: "A generation ended",
-  load_retention_deleted: "Let an old load go",
-  automation_run_triggered: "Triggered an automation run",
-  automations_paused_owner_left: "Paused automations whose owner left",
-  slack_uninstalled: "Slack was uninstalled",
-  agent_host_paired: "Paired a Founder helper",
-};
+const LABELS = Object.fromEntries(
+  ACTIONS.map((a) => [a.key, a.label]),
+) as Record<ActionKey, string>;
 /** Each action's area, from contract/audit-actions.json (the backend's golden file). */
-const AREA_OF = new Map(
-  (actionAreas as { key: string; area: string }[]).map((a) => [a.key, a.area]),
-);
+const AREA_OF = new Map(ACTIONS.map((a) => [a.key, a.area]));
 const AREAS: Record<AreaKey, true> = {
   workspace: true,
   billing: true,
@@ -258,15 +143,18 @@ const SOURCES: Record<SourceKey, true> = {
   automation: true,
   worker: true,
 };
-const WORKERS: Record<FoundryAuditWorker, true> = {
-  scheduler: true,
-  accounts: true,
-  graph: true,
-  ontology: true,
-  automations: true,
-  slack: true,
-  agent_hosts: true,
+/** Each worker's English label, as backend/audit/actor.go has it: free text matches them. */
+const WORKERS: Record<FoundryAuditWorker, string> = {
+  scheduler: "Scheduler",
+  accounts: "Accounts",
+  graph: "Graph",
+  ontology: "Ontology",
+  automations: "Automations",
+  slack: "Slack",
+  agent_hosts: "Founder helpers",
 };
+/** Folds the apostrophes text may be typed with into the labels' ’, as backend/audit does. */
+const apostrophes = (text: string) => text.replace(/['‘ʼ]/g, "’");
 
 /**
  * Who made a change, as backend/audit's sealed Actor: a person or an agent
@@ -1448,9 +1336,13 @@ function parseQuery(q: URLSearchParams): Query {
     textActorIds: text
       ? [
           ...ids,
-          ...(Object.keys(WORKERS) as FoundryAuditWorker[]).filter((w) =>
-            keyMatches(w, text.toLowerCase()),
-          ),
+          ...(Object.entries(WORKERS) as [FoundryAuditWorker, string][])
+            .filter(
+              ([w, label]) =>
+                keyMatches(w, text.toLowerCase()) ||
+                label.toLowerCase().includes(text.toLowerCase()),
+            )
+            .map(([w]) => w),
         ]
       : [],
   };
@@ -1535,7 +1427,8 @@ function readPage(
         (Object.entries(LABELS) as [ActionKey, string][])
           .filter(
             ([k, label]) =>
-              keyMatches(k, lower) || label.toLowerCase().includes(lower),
+              keyMatches(k, lower) ||
+              apostrophes(label.toLowerCase()).includes(apostrophes(lower)),
           )
           .map(([k]) => k as string),
       ),

@@ -180,8 +180,24 @@ var workerKeys = [...]string{
 	WorkerAgentHosts:  "agent_hosts",
 }
 
-// Every worker has a key: the table is as long as the set.
-var _ = [1]struct{}{}[len(workerKeys)-int(workerCount)]
+// workerLabels are the workers in English, as the site shows a system
+// actor ("System · Founder helpers"), which free-text search matches.
+var workerLabels = [...]string{
+	WorkerUnspecified: "",
+	WorkerScheduler:   "Scheduler",
+	WorkerAccounts:    "Accounts",
+	WorkerGraph:       "Graph",
+	WorkerOntology:    "Ontology",
+	WorkerAutomations: "Automations",
+	WorkerSlack:       "Slack",
+	WorkerAgentHosts:  "Founder helpers",
+}
+
+// Every worker has a key and a label: the tables are as long as the set.
+var (
+	_ = [1]struct{}{}[len(workerKeys)-int(workerCount)]
+	_ = [1]struct{}{}[len(workerLabels)-int(workerCount)]
+)
 
 // Key is the worker's stored key; "" for WorkerUnspecified or a value
 // outside the set.
@@ -197,11 +213,15 @@ func ParseWorker(key string) Worker { return parseKey[Worker](workerKeys[:], key
 // Workers is every worker, in order.
 func Workers() []Worker { return members[Worker](workerCount) }
 
+// Label is the worker in English ("Founder helpers"); "" for
+// WorkerUnspecified or a value outside the set.
+func (w Worker) Label() string { return keyOf(workerLabels[:], w) }
+
 // MatchWorkers is every worker whose key, with spaces for its underscores,
-// contains text, ignoring case: what free-text search matches system
-// actors by. None for blank text.
+// or English label contains text, ignoring case: what free-text search
+// matches system actors by. None for blank text.
 func MatchWorkers(text string) []Worker {
-	return matchKeys(Workers(), Worker.Key, text)
+	return matchLabels(Workers(), Worker.Key, Worker.Label, text)
 }
 
 // Actor is who made a change: exactly one of User, AgentKey, Automation and

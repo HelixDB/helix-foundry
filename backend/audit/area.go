@@ -12,7 +12,10 @@
 // parses as the set's Unspecified.
 package audit
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Area is the part of Foundry an action belongs to; each action has exactly
 // one. Its key is its lower-case name.
@@ -112,6 +115,23 @@ func matchKeys[T any](values []T, key func(T) string, text string) []T {
 		}
 	}
 	return out
+}
+
+// apostrophes folds the apostrophes text may be typed with into the one
+// labels use, so a label matches whichever a keyboard sent.
+var apostrophes = strings.NewReplacer("'", "’", "‘", "’", "ʼ", "’")
+
+// matchLabels is every value whose key (as matchKeys matches it) or label
+// contains text, ignoring case and apostrophes' form. None for blank text.
+func matchLabels[T comparable](values []T, key, label func(T) string, text string) []T {
+	byKey := matchKeys(values, key, text)
+	text = apostrophes.Replace(strings.ToLower(strings.TrimSpace(text)))
+	if text == "" {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(values), func(v T) bool {
+		return !slices.Contains(byKey, v) && !strings.Contains(apostrophes.Replace(strings.ToLower(label(v))), text)
+	})
 }
 
 // members is every value of a set from 1 (the value after Unspecified) to

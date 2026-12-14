@@ -1,10 +1,5 @@
 package audit
 
-import (
-	"slices"
-	"strings"
-)
-
 // Action is what an audit event records: one value per kind of change. Its
 // key is stored and pins its proto value (FOUNDRY_AUDIT_ACTION_ and the key
 // in capitals), so values are only ever appended, in the order of the API
@@ -182,7 +177,7 @@ var actionSpecs = [...]actionSpec{
 	ActionOntologyVersionMadeCurrent:  {"ontology_version_made_current", AreaOntology, false, "Made an ontology version current"},
 	ActionOntologyRevisionStarted:     {"ontology_revision_started", AreaOntology, false, "Started a revision"},
 	ActionOntologyGenerationStarted:   {"ontology_generation_started", AreaOntology, false, "Started a generation"},
-	ActionOntologyGenerationAnswered:  {"ontology_generation_answered", AreaOntology, false, "Answered a generation's questions"},
+	ActionOntologyGenerationAnswered:  {"ontology_generation_answered", AreaOntology, false, "Answered a generation’s questions"},
 	ActionOntologyGenerationCancelled: {"ontology_generation_cancelled", AreaOntology, false, "Cancelled a generation"},
 	ActionReviewSettled:               {"review_settled", AreaReviews, false, "Settled a review"},
 	ActionReviewsSettled:              {"reviews_settled", AreaReviews, false, "Settled reviews"},
@@ -199,7 +194,7 @@ var actionSpecs = [...]actionSpec{
 	ActionLoadMadeCurrent:             {"load_made_current", AreaOntology, false, "Made a load current"},
 	ActionLoadDeleted:                 {"load_deleted", AreaOntology, false, "Deleted a load"},
 	ActionLoadCancelled:               {"load_cancelled", AreaOntology, false, "Cancelled a load"},
-	ActionLoadEnrichmentStopped:       {"load_enrichment_stopped", AreaOntology, false, "Stopped a load's People enrichment"},
+	ActionLoadEnrichmentStopped:       {"load_enrichment_stopped", AreaOntology, false, "Stopped a load’s People enrichment"},
 	ActionQuestionAsked:               {"question_asked", AreaAnalyst, false, "Asked a question"},
 	ActionQuestionCancelled:           {"question_cancelled", AreaAnalyst, false, "Cancelled a question"},
 	ActionQuestionRated:               {"question_rated", AreaAnalyst, false, "Rated an answer"},
@@ -217,7 +212,7 @@ var actionSpecs = [...]actionSpec{
 	ActionDashboardUpdated:            {"dashboard_updated", AreaDashboards, false, "Updated a dashboard"},
 	ActionDashboardDeleted:            {"dashboard_deleted", AreaDashboards, false, "Deleted a dashboard"},
 	ActionDashboardPinned:             {"dashboard_pinned", AreaDashboards, false, "Pinned or unpinned a dashboard"},
-	ActionDashboardVisualAdded:        {"dashboard_visual_added", AreaDashboards, false, "Added an answer's visual to a dashboard"},
+	ActionDashboardVisualAdded:        {"dashboard_visual_added", AreaDashboards, false, "Added an answer’s visual to a dashboard"},
 	ActionDashboardPublished:          {"dashboard_published", AreaDashboards, false, "Published a dashboard link"},
 	ActionDashboardUnpublished:        {"dashboard_unpublished", AreaDashboards, false, "Unpublished a dashboard link"},
 	ActionPublicLinksUpdated:          {"public_links_updated", AreaSettings, false, "Changed public dashboard links"},
@@ -233,7 +228,7 @@ var actionSpecs = [...]actionSpec{
 	ActionAISettingsUpdated:           {"ai_settings_updated", AreaSettings, false, "Changed AI models"},
 	ActionAnswerSettingsUpdated:       {"answer_settings_updated", AreaSettings, false, "Changed how answers read"},
 	ActionAccessGrantsSet:             {"access_grants_set", AreaAccess, false, "Changed source grants"},
-	ActionMemberRestrictionSet:        {"member_restriction_set", AreaAccess, false, "Changed a member's restriction"},
+	ActionMemberRestrictionSet:        {"member_restriction_set", AreaAccess, false, "Changed a member’s restriction"},
 	ActionTeamCreated:                 {"team_created", AreaAccess, false, "Created a team"},
 	ActionTeamUpdated:                 {"team_updated", AreaAccess, false, "Updated a team"},
 	ActionTeamDeleted:                 {"team_deleted", AreaAccess, false, "Deleted a team"},
@@ -243,7 +238,7 @@ var actionSpecs = [...]actionSpec{
 	ActionSlackSettingsUpdated:        {"slack_settings_updated", AreaSlack, false, "Changed Slack settings"},
 	ActionSlackLinkCreated:            {"slack_link_created", AreaSlack, false, "Linked a Slack account"},
 	ActionSlackLinkDeleted:            {"slack_link_deleted", AreaSlack, false, "Unlinked a Slack account"},
-	ActionSlackAccessSet:              {"slack_access_set", AreaSlack, false, "Changed a Slack account's access"},
+	ActionSlackAccessSet:              {"slack_access_set", AreaSlack, false, "Changed a Slack account’s access"},
 	ActionSlackUserSearchStarted:      {"slack_user_search_started", AreaSlack, false, "Started connecting Slack search"},
 	ActionSlackUserSearchConnected:    {"slack_user_search_connected", AreaSlack, false, "Connected Slack search"},
 	ActionSlackUserSearchDisconnected: {"slack_user_search_disconnected", AreaSlack, false, "Disconnected Slack search"},
@@ -251,8 +246,8 @@ var actionSpecs = [...]actionSpec{
 	ActionRelayLinked:                 {"relay_linked", AreaSlack, false, "Linked Slack through Helix"},
 	ActionRelayUpdated:                {"relay_updated", AreaSlack, false, "Changed the Slack relay"},
 	ActionRelayUnlinked:               {"relay_unlinked", AreaSlack, false, "Unlinked the Slack relay"},
-	ActionRelayLinkAuthorized:         {"relay_link_authorized", AreaSlack, false, "Authorized a local install's Slack link"},
-	ActionRelayLinkRevoked:            {"relay_link_revoked", AreaSlack, false, "Revoked a local install's Slack link"},
+	ActionRelayLinkAuthorized:         {"relay_link_authorized", AreaSlack, false, "Authorized a local install’s Slack link"},
+	ActionRelayLinkRevoked:            {"relay_link_revoked", AreaSlack, false, "Revoked a local install’s Slack link"},
 	ActionAuditLogExported:            {"audit_log_exported", AreaAudit, false, "Exported the audit log"},
 	ActionWorkspaceCreated:            {"workspace_created", AreaWorkspace, false, "Created a workspace"},
 	ActionProjectCreated:              {"project_created", AreaWorkspace, false, "Created a project"},
@@ -262,9 +257,9 @@ var actionSpecs = [...]actionSpec{
 	ActionMemberInvited:               {"member_invited", AreaAccess, false, "Invited a member"},
 	ActionInvitationRevoked:           {"invitation_revoked", AreaAccess, false, "Revoked an invitation"},
 	ActionMemberRemoved:               {"member_removed", AreaAccess, false, "Removed a member"},
-	ActionMemberRoleChanged:           {"member_role_changed", AreaAccess, false, "Changed a member's role"},
+	ActionMemberRoleChanged:           {"member_role_changed", AreaAccess, false, "Changed a member’s role"},
 	ActionConnectorSyncsScheduled:     {"connector_syncs_scheduled", AreaConnectors, true, "Scheduled syncs"},
-	ActionConnectorAccountBroken:      {"connector_account_broken", AreaConnectors, true, "Lost a connection's sign-in"},
+	ActionConnectorAccountBroken:      {"connector_account_broken", AreaConnectors, true, "Lost a connection’s sign-in"},
 	ActionOntologyRefreshQueued:       {"ontology_refresh_queued", AreaOntology, true, "Queued a refresh"},
 	ActionLoadEnded:                   {"load_ended", AreaOntology, true, "A load ended"},
 	ActionGenerationEnded:             {"generation_ended", AreaOntology, true, "A generation ended"},
@@ -323,15 +318,9 @@ func ParseAction(key string) Action {
 func Actions() []Action { return members[Action](actionCount) }
 
 // MatchActions is every action whose key, with spaces for its underscores,
-// or English label contains text, ignoring case: what free-text search
+// or English label contains text, ignoring case and which apostrophe is
+// typed (labels use ’, keyboards often ' or ‘): what free-text search
 // matches the actions by. None for blank text.
 func MatchActions(text string) []Action {
-	byKey := matchKeys(Actions(), Action.Key, text)
-	text = strings.ToLower(strings.TrimSpace(text))
-	if text == "" {
-		return nil
-	}
-	return slices.DeleteFunc(Actions(), func(a Action) bool {
-		return !slices.Contains(byKey, a) && !strings.Contains(strings.ToLower(a.Label()), text)
-	})
+	return matchLabels(Actions(), Action.Key, Action.Label, text)
 }

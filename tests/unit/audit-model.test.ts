@@ -14,6 +14,7 @@ const read = (path: string) =>
 const contract = read("../../contract/audit-actions.json") as {
   key: string;
   area: string;
+  label: string;
 }[];
 
 const names: M.AuditNames = {
@@ -31,11 +32,12 @@ const event = (e: Partial<wfe.FoundryAuditEvent>): wfe.FoundryAuditEvent => ({
 });
 
 describe("labels", () => {
-  it("name every action the backend records, in its order and area", () => {
+  it("name every action the backend records, in its order and area, with the words search matches", () => {
     expect(
       M.ACTIONS.map((a) => ({
         key: M.auditKey("action", a),
         area: M.auditKey("area", M.ACTION_LABELS[a].area),
+        label: M.ACTION_LABELS[a].label,
       })),
     ).toEqual(contract);
   });

@@ -145,7 +145,8 @@ export const WORKER_LABELS: Record<FoundryAuditWorker, string> = {
 /**
  * Every action's words and area: the backend's English labels
  * (backend/audit/action.go, which free-text search matches, so a word seen
- * here finds its events), in contract/audit-actions.json's order.
+ * here finds its events), exactly as contract/audit-actions.json has them,
+ * in its order.
  * UNSPECIFIED is a newer backend's action: its event still shows.
  */
 export const ACTION_LABELS: Record<
