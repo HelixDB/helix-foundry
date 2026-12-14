@@ -140,7 +140,8 @@ func TestNewSendsThePick(t *testing.T) {
 	assert.Nil(t, params.Thinking.OfAdaptive, "no pick: Claude doesn't think")
 	assert.Empty(t, params.OutputConfig.Effort)
 	require.Len(t, params.Messages, 1)
-	assert.Len(t, params.Messages[0].Content, 1, "thinking isn't sent back to a call that doesn't think")
+	require.NotNil(t, params.Messages[0].OfAssistant)
+	assert.Len(t, params.Messages[0].OfAssistant.Content, 1, "thinking isn't sent back to a call that doesn't think")
 
 	high, err := New(claude, catalog, Pick{Model: "claude-opus-5-5", Effort: EffortHigh})
 	require.NoError(t, err)
@@ -154,7 +155,7 @@ func TestNewSendsThePick(t *testing.T) {
 	assert.NotNil(t, params.Thinking.OfAdaptive)
 	assert.Equal(t, anthropic.OutputConfigEffortHigh, params.OutputConfig.Effort)
 	assert.EqualValues(t, 65536, params.MaxTokens)
-	assert.Len(t, params.Messages[0].Content, 2, "its own thinking goes back, another model's doesn't")
+	assert.Len(t, params.Messages[0].OfAssistant.Content, 2, "its own thinking goes back, another model's doesn't")
 
 	openai := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: every(ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}})}, Key: key}
 	for pick, want := range map[Effort]shared.ReasoningEffort{
