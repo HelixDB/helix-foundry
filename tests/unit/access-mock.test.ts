@@ -218,6 +218,8 @@ describe("mock source grants", () => {
       `POST ${F}/agent/turns/{id}:cancel`,
       // Review cards: the summary, which answers it with none.
       `GET ${F}/review-summary`,
+      // How the workspace's answers read, which its answers follow.
+      `GET ${F}/answer-settings`,
       // Slack: the install, and its own link.
       `GET ${F}/slack`,
       `POST ${F}/slack/links:preview`,

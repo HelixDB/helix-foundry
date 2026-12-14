@@ -26,10 +26,15 @@ describe("the vendored agent contract", () => {
   });
 
   it("takes an answer style, every field optional, and refuses one out of its bounds", () => {
-    const style = (s: unknown) => contractErrors("ask_request#/$defs/AskStyle", s);
+    const style = (s: unknown) =>
+      contractErrors("ask_request#/$defs/AskStyle", s);
     expect(style({})).toEqual([]);
     expect(
-      style({ language: "pt-BR", length: "short", instruction: "Use British spelling." }),
+      style({
+        language: "pt-BR",
+        length: "short",
+        instruction: "Use British spelling.",
+      }),
     ).toEqual([]);
     expect(style({ language: null, instruction: null })).toEqual([]);
     expect(style({ length: "brief" })).not.toEqual([]);

@@ -6327,6 +6327,54 @@ export type AgentProviderKind =
   | "ollama"
   | "openai_compatible";
 
+// ---------------------------------------------------------------- Answers
+// GET and PATCH /v1/workspaces/{workspaceId}/foundry/answer-settings: how a
+// workspace's answers read. The ontology agent writes every answer of the
+// workspace (the Analyst's, Founder's and agents' through the MCP) in its
+// language, length and style note, read at each attempt of a question;
+// agents' answer cards (the MCP App) draw compactly with compactWidgets, and
+// agents connecting through the MCP are told the style in its instructions,
+// when they next connect. It shapes how answers read, never what they say or
+// cite. Every member, grantee and key reads it; only owners and admins
+// change it (PERMISSION_DENIED otherwise). A PATCH writes the whole setting:
+// language a BCP 47 tag of a known language (stored canonical, "fr-ca" as
+// "fr-CA") or "", instruction one line of at most 300 characters once
+// trimmed, without control characters, or ""; anything else is
+// INVALID_ARGUMENT.
+
+/** v1FoundryAnswerLength. UNSPECIFIED is standard, and never answered. */
+export type FoundryAnswerLength =
+  | "FOUNDRY_ANSWER_LENGTH_UNSPECIFIED"
+  | "FOUNDRY_ANSWER_LENGTH_SHORT"
+  | "FOUNDRY_ANSWER_LENGTH_STANDARD"
+  | "FOUNDRY_ANSWER_LENGTH_DETAILED";
+
+/** v1FoundryAnswerSettings: how a workspace's answers read. */
+export type FoundryAnswerSettings = {
+  // A canonical BCP 47 tag to answer in; missing or "" is the question's own.
+  language?: string;
+  length?: FoundryAnswerLength;
+  // A note on style in the workspace's own words; missing or "" is none.
+  instruction?: string;
+  compactWidgets?: boolean;
+  // Owners and admins.
+  canChange?: boolean;
+  // Unset until someone changed it.
+  updatedByUserId?: string;
+  updatedAt?: string | null;
+};
+/** GET and PATCH .../foundry/answer-settings. */
+export type FoundryAnswerSettingsResponse = {
+  settings?: FoundryAnswerSettings;
+};
+/** PATCH .../foundry/answer-settings, owners and admins: the whole setting. */
+export type UpdateAnswerSettingsRequest = {
+  language: string;
+  length: FoundryAnswerLength;
+  instruction: string;
+  compactWidgets: boolean;
+};
+
 // ---------------------------------------------------------------- Access
 // Routes under /v1/workspaces/{workspaceId}/foundry/access... (Foundry's
 // source grants) and /v1/workspaces/{workspaceId}/service-credentials (the
