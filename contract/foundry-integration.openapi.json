@@ -1259,6 +1259,7 @@
           "status",
           "done",
           "attempts",
+          "usd_micros",
           "created_at"
         ],
         "properties": {
@@ -1314,7 +1315,7 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. Absent when nothing was charged, as on a model counted at no cost."
+            "description": "What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."
           },
           "earlier_attempts_usd_micros": {
             "type": "integer",
@@ -1499,7 +1500,8 @@
           "version",
           "status",
           "current",
-          "created_at"
+          "created_at",
+          "usd_micros"
         ],
         "properties": {
           "id": {
@@ -1531,7 +1533,7 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What its jobs spent on models, in millionths of a US dollar; absent when nothing was charged, as on a model counted at no cost."
+            "description": "What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."
           }
         },
         "additionalProperties": true
@@ -1728,6 +1730,7 @@
           "id",
           "kind",
           "status",
+          "usd_micros",
           "created_at"
         ],
         "properties": {
@@ -1751,7 +1754,7 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What it spent on models, in millionths of a US dollar; absent when nothing was charged, as on a model counted at no cost."
+            "description": "What it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."
           },
           "created_at": {
             "type": "string"

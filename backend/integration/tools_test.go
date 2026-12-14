@@ -1453,8 +1453,8 @@ func (b *questionsBackend) ListFoundryQuestions(context.Context, *foundryv1.List
 
 // On a model counted at no cost a question is charged nothing, so nothing says it costs money:
 // list_questions' budget leaves the month's money out and says unmetered, carrying the counts
-// and the steps and time a question may take, and a question charged nothing leaves its
-// usd_micros out. A priced model's budget says its money as before. The tools that ask, list
+// and the steps and time a question may take, and a question charged nothing says 0 in its
+// usd_micros, which stays in the contract. A priced model's budget says its money as before. The tools that ask, list
 // and cancel name no dollar amount and qualify every charge by a priced model.
 func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 	limits := func(unmetered bool) *foundryv1.FoundryQuestionBudget {
@@ -1473,7 +1473,7 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 		"unmetered": true, "max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
 	}, listed["budget"])
 	for _, q := range listed["questions"].([]any) {
-		assert.NotContains(t, q, "usd_micros", "a question charged nothing")
+		assert.Equal(t, 0.0, q.(map[string]any)["usd_micros"], "a question charged nothing still says so")
 		assert.NotContains(t, q, "earlier_attempts_usd_micros")
 	}
 	assert.Equal(t, "waiting: 2 of the workspace's questions are running, the most at once", listed["questions"].([]any)[1].(map[string]any)["error"])

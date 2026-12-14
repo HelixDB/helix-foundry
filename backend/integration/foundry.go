@@ -466,7 +466,7 @@ type FoundryLoadOutput struct {
 	Current          bool    `json:"current"`
 	CreatedAt        string  `json:"created_at"`
 	FinishedAt       string  `json:"finished_at,omitempty"`
-	USDMicros        int64   `json:"usd_micros,omitempty" jsonschema:"What its jobs spent on models, in millionths of a US dollar; absent when nothing was charged, as on a model counted at no cost."`
+	USDMicros        int64   `json:"usd_micros" jsonschema:"What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	IngestViolations *uint64 `json:"ingest_violations,omitempty"`
 	// Unread is its documents the model failed; absent when it failed none.
 	Unread *FoundryLoadUnreadOutput `json:"unread,omitempty" jsonschema:"Documents the model failed to read: absent when it failed none. They are not in the graph (no names or facts of them), so a load with unread documents is not complete: say how many went unread and why. A ready or partial load with them reads as ready, N documents not read (reason). A load whose every document the model failed is failed, its load job's error saying so."`
@@ -496,7 +496,7 @@ type FoundryJobOutput struct {
 	// Error is why its last attempt failed, written for the customer. The
 	// claim that takes a job from the queue clears it (claimLease).
 	Error      string `json:"error,omitempty" jsonschema:"Why the job's last attempt failed, in words for the user. On a queued job it is why Helix waits to try again. Absent while an attempt claimed from the queue runs and on a job that succeeded. On a failed, budget_exhausted or cancelled job it is why it ended."`
-	USDMicros  int64  `json:"usd_micros,omitempty" jsonschema:"What it spent on models, in millionths of a US dollar; absent when nothing was charged, as on a model counted at no cost."`
+	USDMicros  int64  `json:"usd_micros" jsonschema:"What it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	CreatedAt  string `json:"created_at"`
 	StartedAt  string `json:"started_at,omitempty"`
 	FinishedAt string `json:"finished_at,omitempty"`
@@ -685,7 +685,7 @@ type FoundryExtractionOutput struct {
 	ValuesLeftOut   int32                         `json:"values_left_out,omitempty" jsonschema:"Values the model accepted that were not written because the document's write had no room left: neither evidence nor a review. Absent for none."`
 	EntitiesCreated int32                         `json:"entities_created,omitempty" jsonschema:"Entities it created rather than matched to a stored record, of the types its extraction routes may create. An entity an earlier document created is not counted. Absent for none."`
 	Reviews         int32                         `json:"reviews"`
-	USDMicros       int64                         `json:"usd_micros,omitempty" jsonschema:"What reading it spent on models, in millionths of a US dollar; absent when nothing was charged, as on a model counted at no cost."`
+	USDMicros       int64                         `json:"usd_micros" jsonschema:"What reading it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	FinishedAt      string                        `json:"finished_at,omitempty"`
 	Carried         int32                         `json:"carried,omitempty" jsonschema:"Entities linked by a name a person linked to that entity in another document, which the load carries to every document."`
 	Names           []FoundryExtractionNameOutput `json:"names,omitempty" jsonschema:"What the load did with each decision on a name that met the document: its own resolve decisions, and the names carried from other documents where the load would otherwise have asked a person."`
@@ -1049,7 +1049,7 @@ type FoundryQuestionOutput struct {
 	// Attempts and USDMicros say the same: an attempt that is charged is counted (the ask
 	// worker's outcome), so foundry.ask.max_attempts bounds how often a cap is charged.
 	Attempts  int32 `json:"attempts" jsonschema:"Attempts so far, the running one included. An attempt is given back, uncounted and charged nothing, only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted. A queued question with attempts above 0 is waiting to be tried again."`
-	USDMicros int64 `json:"usd_micros,omitempty" jsonschema:"What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. Absent when nothing was charged, as on a model counted at no cost."`
+	USDMicros int64 `json:"usd_micros" jsonschema:"What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."`
 	// EarlierAttemptsUSDMicros is earlierAttemptsMicros: derived, since only the settle that
 	// stores a result adds that result's usage.
 	EarlierAttemptsUSDMicros int64  `json:"earlier_attempts_usd_micros,omitempty" jsonschema:"What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."`
