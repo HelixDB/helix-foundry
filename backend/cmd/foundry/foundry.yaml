@@ -81,6 +81,8 @@ foundry:
   sync:
     http: { listen: "127.0.0.1:8097" }
     data_bucket: "foundry-data"
+    # One machine's own data: a store's order lines outgrow hosted's 2M rows.
+    max_rows_per_table: 10000000
   # Drafts come from the ontology agent. A first draft runs 10-20 minutes on
   # a hosted model and may take 40 on a model server on this machine; the
   # attempt timeout leaves five minutes above its wall-time cap.
