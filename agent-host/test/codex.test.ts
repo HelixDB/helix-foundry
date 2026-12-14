@@ -20,6 +20,7 @@ import {
   codexAccount,
   codexCli,
   codexConfig,
+  codexDefaults,
   codexFailure,
   codexModels,
   codexPick,
@@ -289,6 +290,33 @@ describe("a turn on Codex", () => {
       }),
       { model: "gpt-6", effort: "high", listed: false },
     );
+    // The person's config.toml names another model and effort: a fresh
+    // thread runs them, so a resumed one goes back to them, not to
+    // model/list's default.
+    env.FAKE_CODEX_CONFIG = JSON.stringify({
+      model: "gpt-6-mini",
+      model_reasoning_effort: "low",
+    });
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old" }),
+      { model: "gpt-6-mini", effort: "low", listed: true },
+      "the configuration's model at its effort",
+    );
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old", model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: "low", listed: true },
+      "the configuration's model picked: at its effort",
+    );
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old", model: "gpt-6" }),
+      { model: "gpt-6", effort: "medium", listed: true },
+      "another model: at its own default effort",
+    );
+    assert.deepEqual(
+      await started({}),
+      { model: undefined, effort: undefined, listed: false },
+      "a fresh thread still runs on them unasked",
+    );
   });
 
   it("resumes the thread's Codex thread, and starts afresh told the thread when Codex lost it", async () => {
@@ -492,6 +520,18 @@ describe("Codex's account and sessions", () => {
       [null, "2"],
       "every page",
     );
+    // The default is the model a fresh thread runs: the one config.toml names.
+    env.FAKE_CODEX_CONFIG = JSON.stringify({ model: "gpt-6-mini" });
+    const configured = await checkCodex(FAKE_CODEX, env);
+    assert.deepEqual(
+      configured.state === "signed_in" &&
+        configured.models?.map((m) => [m.id, m.default ?? false]),
+      [
+        ["gpt-6", false],
+        ["gpt-6-mini", true],
+      ],
+    );
+    delete env.FAKE_CODEX_CONFIG;
     env.FAKE_CODEX_ACCOUNT = JSON.stringify({
       account: null,
       requiresOpenaiAuth: true,
@@ -534,6 +574,68 @@ describe("Codex's account and sessions", () => {
     assert.deepEqual(codexPick({ effort: "high" }, false, MODELS), {
       effort: "high",
     });
+    // On a resumed thread, what a fresh one runs: the configuration's model
+    // and effort, else model/list's default at its own.
+    const mini = { model: "gpt-6-mini", effort: "low" };
+    assert.deepEqual(codexPick({}, true, MODELS, mini), mini);
+    assert.deepEqual(codexPick({}, false, MODELS, mini), {}, "fresh: unasked");
+    assert.deepEqual(
+      codexPick({}, true, MODELS, { effort: "high" }),
+      { model: "gpt-6", effort: "high" },
+      "an effort configured for the default model",
+    );
+    assert.deepEqual(
+      codexPick({}, true, MODELS, { model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: "minimal" },
+      "a model configured without an effort: at its own default",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6" }, true, MODELS, mini),
+      { model: "gpt-6", effort: "medium" },
+      "another model picked: its own default, not the configuration's",
+    );
+    assert.deepEqual(codexPick({ effort: "high" }, true, MODELS, mini), {
+      model: "gpt-6-mini",
+      effort: "high",
+    });
+    assert.deepEqual(
+      codexPick({}, true, [], mini),
+      mini,
+      "nothing listed: the configuration still says",
+    );
+    // Read without trust.
+    assert.deepEqual(
+      codexDefaults({ model: "gpt-6", model_reasoning_effort: "high" }),
+      { model: "gpt-6", effort: "high" },
+    );
+    assert.deepEqual(
+      codexDefaults({
+        model: "gpt-6",
+        model_reasoning_effort: "high",
+        profile: "fast",
+        profiles: { fast: { model: "gpt-6-mini" } },
+      }),
+      { model: "gpt-6-mini", effort: "high" },
+      "the profile's, over the top level's",
+    );
+    for (const bad of [
+      undefined,
+      null,
+      "gpt-6",
+      { model: 3, model_reasoning_effort: "" },
+      { profile: "gone", profiles: null },
+    ])
+      assert.deepEqual(codexDefaults(bad), {}, JSON.stringify(bad));
+    assert.deepEqual(
+      codexModels(MODELS, { model: "gpt-6-mini" }).map((m) => m.default),
+      [undefined, true],
+      "the configuration's model is the default",
+    );
+    assert.deepEqual(
+      codexModels(MODELS, { model: "gpt-5-codex" }).map((m) => m.default),
+      [undefined, undefined],
+      "a configured model it hides: no default, not model/list's",
+    );
   });
 
   it("tells a ChatGPT plan from another sign-in, or none", () => {

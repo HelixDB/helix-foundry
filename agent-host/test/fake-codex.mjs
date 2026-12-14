@@ -17,7 +17,8 @@
 //   managed_approval  a managed configuration sets approval_policy never, over the thread's
 //   broken_config exits at start, saying why on stderr
 // account/read answers FAKE_CODEX_ACCOUNT (JSON), --version FAKE_CODEX_VERSION,
-// model/list FAKE_CODEX_MODELS (JSON v2 Model rows, two a page), else none.
+// model/list FAKE_CODEX_MODELS (JSON v2 Model rows, two a page), else none,
+// and config/read config.toml's FAKE_CODEX_CONFIG (JSON) under the -c ones.
 import {
   appendFileSync,
   readFileSync,
@@ -45,9 +46,9 @@ if (scenario === "broken_config") {
   process.exit(1);
 }
 const config = argv.filter((_, i) => argv[i - 1] === "-c");
-/** The effective configuration, as config/read says it: the -c overrides, under a managed layer when one's played. */
+/** The effective configuration, as config/read says it: the -c overrides over config.toml's (FAKE_CODEX_CONFIG, JSON), under a managed layer when one's played. */
 const effective = () => {
-  const out = {};
+  const out = JSON.parse(process.env.FAKE_CODEX_CONFIG || "{}");
   for (const c of config) {
     const k = c.indexOf("=");
     const path = c.slice(0, k).split(".");
