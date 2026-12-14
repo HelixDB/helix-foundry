@@ -1,4 +1,4 @@
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, TEAM } from "../../../shared/deployment";
 import type { AreaShell } from "../../shell/types";
 import { publicLinks } from "../dashboards/public-links";
 import { workspacePaths } from "./paths";
@@ -7,7 +7,8 @@ import { workspacePaths } from "./paths";
 // listed in the sidebar (Settings sits in its footer); the command palette
 // finds them by name. Appearance is every role's, in every build. A local
 // build has no Members, Access, Plan & billing, People enrichment or Sharing
-// (public dashboard links). Slack is the Connectors section's (/data/slack).
+// (public dashboard links), and a team build has Members alone of them.
+// Slack is the Connectors section's (/data/slack).
 export const workspaceShell: AreaShell = {
   subnav: {
     settings: [
@@ -16,18 +17,20 @@ export const workspaceShell: AreaShell = {
       { to: workspacePaths.settings("ai"), label: "AI models" },
       ...(LOCAL
         ? []
-        : [
-            { to: workspacePaths.settings("members"), label: "Members" },
-            { to: workspacePaths.settings("access"), label: "Access" },
-            {
-              to: workspacePaths.settings("billing"),
-              label: "Plan & billing",
-            },
-            {
-              to: workspacePaths.settings("enrichment"),
-              label: "People enrichment",
-            },
-          ]),
+        : TEAM
+          ? [{ to: workspacePaths.settings("members"), label: "Members" }]
+          : [
+              { to: workspacePaths.settings("members"), label: "Members" },
+              { to: workspacePaths.settings("access"), label: "Access" },
+              {
+                to: workspacePaths.settings("billing"),
+                label: "Plan & billing",
+              },
+              {
+                to: workspacePaths.settings("enrichment"),
+                label: "People enrichment",
+              },
+            ]),
       ...(publicLinks
         ? [{ to: workspacePaths.settings("sharing"), label: "Sharing" }]
         : []),

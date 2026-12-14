@@ -4,6 +4,7 @@ import "../ontology/ontology.css";
 import "../documents/documents.css";
 import "./data.css";
 import { Link, matchPath, useLocation } from "react-router-dom";
+import { TEAM } from "../../../shared/deployment";
 import { useQuery } from "@tanstack/react-query";
 import {
   AppWindow,
@@ -97,7 +98,8 @@ function ConnectorsNav({
     },
     category("databases", "Databases", Database),
     category("applications", "Applications", AppWindow),
-    category("slack", "Slack", Slack),
+    // A team install has no Slack: Slack's app is Helix's.
+    ...(TEAM ? [] : [category("slack", "Slack", Slack)]),
     {
       to: paths.dataDocuments(),
       label: "Documents",

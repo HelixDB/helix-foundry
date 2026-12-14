@@ -28,6 +28,7 @@ import {
   isReply,
   LOCAL_TOKEN,
   PROD_STAMP,
+  TEAM_MODE,
   membership,
   onReset,
   type Membership,
@@ -197,7 +198,9 @@ onReset(() => {
   state.tokens.clear();
   state.removed.clear();
   state.bots.clear();
-  delete knobs.slackAvailable;
+  // A team install has no Slack app of Helix's, nor a relay to it.
+  if (TEAM_MODE) knobs.slackAvailable = false;
+  else delete knobs.slackAvailable;
   delete knobs.slackInstallAllowed;
   delete knobs.slackTeamTaken;
   delete knobs.slackEmailMismatch;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronRight, Plus } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, TEAM } from "../../../shared/deployment";
 import { Button } from "../../kit";
 import { GatePage } from "../../sign-in";
 import type { ShellWorkspace } from "../../ui";
@@ -34,13 +34,21 @@ export function WorkspacePicker({
     <GatePage
       wide
       account={email}
-      title={none ? "Create your first workspace" : "Choose a workspace"}
+      title={
+        none
+          ? TEAM
+            ? "You’re not in this Foundry’s workspace"
+            : "Create your first workspace"
+          : "Choose a workspace"
+      }
       lede={
         none
-          ? LOCAL
-            ? "A workspace holds your connected data and its ontology."
-            : "A workspace holds your connected data, its ontology and your team."
-          : LOCAL
+          ? TEAM
+            ? "Ask one of its owners or admins to add you."
+            : LOCAL
+              ? "A workspace holds your connected data and its ontology."
+              : "A workspace holds your connected data, its ontology and your team."
+          : LOCAL || TEAM
             ? "Each workspace keeps its own data and ontologies."
             : "Your workspaces are shared with the Helix dashboard."
       }
@@ -70,14 +78,17 @@ export function WorkspacePicker({
             ))}
           </ul>
         )}
-        <Button
-          size="lg"
-          variant={none ? "primary" : "secondary"}
-          icon={Plus}
-          onClick={() => setCreating(true)}
-        >
-          Create workspace
-        </Button>
+        {/* A team install has its one workspace. */}
+        {!TEAM && (
+          <Button
+            size="lg"
+            variant={none ? "primary" : "secondary"}
+            icon={Plus}
+            onClick={() => setCreating(true)}
+          >
+            Create workspace
+          </Button>
+        )}
       </div>
       {creating && (
         <CreateWorkspaceDialog

@@ -117,6 +117,12 @@ services:
       # (local.secrets_dir).
       HELIX_DB_DSN: helix@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true
       HELIX_LOCAL__SECRETS_DIR: /secrets
+      # The store: the browser PUTs documents to URLs presigned for this
+      # address, so it is the same from Foundry (the store shares its network
+      # namespace) and from the browser (the port is published on 127.0.0.1).
+      # Its secret key is the volume's.
+      HELIX_LOCAL__S3__ENDPOINT: http://localhost:8333
+      HELIX_LOCAL__S3__ACCESS_KEY_ID: foundry
       # Where the browser reaches the site, its FOUNDRY_ORIGIN: the links
       # agents are given start here.
       HELIX_LOCAL__SITE_ORIGIN: http://localhost:3000

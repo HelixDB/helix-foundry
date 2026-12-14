@@ -1,7 +1,7 @@
 import "./ontology.css";
 import { useQuery } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, TEAM } from "../../../shared/deployment";
 import { Button, connectorLabel } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorKindsQuery, connectorsQuery } from "../data/data-api";
@@ -47,9 +47,10 @@ export function AgentSetup({
   compact?: boolean;
   keepSample?: boolean;
 }) {
-  // Both hosted and local owners can continue setup through their MCP.
+  // Both hosted and local owners can continue setup through their MCP; a
+  // team install offers its people none yet.
   const { id, name, role, notify } = useWorkspace(),
-    manage = canManage(role);
+    manage = canManage(role) && !TEAM;
   const connectors = useQuery({ ...connectorsQuery(id), enabled: manage }),
     sets = useQuery({ ...documentSetQueries.list(id), enabled: manage }),
     documents = useQuery({ ...documentQueries.workspace(id), enabled: manage }),

@@ -310,3 +310,18 @@ func TestLocalMCPSaysItsWaits(t *testing.T) {
 	assert.Zero(t, httpService.JobWait, "HTTP's service keeps the 25 s its contract says for a job")
 	assert.Equal(t, integration.MaxQuestionWait, httpService.QuestionWait, "HTTP Ask waits for the question to end")
 }
+
+// A team install's MCP and HTTP Ask take agents' keys only: neither the site
+// token nor a person's session reaches them.
+func TestTeamIntegrationTakesAgentKeysOnly(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	auth := newTeamAuth(t, teamDirectory())
+	handler := IntegrationHandler(auth, nil, nil, config.DocumentsConfig{}, true, "https://foundry.acme.com", nil, logger)
+	for _, bearer := range []string{token, SessionPrefix + "ada"} {
+		r := httptest.NewRequest("POST", "https://foundry.acme.com/mcp", nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		assertRefusal(t, w, http.StatusUnauthorized, "unauthenticated")
+	}
+}

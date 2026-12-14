@@ -289,6 +289,45 @@ export type InviteWorkspaceMemberRequest = {
   role: WorkspaceRole;
 };
 
+// ---------------------------------------------------------------- Team members
+
+// A team install's own people routes (src/shared/deployment.ts; its
+// directory, contract/directory.swagger.json, in the WFE's shapes): hosted,
+// role changes, removal and invitations stay in the Helix dashboard. A team
+// install sends no email: an invitation is a role given to an email, which
+// that person gets the first time they sign in with the company's SSO, and
+// inviting someone already in changes their role.
+
+/**
+ * v1WorkspaceInvitation: a role waiting for an email's first sign-in.
+ * `expiresAt` is empty: a team install's never expire.
+ */
+export type WorkspaceInvitation = {
+  id: string;
+  workspaceId?: string;
+  email?: string;
+  role?: WorkspaceRole;
+  expiresAt?: string;
+  timestamps?: Timestamps;
+};
+
+/** GET /v1/workspaces/{workspaceId}/invitations: the pending ones. */
+export type ListWorkspaceInvitationsResponse = {
+  invitations?: WorkspaceInvitation[];
+  nextPageToken?: string;
+};
+
+/**
+ * PATCH /v1/workspaces/{workspaceId}/members/{userId}. Owners set any role;
+ * admins only admin or member, never on an owner. An owner the install names
+ * (FAILED_PRECONDITION) and the last owner can't be moved down.
+ */
+export type UpdateMemberRoleRequest = { role: WorkspaceRole };
+export type UpdateMemberRoleResponse = { member?: WorkspaceMember };
+// DELETE /v1/workspaces/{workspaceId}/members/{userId} answers {}: the person
+// is signed out at once and can't sign in again until invited again. Owners'
+// rules as for a role change; no one removes themselves.
+
 // ---------------------------------------------------------------- Directory sync
 
 /**

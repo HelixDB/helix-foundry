@@ -31,12 +31,9 @@ local:
     site_url: "https://foundry.helix-db.com"
   # The public helix-db image: one database every ontology's loads share.
   helix_url: "http://helix:8080"
-  # The browser PUTs documents to URLs presigned for this address, so it is
-  # the same from Foundry (the store shares its network namespace) and from
-  # the browser (the port is published on 127.0.0.1).
-  s3:
-    endpoint: "http://localhost:8333"
-    access_key_id: "foundry"
+  # No s3 here: the compose file and the chart's local mode name their store
+  # (HELIX_LOCAL__S3__ENDPOINT, HELIX_LOCAL__S3__ACCESS_KEY_ID), and with none
+  # it is AWS S3 itself, as a team install's is.
 
 # No plan is sold, so every workspace is on the first plan: here the only
 # one, with every connector kind and Max's sync rules. Change its sync to sync

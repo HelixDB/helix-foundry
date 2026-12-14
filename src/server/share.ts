@@ -6,7 +6,7 @@
 // address would spend every viewer's share of the door's per-address limits.
 
 import { isTrustedUrl } from "@/server/config";
-import { LOCAL } from "@/shared/deployment";
+import { SELF_HOSTED } from "@/shared/deployment";
 
 /**
  * The door's origin for the share page, or null where there is none: a
@@ -23,7 +23,7 @@ export function shareDoor(
   env: Record<string, string | undefined> = process.env,
   // Read here, where next build inlines it, not from `env`.
   eventsUrl: string = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL ?? "",
-  local: boolean = LOCAL,
+  local: boolean = SELF_HOSTED,
 ): string | null {
   if (local) return null;
   let url: URL;

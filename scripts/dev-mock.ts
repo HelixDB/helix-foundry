@@ -1,11 +1,16 @@
 import concurrently from "concurrently";
-import { devPorts, localMockEnv, mockEnv } from "../mock/env";
+import { devPorts, localMockEnv, mockEnv, teamMockEnv } from "../mock/env";
 
 // pnpm dev:mock: the mock WFE and `next dev`, wired together. Open
 // http://localhost:3000 and sign in with any provider; no accounts needed.
 // Acme's General starts with a CSV and a JSON document here, not in tests.
 // pnpm dev:mock:local (`local`): a local build, already signed in as Ada.
-const env = (process.argv[2] === "local" ? localMockEnv : mockEnv)(devPorts);
+// pnpm dev:mock:team (`team`): a team build; Sign in with Acme SSO signs in
+// as anyone at the mock's identity provider, ada@example.com being an owner.
+const mode = process.argv[2];
+const env = (
+  mode === "local" ? localMockEnv : mode === "team" ? teamMockEnv : mockEnv
+)(devPorts);
 const { result } = concurrently(
   [
     {

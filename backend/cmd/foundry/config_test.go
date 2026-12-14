@@ -23,6 +23,8 @@ const siteToken = "site-token-0123456789abcdefghijklmnop"
 func secrets(t *testing.T) {
 	t.Setenv("HELIX_DB_DSN", "helix:pw@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true")
 	t.Setenv("HELIX_LOCAL__SITE_TOKEN", siteToken)
+	t.Setenv("HELIX_LOCAL__S3__ENDPOINT", "http://localhost:8333")
+	t.Setenv("HELIX_LOCAL__S3__ACCESS_KEY_ID", "foundry")
 	t.Setenv("HELIX_LOCAL__S3__SECRET_ACCESS_KEY", "s3-secret")
 	t.Setenv("HELIX_FOUNDRY__CONNECTORS__CURRENT_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 }
@@ -52,10 +54,20 @@ func agentTurns(t *testing.T) int {
 	return turns
 }
 
-// The image's file, with the compose file's secrets, is an install's
+// The image's file, with the compose file's store and secrets, is an install's
 // configuration.
 func TestBakedConfig(t *testing.T) {
 	secrets(t)
+	// The image names no store, so the compose file must name the one it runs.
+	compose, err := os.ReadFile("../../../local/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"HELIX_LOCAL__S3__ENDPOINT: http://localhost:8333", "HELIX_LOCAL__S3__ACCESS_KEY_ID: foundry"} {
+		if !strings.Contains(string(compose), line) {
+			t.Fatalf("local/compose.yaml lacks %q", line)
+		}
+	}
 	cfg, err := load("foundry.yaml")
 	if err != nil {
 		t.Fatal(err)

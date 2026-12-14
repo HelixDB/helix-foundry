@@ -62,6 +62,23 @@ type Service struct {
 	// helixURL is the install's HelixDB, whose /v2/query every read goes to.
 	helixURL string
 	helix    helixgateway.Client
+	// team is set on a team install (EnableTeam): its members and their
+	// roles, and its one workspace's name; nil on a standalone install.
+	team *teamService
+}
+
+// teamService is what a team install's directory serves by.
+type teamService struct {
+	policy        TeamPolicy
+	workspaceName string
+}
+
+// EnableTeam serves a team install: Whoami names the caller's role, the
+// member and invitation routes are served by policy's rules, no workspace is
+// created through the API, and the one SeedWorkspace makes is named
+// workspaceName.
+func (s *Service) EnableTeam(policy TeamPolicy, workspaceName string) {
+	s.team = &teamService{policy: policy, workspaceName: strings.TrimSpace(workspaceName)}
 }
 
 var _ directoryv1.DirectoryServiceServer = (*Service)(nil)
@@ -97,6 +114,13 @@ func (s *Service) Whoami(ctx context.Context, _ *directoryv1.WhoamiRequest) (*di
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get user: %v", err)
 	}
+	role := directoryv1.WorkspaceRole_WORKSPACE_ROLE_OWNER
+	if s.team != nil {
+		if u.RemovedAt != nil || u.Issuer == "" {
+			return nil, status.Error(codes.Unauthenticated, "identity no longer exists")
+		}
+		role = roleProto(u.Role)
+	}
 	user := userProto(u)
 	out := &directoryv1.WhoamiResponse{User: user}
 	for after := ""; ; {
@@ -106,7 +130,7 @@ func (s *Service) Whoami(ctx context.Context, _ *directoryv1.WhoamiRequest) (*di
 		}
 		for _, w := range page {
 			out.Workspaces = append(out.Workspaces, &directoryv1.WorkspaceMember{
-				WorkspaceId: w.ID, User: user, Role: directoryv1.WorkspaceRole_WORKSPACE_ROLE_OWNER,
+				Id: u.ID, WorkspaceId: w.ID, User: user, Role: role,
 				Timestamps: timestamps(w.CreatedAt, w.UpdatedAt, nil),
 			})
 		}
@@ -138,6 +162,13 @@ func (s *Service) ListWorkspaces(ctx context.Context, req *directoryv1.ListWorks
 // is lowercase letters, numbers, "-" and "_", starting with a letter or
 // number, and unique: a taken one is AlreadyExists.
 func (s *Service) CreateWorkspace(ctx context.Context, req *directoryv1.CreateWorkspaceRequest) (*directoryv1.Workspace, error) {
+	if s.team != nil {
+		return nil, status.Error(codes.FailedPrecondition, "this install has one workspace")
+	}
+	return s.createWorkspace(ctx, req)
+}
+
+func (s *Service) createWorkspace(ctx context.Context, req *directoryv1.CreateWorkspaceRequest) (*directoryv1.Workspace, error) {
 	slug := strings.ToLower(strings.TrimSpace(req.GetSlug()))
 	if err := validSlug(slug); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "slug: %v", err)
@@ -191,8 +222,11 @@ func (s *Service) SeedWorkspace(ctx context.Context) (*directoryv1.Workspace, er
 	case had:
 		return nil, nil
 	}
-	name := FirstWorkspaceName
-	w, err := s.CreateWorkspace(ctx, &directoryv1.CreateWorkspaceRequest{Slug: FirstWorkspaceSlug, DisplayName: &name, Region: Region})
+	name, slug := FirstWorkspaceName, FirstWorkspaceSlug
+	if s.team != nil && s.team.workspaceName != "" {
+		name, slug = s.team.workspaceName, slugOf(s.team.workspaceName)
+	}
+	w, err := s.createWorkspace(ctx, &directoryv1.CreateWorkspaceRequest{Slug: slug, DisplayName: &name, Region: Region})
 	if status.Code(err) == codes.AlreadyExists {
 		return nil, nil
 	}

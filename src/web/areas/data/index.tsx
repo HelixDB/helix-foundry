@@ -11,6 +11,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { TEAM } from "../../../shared/deployment";
 import { paths } from "../../paths";
 import { NotFound } from "../../shell/ErrorBoundary";
 import { ConnectCallbackPage } from "./connect-callback";
@@ -90,7 +91,11 @@ export function DataRoutes() {
         path="applications"
         element={<ConnectorsPage key="applications" category="applications" />}
       />
-      <Route path="slack" element={<SlackPage />} />
+      {/* A team install has no Slack: Slack's app is Helix's. */}
+      <Route
+        path="slack"
+        element={TEAM ? <Navigate to={paths.data()} replace /> : <SlackPage />}
+      />
       <Route path="new" element={<NewConnectorPage />} />
       <Route path="new/:kind" element={<NewConnectionPage />} />
       <Route path="connections/:connectorId" element={<ConnectionPage />} />

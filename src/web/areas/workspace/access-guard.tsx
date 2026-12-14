@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type { FoundryAccessChange } from "../../../shared/wfe";
 import { ConfirmDialog } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
@@ -33,7 +33,7 @@ export function useAccessCheck(): {
     answer: (go: boolean) => void;
   } | null>(null);
   const check = async (change: FoundryAccessChange) => {
-    if (LOCAL || !canManage(role)) return true;
+    if (SELF_HOSTED || !canManage(role)) return true;
     let lines: string[];
     try {
       const access = await qc.fetchQuery({

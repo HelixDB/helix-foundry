@@ -132,6 +132,41 @@ func TestAWSConfig(t *testing.T) {
 	}
 }
 
+// A store with keys is AWSConfig's; AWS S3 itself, with no endpoint and no
+// keys, is reached with the default credentials (here the environment's),
+// virtual-hosted.
+func TestLoadAWSConfig(t *testing.T) {
+	ctx := context.Background()
+	keyed, err := LoadAWSConfig(ctx, "us-east-2", S3{Endpoint: "http://localhost:8333", AccessKeyID: "foundry", SecretAccessKey: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := s3.NewFromConfig(keyed).Options(); aws.ToString(o.BaseEndpoint) != "http://localhost:8333" || !o.UsePathStyle {
+		t.Fatalf("keyed options = %s %v", aws.ToString(o.BaseEndpoint), o.UsePathStyle)
+	}
+
+	t.Setenv("AWS_ACCESS_KEY_ID", "from-the-environment")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "its-secret")
+	t.Setenv("AWS_CONFIG_FILE", "/nonexistent")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
+	store := S3{}
+	if !store.AWS() {
+		t.Fatal("no endpoint isn't AWS S3")
+	}
+	cfg, err := LoadAWSConfig(ctx, "us-east-2", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := s3.NewFromConfig(cfg).Options()
+	if o.BaseEndpoint != nil || o.UsePathStyle || o.Region != "us-east-2" {
+		t.Fatalf("AWS options = %v %v %s", o.BaseEndpoint, o.UsePathStyle, o.Region)
+	}
+	creds, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil || creds.AccessKeyID != "from-the-environment" {
+		t.Fatalf("credentials = %+v, %v", creds, err)
+	}
+}
+
 type bucketer struct{ err error }
 
 func (b bucketer) CreateBucket(context.Context, *s3.CreateBucketInput, ...func(*s3.Options)) (*s3.CreateBucketOutput, error) {

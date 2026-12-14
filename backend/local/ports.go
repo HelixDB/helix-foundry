@@ -98,14 +98,49 @@ func (g GraphReader) ReadQuery(ctx context.Context, tenantID string, query []byt
 	return resp.StatusCode, resp.Body, nil
 }
 
-// People is the install's one person, the owner (ports.People).
-type People struct{ Directory Directory }
+// portsRole is a team role as Foundry's ports name it.
+func portsRole(r directory.Role) ports.Role {
+	switch r {
+	case directory.RoleOwner:
+		return ports.RoleOwner
+	case directory.RoleAdmin:
+		return ports.RoleAdmin
+	case directory.RoleMember:
+		return ports.RoleMember
+	}
+	return ports.RoleNone
+}
+
+// People is the install's one person, the owner (ports.People); on a team
+// install (Team), its members by the roles they hold.
+type People struct {
+	Directory Directory
+	Team      bool
+}
 
 var _ ports.People = People{}
 
+// teamMember is a team install's member userID, in a live workspace.
+func (p People) teamMember(ctx context.Context, workspaceID, userID string) (directory.User, bool) {
+	if userID == "" {
+		return directory.User{}, false
+	}
+	u, err := p.Directory.User(ctx, userID)
+	if err != nil || u.Issuer == "" || u.RemovedAt != nil || !u.Role.Valid() {
+		return directory.User{}, false
+	}
+	w, err := p.Directory.Workspace(ctx, workspaceID)
+	return u, err == nil && w.Live()
+}
+
 // MayManageAI is true for the owner in a workspace that is live: they may
-// do everything the install serves.
+// do everything the install serves. On a team install it is true for those
+// whose role may change the model provider (owners).
 func (p People) MayManageAI(ctx context.Context, workspaceID, userID string) bool {
+	if p.Team {
+		u, ok := p.teamMember(ctx, workspaceID, userID)
+		return ok && rolePermissions[u.Role][permAI]
+	}
 	owner, err := p.Directory.Owner(ctx)
 	if err != nil || userID == "" || owner.ID != userID {
 		return false
@@ -129,6 +164,16 @@ func (p People) DisplayName(ctx context.Context, userID string) (string, error) 
 // Member is the owner's membership of a live workspace of the install,
 // with the owner's email; the install has no one else.
 func (p People) Member(ctx context.Context, workspaceID, userID string) (ports.Member, error) {
+	if p.Team {
+		// Every team member may query every project's databases, so grants
+		// can't narrow what they read (RawAccess). The email is the one the
+		// identity provider verified at sign-in.
+		u, ok := p.teamMember(ctx, workspaceID, userID)
+		if !ok {
+			return ports.Member{}, nil
+		}
+		return ports.Member{Role: portsRole(u.Role), RawAccess: true, Email: u.Email}, nil
+	}
 	owner, err := p.Directory.Owner(ctx)
 	if err != nil {
 		return ports.Member{}, err

@@ -43,7 +43,9 @@
     ".next-e2e/types/**/*.ts",
     ".next-e2e/dev/types/**/*.ts",
     ".next-e2e-local/types/**/*.ts",
-    ".next-e2e-local/dev/types/**/*.ts"
+    ".next-e2e-local/dev/types/**/*.ts",
+    ".next-e2e-team/types/**/*.ts",
+    ".next-e2e-team/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

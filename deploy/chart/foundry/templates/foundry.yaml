@@ -1,0 +1,205 @@
+{{- include "foundry.validate" . -}}
+{{- $fullname := include "foundry.fullname" . -}}
+{{- $component := dict "root" . "component" "api" -}}
+{{- $team := include "foundry.team" . -}}
+# foundry and the ontology agent share one pod, as they share one network
+# namespace in local/compose.yaml: the agent serves foundry on 127.0.0.1. In
+# local mode the object store joins them, as documents are presigned for
+# http://localhost:8333; in team mode they are in AWS S3.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "foundry.serviceAccountName" . }}
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-api
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "foundry.selector" $component | nindent 4 }}
+  ports:
+    - { name: rest, port: 8081, targetPort: 8081 }
+    {{- if not $team }}
+    - { name: s3, port: 8333, targetPort: 8333 }
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-api
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $fullname }}-api
+  replicas: 1
+  selector:
+    matchLabels: {{- include "foundry.selector" $component | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "foundry.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: {{ include "foundry.serviceAccountName" . }}
+      enableServiceLinks: false
+      # Time for a load or question in flight to finish or be handed back.
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+      volumes:
+        - name: work
+          emptyDir: { sizeLimit: {{ .Values.persistence.work }} }
+        - name: secrets
+          secret:
+            secretName: {{ include "foundry.secretName" . }}
+            defaultMode: 0440
+      {{- if not $team }}
+      initContainers:
+        - name: wait-for-mysql
+          image: {{ include "foundry.image" .Values.images.foundry | quote }}
+          command: [/bin/bash, -c]
+          args:
+            - until (exec 3<>/dev/tcp/{{ $fullname }}-mysql/3306) 2>/dev/null; do sleep 2; done
+        # A native sidecar: the store is up before foundry starts.
+        - name: storage
+          image: {{ include "foundry.image" .Values.images.storage | quote }}
+          restartPolicy: Always
+          command: [/bin/sh, -c]
+          args:
+            - >-
+              secret=$(cat /secrets/s3-secret) && [ -n "$secret" ]
+              && printf '{"identities":[{"name":"foundry","credentials":[{"accessKey":"foundry","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' "$secret" > /tmp/s3.json
+              && exec weed server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1
+              -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.config=/tmp/s3.json
+              -s3.allowedOrigins={{ .Values.site.origin }}
+              -master.volumeSizeLimitMB=1024 -volume.max=0
+          startupProbe:
+            tcpSocket: { port: 8333 }
+            periodSeconds: 3
+            failureThreshold: 60
+          resources: {{- toYaml .Values.resources.storage | nindent 12 }}
+          volumeMounts:
+            - { name: storage, mountPath: /data }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+      {{- end }}
+      containers:
+        - name: foundry
+          image: {{ include "foundry.image" .Values.images.foundry | quote }}
+          securityContext: { runAsUser: 65532, runAsGroup: 65532 }
+          env:
+            - { name: HELIX_LOCAL__SITE_ORIGIN, value: {{ .Values.site.origin | quote }} }
+            - { name: HELIX_LOCAL__MCP_PORT, value: "8081" }
+            - { name: HELIX_LOCAL__HELIX_URL, value: "http://{{ $fullname }}-helix:8080" }
+            {{- if $team }}
+            # Team mode: no secrets directory, so nothing in it (the local
+            # store's keys, MySQL's password, a connector key) is read. The
+            # site token is only the site's credential for sign-in.
+            - name: HELIX_LOCAL__SITE_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ include "foundry.secretName" . }}, key: site-token }
+            - { name: HELIX_LOCAL__TEAM__ENABLED, value: "true" }
+            - { name: HELIX_LOCAL__TEAM__WORKSPACE_NAME, value: {{ .Values.team.workspaceName | quote }} }
+            - { name: HELIX_LOCAL__TEAM__OWNER_EMAILS, value: {{ join "," .Values.team.ownerEmails | quote }} }
+            - { name: HELIX_LOCAL__TEAM__ALLOWED_DOMAINS, value: {{ join "," .Values.team.allowedDomains | quote }} }
+            - { name: HELIX_LOCAL__TEAM__SESSION_IDLE, value: {{ .Values.team.sessionIdle | quote }} }
+            - { name: HELIX_LOCAL__TEAM__SESSION_MAX, value: {{ .Values.team.sessionMax | quote }} }
+            - { name: HELIX_LOCAL__TEAM__OIDC__ISSUER, value: {{ .Values.team.oidc.issuer | quote }} }
+            - { name: HELIX_LOCAL__TEAM__OIDC__CLIENT_ID, value: {{ .Values.team.oidc.clientId | quote }} }
+            - { name: HELIX_LOCAL__AWS_SECRETS__CONNECTOR_KEY, value: {{ .Values.aws.secrets.connectorKey | quote }} }
+            - { name: HELIX_LOCAL__AWS_SECRETS__OIDC_CLIENT_SECRET, value: {{ .Values.aws.secrets.oidcClientSecret | quote }} }
+            - { name: HELIX_LOCAL__AWS_SECRETS__DB, value: {{ .Values.aws.secrets.db | quote }} }
+            - { name: HELIX_AWS_REGION, value: {{ .Values.aws.region | quote }} }
+            # No password: each new connection reads it from aws.secrets.db.
+            {{- with .Values.mysql.external }}
+            - name: HELIX_DB_DSN
+              value: {{ printf "%s@tcp(%s:%v)/%s?parseTime=true&multiStatements=true&tls=%s" .username .host .port .database .tls | quote }}
+            {{- end }}
+            # AWS S3 itself, as the pod's IAM role (EKS Pod Identity): no
+            # endpoint and no keys.
+            - { name: HELIX_FOUNDRY__SYNC__DATA_BUCKET, value: {{ .Values.storage.s3.bucket | quote }} }
+            # Nothing talks to Helix: Slack goes through Helix's relay.
+            - { name: HELIX_FOUNDRY__SLACK__ENABLED, value: "false" }
+            {{- else }}
+            - name: HELIX_DB_DSN
+              value: helix@tcp({{ $fullname }}-mysql:3306)/helix?parseTime=true&multiStatements=true
+            - { name: HELIX_LOCAL__SECRETS_DIR, value: /secrets }
+            # The pod's store; its secret key is the secrets volume's.
+            - { name: HELIX_LOCAL__S3__ENDPOINT, value: "http://localhost:8333" }
+            - { name: HELIX_LOCAL__S3__ACCESS_KEY_ID, value: foundry }
+            {{- end }}
+            # What one load or draft unpacks into /work, and what the
+            # snapshot caches keep there between them: persistence.work holds
+            # the 7 attempts at once times agentWork.maxJobBytes, plus
+            # agentWork.keepBytes.
+            - { name: HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__AI__DEFAULT__PROVIDER, value: {{ .Values.ai.provider | quote }} }
+            {{- if .Values.ai.baseUrl }}
+            - { name: HELIX_FOUNDRY__AI__DEFAULT__BASE_URL, value: {{ .Values.ai.baseUrl | quote }} }
+            {{- end }}
+            {{- if .Values.ai.model }}
+            - { name: HELIX_FOUNDRY__AI__DEFAULT__MODELS__DRAFT, value: {{ .Values.ai.model | quote }} }
+            - { name: HELIX_FOUNDRY__AI__DEFAULT__MODELS__ASK, value: {{ .Values.ai.model | quote }} }
+            - { name: HELIX_FOUNDRY__AI__DEFAULT__MODELS__EXTRACT, value: {{ .Values.ai.model | quote }} }
+            - { name: HELIX_FOUNDRY__AI__DEFAULT__MODELS__VERIFY, value: {{ .Values.ai.model | quote }} }
+            {{- end }}
+          ports:
+            - { name: rest, containerPort: 8081 }
+          startupProbe:
+            exec: { command: [curl, -fsS, "http://127.0.0.1:8083/readyz"] }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            exec: { command: [curl, -fsS, "http://127.0.0.1:8083/readyz"] }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.resources.foundry | nindent 12 }}
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            {{- if not $team }}
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+            {{- end }}
+        - name: ontology-agent
+          image: {{ include "foundry.image" .Values.images.ontologyAgent | quote }}
+          securityContext: { runAsUser: 65532, runAsGroup: 65532 }
+          args:
+            - serve
+            - --files-root
+            - /work
+            # One turn for each draft (foundry.ontology.concurrency, 2) and
+            # load (foundry.graph.concurrency, 3) at once, and two more for a
+            # revision and an enrichment measure, as in local/compose.yaml.
+            - --max-concurrent-turns
+            - "8"
+            - --max-concurrent-reads
+            - "8"
+            - --max-concurrent-asks
+            - "4"
+            - --drain-secs
+            - "100"
+            - --allow-private-model-hosts
+            - --max-concurrent-titles
+            - "4"
+            - --max-concurrent-probes
+            - "1"
+            # Calls in flight to one model, shared by every load, draft and
+            # question: loads at once times the documents each reads at once.
+            - --max-model-calls
+            - "36"
+          resources: {{- toYaml .Values.resources.ontologyAgent | nindent 12 }}
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+  {{- if not $team }}
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "foundry.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.storage }}
+  {{- end }}

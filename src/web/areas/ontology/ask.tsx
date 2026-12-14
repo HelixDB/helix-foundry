@@ -32,7 +32,7 @@ import {
   CircleStop,
   X,
 } from "lucide-react";
-import { FOUNDER, LOCAL } from "../../../shared/deployment";
+import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import type { EntityRef } from "../../../shared/foundry-read";
 import type { FoundryQuestion, QuestionBudget } from "../../../shared/wfe";
 import {
@@ -421,7 +421,7 @@ export function ChatBar({
         {tag && <Tag>{tag}</Tag>}
         {children}
       </header>
-      {!LOCAL && reads === "database" && <ProductionCard />}
+      {!SELF_HOSTED && reads === "database" && <ProductionCard />}
     </>
   );
 }

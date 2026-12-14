@@ -119,6 +119,70 @@ export function localConfig(
   };
 }
 
+export type TeamConfig = {
+  // The install's API: its REST listener, on the cluster's network.
+  apiOrigin: string;
+  // The site's own credential, which the API takes only on its sign-in
+  // routes (/v1/team/*), never as a person.
+  siteToken: string;
+  // Signs a sign-in in progress and every session's CSRF tokens, derived
+  // from the site token, so the install has one secret to keep.
+  secret: string;
+  // Where people reach the site: https, or loopback http (dev:mock:team,
+  // e2e). A request with any other Host is refused.
+  origin: string;
+  // Cookies are Secure (and __Host- prefixed) unless the site is loopback
+  // http.
+  secure: boolean;
+  // The sign-in button's words: FOUNDRY_SSO_LABEL, or "Sign in with SSO".
+  ssoLabel: string;
+};
+
+const SSO_LABEL_MAX = 80;
+
+/**
+ * A team build's settings (src/shared/deployment.ts), or null when one is
+ * missing or unsafe: HELIX_WFE_ORIGIN (the install's API), FOUNDRY_ORIGIN
+ * (https, or loopback http) and the site token, FOUNDRY_LOCAL_TOKEN or the
+ * file FOUNDRY_LOCAL_TOKEN_FILE names, as a local build reads it.
+ * FOUNDRY_SSO_LABEL is the sign-in button's words.
+ *
+ * @example
+ * teamConfig({
+ *   HELIX_WFE_ORIGIN: "http://foundry-api:8081",
+ *   FOUNDRY_ORIGIN: "https://foundry.acme.com",
+ *   FOUNDRY_LOCAL_TOKEN: "t".repeat(32),
+ *   FOUNDRY_SSO_LABEL: "Sign in with Acme SSO",
+ * })?.secure; // true
+ */
+export function teamConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): TeamConfig | null {
+  const api = parse(env.HELIX_WFE_ORIGIN),
+    site = parse(env.FOUNDRY_ORIGIN),
+    token = localToken(env);
+  if (
+    !api ||
+    (api.protocol !== "http:" && api.protocol !== "https:") ||
+    !site ||
+    !isTrustedUrl(site) ||
+    site.origin + "/" !== site.href ||
+    !longEnough(token)
+  )
+    return null;
+  const label = (env.FOUNDRY_SSO_LABEL || "").trim().slice(0, SSO_LABEL_MAX);
+  return {
+    apiOrigin: api.origin,
+    siteToken: token,
+    secret: createHmac("sha256", token)
+      .update("foundry-team")
+      .digest("base64url"),
+    origin: site.origin,
+    secure: site.protocol === "https:",
+    ssoLabel: label || "Sign in with SSO",
+  };
+}
+
 export function authConfig(env: NodeJS.ProcessEnv = process.env) {
   const wfe = parse(env.HELIX_WFE_ORIGIN),
     redirectUri = parse(env.NEXT_PUBLIC_WORKOS_REDIRECT_URI);

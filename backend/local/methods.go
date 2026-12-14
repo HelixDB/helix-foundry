@@ -52,6 +52,13 @@ var methods = map[string]check{
 	directoryv1.DirectoryService_ListTenants_FullMethodName:              checkHandler,
 	directoryv1.DirectoryService_CreateTenant_FullMethodName:             checkHandler,
 	directoryv1.DirectoryService_ExecuteDatabaseReadQuery_FullMethodName: checkHandler,
+	// A team install's members; a standalone install's handlers refuse them.
+	directoryv1.DirectoryService_ListWorkspaceMembers_FullMethodName:      checkWorkspace,
+	directoryv1.DirectoryService_InviteWorkspaceMember_FullMethodName:     checkWorkspace,
+	directoryv1.DirectoryService_ListWorkspaceInvitations_FullMethodName:  checkWorkspace,
+	directoryv1.DirectoryService_RevokeWorkspaceInvitation_FullMethodName: checkWorkspace,
+	directoryv1.DirectoryService_RemoveWorkspaceMember_FullMethodName:     checkWorkspace,
+	directoryv1.DirectoryService_UpdateMemberRole_FullMethodName:          checkWorkspace,
 
 	foundry("ListConnectorKinds"): checkWorkspace,
 	foundry("TestConnector"):      checkWorkspace,

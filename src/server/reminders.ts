@@ -13,7 +13,7 @@ import { createHmac } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { isTrustedUrl, LOOPBACK } from "@/server/config";
 import { sameOrigin } from "@/server/csrf";
-import { LOCAL } from "@/shared/deployment";
+import { SELF_HOSTED } from "@/shared/deployment";
 import { CONSENT, type RemindAnswer } from "@/shared/reminders";
 
 export type RemindersConfig = {
@@ -44,7 +44,7 @@ export function remindersConfig(
   env: Record<string, string | undefined> = process.env,
   // Read here, where next build inlines it, not from `env`.
   eventsUrl: string = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL ?? "",
-  local: boolean = LOCAL,
+  local: boolean = SELF_HOSTED,
 ): RemindersConfig | null {
   const secret = env.FOUNDRY_REMINDERS_SECRET?.trim() ?? "";
   if (local || !SECRET.test(secret)) return null;

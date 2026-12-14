@@ -1,9 +1,16 @@
-# Helix Foundry's site as a local build (src/shared/deployment.ts): one owner
-# on this machine, no sign-in. It needs, at run time:
-#   HELIX_WFE_ORIGIN     the local API, e.g. http://pod:8081
-#   FOUNDRY_ORIGIN       the loopback origin the browser uses, e.g. http://localhost:3000
-#   FOUNDRY_LOCAL_TOKEN  the token the local API accepts as its owner, or
+# Helix Foundry's site as a self-hosted build (src/shared/deployment.ts), by
+# FOUNDRY_MODE, fixed at build:
+#   local  one owner on this machine, no sign-in (ghcr.io/helixdb/foundry-site)
+#   team   a company's install: sign-in with its own SSO (OIDC), through the
+#          API (ghcr.io/helixdb/foundry-site-team)
+# It needs, at run time:
+#   HELIX_WFE_ORIGIN     the install's API, e.g. http://pod:8081
+#   FOUNDRY_ORIGIN       the origin the browser uses: loopback for local, e.g.
+#                        http://localhost:3000; the install's https origin for team
+#   FOUNDRY_LOCAL_TOKEN  the token the API accepts from the site (local: as
+#                        its owner; team: for sign-in only), or
 #   FOUNDRY_LOCAL_TOKEN_FILE  a file holding it, read until it has one
+#   FOUNDRY_SSO_LABEL    team only: the sign-in button's text
 # The hosted site is built by Vercel, not from this file.
 
 FROM node:24-bookworm-slim AS build
@@ -14,8 +21,10 @@ COPY package.json pnpm-lock.yaml ./
 COPY scripts/pdfjs-assets.mjs scripts/
 RUN pnpm install --frozen-lockfile
 COPY . .
-ENV NEXT_PUBLIC_FOUNDRY_MODE=local NEXT_TELEMETRY_DISABLED=1
-RUN pnpm build \
+ARG FOUNDRY_MODE=local
+ENV NEXT_PUBLIC_FOUNDRY_MODE=${FOUNDRY_MODE} NEXT_TELEMETRY_DISABLED=1
+RUN case "$NEXT_PUBLIC_FOUNDRY_MODE" in local|team) ;; *) echo "FOUNDRY_MODE must be local or team" >&2; exit 1 ;; esac \
+    && pnpm build \
     && cp -r public .next/standalone/ \
     && cp -r .next/static .next/standalone/.next/
 
