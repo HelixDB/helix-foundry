@@ -99,6 +99,18 @@ import { layout, type Listed } from "./data-files";
 //   let use Power BI's APIs, and one containing "viewer" is a Viewer
 //   without Build permission, which may query no model (the test fails);
 //   a workspace the app isn't in fails the test too.
+//   A Shopify store (shopify.go) is its myshopify.com domain, read with a
+//   Dev Dashboard app's Client ID and secret or a custom app's Admin API
+//   access token. A secret containing "bad" is refused, a store named
+//   missing doesn't exist, and a Client secret containing "notinstalled"
+//   is an app not installed on the store. A secret containing "noall"
+//   lacks read_all_orders (the order tables can't be read), "noscope"
+//   lacks read_returns, read_inventory and read_shopify_payments_payouts,
+//   "noprotected" isn't approved for protected customer data (the order
+//   tables and customers can't be read), "nopayments" is a store without
+//   Shopify Payments (payouts, balance transactions and disputes can't be
+//   read), "hidden" reads customers without their names (the test warns),
+//   and "nothing" has none of the scopes Helix reads with (the test fails).
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -218,6 +230,7 @@ export const kinds: MockKind[] = [
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "hubspot", displayName: "HubSpot", requiresPro: false },
   { name: "convex", displayName: "Convex", requiresPro: true },
+  { name: "shopify", displayName: "Shopify", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -7154,6 +7167,272 @@ function serviceAccount(
   }
 }
 
+// ---------------------------------------------------------------- Shopify
+
+// A Shopify store, as shopify.go reads it through the GraphQL Admin API with
+// a Dev Dashboard app's Client ID and secret, or a custom app's Admin API
+// access token: its tables in shopify.go's order, each keyed by id (a
+// global id), with their links and rows.
+const shopifyObjects: [
+  name: string,
+  rows: number,
+  links: [column: string, table: string][],
+][] = [
+  ["shop", 1, []],
+  ["orders", 1240, [["customer_id", "customers"]]],
+  [
+    "order_lines",
+    2875,
+    [
+      ["order_id", "orders"],
+      ["product_id", "products"],
+      ["variant_id", "product_variants"],
+    ],
+  ],
+  ["shipping_lines", 1236, [["order_id", "orders"]]],
+  ["order_transactions", 1302, [["order_id", "orders"]]],
+  ["refunds", 64, [["order_id", "orders"]]],
+  [
+    "fulfillments",
+    1188,
+    [
+      ["order_id", "orders"],
+      ["location_id", "locations"],
+    ],
+  ],
+  [
+    "refund_lines",
+    71,
+    [
+      ["order_id", "orders"],
+      ["refund_id", "refunds"],
+      ["return_id", "returns"],
+      ["line_item_id", "order_lines"],
+      ["shipping_line_id", "shipping_lines"],
+    ],
+  ],
+  ["returns", 23, [["order_id", "orders"]]],
+  [
+    "return_lines",
+    27,
+    [
+      ["return_id", "returns"],
+      ["line_item_id", "order_lines"],
+    ],
+  ],
+  ["customers", 918, []],
+  ["products", 46, []],
+  [
+    "product_variants",
+    133,
+    [
+      ["product_id", "products"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
+  ["inventory_items", 133, []],
+  [
+    "inventory_levels",
+    266,
+    [
+      ["inventory_item_id", "inventory_items"],
+      ["location_id", "locations"],
+    ],
+  ],
+  ["locations", 2, []],
+  ["discounts", 12, []],
+  ["payouts", 180, []],
+  [
+    "balance_transactions",
+    1490,
+    [
+      ["order_id", "orders"],
+      ["payout_id", "payouts"],
+      ["order_transaction_id", "order_transactions"],
+    ],
+  ],
+  ["disputes", 3, [["order_id", "orders"]]],
+];
+const shopifyTables = (): ApiObject[] =>
+  shopifyObjects.map(([name, rows]) => object(name, "id", [], rows));
+const shopifyOrderTables = [
+  "orders",
+  "order_lines",
+  "shipping_lines",
+  "order_transactions",
+  "refunds",
+  "fulfillments",
+  "refund_lines",
+  "returns",
+  "return_lines",
+];
+
+/** shopify.go's shopifyLacks: a table unavailable without scope. */
+const shopifyLacks = (scope: string) =>
+  `the app lacks the ${scope} scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store`;
+/** shopify.go's shopifyProtected. */
+const SHOPIFY_PROTECTED =
+  "the app isn't approved for protected customer data: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data access, and request access";
+
+// shopify.go's shopifyShop: a store's permanent domain from its bare name,
+// its myshopify.com domain, or an https URL of it or of its admin
+// (admin.shopify.com/store/<name>); "" for anything else.
+function shopifyShop(typed: string): string {
+  let t = typed.trim().toLowerCase();
+  if (!t) return "";
+  if (!t.includes("://"))
+    t = "https://" + (/[./]/.test(t) ? t : `${t}.myshopify.com`);
+  // Any port, :443 too (which URL drops), or sign-in is no store's.
+  if (/^[a-z]+:\/\/[^/?#]*[:@]/.test(t)) return "";
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return "";
+  }
+  if (u.protocol !== "https:") return "";
+  let host = u.hostname;
+  if (host === "admin.shopify.com") {
+    const parts = u.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    if (parts.length < 2 || parts[0] !== "store") return "";
+    host = `${parts[1]}.myshopify.com`;
+  }
+  return /^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com$/.test(host) ? host : "";
+}
+
+// shopify.go's Prepare: the store's permanent domain from its bare name,
+// its myshopify.com domain, or a URL of it or of its admin; the Client ID
+// trimmed; and a secret with no space, whose prefix only catches a field
+// swapped (an access token as a Client secret, a Client secret alone).
+function prepareShopify(
+  raw: { shop?: string; clientId?: string; apiKey?: string },
+  workspaceId: string,
+): Source | SourceError {
+  const refuse = invalid(
+      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain",
+    ),
+    shop = shopifyShop(String(raw.shop || "")),
+    clientId = String(raw.clientId || "").trim(),
+    secret = String(raw.apiKey || "").trim(),
+    space = /[\x00-\x20\x7f]/;
+  if (!shop) return refuse;
+  if (space.test(clientId))
+    return invalid(
+      "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
+    );
+  if (!secret)
+    return invalid(
+      clientId
+        ? "enter the app's Client secret"
+        : "enter the app's Client ID and secret, or a custom app's Admin API access token",
+    );
+  if (space.test(secret))
+    return invalid("the key has a space in it: copy it again");
+  if (clientId && /^(shpat|shpca|shppa)_/.test(secret))
+    return invalid(
+      "this is an Admin API access token: leave Client ID empty, or enter the app's Client secret",
+    );
+  if (!clientId && secret.startsWith("shpss_"))
+    return invalid(
+      "this is an app's Client secret: also enter the app's Client ID",
+    );
+  return {
+    kind: "shopify",
+    settings: {
+      shopify: {
+        shop,
+        ...(clientId ? { clientId } : {}),
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+// shopify.go's Discover, in its words: a secret containing "bad" is
+// refused, a store named "missing" doesn't exist, and a Client secret
+// containing "notinstalled" is an app not installed on the store. A secret
+// containing "noall" lacks read_all_orders (the order tables can't be
+// read), "noscope" lacks read_returns, read_inventory and
+// read_shopify_payments_payouts, "noprotected" isn't approved for
+// protected customer data (orders and customers can't be read),
+// "nopayments" is a store without Shopify Payments, "hidden" reads
+// customers without their names (a warning), and "nothing" has none of the
+// scopes Helix reads with.
+function discoverShopify(
+  s: { shop?: string; clientId?: string },
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const shop = s.shop || "";
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        s.clientId
+          ? "Shopify refused the Client ID or secret: copy both from the app's Settings in the Dev Dashboard"
+          : "Shopify rejected the Admin API access token: it was revoked or the app was uninstalled",
+      ),
+      rejected: true,
+    };
+  if (shop.startsWith("missing."))
+    return refused(
+      `there is no Shopify store at ${shop}: check its myshopify.com domain`,
+    );
+  if (s.clientId && secret.includes("notinstalled"))
+    return refused(
+      `install the app on ${shop} from the Dev Dashboard, then test again`,
+    );
+  if (secret.includes("nothing"))
+    return refused(
+      "this Shopify app has none of the access scopes Helix reads with; add read_orders and read_all_orders, read_customers or read_products to the app's version, release it, then test again",
+    );
+  const why = new Map<string, string>(),
+    lack = (reason: string, ...tables: string[]) =>
+      tables.forEach((t) => why.has(t) || why.set(t, reason));
+  if (secret.includes("noall"))
+    lack(
+      "the app lacks the read_all_orders scope, without which Shopify gives only the last 60 days of orders: add it to the app's version in the Dev Dashboard (no review for an app of the store's own organization), release it, and approve it on the store",
+      ...shopifyOrderTables,
+    );
+  if (secret.includes("noscope")) {
+    lack(shopifyLacks("read_returns"), "returns", "return_lines");
+    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
+    lack(
+      shopifyLacks("read_shopify_payments_payouts"),
+      "payouts",
+      "balance_transactions",
+    );
+  }
+  if (secret.includes("noprotected"))
+    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+  if (secret.includes("nopayments"))
+    lack(
+      "the store doesn't use Shopify Payments",
+      "payouts",
+      "balance_transactions",
+      "disputes",
+    );
+  const d = apiDiscovery(
+    shopifyTables(),
+    Object.fromEntries(
+      shopifyObjects.map(([name, , links]) => [
+        name,
+        links.map(([column, table]) => fk(column, table, "id")),
+      ]),
+    ),
+    (name) => !why.has(name),
+    (name) => why.get(name) || "",
+  );
+  if (!secret.includes("hidden") || why.has("customers")) return d;
+  return {
+    ...d,
+    warnings: [
+      s.clientId
+        ? "Shopify withholds customers' names, emails, phones and addresses from this app until it is approved for them: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data access, request access with name, email, phone and address, then test again"
+        : "Shopify withholds customers' names, emails, phones and addresses from this app: a custom app made in the Shopify admin reads them only on stores whose plan includes them. Use a Dev Dashboard app, and request protected customer data access with names, emails, phones and addresses, to read them",
+    ],
+  };
+}
+
 // ---------------------------------------------------------------- Convex
 
 // A Convex deployment's app (convex.go): users, the channels they post in
@@ -8066,6 +8345,8 @@ export function prepare(
       return prepareMongoDB(raw, workspaceId);
     case "convex":
       return prepareConvex(raw, workspaceId);
+    case "shopify":
+      return prepareShopify(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -8349,6 +8630,10 @@ export function discover(
   }
   if ("convex" in s) {
     const d = discoverConvex(s.convex, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("shopify" in s) {
+    const d = discoverShopify(s.shopify, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -8753,6 +9038,7 @@ export function hint(src: Source) {
           src.kind === "granola" ||
           src.kind === "notion" ||
           src.kind === "databuddy" ||
+          src.kind === "shopify" ||
           (src.kind === "github" && !src.secret.startsWith("github_pat_"))
           ? 1
           : 2,
@@ -8889,6 +9175,7 @@ export function syncTables(
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
+          shopify: shopifyTables(),
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day

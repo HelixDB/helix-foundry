@@ -622,7 +622,8 @@ export type ConnectorKindName =
   | "redshift"
   | "databricks"
   | "sap_hana"
-  | "convex";
+  | "convex"
+  | "shopify";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1073,6 +1074,21 @@ export type ConvexConnectorConfig = {
   // Empty means every table.
   tables?: string[];
 };
+/**
+ * v1ShopifyConnectorConfig: one Shopify store, read through the GraphQL
+ * Admin API with an app the merchant made: a Dev Dashboard app's Client ID
+ * and secret, or a custom app's Admin API access token.
+ */
+export type ShopifyConnectorConfig = {
+  // The store's permanent domain, <name>.myshopify.com (its bare name or an
+  // admin URL is taken too); comes back as the domain, in lower case.
+  shop?: string;
+  // A Dev Dashboard app's Client ID; empty for a custom app's access token.
+  clientId?: string;
+  // Write-only: the app's Client secret, or the custom app's Admin API
+  // access token.
+  apiKey?: string;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1226,7 +1242,8 @@ export type ConnectorConfig =
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
   | { sapHana: SapHanaConnectorConfig }
-  | { convex: ConvexConnectorConfig };
+  | { convex: ConvexConnectorConfig }
+  | { shopify: ShopifyConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

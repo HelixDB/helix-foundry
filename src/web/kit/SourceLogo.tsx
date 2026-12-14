@@ -9,6 +9,7 @@ import {
   Globe2,
   MessagesSquare,
   Orbit,
+  ShoppingBag,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -84,6 +85,7 @@ const labels: Record<string, string> = {
   clickhouse: "ClickHouse",
   mongodb: "MongoDB",
   convex: "Convex",
+  shopify: "Shopify",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -123,6 +125,9 @@ const generic: Record<string, LucideIcon> = {
   // Convex's mark isn't vendored (public/connectors/README.md): an orbit
   // stands for its reactive database.
   convex: Orbit,
+  // Shopify's mark isn't vendored (public/connectors/README.md): a
+  // shopping bag stands for the store.
+  shopify: ShoppingBag,
   // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
   // and Microsoft's trademark terms license them case by case): a
   // generic icon each (public/connectors/README.md), RDS's a managed
