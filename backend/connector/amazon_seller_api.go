@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -74,6 +76,7 @@ const amazonUserAgent = "HelixFoundry/1.0 (Language=Go)"
 // and app, so every read of the pair shares them), and what reads learned
 // recently. The kind drops it a day after its last use.
 type amazonAccount struct {
+	// mu guards the fields below it and is never held across a call.
 	mu         sync.Mutex
 	token      string
 	tokenUntil time.Time
@@ -81,7 +84,12 @@ type amazonAccount struct {
 	markets    []amazonMarketplace
 	marketsAt  time.Time
 	probes     map[string]*amazonProbes
-	used       time.Time
+	// exchange is held across one token exchange, so the account's reads
+	// wait for one exchange rather than each making its own.
+	exchange sync.Mutex
+	// used is when a read last took the account, in Unix nanoseconds: the
+	// kind's sweep reads it without waiting on the account.
+	used atomic.Int64
 }
 
 // amazonClient is one read's calls for a seller and app in a region.
@@ -100,23 +108,14 @@ func (k *amazonSellerKind) client(s AmazonSellerSettings, secret amazonSellerSec
 	key := hex.EncodeToString(sum[:])
 	now := time.Now()
 	k.mu.Lock()
-	for id, a := range k.accounts {
-		a.mu.Lock()
-		stale := now.Sub(a.used) > 24*time.Hour
-		a.mu.Unlock()
-		if stale {
-			delete(k.accounts, id)
-		}
-	}
+	maps.DeleteFunc(k.accounts, func(_ string, a *amazonAccount) bool { return now.Sub(time.Unix(0, a.used.Load())) > 24*time.Hour })
 	acct, ok := k.accounts[key]
 	if !ok {
 		acct = &amazonAccount{limits: map[string]*rate.Limiter{}, probes: map[string]*amazonProbes{}}
 		k.accounts[key] = acct
 	}
+	acct.used.Store(now.UnixNano())
 	k.mu.Unlock()
-	acct.mu.Lock()
-	acct.used = now
-	acct.mu.Unlock()
 	return &amazonClient{k: k, base: strings.ReplaceAll(k.api, "{region}", s.Region), clientID: s.ClientID, secret: secret,
 		chosen: s.MarketplaceIDs, region: amazonRegion(s.Region), acct: acct}
 }
@@ -137,10 +136,21 @@ func (c *amazonClient) limiter(op string) *rate.Limiter {
 // accessToken is the account's access token, exchanged for the refresh
 // token when the last one is within five minutes of expiring.
 func (c *amazonClient) accessToken(ctx context.Context) (string, error) {
-	c.acct.mu.Lock()
-	defer c.acct.mu.Unlock()
-	if c.acct.token != "" && time.Now().Before(c.acct.tokenUntil) {
-		return c.acct.token, nil
+	current := func() string {
+		c.acct.mu.Lock()
+		defer c.acct.mu.Unlock()
+		if time.Now().Before(c.acct.tokenUntil) {
+			return c.acct.token
+		}
+		return ""
+	}
+	if token := current(); token != "" {
+		return token, nil
+	}
+	c.acct.exchange.Lock()
+	defer c.acct.exchange.Unlock()
+	if token := current(); token != "" {
+		return token, nil // another read exchanged it meanwhile
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {c.secret.RefreshToken},
 		"client_id": {c.clientID}, "client_secret": {c.secret.ClientSecret}}.Encode()
@@ -164,9 +174,11 @@ func (c *amazonClient) accessToken(ctx context.Context) (string, error) {
 	_ = json.Unmarshal(body, &answer)
 	switch {
 	case status == http.StatusOK && answer.AccessToken != "":
+		c.acct.mu.Lock()
 		c.acct.token = answer.AccessToken
 		c.acct.tokenUntil = time.Now().Add(time.Duration(max(answer.ExpiresIn, 600))*time.Second - 5*time.Minute)
-		return c.acct.token, nil
+		c.acct.mu.Unlock()
+		return answer.AccessToken, nil
 	case answer.Error == "invalid_grant":
 		return "", amazonRejectedToken()
 	case answer.Error == "invalid_client" || answer.Error == "unauthorized_client":
@@ -210,7 +222,7 @@ func amazonMessage(body []byte) string {
 // do sends one call of op: a GET of path with query, or with body a POST
 // of it as JSON, under op's limiter and the account's access token. A
 // rate limit waits a token of the bucket, at least retryBackoff's
-// doubling, and a server error is retried, each up to maxRetries; a wait
+// doubling, and a GET's server error is retried, each up to maxRetries; a wait
 // past longWait is refused with when the limit lifts. An access token
 // Amazon calls expired is exchanged once more; a client secret it calls
 // expired is refused as a rejected credential. Every other answer comes
@@ -281,7 +293,10 @@ func (c *amazonClient) do(ctx context.Context, op, method, path string, query ur
 			}
 			continue
 		case res.StatusCode >= 500 && res.StatusCode != http.StatusNotImplemented:
-			if attempt >= maxRetries {
+			// A POST starts work (a report, a query) that a server error may
+			// have started anyway: it isn't sent again, so the next attempt
+			// spends no second slot of the create quota on it.
+			if attempt >= maxRetries || method != http.MethodGet {
 				return 0, nil, refused(nil, "Amazon's %s failed (HTTP %d); Helix will retry", op, res.StatusCode)
 			}
 			if err := amazonSleep(ctx, retryBackoff(attempt, res.Header.Get("Retry-After"))); err != nil {
@@ -1256,9 +1271,13 @@ func (r *amazonRead) catalog(ctx context.Context, now time.Time, write func(map[
 			return err
 		}
 		var asins []string
+		seen := map[string]struct{}{}
 		collect := func(_ amazonReportSpec, row map[string]any) error {
-			if asin, _ := row["asin1"].(string); asin != "" && !slices.Contains(asins, asin) {
-				asins = append(asins, asin)
+			if asin, _ := row["asin1"].(string); asin != "" {
+				if _, dup := seen[asin]; !dup {
+					seen[asin] = struct{}{}
+					asins = append(asins, asin)
+				}
 			}
 			return nil
 		}

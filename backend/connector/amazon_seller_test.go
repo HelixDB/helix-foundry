@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1114,6 +1115,14 @@ func TestAmazonSellerRateLimits(t *testing.T) {
 			t.Fatalf("rows = %v, %v", rows, err)
 		}
 	})
+	t.Run("a server error on a report's creation isn't sent again: it may have made the report", func(t *testing.T) {
+		f := newAmazonFake(t)
+		f.failing["createReport"] = 1
+		_, err := amazonSync(t, f, "", "listings")
+		if err == nil || !strings.Contains(err.Error(), "createReport failed (HTTP 503)") || f.failing["createReport"] != 0 || len(f.reports) != 0 {
+			t.Fatalf("err = %v, reports = %d", err, len(f.reports))
+		}
+	})
 	t.Run("a limit that outlasts the retries is refused with when it lifts", func(t *testing.T) {
 		f := newAmazonFake(t)
 		f.limited["getInventorySummaries"] = maxRetries + 1
@@ -1220,5 +1229,50 @@ func TestAmazonSellerHelpers(t *testing.T) {
 	err := amazonStripURL(&url.Error{Op: "Get", URL: "https://bucket.s3.amazonaws.com/doc?X-Amz-Signature=secret", Err: io.ErrUnexpectedEOF})
 	if strings.Contains(err.Error(), "Signature") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// TestAmazonSellerSlowTokenExchange: a token exchange Login with Amazon
+// holds up keeps no lock another read needs. The seller's other reads wait
+// for that one exchange, and other sellers' clients come at once.
+func TestAmazonSellerSlowTokenExchange(t *testing.T) {
+	asked, release := make(chan struct{}, 4), make(chan struct{})
+	var exchanges atomic.Int32
+	lwa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exchanges.Add(1)
+		asked <- struct{}{}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"Atza|slow","expires_in":3600}`))
+	}))
+	t.Cleanup(lwa.Close)
+	defer close(release)
+	k := newAmazonSellerKind("http://unused", lwa.URL, lwa.Client())
+	settings := AmazonSellerSettings{Region: "eu", ClientID: amazonTestClientID}
+	secret := amazonSellerSecret{ClientSecret: amazonTestSecret, RefreshToken: amazonTestToken}
+	c := k.client(settings, secret)
+	tokens := make(chan string, 2)
+	for range 2 {
+		go func() {
+			token, _ := c.accessToken(context.Background())
+			tokens <- token
+		}()
+	}
+	<-asked
+	done := make(chan struct{})
+	go func() {
+		c.limiter("createReport")
+		k.client(AmazonSellerSettings{Region: "eu", ClientID: "other"}, secret)
+		k.client(settings, secret)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a slow token exchange holds up the seller's limiter or other clients")
+	}
+	release <- struct{}{}
+	if a, b := <-tokens, <-tokens; a != "Atza|slow" || b != a || exchanges.Load() != 1 {
+		t.Fatalf("tokens %q, %q from %d exchanges; want one exchange both reads share", a, b, exchanges.Load())
 	}
 }
