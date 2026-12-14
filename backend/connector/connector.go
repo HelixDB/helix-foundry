@@ -394,7 +394,8 @@ type Endpoints struct {
 	Fabric  string
 	// Convex replaces every Convex deployment's URL in tests; empty sends
 	// each connector's requests to its own deployment.
-	Convex string
+	Convex  string
+	Klaviyo string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -414,6 +415,7 @@ func DefaultEndpoints() Endpoints {
 		Databuddy:   "https://api.databuddy.cc",
 		Attio:       "https://api.attio.com",
 		HubSpot:     "https://api.hubapi.com",
+		Klaviyo:     "https://a.klaviyo.com",
 		Atlassian:   "https://{site}.atlassian.net",
 		BigQuery:    "https://bigquery.googleapis.com",
 
@@ -484,6 +486,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// 64 MiB or more.
 		&convexKind{origin: endpoints.Convex,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 5 * time.Minute, CheckRedirect: noRedirects}},
+		&klaviyoKind{base: endpoints.Klaviyo, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}
