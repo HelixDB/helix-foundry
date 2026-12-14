@@ -570,6 +570,52 @@ test("sends answers on the asking turn's pick while the AI setting is still bein
   await expect(asked).toHaveCount(0);
 });
 
+test("sends again under a new client token once the pick changed", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100 });
+  await signIn(page);
+  await page.goto(DOCK_PAGE);
+  await shortcut(page);
+  const dock = dockOf(page);
+  // The first send reaches the server, but its answer is lost.
+  const tokens: string[] = [];
+  let lose = true;
+  await page.route(
+    "**/papi/v1/workspaces/ws_acme/foundry/agent/turns",
+    async (route) => {
+      tokens.push(route.request().postDataJSON().clientToken);
+      const res = await route.fetch();
+      if (lose) {
+        lose = false;
+        await route.abort();
+      } else await route.fulfill({ response: res });
+    },
+  );
+  const box = dock.getByRole("textbox", { name: "Message" });
+  await box.fill("What ontologies do I have?");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => tokens.length).toBe(1);
+  await expect(box).toHaveValue("What ontologies do I have?");
+  // The person picks another model and sends again: another message.
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await chip.click();
+  await page
+    .getByRole("menu", { name: /^Model: / })
+    .getByRole("menuitemradio", { name: /claude-haiku-5-5/ })
+    .click();
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(box).toHaveValue("");
+  expect(tokens).toHaveLength(2);
+  expect(tokens[1]).not.toBe(tokens[0]);
+  await expect(
+    dock.getByText("client_token was already used", { exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    dock.getByText("On claude-haiku-5-5", { exact: true }),
+  ).toBeVisible();
+});
+
 test("closes questions the conversation went past", async ({ page }) => {
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);

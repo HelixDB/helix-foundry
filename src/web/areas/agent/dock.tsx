@@ -1661,7 +1661,10 @@ export function Composer({
   const [dropped, setDropped] = useState("");
   const context = page && dropped !== pageKey ? page : null;
   const [text, setText] = useState(initialText),
-    [token, setToken] = useState(() => crypto.randomUUID()),
+    // The last unqueued send's token and the pick it went with: a send
+    // that failed goes again under it, unless the pick changed since,
+    // which the backend refuses under the same token, so that gets another.
+    [token, setToken] = useState<{ pick: string; id: string }>(),
     [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
     // Messages sent to the queue that the thread's turns don't show yet.
@@ -1758,9 +1761,13 @@ export function Composer({
       // The pick as it is now: a queued message keeps it.
       sentPick = pick,
       queued = queues && !!threadId,
+      tokenPick = JSON.stringify(sentPick),
       // Each queued send has its own token, so another can follow it
-      // before it comes back.
-      clientToken = queued ? crypto.randomUUID() : token;
+      // before it comes back; an unqueued one the last's, while its pick
+      // is the same.
+      clientToken =
+        !queued && token?.pick === tokenPick ? token.id : crypto.randomUUID();
+    if (!queued) setToken({ pick: tokenPick, id: clientToken });
     // Queued, it shows in the queue at once and the box is free again.
     if (queued) {
       setSent((s) => [...s, { threadId, token: clientToken, text: words }]);
@@ -1787,7 +1794,7 @@ export function Composer({
         );
       else {
         setText("");
-        setToken(crypto.randomUUID());
+        setToken(undefined);
       }
       void recordQuestionAsked();
       if (choices) writeStorage(pickKey(ws), JSON.stringify(sentPick));
