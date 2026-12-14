@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"strings"
@@ -27,7 +28,8 @@ const connectorColumns = `id, workspace_id, kind, name, config, secret_ciphertex
 
 // CreateConnector stores a new connector. One with an Account is a signed-in
 // connector's first sign-in: generation 1, connected and vended for now. An
-// event source is pushed whatever c.Pushed says.
+// event source is pushed whatever c.Pushed says. The call's audit event is
+// staged with the connector, naming it.
 func (s *mysqlDB) CreateConnector(ctx context.Context, c *model.Connector) error {
 	var accountID, accountUser, accountLabel, accountIdentity any
 	generation, connected := 0, "NULL"
@@ -35,17 +37,21 @@ func (s *mysqlDB) CreateConnector(ctx context.Context, c *model.Connector) error
 		accountID, accountUser, accountLabel, accountIdentity, generation, connected = a.ID, a.UserID, a.Label, nullString(a.Identity), 1,
 			"NOW(6)"
 	}
-	_, err := s.db.ExecContext(ctx, `
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if _, err := tx.db.ExecContext(ctx, `
 INSERT INTO connectors
   (id, workspace_id, kind, name, config, secret_ciphertext, secret_key_id, secret_hint, created_by_user_id,
    sync_every_seconds, next_sync_at, account_id, account_user_id, account_label, account_identity, account_generation,
    account_checked_at, account_connected_at, pushed)
 VALUES (?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+connected+`, `+connected+`, ?)`,
-		c.ID, c.WorkspaceID, c.Kind, c.Name, string(c.Config), c.SecretCiphertext, c.SecretKeyID,
-		c.SecretHint, c.CreatedByUserID, c.SyncEverySeconds, utcPtr(c.NextSyncAt), accountID, accountUser, accountLabel, accountIdentity,
-		generation, c.Pushed || c.Kind == model.ConnectorKindEvents,
-	)
-	return err
+			c.ID, c.WorkspaceID, c.Kind, c.Name, string(c.Config), c.SecretCiphertext, c.SecretKeyID,
+			c.SecretHint, c.CreatedByUserID, c.SyncEverySeconds, utcPtr(c.NextSyncAt), accountID, accountUser, accountLabel, accountIdentity,
+			generation, c.Pushed || c.Kind == model.ConnectorKindEvents,
+		); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{ID: c.ID, Name: c.Name})
+	})
 }
 
 func (s *mysqlDB) GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error) {
@@ -67,8 +73,9 @@ func (s *mysqlDB) UpdateConnector(ctx context.Context, workspaceID, id string, u
 }
 
 // updateConnector applies update to a live connector of the workspace
-// (ErrNotFound otherwise). New settings null the change cursor when
-// nullCursor says so; pushed, when set, is stored too.
+// (ErrNotFound otherwise), staging the call's audit event with it. New
+// settings null the change cursor when nullCursor says so; pushed, when
+// set, is stored too.
 func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, update model.ConnectorUpdate, nullCursor bool,
 	pushed *bool) error {
 	var assignments []string
@@ -98,8 +105,13 @@ func (s *mysqlDB) updateConnector(ctx context.Context, workspaceID, id string, u
 	}
 	assignments = append(assignments, "updated_at=NOW(6)")
 	args = append(args, id, workspaceID)
-	return execOrNotFound(ctx, s.db, `UPDATE connectors SET `+strings.Join(assignments, ", ")+`
-WHERE id=? AND workspace_id=? AND deleted_at IS NULL`, args...)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `UPDATE connectors SET `+strings.Join(assignments, ", ")+`
+WHERE id=? AND workspace_id=? AND deleted_at IS NULL`, args...); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
 }
 
 // DeleteConnector deletes a live connector of the workspace with what its
@@ -136,6 +148,9 @@ func (s *mysqlDB) DeleteConnector(ctx context.Context, workspaceID, id string) e
 		}
 		tables, sets, err := tx.deleteConnector(ctx, workspaceID, id)
 		if err != nil {
+			return err
+		}
+		if err := tx.stageAudit(ctx, audit.Ref{}); err != nil {
 			return err
 		}
 		if len(tables) > 0 {
@@ -335,6 +350,11 @@ WHERE connector_id=? AND workspace_id=? ORDER BY table_name FOR UPDATE`, id, wor
 // again eventsAfter from now instead: what made it due may have come after
 // that sync read what waits (connector.Pushed), and nothing else would
 // schedule it, since an arrival schedules a sync only when none is.
+//
+// Each workspace whose schedule queued syncs gets one audit event of the
+// scheduler's in the same transaction, counting them and naming up to
+// audit.MaxIDs of their connectors; the syncs arrivals queue (origins events
+// and pushed) are not recorded.
 func (s *mysqlDB) QueueDueConnectorSyncs(ctx context.Context, limit int, eventsAfter time.Duration) (_ int, err error) {
 	if s.root == nil {
 		return 0, fmt.Errorf("queue connector syncs requires a root database connection")
@@ -372,6 +392,10 @@ ORDER BY next_sync_at, id LIMIT ? FOR UPDATE SKIP LOCKED`, limit)
 		return 0, fmt.Errorf("select due connectors: %w", err)
 	}
 	queued := 0
+	// scheduled are the connectors whose schedule queued a sync, by
+	// workspace, in the order they were due.
+	scheduled := map[string][]string{}
+	var workspaces []string
 	for _, c := range connectors {
 		origin := model.ConnectorSyncSchedule
 		switch {
@@ -389,6 +413,12 @@ VALUES (?, ?, ?, 'queued', 1, ?, 'changes')`, id.New(), c.id, c.workspaceID, str
 		n, _ := res.RowsAffected()
 		if n == 1 {
 			queued++
+			if origin == model.ConnectorSyncSchedule {
+				if _, ok := scheduled[c.workspaceID]; !ok {
+					workspaces = append(workspaces, c.workspaceID)
+				}
+				scheduled[c.workspaceID] = append(scheduled[c.workspaceID], c.id)
+			}
 		}
 		next, args := "NULL", []any{c.id}
 		if n == 0 && c.pushed {
@@ -396,6 +426,16 @@ VALUES (?, ?, ?, 'queued', 1, ?, 'changes')`, id.New(), c.id, c.workspaceID, str
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE connectors SET next_sync_at=`+next+` WHERE id=?`, args...); err != nil {
 			return 0, fmt.Errorf("unschedule connector %s: %w", c.id, err)
+		}
+	}
+	for _, ws := range workspaces {
+		ids := scheduled[ws]
+		if err := appendSystemAudit(ctx, tx, audit.Event{WorkspaceID: ws, Action: audit.ActionConnectorSyncsScheduled,
+			Actor:    audit.System{Worker: audit.WorkerScheduler},
+			Resource: audit.Resource{Type: audit.ResourceTypeWorkspace, ID: ws},
+			Details:  audit.Details{Count: len(ids), IDs: ids[:min(len(ids), audit.MaxIDs)]},
+		}); err != nil {
+			return 0, fmt.Errorf("record scheduled syncs of workspace %s: %w", ws, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

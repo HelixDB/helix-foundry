@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -33,6 +34,8 @@ const foundrySlackRetired = "2000-01-01 00:00:00"
 //     (charging what they reserved), its Founder threads deleted, and their
 //     Slack mappings left due for PurgeFoundrySlackThreads, which purges
 //     their Slack-born text. The caller revokes the credential it returns.
+//
+// A change stages the call's audit event with it.
 func (s *mysqlDB) SetFoundrySlackMode(ctx context.Context, workspaceID, installID string, mode model.SlackIdentityMode) (model.SlackIdentityMode, error) {
 	switch m := mode.(type) {
 	case model.SlackPerPerson:
@@ -67,9 +70,11 @@ FROM foundry_slack_installs WHERE id=? AND workspace_id=? AND revoked_at IS NULL
 			if isBot && bot.CredentialID != next.CredentialID {
 				return ErrConflict
 			}
-			_, err := tx.db.ExecContext(ctx, `UPDATE foundry_slack_installs SET bot_credential_id=?, bot_scope=? WHERE id=?`,
-				next.CredentialID, next.Scope.String(), installID)
-			return err
+			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_slack_installs SET bot_credential_id=?, bot_scope=? WHERE id=?`,
+				next.CredentialID, next.Scope.String(), installID); err != nil {
+				return err
+			}
+			return tx.stageAudit(ctx, audit.Ref{})
 		}
 		for _, stmt := range []struct {
 			q    string
@@ -89,7 +94,7 @@ WHERE workspace_id=? AND user_id=? AND principal_kind='service_credential' AND s
 				return err
 			}
 		}
-		return nil
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 	if err != nil {
 		return nil, err
