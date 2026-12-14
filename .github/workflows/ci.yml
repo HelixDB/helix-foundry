@@ -40,6 +40,62 @@ jobs:
       # One worker per vCPU: Vitest's default leaves one idle, which is half
       # of a 2-vCPU runner.
       - run: pnpm test --maxWorkers=100%
+      # foundry refuses every draft, load and question of an ontology agent
+      # that speaks another agent contract, so a change to local/compose.yaml
+      # checks the pair it pins: its agent must speak the contract its foundry
+      # was built with, the VERSION at the foundry image's
+      # org.opencontainers.image.revision. The agent is asked over gRPC
+      # (cmd/foundry's TestPinnedAgentContract): its images carry no label
+      # naming it. Here, in the required check, so a wrong pair can't merge;
+      # a push that starts a branch leaves it to the branch's pull request.
+      # foundry-image.yml checks a release's agent before publishing.
+      - name: Choose the pinned pair to check
+        id: pair
+        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          # A base that can't be fetched (a force push's) counts as changed.
+          if git fetch -q --depth=1 origin "$BASE" && git diff --quiet FETCH_HEAD HEAD -- local/compose.yaml; then
+            echo "local/compose.yaml is unchanged: nothing to check"
+            exit 0
+          fi
+          pin() { sed -n "s/^  $1: &$1-image \${[A-Z_]*:-\(.*\)}$/\1/p" local/compose.yaml; }
+          agent=$(pin agent)
+          foundry=$(pin foundry)
+          [[ -n "$agent" && -n "$foundry" ]] || { echo "No foundry or ontology agent pin found in local/compose.yaml" >&2; exit 1; }
+          docker pull -q "$foundry" >/dev/null
+          revision=$(docker image inspect "$foundry" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "$foundry has no org.opencontainers.image.revision label naming its commit" >&2; exit 1; }
+          git fetch -q --depth=1 origin "$revision"
+          want=$(git show "$revision:backend/pb/proto/ontology_agent/v1/schema/VERSION" | cut -d' ' -f1)
+          [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No agent contract found at $revision" >&2; exit 1; }
+          echo "$agent must speak contract $want, that of $foundry (built from $revision)"
+          { echo "agent=$agent"; echo "want=$want"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: steps.pair.outputs.agent != ''
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Ask the pinned agent its contract
+        if: steps.pair.outputs.agent != ''
+        working-directory: backend
+        env:
+          AGENT: ${{ steps.pair.outputs.agent }}
+          FOUNDRY_AGENT_CONTRACT: ${{ steps.pair.outputs.want }}
+          FOUNDRY_AGENT_CONTRACT_ADDR: 127.0.0.1:50061
+        run: |
+          set -euo pipefail
+          docker run -d --name agent --network host "$AGENT" serve --addr "$FOUNDRY_AGENT_CONTRACT_ADDR" --files-root /tmp
+          healthy() { docker exec agent ontology-agent health --addr "$FOUNDRY_AGENT_CONTRACT_ADDR" >/dev/null 2>&1; }
+          for _ in $(seq 60); do
+            healthy && break
+            sleep 2
+          done
+          healthy || { docker logs agent; exit 1; }
+          go test -count=1 -run '^TestPinnedAgentContract$' -v ./cmd/foundry/
+          docker rm -f agent
   # The suite runs serially within one server set (playwright.config.ts: the
   # mock WFE holds one shared state), so it is split across machines instead:
   # each shard starts its own mock and app servers.

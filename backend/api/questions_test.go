@@ -31,6 +31,27 @@ type questionStore struct {
 	// spend is what SumFoundryQuestionSpend answers; spendSince what it was asked.
 	spend      foundrymodel.FoundryQuestionSpend
 	spendSince []string
+	// ratings are by question ID and user ID.
+	ratings map[[2]string]foundrymodel.FoundryQuestionRating
+}
+
+func (s *questionStore) RateFoundryQuestion(_ context.Context, r foundrymodel.FoundryQuestionRating) (foundrymodel.FoundryQuestionRating, error) {
+	if s.ratings == nil {
+		s.ratings = map[[2]string]foundrymodel.FoundryQuestionRating{}
+	}
+	r.RatedAt = time.Now()
+	s.ratings[[2]string{r.QuestionID, r.UserID}] = r
+	return r, nil
+}
+
+func (s *questionStore) ListFoundryQuestionRatings(_ context.Context, userID string, questionIDs []string) (map[string]foundrymodel.FoundryQuestionRating, error) {
+	out := map[string]foundrymodel.FoundryQuestionRating{}
+	for _, id := range questionIDs {
+		if r, ok := s.ratings[[2]string{id, userID}]; ok {
+			out[id] = r
+		}
+	}
+	return out, nil
 }
 
 func (s *questionStore) SumFoundryQuestionSpend(_ context.Context, workspaceID string, since time.Time) (foundrymodel.FoundryQuestionSpend, error) {
@@ -488,6 +509,107 @@ func TestFoundryQuestionReads(t *testing.T) {
 		}
 		if _, err := cancel(""); status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("no id: %v", err)
+		}
+	})
+}
+
+func TestRateFoundryQuestion(t *testing.T) {
+	s, store := questionService(t)
+	ctx := ports.WithActor(context.Background(), person)
+	asked, err := ask(s, "c1", "How many customers?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := asked.GetQuestion().GetId()
+	if asked.GetQuestion().GetMyRating() != nil {
+		t.Fatalf("a new question is rated: %+v", asked.GetQuestion().GetMyRating())
+	}
+	rate := func(ctx context.Context, id string, rating int32, note string) (*foundryv1.FoundryQuestionResponse, error) {
+		return s.RateFoundryQuestion(ctx, &foundryv1.RateFoundryQuestionRequest{
+			WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id, Rating: rating, Note: note,
+		})
+	}
+
+	t.Run("refuses a question that hasn't been answered", func(t *testing.T) {
+		for _, st := range []foundrymodel.FoundryQuestionStatus{foundrymodel.FoundryQuestionQueued, foundrymodel.FoundryQuestionRunning,
+			foundrymodel.FoundryQuestionFailed, foundrymodel.FoundryQuestionCancelled} {
+			store.questions[0].Status = st
+			if _, err := rate(ctx, id, 4, ""); status.Code(err) != codes.FailedPrecondition {
+				t.Errorf("%s: %v", st, err)
+			}
+		}
+		if len(store.ratings) != 0 {
+			t.Fatalf("stored %v", store.ratings)
+		}
+	})
+
+	t.Run("refuses a rating out of range, a long note and a caller who is no person", func(t *testing.T) {
+		store.questions[0].Status = foundrymodel.FoundryQuestionAnswered
+		for _, n := range []int32{0, 6, -1} {
+			if _, err := rate(ctx, id, n, ""); status.Code(err) != codes.InvalidArgument {
+				t.Errorf("rating %d: %v", n, err)
+			}
+		}
+		if _, err := rate(ctx, id, 3, strings.Repeat("é", maxRatingNoteChars+1)); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("long note: %v", err)
+		}
+		if _, err := rate(ctx, id, 3, string([]byte{0xff})); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("invalid UTF-8: %v", err)
+		}
+		key := ports.WithActor(context.Background(), ports.Actor{Source: ports.SourceMCP, ServiceCredentialID: "key-1"})
+		if _, err := rate(key, id, 3, ""); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("a service key: %v", err)
+		}
+		if _, err := rate(ctx, "nope", 3, ""); status.Code(err) != codes.NotFound {
+			t.Errorf("unknown: %v", err)
+		}
+		if _, err := rate(ctx, "", 3, ""); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("no id: %v", err)
+		}
+		if _, err := s.RateFoundryQuestion(ctx, &foundryv1.RateFoundryQuestionRequest{
+			WorkspaceId: "ws-2", OntologyId: "ont-2", Id: id, Rating: 3,
+		}); status.Code(err) != codes.NotFound {
+			t.Errorf("another ontology: %v", err)
+		}
+		if len(store.ratings) != 0 {
+			t.Fatalf("stored %v", store.ratings)
+		}
+	})
+
+	t.Run("stores the caller's rating, replaces it, and returns it on get and list", func(t *testing.T) {
+		store.questions[0].Status = foundrymodel.FoundryQuestionAnswered
+		got, err := rate(ctx, id, 2, "  The total was wrong.  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := got.GetQuestion().GetMyRating(); r.GetRating() != 2 || r.GetNote() != "The total was wrong." || r.GetRatedAt() == nil ||
+			got.GetQuestion().GetId() != id {
+			t.Fatalf("rated = %+v", got.GetQuestion())
+		}
+		if _, err := rate(ctx, id, 5, ""); err != nil {
+			t.Fatal(err)
+		}
+		one, err := s.GetFoundryQuestion(ctx, &foundryv1.GetFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		if err != nil || one.GetQuestion().GetMyRating().GetRating() != 5 || one.GetQuestion().GetMyRating().GetNote() != "" {
+			t.Fatalf("get = (%+v, %v)", one, err)
+		}
+		list, err := s.ListFoundryQuestions(ctx, &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || len(list.GetQuestions()) != 1 || list.GetQuestions()[0].GetMyRating().GetRating() != 5 {
+			t.Fatalf("list = (%+v, %v)", list, err)
+		}
+		// Another person sees only their own rating, none here.
+		other := ports.WithActor(context.Background(), ports.Actor{Source: ports.SourceUser, UserID: "user-2"})
+		theirs, err := s.GetFoundryQuestion(other, &foundryv1.GetFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		if err != nil || theirs.GetQuestion().GetMyRating() != nil {
+			t.Fatalf("another person's get = (%+v, %v)", theirs, err)
+		}
+		// A cannot_answer question is an answer too.
+		store.questions[0].Status = foundrymodel.FoundryQuestionCannotAnswer
+		if got, err := rate(other, id, 1, "It could have answered."); err != nil || got.GetQuestion().GetMyRating().GetRating() != 1 {
+			t.Fatalf("cannot_answer = (%+v, %v)", got, err)
+		}
+		if len(store.ratings) != 2 {
+			t.Fatalf("ratings = %v, want one per person", store.ratings)
 		}
 	})
 }

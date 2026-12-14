@@ -709,6 +709,61 @@ describe("mock questions", () => {
     ]);
   });
 
+  it("rates an answer: one grade a person, replaced, checked as the backend checks it", async () => {
+    const { load } = await loaded();
+    Object.assign(config, { askStepMs: 60_000 });
+    const q = (await ask({ loadId: load })).body.question;
+    const rate = (body: unknown, userId?: string, id = q.id) =>
+      call("POST", `${Q}/${id}:rate`, body, userId);
+    // A question still running has no answer to rate.
+    expect(refusal(await rate({ rating: 4 }))).toEqual([
+      400,
+      "only an answer can be rated: the question hasn't been answered",
+    ]);
+    Object.assign(config, { askStepMs: 1 });
+    later(3_600_000);
+    for (const rating of [0, 6, 2.5, undefined])
+      expect(refusal(await rate({ rating }))).toEqual([
+        400,
+        `a rating is 1 to 5, not ${rating ?? 0}`,
+      ]);
+    expect(refusal(await rate({ rating: 3, note: "x".repeat(2001) }))).toEqual([
+      400,
+      "note is at most 2000 characters",
+    ]);
+    expect((await rate({ rating: 3 }, undefined, "q_missing")).status).toBe(
+      404,
+    );
+    // Each person's own, the note trimmed; a new one replaces it.
+    const rated = (await rate({ rating: 4, note: "  close  " })).body.question;
+    expect(rated.myRating).toEqual({
+      rating: 4,
+      note: "close",
+      ratedAt: expect.any(String),
+    });
+    expect(
+      (await rate({ rating: 2, note: "" })).body.question.myRating,
+    ).toMatchObject({ rating: 2, note: "" });
+    expect(
+      (await call("GET", `${Q}/${q.id}`)).body.question.myRating,
+    ).toMatchObject({ rating: 2 });
+    expect(
+      (await call("GET", Q)).body.questions.find((x: any) => x.id === q.id)
+        .myRating,
+    ).toMatchObject({ rating: 2 });
+    expect(
+      (await call("GET", `${Q}/${q.id}`, undefined, "usr_alan")).body.question
+        .myRating,
+    ).toBeNull();
+    // A cannot_answer is an answer too.
+    Object.assign(config, { askStepMs: 10, askOutcome: "cannot_answer" });
+    const cannot = (await ask({ loadId: load })).body.question;
+    later(10_000);
+    expect(
+      (await rate({ rating: 5 }, "usr_alan", cannot.id)).body.question.myRating,
+    ).toMatchObject({ rating: 5 });
+  });
+
   it("refuses past 30 questions an hour", async () => {
     const { load } = await loaded();
     Object.assign(config, { askStepMs: 1 });

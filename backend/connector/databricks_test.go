@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -643,7 +644,7 @@ func TestDatabricksDiscover(t *testing.T) {
 		orders := findTable(t, d, "main.sales.orders")
 		if !slices.Equal(orders.PrimaryKey, []string{"id"}) || len(orders.ForeignKeys) != 1 ||
 			orders.ForeignKeys[0] != (ForeignKey{Column: "customer_id", ReferencedTable: "main.sales.customers", ReferencedColumn: "id"}) ||
-			orders.Columns[2] != (Column{Name: "total", Type: "DECIMAL(10,2)", Nullable: true}) {
+			!reflect.DeepEqual(orders.Columns[2], Column{Name: "total", Type: "DECIMAL(10,2)", Nullable: true}) {
 			t.Fatalf("orders = %+v", orders)
 		}
 		if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "3 tables have no cursor column") {

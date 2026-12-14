@@ -95,7 +95,7 @@ func TestResolve(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Source != SourceDefault || got.Key.Reveal() != sentinel || got.ConfigID != "" || got.Label() != "Claude" {
+		if got.Source != SourceHelix || got.Key.Reveal() != sentinel || got.ConfigID != "" || got.Label() != "Claude" {
 			t.Fatalf("Resolve() = %+v", got)
 		}
 		if got.Settings.Models.Draft.Name != "claude-opus-5-5" || got.Settings.Models.Extract.Name != "claude-haiku-5-5" {
@@ -121,7 +121,7 @@ func TestResolve(t *testing.T) {
 			t.Fatalf("reasoning: ask %v, draft %v", got.Report.Reasoning(RoleAsk), got.Report.Reasoning(RoleDraft))
 		}
 		other, err := r.Resolve(ctx, "ws-2")
-		if err != nil || other.Source != SourceDefault {
+		if err != nil || other.Source != SourceHelix {
 			t.Fatalf("another workspace = %+v, %v", other, err)
 		}
 	})
@@ -291,7 +291,7 @@ func TestResolve(t *testing.T) {
 			!strings.Contains(copy.Message, "Settings › AI models") {
 			t.Fatalf("ResolveFailure(ErrProRequired) = %+v", copy)
 		}
-		if got, err := r.Resolve(ctx, "ws-2"); err != nil || got.Source != SourceDefault || free.reads != 1 {
+		if got, err := r.Resolve(ctx, "ws-2"); err != nil || got.Source != SourceHelix || free.reads != 1 {
 			t.Fatalf("Helix's Claude = %+v, %v after %d plan reads", got, err, free.reads)
 		}
 		for name, plans := range map[string]*Plans{"no plans sold": NewPlans(nil), "no plans": nil} {

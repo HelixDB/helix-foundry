@@ -22,6 +22,8 @@ export class FakeFoundry {
   overtime = new Set<string>();
   /** A revoked helper's token is refused everywhere. */
   revoked = false;
+  /** How the next hellos are refused, in order ([status, code]): Foundry restarting, say. */
+  helloRefusals: [number, string][] = [];
 
   constructor() {
     this.server = createServer(async (req, res) => {
@@ -50,8 +52,12 @@ export class FakeFoundry {
       }
       if (auth !== "Bearer hxh_token" || this.revoked)
         return refuse(401, "unauthenticated");
-      if (path === "/agent-host/hello")
-        return send(200, { host_id: "host-1", name: "Ada's Mac" });
+      if (path === "/agent-host/hello") {
+        const refusal = this.helloRefusals.shift();
+        return refusal
+          ? refuse(...refusal)
+          : send(200, { host_id: "host-1", name: "Ada's Mac" });
+      }
       if (path === "/agent-host/claim") {
         const turn = this.queue.shift();
         if (turn) return send(200, { turn });

@@ -117,10 +117,7 @@ spec:
               value: {{ printf "%s@tcp(%s:%v)/%s?parseTime=true&multiStatements=true&tls=%s" .username .host .port .database .tls | quote }}
             {{- end }}
             # AWS S3 itself, as the pod's IAM role (EKS Pod Identity): no
-            # endpoint and no keys override the image's local defaults.
-            - { name: HELIX_LOCAL__S3__ENDPOINT, value: "" }
-            - { name: HELIX_LOCAL__S3__ACCESS_KEY_ID, value: "" }
-            - { name: HELIX_LOCAL__S3__SECRET_ACCESS_KEY, value: "" }
+            # endpoint and no keys.
             - { name: HELIX_FOUNDRY__SYNC__DATA_BUCKET, value: {{ .Values.storage.s3.bucket | quote }} }
             # Nothing talks to Helix: Slack goes through Helix's relay.
             - { name: HELIX_FOUNDRY__SLACK__ENABLED, value: "false" }
@@ -128,7 +125,18 @@ spec:
             - name: HELIX_DB_DSN
               value: helix@tcp({{ $fullname }}-mysql:3306)/helix?parseTime=true&multiStatements=true
             - { name: HELIX_LOCAL__SECRETS_DIR, value: /secrets }
+            # The pod's store; its secret key is the secrets volume's.
+            - { name: HELIX_LOCAL__S3__ENDPOINT, value: "http://localhost:8333" }
+            - { name: HELIX_LOCAL__S3__ACCESS_KEY_ID, value: foundry }
             {{- end }}
+            # What one load or draft unpacks into /work, and what the
+            # snapshot caches keep there between them: persistence.work holds
+            # the 7 attempts at once times agentWork.maxJobBytes, plus
+            # agentWork.keepBytes for each of the two caches.
+            - { name: HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
+            - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }
             - { name: HELIX_FOUNDRY__AI__DEFAULT__PROVIDER, value: {{ .Values.ai.provider | quote }} }
             {{- if .Values.ai.baseUrl }}
             - { name: HELIX_FOUNDRY__AI__DEFAULT__BASE_URL, value: {{ .Values.ai.baseUrl | quote }} }
@@ -161,8 +169,11 @@ spec:
             - serve
             - --files-root
             - /work
+            # One turn for each draft (foundry.ontology.concurrency, 2) and
+            # load (foundry.graph.concurrency, 3) at once, and two more for a
+            # revision and an enrichment measure, as in local/compose.yaml.
             - --max-concurrent-turns
-            - "2"
+            - "8"
             - --max-concurrent-reads
             - "8"
             - --max-concurrent-asks
@@ -174,6 +185,10 @@ spec:
             - "4"
             - --max-concurrent-probes
             - "1"
+            # Calls in flight to one model, shared by every load, draft and
+            # question: loads at once times the documents each reads at once.
+            - --max-model-calls
+            - "36"
           resources: {{- toYaml .Values.resources.ontologyAgent | nindent 12 }}
           volumeMounts:
             - { name: work, mountPath: /work, readOnly: true }

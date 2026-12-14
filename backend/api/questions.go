@@ -31,6 +31,8 @@ const (
 	foundryQuestionPageSize = 50
 	// foundryQuestionEventsPage is how many events one poll returns.
 	foundryQuestionEventsPage = 200
+	// maxRatingNoteChars bounds a rating's note, in characters.
+	maxRatingNoteChars = 2000
 )
 
 // AskFoundryQuestion queues a question of one of the ontology's loads; the
@@ -279,6 +281,9 @@ func (s *Service) ListFoundryQuestions(ctx context.Context, req *foundryv1.ListF
 		listed.Result = ontologyagent.WithoutOutputs(q.Result)
 		resp.Questions = append(resp.Questions, foundryQuestionToProto(&listed))
 	}
+	if err := s.withMyRatings(ctx, resp.Questions); err != nil {
+		return nil, err
+	}
 	return resp, nil
 }
 
@@ -335,6 +340,70 @@ func (s *Service) CancelFoundryQuestion(ctx context.Context, req *foundryv1.Canc
 		return nil, status.Errorf(codes.Internal, "cancel question: %v", err)
 	}
 	return &foundryv1.FoundryQuestionResponse{Question: foundryQuestionToProto(q)}, nil
+}
+
+// RateFoundryQuestion stores the caller's grade of an answered or
+// cannot_answer question they may see, 1 to 5 with an optional note,
+// replacing the one they gave it before, and returns the question with it.
+// Only a person rates: a call with no user (a service key) is refused.
+func (s *Service) RateFoundryQuestion(ctx context.Context, req *foundryv1.RateFoundryQuestionRequest) (*foundryv1.FoundryQuestionResponse, error) {
+	grade, err := foundrymodel.NewQuestionGrade(req.GetRating())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	note := strings.TrimSpace(req.GetNote())
+	if !utf8.ValidString(note) || utf8.RuneCountInString(note) > maxRatingNoteChars {
+		return nil, status.Errorf(codes.InvalidArgument, "note is at most %d characters", maxRatingNoteChars)
+	}
+	userID := actor(ctx).UserID
+	if userID == "" {
+		return nil, status.Error(codes.InvalidArgument, "only a person can rate an answer")
+	}
+	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
+	if err != nil {
+		return nil, err
+	}
+	q, err := s.foundryQuestion(ctx, o.ID, req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if !q.Status.Rateable() {
+		return nil, status.Error(codes.FailedPrecondition, "only an answer can be rated: the question hasn't been answered")
+	}
+	rated, err := s.deps.DB.RateFoundryQuestion(ctx, foundrymodel.FoundryQuestionRating{QuestionID: q.ID, UserID: userID, Grade: grade, Note: note})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "rate question: %v", err)
+	}
+	out := foundryQuestionToProto(q)
+	out.MyRating = ratingToProto(rated)
+	return &foundryv1.FoundryQuestionResponse{Question: out}, nil
+}
+
+// withMyRatings adds the caller's own ratings to questions, when the caller
+// is a person.
+func (s *Service) withMyRatings(ctx context.Context, questions []*foundryv1.FoundryQuestion) error {
+	userID := actor(ctx).UserID
+	if userID == "" || len(questions) == 0 {
+		return nil
+	}
+	ids := make([]string, len(questions))
+	for i, q := range questions {
+		ids[i] = q.GetId()
+	}
+	ratings, err := s.deps.DB.ListFoundryQuestionRatings(ctx, userID, ids)
+	if err != nil {
+		return status.Errorf(codes.Internal, "list ratings: %v", err)
+	}
+	for _, q := range questions {
+		if r, ok := ratings[q.GetId()]; ok {
+			q.MyRating = ratingToProto(r)
+		}
+	}
+	return nil
+}
+
+func ratingToProto(r foundrymodel.FoundryQuestionRating) *foundryv1.FoundryQuestionRating {
+	return &foundryv1.FoundryQuestionRating{Rating: r.Grade.Int(), Note: r.Note, RatedAt: timestamppb.New(r.RatedAt)}
 }
 
 func (s *Service) foundryQuestion(ctx context.Context, ontologyID, id string) (*foundrymodel.FoundryQuestion, error) {
@@ -426,7 +495,11 @@ func (s *Service) foundryQuestionResponse(ctx context.Context, ontologyID, id st
 	if err != nil {
 		return nil, err
 	}
-	return &foundryv1.FoundryQuestionResponse{Question: foundryQuestionToProto(q)}, nil
+	out := foundryQuestionToProto(q)
+	if err := s.withMyRatings(ctx, []*foundryv1.FoundryQuestion{out}); err != nil {
+		return nil, err
+	}
+	return &foundryv1.FoundryQuestionResponse{Question: out}, nil
 }
 
 func foundryQuestionToProto(q *foundrymodel.FoundryQuestion) *foundryv1.FoundryQuestion {

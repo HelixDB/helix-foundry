@@ -1,0 +1,48 @@
+{
+  "about": "What an Azure OpenAI endpoint field makes of each URL Azure's portals show: the resource's endpoint as the agent calls it and the deployment its path names, or why it can't be one. Read by backend/ai (parseAzure) and the site's tests (azureTarget), so both sides take the same URLs; the ontology agent's models.rs check sees only the endpoint they send.",
+  "vectors": [
+    { "input": "https://acme.openai.azure.com", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "https://Acme.openai.azure.com/", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "HTTPS://ACME.OPENAI.AZURE.COM", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "  https://acme.openai.azure.com/openai/v1/  ", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "https://acme.openai.azure.com/openai", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "acme.openai.azure.com", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "https://acme.openai.azure.com:443/", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "https://acme.openai.azure.com/#keys", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    {
+      "input": "https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview",
+      "endpoint": "https://acme.openai.azure.com/openai/v1",
+      "deployment": "gpt-4o"
+    },
+    {
+      "input": "https://acme.cognitiveservices.azure.com/openai/deployments/o4-mini/chat/completions?api-version=2025-01-01-preview",
+      "endpoint": "https://acme.cognitiveservices.azure.com/openai/v1",
+      "deployment": "o4-mini"
+    },
+    {
+      "input": "https://acme.openai.azure.com/openai/deployments/prod.gpt_4-1/completions",
+      "endpoint": "https://acme.openai.azure.com/openai/v1",
+      "deployment": "prod.gpt_4-1"
+    },
+    { "input": "https://acme.openai.azure.com/openai/deployments/", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "https://acme.openai.azure.com/openai/deployments/gpt%204o/chat", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "https://acme.openai.azure.com/openai/responses?api-version=2025-04-01-preview", "endpoint": "https://acme.openai.azure.com/openai/v1" },
+    { "input": "https://acme.services.ai.azure.com/models", "endpoint": "https://acme.services.ai.azure.com/openai/v1" },
+    { "input": "https://acme.services.ai.azure.com/api/projects/sales", "endpoint": "https://acme.services.ai.azure.com/openai/v1" },
+    { "input": "", "refusal": "shape" },
+    { "input": "not a url", "refusal": "shape" },
+    { "input": "http://acme.openai.azure.com", "refusal": "shape" },
+    { "input": "ftp://acme.openai.azure.com", "refusal": "shape" },
+    { "input": "https://acme.openai.azure.com:8443", "refusal": "shape" },
+    { "input": "https://me:secret@acme.openai.azure.com", "refusal": "shape" },
+    { "input": "https://acme-apim.azure-api.net/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview", "refusal": "gateway" },
+    { "input": "https://phi-4-xyz.eastus2.models.ai.azure.com", "refusal": "serverless" },
+    { "input": "https://scoring.eastus.inference.ml.azure.com/score", "refusal": "serverless" },
+    { "input": "https://acme.openai.azure.us", "refusal": "sovereign" },
+    { "input": "https://acme.openai.azure.cn/openai/v1", "refusal": "sovereign" },
+    { "input": "https://openai.azure.com", "refusal": "other" },
+    { "input": "https://openai.azure.com.evil.example", "refusal": "other" },
+    { "input": "https://api.openai.com/v1", "refusal": "other" },
+    { "input": "https://20.0.0.1", "refusal": "other" }
+  ]
+}

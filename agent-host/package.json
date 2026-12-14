@@ -1,8 +1,13 @@
 {
   "name": "@helixdb/foundry-agent-host",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Runs a local Helix Foundry install's Assistant on the Claude Code or Codex subscription you are signed in to on this computer.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HelixDB/helix-foundry.git",
+    "directory": "agent-host"
+  },
   "type": "module",
   "bin": {
     "foundry-agent-host": "dist/cli.js"

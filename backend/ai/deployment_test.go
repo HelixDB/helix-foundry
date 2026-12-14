@@ -2,12 +2,15 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/config"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 )
 
 // fmtAll prints v every way fmt can.
@@ -40,8 +43,9 @@ func TestNewDeployment(t *testing.T) {
 		}
 	})
 
-	// A default is checked as an owner's save would be, at start, so a bad
-	// one fails the boot rather than every run.
+	// A default is checked as an owner's save would be, at start: hosted, a
+	// bad one fails the boot rather than every run; a local install starts
+	// with none, saying why (Problem), and its owner chooses one.
 	bedrock, _ := Suggested(KindBedrock)
 	profile := bedrock.Ask.Name
 	for name, tc := range map[string]struct {
@@ -56,32 +60,39 @@ func TestNewDeployment(t *testing.T) {
 		"a model name with a space":   {func(c *config.Config) { c.Foundry.AI.Default.Models.Draft = "claude opus" }, "models.draft.name"},
 		"no default in cloud":         {func(c *config.Config) { c.Foundry.AI.Default = config.AIDefault{} }, "required in cloud"},
 		"an over-long key":            {func(c *config.Config) { c.Foundry.AI.Default.APIKey = strings.Repeat("k", MaxKeyBytes+1) }, "longer than"},
-		"a keyed Ollama locally":      {local(config.AIDefault{Provider: "ollama", APIKey: "sk", BaseURL: "http://127.0.0.1:11434", Models: models("qwen3:32b")}, true), "takes no key"},
-		"a keyless Claude locally":    {local(config.AIDefault{Provider: "anthropic", Models: models("claude-opus-5-5")}, true), "api_key is required"},
-		"a keyless OpenAI locally":    {local(config.AIDefault{Provider: "openai", Models: models("gpt-6.1-sol")}, true), "api_key is required"},
+		"a keyed Ollama locally":      {local(config.AIDefault{Provider: "ollama", APIKey: "sk", BaseURL: "http://127.0.0.1:11434", Models: models("qwen3:32b")}, true), "FOUNDRY_AI_API_KEY: ollama takes no key"},
+		"a keyless Claude locally":    {local(config.AIDefault{Provider: "anthropic", Models: models("claude-opus-5-5")}, true), "FOUNDRY_AI_API_KEY is required"},
+		"a keyless OpenAI locally":    {local(config.AIDefault{Provider: "openai", Models: models("gpt-6.1-sol")}, true), "FOUNDRY_AI_API_KEY is required"},
 		"an unpriced OpenAI locally":  {local(config.AIDefault{Provider: "openai", APIKey: "sk-proj-x", Models: models("gpt-next")}, true), "no price for this openai model"},
-		"an Azure default off Azure":  {local(config.AIDefault{Provider: "azure_openai", APIKey: "k", Endpoint: "https://llm.example.com", Models: models("gpt-6.1-sol")}, true), "provider.endpoint"},
-		"an endpoint for OpenAI":      {local(config.AIDefault{Provider: "openai", APIKey: "k", Endpoint: "https://acme.openai.azure.com", Models: models("gpt-6.1-sol")}, true), "endpoint is not used by openai"},
-		"a keyless Bedrock locally":   {local(config.AIDefault{Provider: "bedrock", Region: "us-east-1", Models: models(profile)}, true), "api_key is required"},
-		"a Bedrock default anywhere":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Models: models(profile)}, true), "provider.region"},
-		"a Bedrock region as a host":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "bedrock-runtime.us-east-1.amazonaws.com", Models: models(profile)}, true), "provider.region"},
+		"an Azure default off Azure":  {local(config.AIDefault{Provider: "azure_openai", APIKey: "k", Endpoint: "https://llm.example.com", Models: models("gpt-6.1-sol")}, true), "FOUNDRY_AI_ENDPOINT must be an Azure OpenAI endpoint"},
+		"an endpoint for OpenAI":      {local(config.AIDefault{Provider: "openai", APIKey: "k", Endpoint: "https://acme.openai.azure.com", Models: models("gpt-6.1-sol")}, true), "FOUNDRY_AI_ENDPOINT is not used by openai"},
+		"a keyless Bedrock locally":   {local(config.AIDefault{Provider: "bedrock", Region: "us-east-1", Models: models(profile)}, true), "FOUNDRY_AI_API_KEY is required"},
+		"a Bedrock default anywhere":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Models: models(profile)}, true), "FOUNDRY_AI_REGION must be an AWS region"},
+		"a Bedrock region as a host":  {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "bedrock-runtime.us-east-1.amazonaws.com", Models: models(profile)}, true), "FOUNDRY_AI_REGION must be"},
 		"an unpriced Bedrock model":   {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "us-east-1", Models: models("us.anthropic.claude-next")}, true), "no price for this bedrock model"},
-		"a base URL for Bedrock":      {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "us-east-1", BaseURL: "https://bedrock.example.com", Models: models(profile)}, true), "base_url is not used by bedrock"},
+		"a base URL for Bedrock":      {local(config.AIDefault{Provider: "bedrock", APIKey: "ABSK-k", Region: "us-east-1", BaseURL: "https://bedrock.example.com", Models: models(profile)}, true), "FOUNDRY_AI_BASE_URL is not used by bedrock"},
 		"a session's Bedrock key":     {local(config.AIDefault{Provider: "bedrock", APIKey: "bedrock-api-key-" + strings.Repeat("Ym", 600), Region: "us-east-1", Models: models(profile)}, true), "use a long-term Bedrock API key"},
 		"a region for Claude":         {func(c *config.Config) { c.Foundry.AI.Default.Region = "us-east-1" }, "region is not used by anthropic"},
 		"a Cohere default":            {local(config.AIDefault{Provider: "cohere", APIKey: "co-k", Models: models("command-a-03-2025")}, true), "cohere can't be a default"},
-		"http without private hosts":  {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1", Models: models("m")}, false), "provider.base_url"},
-		"an unknown API for a server": {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "https://llm.example.com/v1", API: "messages", Models: models("m")}, true), "provider.api"},
+		"http without private hosts":  {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1", Models: models("m")}, false), "FOUNDRY_AI_BASE_URL must"},
+		"an unknown API for a server": {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "https://llm.example.com/v1", API: "messages", Models: models("m")}, true), "FOUNDRY_AI_API must be chat_completions or responses"},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			cfg := hostedConfig(sentinel)
 			tc.mutate(cfg)
-			_, err := NewDeployment(cfg)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("NewDeployment() = %v, want an error naming %q", err, tc.want)
+			d, err := NewDeployment(cfg)
+			why := ""
+			switch {
+			case err != nil:
+				why = err.Error()
+			case cfg.Host.Local && d.Default == nil && d.Current() == nil:
+				why = d.Problem
 			}
-			if err != nil && strings.Contains(err.Error(), sentinel) {
-				t.Fatalf("the error names the key: %v", err)
+			if !strings.Contains(why, tc.want) || (err == nil) != cfg.Host.Local {
+				t.Fatalf("NewDeployment() = %+v, %v; want a refusal naming %q, fatal only hosted", d, err, tc.want)
+			}
+			if strings.Contains(why, sentinel) {
+				t.Fatalf("the refusal names the key: %v", why)
 			}
 		})
 	}
@@ -113,8 +124,22 @@ func TestNewDeployment(t *testing.T) {
 			t.Fatalf("the OpenAI default = %+v, %v", d, err)
 		}
 		cfg.Foundry.AI.Default = config.AIDefault{Provider: "azure_openai", APIKey: "azure-key", Endpoint: "https://Acme.openai.azure.com/", Models: models("gpt-6-luna")}
-		if d, err = NewDeployment(&cfg); err != nil || d.Default.Settings.Provider != (AzureOpenAI{Endpoint: "https://acme.openai.azure.com/openai/v1"}) {
+		if d, err = NewDeployment(&cfg); err != nil || d.Default.Settings.Provider != (AzureOpenAI{Endpoint: "https://acme.openai.azure.com/openai/v1"}) ||
+			d.Default.Settings.Models.Draft != (Model{Name: "gpt-6-luna", Price: PriceTable{}}) || d.Problem != "" {
 			t.Fatalf("the Azure default = %+v, %v", d, err)
+		}
+		// A deployment named otherwise, from the portal's Target URI, is priced
+		// as the dearest OpenAI model: .env names no price, and the caps must
+		// never count it low.
+		cfg.Foundry.AI.Default = config.AIDefault{Provider: "azure_openai", APIKey: "azure-key",
+			Endpoint: "https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview",
+			Models:   config.AIModels{Draft: "gpt-4o", Ask: "gpt-6.1-sol", Extract: "gpt-4o-mini", Verify: "gpt-4o"}}
+		if d, err = NewDeployment(&cfg); err != nil || d.Default == nil {
+			t.Fatalf("the Azure default = %+v, %v", d, err)
+		}
+		if m := d.Default.Settings.Models; m.Draft != (Model{Name: "gpt-4o", Price: PriceTableAs{Model: "gpt-6-astra"}}) ||
+			m.Ask != (Model{Name: "gpt-6.1-sol", Price: PriceTable{}}) || m.Extract.Price != (PriceTableAs{Model: "gpt-6-astra"}) {
+			t.Fatalf("the Azure default's prices = %+v", m)
 		}
 		// Amazon Bedrock in the install's region, on an inference profile
 		// priced as its model, under the install's Bedrock API key.
@@ -170,7 +195,7 @@ func TestDetectedDefault(t *testing.T) {
 	}
 	// A workspace without a setting of its own runs on it.
 	r := &Resolver{DB: activeConfigs{}, Deployment: d}
-	if got, err := r.Resolve(context.Background(), "ws-1"); err != nil || got.Source != SourceDefault || got.Key.Reveal() != sentinel {
+	if got, err := r.Resolve(context.Background(), "ws-1"); err != nil || got.Source != SourceFound || got.Key.Reveal() != sentinel {
 		t.Fatalf("Resolve() = %+v, %v", got, err)
 	}
 	// One that doesn't check is none, as is none found.
@@ -205,4 +230,134 @@ func TestDetectedDefault(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// The dearest row prices an Azure default's other deployments, a tie
+// going to the first name; a kind with no rows has none.
+func TestDearest(t *testing.T) {
+	catalog, err := VendoredCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[Kind]string{KindAzureOpenAI: "gpt-6-astra", KindOpenAI: "gpt-6-astra", KindAnthropic: "claude-opus-4-8", KindCohere: ""} {
+		if got, ok := catalog.Dearest(kind); got.Model != want || ok != (want != "") {
+			t.Errorf("Dearest(%s) = %q, %v; want %q", kind, got.Model, ok, want)
+		}
+	}
+}
+
+// A local install's configured default runs with what testing it at start
+// found, once that test ends; before, and with a report that doesn't read,
+// untested.
+func TestCurrentReadsTheDefaultsTest(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Host.Local, cfg.Host.DefaultTest = true, &config.LiveAIReport{}
+	cfg.Foundry.AI.Default = config.AIDefault{Provider: "azure_openai", APIKey: "azure-key", Endpoint: "https://acme.openai.azure.com", Models: models("gpt-4o")}
+	d, err := NewDeployment(&cfg)
+	if err != nil || d.Current() == nil || len(d.Current().Report.Checks) != 0 {
+		t.Fatalf("untested: %+v, %v", d, err)
+	}
+	cfg.Host.DefaultTest.Store([]byte(`{"checks":[{"role":"draft","passed":true,"reasoning":false,"seconds":2,"max_output_tokens":16384}]}`))
+	r := Resolver{Deployment: d, DB: activeConfigs{}}
+	got, err := r.Resolve(context.Background(), "ws")
+	if err != nil || got.Source != SourceInstall || got.Turn().Draft.MaxOutputTokens != 16384 || got.Turn().Draft.Reasoning || !got.Turn().Verify.Reasoning {
+		t.Fatalf("tested: %+v, %v", got.Turn(), err)
+	}
+	// The configured default itself is never changed.
+	if len(d.Default.Report.Checks) != 0 {
+		t.Fatalf("Default = %+v", d.Default)
+	}
+	if d.Current().Failed != nil {
+		t.Fatalf("a passed test failed: %+v", d.Current().Failed)
+	}
+	// A failed check reaches the default's runs, whose failure copy quotes
+	// what the provider said.
+	cfg.Host.DefaultTest.Store([]byte(`{"checks":[{"role":"draft","passed":false,"reasoning":true,"seconds":1,"provider_message":"invalid api key"}],` +
+		`"failed":{"role":"draft","failure":"auth","provider_message":"invalid api key"}}`))
+	got, err = r.Resolve(context.Background(), "ws")
+	if want := (DefaultFailure{Role: "draft", Failure: ontologyagent.ModelAuth, ProviderMessage: "invalid api key"}); err != nil ||
+		got.Source != SourceInstall || got.Failed == nil || *got.Failed != want {
+		t.Fatalf("a failed test: %+v, %v", got.Failed, err)
+	}
+	cfg.Host.DefaultTest.Store([]byte(`not json`))
+	if len(d.Current().Report.Checks) != 0 {
+		t.Fatalf("an unreadable report = %+v", d.Current().Report)
+	}
+}
+
+// fakeProber answers a probe with result, or fails; it keeps what it was sent.
+type fakeProber struct {
+	result  string
+	err     error
+	request []byte
+	key     string
+}
+
+func (f *fakeProber) Probe(_ context.Context, request []byte, key ontologyagent.ModelKey) (json.RawMessage, error) {
+	f.request, f.key = request, key.Reveal()
+	return json.RawMessage(f.result), f.err
+}
+
+// Testing a local install's configured default at start runs its probe on
+// the install's key, and its runs then take what it found; a probe that
+// couldn't run leaves it untested.
+func TestTestDefault(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Host.Local, cfg.Host.DefaultTest = true, &config.LiveAIReport{}
+	cfg.Foundry.AI.Default = config.AIDefault{Provider: "azure_openai", APIKey: "azure-key", Endpoint: "https://acme.openai.azure.com", Models: models("gpt-4o")}
+	d, err := NewDeployment(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := `"usage":{"input":1,"cache_read":0,"cache_write":0,"output":1,"usd":0.001}`
+	passed := func(reasoning bool, most string) string {
+		return fmt.Sprintf(`{"passed":{"seconds":1,"reasoning":%v%s}}`, reasoning, most)
+	}
+	agent := &fakeProber{result: `{"checks":[` +
+		`{"role":"draft","outcome":` + passed(false, `,"max_output_tokens":16384`) + `},` +
+		`{"role":"ask","outcome":` + passed(false, "") + `},` +
+		`{"role":"extract","outcome":{"failed":{"failure":"rate_limited","detail":"tpm_too_low","provider_message":"Requests to the deployment exceed the token rate limit."}}},` +
+		`{"role":"verify","outcome":` + passed(true, "") + `},` +
+		`{"role":"title","outcome":` + passed(false, "") + `}],` +
+		`"ollama":{"digest":"sha256:ab","context_length":8192,"capabilities":[]},` + usage + `}`}
+	result, err := d.TestDefault(context.Background(), agent, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.key != "azure-key" || !strings.Contains(string(agent.request), `"max_wall_secs":60`) || !strings.Contains(string(agent.request), `"request_id":"default"`) {
+		t.Fatalf("sent %s with key %q", agent.request, agent.key)
+	}
+	if f := result.Failed(); f == nil || f.Role != ontologyagent.ProbeExtract || f.Detail != ontologyagent.ProbeTPMTooLow || f.ProviderMessage == "" {
+		t.Fatalf("result = %+v", result)
+	}
+	if stored := string(cfg.Host.DefaultTest.Load()); strings.Contains(stored, "sha256") || !strings.Contains(stored, `"provider_message":"Requests to the deployment exceed the token rate limit."`) {
+		t.Fatalf("stored %s", stored)
+	}
+	turn := d.Current().Report
+	if turn.MaxOutputTokens(RoleDraft) != 16384 || turn.Reasoning(RoleAsk) || !turn.Reasoning(RoleExtract) || !turn.Reasoning(RoleVerify) {
+		t.Fatalf("Current().Report = %+v", turn)
+	}
+	// The failed check is the default's too, for the settings page.
+	want := DefaultFailure{Role: "extract", Failure: "rate_limited", Detail: ontologyagent.ProbeTPMTooLow,
+		ProviderMessage: "Requests to the deployment exceed the token rate limit."}
+	if f := d.Current().Failed; f == nil || *f != want {
+		t.Fatalf("Current().Failed = %+v", f)
+	}
+
+	for name, tc := range map[string]struct {
+		d     *Deployment
+		agent *fakeProber
+	}{
+		"no configured default":        {&Deployment{Tested: &config.LiveAIReport{}}, &fakeProber{}},
+		"an agent that fails":          {d, &fakeProber{err: errors.New("unavailable")}},
+		"a result of another contract": {d, &fakeProber{result: `{"checks":[]}`}},
+	} {
+		before := tc.d.Tested.Load()
+		if _, err := tc.d.TestDefault(context.Background(), tc.agent, time.Minute); err == nil {
+			t.Errorf("%s: TestDefault passed", name)
+		}
+		if string(tc.d.Tested.Load()) != string(before) {
+			t.Errorf("%s: the report changed", name)
+		}
+	}
 }

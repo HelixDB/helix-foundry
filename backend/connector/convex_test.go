@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -340,14 +341,14 @@ func TestConvexDiscover(t *testing.T) {
 		{Name: "admin", Type: "boolean"}, {Name: "age", Type: "int64"}, {Name: "avatar", Type: "bytes", Nullable: true},
 		{Name: "extra", Type: "any", Nullable: true}, {Name: "name", Type: "string"}, {Name: "nickname", Type: "string", Nullable: true},
 		{Name: "score", Type: "float64"}, {Name: "tags", Type: "array"}}
-	if !slices.Equal(users.Columns, wantUsers) {
+	if !reflect.DeepEqual(users.Columns, wantUsers) {
 		t.Fatalf("users columns = %+v", users.Columns)
 	}
 	messages := findTable(t, d, "messages")
 	wantMessages := []Column{{Name: "_id", Type: "id"}, {Name: "_creationTime", Type: "float64"},
 		{Name: "author", Type: "id"}, {Name: "body", Type: "any"}, {Name: "ghost", Type: "id", Nullable: true},
 		{Name: "meta", Type: "object", Nullable: true}, {Name: "ratio", Type: "float64", Nullable: true}}
-	if !slices.Equal(messages.Columns, wantMessages) || messages.EstimatedRows != nil {
+	if !reflect.DeepEqual(messages.Columns, wantMessages) || messages.EstimatedRows != nil {
 		t.Fatalf("messages columns = %+v", messages.Columns)
 	}
 	// An id of a system table (_storage) is no foreign key.

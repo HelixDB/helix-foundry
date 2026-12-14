@@ -19,7 +19,7 @@ func TestFoundryRevisionQueue(t *testing.T) {
 			o := sampleOntology(t, db, id26("REV-WS"), "REV")
 			gen := &model.OntologyGeneration{ID: id26("REV-GEN"), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Input: model.OntologyGenerationInput{Tables: []model.OntologyGenerationTable{{ConnectorID: "c", Table: "items"}}, Revise: &model.OntologyRevision{ParentVersionID: id26("REV-PARENT"), DryRun: mode == "preview", Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}}}
 			require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, 1))
-			claimed, err := db.ClaimOntologyGeneration(ctx, "worker", time.Minute)
+			claimed, err := db.ClaimOntologyGeneration(ctx, "worker", time.Minute, model.OntologyRevisionLane)
 			require.NoError(t, err)
 			require.Equal(t, gen.ID, claimed.ID)
 			require.Equal(t, gen.Input, claimed.Input)
@@ -76,7 +76,7 @@ func TestFoundryRevisionQueue(t *testing.T) {
 		o := sampleOntology(t, db, id26("NOV-WS"), "NOV")
 		gen := &model.OntologyGeneration{ID: id26("NOV-GEN"), WorkspaceID: o.WorkspaceID, OntologyID: o.ID}
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, 1))
-		_, err := db.ClaimOntologyGeneration(ctx, "w", time.Minute)
+		_, err := db.ClaimOntologyGeneration(ctx, "w", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		require.Error(t, db.FinishOntologyGeneration(ctx, gen.ID, "w", model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded}))
 	})

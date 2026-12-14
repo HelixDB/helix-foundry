@@ -352,6 +352,9 @@ func TestReviseWorker(t *testing.T) {
 			if tc.retry && tc.called && strings.HasPrefix(tc.name, "graph") && got.Error != "the ontology agent could not finish the revision; Helix will retry" {
 				t.Fatalf("retry error %q", got.Error)
 			}
+			if (tc.name == "at capacity") != got.Uncounted {
+				t.Fatalf("only a busy agent gives its attempt back: %+v", got)
+			}
 			if tc.name == "queries paused" && got.Error != "queries for this database are paused; resume them to query it" {
 				t.Fatalf("the reason was lost: %q", got.Error)
 			}
