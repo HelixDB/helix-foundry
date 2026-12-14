@@ -53,8 +53,10 @@ test("an owner saves how answers read, and it is kept", async ({ page }) => {
   await expect(page.getByRole("radio", { name: "Detailed" })).toBeDisabled();
   await expect(page.getByLabel("Style note")).toBeDisabled();
   release();
-  await page.unroute("**/foundry/answer-settings");
+  // Once the save has answered: its handler continues the request, and an
+  // unroute before that falls the request back and fails its continue.
   await expect(page.getByText("Answer settings saved")).toBeVisible();
+  await page.unroute("**/foundry/answer-settings");
   await expect(page.getByRole("radio", { name: "Detailed" })).toBeEnabled();
   await expect(save).toBeDisabled();
   await expect(page.getByText(/Last changed on/)).toBeVisible();
