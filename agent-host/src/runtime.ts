@@ -4,7 +4,14 @@
 // Codex's codex.ts's.
 
 import type { Sessions } from "./config.ts";
-import type { Account, End, Runtime, Turn } from "./foundry.ts";
+import {
+  EFFORTS,
+  type Account,
+  type End,
+  type Model,
+  type Runtime,
+  type Turn,
+} from "./foundry.ts";
 
 /**
  * What a turn reports as it runs: the model's text, by step (its model
@@ -43,4 +50,43 @@ export function promptText(turn: Turn, resumed: boolean): string {
   return !resumed && turn.history
     ? `${turn.history}\n\n---\n\n${turn.prompt}`
     : turn.prompt;
+}
+
+/** The most models an account lists: Foundry keeps no more (agent.maxHostModels). */
+export const MAX_MODELS = 32;
+
+/**
+ * A CLI's models as Foundry keeps them (agent.ValidHostAccounts): ids of at
+ * most 128 printable ASCII bytes, each once, labels of at most 64 (else the
+ * id's), efforts Foundry's alone, low to high, at most one default, and at
+ * most MAX_MODELS. A row that can't be kept so is left out. Pure.
+ *
+ * @example
+ * offered([{ id: "opus", label: "Opus", efforts: ["high", "low"], default: true }, { id: "opus", label: "again", efforts: [] }]);
+ * // [{ id: "opus", label: "Opus", efforts: ["low", "high"], default: true }]
+ */
+export function offered(rows: Model[]): Model[] {
+  const printable = (s: string, max: number) =>
+    [...s]
+      .filter((c) => c >= " " && c <= "~")
+      .join("")
+      .trim()
+      .slice(0, max);
+  const out: Model[] = [];
+  for (const row of rows) {
+    const id = typeof row.id === "string" ? row.id : "";
+    if (
+      !id ||
+      id.length > 128 ||
+      printable(id, 128) !== id ||
+      out.some((m) => m.id === id)
+    )
+      continue;
+    const label = printable(String(row.label ?? ""), 64) || id.slice(0, 64);
+    const efforts = EFFORTS.filter((e) => row.efforts?.includes(e));
+    const first = row.default === true && !out.some((m) => m.default);
+    out.push({ id, label, efforts, ...(first && { default: true }) });
+    if (out.length === MAX_MODELS) break;
+  }
+  return out;
 }

@@ -6,9 +6,7 @@ import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
 
-import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
-
-import { claudeAccount, signedIn } from "./account.ts";
+import { claudeAccount, signedIn, type Started } from "./account.ts";
 import { cliEnv, type Query } from "./claude.ts";
 import { MIN_CODEX, atLeast, checkCodex, checkLocked } from "./codex.ts";
 import { configPath, loadPaired } from "./config.ts";
@@ -131,9 +129,9 @@ async function claudeChecks(
     });
     return { checks, account: unknown };
   }
-  let who: AccountInfo;
+  let started: Started;
   try {
-    who = await signedIn(claude, env, query);
+    started = await signedIn(claude, env, query);
   } catch (e) {
     checks.push({
       ok: false,
@@ -142,7 +140,8 @@ async function claudeChecks(
     });
     return { checks, account: unknown };
   }
-  const account = claudeAccount(who);
+  const who = started.account;
+  const account = claudeAccount(who, started.models);
   checks.push(
     account.state === "signed_in" && account.subscription
       ? {
