@@ -160,6 +160,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:true",
+      "klaviyo:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -194,6 +195,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:false",
+      "klaviyo:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1124,6 +1126,130 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks Klaviyo's key and settings, fills Placed Order and says which tables wait for what", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // Built here, so no scanner takes the fixture for a real key.
+    const key = (word = "") => "pk_" + word + "a".repeat(20) + "4f2a";
+    for (const apiKey of ["", "sk_" + "a".repeat(20), "pk_short", "pk_a b"])
+      expect(test({ klaviyo: { apiKey } }).message).toBe(
+        "enter a Klaviyo private API key (pk_…)",
+      );
+    const tomorrow = new Date(Date.now() + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    for (const historyStart of [
+      "2011-12-31",
+      "June 2022",
+      "2022-02-30",
+      tomorrow,
+    ])
+      expect(test({ klaviyo: { apiKey: key(), historyStart } })).toEqual({
+        status: 400,
+        message:
+          "the history start must be a date from 2012-01-01 to today, like 2022-06-01",
+      });
+    expect(
+      test({ klaviyo: { apiKey: key(), eventMetricIds: ["a b"] } }).message,
+    ).toBe('"a b" is not a Klaviyo metric id');
+    expect(
+      test({ klaviyo: { apiKey: key(), segmentIds: ["x/y"] } }).message,
+    ).toBe('"x/y" is not a Klaviyo segment id');
+    expect(
+      test({
+        klaviyo: {
+          apiKey: key(),
+          segmentIds: Array.from({ length: 101 }, (_, i) => `S${i}`),
+        },
+      }).message,
+    ).toBe("choose at most 100 segments");
+    expect(test({ klaviyo: { apiKey: key("bad") } })).toEqual({
+      status: 400,
+      message:
+        "Klaviyo rejected this private API key; check it and enter it again",
+    });
+    expect(
+      test({ klaviyo: { apiKey: key(), eventMetricIds: ["NOPE"] } }).message,
+    ).toBe("Klaviyo has no metric NOPE; choose metrics this account has");
+    expect(
+      test({ klaviyo: { apiKey: key(), segmentIds: ["NOPE"] } }).message,
+    ).toBe("Klaviyo has no segment NOPE; choose segments this account has");
+
+    const all = tested({
+      klaviyo: {
+        apiKey: ` ${key()}\n`,
+        historyStart: "2022-06-01",
+        segmentIds: ["Xv7PqL", " Hn2TzM", "Xv7PqL"],
+      },
+    });
+    expect(all.config).toEqual({
+      klaviyo: {
+        apiKey: "",
+        historyStart: "2022-06-01",
+        eventMetricIds: ["UZf8Rk"],
+        segmentIds: ["Hn2TzM", "Xv7PqL"],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: false,
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toMatchObject({
+      profiles: "id",
+      list_members: "list_id+profile_id",
+      campaign_message_stats: "campaign_message_id+send_channel",
+      flow_message_daily: "flow_message_id+send_channel+date",
+      metric_daily: "metric_id+date",
+    });
+    expect(links(all, "events")).toEqual([
+      "metric_id>metrics.id",
+      "profile_id>profiles.id",
+      "attributed_campaign_message_id>campaign_messages.id",
+      "attributed_flow_message_id>flow_messages.id",
+    ]);
+    expect(
+      tested({ klaviyo: { apiKey: key("noprofiles") } }).discovery.unavailable,
+    ).toEqual([
+      "profiles: the key lacks Read access to Profiles (profiles:read)",
+      "list_members: the key lacks Read access to Profiles (profiles:read)",
+      "segment_members: the key lacks Read access to Profiles (profiles:read)",
+    ]);
+    const unordered = tested({ klaviyo: { apiKey: key("noorders") } });
+    expect(unordered.discovery.unavailable).toEqual([
+      "segment_members: choose the segments whose members to read in the connection's settings",
+      "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+      "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+      "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+    ]);
+    expect(unordered.config.klaviyo.eventMetricIds).toEqual([]);
+
+    const back = new Date();
+    back.setUTCFullYear(back.getUTCFullYear() - 2);
+    const c = create({ klaviyo: { apiKey: key(), predictiveAnalytics: true } });
+    expect(c.secretHint).toBe("pk…4f2a");
+    expect(c.config).toEqual({
+      klaviyo: {
+        apiKey: "",
+        historyStart: back.toISOString().slice(0, 10),
+        eventMetricIds: ["UZf8Rk"],
+        segmentIds: [],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: true,
+      },
+    });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).not.toContain("segment_members");
+    expect(read.tables!.map((t) => t.name)).toContain("campaign_message_stats");
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key());
   });
 
   it("checks a Convex deployment and deploy key, lists its tables, and follows a change page with a truncate and a delete", () => {

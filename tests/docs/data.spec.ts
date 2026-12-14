@@ -338,6 +338,7 @@ test("data: each connector's form", async ({ page }) => {
       },
     ],
     ["Convex", { "Deployment URL": "https://happy-otter-123.convex.cloud" }],
+    ["Klaviyo", { "Private API key": "pk_DocsExample" }],
     [
       "Power BI",
       {

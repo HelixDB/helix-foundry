@@ -265,6 +265,24 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain(".convex.site");
   });
 
+  it("Klaviyo asks for a Read-Only private key and says what limits the history and reports", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("klaviyo"));
+    expect(hrefs(markup)).toEqual([
+      "https://help.klaviyo.com/hc/en-us/articles/7423954176283",
+    ]);
+    for (const words of [
+      "Settings → API keys",
+      "Create Private API Key",
+      "Read-Only Key",
+      "accounts:read",
+      "events:read",
+      "2023-06-01",
+      "225",
+    ])
+      expect(text(markup)).toContain(words);
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));
