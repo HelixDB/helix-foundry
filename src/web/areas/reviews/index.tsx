@@ -447,11 +447,11 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
           <p>
             <strong>
               {canManage(role)
-                ? `Make ${loadVersion(load)} current to settle these.`
-                : `These can be settled once an owner or admin makes ${loadVersion(load)} current.`}
+                ? `Make ${current?.versionId === load.versionId ? "the staged load" : loadVersion(load)} current to settle these.`
+                : `These can be settled once an owner or admin makes ${current?.versionId === load.versionId ? "the staged load" : loadVersion(load)} current.`}
             </strong>{" "}
             These are the staged load’s cards, read only:{" "}
-            {current
+            {current && current.versionId !== load.versionId
               ? `${loadVersion(current)}, the current load, keeps serving until then.`
               : "the current load keeps serving until then."}
           </p>

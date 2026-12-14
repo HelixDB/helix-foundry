@@ -36,14 +36,14 @@ async function stage(page: Page): Promise<string> {
   });
   await dialog
     .getByRole("checkbox", {
-      name: /Keep serving v3 until I make this current/,
+      name: /Keep serving the current load until I make this one current/,
     })
     .check();
   const staging = page.getByRole("dialog", {
     name: "Stage version 3 into contracts?",
   });
   await expect(staging).toContainText(
-    "beside the current load, v3, which keeps serving reads",
+    "beside the current load (a load of this version too), which keeps serving reads",
   );
   const sent = page.waitForRequest(
     (r) =>
@@ -89,7 +89,9 @@ test("stages a load beside the current one, reads its cards, then makes it curre
   await expect(row).toContainText(/staged (just now|\d+[mhd] ago)/);
   // The overview says it waits for a person.
   await page.goto(O);
-  await expect(page.getByText("v3 is staged, ready to review")).toBeVisible();
+  await expect(
+    page.getByText("A new load of v3 is staged, ready to review"),
+  ).toBeVisible();
 
   // Its review cards, read only until it is made current.
   await page.goto(`${O}#loads`);
@@ -99,10 +101,10 @@ test("stages a load beside the current one, reads its cards, then makes it curre
   await page.getByRole("menuitem", { name: "Review cards" }).click();
   await expect(page).toHaveURL(new RegExp(`/review\\?load=${staged}`));
   const note = page.getByRole("note").filter({
-    hasText: "Make v3 current to settle these.",
+    hasText: "Make the staged load current to settle these.",
   });
   await expect(note).toBeVisible();
-  await expect(note).toContainText("the current load, keeps serving");
+  await expect(note).toContainText("the current load keeps serving");
   // A card shows, with no choices to settle it, nor a batch.
   await expect(
     page.locator(".rv-walk-main").getByRole("heading", { level: 2 }),
@@ -144,6 +146,10 @@ test("stages another version, then makes it and its version current", async ({
     name: "Stage version 2 into contracts?",
   });
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  // Another version: the current load is named by its own.
+  await expect(dialog).toContainText(
+    "beside the current load, v3, which keeps serving reads",
+  );
   const sent = page.waitForRequest(
     (r) =>
       r.method() === "POST" &&
@@ -158,6 +164,12 @@ test("stages another version, then makes it and its version current", async ({
   await expect(
     page.getByRole("status").filter({ hasText: "Loaded" }).first(),
   ).toBeVisible({ timeout: 20_000 });
+
+  await page.goto(O);
+  await expect(page.getByText("v2 is staged, ready to review")).toBeVisible();
+  await expect(
+    page.getByText("v3, the current load, keeps serving."),
+  ).toBeVisible();
 
   await page.goto(`${O}#loads`);
   await loadRow(page, staged)
@@ -216,7 +228,7 @@ test("discards a staged load while it is written", async ({ page }) => {
     .click();
   await page
     .getByRole("dialog", { name: "Load version 3 into contracts?" })
-    .getByRole("checkbox", { name: /Keep serving v3/ })
+    .getByRole("checkbox", { name: /Keep serving the current load/ })
     .check();
   await page
     .getByRole("dialog", { name: "Stage version 3 into contracts?" })
@@ -267,7 +279,7 @@ test("discards a staged load, and refuses a second while one waits", async ({
     name: "Load version 3 into contracts?",
   });
   const option = dialog.getByRole("checkbox", {
-    name: /Keep serving v3 until I make this current/,
+    name: /Keep serving the current load until I make this one current/,
   });
   await expect(option).toBeDisabled();
   await expect(dialog).toContainText("is staged already");
@@ -281,7 +293,7 @@ test("discards a staged load, and refuses a second while one waits", async ({
   const confirm = page.getByRole("dialog", {
     name: "Discard the staged v3?",
   });
-  await expect(confirm).toContainText("the current load, keeps serving");
+  await expect(confirm).toContainText("The current load keeps serving.");
   const deleted = page.waitForRequest(
     (r) => r.method() === "DELETE" && r.url().endsWith(`/loads/${staged}`),
   );

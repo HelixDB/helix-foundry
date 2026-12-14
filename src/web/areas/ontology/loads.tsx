@@ -264,6 +264,8 @@ export function LoadButton({
   )
     return null;
   const staged = stageOnly || (keepServing && !!current && !waitingStaged);
+  // A current load of this same version: its version would name either load.
+  const sameAsCurrent = current?.versionId === version.id;
   const evaluation = ruleEvaluationRefusal(version.definition);
   if (evaluation) return <p className="on-muted">{evaluation}</p>;
   const refusal = loadRefusal("agent_bundle", bundle.status);
@@ -366,7 +368,7 @@ export function LoadButton({
           title={`${staged ? "Stage" : "Load"} version ${version.version} into ${ontology.databaseName || "the database"}?`}
           description={
             staged && current
-              ? `Foundry writes this version into its database beside the current load, ${loadVersion(current)}, which keeps serving reads. Once it finishes, explore it and read its review cards, then make it current or discard it.`
+              ? `Foundry writes this version into its database beside the current load${sameAsCurrent ? " (a load of this version too)" : `, ${loadVersion(current)},`} which keeps serving reads. Once it finishes, explore it and read its review cards, then make it current or discard it.`
               : loadedBefore
                 ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted in the background.`
                 : "Foundry writes the ontology’s entities and facts into its database, beside anything already there. The Explorer reads them from it."
@@ -457,7 +459,9 @@ export function LoadButton({
                 onChange={(e) => setKeepServing(e.target.checked)}
               />
               <span>
-                Keep serving {loadVersion(current)} until I make this current
+                Keep serving{" "}
+                {sameAsCurrent ? "the current load" : loadVersion(current)}{" "}
+                until I make this one current
                 {waitingStaged && (
                   <span className="on-muted">
                     {" "}
@@ -518,10 +522,10 @@ export function LiveLoad() {
     return (
       <Callout
         icon={ListChecks}
-        title={`${loadVersion(staged)} is staged, ready to review`}
+        title={`${current?.versionId === staged.versionId ? `A new load of ${loadVersion(staged)}` : loadVersion(staged)} is staged, ready to review`}
         text={
           <>
-            {current
+            {current && current.versionId !== staged.versionId
               ? `${loadVersion(current)}, the current load, keeps serving.`
               : "The current load keeps serving."}{" "}
             {canManage(role) ? (
@@ -684,7 +688,7 @@ function CancelLoadDialog({
           ? `Discard the staged ${loadVersion(load)}?`
           : `Cancel ${loadVersion(load)} from ${formatDate(load.createdAt, false)}?`
       }
-      description={`Foundry stops this load and deletes the partial data it wrote from the database, in the background. ${current ? `${loadVersion(current)}, the current load, keeps serving reads.` : "No load is current yet, so there is nothing to read until the next load."} The schema version stays as it is.`}
+      description={`Foundry stops this load and deletes the partial data it wrote from the database, in the background. ${!current ? "No load is current yet, so there is nothing to read until the next load." : current.versionId === load.versionId ? "The current load keeps serving reads." : `${loadVersion(current)}, the current load, keeps serving reads.`} The schema version stays as it is.`}
       confirmLabel={load.origin === "staged" ? "Discard load" : "Cancel load"}
       cancelLabel="Keep loading"
       tone="danger"
@@ -1420,7 +1424,7 @@ export function LoadsSection() {
           }
           description={
             pending.load.id === staged?.id
-              ? `Foundry deletes everything this staged load wrote from the database, in the background.${currentLoad ? ` ${loadVersion(currentLoad)}, the current load, keeps serving.` : ""} The schema version stays as it is.`
+              ? `Foundry deletes everything this staged load wrote from the database, in the background.${!currentLoad ? "" : currentLoad.versionId === pending.load.versionId ? " The current load keeps serving." : ` ${loadVersion(currentLoad)}, the current load, keeps serving.`} The schema version stays as it is.`
               : "Foundry deletes everything this load wrote from the database, in the background. Edges you added to this load’s nodes are deleted with them. Your own data and the other loads stay."
           }
           confirmLabel={

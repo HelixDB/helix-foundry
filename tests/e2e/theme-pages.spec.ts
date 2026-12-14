@@ -412,7 +412,7 @@ test("every main page in both themes", async ({ page }, info) => {
     .click();
   await page
     .getByRole("checkbox", {
-      name: /Keep serving v3 until I make this current/,
+      name: /Keep serving the current load until I make this one current/,
     })
     .check();
   await shoot("load-dialog-staged");
@@ -440,7 +440,7 @@ test("every main page in both themes", async ({ page }, info) => {
   await page.keyboard.press("Escape");
   await visit("review-staged", `${O}/review?load=${staged}`);
   await expect(
-    page.getByText("Make v3 current to settle these."),
+    page.getByText("Make the staged load current to settle these."),
   ).toBeVisible();
   await shoot("review-staged");
 

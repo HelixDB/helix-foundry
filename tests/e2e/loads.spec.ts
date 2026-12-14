@@ -306,9 +306,7 @@ test("cancels a load being written; the current load keeps serving", async ({
   await expect(confirm).toContainText(
     "deletes the partial data it wrote from the database",
   );
-  await expect(confirm).toContainText(
-    "v3, the current load, keeps serving reads.",
-  );
+  await expect(confirm).toContainText("The current load keeps serving reads.");
   await page.screenshot({
     path: "test-results/cancel-load/callout-dialog.png",
     animations: "disabled",
