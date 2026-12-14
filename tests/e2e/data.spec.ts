@@ -690,6 +690,82 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects sevdesk with an API token and says what a token can't read", async ({
+  page,
+}) => {
+  // 32 hexadecimal characters, a trigger word among them.
+  const token = (word: string) => word + "0".repeat(28 - word.length) + "abcd";
+  const key = token("e2e5ec");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=sevdesk");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "sevdesk" }),
+  ).toBeVisible();
+  // No sign-in: the token is the form.
+  await expect(
+    addData(page).getByRole("button", { name: "Connect with sevdesk" }),
+  ).toHaveCount(0);
+  const guide = addData(page).locator(".connection-guide");
+  await expect(guide).toContainText("Erweiterungen → API");
+  await expect(guide).toContainText("no BWA, SuSa or EÜR");
+  const keyField = addData(page).getByLabel("API token");
+  await expect(keyField).toHaveAttribute(
+    "placeholder",
+    "32 hexadecimal characters",
+  );
+  await expect(keyField).toHaveAttribute("type", "password");
+  const test = () =>
+    addData(page).getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("too-short");
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+  );
+  await keyField.fill(token("bad"));
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+  );
+  // An account on bookkeeping system 1.0 reads the rest, warning why its
+  // booking accounts are accounting types.
+  await keyField.fill(token("decade"));
+  await test();
+  const objects = addData(page).getByRole("group", {
+    name: "sevdesk objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(19);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
+    "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+  ]);
+  await expect(
+    addData(page).getByRole("list", { name: "Warnings" }).getByRole("listitem"),
+  ).toHaveText([
+    // The page says the backend's warning as a sentence.
+    "This account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types.",
+  ]);
+  await keyField.fill(key);
+  await test();
+  await expect(listed).toHaveCount(20);
+  for (const name of ["invoices", "voucher_positions", "transaction_bookings"])
+    await expect(objects).toContainText(name);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "sevdesk" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("…abcd");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(20);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
   page,
 }) => {

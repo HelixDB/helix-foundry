@@ -835,6 +835,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
 		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
 			HistoryStart: a.GetHistoryStart()}
+	case *foundryv1.ConnectorConfig_Sevdesk:
+		name, settings, secret = "sevdesk", struct{}{}, strings.TrimSpace(k.Sevdesk.GetApiKey())
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1146,6 +1148,8 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
 			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
 		}}}, nil
+	case "sevdesk":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {

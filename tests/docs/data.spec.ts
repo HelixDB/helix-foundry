@@ -249,6 +249,7 @@ test("data: each connector's form", async ({ page }) => {
     ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
     ["Shopify", { Store: "acme.myshopify.com", "Client ID": "DocsExampleId" }],
     ["Meta Ads", { "System user access token": "DocsExampleMetaToken" }],
+    ["sevdesk", { "API token": "DocsExample" }],
     [
       "Atlassian",
       {

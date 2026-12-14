@@ -708,6 +708,41 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  sevdesk: () => (
+    <ol>
+      <li>
+        sevdesk’s API comes with the{" "}
+        <External href="https://intercom.help/sevdesk/de/articles/9374668-sevdesk-api">
+          Buchhaltung Pro tariff or higher
+        </External>
+        . Only administrators have an API token, and it reads with all of its
+        user’s rights, so use an administrator’s.
+      </li>
+      <li>
+        As that administrator, open <strong>Erweiterungen → API</strong> (older
+        accounts: <strong>Einstellungen → Benutzer</strong>, then your user),
+        confirm your password and copy the API token (32 hexadecimal
+        characters). Generating a new one revokes the old one, and with it
+        Foundry’s access.
+      </li>
+      <li>
+        Paste it below. Foundry only reads: contacts with their addresses, email
+        and phone entries and DATEV accounts, invoices, credit notes, orders and
+        vouchers with their positions, bank accounts and their transactions,
+        which documents each transaction was booked against, the booking
+        accounts, parts and tags. It syncs at most hourly and keeps its requests
+        that fail to a minimum, since sevdesk may block a token that causes
+        errors. Changed contacts, invoices, orders and vouchers are read at each
+        sync; deletions show at the daily full read.
+      </li>
+      <li>
+        sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV
+        export, the API’s only route to account-level bookings (manual entries,
+        depreciation), so derive a BWA in your ontology from voucher and invoice
+        positions by booking account, which leaves those out.
+      </li>
+    </ol>
+  ),
   granola: () => (
     <ol>
       <li>

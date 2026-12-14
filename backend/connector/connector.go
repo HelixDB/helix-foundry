@@ -475,6 +475,8 @@ type Endpoints struct {
 	// endpoint, where a refresh token is exchanged.
 	AmazonSeller string
 	AmazonLWA    string
+	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
+	Sevdesk string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -507,6 +509,7 @@ func DefaultEndpoints() Endpoints {
 		Meta:           "https://graph.facebook.com",
 		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
 		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
+		Sevdesk:        "https://my.sevdesk.de/api/v1",
 	}
 }
 
@@ -579,6 +582,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
+		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

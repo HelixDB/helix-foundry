@@ -1,0 +1,772 @@
+package connector
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+// sevdeskKind reads a sevdesk account's bookkeeping through sevdesk's REST
+// API (https://my.sevdesk.de/api/v1, for German and Austrian accounts
+// alike) with an administrator's API token, sent as it is in the
+// Authorization header. sevdesk publishes no rate limit, but blocks a token
+// that makes too many requests answering an error, so the kind keeps those
+// few: it paces a token to three requests a second, retries a server error
+// at most twice (sevdesk says one may be a missed 400), and asks the lists
+// outside sevdesk's published API (CheckAccountTransactionLog,
+// AccountingType) and the lists a token may not read only when a person
+// tests the connection, recording what it found in the settings, which
+// syncs then follow without asking again (SevdeskSettings).
+//
+// Lists page by offset over a sort sevdesk doesn't keep stable (ties on a
+// document date come back in another order on each request, and sorting by
+// id is refused), so contacts, invoices, orders and vouchers, whose
+// creation time is filterable and never changes, are read in windows of
+// creation time each answered in one page: no row crosses a page boundary.
+// The other lists have no such filter: they are paged whole, deduplicated by
+// id, and read again at other page sizes until the ids seen reach sevdesk's
+// count, else the read fails. That count can't see a row deleted during the
+// read that shifted a live one past the page it was on (both leave the count
+// even); the next read finds it. A sync holds every id it read of the table
+// it reads, about 25 bytes an id (50 MB for two million rows, the most a
+// table holds by default).
+//
+// Plans that follow changes read contacts, invoices, orders and vouchers
+// changed since the last sync (updateAfter), and each changed document's
+// positions again; credit notes, transactions and the rest have no
+// documented change filter and are read in full, so a connector syncs at
+// most hourly (MinInterval). Deletes (drafts, vouchers not yet enshrined,
+// imported transactions) show at the daily reconcile. The API has no BWA,
+// SuSa or EÜR, and the kind never calls the DATEV export, the API's only
+// route to account-level bookings (manual entries, depreciation): an
+// ontology derives a BWA from voucher and invoice positions by account,
+// without those.
+type sevdeskKind struct {
+	base string
+	http *http.Client
+
+	mu sync.Mutex
+	// paces holds the limiter of each token in use, by the token's hash.
+	paces map[[sha256.Size]byte]*rate.Limiter
+}
+
+var (
+	_ ChangeReader  = (*sevdeskKind)(nil)
+	_ IntervalFloor = (*sevdeskKind)(nil)
+)
+
+// sevdeskTokenRE is a sevdesk API token: 32 hexadecimal characters.
+var sevdeskTokenRE = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+
+// sevdeskEvery paces one token's requests: three a second, one at a time,
+// as importers that read whole accounts do. sevdeskServerRetries is how
+// often a server error is asked again. Tests replace them.
+var (
+	sevdeskEvery         = time.Second / 3
+	sevdeskServerRetries = 2
+)
+
+// sevdeskPage is the most rows a page holds (sevdesk refuses more than
+// 1,000), and sevdeskSplit the most windows one window of creation time is
+// split into. Tests shrink them.
+var (
+	sevdeskPage  = 1000
+	sevdeskSplit = 16
+)
+
+// maxSevdeskPages bounds one read of a list, which would not end if it grew
+// as fast as it is read: 20 million rows at full pages.
+const maxSevdeskPages = 20_000
+
+// sevdeskEpoch is where windows of creation time begin, before sevdesk
+// made any account (2013). A read finds no row created before it, or fails.
+var sevdeskEpoch = time.Date(2010, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// sevdeskMinInterval is the least time between two scheduled syncs: every
+// sync reads transactions, credit notes and the lists without a change
+// filter in full, against a rate limit the customer's other sevdesk apps
+// share.
+const sevdeskMinInterval = time.Hour
+
+// sevdeskRead is how a table's list is read.
+type sevdeskRead int
+
+const (
+	// sevdeskPaged pages the whole list by offset, checked against its count.
+	sevdeskPaged sevdeskRead = iota
+	// sevdeskWindowed reads windows of creation time, each in one page.
+	sevdeskWindowed
+	// sevdeskOneAnswer is one answer that holds the whole list.
+	sevdeskOneAnswer
+)
+
+// sevdeskTable is one table: the list it reads, with the query every read
+// of it sends, its key column and how it is read. A list outside sevdesk's
+// published API (unpublished) is asked only by a test while it may be gone.
+type sevdeskTable struct {
+	name, path  string
+	query       url.Values
+	key         string
+	read        sevdeskRead
+	unpublished bool
+}
+
+var sevdeskTables = []sevdeskTable{
+	// Without depth=1 sevdesk lists organisations only, leaving persons out.
+	{name: "contacts", path: "/Contact", query: url.Values{"depth": {"1"}}, key: "id", read: sevdeskWindowed},
+	{name: "contact_addresses", path: "/ContactAddress", key: "id"},
+	{name: "communication_ways", path: "/CommunicationWay", key: "id"},
+	{name: "accounting_contacts", path: "/AccountingContact", key: "id"},
+	// showAll lists dunnings and recurring invoices too, which the list leaves out by default.
+	{name: "invoices", path: "/Invoice", query: url.Values{"showAll": {"true"}}, key: "id", read: sevdeskWindowed},
+	{name: "invoice_positions", path: "/InvoicePos", key: "id"},
+	{name: "credit_notes", path: "/CreditNote", key: "id"},
+	{name: "credit_note_positions", path: "/CreditNotePos", key: "id"},
+	{name: "orders", path: "/Order", key: "id", read: sevdeskWindowed},
+	{name: "order_positions", path: "/OrderPos", key: "id"},
+	{name: "vouchers", path: "/Voucher", key: "id", read: sevdeskWindowed},
+	{name: "voucher_positions", path: "/VoucherPos", key: "id"},
+	{name: "check_accounts", path: "/CheckAccount", key: "id"},
+	{name: "check_account_transactions", path: "/CheckAccountTransaction", key: "id"},
+	// Which document each transaction was booked to, and for how much.
+	{name: "transaction_bookings", path: "/CheckAccountTransactionLog", key: "id", unpublished: true},
+	// The booking accounts of the client's chart (SKR03 or SKR04); bookkeeping system 2.0 only.
+	{name: "accounts", path: "/ReceiptGuidance/forAllAccounts", key: "account_datev_id", read: sevdeskOneAnswer},
+	// The booking accounts of bookkeeping system 1.0, which older positions name.
+	{name: "accounting_types", path: "/AccountingType", key: "id", unpublished: true},
+	{name: "parts", path: "/Part", key: "id"},
+	{name: "tags", path: "/Tag", key: "id"},
+	{name: "tag_relations", path: "/TagRelation", key: "id"},
+}
+
+// sevdeskForeignKeys are the references whose both ends are tables; a
+// reference to an invoice, voucher or credit note by type (an object's
+// object_id and object_type) has none.
+var sevdeskForeignKeys = map[string][]ForeignKey{
+	"contacts":              {foreignKey("parent_id", "contacts", "id")},
+	"contact_addresses":     {foreignKey("contact_id", "contacts", "id")},
+	"communication_ways":    {foreignKey("contact_id", "contacts", "id")},
+	"accounting_contacts":   {foreignKey("contact_id", "contacts", "id")},
+	"invoices":              {foreignKey("contact_id", "contacts", "id")},
+	"invoice_positions":     {foreignKey("invoice_id", "invoices", "id"), foreignKey("part_id", "parts", "id")},
+	"credit_notes":          {foreignKey("contact_id", "contacts", "id"), foreignKey("ref_src_invoice_id", "invoices", "id")},
+	"credit_note_positions": {foreignKey("credit_note_id", "credit_notes", "id"), foreignKey("part_id", "parts", "id")},
+	"orders":                {foreignKey("contact_id", "contacts", "id")},
+	"order_positions":       {foreignKey("order_id", "orders", "id"), foreignKey("part_id", "parts", "id")},
+	"vouchers":              {foreignKey("supplier_id", "contacts", "id")},
+	"voucher_positions": {foreignKey("voucher_id", "vouchers", "id"),
+		foreignKey("account_datev_id", "accounts", "account_datev_id"), foreignKey("accounting_type_id", "accounting_types", "id")},
+	"check_account_transactions": {foreignKey("check_account_id", "check_accounts", "id"),
+		foreignKey("source_transaction_id", "check_account_transactions", "id"),
+		foreignKey("target_transaction_id", "check_account_transactions", "id")},
+	"transaction_bookings": {foreignKey("check_account_transaction_id", "check_account_transactions", "id")},
+	"tag_relations":        {foreignKey("tag_id", "tags", "id")},
+}
+
+func sevdeskTableNamed(name string) (sevdeskTable, bool) {
+	for _, t := range sevdeskTables {
+		if t.name == name {
+			return t, true
+		}
+	}
+	return sevdeskTable{}, false
+}
+
+// SevdeskSettings are what the last test of a connector found the token
+// can't read, so a sync never asks sevdesk for those lists. Unreadable is
+// each such table with why; nil (settings never tested) has a sync ask
+// sevdesk itself, as a test does.
+type SevdeskSettings struct {
+	Unreadable map[string]string `json:"unreadable"`
+}
+
+func sevdeskSettingsOf(raw json.RawMessage) (SevdeskSettings, error) {
+	var s SevdeskSettings
+	if len(raw) == 0 || string(raw) == "null" {
+		return s, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
+		return s, invalid("these sevdesk settings can't be read; enter the API token again")
+	}
+	return s, nil
+}
+
+func (k *sevdeskKind) Name() string        { return "sevdesk" }
+func (k *sevdeskKind) DisplayName() string { return "sevdesk" }
+
+// Prepare takes the token alone: what it can read is the next test's to find.
+func (k *sevdeskKind) Prepare(src Source) (json.RawMessage, error) {
+	if !sevdeskTokenRE.MatchString(strings.TrimSpace(src.Secret)) {
+		return nil, invalid("a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API")
+	}
+	if err := emptySettings(src.Settings); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+func (k *sevdeskKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 0) }
+
+// MinInterval keeps a connector to one scheduled sync an hour (sevdeskMinInterval).
+func (k *sevdeskKind) MinInterval(Source) time.Duration { return sevdeskMinInterval }
+
+// sevdeskLegacyAccounts is why accounts is unavailable on bookkeeping system 1.0.
+const sevdeskLegacyAccounts = "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
+
+// Discover proves the token on the account's bookkeeping system version,
+// which a wrong token can't read. A test (or a sync of settings no test
+// recorded) then asks each list for a few rows: a list the token may not
+// read, or an unpublished one sevdesk no longer serves, is unavailable, and
+// the settings returned record them. A sync of recorded settings asks
+// nothing more. Accounts are unavailable on bookkeeping system 1.0, which
+// a test warns of.
+func (k *sevdeskKind) Discover(ctx context.Context, src Source) (Discovery, error) {
+	settings, err := sevdeskSettingsOf(src.Settings)
+	if err != nil {
+		return Discovery{}, err
+	}
+	c := k.client(src)
+	legacy, err := c.legacy(ctx)
+	if err != nil {
+		return Discovery{}, err
+	}
+	unreadable, previews := settings.Unreadable, map[string][]json.RawMessage{}
+	probe := !src.ForSync || unreadable == nil
+	if probe {
+		unreadable = map[string]string{}
+		limit := 5
+		if src.ForSync {
+			limit = 1
+		}
+		for _, t := range sevdeskTables {
+			if t.name == "accounts" && legacy {
+				continue
+			}
+			rows, reason, err := c.probe(ctx, t, limit)
+			switch {
+			case err != nil:
+				return Discovery{}, err
+			case reason != "":
+				unreadable[t.name] = reason
+			default:
+				previews[t.name] = rows
+			}
+		}
+	}
+	objects := make([]saasTable, 0, len(sevdeskTables))
+	for _, t := range sevdeskTables {
+		objects = append(objects, saasTable{t.name, t.key})
+	}
+	d := saasDiscovery(objects, func(name string) bool {
+		_, out := unreadable[name]
+		return !out && (name != "accounts" || !legacy)
+	}, sevdeskForeignKeys)
+	for i, u := range d.Unavailable {
+		d.Unavailable[i].Reason = unreadable[u.Name]
+		if u.Name == "accounts" && legacy {
+			d.Unavailable[i].Reason = sevdeskLegacyAccounts
+		}
+	}
+	if !src.ForSync {
+		for i := range d.Tables {
+			d.Tables[i].Preview = previews[d.Tables[i].Name]
+		}
+	}
+	if legacy {
+		d.Warnings = append(d.Warnings, "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types")
+	}
+	if probe {
+		d.Settings = encodeJSON(SevdeskSettings{Unreadable: unreadable})
+	}
+	return d, nil
+}
+
+func (k *sevdeskKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	t, ok := sevdeskTableNamed(table.Name)
+	if !ok {
+		return table, invalid("sevdesk has no table %q", table.Name)
+	}
+	r := k.client(src).reader(t, w.Write)
+	return table, r.all(ctx)
+}
+
+// client is a read of src's token, paced with every other read of it.
+func (k *sevdeskKind) client(src Source) *sevdeskClient {
+	key := strings.TrimSpace(src.Secret)
+	return &sevdeskClient{base: k.base, http: k.http, key: key, pace: k.pace(key)}
+}
+
+// pace is key's limiter, shared by every read of the key in this process
+// (as calcomKind's). A limiter back at its full burst remembers nothing, so
+// the next new key drops it and only keys in use stay.
+func (k *sevdeskKind) pace(key string) *rate.Limiter {
+	id := sha256.Sum256([]byte(key))
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if l, ok := k.paces[id]; ok {
+		return l
+	}
+	for other, l := range k.paces {
+		if l.Tokens() >= float64(l.Burst()) {
+			delete(k.paces, other)
+		}
+	}
+	if k.paces == nil {
+		k.paces = map[[sha256.Size]byte]*rate.Limiter{}
+	}
+	l := rate.NewLimiter(rate.Every(sevdeskEvery), 1)
+	k.paces[id] = l
+	return l
+}
+
+// sevdeskClient sends one token's requests.
+type sevdeskClient struct {
+	base, key string
+	http      *http.Client
+	pace      *rate.Limiter
+}
+
+// get sends one paced GET. A rejected token is an AuthError; a rate limit
+// is waited out (all of its Retry-After, else retryBackoff's doubling) up to
+// maxRetries times unless longWait says it asks too long, and then refused
+// with when it lifts; a server error is asked again sevdeskServerRetries
+// times, since sevdesk may block a token for the errors it causes. Any
+// other answer comes back as it is.
+func (c *sevdeskClient) get(ctx context.Context, path string, query url.Values) (int, []byte, error) {
+	target := c.base + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	for attempt := 0; ; attempt++ {
+		if err := c.pace.Wait(ctx); err != nil {
+			return 0, nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header = http.Header{"Authorization": {c.key}, "Accept": {"application/json"}, "User-Agent": {"Helix Foundry"}}
+		res, err := c.http.Do(req)
+		if err != nil {
+			// The URL holds no secret, but an error never names more than it must.
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				err = ue.Err
+			}
+			return 0, nil, refused(err, "could not reach sevdesk; try again")
+		}
+		body, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
+		res.Body.Close()
+		if err != nil {
+			return 0, nil, refused(err, "could not read sevdesk's answer; try again")
+		}
+		status, retryAfter := res.StatusCode, res.Header.Get("Retry-After")
+		switch {
+		case status == http.StatusUnauthorized:
+			return 0, nil, rejectedCredential("sevdesk", nil, "sevdesk rejected the API token; copy the current one from Erweiterungen › API")
+		case status == http.StatusTooManyRequests:
+			if attempt >= maxRetries || longWait(ctx, retryAfter) {
+				return 0, nil, refused(rateLimitOf(res.Header), "sevdesk is limiting requests; Helix will try again when it allows more")
+			}
+		case status >= 500:
+			if attempt >= sevdeskServerRetries {
+				return 0, nil, refused(fmt.Errorf("HTTP %d for %s", status, path), "sevdesk failed to answer; Helix will retry")
+			}
+			retryAfter = ""
+		default:
+			return status, body, nil
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, ctx.Err()
+		case <-time.After(retryBackoff(attempt, retryAfter)):
+		}
+	}
+}
+
+// legacy reads the account's bookkeeping system version: true for 1.0,
+// whose booking accounts are accounting types. A token without API access
+// (a tariff below Buchhaltung Pro) is refused.
+func (c *sevdeskClient) legacy(ctx context.Context) (bool, error) {
+	const path = "/Tools/bookkeepingSystemVersion"
+	status, body, err := c.get(ctx, path, nil)
+	switch {
+	case err != nil:
+		return false, err
+	case status == http.StatusForbidden:
+		return false, refused(nil, "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher")
+	case status != http.StatusOK:
+		return false, refused(fmt.Errorf("HTTP %d", status), "sevdesk answered HTTP %d for %s; try again", status, path)
+	}
+	var answer struct {
+		Objects struct {
+			Version string `json:"version"`
+		} `json:"objects"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil || answer.Objects.Version == "" {
+		return false, fmt.Errorf("sevdesk %s: no version in its answer", path)
+	}
+	return answer.Objects.Version == "1.0", nil
+}
+
+// sevdeskUnreadable is why a list's answer of status means the token can't
+// read it; empty when the status says nothing of the kind.
+func sevdeskUnreadable(t sevdeskTable, status int) string {
+	switch {
+	case status == http.StatusForbidden:
+		return fmt.Sprintf("the sevdesk user this token belongs to may not read %s; use an administrator's API token",
+			strings.ReplaceAll(t.name, "_", " "))
+	case t.unpublished && (status == http.StatusNotFound || status == http.StatusBadRequest):
+		return fmt.Sprintf("sevdesk no longer serves %s, which is not part of its published API", t.path)
+	}
+	return ""
+}
+
+// list reads one answer of t's list with query: its rows as sevdesk wrote
+// them, and the count countAll asked for (-1 when it gave none). A list
+// the token can't read is refused saying why.
+func (c *sevdeskClient) list(ctx context.Context, t sevdeskTable, query url.Values) ([]map[string]any, int, error) {
+	status, body, err := c.get(ctx, t.path, query)
+	if err != nil {
+		return nil, 0, err
+	}
+	if reason := sevdeskUnreadable(t, status); reason != "" {
+		return nil, 0, refused(nil, "%s", reason)
+	}
+	return sevdeskAnswer(t, query, status, body)
+}
+
+// probe asks t's list for up to limit rows: the rows as the table holds
+// them, or why the token can't read it.
+func (c *sevdeskClient) probe(ctx context.Context, t sevdeskTable, limit int) ([]json.RawMessage, string, error) {
+	query := t.query
+	if t.read != sevdeskOneAnswer {
+		query = sevdeskPageQuery(query, limit, 0)
+	}
+	status, body, err := c.get(ctx, t.path, query)
+	if err != nil {
+		return nil, "", err
+	}
+	if reason := sevdeskUnreadable(t, status); reason != "" {
+		return nil, reason, nil
+	}
+	rows, _, err := sevdeskAnswer(t, query, status, body)
+	if err != nil {
+		return nil, "", err
+	}
+	previews := make([]json.RawMessage, 0, min(len(rows), 5))
+	for _, row := range rows[:min(len(rows), 5)] {
+		previews = append(previews, encodeJSON(sevdeskRow(row)))
+	}
+	return previews, "", nil
+}
+
+// sevdeskAnswer decodes one answer of t's list: its rows and its count (-1
+// when it gave none). Another status than 200 fails: a 400, which a query
+// of ours caused, for good; the others worded for the customer.
+func sevdeskAnswer(t sevdeskTable, query url.Values, status int, body []byte) ([]map[string]any, int, error) {
+	switch {
+	case status == http.StatusBadRequest:
+		return nil, 0, fmt.Errorf("sevdesk %s refused the query %s: %.300s", t.path, query.Encode(), body)
+	case status != http.StatusOK:
+		return nil, 0, refused(fmt.Errorf("HTTP %d: %.300s", status, body), "sevdesk answered HTTP %d for %s; try again", status, t.path)
+	}
+	var answer struct {
+		Objects *[]json.RawMessage `json:"objects"`
+		Total   json.RawMessage    `json:"total"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return nil, 0, fmt.Errorf("decode sevdesk %s: %w", t.path, err)
+	}
+	if answer.Objects == nil {
+		return nil, 0, fmt.Errorf("sevdesk %s: the answer has no objects", t.path)
+	}
+	rows := make([]map[string]any, 0, len(*answer.Objects))
+	for _, raw := range *answer.Objects {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var row map[string]any
+		if err := dec.Decode(&row); err != nil || row == nil {
+			return nil, 0, fmt.Errorf("sevdesk %s: a row that is not an object", t.path)
+		}
+		rows = append(rows, row)
+	}
+	if len(answer.Total) == 0 || string(answer.Total) == "null" {
+		return rows, -1, nil
+	}
+	total, err := strconv.Atoi(strings.Trim(string(answer.Total), `"`))
+	if err != nil || total < 0 {
+		return nil, 0, fmt.Errorf("sevdesk %s: total %s is not a count", t.path, answer.Total)
+	}
+	return rows, total, nil
+}
+
+// sevdeskPageQuery is query with a page of limit rows from offset, counted.
+// Every list call names its limit: without one sevdesk answers a few rows.
+func sevdeskPageQuery(query url.Values, limit, offset int) url.Values {
+	q := maps.Clone(query)
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("limit", strconv.Itoa(limit))
+	q.Set("offset", strconv.Itoa(offset))
+	q.Set("countAll", "true")
+	return q
+}
+
+// count is how many rows t's list holds with query.
+func (c *sevdeskClient) count(ctx context.Context, t sevdeskTable, query url.Values) (int, error) {
+	_, total, err := c.list(ctx, t, sevdeskPageQuery(query, 1, 0))
+	if err == nil && total < 0 {
+		err = fmt.Errorf("sevdesk %s: no count in its answer", t.path)
+	}
+	return total, err
+}
+
+// account is the sevdesk client (account) the token reads, from the first
+// row of the first of a few lists that holds one; empty for an account
+// that holds none.
+func (c *sevdeskClient) account(ctx context.Context) (string, error) {
+	for _, name := range []string{"contacts", "invoices", "vouchers", "check_accounts", "parts", "tags"} {
+		t, _ := sevdeskTableNamed(name)
+		rows, _, err := c.list(ctx, t, sevdeskPageQuery(t.query, 1, 0))
+		if err != nil {
+			return "", err
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		client, _ := rows[0]["sevClient"].(map[string]any)
+		if id, ok := client["id"]; ok && id != nil && fmt.Sprint(id) != "" {
+			return fmt.Sprint(id), nil
+		}
+		return "", fmt.Errorf("sevdesk %s: a row names no client", t.path)
+	}
+	return "", nil
+}
+
+// sevdeskReader reads one table's rows once each: seen holds the ids it
+// wrote, and write takes each row as the table holds it.
+type sevdeskReader struct {
+	c     *sevdeskClient
+	t     sevdeskTable
+	seen  map[uint64]struct{}
+	write func(map[string]any) error
+}
+
+func (c *sevdeskClient) reader(t sevdeskTable, write func(map[string]any) error) *sevdeskReader {
+	return &sevdeskReader{c: c, t: t, seen: map[uint64]struct{}{}, write: write}
+}
+
+// all reads every row of the table.
+func (r *sevdeskReader) all(ctx context.Context) error {
+	switch r.t.read {
+	case sevdeskPaged:
+		return r.paged(ctx, r.t.query, r.seen)
+	case sevdeskWindowed:
+		return r.windowed(ctx, r.t.query)
+	case sevdeskOneAnswer:
+		rows, _, err := r.c.list(ctx, r.t, r.t.query)
+		if err != nil {
+			return err
+		}
+		_, err = r.emit(rows)
+		return err
+	}
+	return fmt.Errorf("sevdesk %s: no way to read it (%d)", r.t.name, r.t.read)
+}
+
+// emit writes each row the reader hasn't, as the table holds it, and
+// returns every row's id.
+func (r *sevdeskReader) emit(rows []map[string]any) ([]uint64, error) {
+	ids := make([]uint64, 0, len(rows))
+	for _, raw := range rows {
+		row := sevdeskRow(raw)
+		id, err := strconv.ParseUint(fmt.Sprint(row[r.t.key]), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("sevdesk %s: a row whose %s %v is not an id", r.t.path, r.t.key, row[r.t.key])
+		}
+		ids = append(ids, id)
+		if _, done := r.seen[id]; done {
+			continue
+		}
+		r.seen[id] = struct{}{}
+		if err := r.write(row); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+// paged reads every row of the list with query by offset, recording each
+// id it returned in found (the reader's seen for a whole list). Rows that
+// move while it pages can repeat or be skipped, so the list is read again
+// at other page sizes until found holds as many ids as sevdesk counts, and
+// the read fails when it never does. An unpublished list that gives no
+// count is read once.
+func (r *sevdeskReader) paged(ctx context.Context, query url.Values, found map[uint64]struct{}) error {
+	total := -1
+	for _, size := range []int{sevdeskPage, sevdeskPage - 1, sevdeskPage - 3, sevdeskPage - 9} {
+		for offset, pages := 0, 0; ; offset, pages = offset+size, pages+1 {
+			if pages == maxSevdeskPages {
+				return fmt.Errorf("sevdesk %s: more than %d pages", r.t.path, maxSevdeskPages)
+			}
+			rows, n, err := r.c.list(ctx, r.t, sevdeskPageQuery(query, size, offset))
+			if err != nil {
+				return err
+			}
+			if n < 0 && !r.t.unpublished {
+				return fmt.Errorf("sevdesk %s: no count in its answer", r.t.path)
+			}
+			total = n
+			ids, err := r.emit(rows)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				found[id] = struct{}{}
+			}
+			if len(rows) < size {
+				break
+			}
+		}
+		if total < 0 || len(found) >= total {
+			return nil
+		}
+	}
+	return refused(fmt.Errorf("%d of %d ids after 4 reads", len(found), total),
+		"sevdesk returned %s incompletely (%d of %d); Helix will read it again", r.t.name, len(found), total)
+}
+
+// windowed reads every row of the list with query, from sevdeskEpoch to a
+// day from now, by windows of creation time (createAfter, createBefore).
+// A list that holds rows created before the epoch, or that ignores the
+// filter, fails the read before it starts.
+func (r *sevdeskReader) windowed(ctx context.Context, query url.Values) error {
+	q := maps.Clone(query)
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("createBefore", strconv.FormatInt(sevdeskEpoch.Unix(), 10))
+	before, err := r.c.count(ctx, r.t, q)
+	if err != nil {
+		return err
+	}
+	if before > 0 {
+		return refused(fmt.Errorf("%d rows created before %s", before, sevdeskEpoch.Format(time.DateOnly)),
+			"sevdesk listed %s created before sevdesk existed; Helix can't read %s by creation time", r.t.name, r.t.name)
+	}
+	return r.window(ctx, query, sevdeskEpoch.Unix(), time.Now().Add(24*time.Hour).Unix())
+}
+
+// window reads the rows created from lo to hi, Unix seconds, both
+// included. sevdesk's documentation says both that its filters include
+// their bounds and that they don't, so a window asks a second more each
+// way and rows read twice are written once. A window of at most a page is
+// read in one answer; a larger one is split, and one second too large to
+// split is paged (paged), its count the target.
+func (r *sevdeskReader) window(ctx context.Context, query url.Values, lo, hi int64) error {
+	q := maps.Clone(query)
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("createAfter", strconv.FormatInt(lo-1, 10))
+	q.Set("createBefore", strconv.FormatInt(hi+1, 10))
+	rows, total, err := r.c.list(ctx, r.t, sevdeskPageQuery(q, sevdeskPage, 0))
+	switch {
+	case err != nil:
+		return err
+	case total < 0:
+		return fmt.Errorf("sevdesk %s: no count in its answer", r.t.path)
+	case total <= sevdeskPage && len(rows) < total:
+		return refused(fmt.Errorf("a page of %d rows counted %d", len(rows), total),
+			"sevdesk returned %s incompletely (%d of %d); Helix will read it again", r.t.name, len(rows), total)
+	case total <= sevdeskPage:
+		_, err := r.emit(rows)
+		return err
+	case lo == hi:
+		return r.paged(ctx, q, map[uint64]struct{}{})
+	}
+	parts := min(max(2, (total+sevdeskPage*4/5-1)/(sevdeskPage*4/5)), sevdeskSplit, int(hi-lo+1))
+	step := (hi - lo + int64(parts)) / int64(parts)
+	for from := lo; from <= hi; from += step {
+		if err := r.window(ctx, query, from, min(from+step-1, hi)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sevdeskPolymorphic are references whose object's type varies: the type
+// is kept beside the id, as <name>_type.
+var sevdeskPolymorphic = map[string]bool{"object": true, "origin": true}
+
+var (
+	sevdeskDecimalRE  = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+	sevdeskMidnightRE = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00:00(Z|[+-][0-9]{2}:[0-9]{2})$`)
+)
+
+// sevdeskDecimal says a field holds an amount, a rate or a quantity, which
+// sevdesk sends as a decimal string.
+func sevdeskDecimal(field string) bool {
+	switch field {
+	case "amount", "amountPaid", "paidAmount", "quantity", "taxRate", "balance", "stock", "discount", "currencyRate":
+		return true
+	}
+	return strings.HasPrefix(field, "sum") || strings.HasPrefix(field, "price")
+}
+
+// sevdeskRow is a row as its table holds it: fields in snake_case, create
+// and update as created_at and updated_at, a reference as <name>_id (and
+// <name>_type when its type varies), the client and object name dropped,
+// amounts as exact numbers, and a document date sent as midnight where the
+// account keeps its books ("2024-04-08T00:00:00+02:00") as that day
+// (2024-04-08), never moved to UTC, which would put it on the day before.
+func sevdeskRow(raw map[string]any) map[string]any {
+	row := make(map[string]any, len(raw))
+	for field, value := range raw {
+		switch field {
+		case "objectName", "sevClient":
+			continue
+		case "create":
+			row["created_at"] = value
+			continue
+		case "update":
+			row["updated_at"] = value
+			continue
+		}
+		name := snakeCase(field)
+		if ref, ok := value.(map[string]any); ok && ref["id"] != nil && ref["objectName"] != nil {
+			row[name+"_id"] = ref["id"]
+			if sevdeskPolymorphic[field] {
+				row[name+"_type"] = ref["objectName"]
+			}
+			continue
+		}
+		if s, ok := value.(string); ok {
+			if m := sevdeskMidnightRE.FindStringSubmatch(s); m != nil && strings.Contains(field, "Date") {
+				value = m[1]
+			} else if sevdeskDecimal(field) && sevdeskDecimalRE.MatchString(s) {
+				value = json.Number(s)
+			}
+		}
+		row[name] = value
+	}
+	return row
+}

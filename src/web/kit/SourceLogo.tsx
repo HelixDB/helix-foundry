@@ -12,6 +12,7 @@ import {
   Orbit,
   ShoppingBag,
   ShoppingCart,
+  ReceiptText,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -92,6 +93,7 @@ const labels: Record<string, string> = {
   meta_ads: "Meta Ads",
   google_ads: "Google Ads",
   amazon_seller: "Amazon Seller Central",
+  sevdesk: "sevdesk",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -146,6 +148,9 @@ const generic: Record<string, LucideIcon> = {
   // Amazon licenses its marks case by case (public/connectors/README.md):
   // a cart stands for Seller Central.
   amazon_seller: ShoppingCart,
+  // sevdesk's mark isn't vendored (public/connectors/README.md): a receipt
+  // stands for its bookkeeping.
+  sevdesk: ReceiptText,
   // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
   // and Microsoft's trademark terms license them case by case): a
   // generic icon each (public/connectors/README.md), RDS's a managed

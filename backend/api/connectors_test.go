@@ -1277,6 +1277,32 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 	}
 }
 
+// A sevdesk connector stores nothing of its token; its settings hold only
+// what a test found unreadable, and the token never comes back.
+func TestSevdeskConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	token := strings.Repeat("0a1b", 8)
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{
+		Sevdesk: &foundryv1.SevdeskConnectorConfig{ApiKey: " " + token + "\n"}}})
+	if err != nil || kind.Name() != "sevdesk" || kind.DisplayName() != "sevdesk" || secretless || src.Secret != token {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{}` || kind.Hint(src.Secret) != "…0a1b" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	for _, stored := range []string{`{}`, `{"unreadable":{"accounts":"no"}}`} {
+		got, err := configToProto("sevdesk", []byte(stored))
+		want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}
+		if err != nil || !proto.Equal(got, want) || got.GetSevdesk().GetApiKey() != "" {
+			t.Fatalf("config of %s = (%v, %v)", stored, got, err)
+		}
+	}
+	if _, err := kind.Prepare(connector.Source{Secret: "not-a-token", Settings: src.Settings}); err == nil {
+		t.Fatal("Prepare took a token that is no sevdesk API token")
+	}
+}
+
 // A Convex connector stores its deployment's URL as an https origin and
 // its chosen tables; the deploy key never comes back.
 func TestConvexConnectorConfig(t *testing.T) {

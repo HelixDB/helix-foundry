@@ -355,6 +355,20 @@ describe("SaaS guides", () => {
     expect(text(oauth)).toContain("the Google account you authorized");
   });
 
+  it("sevdesk asks for an administrator's token, and says the API has no BWA", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("sevdesk"));
+    expect(hrefs(markup)).toEqual([
+      "https://intercom.help/sevdesk/de/articles/9374668-sevdesk-api",
+    ]);
+    expect(text(markup)).toContain("Erweiterungen → API");
+    expect(text(markup)).toContain("Einstellungen → Benutzer");
+    expect(text(markup)).toContain("an administrator’s");
+    expect(text(markup)).toContain("Buchhaltung Pro tariff or higher");
+    expect(text(markup)).toContain("no BWA, SuSa or EÜR");
+    expect(text(markup)).toContain("never runs its DATEV export");
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));

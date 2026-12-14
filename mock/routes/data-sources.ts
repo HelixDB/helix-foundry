@@ -107,6 +107,14 @@ import { layout, type Listed } from "./data-files";
 //   sales_traffic_asin_daily). A history start over two years back, or a
 //   first read longer than a sync attempt, is warned of as the backend
 //   warns.
+//   A sevdesk API token is 32 hexadecimal characters, so its trigger
+//   words are hexadecimal too ("bad" rejected as above): one containing
+//   "fee" is on a tariff without API access (the test fails), "decade" an
+//   account on bookkeeping system 1.0 (accounts unavailable, with a
+//   warning), "face" a user who isn't an administrator (the bank accounts,
+//   their transactions and bookings unavailable), and "dead" an account
+//   sevdesk no longer serves the unpublished lists for (transaction_bookings
+//   and accounting_types unavailable).
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -279,6 +287,7 @@ export const kinds: MockKind[] = [
     displayName: "Amazon Seller Central",
     requiresPro: false,
   },
+  { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -9194,6 +9203,370 @@ function discoverAmazonSeller(
   return warnings.length ? { ...d, warnings } : d;
 }
 
+// ---------------------------------------------------------------- sevdesk
+
+// A sevdesk account's bookkeeping (sevdesk.go): its tables in
+// sevdeskTables' order, each keyed by sevdesk's id (accounts by
+// account_datev_id), with the columns sevdeskRow writes.
+const sevdeskObjects: ApiObject[] = [
+  object(
+    "contacts",
+    "id",
+    [
+      "id",
+      "name",
+      "surename",
+      "familyname",
+      "parent_id",
+      "category_id",
+      "customer_number",
+      "vat_number",
+      "tax_number",
+      "created_at",
+      "updated_at",
+    ],
+    412,
+  ),
+  object(
+    "contact_addresses",
+    "id",
+    ["id", "contact_id", "street", "zip", "city", "country_id", "category_id"],
+    380,
+  ),
+  object(
+    "communication_ways",
+    "id",
+    ["id", "contact_id", "type", "value", "key_id", "main"],
+    655,
+  ),
+  object(
+    "accounting_contacts",
+    "id",
+    ["id", "contact_id", "debitor_number", "creditor_number"],
+    398,
+  ),
+  object(
+    "invoices",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "invoice_number",
+      "invoice_type",
+      "status",
+      "invoice_date",
+      "delivery_date",
+      "pay_date",
+      "currency",
+      "sum_net",
+      "sum_tax",
+      "sum_gross",
+      "paid_amount",
+      "tax_rule_id",
+      "enshrined",
+      "origin_id",
+      "origin_type",
+      "created_at",
+      "updated_at",
+    ],
+    1840,
+  ),
+  object(
+    "invoice_positions",
+    "id",
+    [
+      "id",
+      "invoice_id",
+      "part_id",
+      "name",
+      "text",
+      "quantity",
+      "price_net",
+      "price_gross",
+      "tax_rate",
+      "sum_net_accounting",
+    ],
+    4210,
+  ),
+  object(
+    "credit_notes",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "credit_note_number",
+      "status",
+      "credit_note_date",
+      "sum_net",
+      "sum_gross",
+      "booking_category",
+      "ref_src_invoice_id",
+    ],
+    37,
+  ),
+  object(
+    "credit_note_positions",
+    "id",
+    [
+      "id",
+      "credit_note_id",
+      "part_id",
+      "name",
+      "quantity",
+      "price_net",
+      "tax_rate",
+    ],
+    52,
+  ),
+  object(
+    "orders",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "order_number",
+      "order_type",
+      "status",
+      "order_date",
+      "sum_net",
+      "sum_gross",
+      "created_at",
+      "updated_at",
+    ],
+    264,
+  ),
+  object(
+    "order_positions",
+    "id",
+    ["id", "order_id", "part_id", "name", "quantity", "price_net", "tax_rate"],
+    590,
+  ),
+  object(
+    "vouchers",
+    "id",
+    [
+      "id",
+      "supplier_id",
+      "supplier_name",
+      "voucher_type",
+      "credit_debit",
+      "status",
+      "voucher_date",
+      "pay_date",
+      "sum_net",
+      "sum_tax",
+      "sum_gross",
+      "paid_amount",
+      "tax_rule_id",
+      "enshrined",
+      "document_id",
+      "created_at",
+      "updated_at",
+    ],
+    2315,
+  ),
+  object(
+    "voucher_positions",
+    "id",
+    [
+      "id",
+      "voucher_id",
+      "account_datev_id",
+      "accounting_type_id",
+      "tax_rate",
+      "net",
+      "sum_net",
+      "sum_tax",
+      "sum_gross",
+      "is_asset",
+      "comment",
+    ],
+    3120,
+  ),
+  object(
+    "check_accounts",
+    "id",
+    [
+      "id",
+      "name",
+      "type",
+      "iban",
+      "bic",
+      "currency",
+      "accounting_number",
+      "balance",
+      "status",
+      "last_sync",
+    ],
+    4,
+  ),
+  object(
+    "check_account_transactions",
+    "id",
+    [
+      "id",
+      "check_account_id",
+      "value_date",
+      "entry_date",
+      "amount",
+      "payee_payer_name",
+      "payee_payer_acct_no",
+      "paymt_purpose",
+      "status",
+      "source_transaction_id",
+      "target_transaction_id",
+      "enshrined",
+    ],
+    5872,
+  ),
+  object(
+    "transaction_bookings",
+    "id",
+    [
+      "id",
+      "check_account_transaction_id",
+      "object_id",
+      "object_type",
+      "amount_paid",
+      "booking_date",
+      "from_status",
+      "to_status",
+    ],
+    4033,
+  ),
+  object(
+    "accounts",
+    "account_datev_id",
+    [
+      "account_datev_id",
+      "account_number",
+      "account_name",
+      "description",
+      "allowed_receipt_types",
+    ],
+    1208,
+  ),
+  object(
+    "accounting_types",
+    "id",
+    ["id", "name", "skr03", "skr04", "parent_id", "translation_code"],
+    312,
+  ),
+  object(
+    "parts",
+    "id",
+    [
+      "id",
+      "part_number",
+      "name",
+      "price_net",
+      "price_gross",
+      "price_purchase",
+      "tax_rate",
+      "stock",
+      "unity_id",
+      "status",
+    ],
+    96,
+  ),
+  object("tags", "id", ["id", "name"], 18),
+  object(
+    "tag_relations",
+    "id",
+    ["id", "tag_id", "object_id", "object_type"],
+    240,
+  ),
+];
+// sevdeskForeignKeys: the references whose both ends are tables.
+const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  contacts: [fk("parent_id", "contacts", "id")],
+  contact_addresses: [fk("contact_id", "contacts", "id")],
+  communication_ways: [fk("contact_id", "contacts", "id")],
+  accounting_contacts: [fk("contact_id", "contacts", "id")],
+  invoices: [fk("contact_id", "contacts", "id")],
+  invoice_positions: [
+    fk("invoice_id", "invoices", "id"),
+    fk("part_id", "parts", "id"),
+  ],
+  credit_notes: [
+    fk("contact_id", "contacts", "id"),
+    fk("ref_src_invoice_id", "invoices", "id"),
+  ],
+  credit_note_positions: [
+    fk("credit_note_id", "credit_notes", "id"),
+    fk("part_id", "parts", "id"),
+  ],
+  orders: [fk("contact_id", "contacts", "id")],
+  order_positions: [
+    fk("order_id", "orders", "id"),
+    fk("part_id", "parts", "id"),
+  ],
+  vouchers: [fk("supplier_id", "contacts", "id")],
+  voucher_positions: [
+    fk("voucher_id", "vouchers", "id"),
+    fk("account_datev_id", "accounts", "account_datev_id"),
+    fk("accounting_type_id", "accounting_types", "id"),
+  ],
+  check_account_transactions: [
+    fk("check_account_id", "check_accounts", "id"),
+    fk("source_transaction_id", "check_account_transactions", "id"),
+    fk("target_transaction_id", "check_account_transactions", "id"),
+  ],
+  transaction_bookings: [
+    fk("check_account_transaction_id", "check_account_transactions", "id"),
+  ],
+  tag_relations: [fk("tag_id", "tags", "id")],
+};
+// The lists outside sevdesk's published API, by their paths.
+const sevdeskUnpublished: Record<string, string> = {
+  transaction_bookings: "/CheckAccountTransactionLog",
+  accounting_types: "/AccountingType",
+};
+
+// sevdesk.go's Discover, in its words. A token is 32 hexadecimal
+// characters, so its trigger words are hexadecimal too: one containing
+// "fee" is on a tariff below Buchhaltung Pro (no API access: the test
+// fails), "decade" an account still on bookkeeping system 1.0 (accounts
+// unavailable, with a warning), "face" a user who isn't an administrator
+// and may not read the bank accounts (check_accounts,
+// check_account_transactions and transaction_bookings unavailable), and
+// "dead" one whose account sevdesk no longer serves the unpublished lists
+// for (transaction_bookings and accounting_types unavailable).
+function discoverSevdesk(secret: string): ConnectorDiscovery | SourceError {
+  if (secret.includes("fee"))
+    return refused(
+      "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher",
+    );
+  const legacy = secret.includes("decade"),
+    why = (name: string) =>
+      legacy && name === "accounts"
+        ? "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
+        : secret.includes("face") &&
+            [
+              "check_accounts",
+              "check_account_transactions",
+              "transaction_bookings",
+            ].includes(name)
+          ? `the sevdesk user this token belongs to may not read ${name.replaceAll("_", " ")}; use an administrator's API token`
+          : secret.includes("dead") && sevdeskUnpublished[name]
+            ? `sevdesk no longer serves ${sevdeskUnpublished[name]}, which is not part of its published API`
+            : "";
+  const d = apiDiscovery(
+    sevdeskObjects,
+    sevdeskForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+  return legacy
+    ? {
+        ...d,
+        warnings: [
+          "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
+        ],
+      }
+    : d;
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -9940,6 +10313,15 @@ export function prepare(
       return prepareGoogleAds(raw, workspaceId);
     case "amazon_seller":
       return prepareAmazonSeller(raw, workspaceId);
+    case "sevdesk": {
+      // sevdesk.go's check: 32 hexadecimal characters.
+      const token = String(raw.apiKey || "").trim();
+      if (!/^[0-9a-fA-F]{32}$/.test(token))
+        return invalid(
+          "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+        );
+      return { kind, settings: { sevdesk: {} }, secret: token, workspaceId };
+    }
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -10270,6 +10652,8 @@ export function discover(
               "Klaviyo rejected this private API key; check it and enter it again",
             meta_ads:
               "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+            sevdesk:
+              "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -10491,6 +10875,10 @@ export function discover(
   }
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
+  if ("sevdesk" in s) {
+    const d = discoverSevdesk(src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("salesforce" in s) {
     if (s.salesforce.consumerKey?.includes("norunas"))
       return {
@@ -10609,7 +10997,7 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
   // An Attio token has no prefix: only its last four characters.
-  if (src.kind === "attio" || src.kind === "hubspot" || src.kind === "meta_ads")
+  if (src.kind === "attio" || src.kind === "hubspot" || src.kind === "meta_ads" || src.kind === "sevdesk")
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
   if (src.kind === "databricks")
@@ -10797,6 +11185,7 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
+          sevdesk: sevdeskObjects,
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

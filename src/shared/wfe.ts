@@ -627,7 +627,8 @@ export type ConnectorKindName =
   | "klaviyo"
   | "meta_ads"
   | "google_ads"
-  | "amazon_seller";
+  | "amazon_seller"
+  | "sevdesk";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -803,6 +804,15 @@ export type AttioConnectorConfig = {
  * token (pat-<region>-…); the connector reads everything its scopes allow.
  */
 export type HubSpotConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+};
+/**
+ * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
+ * API token (32 hexadecimal characters, from Erweiterungen › API); the
+ * connector reads everything the token's user may read.
+ */
+export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
@@ -1337,7 +1347,8 @@ export type ConnectorConfig =
   | { klaviyo: KlaviyoConnectorConfig }
   | { metaAds: MetaAdsConnectorConfig }
   | { googleAds: GoogleAdsConnectorConfig }
-  | { amazonSeller: AmazonSellerConnectorConfig };
+  | { amazonSeller: AmazonSellerConnectorConfig }
+  | { sevdesk: SevdeskConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

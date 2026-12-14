@@ -61,7 +61,7 @@ message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
   // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
-  // meta_ads, google_ads, amazon_seller or events.
+  // meta_ads, google_ads, amazon_seller, sevdesk or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -865,6 +865,17 @@ message AmazonSellerConnectorConfig {
   string history_start = 6;
 }
 
+// SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with
+// their addresses, email and phone entries and DATEV debitor and creditor
+// numbers, invoices, credit notes, orders and vouchers (Belege) with their
+// positions, check accounts and their transactions, which document each
+// transaction was booked to, booking accounts (SKR03/SKR04), parts and tags.
+message SevdeskConnectorConfig {
+  // sevdesk API token (32 hexadecimal characters) of an administrator,
+  // shown under Erweiterungen › API; write-only.
+  string api_key = 1;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -906,6 +917,7 @@ message ConnectorConfig {
     MetaAdsConnectorConfig meta_ads = 37;
     GoogleAdsConnectorConfig google_ads = 38;
     AmazonSellerConnectorConfig amazon_seller = 39;
+    SevdeskConnectorConfig sevdesk = 40;
   }
 }
 
