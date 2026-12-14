@@ -49,9 +49,13 @@ import (
 // were), so it deletes those sessions: at most 100 a call.
 //
 // accounts says what each runtime's CLI is signed in to, as the helper last
-// found it ([{runtime, state, subscription, version}], agent.HostAccount):
-// the owner sees it in Settings › AI models. A Codex older than
-// agent.MinCodexVersion is offered but not run: no claim leases it a turn.
+// found it ([{runtime, state, subscription, version, models}],
+// agent.HostAccount): the owner sees it in Settings › AI models. A Codex
+// older than agent.MinCodexVersion is offered but not run: no claim leases
+// it a turn. models ([{id, label, efforts, default}], agent.HostModel) are
+// what a message to a thread of the runtime may pick, and a claimed turn
+// names its pick (model, effort: low, medium or high), which its CLI runs
+// on; a turn without one runs on the CLI's default.
 //
 // Refusals are {"error": {code, message}}: unauthenticated (401: the token
 // is unknown or its helper revoked: pair again), pairing_invalid (404),
@@ -317,6 +321,10 @@ type claimedTurn struct {
 	Prompt   string `json:"prompt"`
 	Resume   string `json:"resume,omitempty"`
 	History  string `json:"history,omitempty"`
+	// Model is the model its person picked, an id of the account's models;
+	// Effort the effort (low, medium or high). Empty for the CLI's default.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // claim waits up to claimWait for a due turn of a runtime the helper runs,
@@ -396,7 +404,7 @@ func (h *agentHostHandler) claimed(w http.ResponseWriter, r *http.Request, host 
 	writeHost(w, http.StatusOK, map[string]claimedTurn{"turn": {
 		ID: turn.Turn.ID, ClaimID: claimID, WorkspaceID: turn.Turn.WorkspaceID, ThreadID: turn.Turn.ThreadID, Runtime: string(runtime), Attempt: turn.Turn.Attempts,
 		Lease: turn.Lease, Deadline: turn.Deadline, MaxSteps: turn.MaxSteps, MCPToken: token,
-		System: turn.System, Prompt: turn.Prompt, Resume: turn.Resume, History: turn.History,
+		System: turn.System, Prompt: turn.Prompt, Resume: turn.Resume, History: turn.History, Model: turn.Turn.Model, Effort: turn.Turn.Effort.String(),
 	}})
 }
 

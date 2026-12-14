@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -185,8 +186,9 @@ func every(name string) config.AIModels {
 }
 
 // A key where foundry was started comes first: Claude's before OpenAI's,
-// on the models each kind suggests. A key the provider refuses is still
-// used, and the summary says so; the log never holds it.
+// on the models each kind suggests, and OpenAI's beside Claude an extra
+// unless OpenAI refuses it. A default's key the provider refuses is still
+// used, and the summary says so; the log never holds a key.
 func TestDetectKeys(t *testing.T) {
 	claude, _ := ai.Suggested(ai.KindAnthropic)
 	openai, _ := ai.Suggested(ai.KindOpenAI)
@@ -194,22 +196,27 @@ func TestDetectKeys(t *testing.T) {
 	for name, tc := range map[string]struct {
 		anthropic, openai string
 		want              config.AIDefault
+		extra             map[string]config.AIExtra
 		summary           string
 	}{
 		"Claude": {"good", "", config.AIDefault{Provider: "anthropic", APIKey: "good", Models: config.AIModels{
-			Draft: claude.Draft.Name, Ask: claude.Ask.Name, Extract: claude.Extract.Name, Verify: claude.Verify.Name}},
+			Draft: claude.Draft.Name, Ask: claude.Ask.Name, Extract: claude.Extract.Name, Verify: claude.Verify.Name}}, nil,
 			"Using Claude: Foundry was started with an ANTHROPIC_API_KEY."},
-		"Claude before OpenAI": {"good", "good", config.AIDefault{Provider: "anthropic", APIKey: "good", Models: config.AIModels{
+		"Claude before OpenAI, an extra": {"good", " good\n", config.AIDefault{Provider: "anthropic", APIKey: "good", Models: config.AIModels{
 			Draft: claude.Draft.Name, Ask: claude.Ask.Name, Extract: claude.Extract.Name, Verify: claude.Verify.Name}},
-			"Using Claude: Foundry was started with an ANTHROPIC_API_KEY."},
+			map[string]config.AIExtra{"openai": {APIKey: "good"}},
+			"Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY."},
+		"Claude beside a refused OpenAI key": {"good", "sk-dummy", config.AIDefault{Provider: "anthropic", APIKey: "good", Models: config.AIModels{
+			Draft: claude.Draft.Name, Ask: claude.Ask.Name, Extract: claude.Extract.Name, Verify: claude.Verify.Name}}, nil,
+			"Using Claude: Foundry was started with an ANTHROPIC_API_KEY. OpenAI refused the OPENAI_API_KEY, so Founder doesn't offer its models."},
 		"a refused Claude key": {"sk-ant-dummy", "", config.AIDefault{Provider: "anthropic", APIKey: "sk-ant-dummy", Models: config.AIModels{
-			Draft: claude.Draft.Name, Ask: claude.Ask.Name, Extract: claude.Extract.Name, Verify: claude.Verify.Name}},
+			Draft: claude.Draft.Name, Ask: claude.Ask.Name, Extract: claude.Extract.Name, Verify: claude.Verify.Name}}, nil,
 			"Using Claude: Foundry was started with an ANTHROPIC_API_KEY, but Anthropic refused it. Set a valid key and run docker compose up -d again, or choose a provider below."},
 		"OpenAI": {" ", " good\n", config.AIDefault{Provider: "openai", APIKey: "good", Models: config.AIModels{
-			Draft: openai.Draft.Name, Ask: openai.Ask.Name, Extract: openai.Extract.Name, Verify: openai.Verify.Name}},
+			Draft: openai.Draft.Name, Ask: openai.Ask.Name, Extract: openai.Extract.Name, Verify: openai.Verify.Name}}, nil,
 			"Using OpenAI: Foundry was started with an OPENAI_API_KEY."},
 		"a refused OpenAI key": {"", "sk-dummy", config.AIDefault{Provider: "openai", APIKey: "sk-dummy", Models: config.AIModels{
-			Draft: openai.Draft.Name, Ask: openai.Ask.Name, Extract: openai.Extract.Name, Verify: openai.Verify.Name}},
+			Draft: openai.Draft.Name, Ask: openai.Ask.Name, Extract: openai.Extract.Name, Verify: openai.Verify.Name}}, nil,
 			"Using OpenAI: Foundry was started with an OPENAI_API_KEY, but OpenAI refused it. Set a valid key and run docker compose up -d again, or choose a provider below."},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -217,14 +224,17 @@ func TestDetectKeys(t *testing.T) {
 			d := detector(t, []string{ollama.URL}, nowhere(t), &log)
 			d.AnthropicKey, d.OpenAIKey = tc.anthropic, tc.openai
 			got := d.Detect(context.Background())
-			if got.Default != tc.want || got.Summary != tc.summary || !got.At.Equal(d.Now()) {
+			if got.Default != tc.want || !maps.Equal(got.Extra, tc.extra) || got.Summary != tc.summary || !got.At.Equal(d.Now()) {
 				t.Fatalf("found %+v", got)
 			}
-			if d.Live.Load().Default != tc.want {
-				t.Fatalf("stored %+v", d.Live.Load())
+			if stored := d.Live.Load(); stored.Default != tc.want || !maps.Equal(stored.Extra, tc.extra) {
+				t.Fatalf("stored %+v", stored)
 			}
-			if strings.Contains(log.String(), tc.want.APIKey) || !strings.Contains(log.String(), "provider="+tc.want.Provider) {
+			if strings.Contains(log.String(), tc.want.APIKey) || strings.Contains(log.String(), "sk-dummy") || !strings.Contains(log.String(), "provider="+tc.want.Provider) {
 				t.Fatalf("log = %s", log.String())
+			}
+			if tc.extra != nil && !strings.Contains(log.String(), "extras=[openai]") {
+				t.Fatalf("log names no extra: %s", log.String())
 			}
 		})
 	}
@@ -435,7 +445,9 @@ func TestDetectLMStudio(t *testing.T) {
 func TestDetectChecked(t *testing.T) {
 	o := fakeOllama(t, "0.40.10", llama1b)
 	d := detector(t, []string{o.URL}, nowhere(t), nil)
-	d.Check = func(config.AIDefault) error { return errors.New("refused") }
+	d.Check = func(config.AIDefault, map[string]config.AIExtra) (map[string]error, error) {
+		return nil, errors.New("refused")
+	}
 	if got := d.Detect(context.Background()); got.Default.Provider != "" || got.Summary != "No AI provider is set up: the one found couldn't be used. Choose one below." {
 		t.Fatalf("found %+v", got)
 	}
@@ -453,6 +465,26 @@ func TestDetectChecked(t *testing.T) {
 		t.Fatalf("found %+v", got)
 	}
 	if cur := dep.Current(); cur == nil || cur.Settings.Provider != (ai.Ollama{BaseURL: o.URL, ContextTokens: ai.DefaultContextTokens}) {
+		t.Fatalf("current = %+v", cur)
+	}
+	// Claude with OpenAI beside it: the default and its extra, both in force.
+	d.AnthropicKey, d.OpenAIKey = "good", "good"
+	if got := d.Detect(context.Background()); got.Default.Provider != "anthropic" || len(got.Extra) != 1 {
+		t.Fatalf("found %+v", got)
+	}
+	if cur := dep.Current(); cur == nil || cur.Settings.Provider != (ai.Anthropic{}) || len(cur.Extras) != 1 || cur.Extras[0].Provider != (ai.OpenAI{}) {
+		t.Fatalf("current = %+v", cur)
+	}
+	// An OpenAI key the deployment can't take beside it (one too long) is
+	// left out, saying so: Claude still runs.
+	// (OpenAI can't be asked about it, so it isn't refused there.)
+	d.OpenAIKey, d.OpenAIAPI = strings.Repeat("k", ai.MaxKeyBytes+1), nowhere(t)
+	got := d.Detect(context.Background())
+	if got.Default.Provider != "anthropic" || got.Extra != nil ||
+		got.Summary != "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder doesn't offer OpenAI's models: the OPENAI_API_KEY can't be used." {
+		t.Fatalf("found %+v", got)
+	}
+	if cur := dep.Current(); cur == nil || cur.Settings.Provider != (ai.Anthropic{}) || len(cur.Extras) != 0 {
 		t.Fatalf("current = %+v", cur)
 	}
 }

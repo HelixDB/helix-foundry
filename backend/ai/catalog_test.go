@@ -1,10 +1,79 @@
 package ai
 
 import (
+	"slices"
 	"testing"
 )
 
+// rates is e's rates alone, as the price tests compare them.
+func rates(e Entry) Entry {
+	e.Reasoning, e.MaxOutput = false, 0
+	return e
+}
+
 func TestCatalog(t *testing.T) {
+	// A row says whether its model reasons, which offers its effort to a
+	// Founder turn, and the most one call writes, which bounds a turn's
+	// output room.
+	t.Run("reads reasoning and the output limit", func(t *testing.T) {
+		c, err := VendoredCatalog()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []Entry{
+			{Kind: KindAnthropic, Model: "claude-opus-5-5", Reasoning: true, MaxOutput: 128_000},
+			{Kind: KindOpenAI, Model: "gpt-6.1-sol", Reasoning: true, MaxOutput: 128_000},
+			{Kind: KindBedrock, Model: "amazon.nova-pro-v1:0", Reasoning: false, MaxOutput: 10_000},
+		} {
+			got, ok := c.Lookup(want.Kind, want.Model)
+			if !ok || got.Reasoning != want.Reasoning || got.MaxOutput != want.MaxOutput {
+				t.Errorf("Lookup(%s, %s) = %+v, %v; want reasoning %v, max output %d", want.Kind, want.Model, got, ok, want.Reasoning, want.MaxOutput)
+			}
+		}
+		c, err = ParseCatalog([]byte(`{"models":[{"kind":"openai","model":"gpt-x","output":1}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := c.Lookup(KindOpenAI, "gpt-x"); got.Reasoning || got.MaxOutput != 0 {
+			t.Errorf("a row that says neither = %+v", got)
+		}
+	})
+
+	// A kind's own rows come in the table's order; Azure, priced from
+	// OpenAI's, has none.
+	t.Run("lists a kind's rows in order", func(t *testing.T) {
+		c, err := VendoredCatalog()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var claude []string
+		for _, e := range c.Rows(KindAnthropic) {
+			claude = append(claude, e.Model)
+		}
+		if want := []string{"claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5"}; !slices.Equal(claude, want) {
+			t.Errorf("Rows(anthropic) = %v, want %v", claude, want)
+		}
+		if got := len(c.Rows(KindOpenAI)); got != 4 {
+			t.Errorf("Rows(openai) has %d, want 4", got)
+		}
+		for _, kind := range []Kind{KindAzureOpenAI, KindCompatible, KindOllama, KindCohere} {
+			if got := c.Rows(kind); len(got) != 0 {
+				t.Errorf("Rows(%s) = %v", kind, got)
+			}
+		}
+	})
+
+	t.Run("reads a Bedrock profile's prefix", func(t *testing.T) {
+		for id, want := range map[string]string{
+			"global.anthropic.claude-opus-5-5": "global.", "eu.anthropic.claude-opus-5-5": "eu.", "anthropic.claude-opus-5-5": "",
+			"us-gov.anthropic.claude-opus-5-5": "", "amazon.nova-pro-v1:0": "",
+		} {
+			if got := BedrockProfile(id); got != want {
+				t.Errorf("BedrockProfile(%s) = %q, want %q", id, got, want)
+			}
+		}
+	})
+
 	// The vendored catalog prices Claude exactly as the agent's meter did
 	// before the catalog existed (llm::messages::Price::of at 7d586b1): a
 	// price that moved would bill hosted runs differently.
@@ -22,7 +91,7 @@ func TestCatalog(t *testing.T) {
 		} {
 			got, ok := c.Lookup(KindAnthropic, model)
 			want.Kind, want.Model = KindAnthropic, model
-			if !ok || got != want {
+			if !ok || rates(got) != want {
 				t.Errorf("Lookup(%s) = %+v, %v; want %+v", model, got, ok, want)
 			}
 		}
@@ -56,7 +125,7 @@ func TestCatalog(t *testing.T) {
 		} {
 			want.Kind, want.Model = KindOpenAI, model
 			for _, kind := range []Kind{KindOpenAI, KindAzureOpenAI} {
-				if got, ok := c.Lookup(kind, model); !ok || got != want {
+				if got, ok := c.Lookup(kind, model); !ok || rates(got) != want {
 					t.Errorf("Lookup(%s, %s) = %+v, %v; want %+v", kind, model, got, ok, want)
 				}
 			}
@@ -171,7 +240,7 @@ func TestCatalog(t *testing.T) {
 		}
 		for model, want := range listed {
 			want.Kind, want.Model = KindBedrock, model
-			if got, ok := c.Lookup(KindBedrock, model); !ok || got != want {
+			if got, ok := c.Lookup(KindBedrock, model); !ok || rates(got) != want {
 				t.Errorf("Lookup(%s) = %+v, %v; want %+v", model, got, ok, want)
 			}
 		}

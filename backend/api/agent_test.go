@@ -1187,3 +1187,85 @@ func TestEveryAssistantOperationRunsFromAClick(t *testing.T) {
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "nor is it prepared again")
 	})
 }
+
+// A message picks a model and effort the workspace's setting offers Founder
+// (Helix's Claude here: every Claude model, each at three efforts): the turn
+// keeps and echoes them, the same token must pick the same, and a pick the
+// setting doesn't offer is refused before anything is queued.
+func TestSendFoundryAgentMessagePicks(t *testing.T) {
+	send := func(f agentFixture, token string, mutate func(*foundryv1.SendFoundryAgentMessageRequest)) (*foundryv1.FoundryAgentTurnResponse, error) {
+		req := &foundryv1.SendFoundryAgentMessageRequest{WorkspaceId: "ws-1", Input: textInput("Think it through"), ClientToken: token,
+			Model: "claude-opus-5-5", Effort: foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH}
+		if mutate != nil {
+			mutate(req)
+		}
+		return f.s.SendFoundryAgentMessage(personCtx, req)
+	}
+	f := newAgentFixture(t)
+	resp, err := send(f, "c1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", resp.GetTurn().GetModel())
+	assert.Equal(t, foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH, resp.GetTurn().GetEffort())
+	stored := f.store.turns[resp.GetTurn().GetId()]
+	assert.Equal(t, "claude-opus-5-5", stored.Model)
+	assert.Equal(t, foundrymodel.FoundryAgentEffortHigh, stored.Effort)
+	again, err := send(f, "c1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, resp.GetTurn().GetId(), again.GetTurn().GetId(), "the same click, the same pick")
+	for name, other := range map[string]func(*foundryv1.SendFoundryAgentMessageRequest){
+		"another model": func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "claude-haiku-5-5" },
+		"another effort": func(r *foundryv1.SendFoundryAgentMessageRequest) {
+			r.Effort = foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW
+		},
+		"no pick": func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model, r.Effort = "", 0 },
+	} {
+		_, err := send(f, "c1", other)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "%s: the token was used for another message", name)
+	}
+
+	// No pick runs on the setting's ask model, and echoes none.
+	plain, err := send(newAgentFixture(t), "c2", func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model, r.Effort = "", 0 })
+	require.NoError(t, err)
+	assert.Empty(t, plain.GetTurn().GetModel())
+	assert.Equal(t, foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED, plain.GetTurn().GetEffort())
+	// An effort alone is the ask model's.
+	_, err = send(newAgentFixture(t), "c3", func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "" })
+	require.NoError(t, err)
+
+	for name, bad := range map[string]func(*foundryv1.SendFoundryAgentMessageRequest){
+		"a model the setting doesn't offer": func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "gpt-6.1-sol" },
+		"a Bedrock profile of Claude":       func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "global.anthropic.claude-opus-5-5" },
+		"an effort the API doesn't know":    func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Effort = foundryv1.FoundryAgentEffort(9) },
+		"a model past 128 characters":       func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = strings.Repeat("m", 129) },
+		"a model that isn't UTF-8":          func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "claude-\xff" },
+	} {
+		f := newAgentFixture(t)
+		_, err := send(f, "c4", bad)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
+		assert.Empty(t, f.store.turns, "%s: nothing is queued", name)
+	}
+
+	// With Helix's OpenAI beside its Claude, OpenAI's models may be picked.
+	f = newAgentFixture(t)
+	withOpenAI := aiConfig(modeCloud, false)
+	withOpenAI.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {APIKey: "sk-helix-openai"}}
+	f.s.deps.AI = deployment(t, withOpenAI)
+	resp, err = send(f, "c5", func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "gpt-6.1-sol" })
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-6.1-sol", resp.GetTurn().GetModel())
+}
+
+// An action's continuation goes on in its turn's pick: the store copies it,
+// and the continuation echoes it.
+func TestAgentTurnEchoesItsPick(t *testing.T) {
+	for effort, proto := range map[foundrymodel.FoundryAgentEffort]foundryv1.FoundryAgentEffort{
+		foundrymodel.FoundryAgentEffortDefault: foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED,
+		foundrymodel.FoundryAgentEffortLow:     foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW,
+		foundrymodel.FoundryAgentEffortMedium:  foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM,
+		foundrymodel.FoundryAgentEffortHigh:    foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH,
+	} {
+		got := agentTurnToProto(&foundrymodel.FoundryAgentTurn{ID: "t", Kind: foundrymodel.FoundryAgentTurnActionResult, Model: "gpt-6.1-sol", Effort: effort})
+		assert.Equal(t, proto, got.GetEffort())
+		assert.Equal(t, "gpt-6.1-sol", got.GetModel())
+	}
+}

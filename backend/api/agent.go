@@ -19,7 +19,9 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	foundryagent "github.com/helixdb/helix-foundry/backend/agent"
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/automation"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -42,7 +44,25 @@ const (
 	agentThreadTurns = 100
 	// agentEventsPage is how many events one poll returns.
 	agentEventsPage = 200
+	// maxAgentModelChars bounds a picked model's name, as its column does.
+	maxAgentModelChars = 128
 )
+
+// agentEfforts are the efforts a message may pick, as the API names them
+// and the store keeps them; UNSPECIFIED is no pick.
+var agentEfforts = map[foundryv1.FoundryAgentEffort]foundrymodel.FoundryAgentEffort{
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED: foundrymodel.FoundryAgentEffortDefault,
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW:         foundrymodel.FoundryAgentEffortLow,
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM:      foundrymodel.FoundryAgentEffortMedium,
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH:        foundrymodel.FoundryAgentEffortHigh,
+}
+
+// llmEfforts are the efforts the model calls take, as the API names them.
+var llmEfforts = map[llm.Effort]foundryv1.FoundryAgentEffort{
+	llm.EffortLow:    foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW,
+	llm.EffortMedium: foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM,
+	llm.EffortHigh:   foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH,
+}
 
 // agentIDPattern is an id a page context may name.
 var agentIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -186,6 +206,16 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	}
 	// A turn that only reads and asks only narrows it too.
 	t.ReadOnly = req.GetReadOnly()
+	// The pick changes no setting, so anyone who sends picks: checked
+	// against what the thread's runtime offers once it is known.
+	effort, ok := agentEfforts[req.GetEffort()]
+	switch {
+	case !ok:
+		return nil, status.Error(codes.InvalidArgument, "effort is unspecified, low, medium or high")
+	case len(req.GetModel()) > maxAgentModelChars || !utf8.ValidString(req.GetModel()):
+		return nil, status.Errorf(codes.InvalidArgument, "model is a model's id, at most %d characters", maxAgentModelChars)
+	}
+	t.Model, t.Effort = req.GetModel(), effort
 	// Who in Slack asked reaches only the caller's own Slack token, which
 	// Founder's search opens only while that Slack user's full link names
 	// the turn's person (agent.offeredSlackSearch).
@@ -240,10 +270,10 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Error(codes.InvalidArgument, "text or answers is required")
 	}
 	// The same client token is the same turn: its kind, where it is read,
-	// whether it only reads, and what it says.
+	// whether it only reads, what it says, and what it picked.
 	same := func(other *foundrymodel.FoundryAgentTurn) bool {
 		return other.Kind == t.Kind && other.Surface == t.Surface && other.ReadOnly == t.ReadOnly && reflect.DeepEqual(other.Slack, t.Slack) &&
-			other.Input == t.Input && reflect.DeepEqual(other.Answers, t.Answers)
+			other.Input == t.Input && reflect.DeepEqual(other.Answers, t.Answers) && other.Model == t.Model && other.Effort == t.Effort
 	}
 	existing, err := s.deps.DB.GetFoundryAgentTurnByClientToken(ctx, ws, principal, token)
 	switch {
@@ -272,6 +302,10 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		}
 	}
 	t.LeavesHelper = leaves
+	// A thread that leaves its helper runs the pick on Foundry's worker.
+	if err := s.agentPick(ctx, ws, runtime, t); err != nil {
+		return nil, err
+	}
 	// sent: the answers reached a relayed generation before the turn is
 	// queued. Only a person who is no grantee gets here (a grantee's are
 	// refused above), so never a bot.
@@ -342,6 +376,37 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Errorf(codes.Internal, "read the message: %v", err)
 	}
 	return s.agentTurnResponse(ctx, stored)
+}
+
+// agentPick refuses a message's pick its thread's runtime doesn't offer
+// (INVALID_ARGUMENT): on Foundry's worker, a model and effort the
+// workspace's AI setting offers Founder (llm.Offers, as FoundryAI.agent_models
+// lists them), which the worker checks again when it runs; on a helper's,
+// one of its account's models. No pick passes.
+func (s *Service) agentPick(ctx context.Context, workspaceID string, runtime foundrymodel.FoundryAgentRuntime, t *foundrymodel.FoundryAgentTurn) error {
+	if t.Model == "" && t.Effort == foundrymodel.FoundryAgentEffortDefault {
+		return nil
+	}
+	if runtime.Subscription() {
+		return s.agentHostPick(ctx, runtime, t)
+	}
+	resolved, err := (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}).Choice(ctx, workspaceID)
+	if err != nil {
+		return status.Errorf(codes.Unavailable, "read the AI setting: %v", err)
+	}
+	if _, err := llm.Offered(resolved, s.deps.AI.Catalog, foundryagent.PickOf(t)); err != nil {
+		return status.Errorf(codes.InvalidArgument, "the workspace's AI setting doesn't offer Founder that model and effort: %v", err)
+	}
+	return nil
+}
+
+// agentModelToProto is an offer as FoundryAI.agent_models lists it.
+func agentModelToProto(o llm.Offer) *foundryv1.FoundryAgentModel {
+	out := &foundryv1.FoundryAgentModel{Id: o.Model.Name, Label: o.Model.Name, Default: o.Default, Kind: kindToProto[o.Kind]}
+	for _, e := range o.Efforts {
+		out.Efforts = append(out.Efforts, llmEfforts[e])
+	}
+	return out
 }
 
 // agentMessageText is a message's text as it is stored, trimmed: at most
@@ -931,6 +996,12 @@ func agentTurnToProto(t *foundrymodel.FoundryAgentTurn) *foundryv1.FoundryAgentT
 	}
 	if t.Surface == foundrymodel.FoundryAgentSurfaceSlack {
 		out.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
+	}
+	out.Model = t.Model
+	for proto, effort := range agentEfforts {
+		if effort == t.Effort {
+			out.Effort = proto
+		}
 	}
 	switch t.Kind {
 	case foundrymodel.FoundryAgentTurnMessage:

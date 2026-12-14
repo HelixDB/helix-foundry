@@ -1,0 +1,27 @@
+/* Whose model one is: its maker's mark in a small box (vendor-mark.tsx). */
+.wk-vendor {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+}
+.wk-vendor.is-logo {
+  background: var(--hf-logo-bg);
+}
+.wk-vendor img {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+/* OpenAI's mark is black: drawn in the text's color, so it reads in both themes. */
+.wk-vendor-openai {
+  display: block;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  mask: url("/providers/openai.svg") center / contain no-repeat;
+}

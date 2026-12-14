@@ -38,6 +38,7 @@ import type {
   AgentThreadResponse,
   FoundryAgentAction,
   FoundryAgentTurn,
+  FoundryAi,
 } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import {
@@ -75,14 +76,17 @@ import {
 import {
   aiQuery,
   assistantCheckText,
+  founderChoices,
   inForce,
-  questionsModel,
+  modelVendor,
+  type FounderChoices,
 } from "../workspace/ai-api";
-import { workspacePaths } from "../workspace/paths";
+import { VendorMark } from "../workspace/vendor-mark";
 import { ActionCard } from "./cards";
 import { AnswerSummary, QuestionFlow } from "../../questions/flow";
 import { answerText, questionName, readQuestions } from "../../questions/model";
 import { Command } from "./runtime-settings";
+import { ModelPicker } from "./model-picker";
 import {
   ASK_PERSON,
   CODEX_UPDATE,
@@ -103,6 +107,11 @@ import {
   conversationTurns,
   isLiveTurn,
   messageQueue,
+  offeredPick,
+  parsePick,
+  pickKey,
+  turnPick,
+  EFFORT_NAMES,
   pageContext,
   pretty,
   questionOf,
@@ -114,6 +123,7 @@ import {
   threadKey,
   threadRuntime,
   unseenSent,
+  type FounderPick,
   type RuntimeState,
   type SentMessage,
   type ThreadRuntime,
@@ -611,7 +621,7 @@ export function Transcript({
               <TurnView
                 key={t.id}
                 turn={t}
-                helper={(data.thread.runtime ?? "api") !== "api"}
+                runtime={data.thread.runtime ?? "api"}
                 recent={all.length - i <= RECENT_TURNS}
                 compact={compact}
                 scroller={log}
@@ -719,7 +729,7 @@ function useTurnStream(turn: FoundryAgentTurn, enabled: boolean) {
 
 function TurnView({
   turn,
-  helper,
+  runtime,
   recent,
   compact,
   scroller,
@@ -736,8 +746,9 @@ function TurnView({
   asked: AskedState;
   // An answers turn's: the turn whose questions it answers.
   asking?: FoundryAgentTurn;
-  // Its thread runs on a helper: a queued turn waits for one to take it.
-  helper: boolean;
+  // Where its thread runs: on a helper, a queued turn waits for one to
+  // take it.
+  runtime: AgentRuntime;
   // One of the thread's newest: read as it opens.
   recent: boolean;
   // In the dock: an Analyst answer's sources as chips only.
@@ -820,6 +831,11 @@ function TurnView({
     <Tag>Slack</Tag>
   );
   const done = stream.complete && turn.status === "done" && !failed;
+  // What its person picked, which a continuation keeps: said over the
+  // reply, with the model it runs on (the default's, when only an effort
+  // was picked).
+  const picked = turnPick(turn),
+    on = picked.model || stream.model;
   return (
     <>
       {turn.kind === "answers" ? (
@@ -845,6 +861,19 @@ function TurnView({
         aria-busy={live || read.loading || undefined}
       >
         <span className="hf-sr-only">Founder</span>
+        {(picked.model || picked.effort) && (
+          <p className="ag-pick">
+            <VendorMark
+              vendor={on ? modelVendor(on) : undefined}
+              fallback={Cpu}
+              decorative
+            />
+            <span>
+              {`On ${on || "the default model"}`}
+              {picked.effort && ` · ${EFFORT_NAMES[picked.effort]} effort`}
+            </span>
+          </p>
+        )}
         {read.loading && !stream.blocks.length && <SkeletonText lines={2} />}
         {read.failed && (
           <p className="ag-card-error">
@@ -858,7 +887,7 @@ function TurnView({
           {working ? (
             <Working
               turn={turn}
-              helper={helper}
+              helper={runtime !== "api"}
               items={items}
               counts={counts}
               place={place}
@@ -882,6 +911,7 @@ function TurnView({
                 key={i}
                 block={b}
                 turn={turn}
+                runtime={runtime}
                 state={asked}
                 busy={busy}
                 onNavigate={onNavigate}
@@ -1284,12 +1314,14 @@ type AskedState = "no" | "open" | "answered" | "passed";
 function AskedBlock({
   block,
   turn,
+  runtime,
   state,
   busy,
   onNavigate,
 }: {
   block: Extract<AgentBlock, { kind: "asked" }>;
   turn: FoundryAgentTurn;
+  runtime: AgentRuntime;
   state: AskedState;
   busy: boolean;
   onNavigate?: () => void;
@@ -1298,8 +1330,22 @@ function AskedBlock({
     location = useLocation(),
     qc = useQueryClient();
   const [pending, setPending] = useState(false),
-    [error, setError] = useState<unknown>(null),
-    [token] = useState(() => crypto.randomUUID());
+    [error, setError] = useState<unknown>(null);
+  const { choices } = useFounderChoices(runtime);
+  // Answers run on the pick of the turn that asked, while it is still
+  // offered (the setting or the helpers may have changed since): else on
+  // the default, as the composer does. Until the choices are read (or for a
+  // grantee, whose turns carry none) the turn's own goes, which the backend
+  // checks. A retry keeps its client token only while the pick stays: the
+  // backend refuses one token for another pick.
+  const pick = choices ? offeredPick(choices, turnPick(turn)) : turnPick(turn),
+    pickId = JSON.stringify(pick),
+    [sent, setSent] = useState(() => ({
+      pickId,
+      token: crypto.randomUUID(),
+    }));
+  if (sent.pickId !== pickId) setSent({ pickId, token: crypto.randomUUID() });
+  const token = sent.token;
   // The turn's own record, once read, else what its event showed.
   const questions = readQuestions(turn.asked?.questions ?? block.questions);
   const relayed = turn.asked?.generation,
@@ -1399,6 +1445,7 @@ function AskedBlock({
                 threadId: turn.threadId || "",
                 answers: { turnId: turn.id, answers },
                 clientToken: token,
+                ...pick,
               },
               activeSection(location.pathname) ?? "none",
             );
@@ -1541,6 +1588,35 @@ export function useComposerFocus(
 }
 
 /**
+ * What a Founder message on runtime may run on (founderChoices), with the
+ * workspace's AI setting it reads them from: none for a grantee, as the
+ * setting isn't theirs to read, and on a helper's runtime the models its
+ * running helpers list, which only a local install's owner reads (as
+ * useThreadRuntime does). The composer and an asking turn's answers both
+ * send only a pick it still offers (offeredPick).
+ */
+function useFounderChoices(runtime: AgentRuntime): {
+  setting?: FoundryAi;
+  choices?: FounderChoices;
+} {
+  const { id: ws, role, grantee } = useWorkspace();
+  const setting = useQuery({ ...aiQuery(ws), enabled: !grantee }).data;
+  const hosts = useQuery({
+    ...agentQueries.runtime(ws),
+    enabled: LOCAL && role === "owner" && runtime !== "api",
+    retry: false,
+  }).data;
+  const choices = grantee
+    ? undefined
+    : runtime === "api"
+      ? setting && founderChoices({ runtime, ai: setting })
+      : hosts && hosts !== "off"
+        ? founderChoices({ runtime, hosts: hosts.hosts || [] })
+        : undefined;
+  return { setting, choices };
+}
+
+/**
  * What a Slack search kept (its step's disclosure): how many messages,
  * where, and their permalinks, which open Slack. Slack's terms keep the
  * messages themselves from being stored, so the step has nothing else.
@@ -1575,8 +1651,11 @@ function SlackFound({ output }: { output: unknown }) {
 
 /**
  * What the person writes, in a box over a strip that says the page they're
- * on (which they can take off) and the model Founder runs on (the
- * workspace's Questions model, linking to Settings › AI models). While a
+ * on (which they can take off) and the model the message runs on, which
+ * they may pick (ModelPicker) among those the thread's runtime offers
+ * (founderChoices): the thread's newest turn's pick, else in a new thread
+ * the last one sent in the workspace (kept in this browser), else the
+ * default; a queued message keeps the pick it was sent with. While a
  * turn of the thread is live, an action of it runs or messages of it wait,
  * a message sent waits in the thread's queue (MessageQueue, over the box:
  * it shows there at once, reconciled with its held turn by the turn its
@@ -1631,7 +1710,10 @@ export function Composer({
   const [dropped, setDropped] = useState("");
   const context = page && dropped !== pageKey ? page : null;
   const [text, setText] = useState(initialText),
-    [token, setToken] = useState(() => crypto.randomUUID()),
+    // The last unqueued send's token and the pick it went with: a send
+    // that failed goes again under it, unless the pick changed since,
+    // which the backend refuses under the same token, so that gets another.
+    [token, setToken] = useState<{ pick: string; id: string }>(),
     [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
     // Messages sent to the queue that the thread's turns don't show yet.
@@ -1640,13 +1722,26 @@ export function Composer({
   const onModel = runtime === "api",
     aiReady = useAiConfigured(),
     modelReady = onModel ? aiReady : true;
-  const setting = useQuery({ ...aiQuery(ws), enabled: !grantee }).data,
+  const { setting, choices } = useFounderChoices(runtime),
     now = setting && inForce(setting),
-    // The model it runs on, said under the box: a helper's runs on its
-    // owner's subscription instead (RuntimeLine says so).
-    model = onModel && setting ? questionsModel(setting) : undefined,
     checkFailed =
       onModel && now?.source === "workspace" && assistantCheckText(now.config);
+  // The person's pick in this composer, for its thread; else the thread's
+  // newest turn's, else the workspace's last.
+  const [picked, setPicked] = useState<{
+    threadId: string;
+    pick: FounderPick;
+  } | null>(null);
+  const pick: FounderPick = choices
+    ? offeredPick(
+        choices,
+        picked?.threadId === threadId
+          ? picked.pick
+          : threadId
+            ? turnPick(thread?.turns?.at(-1))
+            : parsePick(readStorage(pickKey(ws))),
+      )
+    : {};
   const hint = useId(),
     input = useRef<HTMLTextAreaElement>(null),
     sending = useRef(false),
@@ -1712,10 +1807,16 @@ export function Composer({
     if (blocked || sending.current) return;
     sending.current = true;
     const words = text.trim(),
+      // The pick as it is now: a queued message keeps it.
+      sentPick = pick,
       queued = queues && !!threadId,
+      tokenPick = JSON.stringify(sentPick),
       // Each queued send has its own token, so another can follow it
-      // before it comes back.
-      clientToken = queued ? crypto.randomUUID() : token;
+      // before it comes back; an unqueued one the last's, while its pick
+      // is the same.
+      clientToken =
+        !queued && token?.pick === tokenPick ? token.id : crypto.randomUUID();
+    if (!queued) setToken({ pick: tokenPick, id: clientToken });
     // Queued, it shows in the queue at once and the box is free again.
     if (queued) {
       setSent((s) => [...s, { threadId, token: clientToken, text: words }]);
@@ -1730,6 +1831,7 @@ export function Composer({
           text: words,
           ...(context ? { pageContext: context } : {}),
           clientToken,
+          ...sentPick,
         },
         activeSection(location.pathname) ?? "none",
       );
@@ -1741,9 +1843,10 @@ export function Composer({
         );
       else {
         setText("");
-        setToken(crypto.randomUUID());
+        setToken(undefined);
       }
       void recordQuestionAsked();
+      if (choices) writeStorage(pickKey(ws), JSON.stringify(sentPick));
       onSent(r.thread.id);
     } catch (e) {
       // Nothing was queued: the message goes back in the box, or, once the
@@ -1866,21 +1969,18 @@ export function Composer({
             </button>
           </span>
         </div>
-        {(context || model) && (
+        {(context || choices) && (
           <div className="ag-strip">
             {context && (
               <PageChip context={context} onDrop={() => setDropped(pageKey)} />
             )}
-            {model && (
-              <Link
-                className="ag-model"
-                to={workspacePaths.settings("ai")}
-                onClick={onNavigate}
-                title="The workspace’s Questions model, which Founder runs on. Change it in Settings › AI models."
-              >
-                <Cpu size={13} aria-hidden />
-                <span>{model}</span>
-              </Link>
+            {choices && (
+              <ModelPicker
+                choices={choices}
+                pick={pick}
+                onPick={(p) => setPicked({ threadId, pick: p })}
+                onNavigate={onNavigate}
+              />
             )}
           </div>
         )}

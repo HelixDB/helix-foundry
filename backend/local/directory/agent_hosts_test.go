@@ -198,6 +198,42 @@ func TestAHelpersRuntimesAndPresence(t *testing.T) {
 	assert.True(t, online)
 }
 
+// What a helper says its CLIs offer is kept in the accounts column as it
+// said it, and listed back; models it can't say are refused with the call.
+func TestAHelpersModelsAreKept(t *testing.T) {
+	st := needHosts(t)
+	ctx := context.Background()
+	host, _ := pair(t, st, "Ada's Mac")
+	claude := []model.FoundryAgentRuntime{model.FoundryAgentRuntimeClaudeCode}
+	listing := agent.HostAccount{Runtime: model.FoundryAgentRuntimeClaudeCode, State: agent.AccountSignedIn, Subscription: "max", Models: []agent.HostModel{
+		{ID: "default", Label: "Default (recommended)", Default: true,
+			Efforts: []model.FoundryAgentEffort{model.FoundryAgentEffortLow, model.FoundryAgentEffortMedium, model.FoundryAgentEffortHigh}},
+		{ID: "haiku", Label: "Haiku"},
+	}}
+	_, err := st.SeeAgentHost(ctx, host.ID, claude, "0.1.1", []agent.HostAccount{listing})
+	require.NoError(t, err)
+	listed, err := st.ListAgentHosts(ctx)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, []agent.HostAccount{listing}, listed[0].Accounts)
+
+	twice := listing
+	twice.Models = []agent.HostModel{{ID: "haiku"}, {ID: "haiku"}}
+	_, err = st.SeeAgentHost(ctx, host.ID, claude, "0.1.1", []agent.HostAccount{twice})
+	assert.ErrorIs(t, err, directory.ErrInvalidAgentHost)
+	kept, err := st.AgentHost(ctx, host.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []agent.HostAccount{listing}, kept.Accounts, "nothing of a refused call is kept")
+
+	// A helper before 0.1.1 lists none.
+	plain := agent.HostAccount{Runtime: model.FoundryAgentRuntimeClaudeCode, State: agent.AccountSignedIn, Subscription: "max"}
+	_, err = st.SeeAgentHost(ctx, host.ID, claude, "0.1.0", []agent.HostAccount{plain})
+	require.NoError(t, err)
+	kept, err = st.AgentHost(ctx, host.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []agent.HostAccount{plain}, kept.Accounts)
+}
+
 func TestAWorkspacesRuntimeAndItsCodexConfirmation(t *testing.T) {
 	st := needHosts(t)
 	ctx := context.Background()

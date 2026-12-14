@@ -1310,3 +1310,48 @@ func TestFoundryAgentThreadTitle(t *testing.T) {
 	_, err = f.db.FoundryAgentThreadToTitle(ctx, f.workspaceID, f.turnID(1))
 	assert.ErrorIs(t, err, store.ErrNotFound, "a deleted thread is titled no more")
 }
+
+// A turn keeps the model and effort its person picked, a turn with none keeps
+// none, and an action's continuation goes on in its turn's pick, whatever
+// the continuation was built with; the claim reads the pick too.
+func TestFoundryAgentTurnPick(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "pick")
+	token := "pick-1"
+	picked := &model.FoundryAgentTurn{ID: f.turnID(1), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: agentPerson,
+		Kind: model.FoundryAgentTurnMessage, Input: "think hard", Model: "claude-opus-5-5", Effort: model.FoundryAgentEffortHigh, ClientToken: &token,
+		MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, picked, &model.FoundryAgentThread{ID: f.threadID(1), WorkspaceID: f.workspaceID,
+		Principal: agentPerson, Title: "Pick", Runtime: model.FoundryAgentRuntimeAPI}, f.limits(), nil))
+	read, err := f.db.GetFoundryAgentTurnByClientToken(ctx, f.workspaceID, agentPerson, token)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", read.Model)
+	assert.Equal(t, model.FoundryAgentEffortHigh, read.Effort)
+
+	turn := f.claimed(t)
+	assert.Equal(t, "claude-opus-5-5", turn.Model, "the worker reads the pick")
+	assert.Equal(t, model.FoundryAgentEffortHigh, turn.Effort)
+	a, err := f.prepare(turn, 1, time.Now().Add(5*time.Minute))
+	require.NoError(t, err)
+	f.settle(t, turn)
+	_, err = f.db.ClaimFoundryAgentAction(ctx, f.workspaceID, agentUser, a.ID, a.PayloadHash)
+	require.NoError(t, err)
+	next := &model.FoundryAgentTurn{ID: f.turnID(2), WorkspaceID: f.workspaceID, ThreadID: turn.ThreadID, Principal: agentPerson,
+		Kind: model.FoundryAgentTurnActionResult, Input: a.ID, MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.FinishFoundryAgentAction(ctx, a.ID, model.FoundryAgentActionEnd{Status: model.FoundryAgentActionSucceeded,
+		Result: json.RawMessage(`{}`)}, next, json.RawMessage(`{"type":"action_result"}`)))
+	assert.Equal(t, "claude-opus-5-5", next.Model, "the continuation as queued")
+	assert.Equal(t, model.FoundryAgentEffortHigh, next.Effort)
+	queued, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, next.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", queued.Model, "the continuation as stored")
+	assert.Equal(t, model.FoundryAgentEffortHigh, queued.Effort)
+	f.settle(t, f.claimed(t))
+
+	// A message with no pick keeps none.
+	require.NoError(t, f.send(3, 1))
+	plain, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, f.turnID(3))
+	require.NoError(t, err)
+	assert.Empty(t, plain.Model)
+	assert.Equal(t, model.FoundryAgentEffortDefault, plain.Effort)
+}

@@ -205,7 +205,7 @@ test("a new agent starts as a conversation with Founder, whose card opens it on 
   // composer, after the page and model under its box.
   await page
     .getByRole("form", { name: "Message Founder" })
-    .getByRole("link")
+    .getByRole("button", { name: /^Model: / })
     .focus();
   await page.keyboard.press("Tab");
   await expect(
@@ -404,7 +404,7 @@ test("suggestions are written for the ontology last opened, and the picker chang
   // to them.
   await page
     .getByRole("form", { name: "Message Founder" })
-    .getByRole("link")
+    .getByRole("button", { name: /^Model: / })
     .focus();
   await page.keyboard.press("Tab");
   await expect(suggestions.getByRole("button").first()).toBeFocused();

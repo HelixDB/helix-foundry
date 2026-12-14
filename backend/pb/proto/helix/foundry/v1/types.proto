@@ -3134,8 +3134,21 @@ message FoundryAI {
   FoundryAIDetected detected = 8;
   // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
   // can't be used, so default is unset: model work waits for an owner's
-  // choice. Empty when it can, and hosted.
+  // choice. With default set, why the extras beside it can't be (its
+  // FOUNDRY_AI_EXTRA_*_API_KEY), which it runs without. Empty when all can,
+  // and hosted.
   string default_problem = 9;
+  // The models Founder's own worker may run a message on, on the setting in
+  // force (active, else default), the ask model first and default: the
+  // setting's models, and on Claude, OpenAI and Amazon Bedrock the price
+  // table's other models of the kind (Bedrock's under the ask model's
+  // inference profile); then, on the deployment's default, the price
+  // table's models of each provider configured or found beside it (Helix's
+  // OpenAI beside its Claude, say), each run on that provider (kind).
+  // Empty while the setting can't run model work (none, or a key off Pro).
+  // A helper's thread offers its account's instead
+  // (FoundryAgentHostAccount.models).
+  repeated FoundryAgentModel agent_models = 10;
 }
 
 // FoundryAIDetected is how a local install found its default, looking in
@@ -3822,6 +3835,46 @@ message FoundryAgentHostAccount {
   // or of no version the helper could read: no turn runs on it until it is
   // updated.
   bool outdated = 5;
+  // The models its subscription offers, as the CLI listed them, which a
+  // message to a thread of this runtime may pick (SendFoundryAgentMessage
+  // model, effort). Empty from a helper that doesn't list them: such a
+  // thread offers no pick, and a message picking one is refused.
+  repeated FoundryAgentModel models = 6;
+}
+
+// FoundryAgentModel is a model a Founder turn may run on, and the reasoning
+// efforts it may run at: one Foundry's worker offers on the workspace's AI
+// setting (FoundryAI.agent_models), or a helper's CLI on its subscription
+// (FoundryAgentHostAccount.models).
+message FoundryAgentModel {
+  // The model's id, as SendFoundryAgentMessageRequest.model names it: the
+  // provider's model name (claude-opus-5-5, gpt-6.1-sol, a Bedrock
+  // inference profile, an Azure deployment), or the CLI's.
+  string id = 1;
+  // How to show it: the id for Foundry's worker, the CLI's display name
+  // for a helper's.
+  string label = 2;
+  // The efforts it may be picked at, low to high; empty when it takes no
+  // pick (it doesn't reason, or its provider's wire has no effort here).
+  repeated FoundryAgentEffort efforts = 3;
+  // The model a turn runs on with no pick: the setting's ask model, or the
+  // CLI's default. At most one of a list is.
+  bool default = 4;
+  // The provider Foundry's worker runs it on: the setting's kind, or that of
+  // a provider beside the deployment's default. Unset for a helper's.
+  FoundryAIKind kind = 5;
+}
+
+// FoundryAgentEffort is how hard a turn's model reasons, as its person
+// picked it.
+enum FoundryAgentEffort {
+  // No pick: the model's default. Foundry's worker runs Claude without
+  // thinking and the OpenAI wires (OpenAI, Azure OpenAI, an
+  // OpenAI-compatible server) at low; a helper runs its CLI's default.
+  FOUNDRY_AGENT_EFFORT_UNSPECIFIED = 0;
+  FOUNDRY_AGENT_EFFORT_LOW = 1;
+  FOUNDRY_AGENT_EFFORT_MEDIUM = 2;
+  FOUNDRY_AGENT_EFFORT_HIGH = 3;
 }
 
 // FoundryAgentTurn is one turn of a thread: a person's message, or the result
@@ -3859,6 +3912,14 @@ message FoundryAgentTurn {
   // Where its person reads it: Foundry's site (UNSPECIFIED) or Slack. A
   // continuation turn (an action's result, answers) keeps its turn's.
   FoundryAgentSurface surface = 18;
+  // The model its person picked (FoundryAgentModel.id); empty for none, the
+  // setting's ask model or the helper's default. An action's result keeps
+  // its action's turn's. The thread's newest turn's pick is the composer's
+  // next.
+  string model = 19;
+  // The effort its person picked; UNSPECIFIED for none. An action's result
+  // keeps its action's turn's.
+  FoundryAgentEffort effort = 20;
 }
 
 // FoundryAgentSurface is where a turn's person reads it, which changes how

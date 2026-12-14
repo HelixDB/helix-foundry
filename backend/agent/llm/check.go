@@ -11,11 +11,6 @@ import (
 // checkTool is the tool CheckTools asks the model to call.
 const checkTool = "record_word"
 
-// MaxOutput is the most one of the Assistant's calls may write: its tool
-// check asks for as much, so a model that can't write that much fails the
-// check, not every turn.
-const MaxOutput = 8192
-
 // checkTries is how many answers CheckTools reads before it records a model
 // that doesn't call tools: whether one does varies from answer to answer.
 const checkTries = 3
@@ -34,12 +29,12 @@ const checkTries = 3
 // the provider couldn't answer (rate limited, unavailable, cut short) is an
 // error, and the setting stays unchecked.
 func CheckTools(ctx context.Context, r ai.Resolved, catalog *ai.Catalog) (ai.AssistantCheck, error) {
-	b, err := New(r, catalog)
+	b, err := New(r, catalog, Pick{})
 	if err != nil {
 		return ai.AssistantUnchecked, err
 	}
 	req := Request{
-		System: "You check that tool calls work. Answer only by calling the tool.", MaxOutput: MaxOutput,
+		System: "You check that tool calls work. Answer only by calling the tool.", MaxOutput: b.MaxOutput,
 		Messages: []Message{{Role: User, Content: []Block{Text{Text: "Call " + checkTool + " with the word \"ready\"."}}}},
 		Tools: []Tool{{Name: checkTool, Description: "Records one word.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"word":{"type":"string","description":"The word to record."}},"required":["word"]}`)}},

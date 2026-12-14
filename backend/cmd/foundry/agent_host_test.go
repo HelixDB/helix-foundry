@@ -77,7 +77,11 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 	assert.Empty(t, runtime.Runtime.Online)
 
 	var me map[string]string
-	signedIn := []map[string]any{{"runtime": "claude_code", "state": "signed_in", "subscription": "max"}}
+	// Its CLI lists the models a turn may pick (agent-host 0.1.1).
+	signedIn := []map[string]any{{"runtime": "claude_code", "state": "signed_in", "subscription": "max", "models": []map[string]any{
+		{"id": "default", "label": "Default (recommended)", "efforts": []string{"low", "medium", "high"}, "default": true},
+		{"id": "haiku", "label": "Haiku", "efforts": []string{}},
+	}}}
 	require.Equal(t, 200, call(t, "POST", rest+"/agent-host/hello", paired.Token, map[string]any{"runtimes": []string{"claude_code"}, "version": "0.1.0", "accounts": signedIn}, &me))
 	assert.Equal(t, map[string]string{"host_id": paired.HostID, "name": "Ada's Mac"}, me)
 	assert.Equal(t, 400, call(t, "POST", rest+"/agent-host/hello", paired.Token, map[string]any{"runtimes": []string{"api"}}, &refused))
@@ -89,8 +93,8 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 	require.Equal(t, 200, call(t, "POST", rest+"/agent-host/hello", paired.Token, map[string]any{"runtimes": []string{"codex"}, "version": "0.1.0", "accounts": outdated}, &me))
 	require.Equal(t, 200, call(t, "GET", agentURL+"/runtime", siteToken, nil, &runtime))
 	assert.Empty(t, runtime.Runtime.Online, "an outdated Codex runs nothing")
-	assert.Equal(t, []any{map[string]any{"runtime": "codex", "state": "signed_in", "subscription": "plus", "version": "0.150.0", "outdated": true}},
-		runtime.Runtime.Hosts[0]["accounts"])
+	assert.Equal(t, []any{map[string]any{"runtime": "codex", "state": "signed_in", "subscription": "plus", "version": "0.150.0", "outdated": true,
+		"models": []any{}}}, runtime.Runtime.Hosts[0]["accounts"])
 	require.Equal(t, 200, call(t, "POST", rest+"/agent-host/hello", paired.Token, map[string]any{"runtimes": []string{"claude_code"}, "version": "0.1.0", "accounts": signedIn}, &me))
 
 	// The site token doesn't claim, and a helper's token doesn't reach the API.
@@ -105,14 +109,21 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 	assert.Equal(t, []string{"claude_code"}, runtime.Runtime.Online)
 	require.Len(t, runtime.Runtime.Hosts, 1)
 	assert.Equal(t, "Ada's Mac", runtime.Runtime.Hosts[0]["name"])
-	assert.Equal(t, []any{map[string]any{"runtime": "claude_code", "state": "signed_in", "subscription": "max", "version": "", "outdated": false}}, runtime.Runtime.Hosts[0]["accounts"],
-		"the owner sees what its CLI is signed in to")
+	assert.Equal(t, []any{map[string]any{"runtime": "claude_code", "state": "signed_in", "subscription": "max", "version": "", "outdated": false, "models": []any{
+		map[string]any{"id": "default", "label": "Default (recommended)", "default": true, "kind": "FOUNDRY_AI_KIND_UNSPECIFIED",
+			"efforts": []any{"FOUNDRY_AGENT_EFFORT_LOW", "FOUNDRY_AGENT_EFFORT_MEDIUM", "FOUNDRY_AGENT_EFFORT_HIGH"}},
+		map[string]any{"id": "haiku", "label": "Haiku", "default": false, "kind": "FOUNDRY_AI_KIND_UNSPECIFIED", "efforts": []any{}},
+	}}}, runtime.Runtime.Hosts[0]["accounts"], "the owner sees what its CLI is signed in to, and the models it offers")
 
 	var sent struct {
 		Turn   map[string]any
 		Thread map[string]any
 	}
-	require.Equal(t, 200, call(t, "POST", agentURL+"/turns", siteToken, map[string]any{"text": "Which ontologies do I have?", "clientToken": "c-1"}, &sent))
+	// A model the helper doesn't list is refused; one it lists is the turn's.
+	assert.Equal(t, 400, call(t, "POST", agentURL+"/turns", siteToken, map[string]any{"text": "Which ontologies do I have?", "clientToken": "c-0",
+		"model": "claude-opus-9"}, nil))
+	require.Equal(t, 200, call(t, "POST", agentURL+"/turns", siteToken, map[string]any{"text": "Which ontologies do I have?", "clientToken": "c-1",
+		"model": "default", "effort": "FOUNDRY_AGENT_EFFORT_HIGH"}, &sent))
 	assert.Equal(t, "claude_code", sent.Thread["runtime"])
 	turnID, threadID := sent.Turn["id"].(string), sent.Thread["id"].(string)
 
@@ -125,6 +136,8 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 			MCPToken string `json:"mcp_token"`
 			System   string `json:"system"`
 			Prompt   string `json:"prompt"`
+			Model    string `json:"model"`
+			Effort   string `json:"effort"`
 		}
 	}
 	claim := map[string]any{"runtimes": []string{"claude_code"}, "version": "0.1.0", "accounts": signedIn}
@@ -134,6 +147,8 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 	assert.Equal(t, 20, claimed.Turn.MaxSteps)
 	assert.Contains(t, claimed.Turn.System, workspaceID)
 	assert.Equal(t, "Which ontologies do I have?", claimed.Turn.Prompt)
+	assert.Equal(t, "default", claimed.Turn.Model, "its CLI runs on the model picked")
+	assert.Equal(t, "high", claimed.Turn.Effort, "at the effort picked, by name")
 	turnToken := claimed.Turn.MCPToken
 	require.True(t, strings.HasPrefix(turnToken, "hxr_"))
 

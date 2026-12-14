@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { checkAccount, claudeAccount } from "../src/account.ts";
+import {
+  CLAUDE_DEFAULT,
+  checkAccount,
+  claudeAccount,
+  claudeModels,
+} from "../src/account.ts";
 import { claudeCli, cliEnv, failureOf, keyWarning } from "../src/claude.ts";
 import {
   configPath,
@@ -28,7 +33,7 @@ import {
   systemdUnit,
 } from "../src/install.ts";
 import { runTurn, serve, sweep, type RunOptions } from "../src/run.ts";
-import { promptText } from "../src/runtime.ts";
+import { MAX_MODELS, offered, promptText } from "../src/runtime.ts";
 import { VERSION, invoke } from "../src/version.ts";
 import { CLAIM, FakeFoundry, claimPath, turn } from "./fake-foundry.ts";
 
@@ -722,6 +727,160 @@ describe("the helper", () => {
       claudeAccount({ subscriptionType: "max", apiKeySource: "none" }),
       { runtime: "claude_code", state: "signed_in", subscription: "max" },
     );
+  });
+
+  it("runs on the model and effort its person picked, else on the CLI's own", async () => {
+    const flags = async (over: Parameters<typeof turn>[0]) => {
+      await writeFile(log, "");
+      assert.equal(await runTurn(turn(over), options()), "answered");
+      const { argv } = (await logged()).find((e) => e.argv);
+      return (argv as string[])
+        .filter(
+          (a) =>
+            a.startsWith("--model") ||
+            a.startsWith("--effort") ||
+            a.startsWith("--thinking"),
+        )
+        .sort();
+    };
+    assert.deepEqual(
+      await flags({ model: "claude-sonnet-5", effort: "high" }),
+      ["--effort=high", "--model=claude-sonnet-5"],
+      "the pick, and thinking left to the CLI's default for the model",
+    );
+    assert.deepEqual(await flags({}), [], "no pick: the CLI's own model");
+    assert.deepEqual(
+      await flags({ model: CLAUDE_DEFAULT, effort: "low" }),
+      ["--effort=low"],
+      "its default row is its own model: started without --model",
+    );
+  });
+
+  it("lists the models Claude Code starts with, as Foundry keeps them", async () => {
+    env.FAKE_CLAUDE_MODELS = JSON.stringify([
+      {
+        value: "default",
+        displayName: "Default (recommended)",
+        description: "Opus 5.5",
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+      },
+      {
+        value: "claude-sonnet-5",
+        displayName: "Sonnet 5",
+        description: "",
+        supportsEffort: true,
+        supportedEffortLevels: ["high", "low"],
+      },
+      { value: "haiku", displayName: "Haiku", description: "" },
+      {
+        value: "claude-zdr-only",
+        displayName: "Not here",
+        description: "",
+        disabled: true,
+      },
+    ]);
+    assert.deepEqual(await checkAccount(FAKE_CLAUDE, env), {
+      runtime: "claude_code",
+      state: "signed_in",
+      subscription: "max",
+      models: [
+        {
+          id: "default",
+          label: "Default (recommended)",
+          efforts: ["low", "medium", "high"],
+          default: true,
+        },
+        {
+          id: "claude-sonnet-5",
+          label: "Sonnet 5",
+          efforts: ["low", "high"],
+        },
+        { id: "haiku", label: "Haiku", efforts: [] },
+      ],
+    });
+    env.FAKE_CLAUDE_SCENARIO = "no_account";
+    assert.deepEqual(
+      await checkAccount(FAKE_CLAUDE, env),
+      { runtime: "claude_code", state: "signed_out" },
+      "a CLI signed out offers no model",
+    );
+  });
+
+  it("reads Claude Code's model rows without trust", () => {
+    assert.deepEqual(
+      claudeModels([
+        // supportsEffort off: its levels aren't offered.
+        {
+          value: "a",
+          displayName: "A",
+          description: "",
+          supportsEffort: false,
+          supportedEffortLevels: ["low"],
+        },
+        { value: 7, displayName: "B", description: "" } as any,
+        null as any,
+        { value: "c", displayName: 9, description: "" } as any,
+      ]),
+      [
+        { id: "a", label: "A", efforts: [] },
+        { id: "c", label: "c", efforts: [] },
+      ],
+    );
+    assert.deepEqual(claudeModels([]), []);
+    assert.deepEqual(
+      claudeAccount({ email: "ada@example.com" }, [
+        { value: "opus", displayName: "Opus", description: "" },
+      ]),
+      {
+        runtime: "claude_code",
+        state: "signed_in",
+        models: [{ id: "opus", label: "Opus", efforts: [] }],
+      },
+    );
+    assert.deepEqual(
+      claudeAccount({}, [
+        { value: "opus", displayName: "Opus", description: "" },
+      ]),
+      { runtime: "claude_code", state: "signed_out" },
+    );
+  });
+
+  it("keeps a CLI's models as Foundry keeps them", () => {
+    assert.deepEqual(
+      offered([
+        {
+          id: "opus",
+          label: "Opus\u0007 5",
+          efforts: ["high", "low", "max" as any, "low"],
+          default: true,
+        },
+        { id: "opus", label: "again", efforts: [] },
+        { id: "", label: "no id", efforts: [] },
+        { id: " padded", label: "", efforts: [] },
+        { id: "bidi\u202e", label: "", efforts: [] },
+        { id: "x".repeat(129), label: "", efforts: [] },
+        { id: "sonnet", label: "", efforts: [], default: true },
+        { id: "y".repeat(128), label: "z".repeat(80), efforts: [] },
+      ]),
+      [
+        {
+          id: "opus",
+          label: "Opus 5",
+          efforts: ["low", "high"],
+          default: true,
+        },
+        { id: "sonnet", label: "sonnet", efforts: [] },
+        { id: "y".repeat(128), label: "z".repeat(64), efforts: [] },
+      ],
+      "each id once, printable and bounded, Foundry's efforts low to high, one default",
+    );
+    const many = Array.from({ length: MAX_MODELS + 5 }, (_, i) => ({
+      id: `m${i}`,
+      label: "",
+      efforts: [],
+    }));
+    assert.equal(offered(many).length, MAX_MODELS);
   });
 
   it("passes the person's environment on as it is, with their other MCP sources and IDE off", () => {

@@ -17,10 +17,14 @@ import (
 
 // anthropicModel is Claude through the Messages API, streamed. The system
 // prompt and tools are cached as one prefix, and the transcript after them,
-// so each step of a turn reads what the step before wrote.
+// so each step of a turn reads what the step before wrote. With an effort,
+// Claude thinks adaptively at it, and its thinking goes back with the
+// calls it made; without one ("") it doesn't think, and no thinking goes
+// back: a call without thinking takes none.
 type anthropicModel struct {
 	client anthropic.Client
 	model  string
+	effort anthropic.OutputConfigEffort
 	// writer names the model: only its own thinking goes back.
 	writer string
 }
@@ -28,12 +32,13 @@ type anthropicModel struct {
 // newAnthropic is model under key, called through client. The client reads
 // nothing of the process's environment: the key is the workspace's, or
 // Helix's default, never a stray ANTHROPIC_API_KEY. opts follow, for tests.
-func newAnthropic(key, model string, timeout time.Duration, client *http.Client, opts ...option.RequestOption) *anthropicModel {
+func newAnthropic(key, model string, effort anthropic.OutputConfigEffort, timeout time.Duration, client *http.Client, opts ...option.RequestOption) *anthropicModel {
 	base := []option.RequestOption{option.WithoutEnvironmentDefaults(), option.WithAPIKey(key), option.WithMaxRetries(2), option.WithHTTPClient(client)}
 	if timeout > 0 {
 		base = append(base, option.WithRequestTimeout(timeout))
 	}
-	return &anthropicModel{client: anthropic.NewClient(append(base, opts...)...), model: model, writer: writerOf(ai.KindAnthropic, "", model)}
+	return &anthropicModel{client: anthropic.NewClient(append(base, opts...)...), model: model, effort: effort,
+		writer: writerOf(ai.KindAnthropic, "", model)}
 }
 
 func (m *anthropicModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, error] {
@@ -113,6 +118,10 @@ func (m *anthropicModel) params(r Request) (anthropic.MessageNewParams, error) {
 		System:       []anthropic.TextBlockParam{{Text: r.System, CacheControl: anthropic.NewCacheControlEphemeralParam()}},
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}
+	if m.effort != "" {
+		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
+		params.OutputConfig = anthropic.OutputConfigParam{Effort: m.effort}
+	}
 	for _, t := range r.Tools {
 		var schema map[string]any
 		if err := json.Unmarshal(t.InputSchema, &schema); err != nil {
@@ -148,7 +157,7 @@ func (m *anthropicModel) params(r Request) (anthropic.MessageNewParams, error) {
 				blocks = append(blocks, anthropic.NewToolResultBlock(b.ToolUseID, b.Content, b.IsError))
 			case Reasoning:
 				switch {
-				case b.Writer != m.writer:
+				case b.Writer != m.writer || m.effort == "":
 				case b.Redacted != "":
 					blocks = append(blocks, anthropic.NewRedactedThinkingBlock(b.Redacted))
 				default:

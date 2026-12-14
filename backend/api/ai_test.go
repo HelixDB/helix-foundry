@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,8 @@ type aiStore struct {
 	full bool
 	// deleting refuses every write, as a workspace being deleted does.
 	deleting bool
+	// activeReads counts the reads of the active config alone, beside the view.
+	activeReads int
 }
 
 // aiPeople knows user-owner as ws-1's owner, who may manage its AI (a
@@ -105,6 +108,7 @@ func (s *aiStore) GetFoundryAIView(context.Context, string) (foundrymodel.Foundr
 }
 
 func (s *aiStore) GetActiveFoundryAIConfig(context.Context, string) (*foundrymodel.FoundryAIConfig, error) {
+	s.activeReads++
 	if s.view.Active == nil {
 		return nil, foundrystore.ErrNotFound
 	}
@@ -280,6 +284,80 @@ func TestGetFoundryAI(t *testing.T) {
 		}
 	})
 
+	// Founder's picker reads what its own worker offers on the setting in
+	// force: the ask model first and default, every Claude model at three
+	// efforts; nothing while Founder is off, or the setting can't run.
+	t.Run("lists the models Founder offers", func(t *testing.T) {
+		cfg := aiConfig(modeCloud, false)
+		cfg.Foundry.Agent.Enabled = true
+		s, store := aiService(t, cfg, "pro")
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		models := out.GetAi().GetAgentModels()
+		var ids []string
+		for _, m := range models {
+			ids = append(ids, m.GetId())
+		}
+		if want := []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5", "claude-opus-4-8"}; !slices.Equal(ids, want) {
+			t.Fatalf("agent_models = %v, want %v", ids, want)
+		}
+		low, medium, high := foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW, foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM,
+			foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH
+		if !models[0].GetDefault() || models[1].GetDefault() || models[0].GetLabel() != "claude-sonnet-5-5" ||
+			!slices.Equal(models[1].GetEfforts(), []foundryv1.FoundryAgentEffort{low, medium, high}) {
+			t.Fatalf("agent_models = %v", models)
+		}
+
+		// A key off Pro runs nothing: nothing to pick.
+		store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+		onPlans(s, &stubFoundryPlans{status: held("free")})
+		if out, err = s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 0 {
+			t.Fatalf("off Pro: %v, %v", out.GetAi().GetAgentModels(), err)
+		}
+		cfg.Foundry.Agent.Enabled = false
+		store.view.Active = nil
+		if out, err = s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 0 {
+			t.Fatalf("Founder off: %v, %v", out.GetAi().GetAgentModels(), err)
+		}
+	})
+
+	// Helix's OpenAI beside its Claude: a workspace on the default is offered
+	// OpenAI's models too, each saying it runs on OpenAI; one on its own key
+	// keeps to its own provider's.
+	t.Run("lists an extra's models on the default only", func(t *testing.T) {
+		cfg := aiConfig(modeCloud, false)
+		cfg.Foundry.Agent.Enabled = true
+		cfg.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {APIKey: "sk-helix-openai"}}
+		s, store := aiService(t, cfg, "pro")
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]foundryv1.FoundryAIKind{}
+		var ids []string
+		for _, m := range out.GetAi().GetAgentModels() {
+			ids, kinds[m.GetId()] = append(ids, m.GetId()), m.GetKind()
+		}
+		want := []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5", "claude-opus-4-8",
+			"gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("agent_models = %v, want %v", ids, want)
+		}
+		if kinds["claude-sonnet-5-5"] != foundryv1.FoundryAIKind_FOUNDRY_AI_KIND_ANTHROPIC || kinds["gpt-6-luna"] != foundryv1.FoundryAIKind_FOUNDRY_AI_KIND_OPENAI {
+			t.Fatalf("kinds = %v", kinds)
+		}
+		if len(out.GetAi().GetOffered()) != 1 {
+			t.Fatalf("an extra is offered to owners: %v", out.GetAi().GetOffered())
+		}
+
+		store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+		if out, err = s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 5 {
+			t.Fatalf("own key: %v, %v", out.GetAi().GetAgentModels(), err)
+		}
+	})
+
 	// The page says a key needs Pro before an owner tries, and still loads
 	// when the billing system can't say.
 	t.Run("says when bringing a key needs Pro", func(t *testing.T) {
@@ -309,6 +387,35 @@ func TestGetFoundryAI(t *testing.T) {
 			if counted.reads != want {
 				t.Errorf("%s: %d reads of the billing system for 3 polls, want %d", plan, counted.reads, want)
 			}
+		}
+	})
+
+	// One read of the page reads the billing system and the setting once:
+	// the plan read for pro_required decides whether the workspace's own
+	// setting runs for the models Founder offers on it, and the view's
+	// active config is the setting. A plan it can't read offers none on a
+	// workspace's own setting.
+	t.Run("reads the plan and the setting once a read", func(t *testing.T) {
+		cfg := aiConfig(modeCloud, false)
+		cfg.Foundry.Agent.Enabled = true
+		for plan, models := range map[string]int{"pro": 5, "free": 0} {
+			s, store := aiService(t, cfg, plan)
+			store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+			counted := &countedPlans{stubFoundryPlans: &stubFoundryPlans{status: held(plan)}}
+			onPlans(s, counted)
+			out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+			if err != nil || len(out.GetAi().GetAgentModels()) != models || out.GetAi().GetProRequired() != (plan == "free") {
+				t.Fatalf("%s: %v, %v", plan, out.GetAi(), err)
+			}
+			if counted.reads != 1 || store.activeReads != 0 {
+				t.Errorf("%s: %d reads of the billing system and %d of the active config beside the view, want 1 and 0", plan, counted.reads, store.activeReads)
+			}
+		}
+		s, store := aiService(t, cfg, "pro")
+		store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+		onPlans(s, &stubFoundryPlans{err: status.Error(codes.Unavailable, "billing down")})
+		if out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 0 {
+			t.Fatalf("billing down: %v, %v", out.GetAi().GetAgentModels(), err)
 		}
 	})
 
@@ -428,6 +535,21 @@ func TestGetFoundryAI(t *testing.T) {
 		if _, err := s.UpdateFoundryAI(ctx, &foundryv1.UpdateFoundryAIRequest{WorkspaceId: "ws-1",
 			Choice: &foundryv1.UpdateFoundryAIRequest_UseDefault{UseDefault: &emptypb.Empty{}}}); status.Code(err) != codes.FailedPrecondition {
 			t.Fatalf("use the default: %v", err)
+		}
+	})
+
+	// An extra beside a local install's default that can't be used is left
+	// out, and the default runs: the problem names the extra's variable.
+	t.Run("says why an extra beside a local install's default is left out", func(t *testing.T) {
+		cfg := aiConfig(modeLocal, false)
+		cfg.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {}}
+		s, _ := aiService(t, cfg, "")
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.GetAi().GetDefault() == nil || out.GetAi().GetDefaultProblem() != "FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required" {
+			t.Fatalf("FoundryAI = %v", out.GetAi())
 		}
 	})
 

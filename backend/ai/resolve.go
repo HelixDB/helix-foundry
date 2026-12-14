@@ -68,6 +68,9 @@ type Resolved struct {
 	// with what the provider said; nil for any other source, and when it
 	// passed, hasn't ended, or didn't run.
 	Failed *DefaultFailure
+	// Extras are the default's (Default.Extras), whose catalog models a
+	// Founder turn may run on too; none on a workspace's own provider.
+	Extras []Extra
 	// CallTimeout bounds each JSON or text call's attempt (foundry.ai.call_timeout).
 	CallTimeout time.Duration
 	// Rules are the deployment's for the provider's endpoint: a call dials
@@ -217,9 +220,66 @@ type Resolver struct {
 // Hosted, the owner's config runs only while the workspace is on a plan that
 // allows it (ErrProRequired), as saving it did.
 func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, error) {
+	out, c, err := r.choice(ctx, workspaceID)
+	if err != nil || c == nil {
+		return out, err
+	}
+	if out.Settings.Provider.Kind().Key() == KeyRefused {
+		return out, nil
+	}
+	switch {
+	case c.Secret == nil && out.Settings.Provider.Kind().Key() == KeyOptional:
+		return out, nil
+	case c.Secret == nil:
+		return Resolved{}, ErrKeyUnreadable
+	case r.Keyring == nil:
+		return Resolved{}, ErrNoKeyring
+	}
+	if out.Key, err = OpenKey(r.Keyring, c); err != nil {
+		return Resolved{}, ErrKeyUnreadable
+	}
+	return out, nil
+}
+
+// Choice is ws's provider as Resolve finds it, refusing as it does, but
+// with no key opened (a workspace's Key is left empty): what a caller reads
+// of the setting before any call, such as the models Founder offers a
+// message (Key is the default's own, which needs no opening).
+func (r *Resolver) Choice(ctx context.Context, workspaceID string) (Resolved, error) {
+	out, _, err := r.choice(ctx, workspaceID)
+	return out, err
+}
+
+// choice is Choice, with the workspace's config Resolve opens the key of;
+// nil for the default.
+func (r *Resolver) choice(ctx context.Context, workspaceID string) (Resolved, *model.FoundryAIConfig, error) {
 	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		c = nil
+	case err != nil:
+		return Resolved{}, nil, fmt.Errorf("read the workspace's AI setting: %w", err)
+	}
+	sold := false
+	if c != nil && !r.Deployment.Local {
+		if sold, err = r.Plans.Sold(ctx, workspaceID); err != nil {
+			return Resolved{}, nil, fmt.Errorf("read the workspace's Foundry plan: %w", err)
+		}
+	}
+	out, err := r.ChoiceOf(c, sold)
+	if err != nil || c == nil {
+		return out, nil, err
+	}
+	return out, c, nil
+}
+
+// ChoiceOf is Choice over what its caller already read, so a page that
+// shows the setting and the plan reads neither twice: c is the workspace's
+// active config (nil for none: the default), and sold whether its Foundry
+// plan lets it run on its own provider, which only a hosted workspace's
+// config needs (Plans.Sold; a local install sells no plan).
+func (r *Resolver) ChoiceOf(c *model.FoundryAIConfig, sold bool) (Resolved, error) {
+	if c == nil {
 		def := r.Deployment.Current()
 		if def == nil {
 			return Resolved{}, ErrNotConfigured
@@ -232,19 +292,12 @@ func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, e
 			source = SourceFound
 		}
 		return Resolved{
-			Source: source, Settings: def.Settings, Key: def.Key, Report: def.Report, Failed: def.Failed,
+			Source: source, Settings: def.Settings, Key: def.Key, Report: def.Report, Failed: def.Failed, Extras: def.Extras,
 			CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules,
 		}, nil
-	case err != nil:
-		return Resolved{}, fmt.Errorf("read the workspace's AI setting: %w", err)
 	}
-	if !r.Deployment.Local {
-		switch sold, err := r.Plans.Sold(ctx, workspaceID); {
-		case err != nil:
-			return Resolved{}, fmt.Errorf("read the workspace's Foundry plan: %w", err)
-		case !sold:
-			return Resolved{}, ErrProRequired
-		}
+	if !r.Deployment.Local && !sold {
+		return Resolved{}, ErrProRequired
 	}
 	settings, err := DecodeSettings(c.Settings)
 	if err != nil {
@@ -255,20 +308,6 @@ func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, e
 		if err := json.Unmarshal(c.ProbeReport, &out.Report); err != nil {
 			return Resolved{}, fmt.Errorf("%w: probe report: %v", ErrSettingsUnreadable, err)
 		}
-	}
-	if settings.Provider.Kind().Key() == KeyRefused {
-		return out, nil
-	}
-	switch {
-	case c.Secret == nil && settings.Provider.Kind().Key() == KeyOptional:
-		return out, nil
-	case c.Secret == nil:
-		return Resolved{}, ErrKeyUnreadable
-	case r.Keyring == nil:
-		return Resolved{}, ErrNoKeyring
-	}
-	if out.Key, err = OpenKey(r.Keyring, c); err != nil {
-		return Resolved{}, ErrKeyUnreadable
 	}
 	return out, nil
 }

@@ -431,18 +431,19 @@ func TestAIDefaultDetection(t *testing.T) {
 		t.Fatalf("detector = %+v, %v", d, err)
 	}
 	// What it finds is checked as the configured default would be.
-	if err := d.Check(foundryconfig.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: foundryconfig.AIModels{
-		Draft: "m", Ask: "m", Extract: "m", Verify: "m"}}); err == nil {
+	if _, err := d.Check(foundryconfig.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: foundryconfig.AIModels{
+		Draft: "m", Ask: "m", Extract: "m", Verify: "m"}}, nil); err == nil {
 		t.Fatal("checked an Ollama default at /v1")
 	}
 
 	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "none")
 	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__DRAFT", "ignored")
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY", "sk-ignored")
 	cfg, err = load("foundry.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.detectedAI != nil || cfg.Foundry.AI.Default != (foundryconfig.AIDefault{}) {
+	if cfg.detectedAI != nil || cfg.Foundry.AI.Default != (foundryconfig.AIDefault{}) || cfg.Foundry.AI.Extra != nil {
 		t.Fatalf("none: detected %v, default %+v", cfg.detectedAI, cfg.Foundry.AI.Default)
 	}
 	if d, err := newDetector(cfg.foundry(), slog.Default(), os.Getenv); err != nil || d != nil {
@@ -454,12 +455,53 @@ func TestAIDefaultDetection(t *testing.T) {
 	for _, role := range []string{"DRAFT", "ASK", "EXTRACT", "VERIFY"} {
 		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, "gpt-6.1-sol")
 	}
+	_ = os.Unsetenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY")
 	if cfg, err = load("foundry.yaml"); err != nil || cfg.detectedAI != nil || cfg.Foundry.AI.Default.Provider != "openai" {
 		t.Fatalf("configured: %+v, %v", cfg, err)
 	}
 	// Every part reads the one test of it at start.
 	if first, again := cfg.foundry(), cfg.foundry(); cfg.defaultTest == nil || first.Host.DefaultTest != cfg.defaultTest || again.Host.DefaultTest != cfg.defaultTest {
 		t.Fatalf("default test = %v", cfg.defaultTest)
+	}
+	// An extra is read from the environment by its kind, as hosted Helix
+	// sets Helix's OpenAI key beside its Claude.
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "anthropic")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__API_KEY", "sk-ant-configured")
+	for role, model := range map[string]string{"DRAFT": "claude-opus-5-5", "ASK": "claude-sonnet-5-5", "EXTRACT": "claude-haiku-5-5", "VERIFY": "claude-sonnet-5-5"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, model)
+	}
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY", "sk-extra")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Foundry.AI.Extra; len(got) != 1 || got["openai"].APIKey != "sk-extra" {
+		t.Fatalf("foundry.ai.extra = %+v", got)
+	}
+	// One of the default's own kind is dropped, saying why by the .env's
+	// variable, and the default runs without it.
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY", "sk-ant-extra")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := ai.NewDeployment(cfg.foundry()); err != nil || d.Current() == nil || d.Problem != "" ||
+		d.Current().DroppedText() != "FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY is the default's own kind" {
+		t.Fatalf("an extra of the default's kind: %+v, %v", d, err)
+	}
+	// An empty variable, as Compose passes one .env leaves unset, is no
+	// extra: not of the default's own kind, nor beside a default found.
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY", "")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Foundry.AI.Extra; len(got) != 1 || got["openai"].APIKey != "sk-extra" {
+		t.Fatalf("foundry.ai.extra with an empty one = %+v", got)
+	}
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY", "")
+	for _, k := range []string{"PROVIDER", "API_KEY", "MODELS__DRAFT", "MODELS__ASK", "MODELS__EXTRACT", "MODELS__VERIFY"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__"+k, "")
+	}
+	if cfg, err = load("foundry.yaml"); err != nil || cfg.detectedAI == nil || len(cfg.Foundry.AI.Extra) != 0 {
+		t.Fatalf("found, with empty extras: %+v, %v", cfg, err)
 	}
 }
 
@@ -484,6 +526,39 @@ func TestUnusableAIDefaultStarts(t *testing.T) {
 	var logged bytes.Buffer
 	testAIDefault(context.Background(), cfg.foundry(), slog.New(slog.NewTextHandler(&logged, nil)))
 	if !strings.Contains(logged.String(), "FOUNDRY_AI_BASE_URL is not used by anthropic") || strings.Contains(logged.String(), "sk-ant-configured") {
+		t.Fatalf("logged %s", logged.String())
+	}
+}
+
+// An extra beside a usable AI default that can't be used never takes the
+// default away: it runs without the extra, which the log and Settings › AI
+// models name by its .env variable.
+func TestUnusableAIExtraKeepsTheDefault(t *testing.T) {
+	secrets(t)
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "anthropic")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__API_KEY", "sk-ant-configured")
+	for _, role := range []string{"DRAFT", "ASK", "EXTRACT", "VERIFY"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, "claude-sonnet-5-5")
+	}
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY", "sk-ant-extra")
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := ai.NewDeployment(cfg.foundry())
+	if err != nil || d.Problem != "" {
+		t.Fatalf("deployment = %+v, %v", d, err)
+	}
+	cur := d.Current()
+	if cur == nil || cur.Settings.Provider != (ai.Anthropic{}) || len(cur.Extras) != 0 ||
+		cur.DroppedText() != "FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY is the default's own kind" {
+		t.Fatalf("current = %+v", cur)
+	}
+	var logged bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	testAIDefault(ctx, cfg.foundry(), slog.New(slog.NewTextHandler(&logged, nil)))
+	if !strings.Contains(logged.String(), "FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY is the default's own kind") || strings.Contains(logged.String(), "sk-ant-") {
 		t.Fatalf("logged %s", logged.String())
 	}
 }
