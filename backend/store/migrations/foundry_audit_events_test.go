@@ -7,7 +7,7 @@ import (
 )
 
 // foundryAuditEvents creates foundry_audit_events.
-const foundryAuditEvents = 20261231020000
+const foundryAuditEvents = 20261231060000
 
 // The audit log's table goes up and down cleanly; it takes each actor kind
 // with the sources the audit package gives it, refuses any other pairing,

@@ -739,7 +739,7 @@ func TestFoundryAuditEventsOnVitess(t *testing.T) {
 	explainDB, err := sql.Open("mysql", mc.FormatDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = explainDB.Close() })
-	raw, err := fs.ReadFile(migrations.FS, "20261231020000_foundry_audit_events.sql")
+	raw, err := fs.ReadFile(migrations.FS, "20261231060000_foundry_audit_events.sql")
 	require.NoError(t, err)
 	up := string(raw)
 	up = up[strings.Index(up, "CREATE TABLE") : strings.Index(up, "-- +goose Down")-1]
