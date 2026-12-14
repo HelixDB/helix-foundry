@@ -113,9 +113,11 @@ func (c *shopifyClient) token(ctx context.Context, stale string) (string, error)
 }
 
 // tokenRefused words the token endpoint's refusal by the OAuth error it
-// names: a Client ID or secret Shopify doesn't know is a rejected
-// credential; an app of another organization, or not installed on the
-// store, is a setup to fix, not a credential to enter again.
+// names (for a wrong secret, an HTML page saying "Oauth error
+// invalid_request: Missing or invalid client secret"): a Client ID or
+// secret Shopify doesn't know is a rejected credential; an app of another
+// organization, or not installed on the store, is a setup to fix, not a
+// credential to enter again.
 func (c *shopifyClient) tokenRefused(status int, body []byte) error {
 	text := strings.ToLower(string(body))
 	switch {
@@ -125,7 +127,7 @@ func (c *shopifyClient) tokenRefused(status int, body []byte) error {
 	case strings.Contains(text, "app_not_installed"):
 		return refused(nil, "install the app on %s from the Dev Dashboard, then test again", c.s.Shop)
 	case strings.Contains(text, "invalid_client") || strings.Contains(text, "application_cannot_be_found") ||
-		status == http.StatusUnauthorized:
+		strings.Contains(text, "invalid client secret") || status == http.StatusUnauthorized:
 		return rejectedCredential("Shopify", nil, "Shopify refused the Client ID or secret: copy both from the app's "+
 			"Settings in the Dev Dashboard")
 	case status == http.StatusNotFound:

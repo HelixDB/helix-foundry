@@ -490,6 +490,8 @@ func TestShopifyCredentials(t *testing.T) {
 		}{
 			{status: 400, body: `{"error":"invalid_client"}`, want: "Shopify refused the Client ID or secret", auth: true},
 			{status: 400, body: `{"error":"application_cannot_be_found"}`, want: "Shopify refused the Client ID or secret", auth: true},
+			{status: 400, body: `<title>400 - Oauth error invalid_request</title><p>Oauth error invalid_request: Missing or invalid client secret</p>`,
+				want: "Shopify refused the Client ID or secret", auth: true},
 			{status: 401, want: "Shopify refused the Client ID or secret", auth: true},
 			{status: 400, body: `{"error":"shop_not_permitted"}`, want: "the app must belong to the same Shopify organization as acme.myshopify.com"},
 			{status: 400, body: `{"error":"app_not_installed"}`, want: "install the app on acme.myshopify.com from the Dev Dashboard"},

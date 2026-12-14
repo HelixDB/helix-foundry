@@ -29,7 +29,8 @@ import (
 // another app of the store's with write_products and write_customers (the
 // read app's own, when absent): this test tags product_id with it and
 // untags it, and the syncer's TestShopifyLiveSyncs writes a note on
-// customer_id and restores it. seeded is the least rows each table holds;
+// customer_id and restores it. seeded is the least rows each table holds
+// (and, for a table a read's nodes fill, that its preview holds some);
 // seeded_details.unavailable the exact tables Discover lists as
 // unavailable (a development store has no Shopify Payments), and warnings
 // how many warnings a test gives (one, of 60 days of orders, for an app
@@ -114,8 +115,14 @@ func TestShopifyLive(t *testing.T) {
 		if want := account.Details.Unavailable; want != nil && !slices.Equal(slices.Sorted(slices.Values(unavailableNames(d))), slices.Sorted(slices.Values(want))) {
 			t.Fatalf("unavailable = %v, want %v", d.Unavailable, want)
 		}
+		// A preview reads a few of each read's nodes, so only the tables
+		// those nodes fill (not their refunds or returns, say) must show one.
+		roots := map[string]bool{"shop": true}
+		for _, op := range shopifyOps {
+			roots[op.root.table] = true
+		}
 		for name, least := range account.Seeded {
-			if least > 0 && len(findTable(t, d, name).Preview) == 0 {
+			if least > 0 && roots[name] && len(findTable(t, d, name).Preview) == 0 {
 				t.Errorf("%s has no preview", name)
 			}
 		}
