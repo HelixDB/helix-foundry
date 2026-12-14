@@ -273,6 +273,11 @@ describe("a turn on Codex", () => {
       "a fresh thread runs on Codex's defaults unasked",
     );
     assert.deepEqual(
+      await started({ model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: undefined, listed: false },
+      "no effort configured: Codex runs the model at its own, unasked",
+    );
+    assert.deepEqual(
       await started({ resume: "codex-thread-old" }),
       { model: "gpt-6", effort: "medium", listed: true },
       "a resumed thread keeps its last turn's pick unless told: the default model at its default effort",
@@ -316,6 +321,16 @@ describe("a turn on Codex", () => {
       await started({}),
       { model: undefined, effort: undefined, listed: false },
       "a fresh thread still runs on them unasked",
+    );
+    assert.deepEqual(
+      await started({ model: "gpt-6" }),
+      { model: "gpt-6", effort: "medium", listed: true },
+      "a fresh thread given another model: at its own default effort, not the configuration's",
+    );
+    assert.deepEqual(
+      await started({ model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: undefined, listed: false },
+      "the configuration's model: its effort, unasked",
     );
   });
 
@@ -602,6 +617,32 @@ describe("Codex's account and sessions", () => {
       codexPick({}, true, [], mini),
       mini,
       "nothing listed: the configuration still says",
+    );
+    // A fresh thread given another model without an effort: its own default
+    // effort, not the configuration's, which is the default model's.
+    assert.deepEqual(codexPick({ model: "gpt-6" }, false, MODELS, mini), {
+      model: "gpt-6",
+      effort: "medium",
+    });
+    assert.deepEqual(
+      codexPick({ model: "gpt-6-mini" }, false, MODELS, { effort: "high" }),
+      { model: "gpt-6-mini", effort: "minimal" },
+      "the configuration's effort is model/list's default's",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6-mini" }, false, MODELS, mini),
+      { model: "gpt-6-mini" },
+      "the configuration's model: its effort applies unasked",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6" }, false, MODELS, { effort: "high" }),
+      { model: "gpt-6" },
+      "model/list's default with no model configured: the same",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6" }, false, [], mini),
+      { model: "gpt-6" },
+      "nothing listed: unasked",
     );
     // Read without trust.
     assert.deepEqual(

@@ -26,7 +26,9 @@
 //     directory of the thread's, and the thread's Codex thread resumed;
 //   - the model and effort the turn's person picked (turn/start's model and
 //     effort, which Codex keeps for the thread's later turns, so a resumed
-//     thread is given its defaults for what the turn didn't pick: codexPick).
+//     thread is given its defaults for what the turn didn't pick, and a model
+//     picked without an effort its own default effort, not the one the
+//     configuration names for the default model: codexPick).
 // A managed configuration (managed_config.toml, MDM) outranks all of that,
 // so before the model is called the helper reads back what Codex will run
 // with (config/read, and the thread's settings as Codex answers them), and
@@ -551,14 +553,21 @@ export function codexAccount(
  * with, what a fresh thread would run for what the turn didn't pick: the
  * model the configuration names (defaults), else model/list's default (from
  * rows), at the configuration's effort when it is that model, else the
- * model's default effort. A fresh thread runs on Codex's defaults unasked.
- * Pure.
+ * model's default effort. A fresh thread runs on Codex's defaults unasked,
+ * except a model picked without an effort that isn't the default model:
+ * the configuration's effort is the default model's, so it runs at its
+ * own default effort (from rows; unasked when rows don't list it). Pure.
  *
  * @example
- * codexPick({ effort: "high" }, true, [{ model: "gpt-6", isDefault: true, defaultReasoningEffort: "medium" }]);
- * // { model: "gpt-6", effort: "high" }
+ * const rows = [
+ *   { model: "gpt-6", isDefault: true, defaultReasoningEffort: "medium" },
+ *   { model: "gpt-6-mini", defaultReasoningEffort: "minimal" },
+ * ];
+ * codexPick({ effort: "high" }, true, rows); // { model: "gpt-6", effort: "high" }
  * codexPick({}, true, [], { model: "gpt-6-mini", effort: "low" }); // { model: "gpt-6-mini", effort: "low" }
  * codexPick({}, false, []); // {}
+ * codexPick({ model: "gpt-6-mini" }, false, rows, { effort: "high" }); // { model: "gpt-6-mini", effort: "minimal" }
+ * codexPick({ model: "gpt-6" }, false, rows, { effort: "high" }); // { model: "gpt-6" }
  */
 export function codexPick(
   turn: Pick<Turn, "model" | "effort">,
@@ -567,17 +576,22 @@ export function codexPick(
   defaults: CodexDefaults = {},
 ): { model?: string; effort?: string } {
   const picked = turn.model || undefined;
+  const name = (r: CodexModelRow) => r.model || r.id || undefined;
+  // The model a fresh thread runs, which the configuration's effort is for.
+  const fallback =
+    defaults.model ?? name(rows.find((r) => r.isDefault === true) ?? {});
+  const own = (m?: string) =>
+    rows.find((r) => name(r) === m)?.defaultReasoningEffort || undefined;
   let model = picked;
   let effort: string | undefined = turn.effort;
   if (resumed && (!model || !effort)) {
-    const name = (r: CodexModelRow) => r.model || r.id || undefined;
-    model ??=
-      defaults.model ?? name(rows.find((r) => r.isDefault === true) ?? {});
-    const row = rows.find((r) => name(r) === model);
-    const own = row?.defaultReasoningEffort || undefined;
+    model ??= fallback;
     effort ??=
-      !picked || picked === defaults.model ? (defaults.effort ?? own) : own;
-  }
+      !picked || picked === defaults.model
+        ? (defaults.effort ?? own(model))
+        : own(model);
+  } else if (!resumed && picked && !effort && picked !== fallback)
+    effort = own(picked);
   return {
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
@@ -1021,13 +1035,22 @@ async function turnOn(
     },
   );
   // A resumed thread keeps its last turn's model and effort: what this one
-  // didn't pick goes back to what a fresh thread runs (codexPick). A Codex
+  // didn't pick goes back to what a fresh thread runs (codexPick). A fresh
+  // thread given a model without an effort runs it at its own default
+  // effort, unless the configuration's (the default model's) is that
+  // model's: listed only when the configuration names an effort. A Codex
   // that can't list its models runs the turn on what its configuration
   // names, else on what the thread had.
-  const rows =
-    resumed && (!turn.model || !turn.effort)
-      ? await listModels(server).catch(() => [])
-      : [];
+  const rows = (
+    resumed
+      ? !turn.model || !turn.effort
+      : !!turn.model &&
+        !turn.effort &&
+        defaults.effort !== undefined &&
+        turn.model !== defaults.model
+  )
+    ? await listModels(server).catch(() => [])
+    : [];
   try {
     const r = await server.request<{ turn: { id: string } }>("turn/start", {
       threadId,
