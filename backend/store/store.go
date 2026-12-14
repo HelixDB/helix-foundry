@@ -574,6 +574,7 @@ type Store interface {
 	ReleaseFoundryDirectoryTeams(ctx context.Context, workspaceID, directoryID string) error
 	LeaveOutFoundryTeamMembers(ctx context.Context, workspaceID, teamID string, userIDs []string) error
 	CreateFoundryQuestion(ctx context.Context, q *model.FoundryQuestion, limits model.FoundryQuestionLimits) error
+	SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, clientToken string, origin model.FoundryQuestionOrigin) error
 	ClaimFoundryQuestion(ctx context.Context, workerID string, claim model.FoundryQuestionClaim) (*model.FoundryQuestion, error)
 	RenewFoundryQuestionLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error

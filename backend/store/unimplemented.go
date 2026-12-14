@@ -867,6 +867,10 @@ func (u Unimplemented) CreateFoundryQuestion(context.Context, *model.FoundryQues
 	u.unimplemented("CreateFoundryQuestion")
 	return nil
 }
+func (u Unimplemented) SetFoundryQuestionOrigin(context.Context, string, string, string, model.FoundryQuestionOrigin) error {
+	u.unimplemented("SetFoundryQuestionOrigin")
+	return nil
+}
 func (u Unimplemented) ClaimFoundryQuestion(context.Context, string, model.FoundryQuestionClaim) (*model.FoundryQuestion, error) {
 	u.unimplemented("ClaimFoundryQuestion")
 	return nil, nil

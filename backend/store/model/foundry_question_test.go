@@ -15,6 +15,39 @@ func ExampleNewQuestionGrade() {
 	// a rating is 1 to 5, not 6
 }
 
+func ExampleParseFoundryQuestionOrigin() {
+	o, err := ParseFoundryQuestionOrigin("founder")
+	fmt.Println(o == FoundryQuestionOriginFounder, o, err)
+	_, err = ParseFoundryQuestionOrigin("slack")
+	fmt.Println(err)
+	// Output:
+	// true founder <nil>
+	// unknown foundry question origin "slack"
+}
+
+// Every origin reads back as itself from its column's value, the zero value
+// is unknown, and a value past the set names itself without parsing.
+func TestFoundryQuestionOrigin(t *testing.T) {
+	if FoundryQuestionOrigin(0) != FoundryQuestionOriginUnknown {
+		t.Fatal("the zero origin isn't unknown")
+	}
+	seen := map[string]bool{}
+	for o := FoundryQuestionOriginUnknown; o <= FoundryQuestionOriginAutomation; o++ {
+		got, err := ParseFoundryQuestionOrigin(o.String())
+		if err != nil || got != o || seen[o.String()] || len(o.String()) > 16 {
+			t.Errorf("origin %d: %q parses as %v, %v", o, o, got, err)
+		}
+		seen[o.String()] = true
+	}
+	past := FoundryQuestionOriginAutomation + 1
+	if _, err := ParseFoundryQuestionOrigin(past.String()); err == nil || past.String() != "FoundryQuestionOrigin(6)" {
+		t.Errorf("an origin past the set: %q, %v", past, err)
+	}
+	if _, err := ParseFoundryQuestionOrigin(""); err == nil {
+		t.Error("an empty origin parsed")
+	}
+}
+
 func TestNewQuestionGrade(t *testing.T) {
 	for n := int32(-1); n <= 7; n++ {
 		g, err := NewQuestionGrade(n)

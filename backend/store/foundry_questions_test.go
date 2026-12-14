@@ -191,11 +191,94 @@ func TestFoundryQuestionCreate(t *testing.T) {
 		assert.True(t, refusal.Budget)
 	})
 
+	// Each origin is stored and read back, one at a time, by its token and in
+	// lists; an origin past the set is refused before anything is written.
+	t.Run("keeps where each question was asked", func(t *testing.T) {
+		f := newQuestionFixture(t, "C10")
+		var asked []model.FoundryQuestionOrigin
+		for o := model.FoundryQuestionOriginUnknown; o <= model.FoundryQuestionOriginAutomation; o++ {
+			n := int(o) + 1
+			token := fmt.Sprintf("origin-%d", n)
+			require.NoError(t, f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+				ID: f.id(n), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-" + f.tag), VersionID: id26("FV-" + f.tag),
+				ThreadID: f.id(n), Question: "where from?", ClientToken: &token, MaxUSDMicros: 1, Origin: o,
+			}, f.limits()))
+			assert.Equal(t, o, f.get(t, f.id(n)).Origin)
+			byToken, err := f.db.GetFoundryQuestionByClientToken(ctx, f.ontologyID, token)
+			require.NoError(t, err)
+			assert.Equal(t, o, byToken.Origin)
+			asked = append(asked, o)
+		}
+		page, _, err := f.db.ListFoundryQuestions(ctx, f.ontologyID, "", "", 10, nil)
+		require.NoError(t, err)
+		var listed []model.FoundryQuestionOrigin
+		for _, q := range page {
+			listed = append(listed, q.Origin)
+		}
+		assert.ElementsMatch(t, asked, listed)
+
+		token := "origin-past"
+		err = f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+			ID: f.id(99), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-" + f.tag), VersionID: id26("FV-" + f.tag),
+			ThreadID: f.id(99), Question: "where from?", ClientToken: &token, MaxUSDMicros: 1, Origin: model.FoundryQuestionOriginAutomation + 1,
+		}, f.limits())
+		require.Error(t, err)
+		_, err = f.db.GetFoundryQuestion(ctx, f.ontologyID, f.id(99))
+		assert.ErrorIs(t, err, store.ErrNotFound, "nothing was written")
+	})
+
+	// The column's check refuses any other value, whoever writes it, and a
+	// row from before origins reads unknown.
+	t.Run("checks the origin column", func(t *testing.T) {
+		f := newQuestionFixture(t, "C11")
+		id := f.ask(t, 1, "")
+		assert.Equal(t, model.FoundryQuestionOriginUnknown, f.get(t, id).Origin, "a question asked with none is unknown")
+		_, err := testDB.Exec(`UPDATE foundry_questions SET origin='slack' WHERE id=?`, id)
+		require.Error(t, err, "the check refuses an origin outside the set")
+		_, err = testDB.Exec(`INSERT INTO foundry_questions (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, status, max_usd_micros)
+VALUES (?, ?, ?, ?, ?, ?, 'before origins?', 'queued', 1)`, f.id(2), f.workspaceID, f.ontologyID, id26("FL-"+f.tag), id26("FV-"+f.tag), f.id(2))
+		require.NoError(t, err)
+		assert.Equal(t, model.FoundryQuestionOriginUnknown, f.get(t, f.id(2)).Origin, "an insert naming no origin takes the default")
+	})
+
 	t.Run("refuses a workspace that is gone", func(t *testing.T) {
 		f := newQuestionFixture(t, "C4")
 		f.workspaceID = id26("QWS-GONE")
 		assert.ErrorIs(t, f.tryAsk(1, "", f.limits()), store.ErrNotFound)
 	})
+}
+
+// Founder's worker marks the question its turn asked by the ontology and
+// the client token, as Founder's or an automation's: again changes nothing,
+// another workspace's, ontology's or token's is not found, and an origin
+// the API stores is refused.
+func TestFoundryQuestionSetOrigin(t *testing.T) {
+	ctx := context.Background()
+	f := newQuestionFixture(t, "O1")
+	id := f.ask(t, 1, "")
+	other := f.ask(t, 2, "")
+	for _, o := range []model.FoundryQuestionOrigin{model.FoundryQuestionOriginUnknown, model.FoundryQuestionOriginWeb,
+		model.FoundryQuestionOriginMCP, model.FoundryQuestionOriginGrantee, model.FoundryQuestionOriginAutomation + 1} {
+		assert.Error(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-1", o), "%s", o)
+	}
+	assert.Equal(t, model.FoundryQuestionOriginUnknown, f.get(t, id).Origin)
+
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-1", model.FoundryQuestionOriginFounder))
+	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin)
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-1", model.FoundryQuestionOriginFounder), "marking it again")
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-2", model.FoundryQuestionOriginAutomation))
+	assert.Equal(t, model.FoundryQuestionOriginAutomation, f.get(t, other).Origin)
+	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin, "only the token's question")
+
+	for name, args := range map[string][3]string{
+		"another workspace": {id26("QWS-O2"), f.ontologyID, "ask-1"},
+		"another ontology":  {f.workspaceID, id26("QO-O2"), "ask-1"},
+		"another token":     {f.workspaceID, f.ontologyID, "ask-9"},
+		"no token":          {f.workspaceID, f.ontologyID, ""},
+	} {
+		assert.ErrorIs(t, f.db.SetFoundryQuestionOrigin(ctx, args[0], args[1], args[2], model.FoundryQuestionOriginAutomation), store.ErrNotFound, name)
+	}
+	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin)
 }
 
 func TestFoundryQuestionClaim(t *testing.T) {
