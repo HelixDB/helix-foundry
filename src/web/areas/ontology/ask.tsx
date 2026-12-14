@@ -1367,7 +1367,7 @@ function Outcome({
           title="Stopped at this question’s limit"
           text={
             <>
-              {`It used what a question may (${budget?.unmetered ? "" : `${formatUsd(budget?.questionUsdMicros || 500_000)}, `}${budget?.maxSteps ?? 20} steps or ${Math.round((budget?.maxWallSecs ?? 240) / 60)} minutes) before it could answer. Ask something narrower.`}
+              {`It used what a question may (${budget?.unmetered ? "" : `${formatUsd(budget?.questionUsdMicros || 500_000)}, `}${budget?.maxSteps ?? 20} steps or ${Math.round((budget?.maxWallSecs ?? 240) / 60)} minutes${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer. Ask something narrower.`}
             </>
           }
         />

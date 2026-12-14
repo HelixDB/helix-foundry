@@ -10,6 +10,7 @@ test("an owner saves how answers read, and it is kept", async ({ page }) => {
   await expect(
     page.getByRole("tab", { name: "Answers", selected: true }),
   ).toBeVisible();
+  await expect(page.getByText(/agents’ through the Helix MCP\./)).toBeVisible();
   const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeDisabled();
 
@@ -40,8 +41,21 @@ test("an owner saves how answers read, and it is kept", async ({ page }) => {
   await page
     .getByRole("switch", { name: "Compact answer cards for agents" })
     .check();
+  // While the save is under way, no field changes, the length included.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/foundry/answer-settings", async (route) => {
+    if (route.request().method() === "GET") return route.continue();
+    await held;
+    await route.continue();
+  });
   await save.click();
+  await expect(page.getByRole("radio", { name: "Detailed" })).toBeDisabled();
+  await expect(page.getByLabel("Style note")).toBeDisabled();
+  release();
+  await page.unroute("**/foundry/answer-settings");
   await expect(page.getByText("Answer settings saved")).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Detailed" })).toBeEnabled();
   await expect(save).toBeDisabled();
   await expect(page.getByText(/Last changed on/)).toBeVisible();
 

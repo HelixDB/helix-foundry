@@ -15,6 +15,7 @@ import type {
   FoundryAnswerSettingsResponse,
   UpdateAnswerSettingsRequest,
 } from "../../../shared/wfe";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { api } from "../../api";
 import {
   Button,
@@ -89,8 +90,7 @@ export function AnswersTab() {
   const { id } = useWorkspace();
   const query = useQuery(settingsQuery(id));
   const title = "How answers read",
-    subtitle =
-      "How Foundry writes answers here: the Analyst’s, Founder’s and agents’ through the Helix MCP. It changes how an answer reads, never what it says or cites.";
+    subtitle = `How Foundry writes answers here: the Analyst’s, Founder’s and agents’ through ${SELF_HOSTED ? "the MCP" : "the Helix MCP"}. It changes how an answer reads, never what it says or cites.`;
   const s = query.data;
   if (query.isPending)
     return (
@@ -227,15 +227,19 @@ function AnswersForm({ settings: s }: { settings: FoundryAnswerSettings }) {
       )}
       <div className="hf-field">
         <span>Length</span>
-        <Segmented
-          label="Length"
-          value={length}
-          options={ANSWER_LENGTHS.map((l) => ({
-            value: l,
-            label: LENGTH_LABEL[l],
-          }))}
-          onChange={(v) => setLength(answerLength(v))}
-        />
+        {/* The kit's Segmented takes no disabled: its fieldset turns its
+            buttons off while a save is under way, as the other fields. */}
+        <fieldset className="plain-fieldset" disabled={pending}>
+          <Segmented
+            label="Length"
+            value={length}
+            options={ANSWER_LENGTHS.map((l) => ({
+              value: l,
+              label: LENGTH_LABEL[l],
+            }))}
+            onChange={(v) => setLength(answerLength(v))}
+          />
+        </fieldset>
         <small>{LENGTH_HINT[length]}</small>
       </div>
       <label className="hf-field">

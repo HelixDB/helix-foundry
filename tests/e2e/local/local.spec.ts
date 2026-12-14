@@ -366,6 +366,10 @@ test("keeps only settings and the theme in the account menu", async ({
   await expect(page.getByRole("tab", { name: "Appearance" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Answers" })).toBeVisible();
+  // A local build's agents connect through its own MCP, not Helix's.
+  await page.getByRole("tab", { name: "Answers" }).click();
+  await expect(page.getByText(/agents’ through the MCP\./)).toBeVisible();
+  await expect(page.getByText(/Helix MCP/)).toHaveCount(0);
   // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
   await expect(page.getByRole("tab")).toHaveCount(4);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
@@ -1258,7 +1262,7 @@ test("names no dollars for a question on a model counted at no cost", async ({
     .getByRole("alert")
     .filter({ hasText: "Stopped at this question’s limit" });
   await expect(stopped).toContainText(
-    "It used what a question may (20 steps or 4 minutes) before it could answer. Ask something narrower.",
+    "It used what a question may (20 steps or 4 minutes, or the model’s context window) before it could answer. Ask something narrower.",
     { timeout: 15_000 },
   );
   await expect(
