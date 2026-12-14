@@ -2196,6 +2196,19 @@ describe("questions and threads", () => {
       error:
         "This month's question budget can't hold it until running questions settle.",
     });
+    // A retry a limit then holds back says the limit, not its failure.
+    expect(
+      questionView(
+        q({
+          attempts: 1,
+          error:
+            "waiting: 2 of the workspace's questions are running, the most at once",
+        }),
+      ),
+    ).toEqual({
+      kind: "held",
+      error: "2 of the workspace's questions are running, the most at once.",
+    });
     // An attempt given back before the agent began says why too.
     expect(
       questionView(

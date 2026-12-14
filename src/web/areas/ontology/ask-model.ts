@@ -2086,9 +2086,9 @@ export type Ended<S extends AskResult["status"]> = Extract<
 export type QuestionView =
   // Queued while the month's money can't hold its reservation (metered).
   | { kind: "waiting" }
-  // Queued with no attempt counted, and the backend's words why it waits: a
-  // workspace limit holds it back ("waiting: …", said without that prefix),
-  // or an attempt was given back before the agent began.
+  // Queued, and the backend's words why it waits: a workspace limit holds it
+  // back ("waiting: …", said without that prefix), or, with no attempt
+  // counted, an attempt was given back before the agent began.
   | { kind: "held"; error: string }
   | { kind: "queued" }
   // An attempt failed (`error` says why) and the worker will try again.
@@ -2139,7 +2139,8 @@ export function questionView(
 ): QuestionView {
   switch (q.status) {
     case "queued":
-      if ((q.attempts || 0) > 0)
+      // A limit that holds it back is why it waits now, after a retry too.
+      if ((q.attempts || 0) > 0 && !q.error?.startsWith("waiting: "))
         return {
           kind: "retrying",
           error: sentence(q.error || "the last attempt stopped"),
