@@ -9004,6 +9004,9 @@
         },
         "convex": {
           "$ref": "#/definitions/v1ConvexConnectorConfig"
+        },
+        "klaviyo": {
+          "$ref": "#/definitions/v1KlaviyoConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9064,7 +9067,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, klaviyo or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -15486,6 +15489,42 @@
         }
       },
       "description": "HubSpotConnectorConfig reads a HubSpot account's CRM: contacts,\ncompanies, deals, tickets, tasks, products, line items, quotes and custom\nobjects, the associations between them, owners and pipelines, and notes,\nemails, calls and meetings (each also a Markdown document), as far as the\ntoken's scopes allow."
+    },
+    "v1KlaviyoConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Klaviyo private API key (pk_…), best a Read-Only key; write-only."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First day of history, YYYY-MM-DD, for events and reports. Empty: the\nday two years before the connector is made, stored as that date."
+        },
+        "eventMetricIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Metrics whose events are read, by id. Empty: the account's Placed Order\nmetrics."
+        },
+        "segmentIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Segments whose members are read, by id, at most 100. Empty: none."
+        },
+        "conversionMetricId": {
+          "type": "string",
+          "description": "Conversion metric of campaign and flow reports, by id. Empty: Placed\nOrder."
+        },
+        "predictiveAnalytics": {
+          "type": "boolean",
+          "description": "Read profiles with Klaviyo's predictive analytics (slower reads)."
+        }
+      },
+      "description": "KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its\nprofiles, lists, segments and their members, campaigns (audiences,\nmessages, variations), flows (actions, messages), metrics, the events of\nchosen metrics, and campaign, flow, segment and metric reports by day\nfrom a history start."
     },
     "v1LinearConnectorConfig": {
       "type": "object",
