@@ -1305,6 +1305,34 @@ func TestConvexConnectorConfig(t *testing.T) {
 	}
 }
 
+// A Google Ads connector stores its manager account, its accounts as
+// 10 digits and its first day of history; the credential never comes back.
+func TestGoogleAdsConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real credential.
+	secret := `{"type":"authorized_user","client_id":"48210-fake.apps.googleusercontent.com","client_secret":"fake-` + `secret","refresh_token":"fake-` + `refresh"}`
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{
+		GoogleAds: &foundryv1.GoogleAdsConnectorConfig{CredentialsJson: " " + secret + "\n", LoginCustomerId: "111-111-1111",
+			CustomerIds: []string{"333-333-3333", "2222222222", "333 333 3333"}, HistoryStart: "2025-01-01"}}})
+	if err != nil || kind.Name() != "google_ads" || kind.DisplayName() != "Google Ads" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01"}` ||
+		kind.Hint(src.Secret) != "OAuth client …8210" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("google_ads", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
+		LoginCustomerId: "1111111111", CustomerIds: []string{"2222222222", "3333333333"}, HistoryStart: "2025-01-01"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetGoogleAds().GetCredentialsJson() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("google_ads", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.
