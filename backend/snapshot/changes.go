@@ -431,35 +431,63 @@ func KeepUnwritten(prevPath string, key []string, written map[[16]byte]struct{},
 // was, and passes its fields to kept: rows a full read keeps, of a part of
 // its source it couldn't read this time.
 func Keep(prevPath string, where []Where, w *Writer, kept func(fields map[string]json.RawMessage)) error {
-	values := make([][]byte, len(where))
-	for i, wh := range where {
+	var values columnValues
+	for _, wh := range where {
 		v, err := encodeValue(wh.Value)
 		if err != nil {
 			return fmt.Errorf("encode value: %w", err)
 		}
-		values[i] = v
+		values.add(wh.Column, v)
 	}
 	return eachLine(prevPath, func(line []byte) error {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(line, &fields); err != nil {
 			return fmt.Errorf("decode row: %w", err)
 		}
-		for i, wh := range where {
-			v, err := canonical(fields[wh.Column])
-			if err != nil {
-				return err
-			}
-			if !bytes.Equal(v, values[i]) {
-				continue
-			}
-			if err := w.WriteJSON(line); err != nil {
-				return err
-			}
-			kept(fields)
-			return nil
+		match, err := values.match(fields)
+		if err != nil || !match {
+			return err
 		}
+		if err := w.WriteJSON(line); err != nil {
+			return err
+		}
+		kept(fields)
 		return nil
 	})
+}
+
+// columnValues are canonical values by column: a row matches when one of
+// its columns holds one of that column's values. A row's column is decoded
+// once, however many values it is compared with.
+type columnValues struct {
+	columns []string
+	values  map[string]map[string]struct{}
+}
+
+func (c *columnValues) add(column string, value []byte) {
+	if c.values == nil {
+		c.values = map[string]map[string]struct{}{}
+	}
+	set, ok := c.values[column]
+	if !ok {
+		set = map[string]struct{}{}
+		c.values[column] = set
+		c.columns = append(c.columns, column)
+	}
+	set[string(value)] = struct{}{}
+}
+
+func (c *columnValues) match(fields map[string]json.RawMessage) (bool, error) {
+	for _, column := range c.columns {
+		v, err := canonical(fields[column])
+		if err != nil {
+			return false, err
+		}
+		if _, ok := c.values[column][string(v)]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type spooled struct {
@@ -657,6 +685,10 @@ func Merge(prevPath string, set *ChangeSet, w *Writer, batch *BatchWriter, versi
 	if err := scanner.Err(); err != nil {
 		return Counts{}, fmt.Errorf("read change set: %w", err)
 	}
+	var where columnValues
+	for _, dw := range set.where {
+		where.add(dw.column, dw.value)
+	}
 	var counts Counts
 	// existed holds the previous row hash of each key the set changes, and
 	// stored the previous row itself where a version may keep it. The hash is
@@ -685,15 +717,11 @@ func Merge(prevPath string, set *ChangeSet, w *Writer, batch *BatchWriter, versi
 				}
 				return nil
 			}
-			for _, dw := range set.where {
-				v, err := canonical(fields[dw.column])
-				if err != nil {
-					return err
-				}
-				if bytes.Equal(v, dw.value) {
-					counts.Deletes++
-					return batch.delete(fields, key)
-				}
+			if gone, err := where.match(fields); err != nil {
+				return err
+			} else if gone {
+				counts.Deletes++
+				return batch.delete(fields, key)
 			}
 			padded, err := pad(line, fields)
 			if err != nil {

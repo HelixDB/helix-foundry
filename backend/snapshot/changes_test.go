@@ -291,6 +291,21 @@ func TestMerge(t *testing.T) {
 			t.Fatalf("batch = %v", batch)
 		}
 	})
+	// Cascades of many values over several columns: each row's column is read once.
+	t.Run("deletes every row any of many cascades names, by column", func(t *testing.T) {
+		prev := snapshotFile(t, `{"id":1,"group":"g7"}`, `{"id":2,"group":"g\u0038"}`, `{"id":3,"group":"g2000"}`,
+			`{"id":4,"team":7}`, `{"id":5,"team":"7"}`, `{"id":6}`)
+		set := newSet(t)
+		for i := range 1000 {
+			_ = set.DeleteWhere("group", fmt.Sprintf("g%d", i))
+		}
+		_ = set.DeleteWhere("team", 7)
+		w, counts, _ := mergeInto(t, prev, set)
+		want := []string{`{"id":3,"group":"g2000"}`, `{"id":5,"team":"7"}`, `{"id":6}`}
+		if counts != (Counts{Deletes: 3}) || !slices.Equal(writerLines(t, w), want) {
+			t.Fatalf("counts = %+v, rows = %v", counts, writerLines(t, w))
+		}
+	})
 	// A row the cascade names but the set upserts again survives: the upsert is newer.
 	t.Run("keeps an upsert over a cascade", func(t *testing.T) {
 		prev := snapshotFile(t, `{"id":1,"group":"g1"}`)
