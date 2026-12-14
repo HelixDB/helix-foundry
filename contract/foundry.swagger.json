@@ -9004,6 +9004,9 @@
         },
         "convex": {
           "$ref": "#/definitions/v1ConvexConnectorConfig"
+        },
+        "shopify": {
+          "$ref": "#/definitions/v1ShopifyConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9064,7 +9067,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -16981,6 +16984,24 @@
         }
       },
       "description": "SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,\nSubscription Edition) that the customer's Helix Gateway pushes to Foundry\nthrough the foundry-events door with the connection's send tokens\n(plans/SHAREPOINT_SERVER_PUSH.md): Foundry never dials the farm. It has\nno credential."
+    },
+    "v1ShopifyConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "shop": {
+          "type": "string",
+          "description": "The store's permanent domain, \u003cname\u003e.myshopify.com; its bare name or an\nadmin URL (admin.shopify.com/store/\u003cname\u003e) is taken too. Not a custom\ndomain."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "A Dev Dashboard app's Client ID. Empty when the credential is a custom\napp's Admin API access token (an app made in the Shopify admin before\n2026-01-01)."
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "The Dev Dashboard app's Client secret when client_id is set, else the\ncustom app's Admin API access token (shpat_…); write-only."
+        }
+      },
+      "description": "ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin\nAPI (2026-10), its large tables with bulk operations: its orders with\ntheir lines, shipping lines, transactions, refunds (to the line), returns\nand fulfillments; customers; products, variants and inventory;\ndiscounts; locations; and Shopify Payments payouts, balance transactions\nand disputes, as far as the app's access scopes and protected customer\ndata access allow. Plans that follow changes read orders, customers and\nproducts changed since the last sync, and the last 30 days of payouts and\nbalance transactions."
     },
     "v1SlackAppCredential": {
       "type": "object",
