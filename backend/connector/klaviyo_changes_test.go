@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -212,6 +213,26 @@ func TestKlaviyoChanges(t *testing.T) {
 			}
 		})
 	}
+	t.Run("reads the last days from the history start when it is later", func(t *testing.T) {
+		f := newKlaviyoFake(t)
+		f.seed()
+		start := time.Now().UTC().AddDate(0, 0, -5).Format(time.DateOnly)
+		late := klaviyoSource(`{"history_start":"` + start + `","event_metric_ids":["MSHOP"],"conversion_metric_id":"MSHOP"}`)
+		ls, _ := klaviyoSettingsOf(late.Settings)
+		c := klaviyoCursorOf("ACCT1", ls)
+		c.Tables = map[string]time.Time{"events": time.Now().Add(-time.Hour)}
+		w := &klaviyoChanges{}
+		if _, err := f.kind().Changes(ctx, late, []Table{{Name: "events"}}, encodeJSON(c), w); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(w.calls, []string{"upsert events E2"}) {
+			t.Fatalf("calls = %v", w.calls)
+		}
+		want := url.QueryEscape("greater-or-equal(datetime," + start + "T00:00:00Z)")
+		if !slices.ContainsFunc(f.gets, func(g string) bool { return strings.Contains(g, want) }) {
+			t.Fatalf("gets = %v", f.gets)
+		}
+	})
 	t.Run("an unreadable cursor is expired", func(t *testing.T) {
 		f := newKlaviyoFake(t)
 		if _, err := f.kind().Changes(ctx, src, klaviyoFollowed, json.RawMessage(`"x"`), &klaviyoChanges{}); !errors.Is(err, ErrCursorExpired) {

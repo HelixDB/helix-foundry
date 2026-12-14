@@ -128,7 +128,11 @@ func (k *klaviyoKind) Changes(ctx context.Context, src Source, tables []Table, c
 		}
 		return klaviyoTime(first)
 	}
+	// The last 30 days, never before the history start.
 	recent := now.AddDate(0, 0, -klaviyoRecent)
+	if start := s.start(); start.After(recent) {
+		recent = start
+	}
 	steps := []struct {
 		tables []string
 		read   func() error
