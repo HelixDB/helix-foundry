@@ -622,7 +622,8 @@ export type ConnectorKindName =
   | "redshift"
   | "databricks"
   | "sap_hana"
-  | "convex";
+  | "convex"
+  | "sevdesk";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -798,6 +799,15 @@ export type AttioConnectorConfig = {
  * token (pat-<region>-…); the connector reads everything its scopes allow.
  */
 export type HubSpotConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+};
+/**
+ * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
+ * API token (32 hexadecimal characters, from Erweiterungen › API); the
+ * connector reads everything the token's user may read.
+ */
+export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
@@ -1226,7 +1236,8 @@ export type ConnectorConfig =
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
   | { sapHana: SapHanaConnectorConfig }
-  | { convex: ConvexConnectorConfig };
+  | { convex: ConvexConnectorConfig }
+  | { sevdesk: SevdeskConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

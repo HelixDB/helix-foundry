@@ -132,7 +132,14 @@ import {
 
 // Kinds whose credential is one API key: its field's label and placeholder.
 const keyFields: Record<
-  "stripe" | "workos" | "linear" | "calcom" | "granola" | "attio" | "hubspot",
+  | "stripe"
+  | "workos"
+  | "linear"
+  | "calcom"
+  | "granola"
+  | "attio"
+  | "hubspot"
+  | "sevdesk",
   [label: string, placeholder: string]
 > = {
   stripe: ["Restricted API key", "rk_live_…"],
@@ -142,6 +149,7 @@ const keyFields: Record<
   granola: ["API key", "grn_…"],
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
+  sevdesk: ["API token", "32 hexadecimal characters"],
 };
 
 type Field = { key: string; label: string; placeholder?: string };
@@ -602,7 +610,8 @@ export function ConnectionForm({
           form.kind === "calcom" ||
           form.kind === "granola" ||
           form.kind === "attio" ||
-          form.kind === "hubspot") &&
+          form.kind === "hubspot" ||
+          form.kind === "sevdesk") &&
           !noKey && (
             <label className="span2">
               {keyFields[form.kind][0]}

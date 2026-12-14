@@ -86,6 +86,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "powerbi",
   "hubspot",
   "convex",
+  "sevdesk",
   "events",
   "sharepoint_server",
 ];
@@ -1290,6 +1291,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "sevdesk",
+    "sevdesk",
+    "Bookkeeping: contacts, invoices, vouchers, bank transactions and accounts",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -1816,7 +1823,14 @@ export function picked(
 /** The credential form of one kind. Every field is text as typed. */
 export type ConnectionForm =
   | {
-      kind: "stripe" | "workos" | "linear" | "calcom" | "attio" | "hubspot";
+      kind:
+        | "stripe"
+        | "workos"
+        | "linear"
+        | "calcom"
+        | "attio"
+        | "hubspot"
+        | "sevdesk";
       apiKey: string;
     }
   | {
@@ -2097,6 +2111,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "calcom":
     case "attio":
     case "hubspot":
+    case "sevdesk":
       return { kind, apiKey: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -2869,6 +2884,8 @@ export function toConfig(
       return { attio: { apiKey: form.apiKey.trim() } };
     case "hubspot":
       return { hubspot: { apiKey: form.apiKey.trim() } };
+    case "sevdesk":
+      return { sevdesk: { apiKey: form.apiKey.trim() } };
     case "granola":
       return {
         granola: {
@@ -3384,6 +3401,8 @@ export function suggestedName(
       return "Attio";
     case "hubspot":
       return "HubSpot";
+    case "sevdesk":
+      return "sevdesk";
     case "slack":
       return "Slack";
     case "notion":
