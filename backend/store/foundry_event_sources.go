@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 )
@@ -149,7 +150,8 @@ ORDER BY created_at, id LIMIT 1`, workspaceID, name, exceptID).Scan(&taken)
 //
 // Any error leaves nothing written. The change cursor, next_sync_at and the
 // sealed secret are never written. ErrNotFound is no live event source with
-// this id in the workspace.
+// this id in the workspace. A change stages the call's audit event with it
+// (a run again stages it again, under the same id).
 func (s *mysqlDB) UpdateEventSource(ctx context.Context, workspaceID, connectorID string, update model.EventSourceUpdate) error {
 	if update.Name == nil && update.Description == nil && update.Text == nil {
 		return fmt.Errorf("event source update is empty")
@@ -223,7 +225,7 @@ WHERE id=? AND workspace_id=? AND kind='events' AND deleted_at IS NULL FOR UPDAT
 		if err != nil {
 			return fmt.Errorf("update event source %s: %w", connectorID, err)
 		}
-		return nil
+		return tx.stageAudit(ctx, audit.Ref{})
 	}
 	err := s.WithTx(ctx, attempt)
 	if isDeadlock(err) {
@@ -559,9 +561,10 @@ func (s *mysqlDB) EventTable(ctx context.Context, connectorID string) (events.Sc
 // CreateFoundryEventSourceToken stores t, a new token of a live event source
 // or SharePoint Server connection of its workspace, under the connector's
 // row lock, so concurrent creates never pass maxLive live tokens:
-// ErrLimitExceeded. It sets t.CreatedAt. ErrNotFound is no live connector
-// with that id in the workspace, ErrNotEventSource one of another kind, and
-// ErrConflict a hash already stored.
+// ErrLimitExceeded. It sets t.CreatedAt, and stages the call's audit event
+// naming the token. ErrNotFound is no live connector with that id in the
+// workspace, ErrNotEventSource one of another kind, and ErrConflict a hash
+// already stored.
 func (s *mysqlDB) CreateFoundryEventSourceToken(ctx context.Context, t *model.FoundryEventSourceToken, maxLive int) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -592,6 +595,9 @@ VALUES (?, ?, ?, ?, ?, ?)`, t.ID, t.WorkspaceID, t.ConnectorID, t.Hash, t.Prefix
 		if err != nil {
 			return fmt.Errorf("insert event source token: %w", err)
 		}
+		if err := tx.stageAudit(ctx, audit.Ref{ID: t.ID}); err != nil {
+			return err
+		}
 		return tx.db.QueryRowContext(ctx, `SELECT created_at FROM foundry_event_source_tokens WHERE id=?`, t.ID).Scan(&t.CreatedAt)
 	})
 }
@@ -608,15 +614,30 @@ WHERE t.connector_id=? AND t.workspace_id=? ORDER BY t.created_at DESC, t.id DES
 }
 
 // RevokeFoundryEventSourceToken revokes the token with all three ids and
-// returns it. Revoking a revoked token keeps its first revoked_at and is no
-// error; ErrNotFound is no token matching all three.
+// returns it, staging the call's audit event with the revoke. Revoking a
+// revoked token keeps its first revoked_at, stages nothing and is no error;
+// ErrNotFound is no token matching all three.
 func (s *mysqlDB) RevokeFoundryEventSourceToken(ctx context.Context, workspaceID, connectorID, id string) (*model.FoundryEventSourceToken, error) {
-	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_event_source_tokens SET revoked_at=NOW(6)
-WHERE id=? AND connector_id=? AND workspace_id=? AND revoked_at IS NULL`, id, connectorID, workspaceID); err != nil {
-		return nil, fmt.Errorf("revoke event source token %s: %w", id, err)
+	var out *model.FoundryEventSourceToken
+	err := s.inTx(ctx, func(tx *mysqlDB) error {
+		res, err := tx.db.ExecContext(ctx, `UPDATE foundry_event_source_tokens SET revoked_at=NOW(6)
+WHERE id=? AND connector_id=? AND workspace_id=? AND revoked_at IS NULL`, id, connectorID, workspaceID)
+		if err != nil {
+			return fmt.Errorf("revoke event source token %s: %w", id, err)
+		}
+		if out, err = scanEventSourceToken(tx.db.QueryRowContext(ctx, "SELECT "+eventSourceTokenColumns+` FROM foundry_event_source_tokens t
+WHERE t.id=? AND t.connector_id=? AND t.workspace_id=?`, id, connectorID, workspaceID)); err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
+	if err != nil {
+		return nil, err
 	}
-	return scanEventSourceToken(s.db.QueryRowContext(ctx, "SELECT "+eventSourceTokenColumns+` FROM foundry_event_source_tokens t
-WHERE t.id=? AND t.connector_id=? AND t.workspace_id=?`, id, connectorID, workspaceID))
+	return out, nil
 }
 
 // ValidateFoundryEventSourceToken returns the live token with this hash,

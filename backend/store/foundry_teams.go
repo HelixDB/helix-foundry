@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -14,31 +15,35 @@ import (
 // lifts it; either is a no-op when it already holds. ErrConflict means they
 // hold grants, their own or a team's, which keep them restricted: the
 // workspace's lock, which grants and team changes take too, keeps a grant from
-// arriving between that check and the lift.
+// arriving between that check and the lift. The call's audit event is staged
+// in the same transaction.
 func (s *mysqlDB) SetFoundryMemberRestricted(ctx context.Context, workspaceID, userID string, restricted bool, byUserID *string) error {
-	if !restricted {
-		return s.WithTx(ctx, func(txDB Store) error {
-			tx := txDB.(*mysqlDB)
-			if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if restricted {
+			if _, err := tx.db.ExecContext(ctx, `INSERT IGNORE INTO foundry_restricted_members (workspace_id, user_id, created_by_user_id)
+VALUES (?, ?, ?)`, workspaceID, userID, byUserID); err != nil {
 				return err
 			}
-			var holds bool
-			if err := tx.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_access_grants WHERE workspace_id=? AND (
+			return tx.stageAudit(ctx, audit.Ref{})
+		}
+		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
+			return err
+		}
+		var holds bool
+		if err := tx.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM foundry_access_grants WHERE workspace_id=? AND (
  (principal_kind=? AND principal_id=?) OR
  (principal_kind=? AND principal_id IN (SELECT team_id FROM foundry_team_members WHERE workspace_id=? AND user_id=?))))`,
-				workspaceID, access.PrincipalUser.String(), userID, access.PrincipalTeam.String(), workspaceID, userID).Scan(&holds); err != nil {
-				return err
-			}
-			if holds {
-				return ErrConflict
-			}
-			_, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_restricted_members WHERE workspace_id=? AND user_id=?`, workspaceID, userID)
+			workspaceID, access.PrincipalUser.String(), userID, access.PrincipalTeam.String(), workspaceID, userID).Scan(&holds); err != nil {
 			return err
-		})
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT IGNORE INTO foundry_restricted_members (workspace_id, user_id, created_by_user_id) VALUES (?, ?, ?)`,
-		workspaceID, userID, byUserID)
-	return err
+		}
+		if holds {
+			return ErrConflict
+		}
+		if _, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_restricted_members WHERE workspace_id=? AND user_id=?`, workspaceID, userID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
 }
 
 // IsFoundryMemberRestricted reports whether the member is restricted.
@@ -58,8 +63,9 @@ func (s *mysqlDB) ListFoundryRestrictedMembers(ctx context.Context, workspaceID 
 	return scanStrings(rows)
 }
 
-// CreateFoundryTeam makes team with its members. ErrConflict means the
-// workspace has a team of its name.
+// CreateFoundryTeam makes team with its members, staging the call's audit
+// event, which names the team. ErrConflict means the workspace has a team
+// of its name.
 func (s *mysqlDB) CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -70,13 +76,16 @@ func (s *mysqlDB) CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam
 			}
 			return err
 		}
-		return tx.setFoundryTeamMembers(ctx, team.WorkspaceID, team.ID, team.MemberUserIDs)
+		if err := tx.setFoundryTeamMembers(ctx, team.WorkspaceID, team.ID, team.MemberUserIDs); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{ID: team.ID, Name: team.Name})
 	})
 }
 
-// UpdateFoundryTeam renames the team and replaces its members. ErrNotFound
-// means the workspace has no such team, ErrConflict that another has the
-// name.
+// UpdateFoundryTeam renames the team and replaces its members, staging the
+// call's audit event. ErrNotFound means the workspace has no such team,
+// ErrConflict that another has the name.
 func (s *mysqlDB) UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, name string, memberUserIDs []string) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -98,6 +107,9 @@ func (s *mysqlDB) UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, na
 			return err
 		}
 		if err := tx.setFoundryTeamMembers(ctx, workspaceID, teamID, memberUserIDs); err != nil {
+			return err
+		}
+		if err := tx.stageAudit(ctx, audit.Ref{}); err != nil {
 			return err
 		}
 		var holds bool
@@ -150,14 +162,17 @@ func (s *mysqlDB) setFoundryTeamMembers(ctx context.Context, workspaceID, teamID
 	return err
 }
 
-// DeleteFoundryTeam deletes the team, its members and its grants;
-// ErrNotFound means the workspace has no such team.
+// DeleteFoundryTeam deletes the team, its members and its grants, staging
+// the call's audit event; ErrNotFound means the workspace has no such team.
 func (s *mysqlDB) DeleteFoundryTeam(ctx context.Context, workspaceID, teamID string) error {
 	return s.inTx(ctx, func(tx *mysqlDB) error {
 		if err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_teams WHERE id=? AND workspace_id=?`, teamID, workspaceID); err != nil {
 			return err
 		}
-		return tx.dropFoundryTeamRows(ctx, workspaceID, teamID)
+		if err := tx.dropFoundryTeamRows(ctx, workspaceID, teamID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 }
 
