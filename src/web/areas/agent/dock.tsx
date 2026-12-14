@@ -75,14 +75,16 @@ import {
 import {
   aiQuery,
   assistantCheckText,
+  founderChoices,
   inForce,
-  questionsModel,
+  modelVendor,
 } from "../workspace/ai-api";
-import { workspacePaths } from "../workspace/paths";
+import { VendorMark } from "../workspace/vendor-mark";
 import { ActionCard } from "./cards";
 import { AnswerSummary, QuestionFlow } from "../../questions/flow";
 import { answerText, questionName, readQuestions } from "../../questions/model";
 import { Command } from "./runtime-settings";
+import { ModelPicker } from "./model-picker";
 import {
   ASK_PERSON,
   CODEX_UPDATE,
@@ -103,6 +105,11 @@ import {
   conversationTurns,
   isLiveTurn,
   messageQueue,
+  offeredPick,
+  parsePick,
+  pickKey,
+  turnPick,
+  EFFORT_NAMES,
   pageContext,
   pretty,
   questionOf,
@@ -112,6 +119,7 @@ import {
   threadKey,
   threadRuntime,
   unseenSent,
+  type FounderPick,
   type RuntimeState,
   type SentMessage,
   type ThreadRuntime,
@@ -785,6 +793,11 @@ function TurnView({
     <Tag>Slack</Tag>
   );
   const done = stream.complete && turn.status === "done" && !failed;
+  // What its person picked, which a continuation keeps: said over the
+  // reply, with the model it runs on (the default's, when only an effort
+  // was picked).
+  const picked = turnPick(turn),
+    on = picked.model || stream.model;
   return (
     <>
       {turn.kind === "answers" ? (
@@ -810,6 +823,19 @@ function TurnView({
         aria-busy={live || read.loading || undefined}
       >
         <span className="hf-sr-only">Founder</span>
+        {(picked.model || picked.effort) && (
+          <p className="ag-pick">
+            <VendorMark
+              vendor={on ? modelVendor(on) : undefined}
+              fallback={Cpu}
+              decorative
+            />
+            <span>
+              {`On ${on || "the default model"}`}
+              {picked.effort && ` · ${EFFORT_NAMES[picked.effort]} effort`}
+            </span>
+          </p>
+        )}
         {read.loading && !stream.blocks.length && <SkeletonText lines={2} />}
         {read.failed && (
           <p className="ag-card-error">
@@ -1499,8 +1525,11 @@ export function useComposerFocus(
 
 /**
  * What the person writes, in a box over a strip that says the page they're
- * on (which they can take off) and the model Founder runs on (the
- * workspace's Questions model, linking to Settings › AI models). While a
+ * on (which they can take off) and the model the message runs on, which
+ * they may pick (ModelPicker) among those the thread's runtime offers
+ * (founderChoices): the thread's newest turn's pick, else in a new thread
+ * the last one sent in the workspace (kept in this browser), else the
+ * default; a queued message keeps the pick it was sent with. While a
  * turn of the thread is live, an action of it runs or messages of it wait,
  * a message sent waits in the thread's queue (MessageQueue, over the box:
  * it shows there at once, reconciled with its held turn by the turn its
@@ -1566,11 +1595,40 @@ export function Composer({
     modelReady = onModel ? aiReady : true;
   const setting = useQuery({ ...aiQuery(ws), enabled: !grantee }).data,
     now = setting && inForce(setting),
-    // The model it runs on, said under the box: a helper's runs on its
-    // owner's subscription instead (RuntimeLine says so).
-    model = onModel && setting ? questionsModel(setting) : undefined,
     checkFailed =
       onModel && now?.source === "workspace" && assistantCheckText(now.config);
+  // A helper's models are its accounts', which only a local install's owner
+  // reads (as useThreadRuntime does).
+  const hosts = useQuery({
+    ...agentQueries.runtime(ws),
+    enabled: LOCAL && role === "owner" && !onModel,
+    retry: false,
+  }).data;
+  // What the message may run on: none for a grantee, as the workspace's
+  // setting isn't theirs to read.
+  const choices = grantee
+    ? undefined
+    : runtime === "api"
+      ? setting && founderChoices({ runtime, ai: setting })
+      : hosts && hosts !== "off"
+        ? founderChoices({ runtime, hosts: hosts.hosts || [] })
+        : undefined;
+  // The person's pick in this composer, for its thread; else the thread's
+  // newest turn's, else the workspace's last.
+  const [picked, setPicked] = useState<{
+    threadId: string;
+    pick: FounderPick;
+  } | null>(null);
+  const pick: FounderPick = choices
+    ? offeredPick(
+        choices,
+        picked?.threadId === threadId
+          ? picked.pick
+          : threadId
+            ? turnPick(thread?.turns?.at(-1))
+            : parsePick(readStorage(pickKey(ws))),
+      )
+    : {};
   const hint = useId(),
     input = useRef<HTMLTextAreaElement>(null),
     sending = useRef(false),
@@ -1636,6 +1694,8 @@ export function Composer({
     if (blocked || sending.current) return;
     sending.current = true;
     const words = text.trim(),
+      // The pick as it is now: a queued message keeps it.
+      sentPick = pick,
       queued = queues && !!threadId,
       // Each queued send has its own token, so another can follow it
       // before it comes back.
@@ -1654,6 +1714,7 @@ export function Composer({
           text: words,
           ...(context ? { pageContext: context } : {}),
           clientToken,
+          ...sentPick,
         },
         activeSection(location.pathname) ?? "none",
       );
@@ -1668,6 +1729,7 @@ export function Composer({
         setToken(crypto.randomUUID());
       }
       void recordQuestionAsked();
+      if (choices) writeStorage(pickKey(ws), JSON.stringify(sentPick));
       onSent(r.thread.id);
     } catch (e) {
       // Nothing was queued: the message goes back in the box, or, once the
@@ -1790,21 +1852,18 @@ export function Composer({
             </button>
           </span>
         </div>
-        {(context || model) && (
+        {(context || choices) && (
           <div className="ag-strip">
             {context && (
               <PageChip context={context} onDrop={() => setDropped(pageKey)} />
             )}
-            {model && (
-              <Link
-                className="ag-model"
-                to={workspacePaths.settings("ai")}
-                onClick={onNavigate}
-                title="The workspace’s Questions model, which Founder runs on. Change it in Settings › AI models."
-              >
-                <Cpu size={13} aria-hidden />
-                <span>{model}</span>
-              </Link>
+            {choices && (
+              <ModelPicker
+                choices={choices}
+                pick={pick}
+                onPick={(p) => setPicked({ threadId, pick: p })}
+                onNavigate={onNavigate}
+              />
             )}
           </div>
         )}

@@ -4,7 +4,6 @@ import type {
   AutomationSpec,
   FoundryAgentEvent,
   FoundryAgentTurnStatus,
-  FoundryAi,
   FoundryAutomationRun,
   FoundryAutomationRunNode,
   ListAgentTurnEventsResponse,
@@ -330,53 +329,6 @@ export function spendShares(
     const micros = spent.get(id) ?? 0;
     return { id, micros, share: whole > 0 ? micros / whole : 0 };
   });
-}
-
-/** The workspace's AI provider, as a mark: whose model Founder steps run on. */
-export type Vendor = "claude" | "openai" | "cohere";
-
-/**
- * The model Founder steps run on (the workspace's questions model) and its
- * maker's mark when Foundry has one: the setting in force, else the
- * deployment's default.
- */
-export function askModel(ai: FoundryAi | undefined): {
-  vendor?: Vendor;
-  model?: string;
-} {
-  const kind = ai?.active?.kind ?? ai?.default?.kind,
-    model =
-      (ai?.active
-        ? ai.active.models?.ask?.name
-        : ai?.default?.models?.ask?.name) || undefined;
-  const vendor: Vendor | undefined =
-    kind === "FOUNDRY_AI_KIND_ANTHROPIC"
-      ? "claude"
-      : kind === "FOUNDRY_AI_KIND_OPENAI" ||
-          kind === "FOUNDRY_AI_KIND_AZURE_OPENAI"
-        ? "openai"
-        : kind === "FOUNDRY_AI_KIND_COHERE"
-          ? "cohere"
-          : kind === "FOUNDRY_AI_KIND_BEDROCK" &&
-              /claude|anthropic/i.test(model || "")
-            ? "claude"
-            : undefined;
-  return { ...(vendor && { vendor }), ...(model && { model }) };
-}
-
-/**
- * Whose model one is, by its name, when Foundry has a mark for its maker:
- * a Founder step's model as its turn recorded it carries no provider kind.
- *
- * @example
- * modelVendor("claude-sonnet-5-5"); // "claude"
- * modelVendor("llama3.1"); // undefined
- */
-export function modelVendor(model: string): Vendor | undefined {
-  if (/claude|anthropic/i.test(model)) return "claude";
-  if (/^(gpt|o\d|chatgpt)|openai/i.test(model)) return "openai";
-  if (/^command|cohere/i.test(model)) return "cohere";
-  return undefined;
 }
 
 /**

@@ -23,6 +23,7 @@ import type {
   AgentHelperRuntime,
   AgentRuntime,
   DefinitionItem,
+  FoundryAgentEffort,
   FoundryAgentHost,
   FoundryAgentRuntime,
   FoundryAgentTurn,
@@ -50,6 +51,11 @@ import {
   itemsInWords,
 } from "../ontology/version-changes-model";
 import { workspacePaths } from "../workspace/paths";
+import {
+  EFFORTS,
+  type DefaultEffort,
+  type FounderChoices,
+} from "../workspace/ai-api";
 
 export type { AgentOperation };
 
@@ -687,6 +693,9 @@ export type TurnStream = {
   complete: boolean;
   // Events that didn't parse.
   unreadable: number;
+  // The model its started event says it runs on: its pick's, else the
+  // setting's ask model, or a helper's CLI.
+  model?: string;
 };
 export const EMPTY_STREAM: TurnStream = {
   lastSeq: 0,
@@ -745,10 +754,15 @@ export function reduceTurnEvents(
         blocks: [...s.blocks, block],
       });
       switch (ev.type) {
-        case "started":
+        case "started": {
+          const on = ev.model ? { ...at, model: ev.model } : at;
           return ev.attempt > 1
-            ? add({ kind: "retry", attempt: ev.attempt })
-            : at;
+            ? {
+                ...on,
+                blocks: [...s.blocks, { kind: "retry", attempt: ev.attempt }],
+              }
+            : on;
+        }
         case "text":
           return ev.text.trim() ? add({ kind: "text", text: ev.text }) : at;
         case "tool_call":
@@ -2841,6 +2855,111 @@ export function threadRuntime(
       : "unpaired",
   };
 }
+
+// ---------------------------------------------------------------- picks
+
+/**
+ * A Founder message's pick, as SendAgentMessageRequest sends it: a model
+ * its thread's runtime offers and an effort that model takes, each missing
+ * for none (the default model; the model's default effort).
+ */
+export type FounderPick = { model?: string; effort?: FoundryAgentEffort };
+
+/**
+ * pick as choices offer it now, as the backend checks it, so what is sent
+ * is never refused for being stale: a model they don't list drops the pick
+ * (the default runs), an effort its model doesn't take is dropped, and the
+ * default model, or the default effort where it is a level (low on the
+ * OpenAI wires), is no pick.
+ *
+ * @example
+ * const choices = { default: "a", models: [
+ *   { id: "a", label: "a", efforts: ["FOUNDRY_AGENT_EFFORT_HIGH"], defaultEffort: "off" },
+ *   { id: "b", label: "b", efforts: [], defaultEffort: "off" },
+ * ] } satisfies FounderChoices;
+ * offeredPick(choices, { model: "a", effort: "FOUNDRY_AGENT_EFFORT_HIGH" }); // { effort: "FOUNDRY_AGENT_EFFORT_HIGH" }
+ * offeredPick(choices, { model: "b", effort: "FOUNDRY_AGENT_EFFORT_HIGH" }); // { model: "b" }
+ * offeredPick(choices, { model: "gone" }); // {}
+ */
+export function offeredPick(
+  choices: FounderChoices,
+  pick?: FounderPick,
+): FounderPick {
+  const model = choices.models.find(
+    (m) => m.id === (pick?.model || choices.default),
+  );
+  if (!model) return {};
+  const effort =
+    pick?.effort &&
+    model.efforts.includes(pick.effort) &&
+    !(
+      model.defaultEffort === "low" &&
+      pick.effort === "FOUNDRY_AGENT_EFFORT_LOW"
+    )
+      ? pick.effort
+      : undefined;
+  return {
+    ...(model.id !== choices.default && { model: model.id }),
+    ...(effort && { effort }),
+  };
+}
+
+/**
+ * What a turn picked, as it echoes it: the thread's newest turn's is the
+ * composer's next.
+ *
+ * @example
+ * turnPick({ model: "gpt-6-astra", effort: "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" }); // { model: "gpt-6-astra" }
+ * turnPick(undefined); // {}
+ */
+export function turnPick(
+  turn?: Pick<FoundryAgentTurn, "model" | "effort">,
+): FounderPick {
+  return {
+    ...(turn?.model && { model: turn.model }),
+    ...(turn?.effort &&
+      turn.effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" && {
+        effort: turn.effort,
+      }),
+  };
+}
+
+/** Where the last pick sent in a workspace is kept, for its new threads. */
+export const pickKey = (ws: string) => `foundry.founder.pick.v1:${ws}`;
+
+/**
+ * A kept pick as stored (pickKey), read without trust: anything but a
+ * model's id and an effort the contract names is no pick.
+ *
+ * @example
+ * parsePick('{"model":"gpt-6-astra","effort":"FOUNDRY_AGENT_EFFORT_HIGH"}'); // { model: "gpt-6-astra", effort: "FOUNDRY_AGENT_EFFORT_HIGH" }
+ * parsePick('{"effort":"max"}'); // {}
+ * parsePick("not json"); // {}
+ */
+export function parsePick(raw: string): FounderPick {
+  const x = parse(raw);
+  if (!isRecord(x)) return {};
+  const effort = EFFORTS.find((e) => e === x.effort);
+  return {
+    ...(typeof x.model === "string" && x.model && { model: x.model }),
+    ...(effort && { effort }),
+  };
+}
+
+/** An effort as the picker says it. */
+export const EFFORT_NAMES: Record<FoundryAgentEffort, string> = {
+  FOUNDRY_AGENT_EFFORT_UNSPECIFIED: "Default",
+  FOUNDRY_AGENT_EFFORT_LOW: "Low",
+  FOUNDRY_AGENT_EFFORT_MEDIUM: "Medium",
+  FOUNDRY_AGENT_EFFORT_HIGH: "High",
+};
+
+/** What no effort picked runs at, as the picker says it. */
+export const DEFAULT_EFFORT_NAMES: Record<DefaultEffort, string> = {
+  off: "Off",
+  low: "Low",
+  default: "Default",
+};
 
 // ---------------------------------------------------------------- refusals
 

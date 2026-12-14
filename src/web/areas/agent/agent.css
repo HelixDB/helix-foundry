@@ -656,36 +656,58 @@ summary.ag-work-head:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The model it runs on, read only, opening Settings › AI models. */
-.ag-model {
-  display: inline-flex;
+/* The model the message runs on, opening the models it may pick
+   (model-picker.tsx), at the strip's end. */
+.ag-model-menu {
   flex-shrink: 1;
-  align-items: center;
-  gap: 6px;
   min-width: 0;
   max-width: 50%;
   margin-left: auto;
+}
+.hf-menu-trigger.ag-model {
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   padding: 2px 6px;
   border-radius: var(--hf-radius-sm);
   color: var(--hf-muted);
-  text-decoration: none;
+  font-size: var(--hf-text-sm);
 }
-.ag-model span {
+.ag-model-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ag-model > svg {
+.ag-model-effort {
   flex: none;
 }
-.ag-model:hover {
+.ag-model-effort::before {
+  content: "· ";
+}
+.hf-menu-trigger.ag-model:hover,
+.hf-menu-trigger.ag-model[aria-expanded="true"] {
   background: var(--hf-hover);
   color: var(--hf-text);
 }
-.ag-model:focus-visible {
+.hf-menu-trigger.ag-model:focus-visible {
   outline: 2px solid var(--hf-focus);
   outline-offset: 1px;
+}
+/* A model in the picker's menu: its maker's mark, then its name. */
+.ag-model-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+/* What a turn's person picked, over its reply. */
+.ag-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
 }
 /* The page's chip, a pill over the field's first line. */
 .ag-chip {

@@ -1,9 +1,13 @@
 import catalog from "../../../../contract/ontology_agent/catalog.json";
 import {
   FOUNDRY_AI_NOT_CONFIGURED,
+  type AgentHelperRuntime,
   type AgentModelFailure,
   type AgentProbeDetail,
   type AgentProviderKind,
+  type FoundryAgentEffort,
+  type FoundryAgentHost,
+  type FoundryAgentModel,
   type FoundryAi,
   type FoundryAiCompatApi,
   type FoundryAiConfig,
@@ -97,25 +101,157 @@ export function inForce(ai: FoundryAi): InForce {
   return { source: "none" };
 }
 
+/** Whose model one is, as a mark Foundry has: its maker's logo. */
+export type Vendor = "claude" | "openai" | "cohere";
+
 /**
- * The model the workspace's questions run on (its `ask` model), which
- * Founder runs on too: the setting's, else the default's; undefined with
- * neither, or none named.
+ * Whose model one is, by its name, when Foundry has a mark for its maker:
+ * a Founder step's model as its turn recorded it carries no provider kind.
  *
  * @example
- * questionsModel({ default: { models: { ask: { name: "claude-sonnet-4-6" } } } }); // "claude-sonnet-4-6"
- * questionsModel({}); // undefined
+ * modelVendor("claude-sonnet-5-5"); // "claude"
+ * modelVendor("llama3.1"); // undefined
  */
-export function questionsModel(ai: FoundryAi): string | undefined {
-  const now = inForce(ai);
-  const models =
-    now.source === "workspace"
-      ? now.config.models
-      : now.source === "default"
-        ? now.default.models
-        : undefined;
-  return models?.ask?.name || undefined;
+export function modelVendor(model: string): Vendor | undefined {
+  if (/claude|anthropic/i.test(model)) return "claude";
+  if (/^(gpt|o\d|chatgpt)|openai/i.test(model)) return "openai";
+  if (/^command|cohere/i.test(model)) return "cohere";
+  return undefined;
 }
+
+/**
+ * What a Founder turn runs at with no effort picked: Foundry's worker runs
+ * Claude without thinking ("off") and the OpenAI wires at low ("low"); a
+ * helper's CLI at its own default ("default").
+ */
+export type DefaultEffort = "off" | "low" | "default";
+
+/** A model a Founder message may pick, as the composer offers it. */
+export type FounderModel = {
+  // What SendAgentMessageRequest.model names.
+  id: string;
+  label: string;
+  vendor?: Vendor;
+  // The efforts it may be picked at, low to high; empty when it takes no
+  // pick (the backend refuses one).
+  efforts: FoundryAgentEffort[];
+  defaultEffort: DefaultEffort;
+  // What a token costs on it over the default model (input and output per
+  // million summed), where both are known and the default's isn't free.
+  price?: number;
+};
+
+/**
+ * The models a Founder message may pick and the one a message with no pick
+ * runs on (`default`; none where a helper flags none), exactly as the
+ * backend checks a pick: on Foundry's worker the setting's agentModels
+ * (missing while the setting can't run model work, or Founder is off); on
+ * a helper's, the models its online helpers' accounts for that runtime
+ * report, any of which a message may pick. Undefined where none is offered:
+ * no picker, and the backend refuses any pick.
+ *
+ * @example
+ * founderChoices({ runtime: "api", ai: { default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "claude-sonnet-5-5", default: true }] } });
+ * // { models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", vendor: "claude", efforts: [], defaultEffort: "off", price: 1 }], default: "claude-sonnet-5-5" }
+ * founderChoices({ runtime: "api", ai: {} }); // undefined
+ */
+export function founderChoices(
+  from:
+    | { runtime: "api"; ai: FoundryAi }
+    | { runtime: AgentHelperRuntime; hosts: readonly FoundryAgentHost[] },
+): FounderChoices | undefined {
+  const offered: FoundryAgentModel[] =
+    from.runtime === "api"
+      ? from.ai.agentModels || []
+      : from.hosts
+          .filter((h) => h.online)
+          .flatMap(
+            (h) =>
+              h.accounts?.find((a) => a.runtime === from.runtime)?.models || [],
+          );
+  // One per id: the first helper's, as hosts list newest first.
+  const unique = offered.filter(
+    (m, i) => m.id && offered.findIndex((x) => x.id === m.id) === i,
+  );
+  if (!unique.length) return undefined;
+  const efforts = (m: FoundryAgentModel) =>
+    EFFORTS.filter((e) => (m.efforts || []).includes(e));
+  const chosen = unique.find((m) => m.default)?.id;
+  if (from.runtime !== "api") {
+    const vendor: Vendor = from.runtime === "codex" ? "openai" : "claude";
+    return {
+      models: unique.map(
+        (m): FounderModel => ({
+          id: m.id,
+          label: m.label || m.id,
+          vendor,
+          efforts: efforts(m),
+          defaultEffort: "default",
+        }),
+      ),
+      ...(chosen && { default: chosen }),
+    };
+  }
+  const ai = from.ai,
+    kind = ai.active?.kind ?? ai.default?.kind,
+    setting = ai.active ? ai.active.models : ai.default?.models;
+  const vendor = (id: string): Vendor | undefined => {
+    switch (kind) {
+      case "FOUNDRY_AI_KIND_ANTHROPIC":
+        return "claude";
+      case "FOUNDRY_AI_KIND_OPENAI":
+      case "FOUNDRY_AI_KIND_AZURE_OPENAI":
+        return "openai";
+      case "FOUNDRY_AI_KIND_COHERE":
+        return "cohere";
+      case "FOUNDRY_AI_KIND_BEDROCK":
+        return modelVendor(id);
+      default:
+        // An Ollama or a custom server's model is the owner's to name.
+        return undefined;
+    }
+  };
+  // Dollars per million tokens, in and out summed: the setting's price for
+  // its own models (rates, free, or a row it is priced as), else the row.
+  const cost = (id: string): number | undefined => {
+    if (!kind) return undefined;
+    const own = Object.values(setting || {}).find((m) => m?.name === id);
+    if (own?.free) return 0;
+    if (own?.rates)
+      return (
+        Number(own.rates.inputUsdPerMtok || 0) +
+        Number(own.rates.outputUsdPerMtok || 0)
+      );
+    const row = pricedRow(kind, own?.tableAs || id);
+    return row && (row.input + row.output) / 1000;
+  };
+  const base = chosen === undefined ? undefined : cost(chosen);
+  return {
+    models: unique.map((m): FounderModel => {
+      const c = cost(m.id),
+        v = vendor(m.id);
+      return {
+        id: m.id,
+        label: m.label || m.id,
+        ...(v && { vendor: v }),
+        efforts: efforts(m),
+        defaultEffort: kind === "FOUNDRY_AI_KIND_ANTHROPIC" ? "off" : "low",
+        ...(base && c !== undefined && { price: c / base }),
+      };
+    }),
+    ...(chosen && { default: chosen }),
+  };
+}
+
+/** What founderChoices answers. */
+export type FounderChoices = { models: FounderModel[]; default?: string };
+
+/** The efforts a pick may name, low to high. */
+export const EFFORTS: readonly FoundryAgentEffort[] = [
+  "FOUNDRY_AGENT_EFFORT_LOW",
+  "FOUNDRY_AGENT_EFFORT_MEDIUM",
+  "FOUNDRY_AGENT_EFFORT_HIGH",
+];
 
 /**
  * Whether the setting is the workspace's own key while, hosted, the
@@ -800,11 +936,22 @@ export function pricedRow(
   const rows = pricedModels(kind);
   const own = rows.find((r) => r.model === model);
   if (own || kind !== "FOUNDRY_AI_KIND_BEDROCK") return own;
-  const prefix = BEDROCK_PROFILES.find((p) => model.startsWith(p));
-  return prefix === undefined
-    ? undefined
-    : rows.find((r) => r.model === model.slice(prefix.length));
+  const prefix = bedrockProfile(model);
+  return prefix
+    ? rows.find((r) => r.model === model.slice(prefix.length))
+    : undefined;
 }
+
+/**
+ * The inference profile a Bedrock model id starts with (global., us., ...),
+ * or "" for a model called in its region, as the backend's BedrockProfile.
+ *
+ * @example
+ * bedrockProfile("global.anthropic.claude-opus-5-5"); // "global."
+ * bedrockProfile("anthropic.claude-opus-5-5"); // ""
+ */
+export const bedrockProfile = (model: string) =>
+  BEDROCK_PROFILES.find((p) => model.startsWith(p)) ?? "";
 
 /**
  * A row's price per million tokens, in and out. The table is nano-dollars
