@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -284,7 +285,8 @@ WHERE id=? AND status='running' AND lease_owner=?`, string(raw), string(raw), id
 // generation's; its Resume is set exactly with State, a retry keeping the
 // one held, and $.resume is dropped with the state. A success stores
 // its draft version in the same transaction. Revision previews succeed without a version; their findings
-// and cards, and those of refused edits, are kept in ReviseResult.
+// and cards, and those of refused edits, are kept in ReviseResult. A
+// failure is recorded in the audit log in its transaction (generation_ended).
 // ErrNotFound means the lease was lost and nothing was stored, as when the
 // ontology was deleted meanwhile (DeleteFoundryOntology ends its generation).
 // ErrInvalidOutcome means the outcome itself can't be stored, whenever it is
@@ -389,10 +391,28 @@ SET status='succeeded', error=NULL, revise_result=CAST(? AS JSON), active_key=NU
 			usage+owned+` AND JSON_EXTRACT(input, '$.revise.dry_run') = true`,
 			append(append([]any{report}, keepArgs...), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)...)
 	case outcome.Status == model.OntologyGenerationFailed:
-		return execOrNotFound(ctx, s.db, `UPDATE foundry_ontology_generations
+		// Its failure is recorded in the audit log with it, for whoever asked
+		// for the generation.
+		return s.inTx(ctx, func(tx *mysqlDB) error {
+			if err := execOrNotFound(ctx, tx.db, `UPDATE foundry_ontology_generations
 SET status='failed', attempts=GREATEST(attempts-?, 0), error=NULLIF(?, ''), revise_result=CAST(? AS JSON), active_key=NULL, `+keep+`lease_owner=NULL, lease_until=NULL,
     finished_at=NOW(6), `+usage+owned,
-			append(append([]any{givenBack, outcome.Error, report}, keepArgs...), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)...)
+				append(append([]any{givenBack, outcome.Error, report}, keepArgs...), outcome.Model, outcome.ModelProvider, outcome.InputTokens, outcome.OutputTokens, id, workerID)...); err != nil {
+				return err
+			}
+			var workspaceID, ontologyID string
+			var title, requester sql.NullString
+			if err := tx.db.QueryRowContext(ctx, `SELECT workspace_id, ontology_id, title, requested_by_user_id FROM foundry_ontology_generations WHERE id=?`,
+				id).Scan(&workspaceID, &ontologyID, &title, &requester); err != nil {
+				return fmt.Errorf("read failed ontology generation %s: %w", id, err)
+			}
+			return appendSystemAudit(ctx, tx.db, audit.Event{
+				WorkspaceID: workspaceID, Action: audit.ActionGenerationEnded,
+				Actor:    audit.System{Worker: audit.WorkerOntology, OnBehalfOf: requester.String},
+				Resource: audit.Resource{Type: audit.ResourceTypeOntologyGeneration, ID: id, Name: title.String}, OntologyID: ontologyID,
+				Details: audit.Details{Fields: map[string]string{"status": string(model.OntologyGenerationFailed)}},
+			})
+		})
 	case outcome.Status != model.OntologyGenerationSucceeded || outcome.Result == nil:
 		return invalidOutcome("ontology generation outcome %q is not terminal or has no result", outcome.Status)
 	}

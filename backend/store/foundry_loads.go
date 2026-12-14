@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -133,7 +134,9 @@ func (s *mysqlDB) isFoundryRefreshJob(ctx context.Context, job *model.FoundryGra
 // documents' saved extractions hold, at $0. An ontology with refresh off or
 // no current load owes nothing any more, and its owed refresh is forgotten.
 // A refresh load is started by the automation run whose sync owed the
-// refresh, when one did (OweFoundryRefreshes), at that sync's depth.
+// refresh, when one did (OweFoundryRefreshes), at that sync's depth. A
+// queued refresh is recorded in the audit log, with its job's kind (apply
+// or load) and the load it writes.
 func (s *mysqlDB) QueueFoundryRefresh(ctx context.Context, workspaceID, ontologyID string, job *model.FoundryGraphJob) (bool, error) {
 	queued := false
 	err := s.WithTx(ctx, func(txDB Store) error {
@@ -180,7 +183,11 @@ WHERE l.id=? AND o.refresh_cause_run_id IS NOT NULL`, job.LoadID); err != nil {
 			return err
 		}
 		queued = true
-		return nil
+		return appendSystemAudit(ctx, tx.db, audit.Event{
+			WorkspaceID: o.WorkspaceID, Action: audit.ActionOntologyRefreshQueued, Actor: audit.System{Worker: audit.WorkerOntology},
+			Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: job.LoadID}, OntologyID: o.ID,
+			Details: audit.Details{Fields: map[string]string{"kind": string(job.Kind)}},
+		})
 	})
 	return queued, err
 }
@@ -805,21 +812,24 @@ WHERE d.id=? AND c.id=? AND c.lease_until > d.next_attempt_at`, deleteJobID, liv
 // load the ending job just replaced, if SetCurrentFoundryLoad would take it
 // (ready or partial, holding no purged People enrichment profiles), else the
 // newest other load it would take. The caller holds the ontology's lock and
-// has ended its live job, so no job targets them.
+// has ended its live job, so no job targets them. Each load it lets go is
+// recorded in the audit log, with its version.
 func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int, replacedID string) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT l.id,
+	rows, err := s.db.QueryContext(ctx, `SELECT l.id, v.version,
   l.status IN ('ready', 'partial') AND NOT (COALESCE(e.applied_key, '') <> '' AND e.purged_at IS NOT NULL)
-FROM foundry_loads l LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id
+FROM foundry_loads l JOIN foundry_ontology_versions v ON v.id = l.version_id
+LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id
 WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.created_at DESC, l.id DESC`, o.ID)
 	if err != nil {
 		return err
 	}
 	type retained struct {
 		id         string
+		version    int
 		selectable bool
 	}
 	loads, err := scanAll(rows, func(row rowScanner) (l retained, err error) {
-		err = row.Scan(&l.id, &l.selectable)
+		err = row.Scan(&l.id, &l.version, &l.selectable)
 		return l, err
 	})
 	if err != nil {
@@ -845,22 +855,37 @@ WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.
 			kept++
 		}
 	}
-	var drop []string
+	var drop []retained
 	for _, l := range loads {
 		switch {
 		case l.id == current, l.id == rollback:
 		case kept < keep:
 			kept++
 		default:
-			drop = append(drop, l.id)
+			drop = append(drop, l)
 		}
 	}
 	if len(drop) == 0 {
 		return nil
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id IN (`+idPlaceholders(len(drop))+`)`,
-		toAnySlice(drop)...)
-	return err
+	ids := make([]string, len(drop))
+	for i, l := range drop {
+		ids[i] = l.id
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id IN (`+idPlaceholders(len(ids))+`)`,
+		toAnySlice(ids)...); err != nil {
+		return err
+	}
+	for _, l := range drop {
+		if err := appendSystemAudit(ctx, s.db, audit.Event{
+			WorkspaceID: o.WorkspaceID, Action: audit.ActionLoadRetentionDeleted, Actor: audit.System{Worker: audit.WorkerGraph},
+			Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: l.id}, OntologyID: o.ID,
+			Details: audit.Details{Fields: map[string]string{"version": (&model.FoundryLoad{Version: l.version}).OntologyVersion()}},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // queueFoundryExtract queues extract into the ontology's current load while

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -50,7 +51,7 @@ WHERE workspace_id=? AND account_id IS NOT NULL AND status <> 'connected'`, work
 // account acts as userID, and isn't broken already, as needing signing in
 // again for reason: it stops syncing (breakAccounts). A host calls it in the
 // transaction that removes the member (InTx); otherwise it runs in one of
-// its own.
+// its own. One audit event records the connectors it broke, if any.
 func (s *mysqlDB) BreakConnectorAccounts(ctx context.Context, workspaceID, userID, reason string) error {
 	if !slices.Contains(model.ConnectorAccountReasons, reason) {
 		return fmt.Errorf("break connector accounts: %q is no reason", reason)
@@ -66,7 +67,17 @@ ORDER BY id FOR UPDATE`, workspaceID, userID)
 		if err != nil {
 			return fmt.Errorf("lock connectors of user %s: %w", userID, err)
 		}
-		return tx.breakAccounts(ctx, ids, reason)
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := tx.breakAccounts(ctx, ids, reason); err != nil {
+			return err
+		}
+		return appendSystemAudit(ctx, tx.db, audit.Event{
+			WorkspaceID: workspaceID, Action: audit.ActionConnectorAccountBroken, Actor: audit.System{Worker: audit.WorkerAccounts},
+			Resource: audit.Resource{Type: audit.ResourceTypeWorkspace, ID: workspaceID},
+			Details:  audit.Details{Fields: map[string]string{"reason": reason}, Count: len(ids), IDs: ids[:min(len(ids), audit.MaxIDs)]},
+		})
 	})
 }
 
@@ -84,11 +95,11 @@ func (s *mysqlDB) BreakConnectorAccount(ctx context.Context, workspaceID, connec
 	}
 	broke := false
 	err := s.inTx(ctx, func(tx *mysqlDB) error {
-		var locked string
-		err := tx.db.QueryRowContext(ctx, `SELECT id FROM connectors
+		var name string
+		err := tx.db.QueryRowContext(ctx, `SELECT name FROM connectors
 WHERE id=? AND workspace_id=? AND account_id IS NOT NULL AND account_generation=? AND deleted_at IS NULL
   AND (account_broken IS NULL OR ? = 'account_missing' AND account_broken <> 'account_missing')
-FOR UPDATE`, connectorID, workspaceID, generation, reason).Scan(&locked)
+FOR UPDATE`, connectorID, workspaceID, generation, reason).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -96,7 +107,14 @@ FOR UPDATE`, connectorID, workspaceID, generation, reason).Scan(&locked)
 			return fmt.Errorf("lock connector %s: %w", connectorID, err)
 		}
 		broke = true
-		return tx.breakAccounts(ctx, []string{connectorID}, reason)
+		if err := tx.breakAccounts(ctx, []string{connectorID}, reason); err != nil {
+			return err
+		}
+		return appendSystemAudit(ctx, tx.db, audit.Event{
+			WorkspaceID: workspaceID, Action: audit.ActionConnectorAccountBroken, Actor: audit.System{Worker: audit.WorkerAccounts},
+			Resource: audit.Resource{Type: audit.ResourceTypeConnector, ID: connectorID, Name: name},
+			Details:  audit.Details{Fields: map[string]string{"reason": reason}},
+		})
 	})
 	return broke, err
 }
