@@ -27,7 +27,6 @@
 package llm
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -201,17 +200,20 @@ type Binding struct {
 
 // New is the model a Founder turn runs on: pick's, as Offered checks it
 // (ErrNotOffered for one the setting doesn't offer), or with no pick r's
-// ask model. Its reasoning knob is sent unless the setting's probe found
-// the ask model refuses it: at the picked effort, or with none picked at
-// the wire's default (none for Claude, low for the OpenAI wires).
+// ask model. Its reasoning knob is sent where the model offers efforts, or
+// to the ask model unless the setting's probe found it refuses the knob, so
+// a picked model whose row doesn't reason (one at the owner's rates, say)
+// is sent none: at the picked effort, or with none picked at the wire's
+// default (none for Claude, low for the OpenAI wires).
 func New(r ai.Resolved, catalog *ai.Catalog, pick Pick) (Binding, error) {
 	offer, err := Offered(r, catalog, pick)
 	if err != nil {
 		return Binding{}, err
 	}
+	reasoning := len(offer.Efforts) > 0 || (offer.Default && reasons(r))
 	// Ollama's window is the owner's for every model, or what its probe
 	// read when the setting runs one model, which is then the offer's.
-	return bind(r, catalog, offer.Model, reasons(r), pick.Effort, int(r.Ask().Ask.ContextTokens))
+	return bind(r, catalog, offer.Model, reasoning, pick.Effort, int(r.Ask().Ask.ContextTokens))
 }
 
 // NewFor is r's model for role, bound to r's provider: the ask model is sent
@@ -258,16 +260,24 @@ func bind(r ai.Resolved, catalog *ai.Catalog, m ai.Model, reasoning bool, effort
 	if err != nil {
 		return Binding{}, err
 	}
+	// The OpenAI wires' knob, as the engine sends it: the effort picked,
+	// else low, so no pick there is Low, its room too, and the picker's
+	// folding Low into no pick sends the same call. Claude thinks only at
+	// an effort picked.
+	switch r.Settings.Provider.(type) {
+	case ai.OpenAI, ai.AzureOpenAI, ai.Compatible:
+		if reasoning && effort == EffortDefault {
+			effort = EffortLow
+		}
+	}
 	out := Binding{Pricer: pricer, MaxOutput: effort.MaxOutput()}
 	if row, ok := rowOf(catalog, kind, m); ok && row.MaxOutput > 0 {
 		out.MaxOutput = min(out.MaxOutput, row.MaxOutput)
 	}
-	// The OpenAI wires' knob, as the engine sends it: the effort picked,
-	// else low. Claude thinks only at an effort picked.
 	var openAIEffort shared.ReasoningEffort
 	var claudeEffort anthropic.OutputConfigEffort
 	if reasoning {
-		openAIEffort, claudeEffort = shared.ReasoningEffort(cmp.Or(effort.String(), EffortLow.String())), anthropic.OutputConfigEffort(effort.String())
+		openAIEffort, claudeEffort = shared.ReasoningEffort(effort.String()), anthropic.OutputConfigEffort(effort.String())
 	}
 	key, client := r.Key.Reveal(), guarded(r.Rules)
 	switch p := r.Settings.Provider.(type) {
