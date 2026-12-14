@@ -1016,11 +1016,20 @@ export function withArea(
 
 // ---------------------------------------------------------------- An event
 
-/** An event's action words, its resource's name or short id. */
+/** An event's action words. */
 export const actionLabel = (e: FoundryAuditEvent) =>
   ACTION_LABELS[e.action || "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"].label;
-export const resourceName = (e: FoundryAuditEvent) =>
-  e.resource?.name || (e.resource?.id ? shortId(e.resource.id) : "");
+/**
+ * An event's resource by its name, else its short id; a workspace-wide
+ * setting's (its id the workspace's) is "This workspace".
+ */
+export const resourceName = (e: FoundryAuditEvent, workspaceId: string) =>
+  e.resource?.name ||
+  (e.resource?.id === workspaceId
+    ? "This workspace"
+    : e.resource?.id
+      ? shortId(e.resource.id)
+      : "");
 
 /**
  * Where an event's resource opens, where it has a page and the change

@@ -336,6 +336,19 @@ describe("actors", () => {
   });
 });
 
+describe("nameless", () => {
+  it("falls back to ids", () => {
+    const bare: M.AuditNames = {
+      ...M.NO_NAMES,
+      people: new Map([["u_x", { name: "" }]]),
+    };
+    expect(M.actorOptions(bare)[1]!.label).toBe("u_x");
+    expect(M.toCsv([event({ id: "01JC" })], bare).split("\r\n")[1]).toBe(
+      ",01JC,unknown,Unknown action,unknown,unknown,,Unknown actor,unknown,,,unknown,,,,,,,",
+    );
+  });
+});
+
 describe("actions", () => {
   it("offer an area's, or every one by area", () => {
     const slack = M.actionOptions("FOUNDRY_AUDIT_AREA_SLACK");
@@ -445,12 +458,18 @@ describe("an event", () => {
     ).toBe("Created a team");
     expect(M.actionLabel(event({}))).toBe("Unknown action");
     expect(
-      M.resourceName(event({ resource: { name: "Stripe", id: "c_1" } })),
+      M.resourceName(
+        event({ resource: { name: "Stripe", id: "c_1" } }),
+        "ws_1",
+      ),
     ).toBe("Stripe");
-    expect(M.resourceName(event({ resource: { id: "c_0123456789ab" } }))).toBe(
-      "c_012345…",
+    expect(M.resourceName(event({ resource: { id: "ws_1" } }), "ws_1")).toBe(
+      "This workspace",
     );
-    expect(M.resourceName(event({}))).toBe("");
+    expect(
+      M.resourceName(event({ resource: { id: "c_0123456789ab" } }), "ws_1"),
+    ).toBe("c_012345…");
+    expect(M.resourceName(event({}), "ws_1")).toBe("");
     expect(M.changedText(["name", "config", "sync_every_seconds"])).toBe(
       "Changed: name, settings, sync every seconds; values aren’t kept",
     );

@@ -143,6 +143,7 @@ export function AuditTab() {
 
 function AuditLog() {
   const { id, name } = useWorkspace(),
+    ws = id,
     names = useAuditNames(),
     now = useNow(60_000);
   const [params, setParams] = useSearchParams();
@@ -186,7 +187,7 @@ function AuditLog() {
       key: "time",
       label: "Time",
       type: "string",
-      width: 110,
+      width: 100,
       sortable: false,
       render: (e) => (
         <span title={e.time && formatDate(e.time)}>
@@ -214,7 +215,7 @@ function AuditLog() {
       key: "action",
       label: "Action",
       type: "string",
-      width: 210,
+      width: 240,
       sortable: false,
       render: (e) => <span title={actionLabel(e)}>{actionLabel(e)}</span>,
     },
@@ -222,11 +223,11 @@ function AuditLog() {
       key: "resource",
       label: "Resource",
       type: "string",
-      width: 200,
+      width: 190,
       sortable: false,
       render: (e) => {
         const to = resourcePath(e),
-          label = resourceName(e);
+          label = resourceName(e, ws);
         return (
           <span className="wk-audit-cell" title={label}>
             {to ? (
@@ -251,7 +252,7 @@ function AuditLog() {
       key: "area",
       label: "Area",
       type: "string",
-      width: 120,
+      width: 110,
       sortable: false,
       render: (e) => (
         <Tag>{AREA_LABELS[e.area || "FOUNDRY_AUDIT_AREA_UNSPECIFIED"]}</Tag>
@@ -403,7 +404,7 @@ function AuditLog() {
             })),
           ]}
         />
-        <label className="hf-filter-select">
+        <label className="hf-filter-select wk-audit-day">
           <span>From</span>
           <input
             type="date"
@@ -414,7 +415,7 @@ function AuditLog() {
             onChange={(e) => update({ ...filters, from: e.target.value })}
           />
         </label>
-        <label className="hf-filter-select">
+        <label className="hf-filter-select wk-audit-day">
           <span>To</span>
           <input
             type="date"
@@ -541,6 +542,7 @@ function EventDialog({
   onClose: () => void;
   onFilter: (next: (f: AuditFilters) => AuditFilters) => void;
 }) {
+  const { id: ws } = useWorkspace();
   const who = actorDisplay(e.actor, names),
     to = resourcePath(e),
     run = runPath(e.actor),
@@ -569,6 +571,7 @@ function EventDialog({
             </Button>
           )}
           {e.resource?.id &&
+            e.resource.id !== ws &&
             type !== "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED" && (
               <Button
                 size="sm"
@@ -594,7 +597,7 @@ function EventDialog({
           items={[
             { label: "Actor", value: who.name, hint: who.detail },
             {
-              label: ACTOR_KIND_LABELS[kind],
+              label: `${ACTOR_KIND_LABELS[kind]} ID`,
               value: e.actor?.id && <CopyableId value={e.actor.id} />,
             },
             {
@@ -630,9 +633,9 @@ function EventDialog({
             {
               label: RESOURCE_LABELS[type],
               value: to ? (
-                <Link to={to}>{resourceName(e)}</Link>
+                <Link to={to}>{resourceName(e, ws)}</Link>
               ) : (
-                resourceName(e)
+                resourceName(e, ws)
               ),
             },
             {
