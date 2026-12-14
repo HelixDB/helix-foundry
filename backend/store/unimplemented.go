@@ -332,6 +332,10 @@ func (u Unimplemented) EnqueueConnectorSync(context.Context, *model.ConnectorSyn
 	u.unimplemented("EnqueueConnectorSync")
 	return nil
 }
+func (u Unimplemented) EnqueueConnectorFollowUp(context.Context, *model.ConnectorSync) (*model.ConnectorSync, error) {
+	u.unimplemented("EnqueueConnectorFollowUp")
+	return nil, nil
+}
 func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration) (*model.ConnectorSync, error) {
 	u.unimplemented("ClaimConnectorSync")
 	return nil, nil
@@ -1162,6 +1166,14 @@ func (u Unimplemented) ListFoundryAccessWorkflowsOff(context.Context, string, []
 	return nil, nil
 }
 
+func (u Unimplemented) ListFoundryAccessSyncsOn(context.Context, string, []access.Principal) ([]access.Principal, error) {
+	u.unimplemented("ListFoundryAccessSyncsOn")
+	return nil, nil
+}
+func (u Unimplemented) SetFoundryAccessSyncs(context.Context, string, access.Principal, bool, *string) error {
+	u.unimplemented("SetFoundryAccessSyncs")
+	return nil
+}
 func (u Unimplemented) SetFoundryAccessWorkflows(context.Context, string, access.Principal, bool, *string) error {
 	u.unimplemented("SetFoundryAccessWorkflows")
 	return nil

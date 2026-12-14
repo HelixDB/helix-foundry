@@ -57,10 +57,11 @@ func TestUnknownMethodsDeny(t *testing.T) {
 
 // A grantee only ever reads, apart from asking and cancelling its own
 // questions, talking to Founder in its own threads, linking its own Slack
-// account, starting and finishing its own workflow runs, and a partner app's
-// install sending to its API sources: no other method whose name says it
-// writes admits one, the runs need the Workflows permission, sending needs
-// Sources, and Founder's cards stay refused.
+// account, starting and finishing its own workflow runs, a partner app's
+// install sending to its API sources, and a key with the Syncs permission
+// syncing a connector: no other method whose name says it writes admits one,
+// the runs need the Workflows permission, sending needs Sources, syncing
+// needs Syncs, and Founder's cards stay refused.
 func TestGranteesNeverWrite(t *testing.T) {
 	writes := []string{"Create", "Update", "Delete", "Set", "Settle", "Put", "Move", "Revise", "Generate", "Sync", "Test", "Complete",
 		"Revoke", "Stop", "Resume", "Detect", "Send", "Validate", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss"}
@@ -69,10 +70,12 @@ func TestGranteesNeverWrite(t *testing.T) {
 		// Its own Slack account.
 		foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName, foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName}
 	sends := []string{foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName}
+	syncs := []string{foundryv1.FoundryService_SyncConnector_FullMethodName, foundryv1.FoundryService_GetConnectorSync_FullMethodName}
 	for _, m := range methods() {
 		name := m[strings.LastIndex(m, "/")+1:]
 		for _, w := range writes {
-			if strings.HasPrefix(name, w) && access.GranteeAdmits(m) && !slices.Contains(runs, m) && !slices.Contains(threads, m) && !slices.Contains(sends, m) {
+			if strings.HasPrefix(name, w) && access.GranteeAdmits(m) && !slices.Contains(runs, m) && !slices.Contains(threads, m) && !slices.Contains(sends, m) &&
+				!slices.Contains(syncs, m) {
 				t.Errorf("%s admits a grantee", m)
 			}
 		}
@@ -97,6 +100,19 @@ func TestGranteesNeverWrite(t *testing.T) {
 		if access.RuleOf(m) == access.Sources && access.ReaderAdmits(m) {
 			t.Errorf("%s admits a Reader", m)
 		}
+	}
+	// Syncs admits exactly starting a sync and reading one, never listing a
+	// connector's syncs, and never a Reader.
+	for _, m := range methods() {
+		if got, want := access.RuleOf(m) == access.Syncs, slices.Contains(syncs, m); got != want {
+			t.Errorf("%s: Syncs is %v, want %v", m, got, want)
+		}
+		if access.RuleOf(m) == access.Syncs && access.ReaderAdmits(m) {
+			t.Errorf("%s admits a Reader", m)
+		}
+	}
+	if access.GranteeAdmits(foundryv1.FoundryService_ListConnectorSyncs_FullMethodName) {
+		t.Error("ListConnectorSyncs admits a grantee")
 	}
 }
 

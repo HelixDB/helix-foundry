@@ -211,6 +211,55 @@ func TestFoundryAccessWorkflowsOff(t *testing.T) {
 	assert.Error(t, f.db.SetFoundryAccessWorkflows(ctx, ws, access.Principal{Kind: access.PrincipalUser}, false, nil), "a principal without an id")
 }
 
+// TestFoundryAccessSyncsOn: the Syncs permission is off for every principal
+// until turned on, only a service credential may have it (the table's check),
+// and revoking the credential takes it away with its grants.
+func TestFoundryAccessSyncsOn(t *testing.T) {
+	ctx := context.Background()
+	f := newFoundryFixture(t, "ASO")
+	ws := f.ontology.WorkspaceID
+	agent := access.Principal{Kind: access.PrincipalServiceCredential, ID: id26("SC-ASO")}
+	other := access.Principal{Kind: access.PrincipalServiceCredential, ID: id26("SC-ASO-2")}
+	team := access.Principal{Kind: access.PrincipalTeam, ID: id26("TEAM-ASO")}
+	user := access.Principal{Kind: access.PrincipalUser, ID: id26("U-ASO")}
+	by := id26("U-ASO-ADMIN")
+
+	on, err := f.db.ListFoundryAccessSyncsOn(ctx, ws, nil)
+	require.NoError(t, err)
+	assert.Empty(t, on)
+	require.NoError(t, f.db.SetFoundryAccessSyncs(ctx, ws, agent, true, &by))
+	require.NoError(t, f.db.SetFoundryAccessSyncs(ctx, ws, agent, true, nil), "turning it on twice")
+	require.NoError(t, f.db.SetFoundryAccessSyncs(ctx, ws, other, true, nil))
+	on, err = f.db.ListFoundryAccessSyncsOn(ctx, ws, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []access.Principal{agent, other}, on)
+	on, err = f.db.ListFoundryAccessSyncsOn(ctx, ws, []access.Principal{user, other})
+	require.NoError(t, err)
+	assert.Equal(t, []access.Principal{other}, on)
+	on, err = f.db.ListFoundryAccessSyncsOn(ctx, id26("ASO-OTHER"), nil)
+	require.NoError(t, err)
+	assert.Empty(t, on, "another workspace's")
+	var createdBy *string
+	require.NoError(t, testDB.QueryRow(`SELECT created_by_user_id FROM foundry_access_syncs_on WHERE principal_id=?`, agent.ID).Scan(&createdBy))
+	assert.Equal(t, &by, createdBy, "who turned it on, kept by turning it on again")
+
+	for _, p := range []access.Principal{user, team, {Kind: access.PrincipalServiceCredential}} {
+		assert.Error(t, f.db.SetFoundryAccessSyncs(ctx, ws, p, true, nil), "%+v can't have it", p)
+		require.NoError(t, f.db.SetFoundryAccessSyncs(ctx, ws, p, false, nil), "%+v: off is always allowed", p)
+	}
+
+	require.NoError(t, f.db.SetFoundryAccessSyncs(ctx, ws, other, false, nil))
+	require.NoError(t, f.db.SetFoundryAccessSyncs(ctx, ws, other, false, nil), "turning it off twice")
+	on, err = f.db.ListFoundryAccessSyncsOn(ctx, ws, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []access.Principal{agent}, on)
+
+	require.NoError(t, f.db.DeleteFoundryAccessPrincipal(ctx, ws, agent))
+	on, err = f.db.ListFoundryAccessSyncsOn(ctx, ws, nil)
+	require.NoError(t, err)
+	assert.Empty(t, on, "revoking the credential takes it away")
+}
+
 func TestFoundryCurrentLoadInputs(t *testing.T) {
 	ctx := context.Background()
 	f := newFoundryFixture(t, "ACL")

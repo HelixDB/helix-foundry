@@ -30,6 +30,13 @@ const (
 // every sync of an event source it has origin events. A signed-in connector
 // whose account needs signing in again is refused (ACCOUNT_NEEDS_SIGN_IN):
 // signing it in again syncs it.
+//
+// With follow_up it is never AlreadyExists: it answers the one sync that reads
+// the source no earlier than the request (store's EnqueueConnectorFollowUp):
+// a new one, the live one while it has never started, or else the follow-up
+// that runs once the live one ends, which every such request shares. A
+// publisher calls it once its write committed and polls the sync answered.
+// An event source refuses it (FailedPrecondition).
 func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnectorRequest) (*foundryv1.ConnectorSyncResponse, error) {
 	catalog, _, err := s.connectors(req.GetWorkspaceId())
 	if err != nil {
@@ -54,6 +61,23 @@ func (s *Service) SyncConnector(ctx context.Context, req *foundryv1.SyncConnecto
 		mode = foundrymodel.ConnectorSyncFull
 	}
 	origin := foundrymodel.ConnectorSyncManual
+	if req.GetFollowUp() {
+		if c.Kind == foundrymodel.ConnectorKindEvents {
+			return nil, status.Error(codes.FailedPrecondition, "an API source syncs when pieces arrive; it takes no follow-up sync")
+		}
+		sync := &foundrymodel.ConnectorSync{ID: id.New(), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID, Origin: origin, Mode: mode}
+		if userID := actor(ctx).UserID; userID != "" {
+			sync.RequestedByUserID = &userID
+		}
+		stored, err := s.deps.DB.EnqueueConnectorFollowUp(ctx, sync)
+		if errors.Is(err, foundrystore.ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "connector not found")
+		}
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "queue connector sync: %v", err)
+		}
+		return &foundryv1.ConnectorSyncResponse{Sync: syncToProto(stored)}, nil
+	}
 	if c.Kind == foundrymodel.ConnectorKindEvents {
 		list, err := s.deps.DB.ListFoundryEventBatches(ctx, c.WorkspaceID, c.ID, 1)
 		if err != nil {

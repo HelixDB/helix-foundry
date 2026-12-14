@@ -49,8 +49,10 @@ type accessStore struct {
 	// restricted are each workspace's restricted members.
 	restricted map[string][]string
 	teams      []foundrymodel.FoundryTeam
-	// workflowsOff are the principals whose Workflows permission is off.
+	// workflowsOff are the principals whose Workflows permission is off,
+	// syncsOn those whose Syncs permission is on.
 	workflowsOff []access.Principal
+	syncsOn      []access.Principal
 	// sharing is what sources share with each reader, by email ("agent" for
 	// no one), audiences the sources' permissions as owners see them, and
 	// sourcePeople the sources' accounts, by email.
@@ -96,6 +98,20 @@ func (s *accessStore) SetFoundryAccessWorkflows(_ context.Context, _ string, p a
 	s.workflowsOff = slices.DeleteFunc(s.workflowsOff, func(x access.Principal) bool { return x == p })
 	if !on {
 		s.workflowsOff = append(s.workflowsOff, p)
+	}
+	return nil
+}
+
+func (s *accessStore) ListFoundryAccessSyncsOn(_ context.Context, _ string, principals []access.Principal) ([]access.Principal, error) {
+	return slices.DeleteFunc(slices.Clone(s.syncsOn), func(p access.Principal) bool {
+		return len(principals) > 0 && !slices.Contains(principals, p)
+	}), nil
+}
+
+func (s *accessStore) SetFoundryAccessSyncs(_ context.Context, _ string, p access.Principal, on bool, _ *string) error {
+	s.syncsOn = slices.DeleteFunc(s.syncsOn, func(x access.Principal) bool { return x == p })
+	if on {
+		s.syncsOn = append(s.syncsOn, p)
 	}
 	return nil
 }

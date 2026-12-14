@@ -64,6 +64,32 @@ func (s *connectorStore) EnqueueConnectorSync(_ context.Context, sync *foundrymo
 	return nil
 }
 
+// EnqueueConnectorFollowUp answers as the store does, without its locks: the
+// live sync while it has never started, else the follow-up, made once.
+func (s *connectorStore) EnqueueConnectorFollowUp(_ context.Context, sync *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
+	if c, ok := s.rows[sync.ConnectorID]; !ok || c.WorkspaceID != sync.WorkspaceID {
+		return nil, foundrystore.ErrNotFound
+	}
+	live := slices.DeleteFunc(slices.Clone(s.syncs), func(x *foundrymodel.ConnectorSync) bool {
+		return x.ConnectorID != sync.ConnectorID || (x.Status != foundrymodel.ConnectorSyncQueued && x.Status != foundrymodel.ConnectorSyncRunning)
+	})
+	switch {
+	case len(live) > 0 && live[0].StartedAt == nil:
+		live = live[:1]
+	case len(live) > 1:
+		live = live[1:2]
+	default:
+		copied := *sync
+		copied.Status, copied.CreatedAt, copied.NextAttemptAt = foundrymodel.ConnectorSyncQueued, time.Now(), time.Now()
+		s.syncs = append(s.syncs, &copied)
+		return &copied, nil
+	}
+	if sync.Mode == foundrymodel.ConnectorSyncFull {
+		live[0].Mode = foundrymodel.ConnectorSyncFull
+	}
+	return live[0], nil
+}
+
 func (s *connectorStore) GetConnectorSync(_ context.Context, workspaceID, id string) (*foundrymodel.ConnectorSync, error) {
 	for _, sync := range s.syncs {
 		if sync.ID == id && sync.WorkspaceID == workspaceID {
@@ -484,6 +510,61 @@ func TestFoundryConnectorSyncRPCs(t *testing.T) {
 		}
 		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id}); status.Code(err) != codes.AlreadyExists {
 			t.Fatalf("second SyncConnector error = %v, want AlreadyExists", err)
+		}
+	})
+	// A publisher's request is answered with the sync that reads after it,
+	// never refused because one is live; without follow_up it still is.
+	t.Run("a follow-up request is answered with the sync that reads after it", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		follow := func(full bool) *foundryv1.ConnectorSync {
+			t.Helper()
+			resp, err := s.SyncConnector(ports.WithActor(ctx, person), &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, Full: full, FollowUp: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp.GetSync()
+		}
+		first := follow(false)
+		if first.GetStatus() != foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED || first.GetMode() != "changes" || first.GetOrigin() != "manual" {
+			t.Fatalf("first = %+v", first)
+		}
+		if requested := store.syncs[0].RequestedByUserID; requested == nil || *requested != person.UserID {
+			t.Fatalf("requested by %v", requested)
+		}
+		if again := follow(true); again.GetId() != first.GetId() || again.GetMode() != "full" {
+			t.Fatalf("a request before it starts = %+v, want %s read in full", again, first.GetId())
+		}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, Full: true}); status.Code(err) != codes.AlreadyExists {
+			t.Fatalf("without follow_up = %v, want AlreadyExists", err)
+		}
+		started := time.Now()
+		store.syncs[0].Status, store.syncs[0].StartedAt = foundrymodel.ConnectorSyncRunning, &started
+		next := follow(true)
+		if next.GetId() == first.GetId() || next.GetStatus() != foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED || next.GetMode() != "full" {
+			t.Fatalf("a request once it started = %+v", next)
+		}
+		if again := follow(false); again.GetId() != next.GetId() {
+			t.Fatalf("a second request = %s, want the follow-up %s", again.GetId(), next.GetId())
+		}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: "missing", FollowUp: true}); status.Code(err) != codes.NotFound {
+			t.Fatalf("a missing connector = %v", err)
+		}
+	})
+	// The store's ErrNotFound, a connector deleted between the read and the
+	// request, is NotFound; any other failure Internal.
+	t.Run("a follow-up of a connector deleted meanwhile is NotFound", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		s.deps.DB = &followUpFails{connectorStore: store, err: foundrystore.ErrNotFound}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, FollowUp: true}); status.Code(err) != codes.NotFound {
+			t.Fatalf("deleted meanwhile = %v", err)
+		}
+		s.deps.DB = &followUpFails{connectorStore: store, err: errors.New("the database is down")}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, FollowUp: true}); status.Code(err) != codes.Internal {
+			t.Fatalf("a store failure = %v", err)
 		}
 	})
 	// A workspace that dropped to Free cannot queue database syncs.
@@ -1847,4 +1928,14 @@ func TestBigQueryConnectorConfig(t *testing.T) {
 	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
 		t.Fatal("Prepare took a secret that is no key")
 	}
+}
+
+// followUpFails is store with EnqueueConnectorFollowUp failing with err.
+type followUpFails struct {
+	*connectorStore
+	err error
+}
+
+func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
+	return nil, s.err
 }
