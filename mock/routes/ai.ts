@@ -2,6 +2,7 @@ import type {
   AgentModelFailure,
   AgentProbeDetail,
   AgentProviderKind,
+  FoundryAgentModel,
   FoundryAi,
   FoundryAiAssistantCheck,
   FoundryAiConfig,
@@ -26,11 +27,14 @@ import {
   PROVIDERS,
   ROLE_IDS,
   azureEndpoint,
+  EFFORTS,
   baseUrl,
+  bedrockProfile,
   canReuseKey,
   contextProblem,
   endpointProblem,
   ollamaServer,
+  pricedModels,
   pricedRow,
   privateHost,
   providerKind,
@@ -124,13 +128,22 @@ import { isFoundryPro, proRequired } from "./billing";
 // FOUNDRY_AI_PROVIDER: no `detected`, and DetectFoundryAIDefault refused),
 // `aiDefaultProblem: "<why>"` (a local API whose .env names a default it
 // can't use: none, as `aiDefaultNamed`, and `defaultProblem` says why),
+// `aiExtraProblem: "<why>"` (a local API whose .env names an extra beside
+// its default it can't use: the default runs without it, and
+// `defaultProblem` says why),
 // `aiDefaultTestFailure: {probeRole, probeFailure, probeDetail?,
 // probeMessage?}` (a local API whose .env's default failed its test as it
 // started: the default says why, and still runs),
-// `aiDetect: "anthropic" | "ollama" | "none"` (what DetectFoundryAIDefault
-// finds from then on, as `aiDefault` and `aiDefaultKind` set it: a key
-// given, or a model pulled, since the install started; unset, it finds
-// what it found), `ollamaBundled: false` (the bundled Ollama isn't
+// `aiDetect: "anthropic" | "both" | "ollama" | "none"` (what
+// DetectFoundryAIDefault finds from then on, as `aiDefault`,
+// `aiDefaultKind` and `aiDefaultExtra` set it: a key given, or a model
+// pulled, since the install started; "both" is an ANTHROPIC_API_KEY and an
+// OPENAI_API_KEY, Claude the default and OpenAI beside it; unset, it finds
+// what it found), `aiDefaultExtra` (whether the default has OpenAI beside
+// it, the extra provider Founder may also run on, as the backend's
+// foundry.ai.extra.openai: on hosted, Helix's, unless false; off locally
+// unless true, an install's .env naming one, or detection found both
+// keys), `ollamaBundled: false` (the bundled Ollama isn't
 // running) and `aiKinds`, the kinds offered (Claude, OpenAI, Azure OpenAI,
 // custom OpenAI-compatible servers, Amazon Bedrock and Cohere, and in a
 // local API Ollama, which is never offered hosted).
@@ -149,13 +162,15 @@ type Knobs = {
   aiDefaultKind?: "ollama";
   aiDefaultNamed?: boolean;
   aiDefaultProblem?: string;
+  aiExtraProblem?: string;
   aiDefaultTestFailure?: {
     probeRole: string;
     probeFailure: string;
     probeDetail?: string;
     probeMessage?: string;
   };
-  aiDetect?: "anthropic" | "ollama" | "none";
+  aiDetect?: "anthropic" | "both" | "ollama" | "none";
+  aiDefaultExtra?: boolean;
   ollamaBundled?: boolean;
   aiKinds?: FoundryAiProviderKind[];
 };
@@ -213,8 +228,10 @@ onReset(() => {
   delete knobs.aiDefaultKind;
   delete knobs.aiDefaultNamed;
   delete knobs.aiDefaultProblem;
+  delete knobs.aiExtraProblem;
   delete knobs.aiDefaultTestFailure;
   delete knobs.aiDetect;
+  delete knobs.aiDefaultExtra;
   delete knobs.ollamaBundled;
   delete knobs.aiKinds;
 });
@@ -261,8 +278,27 @@ const free = (names: Record<FoundryAiRole, string>): FoundryAiModels =>
     ROLE_IDS.map((r) => [r, { name: names[r], free: {} }]),
   ) as FoundryAiModels;
 
-/** The deployment's provider: Helix's Claude hosted, the install's locally. */
+/**
+ * The deployment's provider: Helix's Claude hosted, the install's locally;
+ * with OpenAI beside it (`extra`, aiDefaultExtra) where it has one.
+ */
 function deploymentDefault():
+  | {
+      kind: FoundryAiProviderKind;
+      models: Record<FoundryAiRole, string>;
+      extra?: "FOUNDRY_AI_KIND_OPENAI";
+    }
+  | undefined {
+  const def = baseDefault();
+  return def &&
+    def.kind !== "FOUNDRY_AI_KIND_OPENAI" &&
+    (knobs.aiDefaultExtra ?? !LOCAL_TOKEN)
+    ? { ...def, extra: "FOUNDRY_AI_KIND_OPENAI" as const }
+    : def;
+}
+
+/** The deployment's provider alone. */
+function baseDefault():
   | { kind: FoundryAiProviderKind; models: Record<FoundryAiRole, string> }
   | undefined {
   if (
@@ -300,7 +336,7 @@ function detected(): FoundryAi["detected"] {
       kind === "FOUNDRY_AI_KIND_OLLAMA"
         ? `Using ${OLLAMA_MODEL} from the bundled Ollama: the most capable model it has that calls tools.`
         : kind
-          ? "Using Claude: Foundry was started with an ANTHROPIC_API_KEY."
+          ? `Using Claude: Foundry was started with an ANTHROPIC_API_KEY.${deploymentDefault()?.extra ? " Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY." : ""}`
           : "No AI provider was found. Foundry looks for an ANTHROPIC_API_KEY or OPENAI_API_KEY where it was started, a model that calls tools in Ollama, and a model LM Studio serves on this computer.",
     detectedAt: new Date(state.detectedAt).toISOString(),
   };
@@ -661,8 +697,100 @@ function view(ws: string, owner = true): FoundryAi {
     privateHostsAllowed: !!LOCAL_TOKEN,
     proRequired: !LOCAL_TOKEN && !isFoundryPro(ws),
     ...(found && { detected: found }),
+    agentModels: agentModels(ws),
     ...(problem() && { defaultProblem: problem() }),
+    // An extra the .env's default runs without, as the backend says it.
+    ...(!problem() &&
+      LOCAL_TOKEN &&
+      knobs.aiExtraProblem &&
+      deploymentDefault() && { defaultProblem: knobs.aiExtraProblem }),
   };
+}
+
+/**
+ * The models Founder's own worker offers a message on the setting in
+ * force, as the backend's llm.Offers: the ask model first (the default),
+ * the setting's others, then on Claude, OpenAI and Bedrock the price
+ * table's other rows of the kind (Bedrock's under the ask model's
+ * inference profile); then, on the default, the price table's rows of the
+ * provider beside it (aiDefaultExtra: OpenAI's), each with its `kind`. A
+ * model takes Low, Medium and High where the row it is priced by reasons
+ * and its kind's wire takes an effort (Claude, OpenAI, Azure OpenAI and a
+ * custom server; the mock's probes never opt out). None
+ * while the setting can't run model work, or Founder is off
+ * (`agentEnabled` false, ./agent.ts's knob).
+ */
+export function agentModels(ws: string): FoundryAgentModel[] {
+  if (
+    (config as typeof config & { agentEnabled?: boolean }).agentEnabled ===
+    false
+  )
+    return [];
+  if (aiRefusal(ws)) return [];
+  const c = active(ws),
+    def = deploymentDefault()!;
+  const kind = c?.kind ?? def.kind,
+    setting: Record<FoundryAiRole, { name: string } & FoundryAiPrice> =
+      c?.models ??
+      (Object.fromEntries(
+        ROLE_IDS.map((r) => [
+          r,
+          kind === "FOUNDRY_AI_KIND_OLLAMA"
+            ? { name: def.models[r], free: {} }
+            : { name: def.models[r], table: {} },
+        ]),
+      ) as Record<FoundryAiRole, { name: string } & FoundryAiPrice>);
+  const ask = setting.ask.name;
+  const named: ({ name: string } & FoundryAiPrice)[] = [
+    setting.ask,
+    ...ROLE_IDS.map((r) => setting[r]),
+    ...(kind === "FOUNDRY_AI_KIND_ANTHROPIC" ||
+    kind === "FOUNDRY_AI_KIND_OPENAI" ||
+    kind === "FOUNDRY_AI_KIND_BEDROCK"
+      ? pricedModels(kind)
+          .filter(
+            (r) =>
+              kind !== "FOUNDRY_AI_KIND_BEDROCK" ||
+              bedrockProfile(r.model) === bedrockProfile(ask),
+          )
+          .map((r) => ({ name: r.model, table: {} as Record<string, never> }))
+      : []),
+  ];
+  const picks =
+    kind === "FOUNDRY_AI_KIND_ANTHROPIC" ||
+    kind === "FOUNDRY_AI_KIND_OPENAI" ||
+    kind === "FOUNDRY_AI_KIND_AZURE_OPENAI" ||
+    kind === COMPAT;
+  // Then, on the default, the rows of the provider beside it, run on it:
+  // efforts by its row alone, its wire (OpenAI's) taking one.
+  const beside = c ? undefined : def.extra;
+  const offers = [
+    ...named.map((m) => ({ m, kind, picks })),
+    ...(beside
+      ? pricedModels(beside).map((r) => ({
+          m: { name: r.model, table: {} as Record<string, never> },
+          kind: beside,
+          picks: true,
+        }))
+      : []),
+  ];
+  return offers
+    .filter((o, i) => offers.findIndex((x) => x.m.name === o.m.name) === i)
+    .map(({ m, kind, picks }) => {
+      const row =
+        "table" in m
+          ? pricedRow(kind, m.name)
+          : "tableAs" in m
+            ? pricedRow(kind, m.tableAs)
+            : undefined;
+      return {
+        id: m.name,
+        label: m.name,
+        ...(picks && row?.reasoning && { efforts: [...EFFORTS] }),
+        ...(m.name === ask && { default: true }),
+        kind,
+      };
+    });
 }
 
 /** FailedPrecondition with the ErrorInfo the WFE's foundryPrecondition adds. */
@@ -1111,6 +1239,7 @@ export const aiRoutes: MockRoute[] = [
         knobs.aiDefault = knobs.aiDetect !== "none";
         if (knobs.aiDetect === "ollama") knobs.aiDefaultKind = "ollama";
         else delete knobs.aiDefaultKind;
+        knobs.aiDefaultExtra = knobs.aiDetect === "both";
       }
       state.detectedAt = Date.now();
       return ok({ ai: view(m.workspaceId) });

@@ -8399,6 +8399,14 @@
         },
         "slackPrivate": {
           "type": "boolean"
+        },
+        "model": {
+          "type": "string",
+          "description": "The model the turn runs on (FoundryAgentModel.id), at most 128\ncharacters: one the thread's runtime offers, Foundry's worker on the\nworkspace's setting (FoundryAI.agent_models) or a helper's account\n(FoundryAgentHostAccount.models); INVALID_ARGUMENT otherwise. Empty is\nthe setting's ask model, or the helper's default. It changes no\nsetting, so anyone who may send may pick. The same client_token must\npick the same."
+        },
+        "effort": {
+          "$ref": "#/definitions/v1FoundryAgentEffort",
+          "description": "The effort, one the model offers (FoundryAgentModel.efforts);\nINVALID_ARGUMENT otherwise. UNSPECIFIED is the model's default."
         }
       },
       "description": "SendFoundryAgentMessageRequest queues a person's message in their thread,\nor in a new one when thread_id is empty, or their answers to the\nquestions their thread's newest turn asked them. The same client_token\nreturns the turn it queued. A message on Foundry's site (surface\nUNSPECIFIED) sent while the thread has a live turn, an action running or\nmessages waiting is held: it waits, editable (EditFoundryAgentTurn) and\ncancellable, and the oldest held turn is queued once the thread is free;\nat most 5 wait in a thread (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUEUE_FULL). Answers, and a Slack message, sent to such a\nthread are FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY). The\nuser's hourly messages and answers are RESOURCE_EXHAUSTED; the month's\nbudget FAILED_PRECONDITION, held messages included."
@@ -10225,7 +10233,15 @@
         },
         "defaultProblem": {
           "type": "string",
-          "description": "Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)\ncan't be used, so default is unset: model work waits for an owner's\nchoice. Empty when it can, and hosted."
+          "description": "Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)\ncan't be used, so default is unset: model work waits for an owner's\nchoice. With default set, why the extras beside it can't be (its\nFOUNDRY_AI_EXTRA_*_API_KEY), which it runs without. Empty when all can,\nand hosted."
+        },
+        "agentModels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAgentModel"
+          },
+          "description": "The models Founder's own worker may run a message on, on the setting in\nforce (active, else default), the ask model first and default: the\nsetting's models, and on Claude, OpenAI and Amazon Bedrock the price\ntable's other models of the kind (Bedrock's under the ask model's\ninference profile); then, on the deployment's default, the price\ntable's models of each provider configured or found beside it (Helix's\nOpenAI beside its Claude, say), each run on that provider (kind).\nEmpty while the setting can't run model work (none, or a key off Pro).\nA helper's thread offers its account's instead\n(FoundryAgentHostAccount.models)."
         }
       },
       "description": "FoundryAI is a workspace's AI setting."
@@ -10777,6 +10793,17 @@
       },
       "description": "FoundryAgentAskedGeneration is a generation whose questions a turn relayed,\nand their round: SendFoundryAgentMessage sends the person's answers to it,\nas them, while it still waits on that round."
     },
+    "v1FoundryAgentEffort": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AGENT_EFFORT_UNSPECIFIED",
+        "FOUNDRY_AGENT_EFFORT_LOW",
+        "FOUNDRY_AGENT_EFFORT_MEDIUM",
+        "FOUNDRY_AGENT_EFFORT_HIGH"
+      ],
+      "default": "FOUNDRY_AGENT_EFFORT_UNSPECIFIED",
+      "description": "FoundryAgentEffort is how hard a turn's model reasons, as its person\npicked it.\n\n - FOUNDRY_AGENT_EFFORT_UNSPECIFIED: No pick: the model's default. Foundry's worker runs Claude without\nthinking and the OpenAI wires (OpenAI, Azure OpenAI, an\nOpenAI-compatible server) at low; a helper runs its CLI's default."
+    },
     "v1FoundryAgentEvent": {
       "type": "object",
       "properties": {
@@ -10869,6 +10896,14 @@
         "outdated": {
           "type": "boolean",
           "description": "A Codex older than Foundry runs (FoundryAgentRuntime.codex_min_version),\nor of no version the helper could read: no turn runs on it until it is\nupdated."
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAgentModel"
+          },
+          "description": "The models its subscription offers, as the CLI listed them, which a\nmessage to a thread of this runtime may pick (SendFoundryAgentMessage\nmodel, effort). Empty from a helper that doesn't list them: such a\nthread offers no pick, and a message picking one is refused."
         }
       },
       "description": "FoundryAgentHostAccount is what one of a helper's CLIs is signed in to, as\nthe helper last found it."
@@ -10897,6 +10932,35 @@
           "$ref": "#/definitions/v1FoundryAgentHost"
         }
       }
+    },
+    "v1FoundryAgentModel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The model's id, as SendFoundryAgentMessageRequest.model names it: the\nprovider's model name (claude-opus-5-5, gpt-6.1-sol, a Bedrock\ninference profile, an Azure deployment), or the CLI's."
+        },
+        "label": {
+          "type": "string",
+          "description": "How to show it: the id for Foundry's worker, the CLI's display name\nfor a helper's."
+        },
+        "efforts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/v1FoundryAgentEffort"
+          },
+          "description": "The efforts it may be picked at, low to high; empty when it takes no\npick (it doesn't reason, or its provider's wire has no effort here)."
+        },
+        "default": {
+          "type": "boolean",
+          "description": "The model a turn runs on with no pick: the setting's ask model, or the\nCLI's default. At most one of a list is."
+        },
+        "kind": {
+          "$ref": "#/definitions/v1FoundryAIKind",
+          "description": "The provider Foundry's worker runs it on: the setting's kind, or that of\na provider beside the deployment's default. Unset for a helper's."
+        }
+      },
+      "description": "FoundryAgentModel is a model a Founder turn may run on, and the reasoning\nefforts it may run at: one Foundry's worker offers on the workspace's AI\nsetting (FoundryAI.agent_models), or a helper's CLI on its subscription\n(FoundryAgentHostAccount.models)."
     },
     "v1FoundryAgentPageContext": {
       "type": "object",
@@ -11105,6 +11169,14 @@
         "surface": {
           "$ref": "#/definitions/v1FoundryAgentSurface",
           "description": "Where its person reads it: Foundry's site (UNSPECIFIED) or Slack. A\ncontinuation turn (an action's result, answers) keeps its turn's."
+        },
+        "model": {
+          "type": "string",
+          "description": "The model its person picked (FoundryAgentModel.id); empty for none, the\nsetting's ask model or the helper's default. An action's result keeps\nits action's turn's. The thread's newest turn's pick is the composer's\nnext."
+        },
+        "effort": {
+          "$ref": "#/definitions/v1FoundryAgentEffort",
+          "description": "The effort its person picked; UNSPECIFIED for none. An action's result\nkeeps its action's turn's."
         }
       },
       "description": "FoundryAgentTurn is one turn of a thread: a person's message, or the result\nof an action they ran."

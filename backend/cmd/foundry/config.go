@@ -213,8 +213,9 @@ func (c *Config) foundry() *foundryconfig.Config {
 // variable names a key by its segments joined with "_" (HELIX_DB_DSN is
 // db.dsn) or, for keys with underscores of their own, with "__"
 // (HELIX_LOCAL__SITE_TOKEN is local.site_token); an empty one is unset.
-// Secrets it still lacks come from local.secrets_dir. A foundry.ai.default with no provider is one found
-// on this machine as the install starts (package ai/detect); "none" is none.
+// Secrets it still lacks come from local.secrets_dir. A foundry.ai.default
+// with no provider is one found on this machine as the install starts
+// (package ai/detect), extras and all; "none" is none, and no extras either.
 func load(path string) (*Config, error) {
 	k := koanf.New(".")
 	if err := k.Load(structs.Provider(defaults(), "koanf"), nil); err != nil {
@@ -275,7 +276,7 @@ func load(path string) (*Config, error) {
 	case "":
 		cfg.detectedAI = &foundryconfig.LiveAIDefault{}
 	case noAI:
-		cfg.Foundry.AI.Default = foundryconfig.AIDefault{}
+		cfg.Foundry.AI.Default, cfg.Foundry.AI.Extra = foundryconfig.AIDefault{}, nil
 	default:
 		cfg.defaultTest = &foundryconfig.LiveAIReport{}
 	}

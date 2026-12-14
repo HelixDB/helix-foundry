@@ -3868,6 +3868,48 @@ export type FoundryAgentTurn = {
   // Where its person reads it; a continuation (an action's result, answers)
   // keeps its turn's.
   surface?: FoundryAgentSurface;
+  // The model its person picked (FoundryAgentModel.id); missing for none:
+  // the setting's ask model, or the helper's default. An action's result
+  // keeps its action's turn's; the thread's newest turn's pick is the
+  // composer's next.
+  model?: string;
+  // The effort its person picked; missing or UNSPECIFIED for none.
+  effort?: FoundryAgentEffort;
+};
+
+/**
+ * v1FoundryAgentEffort: how hard a turn's model reasons, as its person
+ * picked it. UNSPECIFIED (also when missing) is the model's default:
+ * Foundry's worker runs Claude without thinking and the OpenAI wires at
+ * low; a helper, its CLI's default.
+ */
+export type FoundryAgentEffort =
+  | "FOUNDRY_AGENT_EFFORT_UNSPECIFIED"
+  | "FOUNDRY_AGENT_EFFORT_LOW"
+  | "FOUNDRY_AGENT_EFFORT_MEDIUM"
+  | "FOUNDRY_AGENT_EFFORT_HIGH";
+
+/**
+ * v1FoundryAgentModel: a model a Founder turn may run on, and the efforts
+ * it may run at: Foundry's worker's on the workspace's AI setting
+ * (FoundryAi.agentModels), or a helper's CLI's on its subscription
+ * (FoundryAgentHostAccount.models).
+ */
+export type FoundryAgentModel = {
+  // What SendAgentMessageRequest.model names: the provider's model name, or
+  // the CLI's.
+  id: string;
+  // How to show it: the id for Foundry's worker, the CLI's display name for
+  // a helper's.
+  label?: string;
+  // Low to high; missing or empty when it takes no pick.
+  efforts?: FoundryAgentEffort[];
+  // The model a turn runs on with no pick; at most one of a list.
+  default?: boolean;
+  // The provider Foundry's worker runs it on: the setting's kind, or that of
+  // a provider beside the deployment's default (Helix's OpenAI beside its
+  // Claude). Missing for a helper's.
+  kind?: FoundryAiKind;
 };
 
 /**
@@ -4212,6 +4254,10 @@ export type FoundryAgentHostAccount = {
   // A Codex older than FoundryAgentRuntime.codexMinVersion (or of no version
   // the helper could read): it runs no turn until updated.
   outdated?: boolean;
+  // The models its subscription offers, which a message to a thread of this
+  // runtime may pick; missing or empty from a helper that doesn't list them:
+  // no pick, and a message picking one is refused.
+  models?: FoundryAgentModel[];
 };
 
 /** v1FoundryAgentHost: a helper paired with the install (install-wide, not per workspace). */
@@ -4283,8 +4329,16 @@ export type FoundryAgentHostResponse = { host?: FoundryAgentHost };
  */
 export type SendAgentMessageRequest = {
   pageContext?: AgentPageContext;
-  // At most 64 characters: the same token returns the turn it queued.
+  // At most 64 characters: the same token returns the turn it queued, and
+  // must pick the same model and effort.
   clientToken: string;
+  // A model the thread's runtime offers (FoundryAi.agentModels, or the
+  // helper account's models), at most 128 characters; INVALID_ARGUMENT
+  // otherwise. Missing: the setting's ask model, or the helper's default.
+  model?: string;
+  // An effort the model offers; INVALID_ARGUMENT otherwise. Missing: the
+  // model's default.
+  effort?: FoundryAgentEffort;
 } & (
   | {
       // Empty: a new thread.
@@ -6515,8 +6569,18 @@ export type FoundryAi = {
   // it found none. Unset hosted, and where the install's .env names one.
   detected?: FoundryAiDetected;
   // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
-  // can't be used, so `default` is unset. Empty when it can, and hosted.
+  // can't be used, so `default` is unset. With `default` set, why the
+  // extras beside it (FOUNDRY_AI_EXTRA_*_API_KEY) can't be, which it runs
+  // without. Empty when all can, and hosted.
   defaultProblem?: string;
+  // The models Founder's own worker may run a message on, on the setting in
+  // force, the ask model first and default: the setting's models, and on
+  // Claude, OpenAI and Amazon Bedrock the price table's other models of the
+  // kind (Bedrock's under the ask model's inference profile); then, on the
+  // deployment's default, the price table's models of each provider beside
+  // it, each with its `kind`. Missing while the setting can't run model
+  // work. A helper's thread offers its account's models instead.
+  agentModels?: FoundryAgentModel[];
 };
 
 /** v1FoundryAIResponse: GET, PUT's and detect's answer. */

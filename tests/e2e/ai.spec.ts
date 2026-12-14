@@ -87,6 +87,10 @@ test("runs on the default", async ({ page }) => {
       "Runs on hosted providers through us, pay for what you use.",
     ),
   ).toHaveCount(1);
+  // Helix's OpenAI beside its Claude: Founder may run on either.
+  await expect(
+    page.getByText("Founder can also run on OpenAI’s models."),
+  ).toBeVisible();
   await expect(
     page.getByText("Sent to Anthropic under your API key."),
   ).toBeVisible();

@@ -241,7 +241,7 @@ func TestVoice(t *testing.T) {
 	}
 	bind := func(name string) llm.Model {
 		b, err := llm.New(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: name, Price: ai.PriceTable{}}}},
-			Key: ontologyagent.NewModelKey(key), CallTimeout: 2 * time.Minute}, catalog)
+			Key: ontologyagent.NewModelKey(key), CallTimeout: 2 * time.Minute}, catalog, llm.Pick{})
 		require.NoError(t, err)
 		return b.Model
 	}
@@ -308,7 +308,7 @@ func voiceRun(ctx context.Context, founder, judge llm.Model, tools []llm.Tool, s
 	}
 	var reply strings.Builder
 	for attempt := range 2 {
-		answer, err := voiceCall(ctx, founder, llm.Request{System: system, Messages: messages, Tools: tools, MaxOutput: maxOutput})
+		answer, err := voiceCall(ctx, founder, llm.Request{System: system, Messages: messages, Tools: tools, MaxOutput: llm.EffortDefault.MaxOutput()})
 		if err != nil {
 			out.Err = err.Error()
 			return out

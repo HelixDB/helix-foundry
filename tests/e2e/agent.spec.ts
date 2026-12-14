@@ -144,7 +144,11 @@ test("stays where its reader scrolled up to, until they send again", async ({
   const card = dock.getByRole("region", {
     name: "Action: Load v3 of “Customer contracts”",
   });
-  await card.getByText("Full request").click();
+  // Opened from the keyboard: the card moves while Founder's words still
+  // arrive under it, and a click on a moving target makes Playwright scroll
+  // it to the log's edge first, which the log reads, as it reads find in
+  // page, as its reader moving up.
+  await card.getByText("Full request").press("Enter");
   // It followed the card in, past what the log holds at once.
   await expect(card.getByRole("button", { name: "Load" })).toBeInViewport();
   await expect
@@ -510,6 +514,106 @@ test("asks its own questions from the keyboard, then reads the answers back", as
   await expect(
     dock.getByText(/an ontology for Revenue and renewals, reading/),
   ).toBeVisible({ timeout: 20_000 });
+});
+
+test("sends answers on the asking turn's pick while the AI setting is still being read", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100 });
+  await signIn(page);
+  await page.goto(DOCK_PAGE);
+  await shortcut(page);
+  const dock = dockOf(page);
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await chip.click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await menu.getByRole("menuitemradio", { name: /claude-opus-5-5/ }).click();
+  await chip.click();
+  await menu.getByRole("menuitemradio", { name: /^High/ }).click();
+  await say(page, "Help me set up an ontology");
+  await expect(
+    dock.getByRole("region", { name: "Questions for you" }),
+  ).toBeVisible({ timeout: 20_000 });
+  // Read again with the AI setting never answering: no choices to check
+  // the pick against.
+  await page.route("**/papi/v1/workspaces/ws_acme/foundry/ai", () => {});
+  await page.reload();
+  const asked = dockOf(page).getByRole("region", {
+    name: "Questions for you",
+  });
+  await expect(asked).toBeVisible({ timeout: 20_000 });
+  await asked
+    .getByRole("radiogroup", {
+      name: "What should the new ontology answer first?",
+    })
+    .getByRole("radio")
+    .first()
+    .focus();
+  await page.keyboard.press("1");
+  const data = asked.getByRole("group", {
+    name: "Which of your data should it read?",
+  });
+  await data.getByRole("checkbox").first().focus();
+  await page.keyboard.press(" ");
+  await page.keyboard.press("Enter");
+  await asked
+    .getByRole("button", { name: "Let Founder decide the rest" })
+    .click();
+  const sent = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/foundry/agent/turns"),
+  );
+  await asked.getByRole("button", { name: "Send answers" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    model: "claude-opus-5-5",
+    effort: "FOUNDRY_AGENT_EFFORT_HIGH",
+  });
+  await expect(asked).toHaveCount(0);
+});
+
+test("sends again under a new client token once the pick changed", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100 });
+  await signIn(page);
+  await page.goto(DOCK_PAGE);
+  await shortcut(page);
+  const dock = dockOf(page);
+  // The first send reaches the server, but its answer is lost.
+  const tokens: string[] = [];
+  let lose = true;
+  await page.route(
+    "**/papi/v1/workspaces/ws_acme/foundry/agent/turns",
+    async (route) => {
+      tokens.push(route.request().postDataJSON().clientToken);
+      const res = await route.fetch();
+      if (lose) {
+        lose = false;
+        await route.abort();
+      } else await route.fulfill({ response: res });
+    },
+  );
+  const box = dock.getByRole("textbox", { name: "Message" });
+  await box.fill("What ontologies do I have?");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => tokens.length).toBe(1);
+  await expect(box).toHaveValue("What ontologies do I have?");
+  // The person picks another model and sends again: another message.
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await chip.click();
+  await page
+    .getByRole("menu", { name: /^Model: / })
+    .getByRole("menuitemradio", { name: /claude-haiku-5-5/ })
+    .click();
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(box).toHaveValue("");
+  expect(tokens).toHaveLength(2);
+  expect(tokens[1]).not.toBe(tokens[0]);
+  await expect(
+    dock.getByText("client_token was already used", { exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    dock.getByText("On claude-haiku-5-5", { exact: true }),
+  ).toBeVisible();
 });
 
 test("closes questions the conversation went past", async ({ page }) => {
@@ -895,4 +999,107 @@ test("a turn sent before the setting failed its check says why, and its link clo
   await failure.getByRole("link", { name: "Settings › AI models" }).click();
   await expect(page).toHaveURL(/\/settings\/ai$/);
   await expect(drawer).toHaveCount(0);
+});
+
+test("offers a member the models to pick, but not the AI settings, and says why a turn failed when the provider refuses its model", async ({
+  page,
+}) => {
+  await mock.configure({
+    agentStepMs: 100,
+    agentModelsRefused: ["claude-haiku-5-5"],
+  });
+  await signIn(page, "alan@example.com");
+  await page.goto(DOCK_PAGE);
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
+  const dock = dockOf(page);
+  await dock.getByRole("button", { name: /^Model: / }).click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await expect(
+    menu.getByRole("menuitemradio", { name: /claude-sonnet-5-5/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(menu.getByRole("menuitem", { name: "AI settings" })).toHaveCount(
+    0,
+  );
+  await menu.getByRole("menuitemradio", { name: /claude-haiku-5-5/ }).click();
+  await say(page, "What ontologies do I have?");
+  await expect(
+    dock.getByText("On claude-haiku-5-5", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dock.getByText(
+      "The workspace's AI setting no longer offers claude-haiku-5-5 at the effort picked: pick another model and send again.",
+    ),
+  ).toBeVisible();
+});
+
+test("offers Helix's OpenAI models beside its Claude on the default, runs a pick on them, and offers only the workspace's own provider's on its key", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100, aiProbeMs: 200 });
+  await signIn(page);
+  await page.goto(DOCK_PAGE);
+  await shortcut(page);
+  const dock = dockOf(page);
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await chip.click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  // Each provider's models under its name, the default's first, each priced
+  // by its own row next to the default.
+  await expect(menu.getByText("Claude", { exact: true })).toBeVisible();
+  await expect(menu.getByText("OpenAI", { exact: true })).toBeVisible();
+  await expect(
+    menu.getByRole("menuitemradio", { name: /gpt-6-astra/ }),
+  ).toContainText("5× cost");
+  await menu.getByRole("menuitemradio", { name: /gpt-6-astra/ }).click();
+  // OpenAI's wires run at Low with no effort picked.
+  await chip.click();
+  await expect(
+    menu.getByRole("menuitemradio", { name: /^Low/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await menu.getByRole("menuitemradio", { name: /^High/ }).click();
+  await expect(chip).toHaveAccessibleName(
+    "Model: gpt-6-astra, High effort. Choose the model Founder runs on",
+  );
+  await say(page, "What ontologies do I have?");
+  await expect(
+    dock.getByText("On gpt-6-astra · High effort", { exact: true }),
+  ).toBeVisible();
+
+  // The owner brings their own Claude key: Founder offers its models alone.
+  const saved = await page.request.put(
+    "/papi/v1/workspaces/ws_acme/foundry/ai",
+    {
+      data: {
+        provider: { anthropic: {} },
+        apiKey: "sk-ant-api03-e2e-0123456789abcd",
+      },
+      headers: {
+        origin: new URL(page.url()).origin,
+        "x-helix-csrf": await csrfToken(page),
+      },
+    },
+  );
+  expect(saved.status(), await saved.text()).toBe(200);
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(
+        "/papi/v1/workspaces/ws_acme/foundry/ai",
+      );
+      return (await res.json()).ai?.active?.kind;
+    })
+    .toBe("FOUNDRY_AI_KIND_ANTHROPIC");
+  // Read again: the dock stays open.
+  await page.reload();
+  await dockOf(page)
+    .getByRole("button", { name: /^Model: / })
+    .click();
+  await expect(
+    menu.getByRole("menuitemradio", { name: /claude-sonnet-5-5/ }),
+  ).toBeVisible();
+  await expect(menu.getByRole("menuitemradio", { name: /gpt-/ })).toHaveCount(
+    0,
+  );
+  await expect(menu.getByText("OpenAI", { exact: true })).toHaveCount(0);
 });

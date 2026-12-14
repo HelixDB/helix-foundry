@@ -60,7 +60,7 @@ import {
 } from "../../kit";
 import { useCurrentTheme } from "../../shell/theme";
 import { useWorkspace } from "../../ui";
-import { aiQuery } from "../workspace/ai-api";
+import { aiQuery, founderChoices } from "../workspace/ai-api";
 import {
   KIND_HEADS,
   KIND_LABELS,
@@ -92,7 +92,6 @@ import type { useNames } from "./queries";
 import {
   UNNAMED_TARGET,
   USE_TEXT,
-  askModel,
   clock,
   nodeTargets,
   spanOf,
@@ -238,7 +237,8 @@ const StepCard = memo(function StepCard({
 function FounderModel() {
   const { id: ws } = useWorkspace();
   const ai = useQuery({ ...aiQuery(ws), retry: false });
-  return askModel(ai.data).model || "The workspace’s model";
+  const choices = ai.data && founderChoices({ runtime: "api", ai: ai.data });
+  return choices?.default || "The workspace’s model";
 }
 
 /**

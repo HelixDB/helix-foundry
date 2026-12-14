@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,7 +51,7 @@ func TestChatStreamsTextCallsAndUsage(t *testing.T) {
 			chatUsage)
 	}))
 	defer server.Close()
-	m := newChat(server.URL+"/v1", "local-key", "qwen3", true, 0, local, nil, option.WithMaxRetries(0))
+	m := newChat(server.URL+"/v1", "local-key", "qwen3", shared.ReasoningEffortLow, 0, local, nil, option.WithMaxRetries(0))
 	chunks, err := collect(t, m, Request{System: "You are the Assistant.", MaxOutput: 8192, Tools: []Tool{listTool}, Messages: transcript("openai_compatible:x")})
 	require.NoError(t, err)
 	assert.Equal(t, []Chunk{
@@ -94,7 +95,7 @@ func TestChatCallsByIDAndUncountedUsage(t *testing.T) {
 			chunk(`{"tool_calls":[{"index":0,"id":"b","function":{"name":"two","arguments":"{}"}}]}`, "tool_calls"))
 	}))
 	defer server.Close()
-	m := newChat(server.URL, "", "m", false, 0, local, nil, option.WithMaxRetries(0))
+	m := newChat(server.URL, "", "m", "", 0, local, nil, option.WithMaxRetries(0))
 	chunks, err := collect(t, m, Request{System: "s", MaxOutput: 500, Messages: []Message{{Role: User, Content: []Block{Text{Text: "hi"}}}}})
 	require.NoError(t, err)
 	require.Len(t, chunks, 4)
@@ -121,7 +122,7 @@ func TestChatCallsWithRepeatedIDsAndNames(t *testing.T) {
 			chatUsage)
 	}))
 	defer server.Close()
-	m := newChat(server.URL, "", "m", false, 0, local, nil, option.WithMaxRetries(0))
+	m := newChat(server.URL, "", "m", "", 0, local, nil, option.WithMaxRetries(0))
 	chunks, err := collect(t, m, Request{System: "s", MaxOutput: 10})
 	require.NoError(t, err)
 	assert.Equal(t, []Chunk{
@@ -147,7 +148,7 @@ func TestChatStopsAndFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeChunks(w, c.chunks...) }))
 			defer server.Close()
-			m := newChat(server.URL, "", "m", false, 0, local, nil, option.WithMaxRetries(0))
+			m := newChat(server.URL, "", "m", "", 0, local, nil, option.WithMaxRetries(0))
 			chunks, err := collect(t, m, Request{System: "s", MaxOutput: 10})
 			if c.fail != "" {
 				var e *Error
@@ -165,7 +166,7 @@ func TestChatStopsAndFailures(t *testing.T) {
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"error":{"message":"no"}}`))
 		}))
-		m := newChat(server.URL, "sk-SECRET-KEY", "m", false, 0, local, nil, option.WithMaxRetries(0))
+		m := newChat(server.URL, "sk-SECRET-KEY", "m", "", 0, local, nil, option.WithMaxRetries(0))
 		_, err := collect(t, m, Request{System: "s", MaxOutput: 10})
 		var e *Error
 		require.True(t, errors.As(err, &e), "%d: %v", status, err)
@@ -198,7 +199,7 @@ func TestChatHonoursCallsInFlight(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			m := newChat(server.URL, "", "m", false, 0, local, calls, option.WithMaxRetries(0))
+			m := newChat(server.URL, "", "m", "", 0, local, calls, option.WithMaxRetries(0))
 			_, err := collect(t, m, Request{System: "s", MaxOutput: 10})
 			assert.NoError(t, err)
 		}()

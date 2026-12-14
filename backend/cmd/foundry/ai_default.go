@@ -17,7 +17,8 @@ const probeTail = time.Minute
 // testAIDefault says what became of the install's configured AI default
 // (foundry.ai.default, its .env's FOUNDRY_AI_PROVIDER) as it starts, in the
 // background: one that can't be used is none, which it logs with why (the
-// owner reads the same in Settings › AI models); one that can is tested
+// owner reads the same in Settings › AI models), as it logs an extra beside
+// it that can't be (foundry.ai.extra), which it runs without; one that can is tested
 // once (ai.Deployment.TestDefault), and its runs then send each task's
 // reasoning knob and output bound as the test found them. A failed test is
 // logged with what the provider said, and the default still runs, so a
@@ -31,7 +32,12 @@ func testAIDefault(ctx context.Context, fcfg *foundryconfig.Config, logger *slog
 	case d.Problem != "":
 		logger.Error("ai default: can't be used, so model work waits for a provider chosen in Settings > AI models", "why", d.Problem)
 		return
-	case d.Default == nil || d.Tested == nil:
+	case d.Default == nil:
+		return
+	case len(d.Default.Dropped) > 0:
+		logger.Error("ai default: an extra beside it can't be used, so Founder doesn't offer its models; the default still runs", "why", d.Default.DroppedText())
+	}
+	if d.Tested == nil {
 		return
 	}
 	logger = logger.With("provider", d.Default.Settings.Provider.Kind())

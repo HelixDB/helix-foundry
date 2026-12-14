@@ -16,20 +16,21 @@ import (
 
 // chatModel is a model of an OpenAI-compatible server through Chat
 // Completions, streamed, as the engine calls one: usage asked for at the
-// stream's end, the reasoning knob as reasoning_effort, and a server's own
-// reasoning (reasoning_content), which no server takes back, dropped.
+// stream's end, the reasoning knob as reasoning_effort ("" for none), and a
+// server's own reasoning (reasoning_content), which no server takes back,
+// dropped.
 type chatModel struct {
-	service   openai.ChatCompletionService
-	model     string
-	reasoning bool
-	calls     *gate
+	service openai.ChatCompletionService
+	model   string
+	effort  shared.ReasoningEffort
+	calls   *gate
 }
 
 // newChat is model at baseURL, under key where there is one, through
 // client: built from the Chat Completions service alone, never
 // openai.NewClient, which would read OPENAI_* from the process's
 // environment. opts follow, for tests.
-func newChat(baseURL, key, model string, reasoning bool, timeout time.Duration, client *http.Client, calls *gate, opts ...option.RequestOption) *chatModel {
+func newChat(baseURL, key, model string, effort shared.ReasoningEffort, timeout time.Duration, client *http.Client, calls *gate, opts ...option.RequestOption) *chatModel {
 	base := []option.RequestOption{option.WithBaseURL(baseURL), option.WithHTTPClient(client), option.WithMaxRetries(2)}
 	if key != "" {
 		base = append(base, option.WithAPIKey(key))
@@ -37,7 +38,7 @@ func newChat(baseURL, key, model string, reasoning bool, timeout time.Duration, 
 	if timeout > 0 {
 		base = append(base, option.WithRequestTimeout(timeout))
 	}
-	return &chatModel{service: openai.NewChatCompletionService(append(base, opts...)...), model: model, reasoning: reasoning, calls: calls}
+	return &chatModel{service: openai.NewChatCompletionService(append(base, opts...)...), model: model, effort: effort, calls: calls}
 }
 
 // chatChunk is what the Assistant reads of a streamed chunk.
@@ -192,8 +193,8 @@ func (m *chatModel) params(r Request) (openai.ChatCompletionNewParams, error) {
 		Model: m.model, MaxTokens: openai.Int(int64(r.MaxOutput)),
 		StreamOptions: openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)},
 	}
-	if m.reasoning {
-		params.ReasoningEffort = shared.ReasoningEffortLow
+	if m.effort != "" {
+		params.ReasoningEffort = m.effort
 	}
 	for _, t := range r.Tools {
 		schema, err := schemaOf(t)

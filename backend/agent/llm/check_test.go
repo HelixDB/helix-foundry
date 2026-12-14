@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -103,4 +104,29 @@ func TestAssistantCheckRuns(t *testing.T) {
 		ai.AssistantAuth: false, ai.AssistantRefused: false, ai.AssistantNoToolCall: false} {
 		assert.Equal(t, runs, check.Runs(), check)
 	}
+}
+
+// The check asks for no pick's room, 8192 tokens, not Low's, though an
+// OpenAI wire's reasoning model is sent low: a small-context server that
+// passes it runs every turn with no pick.
+func TestCheckToolsAsksForNoPicksRoom(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	var sent map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&sent))
+		writeChunks(w, chunk(`{"tool_calls":[{"index":0,"id":"c","function":{"name":"record_word","arguments":"{\"word\":\"ready\"}"}}]}`, "tool_calls"), chatUsage)
+	}))
+	defer server.Close()
+	free := ai.Model{Name: "qwen3", Price: ai.PriceFree{}}
+	r := ai.Resolved{
+		Settings: ai.Settings{Provider: ai.Compatible{BaseURL: server.URL + "/v1", API: ai.CompatChatCompletions, MaxCallsInFlight: 1},
+			Models: ai.Roles{Draft: free, Ask: free, Extract: free, Verify: free}},
+		Rules: ai.Rules{AllowPrivate: true},
+	}
+	check, err := CheckTools(context.Background(), r, catalog)
+	require.NoError(t, err)
+	assert.Equal(t, ai.AssistantPassed, check)
+	assert.Equal(t, "low", sent["reasoning_effort"])
+	assert.EqualValues(t, 8192, sent["max_tokens"])
 }

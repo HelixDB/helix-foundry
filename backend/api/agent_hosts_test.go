@@ -326,3 +326,94 @@ func TestASendRunsOnItsThreadsRuntime(t *testing.T) {
 		assert.Equal(t, "FOUNDRY_AGENT_HOST_OFFLINE", reasonOf(err))
 	})
 }
+
+// A helper's thread offers a pick only once its helper lists its account's
+// models: until then a message picking a model or an effort is refused, and
+// one with no pick runs on the CLI's default.
+func TestAHelpersThreadRefusesAPickItsHelperDoesntOffer(t *testing.T) {
+	f, hosts := withHosts(t)
+	hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeClaudeCode)
+	f.s.deps.AI = deployment(t, aiConfig(modeLocal, true))
+	for name, pick := range map[string]func(*foundryv1.SendFoundryAgentMessageRequest){
+		"a model": func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "claude-opus-5-5" },
+		"an effort": func(r *foundryv1.SendFoundryAgentMessageRequest) {
+			r.Effort = foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH
+		},
+	} {
+		req := &foundryv1.SendFoundryAgentMessageRequest{WorkspaceId: "ws-1", Input: textInput("Hi"), ClientToken: "c-" + name}
+		pick(req)
+		_, err := f.s.SendFoundryAgentMessage(personCtx, req)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
+	}
+	assert.Empty(t, f.store.turns)
+	_, err := f.s.SendFoundryAgentMessage(personCtx, &foundryv1.SendFoundryAgentMessageRequest{WorkspaceId: "ws-1", Input: textInput("Hi"), ClientToken: "c1"})
+	require.NoError(t, err)
+}
+
+// Once its helper lists its account's models, a helper's thread takes a
+// pick of them: a model it lists at an effort that model takes, or an
+// effort alone on its default model. Every online helper running the
+// thread's runtime must offer it, since any of them may claim the turn;
+// the account's models show in Settings › AI models.
+func TestAHelpersThreadTakesAPickItsHelperOffers(t *testing.T) {
+	f, hosts := withHosts(t)
+	hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeClaudeCode)
+	f.s.deps.AI = deployment(t, aiConfig(modeLocal, true))
+	low, medium, high := foundrymodel.FoundryAgentEffortLow, foundrymodel.FoundryAgentEffortMedium, foundrymodel.FoundryAgentEffortHigh
+	account := foundryagent.HostAccount{Runtime: foundrymodel.FoundryAgentRuntimeClaudeCode, State: foundryagent.AccountSignedIn, Subscription: "max",
+		Models: []foundryagent.HostModel{
+			{ID: "default", Label: "Default (recommended)", Default: true, Efforts: []foundrymodel.FoundryAgentEffort{low, medium, high}},
+			{ID: "claude-sonnet-5", Label: "Sonnet 5", Efforts: []foundrymodel.FoundryAgentEffort{low, high}},
+			{ID: "haiku", Label: "Haiku"},
+		}}
+	hosts.hosts[0].Accounts = []foundryagent.HostAccount{account}
+
+	got, err := f.s.GetFoundryAgentRuntime(personCtx, &foundryv1.GetFoundryAgentRuntimeRequest{WorkspaceId: "ws-1"})
+	require.NoError(t, err)
+	models := got.GetRuntime().GetHosts()[0].GetAccounts()[0].GetModels()
+	require.Len(t, models, 3)
+	assert.Equal(t, "default", models[0].GetId())
+	assert.True(t, models[0].GetDefault())
+	assert.Equal(t, "Sonnet 5", models[1].GetLabel())
+	assert.Equal(t, []foundryv1.FoundryAgentEffort{foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW, foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH},
+		models[1].GetEfforts(), "low to high")
+	assert.Empty(t, models[2].GetEfforts())
+
+	send := func(token, model string, effort foundryv1.FoundryAgentEffort) (*foundryv1.FoundryAgentTurnResponse, error) {
+		return f.s.SendFoundryAgentMessage(personCtx, &foundryv1.SendFoundryAgentMessageRequest{WorkspaceId: "ws-1", Input: textInput("Hi"),
+			ClientToken: token, Model: model, Effort: effort})
+	}
+	resp, err := send("c1", "claude-sonnet-5", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5", resp.GetTurn().GetModel())
+	assert.Equal(t, foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH, resp.GetTurn().GetEffort())
+	_, err = send("c2", "", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM)
+	require.NoError(t, err, "an effort alone runs on the default model")
+	_, err = send("c3", "haiku", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED)
+	require.NoError(t, err)
+	queued := len(f.store.turns)
+
+	for name, pick := range map[string]struct {
+		model  string
+		effort foundryv1.FoundryAgentEffort
+	}{
+		"a model it doesn't list":              {"claude-opus-9", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED},
+		"an effort its model doesn't take":     {"claude-sonnet-5", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM},
+		"an effort on a model that takes none": {"haiku", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW},
+	} {
+		_, err := send("c-"+name, pick.model, pick.effort)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
+	}
+	assert.Len(t, f.store.turns, queued, "nothing refused is queued")
+
+	// A second helper online for Claude Code that lists none (before 0.1.1)
+	// may claim the turn, and can't run the pick: refused.
+	hosts.hosts = append(hosts.hosts, foundryagent.Host{ID: "01JEEEEEEEEEEEEEEEEEEEEEEE", Name: "Old Mac", LastSeenAt: ago(0),
+		Runtimes: []foundrymodel.FoundryAgentRuntime{foundrymodel.FoundryAgentRuntimeClaudeCode},
+		Accounts: []foundryagent.HostAccount{{Runtime: foundrymodel.FoundryAgentRuntimeClaudeCode, State: foundryagent.AccountSignedIn}}})
+	_, err = send("c4", "claude-sonnet-5", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, status.Convert(err).Message(), "Old Mac")
+	_, err = send("c5", "", foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED)
+	require.NoError(t, err, "no pick runs anywhere")
+}

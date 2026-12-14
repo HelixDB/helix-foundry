@@ -12,6 +12,7 @@
 //   crash         exits with an error
 //   slow          writes forever, until stopped
 //   no_account    starts with no subscription (doctor)
+// Its initialize lists FAKE_CLAUDE_MODELS (JSON ModelInfo rows), else none.
 import { appendFileSync, readdirSync } from "node:fs";
 import process from "node:process";
 import { createInterface } from "node:readline";
@@ -270,7 +271,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (m.request.subtype === "initialize")
       response = {
         commands: [],
-        models: [],
+        models: JSON.parse(process.env.FAKE_CLAUDE_MODELS || "[]"),
         // As the real CLI says it: a key in its environment outranks the
         // subscription login, which then goes unreported.
         account:

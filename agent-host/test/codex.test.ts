@@ -4,7 +4,7 @@
 // is checked against the real Codex in real-codex.test.ts.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -20,7 +20,10 @@ import {
   codexAccount,
   codexCli,
   codexConfig,
+  codexDefaults,
   codexFailure,
+  codexModels,
+  codexPick,
   codexSessions,
   LOCKED,
   unheld,
@@ -99,6 +102,45 @@ function options(
     ...rest,
   };
 }
+
+/** Models as Codex's model/list lists them: the default, one with fewer efforts, and a hidden one. */
+const MODELS = [
+  {
+    id: "gpt-6",
+    model: "gpt-6",
+    displayName: "GPT-6",
+    hidden: false,
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "" },
+      { reasoningEffort: "medium", description: "" },
+      { reasoningEffort: "high", description: "" },
+      { reasoningEffort: "xhigh", description: "" },
+    ],
+    defaultReasoningEffort: "medium",
+    isDefault: true,
+  },
+  {
+    id: "gpt-6-mini",
+    model: "gpt-6-mini",
+    displayName: "GPT-6 mini",
+    hidden: false,
+    supportedReasoningEfforts: [
+      { reasoningEffort: "minimal", description: "" },
+      { reasoningEffort: "low", description: "" },
+    ],
+    defaultReasoningEffort: "minimal",
+    isDefault: false,
+  },
+  {
+    id: "gpt-5-codex",
+    model: "gpt-5-codex",
+    displayName: "Old",
+    hidden: true,
+    supportedReasoningEfforts: [],
+    defaultReasoningEffort: "low",
+    isDefault: false,
+  },
+];
 
 const codexTurn = (over: Parameters<typeof turn>[0] = {}) =>
   turn({ runtime: "codex", ...over });
@@ -205,6 +247,91 @@ describe("a turn on Codex", () => {
     assert.equal(finished.end, "answered");
     assert.equal(finished.steps, 2);
     assert.match(finished.session_id, /^codex-thread-/);
+  });
+
+  it("starts the turn on the model and effort its person picked, and a resumed thread on Codex's defaults for what it didn't pick", async () => {
+    env.FAKE_CODEX_MODELS = JSON.stringify(MODELS);
+    const started = async (over: Parameters<typeof turn>[0]) => {
+      await writeFile(log, "");
+      assert.equal(await runTurn(codexTurn(over), options()), "answered");
+      const entries = await logged();
+      const { params } = entries.find((e) => e.received === "turn/start");
+      return {
+        model: params.model,
+        effort: params.effort,
+        listed: entries.some((e) => e.received === "model/list"),
+      };
+    };
+    assert.deepEqual(await started({ model: "gpt-6-mini", effort: "low" }), {
+      model: "gpt-6-mini",
+      effort: "low",
+      listed: false,
+    });
+    assert.deepEqual(
+      await started({}),
+      { model: undefined, effort: undefined, listed: false },
+      "a fresh thread runs on Codex's defaults unasked",
+    );
+    assert.deepEqual(
+      await started({ model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: undefined, listed: false },
+      "no effort configured: Codex runs the model at its own, unasked",
+    );
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old" }),
+      { model: "gpt-6", effort: "medium", listed: true },
+      "a resumed thread keeps its last turn's pick unless told: the default model at its default effort",
+    );
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old", model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: "minimal", listed: true },
+      "the model picked, at its own default effort",
+    );
+    assert.deepEqual(
+      await started({
+        resume: "codex-thread-old",
+        model: "gpt-6",
+        effort: "high",
+      }),
+      { model: "gpt-6", effort: "high", listed: false },
+    );
+    // The person's config.toml names another model and effort: a fresh
+    // thread runs them, so a resumed one goes back to them, not to
+    // model/list's default.
+    env.FAKE_CODEX_CONFIG = JSON.stringify({
+      model: "gpt-6-mini",
+      model_reasoning_effort: "low",
+    });
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old" }),
+      { model: "gpt-6-mini", effort: "low", listed: true },
+      "the configuration's model at its effort",
+    );
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old", model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: "low", listed: true },
+      "the configuration's model picked: at its effort",
+    );
+    assert.deepEqual(
+      await started({ resume: "codex-thread-old", model: "gpt-6" }),
+      { model: "gpt-6", effort: "medium", listed: true },
+      "another model: at its own default effort",
+    );
+    assert.deepEqual(
+      await started({}),
+      { model: undefined, effort: undefined, listed: false },
+      "a fresh thread still runs on them unasked",
+    );
+    assert.deepEqual(
+      await started({ model: "gpt-6" }),
+      { model: "gpt-6", effort: "medium", listed: true },
+      "a fresh thread given another model: at its own default effort, not the configuration's",
+    );
+    assert.deepEqual(
+      await started({ model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: undefined, listed: false },
+      "the configuration's model: its effort, unasked",
+    );
   });
 
   it("resumes the thread's Codex thread, and starts afresh told the thread when Codex lost it", async () => {
@@ -383,6 +510,173 @@ describe("Codex's account and sessions", () => {
     // It starts, says its version, then dies before account/read.
     const crashed = await checkCodex(FAKE_CODEX, env);
     assert.equal(crashed.runtime, "codex");
+  });
+
+  it("lists the models Codex offers its plan, page by page, as Foundry keeps them", async () => {
+    env.FAKE_CODEX_MODELS = JSON.stringify(MODELS);
+    assert.deepEqual(await checkCodex(FAKE_CODEX, env), {
+      runtime: "codex",
+      state: "signed_in",
+      subscription: "plus",
+      version: "0.169.0",
+      models: [
+        {
+          id: "gpt-6",
+          label: "GPT-6",
+          efforts: ["low", "medium", "high"],
+          default: true,
+        },
+        { id: "gpt-6-mini", label: "GPT-6 mini", efforts: ["low"] },
+      ],
+    });
+    const lists = (await logged()).filter((e) => e.received === "model/list");
+    assert.deepEqual(
+      lists.map((e) => e.params.cursor ?? null),
+      [null, "2"],
+      "every page",
+    );
+    // The default is the model a fresh thread runs: the one config.toml names.
+    env.FAKE_CODEX_CONFIG = JSON.stringify({ model: "gpt-6-mini" });
+    const configured = await checkCodex(FAKE_CODEX, env);
+    assert.deepEqual(
+      configured.state === "signed_in" &&
+        configured.models?.map((m) => [m.id, m.default ?? false]),
+      [
+        ["gpt-6", false],
+        ["gpt-6-mini", true],
+      ],
+    );
+    delete env.FAKE_CODEX_CONFIG;
+    env.FAKE_CODEX_ACCOUNT = JSON.stringify({
+      account: null,
+      requiresOpenaiAuth: true,
+    });
+    assert.deepEqual(
+      await checkCodex(FAKE_CODEX, env),
+      { runtime: "codex", state: "signed_out", version: "0.169.0" },
+      "a Codex signed out offers no model",
+    );
+  });
+
+  it("reads Codex's model rows without trust, and what a turn tells turn/start", () => {
+    assert.deepEqual(
+      codexModels([
+        { id: "a-id", model: "a", displayName: "A" },
+        { id: "b" },
+        { model: "c", hidden: true },
+        null as any,
+        {
+          model: "d",
+          supportedReasoningEfforts: [
+            null as any,
+            { reasoningEffort: 3 as any },
+          ],
+        },
+      ]),
+      [
+        { id: "a", label: "A", efforts: [] },
+        { id: "b", label: "b", efforts: [] },
+        { id: "d", label: "d", efforts: [] },
+      ],
+      "by the model name turn/start takes, else its id; hidden ones left out",
+    );
+    assert.deepEqual(
+      codexPick({}, true, []),
+      {},
+      "nothing listed: as the thread had",
+    );
+    assert.deepEqual(codexPick({ model: "x" }, true, MODELS), { model: "x" });
+    assert.deepEqual(codexPick({ effort: "high" }, false, MODELS), {
+      effort: "high",
+    });
+    // On a resumed thread, what a fresh one runs: the configuration's model
+    // and effort, else model/list's default at its own.
+    const mini = { model: "gpt-6-mini", effort: "low" };
+    assert.deepEqual(codexPick({}, true, MODELS, mini), mini);
+    assert.deepEqual(codexPick({}, false, MODELS, mini), {}, "fresh: unasked");
+    assert.deepEqual(
+      codexPick({}, true, MODELS, { effort: "high" }),
+      { model: "gpt-6", effort: "high" },
+      "an effort configured for the default model",
+    );
+    assert.deepEqual(
+      codexPick({}, true, MODELS, { model: "gpt-6-mini" }),
+      { model: "gpt-6-mini", effort: "minimal" },
+      "a model configured without an effort: at its own default",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6" }, true, MODELS, mini),
+      { model: "gpt-6", effort: "medium" },
+      "another model picked: its own default, not the configuration's",
+    );
+    assert.deepEqual(codexPick({ effort: "high" }, true, MODELS, mini), {
+      model: "gpt-6-mini",
+      effort: "high",
+    });
+    assert.deepEqual(
+      codexPick({}, true, [], mini),
+      mini,
+      "nothing listed: the configuration still says",
+    );
+    // A fresh thread given another model without an effort: its own default
+    // effort, not the configuration's, which is the default model's.
+    assert.deepEqual(codexPick({ model: "gpt-6" }, false, MODELS, mini), {
+      model: "gpt-6",
+      effort: "medium",
+    });
+    assert.deepEqual(
+      codexPick({ model: "gpt-6-mini" }, false, MODELS, { effort: "high" }),
+      { model: "gpt-6-mini", effort: "minimal" },
+      "the configuration's effort is model/list's default's",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6-mini" }, false, MODELS, mini),
+      { model: "gpt-6-mini" },
+      "the configuration's model: its effort applies unasked",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6" }, false, MODELS, { effort: "high" }),
+      { model: "gpt-6" },
+      "model/list's default with no model configured: the same",
+    );
+    assert.deepEqual(
+      codexPick({ model: "gpt-6" }, false, [], mini),
+      { model: "gpt-6" },
+      "nothing listed: unasked",
+    );
+    // Read without trust.
+    assert.deepEqual(
+      codexDefaults({ model: "gpt-6", model_reasoning_effort: "high" }),
+      { model: "gpt-6", effort: "high" },
+    );
+    assert.deepEqual(
+      codexDefaults({
+        model: "gpt-6",
+        model_reasoning_effort: "high",
+        profile: "fast",
+        profiles: { fast: { model: "gpt-6-mini" } },
+      }),
+      { model: "gpt-6-mini", effort: "high" },
+      "the profile's, over the top level's",
+    );
+    for (const bad of [
+      undefined,
+      null,
+      "gpt-6",
+      { model: 3, model_reasoning_effort: "" },
+      { profile: "gone", profiles: null },
+    ])
+      assert.deepEqual(codexDefaults(bad), {}, JSON.stringify(bad));
+    assert.deepEqual(
+      codexModels(MODELS, { model: "gpt-6-mini" }).map((m) => m.default),
+      [undefined, true],
+      "the configuration's model is the default",
+    );
+    assert.deepEqual(
+      codexModels(MODELS, { model: "gpt-5-codex" }).map((m) => m.default),
+      [undefined, undefined],
+      "a configured model it hides: no default, not model/list's",
+    );
   });
 
   it("tells a ChatGPT plan from another sign-in, or none", () => {
