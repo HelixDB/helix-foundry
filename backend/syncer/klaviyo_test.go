@@ -221,10 +221,11 @@ func TestKlaviyoSyncs(t *testing.T) {
 }
 
 // TestKlaviyoLiveSyncs runs the real account of FOUNDRY_LIVE_KLAVIYO
-// (connector's TestKlaviyoLive says its JSON) through the syncer on Pro: a
-// full read stores every seeded table, then a change read follows. With a
-// write_key, the test sets a property on the oldest profile first and
-// expects the change read to bring it.
+// (connector's TestKlaviyoLive says its JSON) through the syncer on Pro,
+// with its seeded segments, event metrics and history start: a full read
+// stores every seeded table, then a change read follows. With a write_key,
+// the test sets a property on the oldest profile first and expects the
+// change read to bring it.
 func TestKlaviyoLiveSyncs(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_KLAVIYO")
 	if raw == "" {
@@ -234,15 +235,23 @@ func TestKlaviyoLiveSyncs(t *testing.T) {
 		Key      string         `json:"key"`
 		WriteKey string         `json:"write_key"`
 		Seeded   map[string]int `json:"seeded"`
+		Details  struct {
+			SegmentIDs     []string `json:"segment_ids,omitempty"`
+			EventMetricIDs []string `json:"event_metric_ids,omitempty"`
+			HistoryStart   string   `json:"history_start,omitempty"`
+		} `json:"seeded_details"`
 	}
 	if err := json.Unmarshal([]byte(raw), &account); err != nil || account.Key == "" {
 		t.Fatalf("FOUNDRY_LIVE_KLAVIYO: %v", err)
 	}
-	f := newFixture(t, "http://unused", "klaviyo", `{}`, plan{code: "pro"})
+	settings, err := json.Marshal(account.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, "http://unused", "klaviyo", string(settings), plan{code: "pro"})
 	f.syncer.Catalog = connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	f.syncer.MaxRows, f.syncer.MaxBytes = 100_000, 256<<20
 	conn := f.store.connectors["conn-1"]
-	var err error
 	if conn.SecretCiphertext, conn.SecretKeyID, err = f.syncer.Keys.Seal([]byte(account.Key), connector.SecretContext("conn-1")); err != nil {
 		t.Fatal(err)
 	}
