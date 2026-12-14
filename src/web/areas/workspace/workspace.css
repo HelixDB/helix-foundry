@@ -19,6 +19,15 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
 }
+/* A failed test: its line, then what the provider said, which may be a
+   long unbroken string. */
+.wk-failed p {
+  margin: 0;
+}
+.wk-failed .wk-note {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 .wk-note a {
   color: var(--hf-text-2);
   text-decoration: underline;

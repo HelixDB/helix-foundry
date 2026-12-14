@@ -42,7 +42,7 @@ func newConnectorSync(t *testing.T, f foundryFixture, tag string) connectorSync 
 	}
 	require.NoError(t, f.db.CreateConnector(ctx, c))
 	require.NoError(t, f.db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CS-" + tag), ConnectorID: c.ID, WorkspaceID: c.WorkspaceID}))
-	sync, err := f.db.ClaimConnectorSync(ctx, syncWorker, time.Minute)
+	sync, err := f.db.ClaimConnectorSync(ctx, syncWorker, time.Minute, 1)
 	require.NoError(t, err)
 	require.NotNil(t, sync)
 	setID, err := f.db.EnsureConnectorDocumentSet(ctx, notesSet(c, tag), sync.ID, syncWorker)

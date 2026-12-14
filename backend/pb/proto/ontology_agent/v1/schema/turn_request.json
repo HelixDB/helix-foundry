@@ -346,7 +346,7 @@
       "type": "string"
     },
     "AzureEndpoint": {
-      "description": "An Azure OpenAI resource's endpoint: https on a host of `openai.azure.com`,\n`cognitiveservices.azure.com` or `services.ai.azure.com`, with no port, user, query or\nfragment, and no path but `/openai/v1`. It is kept as `{origin}/openai/v1`.",
+      "description": "An Azure OpenAI resource's endpoint: https on a host of `openai.azure.com`,\n`cognitiveservices.azure.com` or `services.ai.azure.com`, with no port, user, query or\nfragment, and no path but `/openai` or `/openai/v1`. It is kept as `{origin}/openai/v1`,\nthe form Foundry sends whatever URL of the resource its user pasted.",
       "type": "string"
     },
     "CompatApi": {
@@ -382,17 +382,28 @@
             "$ref": "#/$defs/DeclaredForeignKey"
           }
         },
-        "foreign_keys_outside": {
-          "description": "How many more foreign keys it declares, to tables the request doesn't send.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+        "outside_foreign_keys": {
+          "description": "Its foreign keys to tables the request doesn't send, each by the table's name: the\ndraft can ask for that table, or read the columns knowing what they refer to. Since\n4.39.0, in place of a count.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutsideForeignKey"
+          }
         },
         "primary_key": {
           "description": "The primary key's columns, in key order; empty when it declares none.",
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "unique": {
+          "description": "Its declared `UNIQUE` constraints other than the primary key, each its columns in\norder: candidate natural keys. Since 4.39.0.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -929,6 +940,28 @@
     "OllamaDigest": {
       "description": "An Ollama model's digest: `sha256:` and 64 lowercase hex digits.",
       "type": "string"
+    },
+    "OutsideForeignKey": {
+      "description": "A declared foreign key to a table the request doesn't send.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The local columns, in the key's order. Never empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "table": {
+          "description": "The table it references, as the database names it: `<schema>.<table>`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "table"
+      ]
     },
     "Price": {
       "description": "What a model's tokens cost.",

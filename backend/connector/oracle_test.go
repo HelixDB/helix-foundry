@@ -329,10 +329,10 @@ func TestOracleTypes(t *testing.T) {
 
 // Each column is selected as oracleValue reads it.
 func TestOracleSelect(t *testing.T) {
-	columns := []Column{{"ID", "NUMBER(10,0)", false}, {"TZ", "TIMESTAMP(6) WITH TIME ZONE", true},
-		{"LTZ", "TIMESTAMP(6) WITH LOCAL TIME ZONE", true}, {"YM", "INTERVAL YEAR(2) TO MONTH", true},
-		{"DS", "INTERVAL DAY(2) TO SECOND(6)", true}, {"RID", "UROWID", true}, {"J", "JSON", true}, {"V", "VECTOR", true},
-		{"X", "XMLTYPE", true}, {`Odd"Name`, "VARCHAR2", true}}
+	columns := []Column{{"ID", "NUMBER(10,0)", false, nil}, {"TZ", "TIMESTAMP(6) WITH TIME ZONE", true, nil},
+		{"LTZ", "TIMESTAMP(6) WITH LOCAL TIME ZONE", true, nil}, {"YM", "INTERVAL YEAR(2) TO MONTH", true, nil},
+		{"DS", "INTERVAL DAY(2) TO SECOND(6)", true, nil}, {"RID", "UROWID", true, nil}, {"J", "JSON", true, nil}, {"V", "VECTOR", true, nil},
+		{"X", "XMLTYPE", true, nil}, {`Odd"Name`, "VARCHAR2", true, nil}}
 	got, err := oracleSelect(Table{Name: "SALES.ORDERS", Columns: columns})
 	want := `SELECT t."ID" AS "ID", ` +
 		`TO_CHAR(t."TZ", 'YYYY-MM-DD"T"HH24:MI:SS.FF9TZH:TZM') AS "TZ", ` +

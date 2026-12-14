@@ -19,6 +19,7 @@ import {
   drawable,
   placeVisuals,
   visualPlan,
+  visualTitle,
   type VisualPlan,
 } from "@/web/areas/ontology/ask-visuals";
 import { NO_NAMING, type Naming } from "@/web/areas/explore/naming";
@@ -382,7 +383,7 @@ describe("cells", () => {
     });
     expect(cellOf(globex)).toEqual({
       kind: "text",
-      text: JSON.stringify(globex),
+      text: "type: Customer · id: cus_GLOBEX01 · name: Globex",
       untrusted: false,
     });
     expect(cellOf({ untrusted: "<script>alert(1)</script>" })).toEqual({
@@ -405,7 +406,7 @@ describe("cells", () => {
     });
     expect(cellOf([1, "a"])).toEqual({
       kind: "text",
-      text: '[1,"a"]',
+      text: "1, a",
       untrusted: false,
     });
     expect(cellOf(Number.NaN)).toMatchObject({ kind: "text", text: "NaN" });
@@ -414,6 +415,39 @@ describe("cells", () => {
     expect(cellText(cellOf(null))).toBe("—");
     expect(cellText(cellOf(globex, true))).toBe("Globex");
   });
+
+  it("say lists and objects in words, never as JSON", () => {
+    expect(cellOf([1200, null, true])).toEqual({
+      kind: "text",
+      text: "1,200, —, true",
+      untrusted: false,
+    });
+    expect(cellOf({ due_days: 30, tiers: ["gold", "silver"] })).toEqual({
+      kind: "text",
+      text: "due days: 30 · tiers: gold, silver",
+      untrusted: false,
+    });
+    // A document's text anywhere inside marks the whole cell as a document's.
+    expect(cellOf(["net 30", { untrusted: "<b>net 60</b>" }])).toEqual({
+      kind: "text",
+      text: "net 30, <b>net 60</b>",
+      untrusted: true,
+    });
+    expect(cellOf({ untrusted: ["a", "b"] })).toEqual({
+      kind: "text",
+      text: "a, b",
+      untrusted: true,
+    });
+    // An entity in a list is its fields: only an entity column links.
+    expect(cellOf([globex], true)).toMatchObject({
+      text: "type: Customer · id: cus_GLOBEX01 · name: Globex",
+    });
+    // Nothing in it is no value.
+    expect(cellOf([])).toEqual({ kind: "none" });
+    expect(cellOf({})).toEqual({ kind: "none" });
+    for (const v of [[1, [2, { a: 3 }]], { a: { b: [1, 2] } }])
+      expect(cellText(cellOf(v))).not.toMatch(/[[\]{}"]/);
+  });
 });
 
 describe("visual plans", () => {
@@ -421,7 +455,7 @@ describe("visual plans", () => {
     const count = output({ kind: "count", count: 12 });
     expect(visualPlan(count, COUNT)).toEqual({
       kind: "figure",
-      title: "Count of distinct Invoice",
+      title: "Number of invoices",
       note: "",
       value: { kind: "number", value: 12 },
       detail: "",
@@ -432,7 +466,7 @@ describe("visual plans", () => {
     const avg = output({ kind: "aggregate", value: 1250.5, values: 4 });
     expect(visualPlan(avg, AVERAGE)).toMatchObject({
       kind: "figure",
-      title: "Average of Invoice.amount_due",
+      title: "Average amount due",
       value: { kind: "number", value: 1250.5 },
       detail: "Over 4 values",
     });
@@ -468,7 +502,7 @@ describe("visual plans", () => {
     const plan = visualPlan(STATUSES, BY_STATUS);
     expect(plan).toMatchObject({
       kind: "chart",
-      title: "Count by Invoice.status · top 50",
+      title: "Invoices by status",
       note: "3 groups",
     });
     expect(chartOf(plan)).toEqual({
@@ -539,8 +573,7 @@ describe("visual plans", () => {
     const plan = visualPlan(days, query);
     expect(plan).toMatchObject({
       kind: "chart",
-      title:
-        "Average of Ticket: days from opened_at to closed_at by Ticket.priority",
+      title: "Average days from opened at to closed at by priority",
     });
     expect(chartOf(plan)).toMatchObject({
       kind: "bar",
@@ -728,7 +761,7 @@ describe("visual plans", () => {
     };
     expect(visualPlan(latest, closed)).toEqual({
       kind: "figure",
-      title: "Highest of Invoice.closed_at",
+      title: "Highest closed at",
       note: "",
       value: { kind: "text", text: "2026-03-14T08:30:00Z", untrusted: false },
       detail: "Over 3 values",
@@ -768,7 +801,7 @@ describe("visual plans", () => {
     for (const kind of [undefined, "bar", "line"] as const)
       expect(visualPlan(byQuarter, earliest, { kind }), kind).toMatchObject({
         kind: "table",
-        title: "Lowest of Invoice.due_on by quarter of Invoice.issued_on",
+        title: "Lowest due on by quarter of issued on",
         table: {
           columns: [
             { label: "Invoice issued on by quarter", numeric: false },
@@ -807,7 +840,7 @@ describe("visual plans", () => {
       total_groups: 3,
     });
     const plan = visualPlan(years, byYear);
-    expect(plan.title).toBe("Count by year of Invoice.signed_on");
+    expect(plan.title).toBe("Invoices by year of signed on");
     expect(chartOf(plan)).toEqual({
       kind: "line",
       label: "Invoice signed on by year",
@@ -1120,7 +1153,7 @@ describe("visual plans", () => {
     const plan = visualPlan(ROWS, LARGEST);
     expect(plan).toMatchObject({
       kind: "table",
-      title: "Invoice → billed_to → Customer",
+      title: "Invoices and customers",
       note: "3 of 65 rows · 2 rows left out",
     });
     if (plan.kind !== "table") return;
@@ -1487,5 +1520,170 @@ describe("drawable visuals", () => {
       { visual: { evidence_id: "e1" }, query: BY_STATUS, output: STATUSES },
     ]);
     expect(drawable({ ...result, answer: { blocks: [] } })).toEqual([]);
+  });
+});
+
+describe("visual titles", () => {
+  // Without the model's title, a visual is titled in words: never a
+  // `Type.prop`, a `Type@2` or a `→ via →` path, which Show the query keeps.
+  const raw = /[.@→←]|_/;
+  const NAMED: Naming = {
+    ...NO_NAMING,
+    version: "v1",
+    types: new Map([
+      [
+        "Account",
+        { name: "Account", props: [], key: ["account_id"], names: ["label"] },
+      ],
+    ]),
+  };
+
+  it("say what a count, group or aggregate measures", () => {
+    const titles = [
+      [COUNT, "Number of invoices"],
+      [BY_STATUS, "Invoices by status"],
+      [SUM_BY_CUSTOMER, "Total amount due by customer"],
+      [AVERAGE, "Average amount due"],
+      [LARGEST, "Invoices and customers"],
+    ] as const;
+    for (const [q, title] of titles) {
+      expect(visualTitle(q)).toBe(title);
+      expect(visualTitle(q)).not.toMatch(raw);
+    }
+    expect(
+      visualTitle({
+        start: { type: "Invoice" },
+        steps: [{ via: "billed_to", dir: "out", to: "Customer" }],
+        return: { count: { distinct_at: 1 } },
+      }),
+    ).toBe("Number of customers");
+  });
+
+  it("name a group by another entity's prop after that entity, and by its period", () => {
+    expect(
+      visualTitle({
+        start: { type: "Invoice" },
+        steps: [{ via: "billed_to", dir: "out", to: "Customer" }],
+        return: {
+          aggregate: {
+            fn: "max",
+            at: 0,
+            prop: "amount_due",
+            group_by: { at: 1, prop: "country_code" },
+          },
+        },
+      }),
+    ).toBe("Highest amount due by customer country code");
+    expect(
+      visualTitle({
+        start: { type: "Invoice" },
+        return: {
+          aggregate: {
+            fn: "sum",
+            at: 0,
+            prop: "amount_due",
+            group_by: { at: 0, prop: "issued_on", bucket: "month" },
+          },
+        },
+      }),
+    ).toBe("Total amount due by month of issued on");
+    // A names prop on the entity counted is its name.
+    expect(
+      visualTitle({
+        start: { type: "Customer" },
+        return: { group_count: { at: 0, prop: "name" } },
+      }),
+    ).toBe("Customers by name");
+  });
+
+  it("go by the version's names props", () => {
+    const q: OntologyQuery = {
+      start: { type: "Invoice" },
+      steps: [{ via: "owned_by", dir: "out", to: "Account" }],
+      return: {
+        aggregate: {
+          fn: "sum",
+          at: 0,
+          prop: "amount_due",
+          group_by: { at: 1, prop: "label" },
+        },
+      },
+    };
+    expect(visualTitle(q, NAMED)).toBe("Total amount due by account");
+    expect(visualTitle(q)).toBe("Total amount due by account label");
+  });
+
+  it("tell a repeated type apart by an ordinal, and write types in words", () => {
+    const q: OntologyQuery = {
+      start: { type: "SalesOrder" },
+      steps: [
+        { via: "placed_by", dir: "out", to: "Company" },
+        { via: "parent_of", dir: "in", to: "Company" },
+      ],
+      return: { group_count: { at: 2, prop: "region" } },
+    };
+    expect(visualTitle(q)).toBe("Companies (second) by region");
+    expect(
+      visualTitle({
+        ...q,
+        return: {
+          aggregate: {
+            fn: "sum",
+            at: 0,
+            prop: "total",
+            group_by: { at: 1, prop: "region" },
+          },
+        },
+      }),
+    ).toBe("Total total by first company region");
+    expect(visualTitle({ ...q, return: { count: { distinct_at: 0 } } })).toBe(
+      "Number of sales orders",
+    );
+    expect(visualTitle({ start: { type: "SKU" }, return: { count: {} } })).toBe(
+      "Number of SKUs",
+    );
+    expect(visualTitle({ start: { type: "Box" }, return: { count: {} } })).toBe(
+      "Number of boxes",
+    );
+    // Irregular plurals, and an acronym run before a word.
+    for (const [type, title] of [
+      ["Person", "Number of people"],
+      ["SalesPerson", "Number of sales people"],
+      ["Salesperson", "Number of salespeople"],
+      ["Child", "Number of children"],
+      ["Woman", "Number of women"],
+      ["Man", "Number of men"],
+      ["Human", "Number of humans"],
+      ["HTTPRequest", "Number of HTTP requests"],
+      ["APIKey", "Number of API keys"],
+    ] as const) {
+      expect(visualTitle({ start: { type }, return: { count: {} } })).toBe(
+        title,
+      );
+    }
+    expect(
+      visualTitle({
+        start: { type: "Person" },
+        return: { group_count: { at: 0, prop: "company" } },
+      }),
+    ).toBe("People by company");
+    expect(
+      visualTitle({
+        start: { type: "Ticket" },
+        return: {
+          aggregate: { fn: "avg", at: 0, expr: { diff: ["revenue", "cost"] } },
+        },
+      }),
+    ).toBe("Average revenue − cost");
+  });
+
+  it("are the model's title when it gave one", () => {
+    const count = output({ kind: "count", count: 3 });
+    expect(visualPlan(count, COUNT, { title: "Open invoices" }).title).toBe(
+      "Open invoices",
+    );
+    expect(visualPlan(count, COUNT, { title: "" }).title).toBe(
+      "Number of invoices",
+    );
   });
 });

@@ -258,7 +258,7 @@ func TestDeleteWorkspaceConnectors(t *testing.T) {
 	live, err := f.db.ListConnectors(ctx, ws)
 	require.NoError(t, err)
 	assert.Len(t, live, 2, "nothing is deleted while it is live")
-	claimed, err := f.db.ClaimConnectorSync(ctx, syncWorker, time.Minute)
+	claimed, err := f.db.ClaimConnectorSync(ctx, syncWorker, time.Minute, 1)
 	require.NoError(t, err)
 	require.NoError(t, f.db.FinishConnectorSync(ctx, claimed.ID, syncWorker,
 		model.ConnectorSyncOutcome{Status: model.ConnectorSyncFailed, Error: "the workspace was deleted"}))

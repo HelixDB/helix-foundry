@@ -1,9 +1,12 @@
 package ai
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -38,6 +41,15 @@ type Deployment struct {
 	// Local is a local install: no plan is sold, so owners bring keys freely.
 	Local       bool
 	CallTimeout time.Duration
+	// Problem is why a local install's configured default can't be used,
+	// naming the local/.env variables that set it (FOUNDRY_AI_ENDPOINT, not
+	// foundry.ai.default.endpoint): it then has none (Default nil), and
+	// model work waits for an owner's choice. "" when it can; hosted, such a
+	// default stops the process.
+	Problem string
+	// Tested is set only in a local install that configures a default: what
+	// testing it at start found (TestDefault), which Current gives its runs.
+	Tested *config.LiveAIReport
 }
 
 // Current is the default in force: the configured one, else the one a local
@@ -47,6 +59,15 @@ type Deployment struct {
 //
 //	d.Current() // Helix's Claude, hosted
 func (d *Deployment) Current() *Default {
+	if d.Default != nil && d.Tested != nil {
+		def := *d.Default
+		var tested testedDefault
+		// A report that doesn't read is none: the default runs untested.
+		if raw := d.Tested.Load(); len(raw) > 0 && json.Unmarshal(raw, &tested) == nil {
+			def.Report, def.Failed = tested.ProbeReport, tested.Failed
+		}
+		return &def
+	}
 	if d.Default != nil || d.Detected == nil {
 		return d.Default
 	}
@@ -74,6 +95,32 @@ type Default struct {
 	// Key is the zero key where the process makes no model calls (the
 	// backend), and for a kind that takes none.
 	Key ontologyagent.ModelKey
+	// Report is what testing a local install's configured default at start
+	// found (TestDefault): each role's reasoning knob and output bound, as
+	// a saved setting's probe finds them. Empty until that test ends, and
+	// for any other default, which runs untested.
+	Report ProbeReport
+	// Failed is the check of that test that failed first, which Settings ›
+	// AI models shows as a saved setting's failed test; nil when it passed,
+	// hasn't ended, or didn't run.
+	Failed *DefaultFailure
+}
+
+// DefaultFailure is why a local install's configured default failed its
+// test at start: the task whose check failed, the agent's failure and what
+// the check saw, and what the provider said (never the key).
+type DefaultFailure struct {
+	Role            string                     `json:"role"`
+	Failure         ontologyagent.ModelFailure `json:"failure"`
+	Detail          ontologyagent.ProbeDetail  `json:"detail,omitempty"`
+	ProviderMessage string                     `json:"provider_message,omitempty"`
+}
+
+// testedDefault is what TestDefault keeps in Deployment.Tested: the report
+// the default's runs use, and the check that failed first.
+type testedDefault struct {
+	ProbeReport
+	Failed *DefaultFailure `json:"failed,omitempty"`
 }
 
 // Offers reports whether owners may choose kind: never Ollama hosted, whose
@@ -86,11 +133,14 @@ func (d *Deployment) Offers(kind Kind) bool {
 // are known ones, Ollama among them only locally, and the default is a
 // provider an owner could have saved (its endpoint, models and prices), with
 // a key where its kind needs one in a local install. Cloud's key is required
-// only where model calls are made, which config checks.
+// only where model calls are made, which config checks. A local install's
+// default that fails these checks is none, its Problem saying why: the
+// install still starts, and its owner chooses a provider.
 func NewDeployment(cfg *config.Config) (*Deployment, error) {
 	a := cfg.Foundry.AI
 	d := &Deployment{
 		Rules: Rules{AllowPrivate: a.AllowPrivateHosts}, Local: cfg.Host.Local, CallTimeout: a.CallTimeout,
+		Tested: cfg.Host.DefaultTest,
 	}
 	catalog, err := VendoredCatalog()
 	if err != nil {
@@ -126,12 +176,39 @@ func NewDeployment(cfg *config.Config) (*Deployment, error) {
 		return d, nil
 	}
 	def, err := d.defaultOf(a.Default)
-	if err != nil {
+	switch {
+	case err != nil && !d.Local:
 		return nil, err
+	case err != nil:
+		d.Problem = envWords.Replace(err.Error())
+	default:
+		d.Default = def
 	}
-	d.Default = def
 	return d, nil
 }
+
+// envWords words a check of foundry.ai.default by the local/.env variables
+// local/compose.yaml sets it from, which are what a local install's owner
+// edits: foundry.ai.default.endpoint and its provider.endpoint are
+// FOUNDRY_AI_ENDPOINT, models.draft is FOUNDRY_AI_DRAFT_MODEL. Longer keys
+// come first, as a Replacer takes the first that matches.
+//
+//	envWords.Replace("foundry.ai.default.api_key is required for openai")
+//	// "FOUNDRY_AI_API_KEY is required for openai"
+var envWords = func() *strings.Replacer {
+	var pairs []string
+	for _, task := range []Role{RoleDraft, RoleAsk, RoleExtract, RoleVerify} {
+		v := "FOUNDRY_AI_" + strings.ToUpper(string(task)) + "_MODEL"
+		for _, k := range []string{"foundry.ai.default: models." + string(task), "foundry.ai.default.models." + string(task)} {
+			pairs = append(pairs, k+".name", v, k+".price", v+"'s price", k, v)
+		}
+	}
+	for _, field := range []string{"api_key", "base_url", "endpoint", "region", "api", "context_tokens", "provider"} {
+		v := "FOUNDRY_AI_" + strings.ToUpper(field)
+		pairs = append(pairs, "foundry.ai.default: provider."+field, v, "foundry.ai.default."+field, v)
+	}
+	return strings.NewReplacer(append(pairs, "foundry.ai.default: provider", "FOUNDRY_AI_PROVIDER", "foundry.ai.default: ", "")...)
+}()
 
 // defaultOf is c as the deployment's default: a provider an owner could have
 // saved (its endpoint, models and prices), with a key where its kind needs
@@ -145,6 +222,17 @@ func (d *Deployment) defaultOf(c config.AIDefault) (*Default, error) {
 		return nil, fmt.Errorf("foundry.ai.default: %w", err)
 	}
 	settings = settings.Normalized(d.Rules)
+	// An Azure deployment is named by its owner, rarely as the model it runs:
+	// one the table has no row for is priced as the dearest OpenAI model, as
+	// .env names no price, so the spend caps count it high, never low.
+	if settings.Provider.Kind() == KindAzureOpenAI {
+		dearest, _ := d.Catalog.Dearest(KindAzureOpenAI)
+		for _, m := range []*Model{&settings.Models.Draft, &settings.Models.Ask, &settings.Models.Extract, &settings.Models.Verify} {
+			if _, priced := d.Catalog.Lookup(KindAzureOpenAI, m.Name); !priced && dearest.Model != "" {
+				m.Price = PriceTableAs{Model: dearest.Model}
+			}
+		}
+	}
 	if unpriced := d.Catalog.Unpriced(settings); len(unpriced) > 0 {
 		return nil, fmt.Errorf("foundry.ai.default.models.%s: the agent has no price for this %s model", unpriced[0], settings.Provider.Kind())
 	}
@@ -220,4 +308,60 @@ func defaultSettings(c config.AIDefault) (Settings, error) {
 		Draft: Model{Name: m.Draft, Price: price}, Ask: Model{Name: m.Ask, Price: price},
 		Extract: Model{Name: m.Extract, Price: price}, Verify: Model{Name: m.Verify, Price: price},
 	}}, nil
+}
+
+// DefaultProber is the ontology agent's Probe, which TestDefault calls.
+type DefaultProber interface {
+	Probe(ctx context.Context, request []byte, key ontologyagent.ModelKey) (json.RawMessage, error)
+}
+
+// TestDefault tests a local install's configured default once, as a saved
+// setting's probe tests one (ProbeRequest, within timeout), and keeps what
+// it found for the default's runs (Current): each role's reasoning knob and
+// output bound, so a deployment that refuses reasoning or writes less than
+// a task asks runs as it can. A failed check is kept too (Default.Failed,
+// which the settings page shows), and its role runs as it would untested. No Ollama digest is kept: a configured default runs
+// on whatever model its server has. An error is a probe that couldn't run
+// (no configured default, the agent unreachable or of another contract),
+// and the default stays untested. It returns what each check found, each
+// provider's message as ReportOf keeps it (never the key), for its caller
+// to log.
+//
+//	result, err := d.TestDefault(ctx, agent, 15*time.Minute)
+func (d *Deployment) TestDefault(ctx context.Context, agent DefaultProber, timeout time.Duration) (ontologyagent.ProbeResult, error) {
+	if d.Default == nil || d.Tested == nil {
+		return ontologyagent.ProbeResult{}, errors.New("ai: no configured default to test")
+	}
+	request := d.ProbeRequest("default", d.Default.Settings, timeout)
+	body, err := json.Marshal(request)
+	if err != nil {
+		return ontologyagent.ProbeResult{}, fmt.Errorf("write the default's probe: %w", err)
+	}
+	raw, err := agent.Probe(ctx, body, d.Default.Key)
+	if err != nil {
+		return ontologyagent.ProbeResult{}, fmt.Errorf("probe the default: %w", err)
+	}
+	roles := make([]ontologyagent.ProbeRole, len(request.Checks))
+	for i, c := range request.Checks {
+		roles[i] = c.Role
+	}
+	result, err := ontologyagent.DecodeProbeResult(raw, roles)
+	if err != nil {
+		return ontologyagent.ProbeResult{}, err
+	}
+	report := ReportOf(result, d.Default.Key)
+	report.Ollama = nil
+	for i := range result.Checks {
+		result.Checks[i].ProviderMessage = report.Checks[i].ProviderMessage
+	}
+	tested := testedDefault{ProbeReport: report}
+	if f := result.Failed(); f != nil {
+		tested.Failed = &DefaultFailure{Role: string(f.Role), Failure: f.Failure, Detail: f.Detail, ProviderMessage: f.ProviderMessage}
+	}
+	stored, err := json.Marshal(tested)
+	if err != nil {
+		return ontologyagent.ProbeResult{}, fmt.Errorf("write the default's report: %w", err)
+	}
+	d.Tested.Store(stored)
+	return result, nil
 }

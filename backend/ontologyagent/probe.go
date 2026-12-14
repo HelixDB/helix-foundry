@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // probe.go is the Title and Probe RPCs' contract (schema/title_request.json,
@@ -103,24 +104,53 @@ const (
 	ProbeTextMissing     ProbeDetail = "text_missing"
 	ProbeContextTooSmall ProbeDetail = "context_too_small"
 	ProbeUnpriced        ProbeDetail = "unpriced"
-	ProbeNoDetail        ProbeDetail = "none"
+	// ProbeKeyAuthDisabled is a resource that refuses key sign-in (Azure's
+	// AuthenticationTypeDisabled): only Microsoft Entra ID may call it.
+	ProbeKeyAuthDisabled ProbeDetail = "key_auth_disabled"
+	// ProbeNetworkRestricted is a resource that refuses public networks'
+	// calls: only a private endpoint's.
+	ProbeNetworkRestricted ProbeDetail = "network_restricted"
+	// ProbeAPIUnsupported is a deployment or model that can't serve the API
+	// called (Azure's OperationNotSupported).
+	ProbeAPIUnsupported ProbeDetail = "api_unsupported"
+	// ProbeOutputTooLarge is an output bound more than the model writes, at
+	// every bound the probe tried.
+	ProbeOutputTooLarge ProbeDetail = "output_too_large"
+	// ProbeTPMTooLow is a tokens-per-minute limit the request alone exceeds.
+	ProbeTPMTooLow ProbeDetail = "tpm_too_low"
+	ProbeNoDetail  ProbeDetail = "none"
 )
 
 var probeDetails = []ProbeDetail{
 	ProbeToolsRejected, ProbeToolCallMissing, ProbeSchemaRejected, ProbeJSONInvalid, ProbeTextMissing, ProbeContextTooSmall,
-	ProbeUnpriced, ProbeNoDetail,
+	ProbeUnpriced, ProbeKeyAuthDisabled, ProbeNetworkRestricted, ProbeAPIUnsupported, ProbeOutputTooLarge, ProbeTPMTooLow,
+	ProbeNoDetail,
 }
+
+// MaxProviderMessage is the most of a provider's error text a failed check
+// carries, in characters, as the contract bounds it and a probe report
+// keeps it (ai.ReportOf).
+const MaxProviderMessage = 400
 
 // ProbeCheckResult is one check's outcome: Passed, or Failure and Detail.
 type ProbeCheckResult struct {
 	Role   ProbeRole
 	Passed bool
 	// Seconds is how long a passed check took; Reasoning whether it passed
-	// with the reasoning knob sent, which the role's model then runs with.
-	Seconds   float64
-	Reasoning bool
-	Failure   ModelFailure
-	Detail    ProbeDetail
+	// with the reasoning knob sent, which the role's model then runs with;
+	// MaxOutputTokens the output bound it passed under when the probe had to
+	// lower the task's (0: the model's default bound works).
+	Seconds         float64
+	Reasoning       bool
+	MaxOutputTokens uint32
+	Failure         ModelFailure
+	Detail          ProbeDetail
+	// ProviderMessage is what the provider said of a failed check, trimmed
+	// but whole: the contract bounds it to MaxProviderMessage characters,
+	// and ai.ReportOf cuts it there only after it checked the whole for the
+	// key, so a key across the cut is never kept in part. "" when it said
+	// nothing.
+	ProviderMessage string
 }
 
 // OllamaInfo is what an Ollama server said of its model.
@@ -157,12 +187,14 @@ func DecodeProbeResult(data []byte, asked []ProbeRole) (ProbeResult, error) {
 			Role    ProbeRole `json:"role"`
 			Outcome struct {
 				Passed *struct {
-					Seconds   *float64 `json:"seconds"`
-					Reasoning *bool    `json:"reasoning"`
+					Seconds         *float64 `json:"seconds"`
+					Reasoning       *bool    `json:"reasoning"`
+					MaxOutputTokens *uint32  `json:"max_output_tokens"`
 				} `json:"passed"`
 				Failed *struct {
-					Failure ModelFailure `json:"failure"`
-					Detail  ProbeDetail  `json:"detail"`
+					Failure         ModelFailure `json:"failure"`
+					Detail          ProbeDetail  `json:"detail"`
+					ProviderMessage *string      `json:"provider_message"`
 				} `json:"failed"`
 			} `json:"outcome"`
 		} `json:"checks"`
@@ -182,9 +214,17 @@ func DecodeProbeResult(data []byte, asked []ProbeRole) (ProbeResult, error) {
 		case c.Role != asked[i]:
 			return ProbeResult{}, fmt.Errorf("probe check %d is %q, not %q", i, c.Role, asked[i])
 		case passed != nil && failed == nil && passed.Seconds != nil && passed.Reasoning != nil:
-			out.Checks = append(out.Checks, ProbeCheckResult{Role: c.Role, Passed: true, Seconds: *passed.Seconds, Reasoning: *passed.Reasoning})
+			check := ProbeCheckResult{Role: c.Role, Passed: true, Seconds: *passed.Seconds, Reasoning: *passed.Reasoning}
+			if passed.MaxOutputTokens != nil {
+				check.MaxOutputTokens = *passed.MaxOutputTokens
+			}
+			out.Checks = append(out.Checks, check)
 		case failed != nil && passed == nil && failed.Failure != "" && slices.Contains(probeDetails, failed.Detail):
-			out.Checks = append(out.Checks, ProbeCheckResult{Role: c.Role, Failure: failed.Failure, Detail: failed.Detail})
+			check := ProbeCheckResult{Role: c.Role, Failure: failed.Failure, Detail: failed.Detail}
+			if m := failed.ProviderMessage; m != nil {
+				check.ProviderMessage = strings.TrimSpace(*m)
+			}
+			out.Checks = append(out.Checks, check)
 		default:
 			return ProbeResult{}, fmt.Errorf("probe check %s is neither passed nor failed", c.Role)
 		}

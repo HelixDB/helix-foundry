@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -594,15 +595,48 @@ FROM `+db+`.INFORMATION_SCHEMA.COLUMNS WHERE `+scope+` ORDER BY TABLE_SCHEMA, TA
 	}); err != nil {
 		return Discovery{}, err
 	}
+	// SHOW lists a key's columns with their place in it (key_sequence), in
+	// no promised order, so each table's keys are put in key order here.
+	type keyPart struct {
+		table, constraint string
+		sequence          int
+		column            string
+		fk                ForeignKey
+	}
+	inKeyOrder := func(parts []keyPart) []keyPart {
+		slices.SortStableFunc(parts, func(a, b keyPart) int {
+			return cmp.Or(strings.Compare(a.table, b.table), strings.Compare(a.constraint, b.constraint), a.sequence-b.sequence)
+		})
+		return parts
+	}
+	var imported []keyPart
 	if err := c.query(ctx, "SHOW IMPORTED KEYS IN DATABASE "+db, nil, func(columns []snowflakeColumn, row []*string) error {
 		v := snowflakeRow(columns, row)
 		referenced := v["pk_schema_name"] + "." + v["pk_table_name"]
-		if t, ok := tables.byName[v["fk_schema_name"]+"."+v["fk_table_name"]]; ok && tables.byName[referenced] != nil {
-			t.ForeignKeys = append(t.ForeignKeys, ForeignKey{Column: v["fk_column_name"], ReferencedTable: referenced, ReferencedColumn: v["pk_column_name"]})
+		table := v["fk_schema_name"] + "." + v["fk_table_name"]
+		sequence, _ := strconv.Atoi(v["key_sequence"])
+		if tables.byName[table] != nil && tables.byName[referenced] != nil {
+			imported = append(imported, keyPart{table: table, constraint: v["fk_name"], sequence: sequence,
+				fk: ForeignKey{Constraint: v["fk_name"], Column: v["fk_column_name"], ReferencedTable: referenced, ReferencedColumn: v["pk_column_name"]}})
 		}
 		return nil
 	}); err != nil {
 		return Discovery{}, err
+	}
+	for _, p := range inKeyOrder(imported) {
+		tables.byName[p.table].ForeignKeys = append(tables.byName[p.table].ForeignKeys, p.fk)
+	}
+	var unique []keyPart
+	if err := c.query(ctx, "SHOW UNIQUE KEYS IN DATABASE "+db, nil, func(columns []snowflakeColumn, row []*string) error {
+		v := snowflakeRow(columns, row)
+		sequence, _ := strconv.Atoi(v["key_sequence"])
+		unique = append(unique, keyPart{table: v["schema_name"] + "." + v["table_name"], constraint: v["constraint_name"], sequence: sequence, column: v["column_name"]})
+		return nil
+	}); err != nil {
+		return Discovery{}, err
+	}
+	for _, p := range inKeyOrder(unique) {
+		tables.unique(p.table, p.constraint, p.column)
 	}
 	for _, table := range slices.Sorted(maps.Keys(s.CursorColumns)) {
 		column := s.CursorColumns[table]

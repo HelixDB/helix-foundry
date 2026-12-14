@@ -373,6 +373,32 @@ func TestGetFoundryAI(t *testing.T) {
 		}
 	})
 
+	// A failed test names the task whose check failed and what its provider
+	// said; a passed one, and the setting in force, neither.
+	t.Run("shows the failed task and what its provider said", func(t *testing.T) {
+		s, store := aiService(t, aiConfig(modeCloud, false), "pro")
+		keys := s.deps.ConnectorKeys
+		const said = "Key based authentication is disabled for this resource."
+		report := `{"checks":[{"role":"draft","passed":true,"reasoning":true,"seconds":1},` +
+			`{"role":"ask","passed":false,"reasoning":false,"seconds":0,"provider_message":"` + said + `"}]}`
+		failed := savedClaude(t, keys, "cfg-2", ownKey)
+		failed.Secret, failed.ProbeState, failed.ProbeFailure, failed.ProbeDetail = nil, foundrymodel.FoundryAIProbeFailed, ptr("auth"), ptr("key_auth_disabled")
+		failed.ProbeReport = json.RawMessage(report)
+		store.view.LastFailed = failed
+		store.view.Active = savedClaude(t, keys, "cfg-1", ownKey)
+		store.view.Active.ProbeReport = json.RawMessage(report)
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last := out.GetAi().GetLastFailed(); last.GetProbeRole() != "ask" || last.GetProbeMessage() != said || last.GetProbeDetail() != "key_auth_disabled" {
+			t.Fatalf("last failed = %v", last)
+		}
+		if active := out.GetAi().GetActive(); active.GetProbeRole() != "" || active.GetProbeMessage() != "" {
+			t.Fatalf("active = %v", active)
+		}
+	})
+
 	// A local install with no default says so, and allows endpoints on the
 	// same machine.
 	t.Run("shows a local install with no provider", func(t *testing.T) {
@@ -381,8 +407,45 @@ func TestGetFoundryAI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetAi().GetDefault() != nil || !out.GetAi().GetPrivateHostsAllowed() || out.GetAi().GetProRequired() {
+		if out.GetAi().GetDefault() != nil || !out.GetAi().GetPrivateHostsAllowed() || out.GetAi().GetProRequired() || out.GetAi().GetDefaultProblem() != "" {
 			t.Fatalf("FoundryAI = %v", out.GetAi())
+		}
+	})
+
+	// A local install whose named default can't be used runs with none, and
+	// says why.
+	t.Run("says why a local install's default can't be used", func(t *testing.T) {
+		cfg := aiConfig(modeLocal, false)
+		cfg.Foundry.AI.Default.Models.Ask = "claude-next"
+		s, _ := aiService(t, cfg, "")
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.GetAi().GetDefault() != nil || out.GetAi().GetDefaultProblem() != "FOUNDRY_AI_ASK_MODEL: the agent has no price for this anthropic model" {
+			t.Fatalf("FoundryAI = %v", out.GetAi())
+		}
+		if _, err := s.UpdateFoundryAI(ctx, &foundryv1.UpdateFoundryAIRequest{WorkspaceId: "ws-1",
+			Choice: &foundryv1.UpdateFoundryAIRequest_UseDefault{UseDefault: &emptypb.Empty{}}}); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("use the default: %v", err)
+		}
+	})
+
+	// A local install's default that failed its test at start says why, as
+	// a saved setting's failed test does, and still runs.
+	t.Run("says why a local install's default failed its test", func(t *testing.T) {
+		cfg := aiConfig(modeLocal, false)
+		cfg.Host.DefaultTest = &config.LiveAIReport{}
+		s, _ := aiService(t, cfg, "")
+		cfg.Host.DefaultTest.Store([]byte(`{"checks":[{"role":"draft","passed":false,"reasoning":false,"seconds":0,` +
+			`"provider_message":"invalid x-api-key"}],"failed":{"role":"draft","failure":"auth","provider_message":"invalid x-api-key"}}`))
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := out.GetAi().GetDefault(); d == nil || d.GetProbeRole() != "draft" || d.GetProbeFailure() != "auth" || d.GetProbeDetail() != "" ||
+			d.GetProbeMessage() != "invalid x-api-key" {
+			t.Fatalf("FoundryAI default = %v", d)
 		}
 	})
 }

@@ -1,5 +1,5 @@
 /** The helper's version, as package.json has it (a test holds them equal). */
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 /** The pinned package, as npx runs it. */
 export const PACKAGE = `@helixdb/foundry-agent-host@${VERSION}`;

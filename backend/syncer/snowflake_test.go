@@ -65,7 +65,7 @@ func (a *snowflakeAccount) serve(t *testing.T) string {
 			rows = [][]any{{"SALES", "ORDERS", "ID", "NUMBER", "NO", "38", "0"}, {"SALES", "ORDERS", "TOTAL", "NUMBER", "YES", "12", "2"}}
 		case strings.HasPrefix(s, "SHOW PRIMARY KEYS"):
 			rowType, rows = text("schema_name", "table_name", "column_name"), [][]any{{"SALES", "ORDERS", "ID"}}
-		case strings.HasPrefix(s, "SHOW IMPORTED KEYS"):
+		case strings.HasPrefix(s, "SHOW IMPORTED KEYS"), strings.HasPrefix(s, "SHOW UNIQUE KEYS"):
 		case strings.Contains(s, "CURRENT_TIMESTAMP()"):
 			rowType, rows = text("A", "B"), [][]any{{"2026-12-04T10:00:00.000000000+00:00", "2026-12-04T02:00:00.000000000"}}
 		case strings.HasPrefix(s, "SELECT TO_VARCHAR(MAX("):

@@ -99,7 +99,7 @@ func TestDiscoverFoundryOntologyQuestions(t *testing.T) {
 	// A second round sends no second email.
 	require.NoError(t, f.db.AnswerOntologyGeneration(ctx, f.ontology.ID, gen.ID, 2, []agentquestion.Answer{{QuestionID: "q1", Text: "That one"}}))
 	assert.Zero(t, discover(t, f.db, time.Now().Add(-time.Hour)), "an answered generation waits no longer")
-	claimed, err := f.db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+	claimed, err := f.db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 	require.NoError(t, err)
 	require.NoError(t, f.db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", asked(4)))
 	assert.Zero(t, discover(t, f.db, time.Now().Add(-time.Hour)), "a generation has one email")

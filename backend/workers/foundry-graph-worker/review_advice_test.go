@@ -286,7 +286,7 @@ type advicePlans struct {
 func (p advicePlans) Sold(context.Context, string) (bool, error) { return p.sold, p.err }
 
 // helixClaude is Helix's own Claude, verifying on claude-sonnet.
-var helixClaude = ai.Resolved{Source: ai.SourceDefault, Settings: ai.Settings{Provider: ai.Anthropic{},
+var helixClaude = ai.Resolved{Source: ai.SourceHelix, Settings: ai.Settings{Provider: ai.Anthropic{},
 	Models: ai.Roles{Verify: ai.Model{Name: "claude-sonnet-5-5"}}}}
 
 type adviceTest struct {

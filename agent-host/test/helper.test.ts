@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { checkAccount, claudeAccount } from "../src/account.ts";
-import { claudeCli, cliEnv, failureOf } from "../src/claude.ts";
+import { claudeCli, cliEnv, failureOf, keyWarning } from "../src/claude.ts";
 import {
   configPath,
   forgetThread,
@@ -68,6 +69,7 @@ beforeEach(async () => {
   foundry.deleted.clear();
   foundry.overtime.clear();
   foundry.revoked = false;
+  foundry.helloRefusals = [];
   kept = new Map();
   dir = await mkdtemp(join(tmpdir(), "agent-host-"));
   log = join(dir, "claude.log");
@@ -488,9 +490,9 @@ describe("the helper", () => {
     kept.set(ran, ["sess-new"]);
     foundry.revoked = true;
     const told: string[] = [];
-    await assert.rejects(
-      serve({ ...options(), log: (l) => told.push(l) }),
-      (e: unknown) => e instanceof FoundryError && e.code === "unauthenticated",
+    assert.equal(
+      await serve({ ...options(), log: (l) => told.push(l) }),
+      "revoked",
     );
     assert.deepEqual(kept.get(ran), []);
     assert.deepEqual(await listThreads(env), []);
@@ -574,10 +576,10 @@ describe("the helper", () => {
       ...claudeCli(FAKE_CLAUDE, env, { sessions }),
       sessions: flaky,
     };
-    await assert.rejects(
-      serve({ ...options(), clis: [cli], log: (l) => told.push(l) }),
-      (e: unknown) => e instanceof FoundryError && e.code === "unauthenticated",
-      "the revoke is what's thrown, not the CLI's failure",
+    assert.equal(
+      await serve({ ...options(), clis: [cli], log: (l) => told.push(l) }),
+      "revoked",
+      "the revoke is how it ends, not the CLI's failure",
     );
     assert.deepEqual(await listThreads(env), [bad]);
     assert.ok(
@@ -816,6 +818,144 @@ describe("the helper", () => {
   });
 });
 
+describe("starting and stopping", () => {
+  const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  /** Runs the helper's command line as the person does: its exit code and what it printed. */
+  const cli = (args: string[], over: NodeJS.ProcessEnv = {}) =>
+    new Promise<{ code: number | null; out: string }>((resolve) => {
+      execFile(
+        process.execPath,
+        [CLI, ...args],
+        { env: { ...env, ...over }, timeout: 30_000 },
+        (e, stdout, stderr) =>
+          resolve({
+            code: e ? ((e as { code?: number }).code ?? null) : 0,
+            out: stdout + stderr,
+          }),
+      );
+    });
+  const pair = () =>
+    savePaired(
+      {
+        foundry: foundry.url,
+        hostId: "host-1",
+        name: "Ada's Mac",
+        token: "hxh_token",
+      },
+      configPath(env),
+    );
+
+  it("waits for a Foundry restarting, then says hello and runs", async () => {
+    foundry.helloRefusals = [
+      [503, "internal"],
+      [502, "internal"],
+    ];
+    const stop = new AbortController();
+    const lines: string[] = [];
+    const serving = serve({
+      ...options(),
+      helloRetryMs: 5,
+      signal: stop.signal,
+      log: (l) => lines.push(l),
+    });
+    for (
+      let i = 0;
+      i < 200 && foundry.sent("/agent-host/claim").length === 0;
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 25));
+    stop.abort();
+    assert.equal(await serving, "stopped");
+    assert.equal(foundry.sent("/agent-host/hello").length, 3);
+    assert.equal(
+      lines.filter((l) => l.includes("trying again in")).length,
+      2,
+      lines.join("\n"),
+    );
+    assert.ok(lines.some((l) => l.includes("Paired as Ada's Mac")));
+  });
+
+  it("waits for a Foundry not running yet, backing off, until stopped", async () => {
+    const stop = new AbortController();
+    const lines: string[] = [];
+    const serving = serve({
+      ...options(),
+      // Nothing listens there.
+      foundry: new Foundry("http://127.0.0.1:9", "hxh_token"),
+      helloRetryMs: 1_000,
+      signal: stop.signal,
+      log: (l) => lines.push(l),
+    });
+    for (let i = 0; i < 400 && lines.length < 3; i++)
+      await new Promise((r) => setTimeout(r, 25));
+    stop.abort();
+    assert.equal(await serving, "stopped", "stopped while it waits");
+    assert.ok(lines.every((l) => l.includes("isn't reachable")));
+    // Each wait doubles the last.
+    assert.deepEqual(
+      lines.slice(0, 3).map((l) => /trying again in (\d+) s\.$/.exec(l)?.[1]),
+      ["1", "2", "4"],
+    );
+  });
+
+  it("throws a hello Foundry refused for good", async () => {
+    foundry.helloRefusals = [[400, "invalid_arguments"]];
+    await assert.rejects(
+      serve({ ...options(), helloRetryMs: 5 }),
+      (e: unknown) =>
+        e instanceof FoundryError && e.code === "invalid_arguments",
+    );
+    assert.equal(foundry.sent("/agent-host/hello").length, 1);
+  });
+
+  it("ends cleanly, saying to pair again, once Foundry no longer knows it", async () => {
+    await pair();
+    foundry.revoked = true;
+    const { code, out } = await cli(["run", "--claude", FAKE_CLAUDE]);
+    assert.equal(code, 0, out);
+    assert.match(out, /revoked, or the install's data was reset/);
+    assert.match(out, /run the pair command it shows/);
+  });
+
+  it("fails, so its service starts it again, on anything else", async () => {
+    await pair();
+    foundry.helloRefusals = [[400, "invalid_arguments"]];
+    const { code } = await cli(["run", "--claude", FAKE_CLAUDE]);
+    assert.equal(code, 1);
+    const unpaired = await cli(["run", "--claude", FAKE_CLAUDE], {
+      FOUNDRY_AGENT_HOST_CONFIG: join(dir, "nowhere.json"),
+    });
+    assert.equal(unpaired.code, 1);
+    assert.match(unpaired.out, /Not paired/);
+  });
+
+  it("says when a key in its environment bills an API account, and passes it on", async () => {
+    await pair();
+    foundry.revoked = true;
+    const { out } = await cli(["run", "--claude", FAKE_CLAUDE], {
+      ANTHROPIC_API_KEY: "sk-ant-theirs",
+    });
+    assert.match(
+      out,
+      /ANTHROPIC_API_KEY is set here, so Claude Code signs in with it ahead of your Claude subscription/,
+    );
+    assert.doesNotMatch(out, /sk-ant-theirs/);
+    assert.equal(
+      keyWarning({ ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: undefined }),
+      undefined,
+    );
+    assert.match(
+      keyWarning({ ANTHROPIC_API_KEY: "a", ANTHROPIC_AUTH_TOKEN: "b" })!,
+      /^ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are set here, .* \(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN …\), or use install, whose service doesn't have them\.$/,
+    );
+    // Which sign-in Claude Code uses stays the person's: the key goes on.
+    assert.equal(
+      cliEnv({ ANTHROPIC_API_KEY: "sk-ant-theirs" }).ANTHROPIC_API_KEY,
+      "sk-ant-theirs",
+    );
+  });
+});
+
 describe("install", () => {
   const s = {
     npx: "/usr/local/bin/npx",
@@ -834,13 +974,21 @@ describe("install", () => {
     ]);
     const plist = launchdPlist({ ...s, claude: "/Users/a&b/claude" });
     assert.match(plist, /<string>\/Users\/a&amp;b\/claude<\/string>/);
-    assert.match(plist, /<key>KeepAlive<\/key>\s*<true\/>/);
-    const unit = systemdUnit(s);
+    // Started again after a failure, never after a clean end (revoked).
     assert.match(
-      unit,
-      /^ExecStart="\/usr\/local\/bin\/npx" "-y" "@helixdb\/foundry-agent-host@0\.1\.0" "run" "--claude" "\/Users\/ada\/\.local\/bin\/claude"$/m,
+      plist,
+      /<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key>\s*<false\/>\s*<\/dict>/,
     );
-    assert.match(unit, /^Restart=always$/m);
+    const unit = systemdUnit(s);
+    assert.ok(
+      unit
+        .split("\n")
+        .includes(
+          `ExecStart="/usr/local/bin/npx" "-y" "@helixdb/foundry-agent-host@${VERSION}" "run" "--claude" "/Users/ada/.local/bin/claude"`,
+        ),
+      unit,
+    );
+    assert.match(unit, /^Restart=on-failure$/m);
     assert.match(
       unit,
       /^Environment="PATH=\/usr\/local\/bin:\/usr\/bin:\/bin"$/m,
@@ -886,7 +1034,7 @@ describe("install", () => {
     assert.throws(() => plan("win32", s, 0), /run it yourself/);
   });
 
-  it("writes the unit and starts it, a bootout of nothing being no error", async () => {
+  it("checks the unit's command runs, then writes the unit and starts it, a bootout of nothing being no error", async () => {
     const ran: string[][] = [];
     const done = await install(
       { ...s, home: dir },
@@ -896,19 +1044,30 @@ describe("install", () => {
         exec: async (cmd, args) => {
           ran.push([cmd, ...args]);
           if (args[0] === "bootout") throw new Error("not loaded");
+          return { stdout: args.includes("--version") ? `${VERSION}\n` : "" };
         },
       },
     );
     assert.equal(await readFile(done.file, "utf8"), done.body);
-    assert.equal(ran.length, 2);
+    assert.deepEqual(ran, [
+      [
+        "/usr/local/bin/npx",
+        "-y",
+        `@helixdb/foundry-agent-host@${VERSION}`,
+        "--version",
+      ],
+      ["launchctl", "bootout", "gui/501/com.helix-db.foundry-agent-host"],
+      ["launchctl", "bootstrap", "gui/501", done.file],
+    ]);
     await assert.rejects(
       install(
         { ...s, home: dir },
         {
           platform: "linux",
           uid: 1000,
-          exec: async () => {
-            throw new Error("no systemd");
+          exec: async (cmd) => {
+            if (cmd === "systemctl") throw new Error("no systemd");
+            return { stdout: VERSION };
           },
         },
       ),
@@ -916,10 +1075,50 @@ describe("install", () => {
     );
     const dry = await install(
       { ...s, home: join(dir, "dry") },
-      { platform: "linux", dryRun: true },
+      {
+        platform: "linux",
+        dryRun: true,
+        exec: async () => assert.fail("a dry run runs nothing"),
+      },
     );
     await assert.rejects(readdir(join(dir, "dry")), "a dry run writes nothing");
     assert.match(dry.body, /ExecStart=/);
+  });
+
+  it("writes no unit npx can't run", async () => {
+    for (const [exec, why] of [
+      [
+        async () => {
+          throw new Error("npm error 404 Not Found");
+        },
+        /npm error 404 Not Found/,
+      ],
+      [async () => ({ stdout: "0.0.1\n" }), /\(0\.0\.1\)/],
+      [async () => ({ stdout: "" }), /\(it said nothing\)/],
+    ] as const) {
+      const ran: string[] = [];
+      await assert.rejects(
+        install(
+          { ...s, home: join(dir, "bad") },
+          {
+            platform: "darwin",
+            uid: 501,
+            exec: async (cmd) => {
+              ran.push(cmd);
+              return exec();
+            },
+          },
+        ),
+        (e: Error) =>
+          why.test(e.message) &&
+          e.message.includes("so the service would never start") &&
+          e.message.includes(
+            `npm view @helixdb/foundry-agent-host@${VERSION} version`,
+          ),
+      );
+      assert.deepEqual(ran, ["/usr/local/bin/npx"], "nothing started");
+      await assert.rejects(readdir(join(dir, "bad")), "nothing written");
+    }
   });
 });
 
@@ -962,6 +1161,24 @@ describe("doctor", () => {
           "Signed in to a Claude max subscription as ada@example.com",
         ),
       ),
+    );
+
+    // A key in its environment bills an API account, not the plan.
+    checks = await doctor({
+      claude: FAKE_CLAUDE,
+      env: { ...env, ANTHROPIC_AUTH_TOKEN: "tok" },
+    });
+    assert.deepEqual(
+      checks.find(
+        (c) =>
+          c.what ===
+          "No API key in this environment outranks your Claude subscription",
+      ),
+      {
+        ok: false,
+        what: "No API key in this environment outranks your Claude subscription",
+        fix: keyWarning({ ANTHROPIC_AUTH_TOKEN: "tok" }),
+      },
     );
 
     env.FAKE_CLAUDE_SCENARIO = "no_account";

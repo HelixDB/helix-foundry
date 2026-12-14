@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -360,4 +361,95 @@ func TestAnOverlongTaskIDIsWaitedOn(t *testing.T) {
 	result := w.tool(toolFoundryAsk, args, nil)
 	assert.NotEqual(t, "task", result["resultType"])
 	assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
+}
+
+// JobWait bounds a client's wait for a generation, load or sync, never a question's or a
+// sign-in's: a local install's MCP waits on jobs longer while ask keeps its 25 s.
+func TestJobWaitBoundsOnlyTheJobsWaits(t *testing.T) {
+	cases := []struct {
+		tool string
+		args map[string]any
+		long bool
+	}{
+		{toolFoundryGetQuestion, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "question_id": "question-1"}, false},
+		{toolFoundryGetGeneration, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "generation_id": "generation-1", "wait": true}, true},
+		{toolFoundryGetLoad, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1", "wait": true}, true},
+		{toolFoundryGetSync, map[string]any{"workspace_id": "workspace-1", "connector_id": "connector-1", "sync_id": "sync-1", "wait": true}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.tool, func(t *testing.T) {
+			s := jobsService(newJobsBackend())
+			s.Wait, s.JobWait = 20*time.Millisecond, 400*time.Millisecond
+			w := newWire(t, s, jobsIdentity(), map[string]any{})
+			started := time.Now()
+			result := w.tool(c.tool, c.args, nil)
+			took := time.Since(started)
+			assert.NotEqual(t, "task", result["resultType"])
+			if !c.long {
+				assert.Less(t, took, 300*time.Millisecond, "a question waits Wait")
+				return
+			}
+			assert.GreaterOrEqual(t, took, 350*time.Millisecond, "a job waits JobWait")
+		})
+	}
+	t.Run("unset, a job waits Wait", func(t *testing.T) {
+		s := jobsService(newJobsBackend())
+		s.Wait = 20 * time.Millisecond
+		w := newWire(t, s, jobsIdentity(), map[string]any{})
+		started := time.Now()
+		w.tool(toolFoundryGetLoad, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1", "wait": true}, nil)
+		assert.Less(t, time.Since(started), 300*time.Millisecond)
+	})
+}
+
+// The get tools of a generation, load or sync say how long they wait, in their descriptions and
+// wait arguments: 25 s, hosted Helix's text, unless JobWait (or Wait) sets another bound.
+func TestJobToolsSayTheirWait(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		wait, jobWait time.Duration
+		says          string
+	}{
+		{"hosted", 0, 0, "25 s"},
+		{"a local MCP", 0, 50 * time.Second, "50 s"},
+		{"Wait alone", 40 * time.Second, 0, "40 s"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Service{FoundryURL: "https://foundry.example", Wait: c.wait, JobWait: c.jobWait}
+			listed, err := connect(t, s, everyTool()).ListTools(context.Background(), nil)
+			require.NoError(t, err)
+			said := map[string]bool{}
+			for _, tool := range listed.Tools {
+				if tool.Name != toolFoundryGetGeneration && tool.Name != toolFoundryGetLoad && tool.Name != toolFoundryGetSync {
+					continue
+				}
+				said[tool.Name] = true
+				assert.Contains(t, tool.Description, "With wait, waits up to "+c.says+" while it runs")
+				// A draft or a load runs for minutes: an agent starts it and checks once when asked,
+				// as the onboarding prompts say. A sync is followed until it ends.
+				if tool.Name == toolFoundryGetSync {
+					assert.Contains(t, tool.Description, "call again until it ends")
+				} else {
+					assert.NotContains(t, tool.Description, "call again until it ends")
+					assert.Contains(t, tool.Description, "gives its url and stops, and checks once, with wait, when asked")
+				}
+				raw, err := json.Marshal(tool.InputSchema)
+				require.NoError(t, err)
+				var schema struct {
+					Properties map[string]struct {
+						Description string `json:"description"`
+					} `json:"properties"`
+				}
+				require.NoError(t, json.Unmarshal(raw, &schema))
+				assert.True(t, strings.HasPrefix(schema.Properties["wait"].Description, "Wait up to "+c.says+" while it is "), schema.Properties["wait"].Description)
+				if tool.Name == toolFoundryGetSync {
+					assert.Contains(t, schema.Properties["wait"].Description, "call again until it ends")
+				} else {
+					assert.Contains(t, schema.Properties["wait"].Description, "check once when asked, and don't keep calling it until it ends")
+				}
+				assert.NotContains(t, tool.Description+string(raw), "local install")
+			}
+			assert.Len(t, said, 3, "the three job tools are listed")
+		})
+	}
 }

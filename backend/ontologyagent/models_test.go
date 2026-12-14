@@ -238,6 +238,40 @@ func TestTitleAndProbeResults(t *testing.T) {
 			}
 		}
 	})
+
+	// A lowered output bound on a pass, and the provider's words on a
+	// failure, trimmed but whole (ai.ReportOf cuts them once it checked them
+	// for the key); every detail the contract names is read.
+	t.Run("reads a lowered bound, the provider's words and each detail", func(t *testing.T) {
+		long := strings.Repeat("é", MaxProviderMessage+20)
+		raw := `{"checks":[` +
+			`{"role":"draft","outcome":{"passed":{"seconds":4,"reasoning":false,"max_output_tokens":16384}}},` +
+			`{"role":"ask","outcome":{"failed":{"failure":"auth","detail":"key_auth_disabled","provider_message":"  Key based authentication is disabled.  "}}},` +
+			`{"role":"extract","outcome":{"failed":{"failure":"unsupported","detail":"api_unsupported","provider_message":"` + long + `"}}},` +
+			`{"role":"verify","outcome":{"failed":{"failure":"rate_limited","detail":"tpm_too_low","provider_message":null}}},` +
+			`{"role":"title","outcome":{"passed":{"seconds":1,"reasoning":false,"max_output_tokens":null}}}],` + usage + `}`
+		if err := contracttest.Validate(t, probes, []byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeProbeResult([]byte(raw), ProbeRoles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := got.Checks
+		if c[0].MaxOutputTokens != 16384 || c[4].MaxOutputTokens != 0 || c[1].ProviderMessage != "Key based authentication is disabled." ||
+			c[1].Detail != ProbeKeyAuthDisabled || c[2].ProviderMessage != long || c[3].ProviderMessage != "" {
+			t.Fatalf("DecodeProbeResult = %+v", got)
+		}
+		for _, d := range []ProbeDetail{ProbeNetworkRestricted, ProbeOutputTooLarge, ProbeTPMTooLow, ProbeAPIUnsupported, ProbeKeyAuthDisabled} {
+			one := `{"checks":[{"role":"draft","outcome":{"failed":{"failure":"unsupported","detail":"` + string(d) + `"}}}],` + usage + `}`
+			if err := contracttest.Validate(t, probes, []byte(one)); err != nil {
+				t.Fatalf("%s: %v", d, err)
+			}
+			if got, err := DecodeProbeResult([]byte(one), []ProbeRole{ProbeDraft}); err != nil || got.Checks[0].Detail != d {
+				t.Fatalf("%s: DecodeProbeResult = %+v, %v", d, got, err)
+			}
+		}
+	})
 }
 
 // keyAgent records what each model call's metadata carried as its key.

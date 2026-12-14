@@ -145,6 +145,7 @@ var methods = map[string]check{
 	foundry("GetFoundryQuestion"):        checkOntology,
 	foundry("ListFoundryQuestionEvents"): checkOntology,
 	foundry("CancelFoundryQuestion"):     checkOntology,
+	foundry("RateFoundryQuestion"):       checkOntology,
 
 	foundry("SettleFoundryReview"):         checkWorkspace,
 	foundry("BatchSettleFoundryReviews"):   checkWorkspace,

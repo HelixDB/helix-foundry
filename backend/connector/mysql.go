@@ -125,7 +125,8 @@ WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, ORDINAL_POSITION`, []any{s.Database}, 
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
-	// Primary keys and same-database foreign keys; a reference into another database is dropped.
+	// Primary keys, and foreign keys in key order under their names; a
+	// reference into another database names it.
 	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_SCHEMA,
        REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
 FROM information_schema.KEY_COLUMN_USAGE
@@ -140,9 +141,33 @@ WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`, []
 		case !ok:
 		case constraint == "PRIMARY":
 			t.PrimaryKey = append(t.PrimaryKey, column)
-		case refTable.Valid && refSchema.String == s.Database:
-			t.ForeignKeys = append(t.ForeignKeys, ForeignKey{Column: column, ReferencedTable: refTable.String, ReferencedColumn: refColumn.String})
+		case refTable.Valid:
+			fk := ForeignKey{Constraint: constraint, Column: column, ReferencedTable: refTable.String, ReferencedColumn: refColumn.String}
+			if refSchema.String != s.Database {
+				fk.ReferencedSchema = refSchema.String
+			}
+			t.ForeignKeys = append(t.ForeignKeys, fk)
 		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	// Unique keys: every unique index but the primary key (a UNIQUE
+	// constraint is one). A part over an expression (no column) or a
+	// column's prefix (SUB_PART) is no column's value, so its key is left out.
+	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME, SUB_PART FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA=? AND NON_UNIQUE=0 AND INDEX_NAME<>'PRIMARY'
+ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, []any{s.Database}, func(r *sql.Rows) error {
+		var table, key string
+		var column sql.NullString
+		var prefix sql.NullInt64
+		if err := r.Scan(&table, &key, &column, &prefix); err != nil {
+			return err
+		}
+		if prefix.Valid {
+			column.String = ""
+		}
+		tables.unique(table, key, column.String)
 		return nil
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
