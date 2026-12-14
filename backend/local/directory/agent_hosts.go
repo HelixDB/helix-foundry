@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agent"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -166,8 +167,13 @@ func (s *Store) CreateAgentPairing(ctx context.Context) (string, time.Time, erro
 	}
 	now := time.Now().UTC()
 	expires := now.Add(PairingTTL)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO foundry_local_agent_pairings (code_hash, expires_at) VALUES (?, ?)`,
-		tokenHash(code), expires); err != nil {
+	if err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO foundry_local_agent_pairings (code_hash, expires_at) VALUES (?, ?)`,
+			tokenHash(code), expires); err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{})
+	}); err != nil {
 		return "", time.Time{}, err
 	}
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM foundry_local_agent_pairings WHERE expires_at < ?`, now.Add(-24*time.Hour))
@@ -176,7 +182,9 @@ func (s *Store) CreateAgentPairing(ctx context.Context) (string, time.Time, erro
 
 // PairAgentHost spends a pairing code on a new helper and returns it with its
 // hxh_ token. A code that is unknown, used or expired is ErrNotFound, and
-// pairs nothing.
+// pairs nothing. A helper runs Founder for every workspace of the install,
+// and its code names none, so the pairing is in each live workspace's audit
+// log.
 func (s *Store) PairAgentHost(ctx context.Context, code string, h agent.Host) (agent.Host, string, error) {
 	runtimes, err := runtimeSet(h.Runtimes)
 	switch {
@@ -205,15 +213,47 @@ func (s *Store) PairAgentHost(ctx context.Context, code string, h agent.Host) (a
 		}
 		// Not seen yet: pairing starts nothing, and the helper is online once
 		// it runs (its hello, or a claim).
-		_, err = tx.ExecContext(ctx, `INSERT INTO foundry_local_agent_hosts (id, name, token_hash, runtimes, version, platform, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)`, h.ID, strings.TrimSpace(h.Name), tokenHash(token), runtimes, h.Version, h.Platform, now)
-		return err
+		name := strings.TrimSpace(h.Name)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO foundry_local_agent_hosts (id, name, token_hash, runtimes, version, platform, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`, h.ID, name, tokenHash(token), runtimes, h.Version, h.Platform, now); err != nil {
+			return err
+		}
+		workspaces, err := liveWorkspaceIDs(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, workspaceID := range workspaces {
+			if err := store.AppendSystemAudit(ctx, tx, audit.Event{WorkspaceID: workspaceID, Action: audit.ActionAgentHostPaired,
+				Actor: audit.System{Worker: audit.WorkerAgentHosts}, Resource: audit.Resource{Type: audit.ResourceTypeAgentHost, ID: h.ID, Name: name}}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return agent.Host{}, "", err
 	}
 	paired, err := s.AgentHost(ctx, h.ID)
 	return paired, token, err
+}
+
+// liveWorkspaceIDs are the ids of the install's workspaces that are neither
+// deleted nor being deleted, read in tx.
+func liveWorkspaceIDs(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM workspaces WHERE status = ? AND deleted_at IS NULL ORDER BY id`, StatusActive)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var workspaceID string
+		if err := rows.Scan(&workspaceID); err != nil {
+			return nil, err
+		}
+		out = append(out, workspaceID)
+	}
+	return out, rows.Err()
 }
 
 // AgentHost returns a helper, revoked or not.
@@ -291,15 +331,25 @@ FROM foundry_local_agent_hosts WHERE revoked_at IS NULL ORDER BY created_at DESC
 }
 
 // RevokeAgentHost unpairs a helper and deletes its turns' tokens, so neither
-// its hxh_ nor any hxr_ it holds works again. Revoking it again returns it.
+// its hxh_ nor any hxr_ it holds works again. Revoking it again returns it;
+// a helper never paired is ErrNotFound.
 func (s *Store) RevokeAgentHost(ctx context.Context, id string) (agent.Host, error) {
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var name string
+		switch err := tx.QueryRowContext(ctx, `SELECT name FROM foundry_local_agent_hosts WHERE id=? FOR UPDATE`, id).Scan(&name); {
+		case errors.Is(err, sql.ErrNoRows):
+			return store.ErrNotFound
+		case err != nil:
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE foundry_local_agent_hosts SET revoked_at=? WHERE id=? AND revoked_at IS NULL`,
 			time.Now().UTC(), id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM foundry_local_agent_turn_tokens WHERE host_id=?`, id)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM foundry_local_agent_turn_tokens WHERE host_id=?`, id); err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{Name: name})
 	})
 	if err != nil {
 		return agent.Host{}, err

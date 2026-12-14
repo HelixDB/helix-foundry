@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
@@ -389,8 +390,10 @@ func (s *Store) SetRole(ctx context.Context, actorID, userID string, role Role, 
 		if err := checkChange(ctx, tx, actor, target, role, policy); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, string(role), userID)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, string(role), userID); err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{})
 	})
 	if err != nil {
 		return User{}, err
@@ -420,8 +423,10 @@ func (s *Store) RemoveMember(ctx context.Context, actorID, userID string, policy
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET removed_at = CURRENT_TIMESTAMP(6) WHERE id = ?`, userID); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM foundry_local_sessions WHERE user_id = ?`, userID)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM foundry_local_sessions WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{})
 	})
 }
 
@@ -466,14 +471,18 @@ func (s *Store) Invite(ctx context.Context, actorID, email string, role Role, po
 			if member.ID == actor.ID {
 				return errOwnRole
 			}
+			// The audit log keeps an invitation of a member as one of the
+			// member's id, by the email invited.
 			if member.Role == role {
-				return nil
+				return store.StageAudit(ctx, tx, audit.Ref{ID: member.ID, Name: email})
 			}
 			if err := checkChange(ctx, tx, actor, member, role, policy); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, string(role), member.ID)
-			return err
+			if _, err := tx.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, string(role), member.ID); err != nil {
+				return err
+			}
+			return store.StageAudit(ctx, tx, audit.Ref{ID: member.ID, Name: email})
 		case !errors.Is(err, store.ErrNotFound):
 			return fmt.Errorf("find member: %w", err)
 		}
@@ -485,9 +494,16 @@ func (s *Store) Invite(ctx context.Context, actorID, email string, role Role, po
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("find invitation: %w", err)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO foundry_local_invitations (id, email, role, created_by) VALUES (?, ?, ?, ?)
-ON DUPLICATE KEY UPDATE role = VALUES(role), created_by = VALUES(created_by)`, id.New(), email, string(role), actorID)
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO foundry_local_invitations (id, email, role, created_by) VALUES (?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE role = VALUES(role), created_by = VALUES(created_by)`, id.New(), email, string(role), actorID); err != nil {
+			return err
+		}
+		// Inviting again keeps the invitation's id.
+		var invitationID string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM foundry_local_invitations WHERE email = ?`, email).Scan(&invitationID); err != nil {
+			return fmt.Errorf("read invitation: %w", err)
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{ID: invitationID, Name: email})
 	})
 }
 
@@ -525,8 +541,8 @@ func (s *Store) RevokeInvitation(ctx context.Context, actorID, invitationID stri
 		if err != nil || actor.Role != RoleOwner && actor.Role != RoleAdmin {
 			return status.Error(codes.PermissionDenied, "only owners and admins manage members")
 		}
-		var role string
-		err = tx.QueryRowContext(ctx, `SELECT role FROM foundry_local_invitations WHERE id = ? FOR UPDATE`, invitationID).Scan(&role)
+		var role, email string
+		err = tx.QueryRowContext(ctx, `SELECT role, email FROM foundry_local_invitations WHERE id = ? FOR UPDATE`, invitationID).Scan(&role, &email)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return status.Error(codes.NotFound, "invitation not found")
@@ -535,7 +551,9 @@ func (s *Store) RevokeInvitation(ctx context.Context, actorID, invitationID stri
 		case Role(role) == RoleOwner && actor.Role != RoleOwner:
 			return errOwnerInvitation
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM foundry_local_invitations WHERE id = ?`, invitationID)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM foundry_local_invitations WHERE id = ?`, invitationID); err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{Name: email})
 	})
 }

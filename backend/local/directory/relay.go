@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -90,10 +91,12 @@ func (s *Store) LinkRelay(ctx context.Context, l RelayLink) error {
 		if _, err := tx.ExecContext(ctx, relayForget+` WHERE id=1 AND link_id<>?`, l.LinkID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `REPLACE INTO foundry_local_relay
+		if _, err := tx.ExecContext(ctx, `REPLACE INTO foundry_local_relay
   (id, hosted_origin, link_id, token_sealed, key_id, account_email, slack_approvals, linked_at, last_ok_at)
-VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL)`, l.HostedOrigin, l.LinkID, l.TokenSealed, l.KeyID, l.AccountEmail, l.SlackApprovals, time.Now().UTC())
-		return err
+VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL)`, l.HostedOrigin, l.LinkID, l.TokenSealed, l.KeyID, l.AccountEmail, l.SlackApprovals, time.Now().UTC()); err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{})
 	})
 }
 
@@ -163,7 +166,7 @@ func (s *Store) UnlinkRelay(ctx context.Context) (RelayLink, error) {
 				return err
 			}
 		}
-		return nil
+		return store.StageAudit(ctx, tx, audit.Ref{})
 	})
 	return out, err
 }
@@ -171,17 +174,28 @@ func (s *Store) UnlinkRelay(ctx context.Context) (RelayLink, error) {
 // SetRelaySlackApprovals turns approvals through Slack on or off;
 // store.ErrNotFound while unlinked.
 func (s *Store) SetRelaySlackApprovals(ctx context.Context, on bool) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE foundry_local_relay SET slack_approvals=? WHERE id=1`, on)
-	if err != nil {
-		return err
-	}
-	// MySQL counts a row whose value was already on as unaffected: tell it
-	// apart from no row.
-	if n, err := res.RowsAffected(); err != nil || n == 1 {
-		return err
-	}
-	_, err = s.RelayLink(ctx)
-	return err
+	return inTx(ctx, s.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE foundry_local_relay SET slack_approvals=? WHERE id=1`, on)
+		if err != nil {
+			return err
+		}
+		// MySQL counts a row whose value was already on as unaffected: tell it
+		// apart from no row.
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			var linked bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM foundry_local_relay WHERE id=1)`).Scan(&linked); err != nil {
+				return err
+			}
+			if !linked {
+				return store.ErrNotFound
+			}
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{})
+	})
 }
 
 // RelayOK records that Helix answered the link's claim now, if the link is
@@ -200,8 +214,13 @@ func (s *Store) StartRelayLink(ctx context.Context, stateHash string, verifierSe
 	}
 	now := time.Now().UTC()
 	expires := now.Add(RelayPendingTTL)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO foundry_local_relay_pending (state_hash, verifier_sealed, key_id, expires_at) VALUES (?, ?, ?, ?)`,
-		stateHash, verifierSealed, keyID, expires); err != nil {
+	if err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO foundry_local_relay_pending (state_hash, verifier_sealed, key_id, expires_at) VALUES (?, ?, ?, ?)`,
+			stateHash, verifierSealed, keyID, expires); err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{})
+	}); err != nil {
 		return time.Time{}, err
 	}
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM foundry_local_relay_pending WHERE expires_at < ?`, now.Add(-24*time.Hour))

@@ -104,6 +104,13 @@ func StageAudit(ctx context.Context, tx Executor, ref audit.Ref) error {
 	return stageAuditOn(ctx, tx, ref)
 }
 
+// AppendSystemAudit is appendSystemAudit for a local install's directory: it
+// writes a change the install made on its own (ev, with a System actor and
+// no id) on q, the change's transaction, under a new id.
+func AppendSystemAudit(ctx context.Context, q Executor, ev audit.Event) error {
+	return appendSystemAudit(ctx, q, ev)
+}
+
 // appendSystemAudit writes a worker's own change on q, the worker's
 // transaction, under a new id: ev has a System actor and no id.
 func appendSystemAudit(ctx context.Context, q Executor, ev audit.Event) error {

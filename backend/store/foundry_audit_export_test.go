@@ -16,11 +16,6 @@ func StageAuditIn(ctx context.Context, st Store, ref audit.Ref) error {
 	return st.(*mysqlDB).stageAudit(ctx, ref)
 }
 
-// AppendSystemAudit is appendSystemAudit.
-func AppendSystemAudit(ctx context.Context, q Executor, ev audit.Event) error {
-	return appendSystemAudit(ctx, q, ev)
-}
-
 // AuditReadSQL is q's plan as statements, for the tests that explain them:
 // the index it is forced onto, the window's read, and the page's above
 // floor.
