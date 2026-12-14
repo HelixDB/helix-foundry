@@ -85,8 +85,9 @@ var (
 var klaviyoPageCap = 1000
 
 // klaviyoKeyRE is a private API key: pk_ and its secret. Klaviyo publishes
-// no length.
-var klaviyoKeyRE = regexp.MustCompile(`^pk_[0-9A-Za-z]{16,64}$`)
+// no format; keys made in 2026 are the account's public key, an
+// underscore and 34 hex digits (pk_AbC123_0f…).
+var klaviyoKeyRE = regexp.MustCompile(`^pk_[0-9A-Za-z_]{16,64}$`)
 
 // klaviyoIDRE is a metric's or a segment's id.
 var klaviyoIDRE = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)

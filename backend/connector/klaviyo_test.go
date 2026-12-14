@@ -346,6 +346,11 @@ func TestKlaviyoPrepare(t *testing.T) {
 			t.Fatalf("settings = %s, want %s", got, want)
 		}
 	})
+	t.Run("takes a key as Klaviyo makes them: the public key, then 34 hex digits", func(t *testing.T) {
+		if _, err := k.Prepare(Source{Secret: "pk_AbC123_" + strings.Repeat("0f", 17), Settings: json.RawMessage(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("keeps a history start and predictive analytics", func(t *testing.T) {
 		got, err := k.Prepare(klaviyoSource(`{"history_start":"2022-06-01","predictive_analytics":true}`))
 		if err != nil || string(got) != `{"history_start":"2022-06-01","predictive_analytics":true}` {
