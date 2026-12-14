@@ -1305,6 +1305,41 @@ func TestConvexConnectorConfig(t *testing.T) {
 	}
 }
 
+// A Klaviyo connector stores its history start, metrics, segments and
+// whether it reads predictive analytics, trimmed and sorted, and never its
+// key; with no history start it stores the day two years back.
+func TestKlaviyoConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real key.
+	key := "pk_" + strings.Repeat("Test0", 5)
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{
+		Klaviyo: &foundryv1.KlaviyoConnectorConfig{ApiKey: " " + key + "\n", HistoryStart: "2022-06-01", EventMetricIds: []string{"MB", " MA "},
+			SegmentIds: []string{"S1"}, ConversionMetricId: "MA", PredictiveAnalytics: true}}})
+	if err != nil || kind.Name() != "klaviyo" || kind.DisplayName() != "Klaviyo" || secretless || src.Secret != key {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"history_start":"2022-06-01","event_metric_ids":["MA","MB"],"segment_ids":["S1"],"conversion_metric_id":"MA","predictive_analytics":true}` ||
+		kind.Hint(src.Secret) != "pk…est0" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("klaviyo", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{Klaviyo: &foundryv1.KlaviyoConnectorConfig{
+		HistoryStart: "2022-06-01", EventMetricIds: []string{"MA", "MB"}, SegmentIds: []string{"S1"}, ConversionMetricId: "MA", PredictiveAnalytics: true}}}
+	if err != nil || !proto.Equal(got, want) || got.GetKlaviyo().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	_, src, _, _ = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{
+		Klaviyo: &foundryv1.KlaviyoConnectorConfig{ApiKey: key}}})
+	if settings, err := kind.Prepare(src); err != nil ||
+		string(settings) != `{"history_start":"`+time.Now().UTC().AddDate(-2, 0, 0).Format(time.DateOnly)+`"}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	if _, err := configToProto("klaviyo", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.
