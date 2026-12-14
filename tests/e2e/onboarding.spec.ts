@@ -16,13 +16,13 @@ import {
 
 // Onboarding on the user's own data: Get started's two cards (Set up here
 // first, then Set up with your agent) and the sample company's link under
-// them; the one
-// new-ontology wizard's Your company step (the domain from the user's email,
-// Research, its questions with guesses and chips, what it says when the site
-// can't be read or the research fails, Skip); the goal drafted from the
-// answers and the chosen data; the review's derived name and Advanced (name
-// and database); a first draft that is always made current and loaded; and
-// the 50-table cap said with its numbers next to Continue and Generate.
+// them; the one new-ontology wizard's Your company step (the domain from the
+// user's email, Research, its questions with guesses and chips, what it says
+// when the site can't be read or the research fails, Skip); the goal drafted
+// from the answers and the chosen data; the review's derived name and
+// Advanced (name and database); a first draft that is always made current
+// and loaded; and the 50-table cap said with its numbers next to Continue
+// and Generate.
 
 const RESEARCH = /\/foundry\/company-research$/,
   DRAFT = /\/foundry\/company-research\/[^/]+:draft-goal$/;
