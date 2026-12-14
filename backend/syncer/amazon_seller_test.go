@@ -1,0 +1,303 @@
+package syncer
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Built at runtime, so no scanner takes the fixtures for real credentials.
+var (
+	amazonClientID = "amzn1.application-oa2-client." + "fake0000"
+	amazonSecret   = "amzn1.oa2-cs.v1." + "fake-secret-0000"
+	amazonToken    = "Atzr|" + "fake-refresh-token-0000"
+)
+
+const amazonDE = "A1PA6795UKMFR9"
+
+// amazonSeller is a seller in Amazon.de a test edits between syncs: its
+// orders by id (each last updated at its time), and the reports and
+// queries it was asked for.
+type amazonSeller struct {
+	mu      sync.Mutex
+	orders  map[string]time.Time
+	reports []string
+	queries int
+}
+
+func (s *amazonSeller) serve(t *testing.T) string {
+	t.Helper()
+	var server *httptest.Server
+	answer := func(w http.ResponseWriter, body any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		q, p := r.URL.Query(), r.URL.Path
+		// The token endpoint and presigned documents take no access token.
+		if p != "/auth/o2/token" && !strings.HasPrefix(p, "/files/") && r.Header.Get("X-Amz-Access-Token") != "Atza|access" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		day := time.Now().UTC().AddDate(0, 0, -2)
+		switch {
+		case p == "/auth/o2/token":
+			if r.FormValue("refresh_token") != amazonToken || r.FormValue("client_secret") != amazonSecret {
+				w.WriteHeader(http.StatusBadRequest)
+				answer(w, map[string]any{"error": "invalid_grant"})
+				return
+			}
+			answer(w, map[string]any{"access_token": "Atza|access", "expires_in": 3600})
+		case p == "/sellers/v1/marketplaceParticipations":
+			answer(w, map[string]any{"payload": []any{map[string]any{
+				"marketplace":   map[string]any{"id": amazonDE, "name": "Amazon.de", "countryCode": "DE", "defaultCurrencyCode": "EUR", "domainName": "www.amazon.de"},
+				"participation": map[string]any{"isParticipating": true}}}})
+		case p == "/reports/2021-06-30/reports" && r.Method == http.MethodGet:
+			answer(w, map[string]any{"reports": []any{}})
+		case p == "/reports/2021-06-30/reports":
+			var body struct {
+				ReportType string `json:"reportType"`
+				Start      string `json:"dataStartTime"`
+				End        string `json:"dataEndTime"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			s.reports = append(s.reports, body.ReportType+"|"+body.Start+"|"+body.End)
+			w.WriteHeader(http.StatusAccepted)
+			answer(w, map[string]any{"reportId": strconv.Itoa(len(s.reports))})
+		case strings.HasPrefix(p, "/reports/2021-06-30/reports/"):
+			answer(w, map[string]any{"processingStatus": "DONE", "reportDocumentId": strings.TrimPrefix(p, "/reports/2021-06-30/reports/")})
+		case strings.HasPrefix(p, "/reports/2021-06-30/documents/"):
+			answer(w, map[string]any{"url": server.URL + "/files/" + strings.TrimPrefix(p, "/reports/2021-06-30/documents/")})
+		case strings.HasPrefix(p, "/files/q"):
+			_, _ = fmt.Fprintf(w, `{"startDate":%q,"metrics":[{"groupByKey":{"marketplaceId":%q,"asin":"B0001"},"metrics":{"traffic":{"sessions":{"value":4}}}}]}`+"\n",
+				day.Format(time.DateOnly), amazonDE)
+		case strings.HasPrefix(p, "/files/"):
+			n, _ := strconv.Atoi(strings.TrimPrefix(p, "/files/"))
+			_, _ = w.Write([]byte(s.report(s.reports[n-1])))
+		case p == "/finances/2024-06-19/transactions":
+			var list []any
+			if after, _ := time.Parse(time.RFC3339, q.Get("postedAfter")); after.Before(day) {
+				list = append(list, map[string]any{"transactionId": "tx-1", "postedDate": day.Format(time.RFC3339),
+					"totalAmount": map[string]any{"currencyAmount": 10, "currencyCode": "EUR"}, "marketplaceDetails": map[string]any{"marketplaceId": amazonDE}})
+			}
+			answer(w, map[string]any{"payload": map[string]any{"transactions": list}})
+		case p == "/finances/v0/financialEventGroups":
+			answer(w, map[string]any{"payload": map[string]any{"FinancialEventGroupList": []any{}}})
+		case p == "/fba/inventory/v1/summaries":
+			answer(w, map[string]any{"payload": map[string]any{"inventorySummaries": []any{map[string]any{"sellerSku": "SKU-1", "asin": "B0001", "totalQuantity": 3}}}})
+		case p == "/catalog/2022-04-01/items":
+			var items []any
+			if q.Get("identifiers") != "" {
+				items = append(items, map[string]any{"asin": "B0001", "summaries": []any{map[string]any{"marketplaceId": amazonDE, "itemName": "Widget"}}})
+			}
+			answer(w, map[string]any{"items": items})
+		case p == "/dataKiosk/2023-11-15/queries" && r.Method == http.MethodGet:
+			answer(w, map[string]any{"queries": []any{}})
+		case p == "/dataKiosk/2023-11-15/queries":
+			s.queries++
+			w.WriteHeader(http.StatusAccepted)
+			answer(w, map[string]any{"queryId": "q" + strconv.Itoa(s.queries)})
+		case strings.HasPrefix(p, "/dataKiosk/2023-11-15/queries/"):
+			answer(w, map[string]any{"processingStatus": "DONE", "dataDocumentId": strings.TrimPrefix(p, "/dataKiosk/2023-11-15/queries/")})
+		case strings.HasPrefix(p, "/dataKiosk/2023-11-15/documents/"):
+			answer(w, map[string]any{"documentUrl": server.URL + "/files/" + strings.TrimPrefix(p, "/dataKiosk/2023-11-15/documents/")})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+// report is a requested report's flat file.
+func (s *amazonSeller) report(asked string) string {
+	parts := strings.Split(asked, "|")
+	start, _ := time.Parse(time.RFC3339, parts[1])
+	end, _ := time.Parse(time.RFC3339, parts[2])
+	switch parts[0] {
+	case "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL", "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_LAST_UPDATE_GENERAL":
+		out := "amazon-order-id\torder-item-id\tpurchase-date\tlast-updated-date\tsales-channel\tship-city\tship-state\n"
+		for _, id := range slices.Sorted(maps.Keys(s.orders)) {
+			if at := s.orders[id]; !at.Before(start) && !at.After(end) {
+				out += fmt.Sprintf("%s\t1\t%s\t%s\tAmazon.de\tBerlin\tBE\n", id, at.Format(time.RFC3339), at.Format(time.RFC3339))
+			}
+		}
+		return out
+	case "GET_MERCHANT_LISTINGS_ALL_DATA":
+		return "seller-sku\tasin1\nSKU-1\tB0001\n"
+	}
+	return "order-id\n"
+}
+
+// took are the report types asked for since the last call, sorted.
+func (s *amazonSeller) took() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var types []string
+	for _, r := range s.reports {
+		types = append(types, strings.Split(r, "|")[0])
+	}
+	s.reports = s.reports[:0:0]
+	slices.Sort(types)
+	return types
+}
+
+func amazonSellerFixture(t *testing.T, code, api, lwa, settings, clientSecret, refreshToken string) fixture {
+	t.Helper()
+	f := newFixture(t, "http://unused", "amazon_seller", settings, plan{code: code})
+	endpoints := connector.DefaultEndpoints()
+	endpoints.AmazonSeller, endpoints.AmazonLWA = cmp.Or(api, endpoints.AmazonSeller), cmp.Or(lwa, endpoints.AmazonLWA)
+	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: api != ""}, connector.S3Options{}, connector.EventsOptions{})
+	conn := f.store.connectors["conn-1"]
+	var err error
+	secret := []byte(connector.AmazonSellerSecret(clientSecret, refreshToken))
+	if conn.SecretCiphertext, conn.SecretKeyID, err = f.syncer.Keys.Seal(secret, connector.SecretContext("conn-1")); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+var amazonSellerTables = []string{"catalog_items", "fba_inventory", "fba_returns", "financial_event_groups", "listings", "marketplaces",
+	"merchant_returns", "order_items", "sales_traffic_asin_daily", "sales_traffic_daily", "settlement_lines", "transactions"}
+
+// TestAmazonSellerSyncs runs Amazon Seller Central through the syncer on
+// each plan. Free reads every table in full on every sync. Pro reads them
+// in full first, then follows the orders Amazon updated since by a change
+// read: an order bought since joins and the others stay, without a report
+// of the whole history.
+func TestAmazonSellerSyncs(t *testing.T) {
+	now := time.Now().UTC()
+	settings := `{"region":"eu","client_id":"` + amazonClientID + `","history_start":"` + now.AddDate(0, 0, -10).Format(time.DateOnly) + `"}`
+	t.Run("free reads every table in full on every sync", func(t *testing.T) {
+		seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}}
+		api := seller.serve(t)
+		f := amazonSellerFixture(t, "free", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken)
+		for _, id := range []string{"sync-1", "sync-2"} {
+			res := f.run(t, id)
+			if res.Mode != model.ConnectorSyncFull || !slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), amazonSellerTables) {
+				t.Fatalf("%s: mode = %s, tables = %v", id, res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+			}
+			if got := seller.took(); len(got) != 5 {
+				t.Fatalf("%s: reports = %v", id, got)
+			}
+		}
+		rows := f.snapshotRows(t, "order_items")
+		if len(rows) != 1 || !strings.Contains(rows[0], `"marketplace_id":"`+amazonDE+`"`) || strings.Contains(rows[0], "Berlin") {
+			t.Fatalf("orders = %v", rows)
+		}
+		if rows := f.snapshotRows(t, "sales_traffic_asin_daily"); len(rows) != 1 || !strings.Contains(rows[0], `"sessions":4`) {
+			t.Fatalf("sales and traffic = %v", rows)
+		}
+		if rows := f.snapshotRows(t, "catalog_items"); len(rows) != 1 || !strings.Contains(rows[0], `"item_name":"Widget"`) {
+			t.Fatalf("catalog = %v", rows)
+		}
+	})
+
+	t.Run("pro follows the orders Amazon updated between full reads", func(t *testing.T) {
+		seller := &amazonSeller{orders: map[string]time.Time{"303-1": now.AddDate(0, 0, -3)}}
+		api := seller.serve(t)
+		f := amazonSellerFixture(t, "pro", api, api+"/auth/o2/token", settings, amazonSecret, amazonToken)
+		if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || len(f.store.tables) != len(amazonSellerTables) ||
+			f.store.connectors["conn-1"].ChangeCursor == nil {
+			t.Fatalf("mode = %s, tables = %v", res.Mode, slices.Sorted(maps.Keys(f.store.tables)))
+		}
+		seller.took()
+
+		seller.mu.Lock()
+		seller.orders["303-2"] = time.Now().UTC().Add(-connector.ChangeOverlap - time.Minute)
+		seller.mu.Unlock()
+		res := f.run(t, "sync-2")
+		if res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("mode = %s", res.Mode)
+		}
+		if got := seller.took(); !slices.Equal(got, []string{"GET_FLAT_FILE_ALL_ORDERS_DATA_BY_LAST_UPDATE_GENERAL"}) {
+			t.Fatalf("reports = %v; want only the orders updated since", got)
+		}
+		rows := f.snapshotRows(t, "order_items")
+		if len(rows) != 2 || !strings.Contains(rows[0], `"amazon_order_id":"303-1"`) || !strings.Contains(rows[1], `"amazon_order_id":"303-2"`) {
+			t.Fatalf("orders = %v", rows)
+		}
+		if !slices.Contains(res.Changed, "order_items") {
+			t.Fatalf("changed = %v", res.Changed)
+		}
+	})
+
+	t.Run("a revoked refresh token fails for good, without the token", func(t *testing.T) {
+		seller := &amazonSeller{orders: map[string]time.Time{}}
+		api := seller.serve(t)
+		f := amazonSellerFixture(t, "free", api, api+"/auth/o2/token", settings, amazonSecret, "Atzr|"+"revoked-0000")
+		_, err := f.syncer.Run(context.Background(), f.sync)
+		var auth *connector.AuthError
+		if fl := failure(t, err); !fl.Permanent || !strings.HasPrefix(fl.Message, "Amazon rejected the refresh token") ||
+			!errors.As(err, &auth) || strings.Contains(err.Error(), "revoked-0000") {
+			t.Fatalf("failure = %+v", fl)
+		}
+	})
+}
+
+// TestAmazonSellerLiveSyncs runs the real seller of
+// FOUNDRY_LIVE_AMAZON_SELLER (connector's TestAmazonSellerLive says its
+// JSON) through the syncer on Pro: a full read stores every table the
+// app's roles read, with at least the seeded rows, then a change read
+// follows it. It only reads.
+func TestAmazonSellerLiveSyncs(t *testing.T) {
+	raw := os.Getenv("FOUNDRY_LIVE_AMAZON_SELLER")
+	if raw == "" {
+		t.Skip("FOUNDRY_LIVE_AMAZON_SELLER is not set")
+	}
+	var account struct {
+		ClientID       string         `json:"client_id"`
+		ClientSecret   string         `json:"client_secret"`
+		RefreshToken   string         `json:"refresh_token"`
+		Region         string         `json:"region"`
+		MarketplaceIDs []string       `json:"marketplace_ids"`
+		Seeded         map[string]int `json:"seeded"`
+	}
+	if err := json.Unmarshal([]byte(raw), &account); err != nil || account.RefreshToken == "" {
+		t.Fatalf("FOUNDRY_LIVE_AMAZON_SELLER: %v", err)
+	}
+	settings, _ := json.Marshal(connector.AmazonSellerSettings{Region: account.Region, MarketplaceIDs: account.MarketplaceIDs,
+		ClientID: account.ClientID, HistoryStart: time.Now().UTC().AddDate(0, 0, -60).Format(time.DateOnly)})
+	f := amazonSellerFixture(t, "pro", "", "", string(settings), account.ClientSecret, account.RefreshToken)
+	f.syncer.MaxRows, f.syncer.MaxBytes = 1_000_000, 1<<30
+	res := f.run(t, "sync-1")
+	if res.Mode != model.ConnectorSyncFull || f.store.connectors["conn-1"].ChangeCursor == nil {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	for table, least := range account.Seeded {
+		if rows := f.snapshotRows(t, table); len(rows) < least {
+			t.Errorf("%s: %d rows stored, want at least %d", table, len(rows), least)
+		}
+	}
+	for _, table := range slices.Sorted(maps.Keys(f.store.tables)) {
+		rows := f.snapshotRows(t, table)
+		t.Logf("%s: %d rows", table, len(rows))
+		for _, row := range rows {
+			if bytes.Contains([]byte(row), []byte(`"ship_city"`)) || bytes.Contains([]byte(row), []byte(`"ship_postal_code"`)) {
+				t.Fatalf("%s holds a buyer's city or postal code", table)
+			}
+		}
+	}
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("second sync mode = %s", res.Mode)
+	}
+}
