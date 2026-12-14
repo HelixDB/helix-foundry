@@ -21,6 +21,7 @@ import { canManage, useWorkspace } from "../../ui";
 import { AccessTab } from "./access";
 import { AiTab } from "./ai";
 import { AppearanceTab } from "./appearance";
+import { AuditTab } from "./audit";
 import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { publicLinks } from "../dashboards/public-links";
@@ -93,6 +94,8 @@ const tabs: { id: Tab; label: string }[] = [
   // How Foundry looks in this browser: every role's, in every build.
   { id: "appearance", label: "Appearance" },
   { id: "ai", label: "AI models" },
+  // Who changed what: owners' and admins', in every build.
+  { id: "audit", label: "Audit log" },
   // A local build has no team, access, billing or People enrichment (its
   // lookups are a hosted service's). Its Slack goes through Helix's relay. A
   // team build has its people, managed here, and nothing else of Helix's.
@@ -117,10 +120,12 @@ const tabs: { id: Tab; label: string }[] = [
 function SettingsPage({ tab }: { tab: Tab }) {
   const { name, role } = useWorkspace(),
     navigate = useNavigate();
-  // Access and Connected apps are owners' and admins'.
+  // Access, Connected apps and the audit log are owners' and admins'.
   const shown = tabs.filter(
     (t) =>
-      (t.id !== "access" && t.id !== "apps") || canManage(role) || tab === t.id,
+      (t.id !== "access" && t.id !== "apps" && t.id !== "audit") ||
+      canManage(role) ||
+      tab === t.id,
   );
   return (
     <Page>
@@ -164,6 +169,8 @@ function SettingsPage({ tab }: { tab: Tab }) {
           )
         ) : tab === "access" ? (
           <AccessTab />
+        ) : tab === "audit" ? (
+          <AuditTab />
         ) : tab === "apps" ? (
           <PartnerAppsTab />
         ) : tab === "billing" ? (
@@ -178,12 +185,13 @@ function SettingsPage({ tab }: { tab: Tab }) {
   );
 }
 
-// /settings, /settings/appearance, /settings/ai, /settings/members,
+// /settings, /settings/appearance, /settings/ai, /settings/audit (every
+// build), /settings/members,
 // /settings/access, /settings/apps where the build offers connected apps,
 // /settings/billing (where Stripe Checkout returns) and
 // /settings/enrichment, and /settings/sharing where the build has public
-// dashboard links; only /settings, /settings/appearance and /settings/ai in
-// a local build, and those with /settings/members in a team build.
+// dashboard links; only /settings, /settings/appearance, /settings/ai and
+// /settings/audit in a local build, and those with /settings/members in a team build.
 // /settings/slack, where Helix sends a local install back from linking it
 // (the relay's redirect, which hosted Helix checks) and Slack's install
 // returns without a return path, is Founder in Slack's page, /data/slack.
@@ -193,6 +201,7 @@ export function SettingsRoutes() {
       <Route index element={<SettingsPage tab="general" />} />
       <Route path="appearance" element={<SettingsPage tab="appearance" />} />
       <Route path="ai" element={<SettingsPage tab="ai" />} />
+      <Route path="audit" element={<SettingsPage tab="audit" />} />
       {TEAM && (
         <Route path="members" element={<SettingsPage tab="members" />} />
       )}
