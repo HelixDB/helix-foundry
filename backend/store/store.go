@@ -366,6 +366,9 @@ type ReadStore interface {
 	GetSharedFoundryDashboard(ctx context.Context, tokenSHA256 string) (*model.FoundryDashboardShare, error)
 	GetFoundryDashboardSettings(ctx context.Context, workspaceID string) (model.FoundryDashboardSettings, error)
 
+	// How the workspace's answers read (foundry_answer_settings.go)
+	GetFoundryAnswerSettings(ctx context.Context, workspaceID string) (model.FoundryAnswerSettings, error)
+
 	// Automations and their runs (foundry_automations.go)
 	GetFoundryAutomation(ctx context.Context, workspaceID, id string) (*model.FoundryAutomation, error)
 	GetFoundryAutomationByClientToken(ctx context.Context, workspaceID, ownerUserID, clientToken string) (*model.FoundryAutomation, error)
@@ -780,6 +783,10 @@ type Store interface {
 		*model.FoundryDashboardShare, error)
 	UnpublishFoundryDashboard(ctx context.Context, workspaceID, id string) error
 	SetFoundryDashboardSettings(ctx context.Context, workspaceID, userID string, publicLinks bool) error
+
+	// How the workspace's answers read: an owner's or admin's change
+	// (foundry_answer_settings.go)
+	SetFoundryAnswerSettings(ctx context.Context, settings model.FoundryAnswerSettings) error
 
 	// Automations: people's edits, approvals and runs by hand, and the
 	// foundry-automation-worker's fires and runs (foundry_automations.go)
