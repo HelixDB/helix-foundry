@@ -308,6 +308,10 @@
     "area": "settings"
   },
   {
+    "key": "answer_settings_updated",
+    "area": "settings"
+  },
+  {
     "key": "access_grants_set",
     "area": "access"
   },
@@ -353,6 +357,18 @@
   },
   {
     "key": "slack_access_set",
+    "area": "slack"
+  },
+  {
+    "key": "slack_user_search_started",
+    "area": "slack"
+  },
+  {
+    "key": "slack_user_search_connected",
+    "area": "slack"
+  },
+  {
+    "key": "slack_user_search_disconnected",
     "area": "slack"
   },
   {

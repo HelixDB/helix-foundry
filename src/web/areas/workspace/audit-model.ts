@@ -464,6 +464,10 @@ export const ACTION_LABELS: Record<
     label: "Changed AI models",
     area: "FOUNDRY_AUDIT_AREA_SETTINGS",
   },
+  FOUNDRY_AUDIT_ACTION_ANSWER_SETTINGS_UPDATED: {
+    label: "Changed how answers read",
+    area: "FOUNDRY_AUDIT_AREA_SETTINGS",
+  },
   FOUNDRY_AUDIT_ACTION_ACCESS_GRANTS_SET: {
     label: "Changed source grants",
     area: "FOUNDRY_AUDIT_AREA_ACCESS",
@@ -510,6 +514,18 @@ export const ACTION_LABELS: Record<
   },
   FOUNDRY_AUDIT_ACTION_SLACK_ACCESS_SET: {
     label: "Changed a Slack account’s access",
+    area: "FOUNDRY_AUDIT_AREA_SLACK",
+  },
+  FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_STARTED: {
+    label: "Started connecting Slack search",
+    area: "FOUNDRY_AUDIT_AREA_SLACK",
+  },
+  FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_CONNECTED: {
+    label: "Connected Slack search",
+    area: "FOUNDRY_AUDIT_AREA_SLACK",
+  },
+  FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_DISCONNECTED: {
+    label: "Disconnected Slack search",
     area: "FOUNDRY_AUDIT_AREA_SLACK",
   },
   FOUNDRY_AUDIT_ACTION_RELAY_LINK_STARTED: {

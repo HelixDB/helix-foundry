@@ -716,8 +716,8 @@ func (s *mysqlDB) AllowFoundrySlackUser(ctx context.Context, installID, slackUse
 //   - a Slack user with no link is linked to t.UserID in full, and their
 //     access request dropped.
 //
-// The token replaces the member's earlier one. It returns the token as
-// stored.
+// The token replaces the member's earlier one. The call's audit event is
+// staged with it, naming the Slack user. It returns the token as stored.
 func (s *mysqlDB) ConnectFoundrySlackUser(ctx context.Context, workspaceID string, t *model.SlackUserToken) (*model.SlackUserToken, error) {
 	if err := t.Validate(); err != nil {
 		return nil, err
@@ -772,6 +772,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{t.InstallID, t.SlackUserID, t.UserID, t.Sla
 				return err
 			}
 		}
+		if err := tx.stageAudit(ctx, audit.Ref{ID: t.SlackUserID}); err != nil {
+			return err
+		}
 		out, err = tx.GetFoundrySlackUserToken(ctx, t.InstallID, t.UserID)
 		return err
 	})
@@ -817,10 +820,17 @@ func scanFoundrySlackUserToken(scanner rowScanner) (*model.SlackUserToken, error
 // keeping its link: only while the row still holds that very token (its
 // install, Foundry user, Slack user, key and sealed bytes, which a new
 // sign-in's seal never repeats), so a sign-in that replaced it meanwhile
-// stays. ErrNotFound when it is gone or was replaced.
+// stays. ErrNotFound when it is gone or was replaced. The call's audit
+// event, if it has one (a person disconnecting their Slack search), is
+// staged with the delete, naming the Slack user.
 func (s *mysqlDB) DeleteFoundrySlackUserToken(ctx context.Context, t *model.SlackUserToken) error {
-	return execOrNotFound(ctx, s.db, `DELETE FROM foundry_slack_user_tokens
-WHERE install_id=? AND user_id=? AND slack_user_id=? AND key_id=? AND token_sealed=?`, t.InstallID, t.UserID, t.SlackUserID, t.Token.KeyID, t.Token.Sealed)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_slack_user_tokens
+WHERE install_id=? AND user_id=? AND slack_user_id=? AND key_id=? AND token_sealed=?`, t.InstallID, t.UserID, t.SlackUserID, t.Token.KeyID, t.Token.Sealed); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{ID: t.SlackUserID})
+	})
 }
 
 // DeleteFoundrySlackUserTokens deletes the user tokens of the install's

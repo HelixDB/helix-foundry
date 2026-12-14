@@ -94,6 +94,7 @@ const (
 	ActionAutomationRunCancelled
 	ActionEnrichmentUpdated
 	ActionAISettingsUpdated
+	ActionAnswerSettingsUpdated
 	ActionAccessGrantsSet
 	ActionMemberRestrictionSet
 	ActionTeamCreated
@@ -106,6 +107,9 @@ const (
 	ActionSlackLinkCreated
 	ActionSlackLinkDeleted
 	ActionSlackAccessSet
+	ActionSlackUserSearchStarted
+	ActionSlackUserSearchConnected
+	ActionSlackUserSearchDisconnected
 	ActionRelayLinkStarted
 	ActionRelayLinked
 	ActionRelayUpdated
@@ -227,6 +231,7 @@ var actionSpecs = [...]actionSpec{
 	ActionAutomationRunCancelled:      {"automation_run_cancelled", AreaAutomations, false, "Cancelled an automation run"},
 	ActionEnrichmentUpdated:           {"enrichment_updated", AreaSettings, false, "Changed People enrichment"},
 	ActionAISettingsUpdated:           {"ai_settings_updated", AreaSettings, false, "Changed AI models"},
+	ActionAnswerSettingsUpdated:       {"answer_settings_updated", AreaSettings, false, "Changed how answers read"},
 	ActionAccessGrantsSet:             {"access_grants_set", AreaAccess, false, "Changed source grants"},
 	ActionMemberRestrictionSet:        {"member_restriction_set", AreaAccess, false, "Changed a member's restriction"},
 	ActionTeamCreated:                 {"team_created", AreaAccess, false, "Created a team"},
@@ -239,6 +244,9 @@ var actionSpecs = [...]actionSpec{
 	ActionSlackLinkCreated:            {"slack_link_created", AreaSlack, false, "Linked a Slack account"},
 	ActionSlackLinkDeleted:            {"slack_link_deleted", AreaSlack, false, "Unlinked a Slack account"},
 	ActionSlackAccessSet:              {"slack_access_set", AreaSlack, false, "Changed a Slack account's access"},
+	ActionSlackUserSearchStarted:      {"slack_user_search_started", AreaSlack, false, "Started connecting Slack search"},
+	ActionSlackUserSearchConnected:    {"slack_user_search_connected", AreaSlack, false, "Connected Slack search"},
+	ActionSlackUserSearchDisconnected: {"slack_user_search_disconnected", AreaSlack, false, "Disconnected Slack search"},
 	ActionRelayLinkStarted:            {"relay_link_started", AreaSlack, false, "Started linking Slack through Helix"},
 	ActionRelayLinked:                 {"relay_linked", AreaSlack, false, "Linked Slack through Helix"},
 	ActionRelayUpdated:                {"relay_updated", AreaSlack, false, "Changed the Slack relay"},

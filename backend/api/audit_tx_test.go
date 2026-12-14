@@ -201,6 +201,13 @@ func (f *securityState) slackInstall() *foundrymodel.SlackInstall {
 		Scopes: []string{"chat:write"}, InstalledByUserID: auditTxUser, InstalledBySlackUserID: "UADA"}
 }
 
+// userToken is the person's Slack user token for search, as a sign-in
+// keeps it.
+func (f *securityState) userToken() *foundrymodel.SlackUserToken {
+	return &foundrymodel.SlackUserToken{InstallID: f.install, SlackUserID: f.slackUser, UserID: auditTxUser, SlackName: "Ada",
+		Token: foundrymodel.SlackSealedToken{Sealed: []byte("xoxp"), KeyID: "k1"}, Scopes: []string{"search:read.public"}}
+}
+
 func (f *securityState) dashboard() *foundrymodel.FoundryDashboard {
 	token := "create-" + f.other
 	return &foundrymodel.FoundryDashboard{ID: f.other, WorkspaceID: f.ws, Name: "Revenue", Spec: json.RawMessage(`{"v":1,"tiles":[],"layout":{"rows":[]}}`),
@@ -577,6 +584,39 @@ func securityFixtures() []securityFixture {
 				return st.DeleteFoundrySlackLink(ctx, f.install, f.slackUser)
 			},
 			changed: exists(`SELECT COUNT(*) = 0 FROM foundry_slack_links WHERE install_id=?`, byInstall),
+			want: func(f *securityState) audit.Resource {
+				return audit.Resource{Type: audit.ResourceTypeSlackLink, ID: f.slackUser}
+			}},
+		{name: "a person's Slack search", method: foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName, seed: installed,
+			req: func(f *securityState) proto.Message {
+				return &foundryv1.FinishFoundrySlackUserSearchRequest{WorkspaceId: f.ws, State: "state",
+					Answer: &foundryv1.FinishFoundrySlackUserSearchRequest_Code{Code: "code"}}
+			},
+			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
+				_, err := st.ConnectFoundrySlackUser(ctx, f.ws, f.userToken())
+				return err
+			},
+			changed: exists(`SELECT COUNT(*) = 1 FROM foundry_slack_user_tokens WHERE install_id=?`, byInstall),
+			want: func(f *securityState) audit.Resource {
+				return audit.Resource{Type: audit.ResourceTypeSlackLink, ID: f.slackUser}
+			}},
+		{name: "a person's Slack search's delete", method: foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName,
+			seed: func(t *testing.T, st foundrystore.Store, f *securityState) {
+				installed(t, st, f)
+				_, err := st.ConnectFoundrySlackUser(ctx, f.ws, f.userToken())
+				seeding(t, err)
+			},
+			req: func(f *securityState) proto.Message {
+				return &foundryv1.DeleteFoundrySlackUserSearchRequest{WorkspaceId: f.ws}
+			},
+			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
+				tok, err := st.GetFoundrySlackUserToken(ctx, f.install, user)
+				if err != nil {
+					return err
+				}
+				return st.DeleteFoundrySlackUserToken(ctx, tok)
+			},
+			changed: exists(`SELECT COUNT(*) = 0 FROM foundry_slack_user_tokens WHERE install_id=?`, byInstall),
 			want: func(f *securityState) audit.Resource {
 				return audit.Resource{Type: audit.ResourceTypeSlackLink, ID: f.slackUser}
 			}},

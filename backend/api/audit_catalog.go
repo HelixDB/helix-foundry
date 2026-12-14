@@ -321,6 +321,9 @@ var auditRecorded = map[string]auditEntry{
 	foundryv1.FoundryService_UpdateFoundryAI_FullMethodName: {action: audit.ActionAISettingsUpdated, durability: inTx,
 		resource: audit.ResourceTypeWorkspace, id: theWorkspace, keep: []auditPath{rqCase("choice"), rqCase("provider.kind")},
 		changed: []string{"api_key", "models"}},
+	foundryv1.FoundryService_UpdateFoundryAnswerSettings_FullMethodName: {action: audit.ActionAnswerSettingsUpdated, durability: afterSuccess,
+		resource: audit.ResourceTypeWorkspace, id: theWorkspace,
+		keep: []auditPath{rq("language"), rq("length"), rq("compact_widgets")}, changed: []string{"instruction"}},
 
 	// Access.
 	foundryv1.FoundryService_SetFoundryAccessGrants_FullMethodName: {action: audit.ActionAccessGrantsSet, durability: inTx,
@@ -351,6 +354,14 @@ var auditRecorded = map[string]auditEntry{
 		resource: audit.ResourceTypeSlackLink, id: rq("slack_user_id")},
 	foundryv1.FoundryService_SetFoundrySlackAccess_FullMethodName: {action: audit.ActionSlackAccessSet, durability: inTx,
 		resource: audit.ResourceTypeSlackLink, id: rq("slack_user_id"), keep: []auditPath{rq("access")}},
+	foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName: {action: audit.ActionSlackUserSearchStarted, durability: afterSuccess,
+		resource: audit.ResourceTypeSlackInstall, id: theWorkspace},
+	// A person's own Slack user token, which Founder searches their Slack
+	// with: kept and deleted with their event, which names their Slack user.
+	foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName: {action: audit.ActionSlackUserSearchConnected, durability: inTx,
+		resource: audit.ResourceTypeSlackLink, id: fromStore},
+	foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName: {action: audit.ActionSlackUserSearchDisconnected, durability: inTx,
+		resource: audit.ResourceTypeSlackLink, id: fromStore},
 	foundryv1.FoundryService_StartFoundryRelayLink_FullMethodName: {action: audit.ActionRelayLinkStarted, durability: inTx,
 		resource: audit.ResourceTypeRelay, id: theWorkspace},
 	foundryv1.FoundryService_CompleteFoundryRelayLink_FullMethodName: {action: audit.ActionRelayLinked, durability: inTx,
@@ -458,6 +469,8 @@ var auditSkipped = map[auditSkipReason][]string{
 		foundryv1.FoundryService_ListFoundryAutomationSuggestions_FullMethodName,
 		foundryv1.FoundryService_GetFoundryUsage_FullMethodName,
 		foundryv1.FoundryService_ListFoundryAuditEvents_FullMethodName,
+		foundryv1.FoundryService_GetFoundryAnswerSettings_FullMethodName,
+		foundryv1.FoundryService_GetFoundrySlackUserSearch_FullMethodName,
 		foundryv1.FoundryService_GetFoundryEnrichment_FullMethodName,
 		foundryv1.FoundryService_GetFoundryAI_FullMethodName,
 		foundryv1.FoundryService_ListFoundryOllamaModels_FullMethodName,
