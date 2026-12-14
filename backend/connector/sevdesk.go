@@ -51,8 +51,10 @@ import (
 // documented change filter and are read in full, so a connector syncs at
 // most hourly (MinInterval). Deletes (drafts, vouchers not yet enshrined,
 // imported transactions) show at the daily reconcile. The API has no BWA,
-// SuSa or EÜR, and the kind never calls the DATEV export: it is derived
-// from voucher and invoice positions by account in an ontology.
+// SuSa or EÜR, and the kind never calls the DATEV export, the API's only
+// route to account-level bookings (manual entries, depreciation): an
+// ontology derives a BWA from voucher and invoice positions by account,
+// without those.
 type sevdeskKind struct {
 	base string
 	http *http.Client
