@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import type * as wfe from "@/shared/wfe";
 import type { ConnectionForm, CredentialKind } from "@/web/areas/data/model";
@@ -9,6 +9,20 @@ import type { ConnectionForm, CredentialKind } from "@/web/areas/data/model";
 // ID), and each guide's copy says what the vendor and Helix need today.
 
 afterEach(() => vi.unstubAllEnvs());
+// The first import of the guides transforms their whole module graph, which
+// takes seconds while the full suite runs. Done once here, outside any case's
+// timeout, each case's fresh load (`vi.resetModules()`) runs it warm.
+beforeAll(
+  () =>
+    Promise.all([
+      import("react-dom/server"),
+      import("@/web/areas/data/connection-guides"),
+      import("@/web/areas/data/gateway-source"),
+      import("@/web/areas/data/connection-s3"),
+      import("@/web/areas/data/connection-redshift"),
+    ]),
+  60_000,
+);
 
 // The form of a kind: its own variant, or the database form it shares.
 type FormOf<K extends CredentialKind> = ConnectionForm extends infer F

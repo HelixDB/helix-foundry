@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type { MockReply } from "../../mock/http";
@@ -10,6 +10,11 @@ import type { MockReply } from "../../mock/http";
 // PKCE, one use, the approver still allowed, sources still live), the
 // install it makes or updates (a key reading only its grants, Usage off),
 // and revoking it, here or through its key.
+
+// The first import of the mock transforms its whole module graph, which takes
+// seconds while the full suite runs. Done once here, outside any case's
+// timeout, each case's fresh load (`vi.resetModules()`) runs it warm.
+beforeAll(() => import("../../mock/routes"), 60_000);
 
 /** The mock's routes and state, loaded afresh: hosted, or a local API. */
 async function load(local = false) {

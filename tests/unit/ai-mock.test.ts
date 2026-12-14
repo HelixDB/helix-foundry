@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type * as wfe from "@/shared/wfe";
@@ -47,6 +55,11 @@ const CHAT = "FOUNDRY_AI_COMPAT_API_CHAT_COMPLETIONS";
 const server = (baseUrl: string, more: object = {}) => ({
   openaiCompatible: { baseUrl, api: CHAT, ...more },
 });
+
+// The first import of the mock transforms its whole module graph, which takes
+// seconds while the full suite runs. Done once here, outside any case's
+// timeout, each case's fresh load (`vi.resetModules()`) runs it warm.
+beforeAll(() => import("../../mock/routes"), 60_000);
 
 /** The mock's routes and state, loaded afresh: hosted, or a local API. */
 async function load(local = false) {
