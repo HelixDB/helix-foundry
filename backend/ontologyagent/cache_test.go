@@ -339,6 +339,45 @@ func TestSnapshotCacheSharing(t *testing.T) {
 		}
 	})
 
+	// Evicting the fresh copy that replaced a forgotten file leaves the path
+	// to the forgotten file's holders, and the last of them removes it.
+	t.Run("evicting a fresh copy keeps a forgotten file for its holders", func(t *testing.T) {
+		c, _, tables := newCacheFixture(t, 1, int64(len(cacheRows)))
+		held, endHeld := use(t, c, tables)
+		failed, endFailed := use(t, c, tables)
+		c.Forget(failed, failed[0].ID)
+		endFailed()
+		_, endNext := use(t, c, tables)
+		endNext()
+		d := cacheDir0(c)
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			known := len(d.files)
+			d.mu.Unlock()
+			if known == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the fresh copy, over the budget and pinned by none, was never evicted")
+			}
+		}
+		if body, err := os.ReadFile(filepath.Join(c.WorkDir, held[0].Path)); err != nil || string(body) != cacheRows {
+			t.Fatalf("the holder's file after the eviction: %q, %v", body, err)
+		}
+		endHeld()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			held, bytes := len(d.held), d.bytes
+			d.mu.Unlock()
+			if len(cached(t, c)) == 0 && held == 0 && bytes == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cache %v, %d held, %d bytes; the last holder removes the file", cached(t, c), held, bytes)
+			}
+		}
+	})
+
 	// A forgotten file let go of while a fresh copy downloads is removed
 	// when that download fails: nothing counts it, so nothing else would.
 	t.Run("a forgotten file goes when its fresh download fails", func(t *testing.T) {

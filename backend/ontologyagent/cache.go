@@ -137,6 +137,11 @@ func (d *cacheDir) evict(ctx context.Context, budget int64) {
 		}
 		d.bytes -= d.files[oldest].size
 		delete(d.files, oldest)
+		// A forgotten copy's holders still read the path: the last of them
+		// to let go removes it (release).
+		if d.held[oldest] > 0 {
+			continue
+		}
 		if err := os.Remove(filepath.Join(d.path, oldest)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.From(ctx).Warn("evict ontology agent cache file failed", "file", oldest, "err", err)
 		}

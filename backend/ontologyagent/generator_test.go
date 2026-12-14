@@ -1045,6 +1045,22 @@ func TestGenerator(t *testing.T) {
 		}
 	})
 
+	// A request past the client's limit is never sent: the client's refusal
+	// would read as the agent's busy one and be retried uncounted for good.
+	t.Run("fails a request larger than the message limit before sending it", func(t *testing.T) {
+		h := newHarness(t, respond(`"done"`))
+		gen := generation()
+		goal := strings.Repeat("g", MaxRequestBytes)
+		gen.Goal = &goal
+		_, err := h.generator.Run(ctx, gen, h.report)
+		if f := asFailure(t, err); !f.Permanent || f.Uncounted || !strings.Contains(f.Message, "larger than 32 MiB") {
+			t.Fatalf("failure %+v", f)
+		}
+		if calls := h.agent.calls(); len(calls) != 0 {
+			t.Fatalf("agent called %d times", len(calls))
+		}
+	})
+
 	// INTERNAL is the agent's own bug on this input (a panic it caught),
 	// whenever it comes: retried, marked for the worker's cap, worded for
 	// the customer with its code and description kept in Err only.

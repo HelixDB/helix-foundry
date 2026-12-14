@@ -389,6 +389,12 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	if err != nil {
 		return result, fmt.Errorf("encode turn request: %w", err)
 	}
+	// The client refuses a larger message with RESOURCE_EXHAUSTED before any
+	// event, which turnFailure would take for the agent's busy refusal and
+	// retry uncounted for good: no attempt sends it.
+	if len(body) > MaxRequestBytes {
+		return result, &ontologygen.Failure{Message: fmt.Sprintf("this draft's request to the ontology agent is larger than %d MiB: choose fewer tables", MaxMessageBytes>>20), Permanent: true}
+	}
 
 	var events int
 	var spent Usage
