@@ -22,6 +22,7 @@ import type {
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
   ConvexConnectorConfig,
+  KlaviyoConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -77,6 +78,15 @@ import { layout, type Listed } from "./data-files";
 //   (`pat-na1-` then a UUID); one containing "noscope" lacks the tickets',
 //   emails' and custom schemas' scopes, so tickets, emails, custom objects
 //   and their associations can't be read, each saying which scope.
+//   A Klaviyo key is a private key (pk_ and 16 to 64 letters or digits).
+//   Its account has the metrics Placed Order (UZf8Rk, the events' and the
+//   reports' default), Ordered Product (WqA9yd) and Opened Email (SbXc3N),
+//   and the segments Xv7PqL and Hn2TzM; a metric or segment it lacks fails
+//   the test, and segment_members waits for chosen segments. A key
+//   containing "noprofiles" lacks profiles:read (profiles, list_members and
+//   segment_members can't be read); one containing "noorders" is an account
+//   without Placed Order, so events and the campaign and flow statistics
+//   wait for metrics chosen in the settings.
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -218,6 +228,7 @@ export const kinds: MockKind[] = [
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "hubspot", displayName: "HubSpot", requiresPro: false },
   { name: "convex", displayName: "Convex", requiresPro: true },
+  { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -7330,6 +7341,488 @@ function discoverConvex(
   };
 }
 
+// --------------------------------------------------------------- Klaviyo
+
+// A Klaviyo account (klaviyo.go), its tables in klaviyo.go's order: its
+// metrics (Placed Order a Shopify store's, so it is the default for events
+// and the reports' conversions) and segments by id, and what each table
+// holds. A key containing "noprofiles" lacks profiles:read; one containing
+// "noorders" is an account without a Placed Order metric.
+const KLAVIYO_METRICS: Record<string, string> = {
+  UZf8Rk: "Placed Order",
+  WqA9yd: "Ordered Product",
+  SbXc3N: "Opened Email",
+};
+const KLAVIYO_SEGMENTS = ["Xv7PqL", "Hn2TzM"];
+const KLAVIYO_STATISTICS = [
+  "recipients",
+  "delivered",
+  "bounced",
+  "failed",
+  "opens",
+  "opens_unique",
+  "clicks",
+  "clicks_unique",
+  "conversions",
+  "conversion_uniques",
+  "conversion_value",
+  "unsubscribes",
+  "spam_complaints",
+  "open_rate",
+  "click_rate",
+  "conversion_rate",
+  "revenue_per_recipient",
+  "average_order_value",
+];
+const klaviyoObjects = [
+  object(
+    "account",
+    "id",
+    [
+      "id",
+      "organization_name",
+      "timezone",
+      "preferred_currency",
+      "industry",
+      "locale",
+      "test_account",
+    ],
+    1,
+  ),
+  object(
+    "profiles",
+    "id",
+    [
+      "id",
+      "email",
+      "phone_number",
+      "external_id",
+      "first_name",
+      "last_name",
+      "organization",
+      "title",
+      "locale",
+      "created",
+      "updated",
+      "last_event_date",
+      "city",
+      "region",
+      "country",
+      "zip",
+      "timezone",
+      "email_consent",
+      "email_consent_timestamp",
+      "can_receive_email_marketing",
+      "email_suppression_reason",
+      "email_suppression_timestamp",
+      "sms_consent",
+      "sms_consent_timestamp",
+      "can_receive_sms_marketing",
+      "properties",
+      "historic_clv",
+      "predicted_clv",
+      "total_clv",
+      "historic_number_of_orders",
+      "predicted_number_of_orders",
+      "average_order_value",
+      "average_days_between_orders",
+      "churn_probability",
+      "expected_date_of_next_order",
+    ],
+    8420,
+  ),
+  object(
+    "lists",
+    "id",
+    ["id", "name", "opt_in_process", "created", "updated"],
+    6,
+  ),
+  object(
+    "list_members",
+    ["list_id", "profile_id"],
+    ["list_id", "profile_id", "joined_group_at"],
+    11250,
+  ),
+  object(
+    "segments",
+    "id",
+    [
+      "id",
+      "name",
+      "is_active",
+      "is_processing",
+      "is_starred",
+      "created",
+      "updated",
+      "definition",
+    ],
+    KLAVIYO_SEGMENTS.length,
+  ),
+  object(
+    "segment_members",
+    ["segment_id", "profile_id"],
+    ["segment_id", "profile_id", "joined_group_at"],
+    1930,
+  ),
+  object(
+    "campaigns",
+    "id",
+    [
+      "id",
+      "name",
+      "builder",
+      "archived",
+      "send_strategy",
+      "send_timezone",
+      "exit_condition_enabled",
+      "exit_condition_conversion_metric_id",
+      "created_at",
+      "updated_at",
+    ],
+    64,
+  ),
+  object(
+    "campaign_audiences",
+    "id",
+    [
+      "id",
+      "campaign_id",
+      "name",
+      "priority",
+      "included",
+      "excluded",
+      "created",
+      "updated",
+    ],
+    64,
+  ),
+  object(
+    "campaign_messages",
+    "id",
+    [
+      "id",
+      "campaign_id",
+      "audience_id",
+      "name",
+      "status",
+      "send_time",
+      "send_strategy",
+      "is_tracking_opens",
+      "is_tracking_clicks",
+      "is_add_utm",
+      "created",
+      "updated",
+    ],
+    71,
+  ),
+  object(
+    "campaign_variations",
+    "id",
+    [
+      "id",
+      "message_id",
+      "name",
+      "channel",
+      "subject",
+      "preview_text",
+      "from_email",
+      "from_label",
+      "template_id",
+      "body",
+      "created",
+      "updated",
+    ],
+    80,
+  ),
+  object(
+    "campaign_message_stats",
+    ["campaign_message_id", "send_channel"],
+    [
+      "campaign_message_id",
+      "send_channel",
+      "campaign_id",
+      ...KLAVIYO_STATISTICS,
+      "text_message_spend",
+      "text_message_credit_usage_amount",
+    ],
+    66,
+  ),
+  object(
+    "flows",
+    "id",
+    ["id", "name", "status", "archived", "trigger_type", "created", "updated"],
+    9,
+  ),
+  object(
+    "flow_actions",
+    "id",
+    [
+      "id",
+      "flow_id",
+      "action_type",
+      "status",
+      "definition",
+      "created",
+      "updated",
+    ],
+    41,
+  ),
+  object(
+    "flow_messages",
+    "id",
+    [
+      "id",
+      "flow_action_id",
+      "flow_id",
+      "name",
+      "channel",
+      "subject",
+      "preview_text",
+      "from_email",
+      "from_label",
+      "template_id",
+      "created",
+      "updated",
+    ],
+    22,
+  ),
+  object(
+    "flow_message_daily",
+    ["flow_message_id", "send_channel", "date"],
+    [
+      "flow_message_id",
+      "send_channel",
+      "date",
+      "flow_id",
+      ...KLAVIYO_STATISTICS,
+    ],
+    9310,
+  ),
+  object(
+    "metrics",
+    "id",
+    [
+      "id",
+      "name",
+      "integration_name",
+      "integration_category",
+      "metric_type",
+      "created",
+      "updated",
+    ],
+    Object.keys(KLAVIYO_METRICS).length,
+  ),
+  object(
+    "events",
+    "id",
+    [
+      "id",
+      "metric_id",
+      "profile_id",
+      "datetime",
+      "uuid",
+      "value",
+      "event_id",
+      "attributed_campaign_id",
+      "attributed_campaign_message_id",
+      "attributed_flow_id",
+      "attributed_flow_message_id",
+      "properties",
+    ],
+    15640,
+  ),
+  object(
+    "metric_daily",
+    ["metric_id", "date"],
+    ["metric_id", "date", "count", "sum_value", "unique"],
+    1980,
+  ),
+  object(
+    "segment_daily",
+    ["segment_id", "date"],
+    [
+      "segment_id",
+      "date",
+      "members_added",
+      "members_removed",
+      "net_members_changed",
+      "total_members",
+    ],
+    1100,
+  ),
+];
+const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  list_members: [
+    fk("list_id", "lists", "id"),
+    fk("profile_id", "profiles", "id"),
+  ],
+  segment_members: [
+    fk("segment_id", "segments", "id"),
+    fk("profile_id", "profiles", "id"),
+  ],
+  campaign_audiences: [fk("campaign_id", "campaigns", "id")],
+  campaign_messages: [
+    fk("campaign_id", "campaigns", "id"),
+    fk("audience_id", "campaign_audiences", "id"),
+  ],
+  campaign_variations: [fk("message_id", "campaign_messages", "id")],
+  campaign_message_stats: [
+    fk("campaign_message_id", "campaign_messages", "id"),
+  ],
+  flow_actions: [fk("flow_id", "flows", "id")],
+  flow_messages: [fk("flow_action_id", "flow_actions", "id")],
+  flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
+  events: [
+    fk("metric_id", "metrics", "id"),
+    fk("profile_id", "profiles", "id"),
+    fk("attributed_campaign_message_id", "campaign_messages", "id"),
+    fk("attributed_flow_message_id", "flow_messages", "id"),
+  ],
+  metric_daily: [fk("metric_id", "metrics", "id")],
+  segment_daily: [fk("segment_id", "segments", "id")],
+};
+
+// klaviyo.go's Prepare: a private key, a history start from 2012-01-01 to
+// today (blank: two years back, stored), and metric and segment ids
+// trimmed, sorted and without repeats, at most 100 segments.
+function prepareKlaviyo(
+  raw: KlaviyoConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const key = String(raw.apiKey || "").trim();
+  if (!/^pk_[0-9A-Za-z]{16,64}$/.test(key))
+    return invalid("enter a Klaviyo private API key (pk_…)");
+  const today = new Date().toISOString().slice(0, 10);
+  let historyStart = String(raw.historyStart || "").trim();
+  if (!historyStart) {
+    const back = new Date(`${today}T00:00:00Z`);
+    back.setUTCFullYear(back.getUTCFullYear() - 2);
+    historyStart = back.toISOString().slice(0, 10);
+  }
+  const date = new Date(`${historyStart}T00:00:00Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== historyStart ||
+    historyStart < "2012-01-01" ||
+    historyStart > today
+  )
+    return invalid(
+      "the history start must be a date from 2012-01-01 to today, like 2022-06-01",
+    );
+  const ids = (list: string[] | undefined, what: string) => {
+    const out = [...new Set((list || []).map((id) => String(id).trim()))]
+      .filter(Boolean)
+      .sort();
+    const bad = out.find((id) => !/^[0-9A-Za-z]{1,64}$/.test(id));
+    return bad === undefined
+      ? out
+      : invalid(`${JSON.stringify(bad)} is not a Klaviyo ${what} id`);
+  };
+  const eventMetricIds = ids(raw.eventMetricIds, "metric"),
+    segmentIds = ids(raw.segmentIds, "segment"),
+    conversion = ids(
+      raw.conversionMetricId ? [raw.conversionMetricId] : [],
+      "metric",
+    );
+  if (!Array.isArray(eventMetricIds)) return eventMetricIds;
+  if (!Array.isArray(segmentIds)) return segmentIds;
+  if (!Array.isArray(conversion)) return conversion;
+  if (segmentIds.length > 100) return invalid("choose at most 100 segments");
+  return {
+    kind: "klaviyo",
+    settings: {
+      klaviyo: {
+        historyStart,
+        ...(eventMetricIds.length ? { eventMetricIds } : {}),
+        ...(segmentIds.length ? { segmentIds } : {}),
+        ...(conversion.length ? { conversionMetricId: conversion[0] } : {}),
+        ...(raw.predictiveAnalytics ? { predictiveAnalytics: true } : {}),
+      },
+    },
+    secret: key,
+    workspaceId,
+  };
+}
+
+// klaviyo.go's Discover, in its words: a chosen metric or segment the
+// account lacks is refused, empty event and conversion metrics are filled
+// with Placed Order, and each table the key or the settings leave out is
+// unavailable, saying why.
+function discoverKlaviyo(
+  s: KlaviyoConnectorConfig,
+  secret: string,
+): { discovery: ConnectorDiscovery; settings: ConnectorConfig } | SourceError {
+  const metrics = Object.keys(KLAVIYO_METRICS).filter(
+    (id) =>
+      !secret.includes("noorders") || KLAVIYO_METRICS[id] !== "Placed Order",
+  );
+  const lacking = [...(s.eventMetricIds || []), s.conversionMetricId || ""]
+    .filter(Boolean)
+    .find((id) => !metrics.includes(id));
+  if (lacking)
+    return refused(
+      `Klaviyo has no metric ${lacking}; choose metrics this account has`,
+    );
+  const segment = (s.segmentIds || []).find(
+    (id) => !KLAVIYO_SEGMENTS.includes(id),
+  );
+  if (segment)
+    return refused(
+      `Klaviyo has no segment ${segment}; choose segments this account has`,
+    );
+  const placed = metrics.filter((id) => KLAVIYO_METRICS[id] === "Placed Order");
+  const filled: KlaviyoConnectorConfig = {
+    ...s,
+    ...(!s.eventMetricIds?.length && placed.length
+      ? { eventMetricIds: placed }
+      : {}),
+    ...(!s.conversionMetricId && placed.length
+      ? { conversionMetricId: placed[0] }
+      : {}),
+  };
+  const noProfiles = secret.includes("noprofiles");
+  const reasons: Record<string, string> = {
+    ...(noProfiles
+      ? {
+          profiles: "the key lacks Read access to Profiles (profiles:read)",
+          list_members: "the key lacks Read access to Profiles (profiles:read)",
+          segment_members:
+            "the key lacks Read access to Profiles (profiles:read)",
+        }
+      : {}),
+    ...(!noProfiles && !filled.segmentIds?.length
+      ? {
+          segment_members:
+            "choose the segments whose members to read in the connection's settings",
+        }
+      : {}),
+    ...(!filled.eventMetricIds?.length
+      ? {
+          events:
+            "this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+        }
+      : {}),
+    ...(!filled.conversionMetricId
+      ? Object.fromEntries(
+          ["campaign_message_stats", "flow_message_daily"].map((t) => [
+            t,
+            "this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+          ]),
+        )
+      : {}),
+  };
+  return {
+    discovery: apiDiscovery(
+      klaviyoObjects,
+      klaviyoForeignKeys,
+      (name) => !reasons[name],
+      (name) => reasons[name]!,
+    ),
+    settings: { klaviyo: filled },
+  };
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -8066,6 +8559,8 @@ export function prepare(
       return prepareMongoDB(raw, workspaceId);
     case "convex":
       return prepareConvex(raw, workspaceId);
+    case "klaviyo":
+      return prepareKlaviyo(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -8382,6 +8877,8 @@ export function discover(
               "Databuddy rejected this key; check it and enter it again",
             attio: "Attio rejected this token; check it and enter it again",
             hubspot: "HubSpot rejected this token; check it and enter it again",
+            klaviyo:
+              "Klaviyo rejected this private API key; check it and enter it again",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -8670,6 +9167,7 @@ export function discover(
     const d = discoverPowerBI(s.powerbi, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("klaviyo" in s) return discoverKlaviyo(s.klaviyo, src.secret);
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -8753,6 +9251,7 @@ export function hint(src: Source) {
           src.kind === "granola" ||
           src.kind === "notion" ||
           src.kind === "databuddy" ||
+          src.kind === "klaviyo" ||
           (src.kind === "github" && !src.secret.startsWith("github_pat_"))
           ? 1
           : 2,
@@ -8865,6 +9364,7 @@ export function syncTables(
           notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
           google: googleObjects,
           databuddy: databuddyObjects,
+          klaviyo: klaviyoObjects,
           attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
           salesforce: salesforceObjects.map((o) =>
             object(o.name, "Id", [], o.rows),
