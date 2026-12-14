@@ -51,11 +51,11 @@ func (d *Deployment) Current() *Default {
 	if d.Default != nil || d.Detected == nil {
 		return d.Default
 	}
-	from := d.Detected.Load().Default
-	if from.Provider == "" {
+	found := d.Detected.Load()
+	if found.Default.Provider == "" {
 		return nil
 	}
-	def, err := d.defaultOf(from.Default, from.Extra)
+	def, err := d.defaultOf(found.Default, found.Extra)
 	if err != nil {
 		return nil
 	}

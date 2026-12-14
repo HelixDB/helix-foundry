@@ -228,6 +228,9 @@ func TestDetectedDefault(t *testing.T) {
 		got.Extras[0].Key.Reveal() != "sk-found" {
 		t.Fatalf("Resolve() with an extra = %+v, %v", got, err)
 	}
+	if cur := d.Current(); cur == nil || len(cur.Extras) != 1 || cur.Extras[0].Provider != (OpenAI{}) || cur.Extras[0].Key.Reveal() != "sk-found" {
+		t.Fatalf("Current() with an extra = %+v", cur)
+	}
 	if err := d.CheckDefault(found.Load().Default, extra); err != nil {
 		t.Fatal(err)
 	}
