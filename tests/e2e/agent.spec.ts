@@ -516,6 +516,60 @@ test("asks its own questions from the keyboard, then reads the answers back", as
   ).toBeVisible({ timeout: 20_000 });
 });
 
+test("sends answers on the asking turn's pick while the AI setting is still being read", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 100 });
+  await signIn(page);
+  await page.goto(DOCK_PAGE);
+  await shortcut(page);
+  const dock = dockOf(page);
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await chip.click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await menu.getByRole("menuitemradio", { name: /claude-opus-5-5/ }).click();
+  await chip.click();
+  await menu.getByRole("menuitemradio", { name: /^High/ }).click();
+  await say(page, "Help me set up an ontology");
+  await expect(
+    dock.getByRole("region", { name: "Questions for you" }),
+  ).toBeVisible({ timeout: 20_000 });
+  // Read again with the AI setting never answering: no choices to check
+  // the pick against.
+  await page.route("**/papi/v1/workspaces/ws_acme/foundry/ai", () => {});
+  await page.reload();
+  const asked = dockOf(page).getByRole("region", {
+    name: "Questions for you",
+  });
+  await expect(asked).toBeVisible({ timeout: 20_000 });
+  await asked
+    .getByRole("radiogroup", {
+      name: "What should the new ontology answer first?",
+    })
+    .getByRole("radio")
+    .first()
+    .focus();
+  await page.keyboard.press("1");
+  const data = asked.getByRole("group", {
+    name: "Which of your data should it read?",
+  });
+  await data.getByRole("checkbox").first().focus();
+  await page.keyboard.press(" ");
+  await page.keyboard.press("Enter");
+  await asked
+    .getByRole("button", { name: "Let Founder decide the rest" })
+    .click();
+  const sent = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/foundry/agent/turns"),
+  );
+  await asked.getByRole("button", { name: "Send answers" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    model: "claude-opus-5-5",
+    effort: "FOUNDRY_AGENT_EFFORT_HIGH",
+  });
+  await expect(asked).toHaveCount(0);
+});
+
 test("closes questions the conversation went past", async ({ page }) => {
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);

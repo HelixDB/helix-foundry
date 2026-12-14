@@ -1429,7 +1429,11 @@ function AskedBlock({
                 // Answers run on the pick of the turn that asked, while
                 // it is still offered (the setting or the helpers may have
                 // changed since): else on the default, as the composer does.
-                ...(choices ? offeredPick(choices, turnPick(turn)) : {}),
+                // Until the choices are read (or for a grantee, whose turns
+                // carry none) the turn's own goes, which the backend checks.
+                ...(choices
+                  ? offeredPick(choices, turnPick(turn))
+                  : turnPick(turn)),
               },
               activeSection(location.pathname) ?? "none",
             );
