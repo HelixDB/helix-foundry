@@ -1107,7 +1107,7 @@ test("picks the model and effort a message runs on: the thread keeps it, its con
     "Model: claude-opus-5-5, High effort. Choose the model Founder runs on",
   );
   // A new chat starts from the workspace's last pick, kept in this browser.
-  await page.getByRole("main").getByRole("link", { name: "New chat" }).click();
+  await page.getByRole("link", { name: "New chat" }).click();
   await expect(
     composerOf(page).getByRole("button", { name: /^Model: / }),
   ).toHaveAccessibleName(
