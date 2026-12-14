@@ -143,12 +143,13 @@ export type FounderModel = {
 
 /**
  * The models a Founder message may pick and the one a message with no pick
- * runs on (`default`; none where a helper flags none), exactly as the
- * backend checks a pick: on Foundry's worker the setting's agentModels
- * (missing while the setting can't run model work, or Founder is off); on
- * a helper's, the models its online helpers' accounts for that runtime
- * report, any of which a message may pick. Undefined where none is offered:
- * no picker, and the backend refuses any pick.
+ * runs on (`default`; none where the helpers don't agree on one), exactly
+ * as the backend checks a pick: on Foundry's worker the setting's
+ * agentModels (missing while the setting can't run model work, or Founder
+ * is off); on a helper's, the models every online helper running that
+ * runtime lists, at the efforts every one of them takes, since any of them
+ * may take the turn. Undefined where none is offered: no picker, and the
+ * backend refuses any pick.
  *
  * @example
  * founderChoices({ runtime: "api", ai: { default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "claude-sonnet-5-5", default: true }] } });
@@ -163,13 +164,8 @@ export function founderChoices(
   const offered: FoundryAgentModel[] =
     from.runtime === "api"
       ? from.ai.agentModels || []
-      : from.hosts
-          .filter((h) => h.online)
-          .flatMap(
-            (h) =>
-              h.accounts?.find((a) => a.runtime === from.runtime)?.models || [],
-          );
-  // One per id: the first helper's, as hosts list newest first.
+      : everyHelper(from.hosts, from.runtime);
+  // One per id.
   const unique = offered.filter(
     (m, i) => m.id && offered.findIndex((x) => x.id === m.id) === i,
   );
@@ -241,6 +237,36 @@ export function founderChoices(
     }),
     ...(chosen && { default: chosen }),
   };
+}
+
+/**
+ * The models every online helper that runs runtime lists for it (the
+ * newest's order), each at the efforts all of them take and the default
+ * only where all of them flag it; none while any of them lists none (a
+ * helper too old to list them takes no pick).
+ */
+function everyHelper(
+  hosts: readonly FoundryAgentHost[],
+  runtime: AgentHelperRuntime,
+): FoundryAgentModel[] {
+  const lists = hosts
+    .filter((h) => h.online && (h.runtimes || []).includes(runtime))
+    .map((h) => h.accounts?.find((a) => a.runtime === runtime)?.models || []);
+  const [newest, ...rest] = lists;
+  if (!newest || lists.some((l) => !l.length)) return [];
+  return newest.flatMap((m) => {
+    const same = rest.map((l) => l.find((x) => x.id === m.id));
+    if (same.some((x) => !x)) return [];
+    return [
+      {
+        ...m,
+        efforts: (m.efforts || []).filter((e) =>
+          same.every((x) => x!.efforts?.includes(e)),
+        ),
+        default: !!m.default && same.every((x) => x!.default),
+      },
+    ];
+  });
 }
 
 /** What founderChoices answers. */

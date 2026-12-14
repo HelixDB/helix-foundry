@@ -87,7 +87,7 @@ import {
   agentHostRoutes,
   helperById,
   helperFailure,
-  helperModels,
+  helperPickRefusal,
   hostOffline,
   runtimeOf,
   workspaceRuntime,
@@ -270,8 +270,9 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 // is FAILED_PRECONDITION, FOUNDRY_AGENT_DISABLED.
 //
 // A message may pick its model and effort among those its thread's runtime
-// offers (./ai.ts agentModels on the worker, ./agent-hosts.ts helperModels
-// on a helper's), checked as the backend's agentPick checks them; its turn
+// offers (./ai.ts agentModels on the worker, every online helper's CLI on a
+// helper's: ./agent-hosts.ts helperPickRefusal), checked as the backend's
+// agentPick checks them; its turn
 // stores and echoes the pick, a continuation keeps its action's turn's, and
 // its started event names the model picked. `{"agentModelsRefused":
 // ["gpt-6-astra"]}` makes the provider refuse those models: a turn picking
@@ -5095,30 +5096,24 @@ export const agentRoutes: MockRoute[] = [
       const ai = runtime === "api" ? aiRefusal(ws) : undefined;
       if (ai) return ai;
       // A pick the thread's runtime offers (the backend's agentPick): the
-      // worker's on the setting, a helper's on its CLI's models; none on a
-      // helper that lists none.
+      // worker's on the setting, a helper's on every online helper's CLI.
       if (model || effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED") {
-        const offers =
-          runtime === "api" ? agentModels(ws) : helperModels(runtime);
-        if (runtime !== "api" && !offers.length)
-          return fail(
-            "INVALID_ARGUMENT",
-            "this thread's helper offers no model to pick: send without a model or effort",
-          );
-        const offer = model
-          ? offers.find((o) => o.id === model)
-          : offers.find((o) => o.default);
-        if (
-          !offer ||
-          (effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" &&
-            !(offer.efforts || []).includes(effort))
-        )
-          return fail(
-            "INVALID_ARGUMENT",
-            runtime === "api"
-              ? `the workspace's AI setting doesn't offer Founder that model and effort: ${model || "the default model"} at ${effort}`
-              : `this thread's helper doesn't offer that model and effort: ${model || "its default model"} at ${effort}`,
-          );
+        if (runtime !== "api") {
+          const why = helperPickRefusal(runtime, model, effort);
+          if (why) return fail("INVALID_ARGUMENT", why);
+        } else {
+          const offers = agentModels(ws),
+            offer = offers.find((o) => (model ? o.id === model : o.default));
+          if (
+            !offer ||
+            (effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" &&
+              !(offer.efforts || []).includes(effort))
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              `the workspace's AI setting doesn't offer Founder that model and effort: ${model || "the default model"} at ${effort}`,
+            );
+        }
       }
       // A relayed generation's answers go to it first, as the person, while
       // it still waits on that round; once they have, a refusal of the turn

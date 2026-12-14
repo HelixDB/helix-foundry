@@ -3,6 +3,7 @@ import type {
   AgentHelperRuntime,
   AgentRuntime,
   FoundryAgentHost,
+  FoundryAgentEffort,
   FoundryAgentHostAccount,
   FoundryAgentModel,
   FoundryAgentHostPairingResponse,
@@ -237,15 +238,32 @@ const running = (runtime: AgentHelperRuntime) =>
   );
 
 /**
- * The models a message to a thread of runtime may pick: those the online
- * helpers that run it report, one per id (the newest helper's), as the
- * backend checks a helper's pick. None from helpers that list none.
+ * Why a message to a thread of runtime can't pick model ("" for the
+ * default) at effort, in the backend's words (agentHostPick): every online
+ * helper running it must list it at that effort, since any of them may take
+ * the turn, and one that lists none takes no pick. Undefined when it can.
  */
-export function helperModels(runtime: AgentHelperRuntime): FoundryAgentModel[] {
-  const all = running(runtime).flatMap(
-    (h) => h.accounts!.find((a) => a.runtime === runtime)?.models ?? [],
-  );
-  return all.filter((m, i) => all.findIndex((x) => x.id === m.id) === i);
+export function helperPickRefusal(
+  runtime: AgentHelperRuntime,
+  model: string,
+  effort: FoundryAgentEffort,
+): string | undefined {
+  const hosts = running(runtime);
+  if (!hosts.length)
+    return "no helper running this thread lists models to pick: send without a model or effort";
+  for (const h of hosts) {
+    const models = h.accounts!.find((a) => a.runtime === runtime)?.models ?? [];
+    if (!models.length)
+      return `the helper on ${h.name} lists no models to pick (update it): send without a model or effort`;
+    const m = models.find((x) => (model ? x.id === model : x.default));
+    if (
+      !m ||
+      (effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" &&
+        !(m.efforts || []).includes(effort))
+    )
+      return `the helper on ${h.name} doesn't offer that model at that effort: pick one it lists`;
+  }
+  return undefined;
 }
 
 /** Whether a helper that runs runtime is online. */

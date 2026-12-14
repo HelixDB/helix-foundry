@@ -233,20 +233,23 @@ describe("founderChoices on a helper", () => {
   ): FoundryAgentHost => ({
     id: `h${Math.random()}`,
     online,
+    runtimes: [runtime],
     accounts: [{ runtime, state: "signed_in", ...(models && { models }) }],
   });
 
-  it("offers its online helpers' models for the runtime, one per id, at the CLI's default effort", () => {
+  it("offers what its one helper lists, at the CLI's default effort", () => {
     const choices = founderChoices({
       runtime: "claude_code",
       hosts: [
         host(true, [
           { id: "default", label: "Default (Opus)", default: true },
           { id: "sonnet", label: "Sonnet", efforts: [...ALL] },
+          { id: "sonnet", label: "Sonnet again" },
+          { id: "haiku" },
         ]),
-        host(true, [{ id: "sonnet", label: "Sonnet 2" }, { id: "haiku" }]),
-        host(false, [{ id: "offline" }]),
-        host(true, [{ id: "gpt" }], "codex"),
+        // Neither an offline helper nor another runtime's has a say.
+        host(false, []),
+        host(true, [], "codex"),
       ],
     });
     expect(choices).toEqual({
@@ -277,7 +280,37 @@ describe("founderChoices on a helper", () => {
     } satisfies FounderChoices);
   });
 
-  it("names Codex's models OpenAI's, has no default where none is flagged, and offers none from a helper that lists none", () => {
+  it("offers only what every online helper running it lists, at the efforts all take, as any may take the turn", () => {
+    const choices = founderChoices({
+      runtime: "claude_code",
+      hosts: [
+        host(true, [
+          { id: "default", default: true },
+          { id: "sonnet", efforts: [...ALL] },
+          { id: "haiku" },
+        ]),
+        host(true, [
+          { id: "sonnet", efforts: ["FOUNDRY_AGENT_EFFORT_HIGH"] },
+          { id: "default" },
+        ]),
+      ],
+    })!;
+    expect(choices.models.map((m) => [m.id, m.efforts])).toEqual([
+      ["default", []],
+      ["sonnet", ["FOUNDRY_AGENT_EFFORT_HIGH"]],
+    ]);
+    // The second doesn't flag it: no default both run with no pick.
+    expect(choices.default).toBeUndefined();
+    // One that lists none (too old to) takes no pick, so none is offered.
+    expect(
+      founderChoices({
+        runtime: "claude_code",
+        hosts: [host(true, [{ id: "sonnet" }]), host(true)],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("names Codex's models OpenAI's, and offers none without a helper that lists them", () => {
     const codex = founderChoices({
       runtime: "codex",
       hosts: [host(true, [{ id: "gpt-6-codex" }], "codex")],

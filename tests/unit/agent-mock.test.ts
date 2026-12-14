@@ -1332,6 +1332,27 @@ describe("where Founder runs", () => {
     // Haiku takes no effort; a model the CLI doesn't list isn't offered.
     expect((await post({ model: "haiku", effort: HIGH })).status).toBe(400);
     expect((await post({ model: "claude-opus-5-5" })).status).toBe(400);
+    // Every helper running it must list it, as any may take the turn.
+    Object.assign(local.config, {
+      agentHosts: [
+        { name: "Ada's Mac", runtimes: ["claude_code"] },
+        {
+          name: "Lab",
+          runtimes: ["claude_code"],
+          account: {
+            state: "signed_in",
+            subscription: "max",
+            models: [{ id: "sonnet", label: "Sonnet", default: true }],
+          },
+        },
+      ],
+    });
+    const lab = await post({ model: "sonnet", effort: HIGH });
+    expect(lab.status).toBe(400);
+    expect(lab.body.message).toContain(
+      "the helper on Lab doesn't offer that model at that effort",
+    );
+    expect((await post({ model: "sonnet" })).status).toBe(200);
     // A helper too old to list its models offers none to pick.
     Object.assign(local.config, {
       agentHosts: [
@@ -1344,7 +1365,9 @@ describe("where Founder runs", () => {
     });
     const none = await post({ model: "sonnet" });
     expect(none.status).toBe(400);
-    expect(none.body.message).toContain("offers no model to pick");
+    expect(none.body.message).toContain(
+      "the helper on Old Mac lists no models to pick (update it)",
+    );
     expect((await post({})).status).toBe(200);
   });
 
