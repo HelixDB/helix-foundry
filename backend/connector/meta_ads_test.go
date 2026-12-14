@@ -326,6 +326,31 @@ func TestMetaAdsServedMonths(t *testing.T) {
 	}
 }
 
+// TestMetaAdsMoney: budgets, caps and amounts spent, which Meta sends in
+// the currency's minor unit, are stored in its major unit, as spend is.
+func TestMetaAdsMoney(t *testing.T) {
+	for _, c := range []struct {
+		v        any
+		currency string
+		want     any
+	}{
+		{"5000", "USD", json.Number("50.00")},
+		{"123456", "eur", json.Number("1234.56")},
+		{"7", "GBP", json.Number("0.07")},
+		{"0", "USD", json.Number("0.00")},
+		{"5000", "JPY", json.Number("5000")},
+		{"5000", "KRW", json.Number("5000")},
+		{json.Number("5000.5"), "USD", json.Number("50.005")},
+		{"", "USD", nil},
+		{nil, "USD", nil},
+		{"none", "USD", nil},
+	} {
+		if got := metaAdsMoney(c.v, c.currency); got != c.want {
+			t.Errorf("metaAdsMoney(%v, %s) = %v, want %v", c.v, c.currency, got, c.want)
+		}
+	}
+}
+
 func TestMetaAdsDiscover(t *testing.T) {
 	ctx := context.Background()
 	t.Run("lists every table, with previews for a test", func(t *testing.T) {
@@ -471,7 +496,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 		for _, row := range sink.rows {
 			ids = append(ids, row["campaign_id"].(string))
 		}
-		if !slices.Equal(ids, []string{"c1", "c2", "c3", "c4"}) || sink.rows[0]["daily_budget"] != 5000.0 ||
+		if !slices.Equal(ids, []string{"c1", "c2", "c3", "c4"}) || sink.rows[0]["daily_budget"] != 50.0 ||
 			sink.rows[2]["daily_budget"] != nil || sink.rows[1]["effective_status"] != "ARCHIVED" {
 			t.Fatalf("rows = %v", sink.rows)
 		}
@@ -515,7 +540,7 @@ func TestMetaAdsSyncObjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(sink.rows) != 2 || sink.rows[0]["business_id"] != "77" || sink.rows[1]["business_id"] != nil ||
-			sink.rows[0]["timezone_offset_hours_utc"] != 13.0 || sink.rows[0]["amount_spent"] != 123456.0 {
+			sink.rows[0]["timezone_offset_hours_utc"] != 13.0 || sink.rows[0]["amount_spent"] != 1234.56 {
 			t.Fatalf("rows = %v", sink.rows)
 		}
 	})

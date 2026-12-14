@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/big"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -115,7 +116,9 @@ type MetaAdsSettings struct {
 
 // metaAdsColumn is a column of an object's table and the Meta field it
 // reads, dotted for a nested one (business.id); typ is "string",
-// "number" (Meta's strings of digits too) or "" for JSON as Meta sends it.
+// "number" (Meta's strings of digits too), "money" (a number Meta sends in
+// the currency's minor unit, stored in its major unit as insights' spend
+// is) or "" for JSON as Meta sends it.
 type metaAdsColumn struct{ name, field, typ string }
 
 // metaAdsObject is an object table: the edge of an ad account it lists
@@ -134,15 +137,15 @@ var metaAdsObjects = []metaAdsObject{
 			{"timezone_name", "timezone_name", "string"}, {"timezone_offset_hours_utc", "timezone_offset_hours_utc", "number"},
 			{"account_status", "account_status", "number"}, {"disable_reason", "disable_reason", "number"},
 			{"business_id", "business.id", "string"}, {"business_name", "business.name", "string"},
-			{"amount_spent", "amount_spent", "number"}, {"spend_cap", "spend_cap", "number"}, {"created_time", "created_time", "string"}}},
+			{"amount_spent", "amount_spent", "money"}, {"spend_cap", "spend_cap", "money"}, {"created_time", "created_time", "string"}}},
 	{name: "campaigns", edge: "campaigns",
 		fields:   "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,start_time,stop_time,created_time,updated_time",
 		statuses: []string{"ACTIVE", "PAUSED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES"},
 		columns: []metaAdsColumn{{"campaign_id", "id", "string"}, {"account_id", "account_id", "string"}, {"name", "name", "string"},
 			{"objective", "objective", "string"}, {"status", "status", "string"}, {"configured_status", "configured_status", "string"},
 			{"effective_status", "effective_status", "string"}, {"buying_type", "buying_type", "string"}, {"bid_strategy", "bid_strategy", "string"},
-			{"daily_budget", "daily_budget", "number"}, {"lifetime_budget", "lifetime_budget", "number"}, {"budget_remaining", "budget_remaining", "number"},
-			{"spend_cap", "spend_cap", "number"}, {"special_ad_categories", "special_ad_categories", ""}, {"start_time", "start_time", "string"},
+			{"daily_budget", "daily_budget", "money"}, {"lifetime_budget", "lifetime_budget", "money"}, {"budget_remaining", "budget_remaining", "money"},
+			{"spend_cap", "spend_cap", "money"}, {"special_ad_categories", "special_ad_categories", ""}, {"start_time", "start_time", "string"},
 			{"stop_time", "stop_time", "string"}, {"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
 	{name: "ad_sets", edge: "adsets",
 		fields:   "id,campaign_id,account_id,name,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,daily_budget,lifetime_budget,destination_type,attribution_spec,promoted_object,targeting,start_time,end_time,created_time,updated_time",
@@ -150,7 +153,7 @@ var metaAdsObjects = []metaAdsObject{
 		columns: []metaAdsColumn{{"ad_set_id", "id", "string"}, {"campaign_id", "campaign_id", "string"}, {"account_id", "account_id", "string"},
 			{"name", "name", "string"}, {"status", "status", "string"}, {"effective_status", "effective_status", "string"},
 			{"optimization_goal", "optimization_goal", "string"}, {"billing_event", "billing_event", "string"}, {"bid_strategy", "bid_strategy", "string"},
-			{"bid_amount", "bid_amount", "number"}, {"daily_budget", "daily_budget", "number"}, {"lifetime_budget", "lifetime_budget", "number"},
+			{"bid_amount", "bid_amount", "money"}, {"daily_budget", "daily_budget", "money"}, {"lifetime_budget", "lifetime_budget", "money"},
 			{"destination_type", "destination_type", "string"}, {"attribution_spec", "attribution_spec", ""}, {"promoted_object", "promoted_object", ""},
 			{"targeting", "targeting", ""}, {"start_time", "start_time", "string"}, {"end_time", "end_time", "string"},
 			{"created_time", "created_time", "string"}, {"updated_time", "updated_time", "string"}}},
@@ -454,7 +457,11 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	for _, o := range metaAdsObjects {
 		t := Table{Name: o.name, PrimaryKey: []string{o.columns[0].name}, ForeignKeys: metaAdsForeignKeys[o.name], Dense: true}
 		for _, col := range o.columns {
-			t.Columns = append(t.Columns, Column{Name: col.name, Type: col.typ, Nullable: col.name != o.columns[0].name})
+			typ := col.typ
+			if typ == "money" {
+				typ = "number"
+			}
+			t.Columns = append(t.Columns, Column{Name: col.name, Type: typ, Nullable: col.name != o.columns[0].name})
 		}
 		d.Tables = append(d.Tables, t)
 	}
@@ -487,11 +494,11 @@ func (k *metaAdsKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			continue
 		case o.name == "ad_accounts":
 			for _, a := range accounts {
-				_ = add(metaAdsRow(*o, a.fields))
+				_ = add(metaAdsRow(*o, a.fields, a.fields))
 			}
 		default:
 			if err := c.list(ctx, "/act_"+accounts[0].id+"/"+o.edge, o.query(metaAdsPreviewRows), func(raw map[string]any) error {
-				return add(metaAdsRow(*o, raw))
+				return add(metaAdsRow(*o, raw, accounts[0].fields))
 			}); err != nil && !errors.Is(err, errMetaAdsEnough) {
 				return Discovery{}, c.accountRefusal(err, accounts[0].id, "the "+strings.ReplaceAll(o.name, "_", " ")+" of ")
 			}
@@ -551,8 +558,8 @@ func (k *metaAdsKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 	if o == nil {
 		return table, invalid("Meta Ads has no table %q", table.Name)
 	}
-	write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw)) }
 	for _, a := range accounts {
+		write := func(raw map[string]any) error { return w.Write(metaAdsRow(*o, raw, a.fields)) }
 		switch o.name {
 		case "ad_accounts":
 			err = write(a.fields)
@@ -624,8 +631,9 @@ func (c *metaAdsClient) creatives(ctx context.Context, account string, write fun
 	return nil
 }
 
-// metaAdsRow is an object as its table stores it.
-func metaAdsRow(o metaAdsObject, raw map[string]any) map[string]any {
+// metaAdsRow is an object of the ad account whose fields are account as
+// its table stores it.
+func metaAdsRow(o metaAdsObject, raw, account map[string]any) map[string]any {
 	row := make(map[string]any, len(o.columns))
 	for _, col := range o.columns {
 		v := metaAdsField(raw, col.field)
@@ -634,6 +642,8 @@ func metaAdsRow(o metaAdsObject, raw map[string]any) map[string]any {
 			row[col.name] = metaAdsTextOrNil(v)
 		case "number":
 			row[col.name] = metaAdsNumber(v)
+		case "money":
+			row[col.name] = metaAdsMoney(v, metaAdsText(account["currency"]))
 		default:
 			row[col.name] = v
 		}
@@ -683,6 +693,29 @@ func metaAdsNumber(v any) any {
 		return nil
 	}
 	return json.Number(text)
+}
+
+// metaAdsWholeCurrencies are the currencies whose amounts Meta sends in
+// whole units (offset 1); every other's are hundredths (offset 100).
+var metaAdsWholeCurrencies = []string{"CLP", "COP", "CRC", "HUF", "IDR", "ISK", "JPY", "KRW", "PYG", "TWD", "VND"}
+
+// metaAdsMoney is an amount Meta sends in currency's minor unit (5000 is
+// 50.00 euros) in its major unit, as insights' spend is, exactly; nil
+// when it isn't a number.
+func metaAdsMoney(v any, currency string) any {
+	n, ok := metaAdsNumber(v).(json.Number)
+	if !ok {
+		return nil
+	}
+	if slices.Contains(metaAdsWholeCurrencies, strings.ToUpper(currency)) {
+		return n
+	}
+	r, ok := new(big.Rat).SetString(n.String())
+	if !ok {
+		return nil
+	}
+	_, fraction, _ := strings.Cut(n.String(), ".")
+	return json.Number(r.Quo(r, big.NewRat(100, 1)).FloatString(2 + len(fraction)))
 }
 
 // metaAdsAccount is an ad account a read covers: its digits and fields.
