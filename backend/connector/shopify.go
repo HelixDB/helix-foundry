@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The shopify kind reads one Shopify store through the GraphQL Admin API
@@ -40,9 +41,11 @@ import (
 //
 // Without read_all_orders, Shopify gives an app only the orders created in
 // the last 60 days, and a test says so. The order tables are read all the
-// same: a full read then keeps every stored row it doesn't write
-// (UnwrittenKeeper), so an order an earlier read saw stays once it passes
-// 60 days, and its later edits (a refund) wait for the scope. The change
+// same: a full read then keeps the stored rows of orders past those 60
+// days (WindowKeeper), so an order an earlier read saw stays once it
+// passes 60 days, with its lines, and its later edits (a refund) wait for
+// the scope; a row the read would have seen and didn't write (a deleted
+// order, a line an edit took out) goes. The change
 // cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
 // once Shopify grants it, the next change read resets the order tables, so
 // they are read in full, every order with them. ShopifyQL reports (sessions)
@@ -334,8 +337,9 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // for the small ones), each read once however many of its tables are
 // asked for. Bulk operations run at once, up to Shopify's limit, and their
 // files are written one at a time as they finish. Without read_all_orders,
-// the order tables keep the stored rows the read leaves out: Shopify shows
-// only the last 60 days, and older orders still stand.
+// the order tables keep the stored rows of orders past Shopify's 60 days,
+// which the read can't see and which still stand; every other row the read
+// leaves out was deleted, and goes.
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -358,11 +362,25 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		return nil
 	}
 	if !c.granted("read_all_orders") {
+		// Kept: orders older than Shopify's window that the read can't see,
+		// and the rows of those orders. An order the window holds that the
+		// read left out was deleted, and a row of an order it read that it
+		// didn't write again (a line an edit took out) goes.
+		window := time.Now().Add(-shopifyOrdersWindow)
 		for _, t := range shopifyOrderTables {
 			if !asked[t] {
 				continue
 			}
-			if err := keepUnwritten(rows[t]); err != nil {
+			var err error
+			switch t {
+			case "orders":
+				err = keepUnwrittenBefore(rows[t], window, "created_at", "processed_at")
+			case "return_lines":
+				err = keepUnwrittenOf(rows[t], shopifyKeeper(rows, asked, "returns"), "return_id")
+			default:
+				err = keepUnwrittenOf(rows[t], shopifyKeeper(rows, asked, "orders"), "order_id")
+			}
+			if err != nil {
 				return tables, err
 			}
 		}
@@ -379,6 +397,20 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 		}
 	}
 	return tables, c.read(ctx, reads, write, nil)
+}
+
+// shopifyOrdersWindow is how far back an app without read_all_orders sees
+// orders, less a day for the edge of Shopify's 60 days: an order older
+// than that which a read leaves out is one it can't see, not a delete.
+const shopifyOrdersWindow = 59 * 24 * time.Hour
+
+// shopifyKeeper is the writer of table when the read asks for it, else nil:
+// a parent the read doesn't write keeps nothing to go by.
+func shopifyKeeper(rows map[string]RowWriter, asked map[string]bool, table string) RowWriter {
+	if !asked[table] {
+		return nil
+	}
+	return rows[table]
 }
 
 // shopifyTokens are client credentials tokens a process holds.

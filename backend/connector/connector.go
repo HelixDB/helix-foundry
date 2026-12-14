@@ -219,6 +219,46 @@ func keepUnwritten(w RowWriter) error {
 	return nil
 }
 
+// WindowKeeper is an UnwrittenKeeper that keeps only the stored rows the
+// source no longer shows: those of a window it showed before (a Shopify
+// app without read_all_orders sees orders of the last 60 days). A row the
+// read leaves out that the source still shows was deleted, and goes.
+type WindowKeeper interface {
+	UnwrittenKeeper
+	// KeepUnwrittenBefore keeps each row of the table's last snapshot whose
+	// key no row of the read holds and one of whose columns holds a time
+	// before at (RFC 3339); every other row the read leaves out goes.
+	KeepUnwrittenBefore(at time.Time, columns ...string) error
+	// KeepUnwrittenOf keeps each row of the table's last snapshot whose key
+	// no row of the read holds and whose column holds the key of a row
+	// parent keeps (parent is another table's writer of the same read, keyed
+	// by one column): an order's lines stay with their order, and those of
+	// an order the read showed go unless it wrote them again. A parent that
+	// keeps nothing of its own (its table isn't read) keeps every row the
+	// read leaves out, as KeepUnwritten does.
+	KeepUnwrittenOf(parent RowWriter, column string) error
+}
+
+// keepUnwrittenBefore keeps w's stored rows the read doesn't write whose
+// columns hold a time before at, where w can tell (WindowKeeper), else
+// every one it doesn't write (UnwrittenKeeper).
+func keepUnwrittenBefore(w RowWriter, at time.Time, columns ...string) error {
+	if k, ok := w.(WindowKeeper); ok {
+		return k.KeepUnwrittenBefore(at, columns...)
+	}
+	return keepUnwritten(w)
+}
+
+// keepUnwrittenOf keeps w's stored rows the read doesn't write whose column
+// holds the key of a row parent keeps, where w can tell (WindowKeeper),
+// else every one it doesn't write (UnwrittenKeeper).
+func keepUnwrittenOf(w, parent RowWriter, column string) error {
+	if k, ok := w.(WindowKeeper); ok {
+		return k.KeepUnwrittenOf(parent, column)
+	}
+	return keepUnwritten(w)
+}
+
 // Discovery is what a source exposes to the credential.
 type Discovery struct {
 	Tables []Table

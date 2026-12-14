@@ -45,6 +45,8 @@ type shopifyFakeStore struct {
 	// order of old, those created more than 60 days ago.
 	recent bool
 	old    map[int]bool
+	// lineless are orders an edit took their line out of.
+	lineless map[int]bool
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -99,8 +101,11 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		each(orders, func(n int, _ shopifyObject) { line(`{"__typename":"Order","id":"gid://shopify/Order/%d"}`, n) })
 	case strings.HasPrefix(query, "{ orders"):
 		each(orders, func(n int, o shopifyObject) {
-			line(`{"__typename":"Order","id":"gid://shopify/Order/%d","name":%q,"updatedAt":%q,"transactions":[],"refunds":[],"fulfillments":[]}`, n, o.name, at(o))
-			line(`{"__typename":"LineItem","id":"gid://shopify/LineItem/%d","quantity":1,"__parentId":"gid://shopify/Order/%d"}`, n, n)
+			line(`{"__typename":"Order","id":"gid://shopify/Order/%d","name":%q,"createdAt":%q,"updatedAt":%q,"transactions":[],"refunds":[],"fulfillments":[]}`,
+				n, o.name, at(o), at(o))
+			if !s.lineless[n] {
+				line(`{"__typename":"LineItem","id":"gid://shopify/LineItem/%d","quantity":1,"__parentId":"gid://shopify/Order/%d"}`, n, n)
+			}
 		})
 	case strings.HasPrefix(query, "{ customers"):
 		each(s.customers, func(n int, o shopifyObject) {
@@ -228,6 +233,7 @@ func TestShopifySyncs(t *testing.T) {
 			}
 			out = append(out, fmt.Sprint(r["legacy_id"], " ", r[column]))
 		}
+		slices.Sort(out)
 		return out
 	}
 	t.Run("free reads every table in full on every sync", func(t *testing.T) {
@@ -303,11 +309,12 @@ func TestShopifySyncs(t *testing.T) {
 
 // TestShopifyRecentOrdersSyncs runs an app that loses and regains
 // read_all_orders through the syncer. While it lacks the scope, Shopify
-// shows only the last 60 days of orders: a full read keeps every stored
-// order row it doesn't see (an order read before stays once it passes 60
-// days; so does a recent one deleted meanwhile, until a read with the
-// scope), and updates the rest. The change read after the scope is granted
-// reads the order tables in full, every order with them.
+// shows only the last 60 days of orders: a full read keeps the stored rows
+// of orders older than that (an order read before stays once it passes 60
+// days, with its lines), drops what it would have seen and didn't (a
+// recent order deleted meanwhile, a line an edit took out), and updates
+// the rest. The change read after the scope is granted reads the order
+// tables in full, every order with them.
 func TestShopifyRecentOrdersSyncs(t *testing.T) {
 	long, old := time.Now().Add(-48*time.Hour), time.Now().Add(-90*24*time.Hour)
 	store := func() *shopifyFakeStore {
@@ -349,14 +356,24 @@ func TestShopifyRecentOrdersSyncs(t *testing.T) {
 		s.recent = true
 		s.orders[1] = shopifyObject{"#1001 (edited)", time.Now()}
 		s.orders[3] = shopifyObject{"#1003", time.Now()}
+		s.orders[4] = shopifyObject{"#1004", time.Now()}
 		delete(s.orders, 2)
 		s.mu.Unlock()
 		f.run(t, "sync-2")
-		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001 (edited)", "#1002", "#1003"}) {
-			t.Fatalf("orders = %v", got)
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001 (edited)", "#1003", "#1004"}) {
+			t.Fatalf("orders = %v (the old order stays; the recent one deleted goes)", got)
 		}
-		if got := rows(t, f, "order_lines", "order_id"); len(got) != 4 || !slices.Contains(got, "gid://shopify/Order/9") {
+		if got := rows(t, f, "order_lines", "order_id"); !slices.Equal(got, []string{"gid://shopify/Order/1", "gid://shopify/Order/3",
+			"gid://shopify/Order/4", "gid://shopify/Order/9"}) {
 			t.Fatalf("order_lines = %v", got)
+		}
+		// An edit takes #1004's line out: the read shows the order without it.
+		s.mu.Lock()
+		s.lineless = map[int]bool{4: true}
+		s.mu.Unlock()
+		f.run(t, "sync-2b")
+		if got := rows(t, f, "order_lines", "order_id"); slices.Contains(got, "gid://shopify/Order/4") || !slices.Contains(got, "gid://shopify/Order/9") {
+			t.Fatalf("order_lines = %v (the line taken out goes; the old order's stays)", got)
 		}
 		// Customers are read whole: none is kept.
 		s.mu.Lock()
@@ -371,8 +388,28 @@ func TestShopifyRecentOrdersSyncs(t *testing.T) {
 		s.recent = false
 		s.mu.Unlock()
 		f.run(t, "sync-4")
-		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001 (edited)", "#1003"}) {
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001 (edited)", "#1003", "#1004"}) {
 			t.Fatalf("orders = %v", got)
+		}
+	})
+	// A snapshot stored under another key can't be matched row for row: a
+	// full read without the scope keeps none of it, and the orders Shopify
+	// no longer shows leave until a read with the scope.
+	t.Run("a snapshot under another key keeps nothing", func(t *testing.T) {
+		s := store()
+		f := shopifyFixture(t, "free", s)
+		f.run(t, "sync-1")
+		f.store.tables["orders"].PrimaryKey = json.RawMessage(`["legacy_id"]`)
+		s.mu.Lock()
+		s.recent = true
+		s.mu.Unlock()
+		f.run(t, "sync-2")
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#1001", "#1002"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		// The lines keep by the orders, which kept none.
+		if got := rows(t, f, "order_lines", "order_id"); slices.Contains(got, "gid://shopify/Order/9") {
+			t.Fatalf("order_lines = %v", got)
 		}
 	})
 	t.Run("the change read after the scope is granted reads every order", func(t *testing.T) {
@@ -589,5 +626,50 @@ func TestPassWriterKeepUnwritten(t *testing.T) {
 	_ = late.Write(map[string]any{"id": "a"})
 	if err := late.KeepUnwritten(); err == nil {
 		t.Fatal("a read kept its unwritten rows after writing one")
+	}
+	// A window needs its time and a column; a child its parent keeping rows
+	// by a one-column key, and keeps every unwritten row without a parent.
+	if err := open(t, []string{"id"}).KeepUnwrittenBefore(time.Time{}, "created_at"); err == nil {
+		t.Fatal("a window without a time")
+	}
+	if err := open(t, []string{"id"}).KeepUnwrittenBefore(time.Now()); err == nil {
+		t.Fatal("a window without a column")
+	}
+	parent := open(t, []string{"id"})
+	child := open(t, []string{"id"})
+	if err := child.KeepUnwrittenOf(parent, "order_id"); err == nil {
+		t.Fatal("a child kept by a parent that keeps nothing")
+	}
+	_ = parent.KeepUnwritten()
+	if err := open(t, []string{"id"}).KeepUnwrittenOf(open(t, []string{"a", "b"}), "order_id"); err == nil {
+		t.Fatal("a child kept by a parent of a two-column key")
+	}
+	if err := child.KeepUnwrittenOf(parent, "order_id"); err != nil || child.parent != parent || child.written == nil {
+		t.Fatalf("err = %v", err)
+	}
+	orphan := open(t, []string{"id"})
+	if err := orphan.KeepUnwrittenOf(nil, "order_id"); err != nil || orphan.parent != nil || orphan.written == nil {
+		t.Fatalf("err = %v", err)
+	}
+	// unseen: a window keeps rows before it, a child those its parent kept.
+	window := open(t, []string{"id"})
+	_ = window.KeepUnwrittenBefore(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "created_at", "processed_at")
+	for row, want := range map[string]bool{`{"created_at":"2025-12-31T00:00:00Z"}`: true,
+		`{"created_at":"2026-02-01T00:00:00Z","processed_at":"2025-06-01T00:00:00Z"}`: true,
+		`{"created_at":"2026-02-01T00:00:00Z"}`:                                       false, `{"created_at":null}`: false, `{}`: false} {
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal([]byte(row), &fields)
+		if got, err := window.unseen(fields); err != nil || got != want {
+			t.Errorf("unseen(%s) = %v, %v", row, got, err)
+		}
+	}
+	k, _ := snapshot.KeyHash([]string{"id"}, map[string]any{"id": "gid://shopify/Order/9"})
+	parent.keptKeys = map[[16]byte]struct{}{k: {}}
+	for row, want := range map[string]bool{`{"order_id":"gid://shopify/Order/9"}`: true, `{"order_id":"gid://shopify/Order/1"}`: false, `{}`: false} {
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal([]byte(row), &fields)
+		if got, err := child.unseen(fields); err != nil || got != want {
+			t.Errorf("unseen(%s) = %v, %v", row, got, err)
+		}
 	}
 }

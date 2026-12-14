@@ -407,6 +407,17 @@ func LineKey(line []byte, key []string) ([16]byte, error) {
 // its source showed only some of its rows this time.
 func KeepUnwritten(prevPath string, key []string, written map[[16]byte]struct{}, w *Writer,
 	kept func(fields map[string]json.RawMessage)) error {
+	return KeepIf(prevPath, key, w, func(k [16]byte, _ map[string]json.RawMessage) (bool, error) {
+		_, ok := written[k]
+		return !ok, nil
+	}, kept)
+}
+
+// KeepIf copies into w each row of the keyed snapshot in prevPath that keep
+// says to, given its key's identity (as KeyHash) and fields, byte for byte,
+// so its hash stays as it was, and passes its fields to kept.
+func KeepIf(prevPath string, key []string, w *Writer, keep func(k [16]byte, fields map[string]json.RawMessage) (bool, error),
+	kept func(fields map[string]json.RawMessage)) error {
 	if len(key) == 0 {
 		return errors.New("snapshot: only a keyed table keeps its unwritten rows")
 	}
@@ -415,8 +426,8 @@ func KeepUnwritten(prevPath string, key []string, written map[[16]byte]struct{},
 		if err != nil {
 			return err
 		}
-		if _, ok := written[p.Key]; ok {
-			return nil
+		if ok, err := keep(p.Key, fields); err != nil || !ok {
+			return err
 		}
 		if err := w.WriteJSON(line); err != nil {
 			return err

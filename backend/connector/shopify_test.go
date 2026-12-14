@@ -1138,6 +1138,15 @@ func TestShopifyRecentOrders(t *testing.T) {
 			if want := slices.Contains(shopifyOrderTables, name); sink.unwritten != want {
 				t.Errorf("%s keeps its unwritten rows: %v, want %v", name, sink.unwritten, want)
 			}
+			// Kept are the orders past Shopify's window, and their rows only.
+			want := map[string]string{"orders": "before " + time.Now().UTC().Add(-shopifyOrdersWindow).Format(time.DateOnly) + " created_at,processed_at",
+				"return_lines": "of return_id"}[name]
+			if want == "" && sink.unwritten {
+				want = "of order_id"
+			}
+			if sink.window != want {
+				t.Errorf("%s keeps %q, want %q", name, sink.window, want)
+			}
 			for _, row := range sink.rows {
 				if id := fmt.Sprint(row["id"]); slices.Contains([]string{"gid://shopify/Order/9", "gid://shopify/LineItem/92",
 					"gid://shopify/ShippingLine/93", "gid://shopify/OrderTransaction/91", "gid://shopify/Sale/96", "gid://shopify/Return/97",
