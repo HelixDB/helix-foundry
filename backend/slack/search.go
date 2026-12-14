@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +14,9 @@ import (
 	"unicode/utf8"
 )
 
-// ChannelType is a kind of conversation Real-time Search reads: a closed
-// set, each behind a user scope of its own (UserSearchScopes), which a
-// person may decline when they connect.
+// ChannelType is a kind of conversation a search reads: a closed set. Under
+// RealtimeSearch each is behind a user scope of its own, which a person may
+// decline when they connect; under LegacySearch one scope covers them all.
 type ChannelType struct{ name, scope string }
 
 // The kinds of conversation a search reads.
@@ -42,13 +43,64 @@ func ParseChannelType(s string) (ChannelType, error) {
 	return ChannelType{}, fmt.Errorf("slack: channel type %q", s)
 }
 
+// SearchAPI is the Web API method a person's search calls, chosen by
+// foundry.slack.user_search: a closed set (SearchAPIs). A person's token is
+// granted the user scopes of the API in force when they connected, so a
+// change of API has them connect again (ChannelTypesFor reads none).
+type SearchAPI struct {
+	method Method
+	// scope is the one user scope that searches every kind of
+	// conversation; "" where each kind needs its own (ChannelType.scope).
+	scope string
+}
+
+var (
+	// LegacySearch is search.messages, which any app's user token may call
+	// with search:read: every conversation the person is in, by keyword.
+	// Slack calls it legacy and asks apps to move to RealtimeSearch, which
+	// only an app listed in its Marketplace (or a workspace's internal app)
+	// may call.
+	LegacySearch = SearchAPI{method: SearchMessages, scope: "search:read"}
+	// RealtimeSearch is assistant.search.context, Slack's Real-time Search:
+	// a scope per kind of conversation, and users:read for who a result's
+	// author is.
+	RealtimeSearch = SearchAPI{method: AssistantSearchContext}
+)
+
+// SearchAPIs is every SearchAPI.
+var SearchAPIs = []SearchAPI{LegacySearch, RealtimeSearch}
+
+// String is the API's method, as foundry.slack.user_search names it.
+func (a SearchAPI) String() string { return a.method.name }
+
+// ParseSearchAPI reads an API by its method's name, refusing any other.
+func ParseSearchAPI(s string) (SearchAPI, error) {
+	for _, a := range SearchAPIs {
+		if a.method.name == s {
+			return a, nil
+		}
+	}
+	return SearchAPI{}, fmt.Errorf("slack: search API %q", s)
+}
+
+// UserScopes are the user scopes a person grants the app when they connect
+// their own Slack account for a: never a bot scope, and never part of
+// Required (an install asks for none of them). The slice is the caller's
+// own.
+func (a SearchAPI) UserScopes() []string {
+	if a.scope != "" {
+		return []string{a.scope}
+	}
+	return []string{PublicChannels.scope, PrivateChannels.scope, DirectMessages.scope, GroupDMs.scope, "users:read"}
+}
+
 // ChannelTypesFor is the kinds of conversation a token granted scopes may
-// search, in a fixed order (public, private, group DMs, DMs): a search
-// sends only these, or Slack refuses it missing_scope.
-func ChannelTypesFor(scopes []string) []ChannelType {
+// search with a, in a fixed order (public, private, group DMs, DMs): a
+// search reads only these. A token granted another API's scopes reads none.
+func (a SearchAPI) ChannelTypesFor(scopes []string) []ChannelType {
 	var out []ChannelType
 	for _, t := range channelTypes {
-		if slices.Contains(scopes, t.scope) {
+		if slices.Contains(scopes, cmp.Or(a.scope, t.scope)) {
 			out = append(out, t)
 		}
 	}
@@ -128,15 +180,20 @@ func (c *Client) RevokeToken(ctx context.Context, p Person) error {
 	return c.call(ctx, request{method: AuthRevoke, person: &p, form: url.Values{}}, nil)
 }
 
-// MaxSearchLimit is the most results one search asks for (Slack's cap), and
-// MaxSearchQuery the longest query, in characters.
+// MaxSearchLimit is the most results one search asks for (Real-time
+// Search's cap), and MaxSearchQuery the longest query, in characters.
 const (
 	MaxSearchLimit = 20
 	MaxSearchQuery = 500
 )
 
-// SearchQuery is one Real-time Search of messages, its results in Slack's
-// order (by relevance).
+// legacyPage is how many matches LegacySearch asks for when it must leave
+// some out (a kind or a time it can't ask for exactly): search.messages's
+// most a page.
+const legacyPage = 100
+
+// SearchQuery is one search of messages, its results in Slack's order (by
+// relevance).
 type SearchQuery struct {
 	Query string
 	// ChannelTypes are the kinds of conversation to search: at least one,
@@ -183,15 +240,26 @@ type SearchMessage struct {
 	Permalink string
 }
 
-// SearchContext searches Slack's messages live as the person whose user
-// token p holds (assistant.search.context), with no action token, which a
-// user token needs none of. A message without a channel or ts is left out.
-// Slack's refusals are an *APIError (missing_scope, token_revoked,
-// invalid_auth, restricted_action for a guest, query_too_long, ...).
-func (c *Client) SearchContext(ctx context.Context, p Person, q SearchQuery) ([]SearchMessage, error) {
+// Search searches Slack's messages live as the person whose user token p
+// holds, with api. A message without a channel or ts is left out. Slack's
+// refusals are an *APIError (missing_scope, token_revoked, invalid_auth,
+// restricted_action for a guest, query_too_long, ...).
+func (c *Client) Search(ctx context.Context, p Person, api SearchAPI, q SearchQuery) ([]SearchMessage, error) {
 	if err := q.check(); err != nil {
 		return nil, err
 	}
+	switch api {
+	case LegacySearch:
+		return c.searchMessages(ctx, p, q)
+	case RealtimeSearch:
+		return c.searchContext(ctx, p, q)
+	}
+	return nil, fmt.Errorf("slack: search API %q", api.method.name)
+}
+
+// searchContext is RealtimeSearch (assistant.search.context), with no
+// action token, which a user token needs none of.
+func (c *Client) searchContext(ctx context.Context, p Person, q SearchQuery) ([]SearchMessage, error) {
 	kinds := make([]string, len(q.ChannelTypes))
 	for i, t := range q.ChannelTypes {
 		kinds[i] = t.name
@@ -232,6 +300,90 @@ func (c *Client) SearchContext(ctx context.Context, p Person, q SearchQuery) ([]
 		link, _ := ParsePermalink(m.Permalink)
 		found = append(found, SearchMessage{ChannelID: m.ChannelID, ChannelName: m.ChannelName, TS: m.MessageTS,
 			AuthorName: m.AuthorName, AuthorIsBot: m.IsAuthorBot, Content: m.Content, Permalink: link})
+	}
+	return found, nil
+}
+
+// searchMessages is LegacySearch (search.messages), by relevance, without
+// highlight marks. It can't ask for a kind of conversation, and its after:
+// and before: modifiers are whole days in the person's time zone, so it asks
+// for a page wide enough (two days either side, any zone) and leaves out the
+// matches q doesn't: of another kind, or outside q's times, to the ts. Even
+// so it may find fewer than q.Limit where more exist past the page. A
+// match's kind is read from its channel's flags, whichever Slack sends (its
+// documented example has is_private and is_mpim only), and its id: a D… is
+// a direct message.
+func (c *Client) searchMessages(ctx context.Context, p Person, q SearchQuery) ([]SearchMessage, error) {
+	query, count := q.Query, q.Limit
+	if !q.After.IsZero() {
+		query += " after:" + q.After.UTC().AddDate(0, 0, -2).Format(time.DateOnly)
+	}
+	if !q.Before.IsZero() {
+		query += " before:" + q.Before.UTC().AddDate(0, 0, 2).Format(time.DateOnly)
+	}
+	if len(q.ChannelTypes) < len(channelTypes) || !q.After.IsZero() || !q.Before.IsZero() {
+		count = legacyPage
+	}
+	form := url.Values{
+		"query":     {query},
+		"count":     {strconv.Itoa(count)},
+		"sort":      {"score"},
+		"sort_dir":  {"desc"},
+		"highlight": {"false"},
+	}
+	var out struct {
+		Messages struct {
+			Matches []struct {
+				Channel struct {
+					ID        string `json:"id"`
+					Name      string `json:"name"`
+					IsChannel bool   `json:"is_channel"`
+					IsGroup   bool   `json:"is_group"`
+					IsIM      bool   `json:"is_im"`
+					IsMPIM    bool   `json:"is_mpim"`
+					IsPrivate bool   `json:"is_private"`
+				} `json:"channel"`
+				Username  string `json:"username"`
+				BotID     string `json:"bot_id"`
+				TS        string `json:"ts"`
+				Text      string `json:"text"`
+				Permalink string `json:"permalink"`
+			} `json:"matches"`
+		} `json:"messages"`
+	}
+	if err := c.call(ctx, request{method: SearchMessages, person: &p, form: form}, &out); err != nil {
+		return nil, err
+	}
+	found := make([]SearchMessage, 0, q.Limit)
+	for _, m := range out.Messages.Matches {
+		var kind ChannelType
+		switch ch := m.Channel; {
+		case ch.IsIM || strings.HasPrefix(ch.ID, "D"):
+			kind = DirectMessages
+		case ch.IsMPIM:
+			kind = GroupDMs
+		case ch.IsPrivate || ch.IsGroup:
+			kind = PrivateChannels
+		default:
+			kind = PublicChannels
+		}
+		if !slices.Contains(q.ChannelTypes, kind) || !idRE.MatchString(m.Channel.ID) || !tsRE.MatchString(m.TS) {
+			continue
+		}
+		// tsRE holds the ts as seconds, a dot and 1 to 9 digits.
+		whole, frac, _ := strings.Cut(m.TS, ".")
+		secs, _ := strconv.ParseInt(whole, 10, 64)
+		nanos, _ := strconv.ParseInt((frac + "00000000")[:9], 10, 64)
+		at := time.Unix(secs, nanos)
+		if (!q.After.IsZero() && !at.After(q.After)) || (!q.Before.IsZero() && !at.Before(q.Before)) {
+			continue
+		}
+		link, _ := ParsePermalink(m.Permalink)
+		found = append(found, SearchMessage{ChannelID: m.Channel.ID, ChannelName: m.Channel.Name, TS: m.TS,
+			AuthorName: m.Username, AuthorIsBot: m.BotID != "", Content: m.Text, Permalink: link})
+		if len(found) == q.Limit {
+			break
+		}
 	}
 	return found, nil
 }

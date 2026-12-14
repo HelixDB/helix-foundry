@@ -41,8 +41,8 @@ type Store interface {
 }
 
 // Token is a member's opened user token and the kinds of conversation its
-// granted scopes let a search read (slack.ChannelTypesFor): a search sends
-// only those.
+// granted scopes let a search with Open's API read (SearchAPI.ChannelTypesFor):
+// a search reads only those, and none is a token of another API's scopes.
 type Token struct {
 	Person       slack.Person
 	ChannelTypes []slack.ChannelType
@@ -57,7 +57,7 @@ type Token struct {
 // Open answers ErrNotMember. ErrNotConnected
 // when there is no token to use. Any doubt refuses: with no one to ask
 // (people nil), or no keyring, it fails rather than opening the token.
-func Open(ctx context.Context, db Store, people ports.People, keys *secretbox.Keyring, workspaceID, userID string) (Token, error) {
+func Open(ctx context.Context, db Store, people ports.People, keys *secretbox.Keyring, api slack.SearchAPI, workspaceID, userID string) (Token, error) {
 	if people == nil || keys == nil {
 		return Token{}, errors.New("slackuser: no one to ask who is a member, or no keyring to open the token")
 	}
@@ -91,14 +91,14 @@ func Open(ctx context.Context, db Store, people ports.People, keys *secretbox.Ke
 	}
 	return Token{
 		Person:       slack.Person{InstallID: t.InstallID, SlackUserID: t.SlackUserID, Token: string(raw)},
-		ChannelTypes: slack.ChannelTypesFor(t.Scopes),
+		ChannelTypes: api.ChannelTypesFor(t.Scopes),
 		stored:       t,
 	}, nil
 }
 
-// Searcher is Slack's Real-time Search as a person; *slack.Client.
+// Searcher is Slack's search as a person; *slack.Client.
 type Searcher interface {
-	SearchContext(ctx context.Context, p slack.Person, q slack.SearchQuery) ([]slack.SearchMessage, error)
+	Search(ctx context.Context, p slack.Person, api slack.SearchAPI, q slack.SearchQuery) ([]slack.SearchMessage, error)
 }
 
 // Search is Founder's live search of Slack as a member (agent.SlackSearch),
@@ -108,6 +108,8 @@ type Search struct {
 	People ports.People
 	Keys   *secretbox.Keyring
 	Slack  Searcher
+	// API is the method searches call (foundry.slack.user_search).
+	API slack.SearchAPI
 }
 
 var _ agent.SlackSearch = Search{}
@@ -142,7 +144,7 @@ func (s Search) Connected(ctx context.Context, workspaceID, userID string) (stri
 // refusing the token (revoked, expired, its account deactivated) deletes
 // it, never a token a sign-in kept while the search ran. An agent.SlackRefusal says why a search didn't run, for Founder.
 func (s Search) Search(ctx context.Context, workspaceID, userID, slackUserID string, q agent.SlackQuery) ([]agent.SlackMessage, error) {
-	tok, err := Open(ctx, s.DB, s.People, s.Keys, workspaceID, userID)
+	tok, err := Open(ctx, s.DB, s.People, s.Keys, s.API, workspaceID, userID)
 	switch {
 	case errors.Is(err, ErrNotConnected):
 		return nil, agent.SlackRefusal{Message: reconnect}
@@ -152,6 +154,8 @@ func (s Search) Search(ctx context.Context, workspaceID, userID, slackUserID str
 		return nil, err
 	case tok.Person.SlackUserID != slackUserID:
 		return nil, agent.SlackRefusal{Message: "The person's connected Slack account changed during this message: ask them to send it again."}
+	case len(tok.ChannelTypes) == 0:
+		return nil, agent.SlackRefusal{Message: "The person's Slack sign-in doesn't cover the search Foundry uses now: they can connect their Slack account again in Foundry, under Data › Founder in Slack."}
 	}
 	kinds := tok.ChannelTypes
 	if len(q.Kinds) > 0 {
@@ -168,7 +172,7 @@ func (s Search) Search(ctx context.Context, workspaceID, userID, slackUserID str
 			kinds = append(kinds, kind)
 		}
 	}
-	found, err := s.Slack.SearchContext(ctx, tok.Person, slack.SearchQuery{Query: q.Query, ChannelTypes: kinds, After: q.After, Before: q.Before, Limit: q.Limit})
+	found, err := s.Slack.Search(ctx, tok.Person, s.API, slack.SearchQuery{Query: q.Query, ChannelTypes: kinds, After: q.After, Before: q.Before, Limit: q.Limit})
 	var limited *slack.RateLimitedError
 	switch {
 	case slack.IsCode(err, "invalid_auth", "account_inactive", "token_revoked", "token_expired", "not_authed"):
@@ -177,7 +181,7 @@ func (s Search) Search(ctx context.Context, workspaceID, userID, slackUserID str
 		}
 		return nil, agent.SlackRefusal{Message: reconnect}
 	case errors.As(err, &limited):
-		return nil, agent.SlackRefusal{Message: fmt.Sprintf("Slack lets a person search about 10 times a minute: wait %d seconds before searching again, or answer with what you found.",
+		return nil, agent.SlackRefusal{Message: fmt.Sprintf("Slack is limiting searches just now: wait %d seconds before searching again, or answer with what you found.",
 			int((limited.RetryAfter+time.Second-1)/time.Second))}
 	case slack.IsCode(err, "missing_scope"):
 		return nil, agent.SlackRefusal{Message: "The person's Slack sign-in no longer covers that search: they can connect their Slack account again in Foundry, under Data › Founder in Slack."}

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/helixdb/helix-foundry/backend/config"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/slack"
@@ -146,7 +147,7 @@ func (f slackFixture) signedIn(t *testing.T, scopes ...string) {
 func userSearchFixture(t *testing.T) slackFixture {
 	t.Helper()
 	f := newSlackFixture(t)
-	f.cfg.Foundry.Slack.UserSearch = true
+	f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchRealtime
 	f.db.install(t, f.keys, model.SlackPerPerson{})
 	f.slack.answer("users.info", http.StatusOK, slackUserJSON(slackGrace, "grace@acme.com", func(u map[string]any) {
 		u["profile"] = map[string]any{"display_name": "Grace"}
@@ -156,7 +157,7 @@ func userSearchFixture(t *testing.T) slackFixture {
 
 // userGrantJSON is oauth.v2.access's answer to Grace's sign-in.
 func userGrantJSON(mutate func(g, user map[string]any)) string {
-	user := map[string]any{"id": slackGrace, "scope": strings.Join(slack.UserSearchScopes, ","), "access_token": "xoxp-grace", "token_type": "user"}
+	user := map[string]any{"id": slackGrace, "scope": strings.Join(slack.RealtimeSearch.UserScopes(), ","), "access_token": "xoxp-grace", "token_type": "user"}
 	g := map[string]any{"ok": true, "app_id": "A0FOUNDRY", "team": map[string]any{"id": slackTeam}, "enterprise": nil,
 		"is_enterprise_install": false, "authed_user": user}
 	if mutate != nil {
@@ -193,6 +194,15 @@ func TestStartFoundrySlackUserSearch(t *testing.T) {
 		assert.Equal(t, 10*time.Minute, st.ttl)
 		assert.Empty(t, f.slack.called(), "Slack isn't called")
 	})
+	t.Run("asks for search.messages's one scope where the deployment searches with it", func(t *testing.T) {
+		f := userSearchFixture(t)
+		f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchLegacy
+		resp, err := start(f, "user-2")
+		require.NoError(t, err)
+		u, err := url.Parse(resp.GetAuthorizeUrl())
+		require.NoError(t, err)
+		assert.Equal(t, "search:read", u.Query().Get("user_scope"))
+	})
 	t.Run("refused", func(t *testing.T) {
 		for name, c := range map[string]struct {
 			mutate func(f slackFixture)
@@ -200,7 +210,7 @@ func TestStartFoundrySlackUserSearch(t *testing.T) {
 			reason string
 			code   codes.Code
 		}{
-			"the flag off": {mutate: func(f slackFixture) { f.cfg.Foundry.Slack.UserSearch = false }, reason: "FOUNDRY_SLACK_USER_SEARCH_DISABLED",
+			"the flag off": {mutate: func(f slackFixture) { f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchOff }, reason: "FOUNDRY_SLACK_USER_SEARCH_DISABLED",
 				code: codes.FailedPrecondition},
 			"a standalone install": {mutate: func(f slackFixture) { f.cfg.Host.Local = true }, reason: "FOUNDRY_SLACK_USER_SEARCH_DISABLED",
 				code: codes.FailedPrecondition},
@@ -266,7 +276,7 @@ func TestFinishFoundrySlackUserSearch(t *testing.T) {
 		assert.True(t, got.GetConnected())
 		assert.Equal(t, slackGrace, got.GetSlackUserId())
 		assert.Equal(t, "Grace", got.GetSlackName(), "users.info's display name")
-		assert.Equal(t, slack.UserSearchScopes, got.GetScopes())
+		assert.Equal(t, slack.RealtimeSearch.UserScopes(), got.GetScopes())
 		assert.Equal(t, []foundryv1.FoundrySlackConversationType{
 			foundryv1.FoundrySlackConversationType_FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL,
 			foundryv1.FoundrySlackConversationType_FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL,
@@ -296,6 +306,25 @@ func TestFinishFoundrySlackUserSearch(t *testing.T) {
 		// The state is spent.
 		_, err = finish(f, "user-2", state)
 		assert.Equal(t, "FOUNDRY_SLACK_CONNECT_EXPIRED", reasonOf(err))
+	})
+	t.Run("with search.messages, its one scope searches every kind", func(t *testing.T) {
+		f := userSearchFixture(t)
+		f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchLegacy
+		f.slack.answer("oauth.v2.access", http.StatusOK, userGrantJSON(func(_, u map[string]any) { u["scope"] = "search:read" }))
+		got, err := finish(f, "user-2", started(t, f, "user-2"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"search:read"}, got.GetScopes())
+		assert.Len(t, got.GetConversationTypes(), 4)
+		assert.NotNil(t, f.db.userTokens["inst-1/"+slackGrace])
+	})
+	t.Run("a grant of the other method's scopes is refused", func(t *testing.T) {
+		f := userSearchFixture(t)
+		f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchLegacy
+		f.slack.answer("oauth.v2.access", http.StatusOK, userGrantJSON(nil))
+		_, err := finish(f, "user-2", started(t, f, "user-2"))
+		assert.Equal(t, "FOUNDRY_SLACK_SCOPES", reasonOf(err))
+		assert.Empty(t, f.db.userTokens)
+		assert.True(t, revoked(f))
 	})
 	t.Run("signing in again replaces the token and keeps the link", func(t *testing.T) {
 		f := userSearchFixture(t)
@@ -416,7 +445,7 @@ func TestFinishFoundrySlackUserSearch(t *testing.T) {
 	t.Run("someone no longer allowed to before Slack returns", func(t *testing.T) {
 		for name, mutate := range map[string]func(f slackFixture){
 			"no longer a member":  func(f slackFixture) { f.s.deps.People = slackPeople{roles: map[string]ports.Role{}} },
-			"the flag turned off": func(f slackFixture) { f.cfg.Foundry.Slack.UserSearch = false },
+			"the flag turned off": func(f slackFixture) { f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchOff },
 			"the install removed": func(f slackFixture) { f.db.installs = nil },
 		} {
 			f := userSearchFixture(t)
@@ -563,15 +592,26 @@ func TestGetFoundrySlackUserSearch(t *testing.T) {
 		assert.False(t, mine.GetConnected(), "another's sign-in is theirs")
 		assert.Empty(t, f.slack.called(), "the name kept at the sign-in: Slack isn't asked")
 	})
+	t.Run("signed in to the other method's scopes: connected, searching nothing", func(t *testing.T) {
+		f := userSearchFixture(t)
+		f.signedIn(t, "search:read.private", "users:read")
+		f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchLegacy
+		got, err := get(f, "user-2")
+		require.NoError(t, err)
+		assert.True(t, got.GetAvailable())
+		assert.True(t, got.GetConnected(), "so they can connect again, or remove it")
+		assert.Empty(t, got.GetConversationTypes())
+	})
 	t.Run("a sign-in kept while it isn't offered", func(t *testing.T) {
 		f := userSearchFixture(t)
 		f.signedIn(t, "search:read.public")
-		f.cfg.Foundry.Slack.UserSearch = false
+		f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchOff
 		got, err := get(f, "user-2")
 		require.NoError(t, err)
 		assert.False(t, got.GetAvailable())
 		assert.True(t, got.GetConnected(), "so it can be removed")
-		f.cfg.Foundry.Slack.UserSearch, f.cfg.Foundry.Agent.Enabled = true, false
+		assert.Empty(t, got.GetConversationTypes(), "no method to search with")
+		f.cfg.Foundry.Slack.UserSearch, f.cfg.Foundry.Agent.Enabled = config.SlackUserSearchRealtime, false
 		got, err = get(f, "user-2")
 		require.NoError(t, err)
 		assert.False(t, got.GetAvailable(), "Founder off")
@@ -626,7 +666,7 @@ func TestDeleteFoundrySlackUserSearch(t *testing.T) {
 			"Slack down":      {http.StatusBadGateway, `{}`},
 		} {
 			f := userSearchFixture(t)
-			f.cfg.Foundry.Slack.UserSearch = false
+			f.cfg.Foundry.Slack.UserSearch = config.SlackUserSearchOff
 			f.signedIn(t, "search:read.public")
 			f.slack.answer("auth.revoke", answer[0].(int), answer[1].(string))
 			_, err := remove(f, "user-2")

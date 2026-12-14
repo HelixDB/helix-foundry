@@ -47,12 +47,32 @@ func TestLimiterPerson(t *testing.T) {
 	require.Equal(t, time.Minute, l.Take("I3", slack.AuthRevoke, "", t0))
 }
 
+// Real-time Search reads a kind per scope granted; search.messages reads
+// every kind with its one scope; neither reads with the other's scopes.
 func TestChannelTypes(t *testing.T) {
-	require.Equal(t, []slack.ChannelType{slack.PublicChannels, slack.PrivateChannels, slack.GroupDMs, slack.DirectMessages},
-		slack.ChannelTypesFor(slack.UserSearchScopes))
+	every := []slack.ChannelType{slack.PublicChannels, slack.PrivateChannels, slack.GroupDMs, slack.DirectMessages}
+	require.Equal(t, every, slack.RealtimeSearch.ChannelTypesFor(slack.RealtimeSearch.UserScopes()))
 	require.Equal(t, []slack.ChannelType{slack.PublicChannels, slack.DirectMessages},
-		slack.ChannelTypesFor([]string{"search:read.im", "users:read", "search:read.public"}))
-	require.Empty(t, slack.ChannelTypesFor([]string{"users:read", "search:read"}), "the legacy scope reads nothing")
+		slack.RealtimeSearch.ChannelTypesFor([]string{"search:read.im", "users:read", "search:read.public"}))
+	require.Empty(t, slack.RealtimeSearch.ChannelTypesFor([]string{"users:read", "search:read"}), "search.messages's scope reads nothing")
+	require.Equal(t, []string{"search:read.public", "search:read.private", "search:read.im", "search:read.mpim", "users:read"},
+		slack.RealtimeSearch.UserScopes())
+	require.Equal(t, every, slack.LegacySearch.ChannelTypesFor([]string{"search:read"}))
+	require.Equal(t, []string{"search:read"}, slack.LegacySearch.UserScopes())
+	require.Empty(t, slack.LegacySearch.ChannelTypesFor(slack.RealtimeSearch.UserScopes()), "Real-time Search's scopes read nothing")
+	scopes := slack.LegacySearch.UserScopes()
+	scopes[0] = "changed"
+	require.Equal(t, []string{"search:read"}, slack.LegacySearch.UserScopes(), "the caller's own slice")
+	for _, api := range slack.SearchAPIs {
+		got, err := slack.ParseSearchAPI(api.String())
+		require.NoError(t, err)
+		require.Equal(t, api, got)
+	}
+	require.Equal(t, []string{"search.messages", "assistant.search.context"}, []string{slack.LegacySearch.String(), slack.RealtimeSearch.String()})
+	for _, bad := range []string{"", "true", "search"} {
+		_, err := slack.ParseSearchAPI(bad)
+		require.Error(t, err, bad)
+	}
 	for _, ct := range []slack.ChannelType{slack.PublicChannels, slack.PrivateChannels, slack.GroupDMs, slack.DirectMessages} {
 		got, err := slack.ParseChannelType(ct.String())
 		require.NoError(t, err)
@@ -62,9 +82,12 @@ func TestChannelTypes(t *testing.T) {
 	require.Error(t, err)
 }
 
-func ExampleChannelTypesFor() {
-	fmt.Println(slack.ChannelTypesFor([]string{"search:read.public", "search:read.im"}))
-	// Output: [public_channel im]
+func ExampleSearchAPI_ChannelTypesFor() {
+	fmt.Println(slack.RealtimeSearch.ChannelTypesFor([]string{"search:read.public", "search:read.im"}))
+	fmt.Println(slack.LegacySearch.ChannelTypesFor([]string{"search:read"}))
+	// Output:
+	// [public_channel im]
+	// [public_channel private_channel mpim im]
 }
 
 // A person's sign-in gives their user token and the scopes they granted;
@@ -155,7 +178,7 @@ func TestSearchContext(t *testing.T) {
 		 "permalink":"https://acme.slack.com/archives/D0DM/p1795000003000400"}
 	]},"response_metadata":{"next_cursor":"abc"}}`)
 	after, before := time.Unix(1794000000, 0), time.Unix(1795000100, 0)
-	found, err := client.SearchContext(ctx, adaPerson, slack.SearchQuery{Query: "renewal acme", ChannelTypes: []slack.ChannelType{slack.PublicChannels,
+	found, err := client.Search(ctx, adaPerson, slack.RealtimeSearch, slack.SearchQuery{Query: "renewal acme", ChannelTypes: []slack.ChannelType{slack.PublicChannels,
 		slack.DirectMessages}, After: after, Before: before, Limit: 10})
 	require.NoError(t, err)
 	require.Equal(t, []slack.SearchMessage{
@@ -172,17 +195,17 @@ func TestSearchContext(t *testing.T) {
 
 	// Unbounded: neither bound sent.
 	*now = now.Add(time.Minute)
-	found, err = client.SearchContext(ctx, adaPerson, slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PrivateChannels}, Limit: 20})
+	found, err = client.Search(ctx, adaPerson, slack.RealtimeSearch, slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PrivateChannels}, Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, found, 3)
 	require.Equal(t, url.Values{"query": {"q"}, "channel_types": {"private_channel"}, "content_types": {"messages"}, "limit": {"20"}}, fake.last().form)
 
 	// Slack's refusals come back as they are.
 	fake.answers["assistant.search.context"] = answer(200, `{"ok":false,"error":"token_revoked"}`)
-	_, err = client.SearchContext(ctx, adaPerson, slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PublicChannels}, Limit: 1})
+	_, err = client.Search(ctx, adaPerson, slack.RealtimeSearch, slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PublicChannels}, Limit: 1})
 	require.True(t, slack.IsCode(err, "token_revoked"))
 	fake.answers["assistant.search.context"] = answer(200, `{"ok":false,"error":"missing_scope","needed":"search:read.private"}`)
-	_, err = client.SearchContext(ctx, adaPerson, slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PublicChannels}, Limit: 1})
+	_, err = client.Search(ctx, adaPerson, slack.RealtimeSearch, slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PublicChannels}, Limit: 1})
 	var apiErr *slack.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, "search:read.private", apiErr.Needed)
@@ -202,11 +225,15 @@ func TestSearchContextChecks(t *testing.T) {
 		"too many":       {Query: "q", ChannelTypes: public, Limit: slack.MaxSearchLimit + 1},
 		"after before":   {Query: "q", ChannelTypes: public, Limit: 1, After: t0, Before: t0},
 	} {
-		_, err := client.SearchContext(context.Background(), adaPerson, q)
-		require.Error(t, err, name)
+		for _, api := range slack.SearchAPIs {
+			_, err := client.Search(context.Background(), adaPerson, api, q)
+			require.Error(t, err, "%s: %s", api, name)
+		}
 	}
+	_, err := client.Search(context.Background(), adaPerson, slack.SearchAPI{}, slack.SearchQuery{Query: "q", ChannelTypes: public, Limit: 1})
+	require.Error(t, err, "no method")
 	require.Zero(t, fake.count())
-	_, err := client.SearchContext(context.Background(), adaPerson, slack.SearchQuery{Query: strings.Repeat("é", slack.MaxSearchQuery), ChannelTypes: public,
+	_, err = client.Search(context.Background(), adaPerson, slack.RealtimeSearch, slack.SearchQuery{Query: strings.Repeat("é", slack.MaxSearchQuery), ChannelTypes: public,
 		Limit: 1})
 	require.NoError(t, err, "the longest query, in characters")
 }
@@ -218,28 +245,155 @@ func TestSearchContextRateLimited(t *testing.T) {
 	ctx := context.Background()
 	q := slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PublicChannels}, Limit: 1}
 	for i := range 5 {
-		_, err := client.SearchContext(ctx, adaPerson, q)
+		_, err := client.Search(ctx, adaPerson, slack.RealtimeSearch, q)
 		require.NoError(t, err, i)
 	}
 	var limited *slack.RateLimitedError
-	_, err := client.SearchContext(ctx, adaPerson, q)
+	_, err := client.Search(ctx, adaPerson, slack.RealtimeSearch, q)
 	require.ErrorAs(t, err, &limited)
 	require.True(t, limited.Deferred)
 	require.Equal(t, 5, fake.count(), "deferred, not sent")
 
 	grace := slack.Person{InstallID: "I1", SlackUserID: "UGRACE", Token: "xoxp-grace"}
 	fake.answers["assistant.search.context"] = answer(429, `{"ok":false,"error":"ratelimited"}`, "Retry-After", "42")
-	_, err = client.SearchContext(ctx, grace, q)
+	_, err = client.Search(ctx, grace, slack.RealtimeSearch, q)
 	require.ErrorAs(t, err, &limited)
 	require.False(t, limited.Deferred)
 	require.Equal(t, 42*time.Second, limited.RetryAfter)
-	_, err = client.SearchContext(ctx, grace, q)
+	_, err = client.Search(ctx, grace, slack.RealtimeSearch, q)
 	require.ErrorAs(t, err, &limited)
 	require.True(t, limited.Deferred, "held for Slack's Retry-After")
 	*now = now.Add(42 * time.Second)
 	delete(fake.answers, "assistant.search.context")
-	_, err = client.SearchContext(ctx, grace, q)
+	_, err = client.Search(ctx, grace, slack.RealtimeSearch, q)
 	require.NoError(t, err)
+}
+
+// search.messages goes as a form with the person's token, by relevance and
+// unhighlighted. Asked for every kind and no times it asks for the limit;
+// otherwise a full page, with after: and before: days wide enough for any
+// time zone, then leaves out what q doesn't ask for: another kind (a
+// channel without flags is public, a D… one a direct message), a time
+// outside q's (exclusive, to the ts), a message without its channel or ts.
+// A bot's message is one with a bot_id.
+func TestLegacySearch(t *testing.T) {
+	fake, client, now := newFake(t)
+	ctx := context.Background()
+	fake.answers["search.messages"] = answer(200, `{"ok":true,"query":"renewal","messages":{"total":9,"matches":[
+		{"channel":{"id":"C0SALES","name":"sales","is_channel":true,"is_private":false},"username":"grace","user":"U0GRACE",
+		 "ts":"1795000000.000100","text":"Renewal is on track",
+		 "permalink":"https://acme.slack.com/archives/C0SALES/p1795000000000100?thread_ts=1795000000.000001&cid=C0SALES"},
+		{"channel":{"id":"G0OPS","name":"ops","is_channel":true,"is_group":true,"is_private":true},"username":"deploys","bot_id":"B0BOT",
+		 "ts":"1795000001.000200","text":"renewal deployed","permalink":"https://evil.example/archives/G0OPS/p1"},
+		{"channel":{"id":"G0MP","name":"mpdm-ada--grace-1","is_group":true,"is_mpim":true,"is_private":true},"username":"ada",
+		 "ts":"1795000002.000300","text":"renewal, between us"},
+		{"channel":{"id":"D0DM","name":"U0GRACE","is_im":true,"is_private":true},"username":"grace","ts":"1795000003.000400","text":"renewal dm",
+		 "permalink":"https://acme.slack.com/archives/D0DM/p1795000003000400"},
+		{"channel":{"id":"C0WHAT","name":"what"},"username":"x","ts":"1795000004.000500","text":"no flags"},
+		{"channel":{"id":"D0BARE","name":"U0BEA","is_private":true},"username":"bea","ts":"1795000004.000600","text":"a bare dm"},
+		{"channel":{"id":"","name":"none","is_channel":true},"username":"x","ts":"1795000005.000600","text":"no channel"},
+		{"channel":{"id":"C0SALES","name":"sales","is_channel":true},"username":"x","ts":"yesterday","text":"no ts"},
+		{"channel":{"id":"C0SALES","name":"sales","is_channel":true},"username":"x","ts":"1795000100.1","text":"at before"},
+		{"channel":{"id":"C0SALES","name":"sales","is_channel":true},"username":"x","ts":"1794000000.000000","text":"at after"}
+	]}}`)
+	every := []slack.ChannelType{slack.PublicChannels, slack.PrivateChannels, slack.GroupDMs, slack.DirectMessages}
+	found, err := client.Search(ctx, adaPerson, slack.LegacySearch, slack.SearchQuery{Query: "renewal", ChannelTypes: every, Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, []slack.SearchMessage{
+		{ChannelID: "C0SALES", ChannelName: "sales", TS: "1795000000.000100", AuthorName: "grace", Content: "Renewal is on track",
+			Permalink: "https://acme.slack.com/archives/C0SALES/p1795000000000100"},
+		{ChannelID: "G0OPS", ChannelName: "ops", TS: "1795000001.000200", AuthorName: "deploys", AuthorIsBot: true, Content: "renewal deployed"},
+		{ChannelID: "G0MP", ChannelName: "mpdm-ada--grace-1", TS: "1795000002.000300", AuthorName: "ada", Content: "renewal, between us"},
+		{ChannelID: "D0DM", ChannelName: "U0GRACE", TS: "1795000003.000400", AuthorName: "grace", Content: "renewal dm",
+			Permalink: "https://acme.slack.com/archives/D0DM/p1795000003000400"},
+		{ChannelID: "C0WHAT", ChannelName: "what", TS: "1795000004.000500", AuthorName: "x", Content: "no flags"},
+		{ChannelID: "D0BARE", ChannelName: "U0BEA", TS: "1795000004.000600", AuthorName: "bea", Content: "a bare dm"},
+		{ChannelID: "C0SALES", ChannelName: "sales", TS: "1795000100.1", AuthorName: "x", Content: "at before"},
+		{ChannelID: "C0SALES", ChannelName: "sales", TS: "1794000000.000000", AuthorName: "x", Content: "at after"},
+	}, found)
+	c := fake.last()
+	require.Equal(t, "search.messages", c.method)
+	require.Equal(t, "Bearer xoxp-ada", c.auth)
+	require.Equal(t, url.Values{"query": {"renewal"}, "count": {"20"}, "sort": {"score"}, "sort_dir": {"desc"}, "highlight": {"false"}}, c.form)
+
+	// Some kinds, between two times: a page, days either side, then cut to q.
+	*now = now.Add(time.Minute)
+	after, before := time.Unix(1794000000, 0), time.Unix(1795000100, 100_000_000)
+	found, err = client.Search(ctx, adaPerson, slack.LegacySearch, slack.SearchQuery{Query: "renewal", ChannelTypes: []slack.ChannelType{
+		slack.PublicChannels, slack.DirectMessages}, After: after, Before: before, Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, []string{"Renewal is on track", "renewal dm", "no flags", "a bare dm"}, contents(found))
+	require.Equal(t, url.Values{"query": {"renewal after:2026-11-04 before:2026-11-20"}, "count": {"100"}, "sort": {"score"}, "sort_dir": {"desc"},
+		"highlight": {"false"}}, fake.last().form)
+
+	// One bound alone asks for a page too; the limit cuts in Slack's order.
+	*now = now.Add(time.Minute)
+	found, err = client.Search(ctx, adaPerson, slack.LegacySearch, slack.SearchQuery{Query: "renewal", ChannelTypes: every, After: after, Limit: 2})
+	require.NoError(t, err)
+	require.Equal(t, []string{"Renewal is on track", "renewal deployed"}, contents(found))
+	require.Equal(t, "renewal after:2026-11-04", fake.last().form.Get("query"))
+	require.Equal(t, "100", fake.last().form.Get("count"))
+	*now = now.Add(time.Minute)
+	found, err = client.Search(ctx, adaPerson, slack.LegacySearch, slack.SearchQuery{Query: "renewal", ChannelTypes: []slack.ChannelType{slack.GroupDMs},
+		Before: before, Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, []string{"renewal, between us"}, contents(found))
+	require.Equal(t, "renewal before:2026-11-20", fake.last().form.Get("query"))
+
+	// Slack's refusals come back as they are.
+	*now = now.Add(time.Minute)
+	fake.answers["search.messages"] = answer(200, `{"ok":false,"error":"not_allowed_token_type"}`)
+	_, err = client.Search(ctx, adaPerson, slack.LegacySearch, slack.SearchQuery{Query: "q", ChannelTypes: every, Limit: 1})
+	require.True(t, slack.IsCode(err, "not_allowed_token_type"))
+}
+
+// search.messages is paced per person, 10 a minute with a burst of 5,
+// whatever the worker's share; its workspace's limit is Slack's 429, which
+// holds that person alone.
+func TestLegacySearchRateLimited(t *testing.T) {
+	ctx := context.Background()
+	q := slack.SearchQuery{Query: "q", ChannelTypes: []slack.ChannelType{slack.PublicChannels, slack.PrivateChannels, slack.GroupDMs,
+		slack.DirectMessages}, Limit: 1}
+	var limited *slack.RateLimitedError
+	// A replica's share of a half: many people search at once, each paced
+	// alone.
+	l := newLimiter(t, 0.5)
+	for i := range 10 {
+		require.Zero(t, l.TakePerson("I1", fmt.Sprintf("U%d", i), slack.SearchMessages, t0), i)
+	}
+	fake, client, now := newFake(t)
+	for i := range 5 {
+		_, err := client.Search(ctx, adaPerson, slack.LegacySearch, q)
+		require.NoError(t, err, i)
+	}
+	_, err := client.Search(ctx, adaPerson, slack.LegacySearch, q)
+	require.ErrorAs(t, err, &limited)
+	require.True(t, limited.Deferred)
+	require.Equal(t, 5, fake.count(), "deferred, not sent")
+
+	grace := slack.Person{InstallID: "I1", SlackUserID: "UGRACE", Token: "xoxp-grace"}
+	fake.answers["search.messages"] = answer(429, `{"ok":false,"error":"ratelimited"}`, "Retry-After", "30")
+	_, err = client.Search(ctx, grace, slack.LegacySearch, q)
+	require.ErrorAs(t, err, &limited)
+	require.False(t, limited.Deferred)
+	_, err = client.Search(ctx, grace, slack.LegacySearch, q)
+	require.ErrorAs(t, err, &limited)
+	require.True(t, limited.Deferred, "held for Slack's Retry-After")
+	delete(fake.answers, "search.messages")
+	bea := slack.Person{InstallID: "I1", SlackUserID: "UBEA", Token: "xoxp-bea"}
+	_, err = client.Search(ctx, bea, slack.LegacySearch, q)
+	require.NoError(t, err, "a 429 holds its person alone")
+	*now = now.Add(30 * time.Second)
+	_, err = client.Search(ctx, grace, slack.LegacySearch, q)
+	require.NoError(t, err)
+}
+
+func contents(found []slack.SearchMessage) []string {
+	out := make([]string, len(found))
+	for i, m := range found {
+		out[i] = m.Content
+	}
+	return out
 }
 
 func TestParsePermalink(t *testing.T) {

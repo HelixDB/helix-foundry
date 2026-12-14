@@ -140,7 +140,11 @@ func New(d Deps) (*Task, error) {
 		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Keys: resolver.Keyring, Databases: d.Databases,
 		Cfg: cfg, WorkerID: t.workerID, Now: time.Now, ProposalTTL: d.Cfg.Foundry.Slack.Bot.ProposalTTL,
 	}
-	if slackCfg := d.Cfg.Foundry.Slack; slackCfg.Enabled && slackCfg.UserSearch {
+	if slackCfg := d.Cfg.Foundry.Slack; slackCfg.Enabled && slackCfg.UserSearch != config.SlackUserSearchOff {
+		api, err := slack.ParseSearchAPI(string(slackCfg.UserSearch))
+		if err != nil {
+			return nil, fmt.Errorf("foundry-agent-worker: %w", err)
+		}
 		// Paced per person at Slack's whole per-person limit, whatever the
 		// worker's share (slack.Limiter.TakePerson).
 		limiter, err := slack.NewLimiter(slackCfg.APIShare)
@@ -154,7 +158,7 @@ func New(d Deps) (*Task, error) {
 		case d.People == nil || resolver.Keyring == nil:
 			return nil, errors.New("foundry-agent-worker: foundry.slack.user_search needs the host's people and the connectors' keyring")
 		}
-		runner.SlackSearch = slackuser.Search{DB: d.DB, People: d.People, Keys: resolver.Keyring, Slack: client}
+		runner.SlackSearch = slackuser.Search{DB: d.DB, People: d.People, Keys: resolver.Keyring, Slack: client, API: api}
 	}
 	t.runner = runner
 	return t, nil

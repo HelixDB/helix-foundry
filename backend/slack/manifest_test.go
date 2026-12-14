@@ -22,9 +22,11 @@ import (
 // requests to its stamp's door.
 func TestManifests(t *testing.T) {
 	for file, want := range map[string]struct {
-		name, ingest             string
-		redirects                []any
-		feed, follow, userSearch bool
+		name, ingest string
+		redirects    []any
+		feed, follow bool
+		// userSearch is the stamp's foundry.slack.user_search: zero is off.
+		userSearch slack.SearchAPI
 	}{
 		"prod.yaml": {name: "Founder", ingest: "https://ingest.helix-db.com", redirects: []any{
 			"https://foundry.helix-db.com/slack/installed", "https://foundry.helix-db.com/slack/connected"}, follow: true},
@@ -57,8 +59,8 @@ func TestManifests(t *testing.T) {
 			scopes, events := slack.Required(want.feed, want.follow)
 			require.Equal(t, sorted(scopes), sorted(strs("oauth_config", "scopes", "bot")))
 			// User scopes only where members sign in for Founder's search.
-			if want.userSearch {
-				require.Equal(t, sorted(slack.UserSearchScopes), sorted(strs("oauth_config", "scopes", "user")))
+			if want.userSearch != (slack.SearchAPI{}) {
+				require.Equal(t, sorted(want.userSearch.UserScopes()), sorted(strs("oauth_config", "scopes", "user")))
 			} else {
 				require.Nil(t, get("oauth_config", "scopes", "user"), "no user scopes")
 			}

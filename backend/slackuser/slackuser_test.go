@@ -95,57 +95,70 @@ func fixture(t *testing.T) (*tokens, people, *secretbox.Keyring) {
 func TestOpen(t *testing.T) {
 	t.Run("a member's token, and what it may search", func(t *testing.T) {
 		db, p, keys := fixture(t)
-		got, err := slackuser.Open(context.Background(), db, p, keys, "ws-1", "user-2")
+		got, err := slackuser.Open(context.Background(), db, p, keys, slack.RealtimeSearch, "ws-1", "user-2")
 		require.NoError(t, err)
 		assert.Equal(t, slack.Person{InstallID: "inst-1", SlackUserID: "U0GRACE01", Token: "xoxp-grace"}, got.Person)
 		assert.Equal(t, []slack.ChannelType{slack.PublicChannels, slack.DirectMessages}, got.ChannelTypes)
 		assert.Empty(t, db.deleted)
 	})
+	t.Run("what it may search depends on the method", func(t *testing.T) {
+		db, p, keys := fixture(t)
+		got, err := slackuser.Open(context.Background(), db, p, keys, slack.LegacySearch, "ws-1", "user-2")
+		require.NoError(t, err, "another method's token still opens")
+		assert.Empty(t, got.ChannelTypes, "but searches nothing")
+		db.held["user-2"].Scopes = []string{"search:read"}
+		got, err = slackuser.Open(context.Background(), db, p, keys, slack.LegacySearch, "ws-1", "user-2")
+		require.NoError(t, err)
+		assert.Equal(t, []slack.ChannelType{slack.PublicChannels, slack.PrivateChannels, slack.GroupDMs, slack.DirectMessages}, got.ChannelTypes)
+		got, err = slackuser.Open(context.Background(), db, p, keys, slack.RealtimeSearch, "ws-1", "user-2")
+		require.NoError(t, err)
+		assert.Empty(t, got.ChannelTypes)
+	})
 	t.Run("a grantee or admin is a member too", func(t *testing.T) {
 		for _, role := range []ports.Role{ports.RoleAdmin, ports.RoleOwner} {
 			db, _, keys := fixture(t)
-			_, err := slackuser.Open(context.Background(), db, people{roles: map[string]ports.Role{"user-2": role}}, keys, "ws-1", "user-2")
+			_, err := slackuser.Open(context.Background(), db, people{roles: map[string]ports.Role{"user-2": role}}, keys, slack.RealtimeSearch, "ws-1", "user-2")
 			require.NoError(t, err)
 		}
 	})
 	t.Run("someone no longer a member has their token deleted", func(t *testing.T) {
 		db, _, keys := fixture(t)
-		_, err := slackuser.Open(context.Background(), db, people{}, keys, "ws-1", "user-2")
+		_, err := slackuser.Open(context.Background(), db, people{}, keys, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.ErrorIs(t, err, slackuser.ErrNotMember)
 		assert.Equal(t, []string{"inst-1/user-2"}, db.deleted)
-		_, err = slackuser.Open(context.Background(), db, people{}, keys, "ws-1", "user-2")
+		_, err = slackuser.Open(context.Background(), db, people{}, keys, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.ErrorIs(t, err, slackuser.ErrNotConnected, "gone")
 	})
 	t.Run("nothing to search with", func(t *testing.T) {
 		db, p, keys := fixture(t)
-		_, err := slackuser.Open(context.Background(), db, p, keys, "ws-1", "user-1")
+		_, err := slackuser.Open(context.Background(), db, p, keys, slack.RealtimeSearch, "ws-1", "user-1")
 		assert.ErrorIs(t, err, slackuser.ErrNotConnected, "never signed in")
-		_, err = slackuser.Open(context.Background(), db, p, keys, "ws-2", "user-2")
+		_, err = slackuser.Open(context.Background(), db, p, keys, slack.RealtimeSearch, "ws-2", "user-2")
 		assert.ErrorIs(t, err, slackuser.ErrNotConnected, "no install")
 	})
 	t.Run("any doubt refuses", func(t *testing.T) {
 		db, p, keys := fixture(t)
-		_, err := slackuser.Open(context.Background(), db, nil, keys, "ws-1", "user-2")
+		_, err := slackuser.Open(context.Background(), db, nil, keys, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.Error(t, err, "no one to ask")
-		_, err = slackuser.Open(context.Background(), db, p, nil, "ws-1", "user-2")
+		_, err = slackuser.Open(context.Background(), db, p, nil, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.Error(t, err, "no keyring")
-		_, err = slackuser.Open(context.Background(), db, people{err: errors.New("down")}, keys, "ws-1", "user-2")
+		_, err = slackuser.Open(context.Background(), db, people{err: errors.New("down")}, keys, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.Error(t, err, "members unreadable")
 		assert.Empty(t, db.deleted, "kept while it can't be told")
 		other, err := secretbox.NewKeyring("k1", map[string][]byte{"k1": bytes.Repeat([]byte{8}, 32)})
 		require.NoError(t, err)
-		_, err = slackuser.Open(context.Background(), db, p, other, "ws-1", "user-2")
+		_, err = slackuser.Open(context.Background(), db, p, other, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.Error(t, err, "another key")
 		db.held["user-2"].SlackUserID = "U0OTHER01"
-		_, err = slackuser.Open(context.Background(), db, p, keys, "ws-1", "user-2")
+		_, err = slackuser.Open(context.Background(), db, p, keys, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.Error(t, err, "sealed for another Slack user: never opens")
 		db.deleteFail = errors.New("down")
-		_, err = slackuser.Open(context.Background(), db, people{}, keys, "ws-1", "user-2")
+		_, err = slackuser.Open(context.Background(), db, people{}, keys, slack.RealtimeSearch, "ws-1", "user-2")
 		assert.Error(t, err, "a former member's token that can't be deleted")
 		assert.NotErrorIs(t, err, slackuser.ErrNotMember)
 		for _, fail := range []*error{&db.readFail, &db.fail} {
 			*fail = errors.New("down")
-			_, err = slackuser.Open(context.Background(), db, p, keys, "ws-1", "user-2")
+			_, err = slackuser.Open(context.Background(), db, p, keys, slack.RealtimeSearch, "ws-1", "user-2")
 			assert.Error(t, err)
 			assert.NotErrorIs(t, err, slackuser.ErrNotConnected)
 		}
@@ -159,11 +172,12 @@ type searcher struct {
 	err    error
 	asked  []slack.SearchQuery
 	as     []slack.Person
+	with   []slack.SearchAPI
 	during func()
 }
 
-func (s *searcher) SearchContext(_ context.Context, p slack.Person, q slack.SearchQuery) ([]slack.SearchMessage, error) {
-	s.asked, s.as = append(s.asked, q), append(s.as, p)
+func (s *searcher) Search(_ context.Context, p slack.Person, api slack.SearchAPI, q slack.SearchQuery) ([]slack.SearchMessage, error) {
+	s.asked, s.as, s.with = append(s.asked, q), append(s.as, p), append(s.with, api)
 	if s.during != nil {
 		s.during()
 	}
@@ -181,7 +195,9 @@ func TestAgentLimitsAreSlacks(t *testing.T) {
 		require.NoError(t, err, name)
 		kinds[i] = kind
 	}
-	assert.ElementsMatch(t, slack.ChannelTypesFor(slack.UserSearchScopes), kinds, "every kind a full sign-in grants, and only those")
+	for _, api := range slack.SearchAPIs {
+		assert.ElementsMatch(t, api.ChannelTypesFor(api.UserScopes()), kinds, "every kind a full sign-in to %s grants, and only those", api)
+	}
 }
 
 func TestConnected(t *testing.T) {
@@ -210,7 +226,7 @@ func TestSearch(t *testing.T) {
 		db, p, keys := fixture(t)
 		slackAPI := &searcher{found: []slack.SearchMessage{{ChannelID: "C0SALES01", ChannelName: "sales", TS: "1765000000.000100",
 			AuthorName: "Ada", Content: "Globex renews in March", Permalink: "https://acme.slack.com/archives/C0SALES01/p1765000000000100"}}}
-		return db, slackAPI, slackuser.Search{DB: db, People: p, Keys: keys, Slack: slackAPI}
+		return db, slackAPI, slackuser.Search{DB: db, People: p, Keys: keys, Slack: slackAPI, API: slack.RealtimeSearch}
 	}
 	refusal := func(t *testing.T, err error) string {
 		t.Helper()
@@ -227,6 +243,24 @@ func TestSearch(t *testing.T) {
 		assert.Equal(t, []slack.SearchQuery{{Query: "Globex", ChannelTypes: []slack.ChannelType{slack.PublicChannels, slack.DirectMessages}, After: q.After,
 			Limit: 5}}, slackAPI.asked)
 		assert.Equal(t, []slack.Person{{InstallID: "inst-1", SlackUserID: "U0GRACE01", Token: "xoxp-grace"}}, slackAPI.as)
+		assert.Equal(t, []slack.SearchAPI{slack.RealtimeSearch}, slackAPI.with)
+	})
+	t.Run("with search.messages, every kind its one scope grants", func(t *testing.T) {
+		db, slackAPI, s := open(t)
+		db.held["user-2"].Scopes = []string{"search:read"}
+		s.API = slack.LegacySearch
+		_, err := s.Search(context.Background(), "ws-1", "user-2", "U0GRACE01", q)
+		require.NoError(t, err)
+		assert.Equal(t, []slack.ChannelType{slack.PublicChannels, slack.PrivateChannels, slack.GroupDMs, slack.DirectMessages}, slackAPI.asked[0].ChannelTypes)
+		assert.Equal(t, []slack.SearchAPI{slack.LegacySearch}, slackAPI.with)
+	})
+	t.Run("a sign-in to the other method's scopes connects again", func(t *testing.T) {
+		db, slackAPI, s := open(t)
+		s.API = slack.LegacySearch
+		_, err := s.Search(context.Background(), "ws-1", "user-2", "U0GRACE01", q)
+		assert.Contains(t, refusal(t, err), "connect their Slack account again")
+		assert.Empty(t, slackAPI.asked)
+		assert.Empty(t, db.deleted, "kept: switching back reads it again")
 	})
 	t.Run("in the kinds asked, each granted", func(t *testing.T) {
 		_, slackAPI, s := open(t)

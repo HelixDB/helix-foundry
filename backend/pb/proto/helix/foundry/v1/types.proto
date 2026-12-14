@@ -4456,14 +4456,17 @@ message FoundrySlackUserSearch {
   string slack_name = 4;
   // The user scopes Slack granted, which may be fewer than asked.
   repeated string scopes = 5;
-  // The kinds of conversation those scopes let Founder search.
+  // The kinds of conversation those scopes let Founder search with the
+  // deployment's search method: none while search is off, or when they are
+  // another method's (the member connects again).
   repeated FoundrySlackConversationType conversation_types = 6;
   // When they last signed in.
   google.protobuf.Timestamp connected_at = 7;
 }
 
 // FoundrySlackConversationType is a kind of Slack conversation a member's
-// sign-in lets Founder search, each behind a user scope of its own.
+// sign-in lets Founder search: with search.messages, all of them behind
+// search:read; with Real-time Search, each behind the user scope named.
 enum FoundrySlackConversationType {
   FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED = 0;
   // Public channels (search:read.public).

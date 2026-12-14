@@ -15,6 +15,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/slack"
 	"github.com/helixdb/helix-foundry/backend/slackuser"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -262,7 +263,7 @@ func TestNewSearchesSlackOnlyWhenOn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, task.runner.(*agent.Runner).SlackSearch, "off")
 
-	cfg.Foundry.Slack.Enabled, cfg.Foundry.Slack.UserSearch = true, true
+	cfg.Foundry.Slack.Enabled, cfg.Foundry.Slack.UserSearch = true, config.SlackUserSearchLegacy
 	_, err = New(d)
 	assert.ErrorContains(t, err, "keyring", "a token is opened with the connectors' keyring")
 	cfg.Foundry.Connectors.CurrentKeyID = "k1"
@@ -273,7 +274,11 @@ func TestNewSearchesSlackOnlyWhenOn(t *testing.T) {
 	d.People = people{}
 	task, err = New(d)
 	require.NoError(t, err)
-	assert.IsType(t, slackuser.Search{}, task.runner.(*agent.Runner).SlackSearch)
+	assert.Equal(t, slack.LegacySearch, task.runner.(*agent.Runner).SlackSearch.(slackuser.Search).API, "the method the setting names")
+	cfg.Foundry.Slack.UserSearch = config.SlackUserSearchRealtime
+	task, err = New(d)
+	require.NoError(t, err)
+	assert.Equal(t, slack.RealtimeSearch, task.runner.(*agent.Runner).SlackSearch.(slackuser.Search).API)
 
 	cfg.Foundry.Slack.Enabled = false
 	task, err = New(d)

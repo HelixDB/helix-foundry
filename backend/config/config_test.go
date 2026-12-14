@@ -870,7 +870,7 @@ func TestSlackLocal(t *testing.T) {
 	// Nor search as each person, whatever the roles.
 	for _, r := range []Roles{{}, roles} {
 		c := local()
-		c.Foundry.Slack.UserSearch = true
+		c.Foundry.Slack.UserSearch = SlackUserSearchLegacy
 		if err := c.Validate(r); err == nil || !contains(err.Error(), "no Slack search as each person") {
 			t.Fatalf("user search on an install (%+v): %v", r, err)
 		}
@@ -1226,13 +1226,29 @@ func TestSlackFeedValidate(t *testing.T) {
 		}
 	}
 	// So does each person's search, which is off by default.
-	if c := Defaults(); c.Foundry.Slack.UserSearch {
+	if c := Defaults(); c.Foundry.Slack.UserSearch != SlackUserSearchOff {
 		t.Fatal("user search is on by default")
 	}
 	c := Defaults()
-	c.Foundry.Slack.UserSearch = true
+	c.Foundry.Slack.UserSearch = SlackUserSearchRealtime
 	if err := c.Validate(Roles{}); err == nil || err.Error() != "foundry.slack.user_search needs foundry.slack.enabled" {
 		t.Fatalf("user search without the app = %v", err)
+	}
+	// With the app on it names one of Slack's two search methods, whatever
+	// the roles.
+	for _, search := range []SlackUserSearch{SlackUserSearchLegacy, SlackUserSearchRealtime} {
+		c := slackOn()
+		c.Foundry.Slack.UserSearch = search
+		if err := c.Validate(Roles{API: true}); err != nil {
+			t.Fatalf("user search %q = %v", search, err)
+		}
+	}
+	for _, roles := range []Roles{{}, {API: true}} {
+		c := slackOn()
+		c.Foundry.Slack.UserSearch = "true"
+		if err := c.Validate(roles); err == nil || err.Error() != `foundry.slack.user_search is "search.messages", "assistant.search.context" or empty (off): not "true"` {
+			t.Fatalf("user search of another method (%+v) = %v", roles, err)
+		}
 	}
 	type on struct{ feed, follow bool }
 	feed, follow, both := on{feed: true}, on{follow: true}, on{true, true}

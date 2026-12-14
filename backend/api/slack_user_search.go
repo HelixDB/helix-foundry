@@ -23,7 +23,7 @@ import (
 
 // A member's own Slack sign-in (foundry.slack.user_search, hosted only):
 // each member signs in to the workspace's install of Helix's app with user
-// scopes only (slack.UserSearchScopes), and Founder searches Slack live as
+// scopes only (the setting's slack.SearchAPI's), and Founder searches Slack live as
 // them with the token kept, sealed, in foundry_slack_user_tokens. Every
 // member manages their own; package slackuser opens it for a search.
 
@@ -42,12 +42,21 @@ func slackConnectRedirectURI(siteURL string) string {
 	return strings.TrimRight(siteURL, "/") + "/slack/connected"
 }
 
+// slackSearchAPI is the Slack method members' searches call
+// (foundry.slack.user_search, which config checks names one or none), and
+// false while the setting is off.
+func (s *Service) slackSearchAPI() (slack.SearchAPI, bool) {
+	api, err := slack.ParseSearchAPI(string(s.deps.Cfg.Foundry.Slack.UserSearch))
+	return api, err == nil
+}
+
 // slackUserSearchOn reports whether this deployment offers members a Slack
 // sign-in at all: foundry.slack.user_search on a hosted deployment, with
 // Founder on.
 func (s *Service) slackUserSearchOn() bool {
 	cfg := s.deps.Cfg
-	return cfg.Foundry.Slack.UserSearch && !cfg.Host.Local && cfg.Foundry.Agent.Enabled
+	_, on := s.slackSearchAPI()
+	return on && !cfg.Host.Local && cfg.Foundry.Agent.Enabled
 }
 
 // requireSlackUserSearch refuses a sign-in userID may not start or finish
@@ -56,7 +65,7 @@ func (s *Service) slackUserSearchOn() bool {
 // without the workspace's own install, which it answers.
 func (s *Service) requireSlackUserSearch(ctx context.Context, workspaceID, userID string) (*model.SlackInstall, error) {
 	cfg := s.deps.Cfg
-	if !cfg.Foundry.Slack.UserSearch || cfg.Host.Local {
+	if _, on := s.slackSearchAPI(); !on || cfg.Host.Local {
 		return nil, foundryPrecondition(workspaceID, "FOUNDRY_SLACK_USER_SEARCH_DISABLED", "Founder doesn't search Slack as you here yet")
 	}
 	switch role, err := s.slackRole(ctx, workspaceID, userID); {
@@ -125,7 +134,13 @@ func (s *Service) slackUserSearchResponse(ctx context.Context, workspaceID, user
 		return nil, status.Errorf(codes.Internal, "read your Slack sign-in: %v", err)
 	}
 	out.Connected, out.SlackUserId, out.SlackName, out.Scopes, out.ConnectedAt = true, t.SlackUserID, t.SlackName, t.Scopes, timestamppb.New(t.UpdatedAt)
-	for _, c := range slack.ChannelTypesFor(t.Scopes) {
+	// None while search is off, or when the token was granted another
+	// method's scopes: the member connects again.
+	api, on := s.slackSearchAPI()
+	if !on {
+		return &foundryv1.FoundrySlackUserSearchResponse{Search: out}, nil
+	}
+	for _, c := range api.ChannelTypesFor(t.Scopes) {
 		out.ConversationTypes = append(out.ConversationTypes, slackConversationTypes[c])
 	}
 	return &foundryv1.FoundrySlackUserSearchResponse{Search: out}, nil
@@ -159,7 +174,8 @@ func (s *Service) StartFoundrySlackUserSearch(ctx context.Context, req *foundryv
 		return nil, status.Errorf(codes.Internal, "record the sign-in's state: %v", err)
 	}
 	cfg := s.deps.Cfg.Foundry.Slack
-	query := url.Values{"client_id": {cfg.ClientID}, "user_scope": {strings.Join(slack.UserSearchScopes, ",")},
+	api, _ := s.slackSearchAPI()
+	query := url.Values{"client_id": {cfg.ClientID}, "user_scope": {strings.Join(api.UserScopes(), ",")},
 		"redirect_uri": {slackConnectRedirectURI(cfg.SiteURL)}, "state": {state}, "team": {install.TeamID}}
 	return &foundryv1.StartFoundrySlackUserSearchResponse{AuthorizeUrl: s.slackURL() + "/oauth/v2/authorize?" + query.Encode()}, nil
 }
@@ -279,7 +295,7 @@ func (s *Service) FinishFoundrySlackUserSearch(ctx context.Context, req *foundry
 		return nil, foundryPrecondition(ws, "FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER",
 			"this Slack account isn't a full member of the connected Slack workspace: guests and people of other organisations can't connect")
 	}
-	if len(slack.ChannelTypesFor(grant.Scopes)) == 0 {
+	if api, _ := s.slackSearchAPI(); len(api.ChannelTypesFor(grant.Scopes)) == 0 {
 		return nil, foundryPrecondition(ws, "FOUNDRY_SLACK_SCOPES",
 			"Slack didn't let Founder search any of your conversations: connect your Slack again and allow it")
 	}

@@ -56,6 +56,13 @@ var (
 	// burst of one call a workspace at the Limiter's shares, so it is left to
 	// Slack's 429.
 	AssistantSearchContext = Method{name: "assistant.search.context", perUser: 10, form: true}
+	// SearchMessages is Slack's older search (LegacySearch), called with a
+	// person's user token: paced at 10 a minute per person, as Real-time
+	// Search is, so one person can't take their workspace's share. Its
+	// workspace limit (Tier 2, about 20 a minute for all its people) would
+	// leave a burst of one call at the Limiter's shares, so, as with
+	// AssistantSearchContext, it is left to Slack's 429.
+	SearchMessages = Method{name: "search.messages", perUser: 10, form: true}
 	// AuthRevoke is Tier 3, called with the token it revokes.
 	AuthRevoke = Method{name: "auth.revoke", perMinute: 50, form: true}
 )

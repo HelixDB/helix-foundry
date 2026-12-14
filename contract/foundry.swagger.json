@@ -14628,7 +14628,7 @@
         "FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE"
       ],
       "default": "FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED",
-      "description": "FoundrySlackConversationType is a kind of Slack conversation a member's\nsign-in lets Founder search, each behind a user scope of its own.\n\n - FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL: Public channels (search:read.public).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL: Private channels they are in (search:read.private).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM: Group direct messages they are in (search:read.mpim).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE: Their direct messages (search:read.im)."
+      "description": "FoundrySlackConversationType is a kind of Slack conversation a member's\nsign-in lets Founder search: with search.messages, all of them behind\nsearch:read; with Real-time Search, each behind the user scope named.\n\n - FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL: Public channels (search:read.public).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL: Private channels they are in (search:read.private).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM: Group direct messages they are in (search:read.mpim).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE: Their direct messages (search:read.im)."
     },
     "v1FoundrySlackIdentityMode": {
       "type": "string",
@@ -14800,7 +14800,7 @@
           "items": {
             "$ref": "#/definitions/v1FoundrySlackConversationType"
           },
-          "description": "The kinds of conversation those scopes let Founder search."
+          "description": "The kinds of conversation those scopes let Founder search with the\ndeployment's search method: none while search is off, or when they are\nanother method's (the member connects again)."
         },
         "connectedAt": {
           "type": "string",
