@@ -1197,9 +1197,8 @@ db.createUser({
               <strong>Web application</strong>, add{" "}
               <code>https://developers.google.com/oauthplayground</code> as an
               authorized redirect URI, and copy its client ID and secret. Under{" "}
-              <strong>Audience</strong>, click{" "}
-              <strong>Publish app</strong>: a refresh token of an app in Testing
-              lasts 7 days. In the{" "}
+              <strong>Audience</strong>, click <strong>Publish app</strong>: a
+              refresh token of an app in Testing lasts 7 days. In the{" "}
               <External href="https://developers.google.com/oauthplayground">
                 OAuth Playground
               </External>
@@ -1222,8 +1221,8 @@ db.createUser({
               </External>
               , create one (“foundry-ads-reader”) with no roles, then click its
               email › <strong>Keys</strong> › <strong>Add key</strong> ›{" "}
-              <strong>Create new key</strong> › <strong>JSON</strong>, and
-              paste the file it downloads here. If key creation is off, an
+              <strong>Create new key</strong> › <strong>JSON</strong>, and paste
+              the file it downloads here. If key creation is off, an
               organization policy admin must allow it for this project, or use
               an OAuth client instead.
             </li>
@@ -1233,9 +1232,8 @@ db.createUser({
             <External href="https://ads.google.com/aw/accountaccess/users">
               Google Ads
             </External>
-            , open <strong>Admin</strong> ›{" "}
-            <strong>Access and security</strong> › <strong>Users</strong>, click{" "}
-            <strong>+</strong> and add{" "}
+            , open <strong>Admin</strong> › <strong>Access and security</strong>{" "}
+            › <strong>Users</strong>, click <strong>+</strong> and add{" "}
             {oauth
               ? "the Google account you authorized"
               : "the service account’s email"}{" "}

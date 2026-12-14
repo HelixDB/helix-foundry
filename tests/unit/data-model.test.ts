@@ -2278,14 +2278,19 @@ describe("credential forms", () => {
       client_secret: "client-part",
       refresh_token: "refresh-part",
     });
-    const blank = { ...oauth, clientId: "", clientSecret: "", refreshToken: "" };
+    const blank = {
+      ...oauth,
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+    };
     expect(toConfig(blank)).toEqual({ googleAds: {} });
     expect(hasCredential(emptyForm("google_ads"))).toBe(false);
     expect(hasCredential(key)).toBe(true);
     expect(hasCredential(oauth)).toBe(true);
-    expect(hasCredential({ ...oauth, refreshToken: " " } as ConnectionForm)).toBe(
-      false,
-    );
+    expect(
+      hasCredential({ ...oauth, refreshToken: " " } as ConnectionForm),
+    ).toBe(false);
     expect(credentialName(key)).toBe("the JSON key");
     expect(credentialName(oauth)).toBe("the client secret and refresh token");
     const stored = {
@@ -2310,9 +2315,9 @@ describe("credential forms", () => {
     expect(
       suggestedName({ ...back, customerIds: "2222222222" } as ConnectionForm),
     ).toBe("222-222-2222 (Google Ads)");
-    expect(sourceSummary(connector({ kind: "google_ads", config: stored }))).toBe(
-      "3 accounts · through manager 111-111-1111",
-    );
+    expect(
+      sourceSummary(connector({ kind: "google_ads", config: stored })),
+    ).toBe("3 accounts · through manager 111-111-1111");
     expect(
       sourceSummary(
         connector({

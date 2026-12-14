@@ -1896,12 +1896,13 @@ test("connects Google Ads with an OAuth client, its manager account and its hist
   await form.getByLabel("First day of history (optional)").fill("2001-01-01");
   await test();
   await expect(
-    form.getByRole("group", { name: "Google Ads objects this key can read" })
+    form
+      .getByRole("group", { name: "Google Ads objects this key can read" })
       .getByRole("listitem"),
   ).toHaveCount(11);
-  await expect(
-    form.getByRole("list", { name: "Warnings" }),
-  ).toContainText("Google Ads keeps daily data for 37 months");
+  await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
+    "Google Ads keeps daily data for 37 months",
+  );
   await form.getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(

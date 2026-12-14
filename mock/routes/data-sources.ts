@@ -7424,7 +7424,13 @@ const googleAdsTables: {
     ],
     [
       "search_terms_daily",
-      ["ad_group_id", "keyword_criterion_id", "search_term", "match_type", "date"],
+      [
+        "ad_group_id",
+        "keyword_criterion_id",
+        "search_term",
+        "match_type",
+        "date",
+      ],
       "ad_group_id keyword_criterion_id search_term match_type campaign_id keyword_text status impressions clicks cost_micros conversions conversions_value",
       { ad_group_id: "ad_groups" },
       true,
@@ -7490,11 +7496,14 @@ const googleAdsDayFrom = (years: number, months: number, days: number) => {
 /** The credential the secret holds: its type, or undefined when it is none. */
 function googleAdsAuth(
   secret: string,
-): { type: "service_account" | "authorized_user"; clientId: string } | undefined {
+):
+  | { type: "service_account" | "authorized_user"; clientId: string }
+  | undefined {
   if (serviceAccount(secret)) return { type: "service_account", clientId: "" };
   try {
     const k = JSON.parse(secret) as Record<string, unknown>;
-    const part = (f: string) => (typeof k[f] === "string" ? String(k[f]).trim() : "");
+    const part = (f: string) =>
+      typeof k[f] === "string" ? String(k[f]).trim() : "";
     return k?.type === "authorized_user" &&
       part("client_id") &&
       part("client_secret") &&
@@ -7555,7 +7564,12 @@ function prepareGoogleAds(
   if (typed) {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typed),
       at = day && new Date(`${typed}T00:00:00Z`);
-    if (!day || !at || Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== typed)
+    if (
+      !day ||
+      !at ||
+      Number.isNaN(at.getTime()) ||
+      at.toISOString().slice(0, 10) !== typed
+    )
       return invalid("enter the first day of history as YYYY-MM-DD");
     if (typed < "2000-01-01" || typed > today)
       return invalid(
@@ -8707,7 +8721,8 @@ export function discover(
     const d = discoverConvex(s.convex, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
-  if ("googleAds" in s) return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("googleAds" in s)
+    return discoverGoogleAds(s.googleAds, src.secret, forSync);
   const db = databaseOf(s);
   if (db) {
     const kind = databaseKinds.find((k) => k in s)!,

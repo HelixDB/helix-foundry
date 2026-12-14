@@ -278,7 +278,9 @@ describe("SaaS guides", () => {
     expect(text(key)).toContain("37 months");
     expect(text(key)).toContain("the service account’s email");
     const oauth = t.guide(t.form("google_ads", { auth: "oauth" }));
-    expect(hrefs(oauth)).toContain("https://developers.google.com/oauthplayground");
+    expect(hrefs(oauth)).toContain(
+      "https://developers.google.com/oauthplayground",
+    );
     expect(text(oauth)).toContain("https://www.googleapis.com/auth/adwords");
     expect(text(oauth)).toContain("Publish app");
     expect(text(oauth)).toContain("session length");
