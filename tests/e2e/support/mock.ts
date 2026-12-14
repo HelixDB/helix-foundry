@@ -244,6 +244,9 @@ export const mock = {
     // runs out of time.
     aiProbeMs?: number;
     aiProbeOutcome?: "timeout";
+    // false: Helix's default has no OpenAI beside it, so Founder offers
+    // Claude's models alone.
+    aiDefaultExtra?: boolean;
     // The kinds the WFE offers, as a deployment's foundry.ai.kinds.
     aiKinds?: string[];
     // false: no kind connects by signing in (pipes.enabled off).

@@ -1486,6 +1486,41 @@ describe("a local API's own default", () => {
     expect(ai.aiSource("ws_acme")).toBe("none");
   });
 
+  it("finds both keys: Claude the default, OpenAI's models beside it for Founder", async () => {
+    const { call, read, config } = await load(true);
+    // One key: nothing beside the default.
+    expect(
+      (await read()).agentModels!.every(
+        (m) => m.kind === "FOUNDRY_AI_KIND_ANTHROPIC",
+      ),
+    ).toBe(true);
+    config({ aiDetect: "both" });
+    const found = (await call("POST", DETECT, {})).body.ai as wfe.FoundryAi;
+    expect(found.default?.kind).toBe("FOUNDRY_AI_KIND_ANTHROPIC");
+    expect(found.detected?.summary).toBe(
+      "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY.",
+    );
+    expect(
+      found
+        .agentModels!.filter((m) => m.kind === "FOUNDRY_AI_KIND_OPENAI")
+        .map((m) => m.id),
+    ).toEqual(["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"]);
+    // The key taken away: Claude alone again.
+    config({ aiDetect: "anthropic" });
+    expect(
+      (
+        (await call("POST", DETECT, {})).body.ai as wfe.FoundryAi
+      ).agentModels!.some((m) => m.kind === "FOUNDRY_AI_KIND_OPENAI"),
+    ).toBe(false);
+    // An install whose .env names its extra too.
+    config({ aiDefaultNamed: true, aiDefaultExtra: true });
+    expect(
+      (await read()).agentModels!.some(
+        (m) => m.kind === "FOUNDRY_AI_KIND_OPENAI",
+      ),
+    ).toBe(true);
+  });
+
   it("doesn't look where the install names its default, hosted, or for a member", async () => {
     const { call, read, config } = await load(true);
     // Only owners manage AI.

@@ -783,16 +783,33 @@ describe("a message's pick", () => {
   ];
 
   it("lists what Founder's worker offers on the setting, as the backend's llm.Offers", async () => {
+    const CLAUDE = "FOUNDRY_AI_KIND_ANTHROPIC",
+      OPENAI = "FOUNDRY_AI_KIND_OPENAI";
     const ai = (await call("GET", AI)).body.ai;
+    // Helix's Claude, then Helix's OpenAI beside it, each on its provider.
     expect(
-      ai.agentModels.map((m: any) => [m.id, m.default ?? false, m.efforts]),
+      ai.agentModels.map((m: any) => [
+        m.id,
+        m.kind,
+        m.default ?? false,
+        m.efforts,
+      ]),
     ).toEqual([
-      ["claude-sonnet-5-5", true, EFFORTS],
-      ["claude-opus-5-5", false, EFFORTS],
-      ["claude-haiku-5-5", false, EFFORTS],
-      ["claude-opus-5", false, EFFORTS],
-      ["claude-opus-4-8", false, EFFORTS],
+      ["claude-sonnet-5-5", CLAUDE, true, EFFORTS],
+      ["claude-opus-5-5", CLAUDE, false, EFFORTS],
+      ["claude-haiku-5-5", CLAUDE, false, EFFORTS],
+      ["claude-opus-5", CLAUDE, false, EFFORTS],
+      ["claude-opus-4-8", CLAUDE, false, EFFORTS],
+      ["gpt-6-astra", OPENAI, false, EFFORTS],
+      ["gpt-6.1-sol", OPENAI, false, EFFORTS],
+      ["gpt-6-luna", OPENAI, false, EFFORTS],
+      ["gpt-5.6-terra", OPENAI, false, EFFORTS],
     ]);
+    // With nothing beside the default, Claude's alone.
+    Object.assign(config, { aiDefaultExtra: false });
+    expect(
+      (await call("GET", AI)).body.ai.agentModels.map((m: any) => m.kind),
+    ).toEqual(Array(5).fill(CLAUDE));
     // Off: nothing to pick.
     Object.assign(config, { agentEnabled: false });
     expect((await call("GET", AI)).body.ai.agentModels).toEqual([]);
@@ -818,6 +835,7 @@ describe("a message's pick", () => {
       id: "global.anthropic.claude-sonnet-5-5",
       label: "global.anthropic.claude-sonnet-5-5",
       default: true,
+      kind: "FOUNDRY_AI_KIND_BEDROCK",
     });
   });
 
@@ -866,9 +884,44 @@ describe("a message's pick", () => {
     });
   });
 
+  it("runs a pick of a model beside the default, and offers none on the workspace's own key", async () => {
+    const sent = await send("What ontologies do I have?", {
+      model: "gpt-6.1-sol",
+      effort: "FOUNDRY_AGENT_EFFORT_MEDIUM",
+    });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn).toMatchObject({
+      model: "gpt-6.1-sol",
+      effort: "FOUNDRY_AGENT_EFFORT_MEDIUM",
+    });
+    expect((await events(sent.body.turn.id)).events[0]).toEqual({
+      type: "started",
+      model: "gpt-6.1-sol",
+      attempt: 1,
+    });
+    // The owner's own Claude key: its own models only, and a GPT pick
+    // refused.
+    const own = await call("PUT", AI, {
+      provider: { anthropic: {} },
+      apiKey: "sk-ant-api03-sentinel-0123456789abcd",
+    });
+    expect(own.status).toBe(200);
+    later(5_000);
+    const models = (await call("GET", AI)).body.ai.agentModels;
+    expect(models.length).toBeGreaterThan(0);
+    expect(
+      models.every((m: any) => m.kind === "FOUNDRY_AI_KIND_ANTHROPIC"),
+    ).toBe(true);
+    const refused = await send("Hi", { model: "gpt-6.1-sol" });
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toContain(
+      "doesn't offer Founder that model and effort",
+    );
+  });
+
   it("refuses a pick the setting doesn't offer, and another pick under the same token", async () => {
     const refused = [
-      await send("Hi", { model: "gpt-6-astra" }),
+      await send("Hi", { model: "gpt-4o" }),
       await send("Hi", { effort: "FOUNDRY_AGENT_EFFORT_ULTRA" }),
       await send("Hi", { model: "m".repeat(129) }),
     ];
