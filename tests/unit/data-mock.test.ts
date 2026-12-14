@@ -1442,7 +1442,9 @@ describe("testing and creating", () => {
       "disputes: the store doesn't use Shopify Payments",
     ]);
     // A table it can't read takes the links to it away.
-    expect(links(tested(app("noprotected")), "refunds")).toEqual([]);
+    expect(links(tested(app("noprotected")), "balance_transactions")).toEqual([
+      "payout_id>payouts.id",
+    ]);
 
     // Names it withholds are a warning, worded by the kind of app.
     expect(tested(app("hidden")).discovery.warnings[0]).toContain(

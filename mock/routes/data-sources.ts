@@ -7314,9 +7314,10 @@ function prepareShopify(
     shop = shopifyShop(String(raw.shop || "")),
     clientId = String(raw.clientId || "").trim(),
     secret = String(raw.apiKey || "").trim(),
-    space = /[\x00-\x20\x7f]/;
+    // shopify.go's shopifySpace: a space or control character.
+    spaced = (t: string) => [...t].some((c) => c <= " " || c === "\x7f");
   if (!shop) return refuse;
-  if (space.test(clientId))
+  if (spaced(clientId))
     return invalid(
       "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
     );
@@ -7326,7 +7327,7 @@ function prepareShopify(
         ? "enter the app's Client secret"
         : "enter the app's Client ID and secret, or a custom app's Admin API access token",
     );
-  if (space.test(secret))
+  if (spaced(secret))
     return invalid("the key has a space in it: copy it again");
   if (clientId && /^(shpat|shpca|shppa)_/.test(secret))
     return invalid(

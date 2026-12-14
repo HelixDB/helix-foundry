@@ -2863,14 +2863,15 @@ export function convexHost(text: string): string {
  */
 export function shopifyStore(text: string): string {
   const typed = text.trim().toLowerCase(),
-    host = /^(?:https:\/\/)?([^/?#@\s]+)(\/[^?#\s]*)?/.exec(typed),
-    name = !host
-      ? ""
-      : host[1] === "admin.shopify.com"
-        ? (/^\/store\/([^/]+)/.exec(host[2] || "")?.[1] ?? "")
-        : host[1]!.includes(".")
-          ? (/^(.+)\.myshopify\.com$/.exec(host[1]!)?.[1] ?? "")
-          : host[1]!;
+    host = /^(?:https:\/\/)?([^/?#\s]+)(\/[^?#\s]*)?/.exec(typed),
+    name =
+      !host || /[@:]/.test(host[1]!)
+        ? ""
+        : host[1] === "admin.shopify.com"
+          ? (/^\/store\/([^/]+)/.exec(host[2] || "")?.[1] ?? "")
+          : host[1]!.includes(".")
+            ? (/^(.+)\.myshopify\.com$/.exec(host[1]!)?.[1] ?? "")
+            : host[1]!;
   return /^[a-z0-9][a-z0-9-]{0,61}$/.test(name) ? name : "";
 }
 
