@@ -20,6 +20,7 @@ import type {
   GitHubConnectorConfig,
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
+  MetaAdsConnectorConfig,
   MongoDBConnectorConfig,
   GranolaConnectorConfig,
   ListFoundryEventBatchesResponse,
@@ -86,6 +87,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "powerbi",
   "hubspot",
   "convex",
+  "meta_ads",
   "events",
   "sharepoint_server",
 ];
@@ -1290,6 +1292,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "meta_ads",
+    "Meta Ads",
+    "Facebook and Instagram ads: campaigns, spend and daily results",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -1864,6 +1872,16 @@ export type ConnectionForm =
       historyDays: string;
     }
   | {
+      kind: "meta_ads";
+      // A system user access token.
+      apiKey: string;
+      // Ad account ids (act_… or digits), one per line or comma-separated;
+      // blank reads every ad account the system user is assigned.
+      adAccountIds: string;
+      // YYYY-MM-DD; blank is two years before the connection is made.
+      historyStart: string;
+    }
+  | {
       kind: "github";
       token: string;
       // owner/name or repository URLs, one per line or comma-separated;
@@ -2122,6 +2140,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       return { kind, token: "", repos: "", reviewDays: "90" };
     case "databuddy":
       return { kind, apiKey: "", websiteIds: "", historyDays: "90" };
+    case "meta_ads":
+      return { kind, apiKey: "", adAccountIds: "", historyStart: "" };
     case "posthog":
       return {
         kind,
@@ -2401,6 +2421,14 @@ export function formFromConfig(
         ...form,
         websiteIds: (d.websiteIds || []).join("\n"),
         historyDays: String(d.historyDays || 90),
+      };
+    }
+    case "meta_ads": {
+      const m = (config as { metaAds: MetaAdsConnectorConfig }).metaAds;
+      return {
+        ...form,
+        adAccountIds: (m.adAccountIds || []).join("\n"),
+        historyStart: m.historyStart || "",
       };
     }
     case "granola":
@@ -2925,6 +2953,16 @@ export function toConfig(
           historyDays: Number(form.historyDays) || 0,
         },
       };
+    case "meta_ads": {
+      const historyStart = form.historyStart.trim();
+      return {
+        metaAds: {
+          apiKey: form.apiKey.trim(),
+          adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
+          ...(historyStart ? { historyStart } : {}),
+        },
+      };
+    }
     case "github":
       return {
         github: {
@@ -3380,6 +3418,12 @@ export function suggestedName(
       return "Granola";
     case "databuddy":
       return "Databuddy";
+    case "meta_ads": {
+      const accounts = form.adAccountIds.split(/[\s,]+/).filter(Boolean);
+      return accounts.length === 1
+        ? `Meta Ads act_${accounts[0]!.replace(/^act_/, "")}`
+        : "Meta Ads";
+    }
     case "attio":
       return "Attio";
     case "hubspot":
@@ -3581,6 +3625,17 @@ export function sourceSummary(c: Connector): string {
     return sites.length > 2
       ? `${sites.length} websites`
       : sites.join(", ") || "Every website";
+  }
+  if ("metaAds" in config) {
+    const accounts = config.metaAds.adAccountIds || [];
+    return [
+      accounts.length > 2
+        ? `${accounts.length} ad accounts`
+        : accounts.map((id) => `act_${id}`).join(", ") || "Every ad account",
+      config.metaAds.historyStart && `from ${config.metaAds.historyStart}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   if ("salesforce" in config)
     return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");

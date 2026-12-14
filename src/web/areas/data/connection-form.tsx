@@ -943,6 +943,54 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "meta_ads" && (
+          <>
+            <label className="span2">
+              System user access token
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : "EAA…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Ad accounts (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"act_1234567890\nact_…"}
+                value={form.adAccountIds}
+                onChange={(e) => update("adAccountIds", e.target.value)}
+              />
+              <small className="muted">
+                One ad account id per line. Leave blank to sync every ad account
+                the system user is assigned.
+              </small>
+            </label>
+            <label className="span2">
+              History start (optional)
+              <input
+                type="date"
+                min="2010-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small className="muted">
+                The first day of insights to keep. Leave blank for two years
+                before today. Meta serves only the last 37 months, so Foundry
+                starts at whichever is later, and keeps every day it reads once
+                Meta stops serving it.
+              </small>
+            </label>
+          </>
+        )}
         {form.kind === "salesforce" && (
           <>
             <label className="span2">

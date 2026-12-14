@@ -7,6 +7,7 @@ import {
   DatabaseZap,
   FileUp,
   Globe2,
+  Megaphone,
   MessagesSquare,
   Orbit,
   Workflow,
@@ -84,6 +85,7 @@ const labels: Record<string, string> = {
   clickhouse: "ClickHouse",
   mongodb: "MongoDB",
   convex: "Convex",
+  meta_ads: "Meta Ads",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -123,6 +125,9 @@ const generic: Record<string, LucideIcon> = {
   // Convex's mark isn't vendored (public/connectors/README.md): an orbit
   // stands for its reactive database.
   convex: Orbit,
+  // Meta's marks need Meta's permission (public/connectors/README.md): a
+  // megaphone stands for its ads.
+  meta_ads: Megaphone,
   // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
   // and Microsoft's trademark terms license them case by case): a
   // generic icon each (public/connectors/README.md), RDS's a managed

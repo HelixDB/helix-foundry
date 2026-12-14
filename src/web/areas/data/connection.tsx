@@ -201,6 +201,21 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "metaAds" in config)
+    items.push(
+      {
+        label: "Ad accounts",
+        value:
+          (config.metaAds.adAccountIds || [])
+            .map((id) => `act_${id}`)
+            .join(", ") || "Every ad account",
+        mono: !!config.metaAds.adAccountIds?.length,
+      },
+      // Prepare always stores one; an older answer may lack it.
+      ...(config.metaAds.historyStart
+        ? [{ label: "History from", value: config.metaAds.historyStart }]
+        : []),
+    );
   if (config && "powerbi" in config)
     items.push(
       { label: "Tenant", value: config.powerbi.tenantId, mono: true },
