@@ -850,7 +850,11 @@ describe("a message's pick", () => {
       effort: HIGH,
     });
     const { events: next } = await events(ran.body.continuation.id);
-    expect(next[0]).toMatchObject({ model: "claude-opus-5-5" });
+    // Its first event is the action's result; it runs on the pick.
+    expect(next[0]).toMatchObject({ type: "action_result" });
+    expect(next.find((e) => e.type === "started")).toMatchObject({
+      model: "claude-opus-5-5",
+    });
     // No pick: the setting's ask model, nothing echoed.
     const plain = await send("What ontologies do I have?");
     expect(plain.body.turn.model).toBeUndefined();
