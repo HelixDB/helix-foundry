@@ -185,13 +185,15 @@ export function founderChoices(
   if (from.runtime !== "api") {
     const vendor: Vendor = from.runtime === "codex" ? "openai" : "claude";
     return {
-      models: unique.map((m): FounderModel => ({
-        id: m.id,
-        label: m.label || m.id,
-        vendor,
-        efforts: efforts(m),
-        defaultEffort: "default",
-      })),
+      models: unique.map(
+        (m): FounderModel => ({
+          id: m.id,
+          label: m.label || m.id,
+          vendor,
+          efforts: efforts(m),
+          defaultEffort: "default",
+        }),
+      ),
       ...(chosen && { default: chosen }),
     };
   }
@@ -1439,11 +1441,16 @@ const AZURE_HOSTS = [
  * China, or another host.
  */
 export type AzureRefusal =
-  "shape" | "gateway" | "serverless" | "sovereign" | "other";
+  | "shape"
+  | "gateway"
+  | "serverless"
+  | "sovereign"
+  | "other";
 
 /** What an Azure endpoint field makes of a URL. */
 export type AzureTarget =
-  { endpoint: string; deployment?: string } | { refusal: AzureRefusal };
+  | { endpoint: string; deployment?: string }
+  | { refusal: AzureRefusal };
 
 /**
  * A URL Azure's portals show for a resource as the WFE reads it: its
