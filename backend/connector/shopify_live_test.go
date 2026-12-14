@@ -17,29 +17,47 @@ import (
 // holds the store as JSON (other fields are ignored):
 //
 //	{"shop": "acme-dev.myshopify.com", "client_id": "…", "secret": "…",
+//	 "writer_client_id": "…", "writer_secret": "…",
 //	 "seeded": {"orders": 5, "order_lines": 5, "customers": 3, "products": 3},
 //	 "seeded_details": {"unavailable": ["balance_transactions", "disputes", "payouts"],
-//	   "product_id": "gid://shopify/Product/…", "customer_id": "gid://shopify/Customer/…"}}
+//	   "warnings": 1, "product_id": "gid://shopify/Product/…", "customer_id": "gid://shopify/Customer/…"}}
 //
 // client_id and secret are a Dev Dashboard app's Client ID and secret, or,
-// without client_id, secret is a custom app's Admin API access token. The
-// app has every scope the site's guide lists, protected customer data
-// access, and write_products and write_customers: this test tags
-// product_id and untags it, and the syncer's TestShopifyLiveSyncs writes a
-// note on customer_id and restores it. seeded is the least rows each table
-// holds; seeded_details.unavailable the exact tables Discover lists as
-// unavailable (a development store has no Shopify Payments). Each check of
-// a detail is skipped when it is absent.
+// without client_id, secret is a custom app's Admin API access token: the
+// app Foundry reads with, with the scopes the site's guide lists and
+// protected customer data access. writer_client_id and writer_secret are
+// another app of the store's with write_products and write_customers (the
+// read app's own, when absent): this test tags product_id with it and
+// untags it, and the syncer's TestShopifyLiveSyncs writes a note on
+// customer_id and restores it. seeded is the least rows each table holds
+// (and, for a table a read's nodes fill, that its preview holds some);
+// seeded_details.unavailable the exact tables Discover lists as
+// unavailable (a development store has no Shopify Payments), and warnings
+// how many warnings a test gives (one, of 60 days of orders, for an app
+// without read_all_orders). Each check of a detail is skipped when it is
+// absent.
 type shopifyLiveAccount struct {
-	Shop     string         `json:"shop"`
-	ClientID string         `json:"client_id"`
-	Secret   string         `json:"secret"`
-	Seeded   map[string]int `json:"seeded"`
-	Details  struct {
+	Shop           string         `json:"shop"`
+	ClientID       string         `json:"client_id"`
+	Secret         string         `json:"secret"`
+	WriterClientID string         `json:"writer_client_id"`
+	WriterSecret   string         `json:"writer_secret"`
+	Seeded         map[string]int `json:"seeded"`
+	Details        struct {
 		Unavailable []string `json:"unavailable"`
+		Warnings    *int     `json:"warnings"`
 		ProductID   string   `json:"product_id"`
 		CustomerID  string   `json:"customer_id"`
 	} `json:"seeded_details"`
+}
+
+// writer is the account of the app the test edits the store with.
+func (a shopifyLiveAccount) writer() shopifyLiveAccount {
+	if a.WriterSecret == "" {
+		return a
+	}
+	a.ClientID, a.Secret = a.WriterClientID, a.WriterSecret
+	return a
 }
 
 // shopifyLiveSource is the account's source, prepared as the API stores it.
@@ -97,12 +115,21 @@ func TestShopifyLive(t *testing.T) {
 		if want := account.Details.Unavailable; want != nil && !slices.Equal(slices.Sorted(slices.Values(unavailableNames(d))), slices.Sorted(slices.Values(want))) {
 			t.Fatalf("unavailable = %v, want %v", d.Unavailable, want)
 		}
+		// A preview reads a few of each read's nodes, so only the tables
+		// those nodes fill (not their refunds or returns, say) must show one.
+		roots := map[string]bool{"shop": true}
+		for _, op := range shopifyOps {
+			roots[op.root.table] = true
+		}
 		for name, least := range account.Seeded {
-			if least > 0 && len(findTable(t, d, name).Preview) == 0 {
+			if least > 0 && roots[name] && len(findTable(t, d, name).Preview) == 0 {
 				t.Errorf("%s has no preview", name)
 			}
 		}
-		if len(d.Warnings) != 0 {
+		if want := account.Details.Warnings; want != nil && len(d.Warnings) != *want {
+			t.Errorf("warnings = %q, want %d", d.Warnings, *want)
+		}
+		if slices.ContainsFunc(d.Warnings, func(w string) bool { return strings.Contains(w, "withholds") }) {
 			t.Errorf("warnings = %q: the app lacks protected customer data access", d.Warnings)
 		}
 	})
@@ -164,7 +191,7 @@ func TestShopifyLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := k.client(src)
+		c, err := k.client(shopifyLiveSource(t, k, account.writer()))
 		if err != nil {
 			t.Fatal(err)
 		}

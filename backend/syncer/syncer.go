@@ -989,7 +989,7 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 				return retryable(err)
 			}
 			open = append(open, w)
-			writers[table.Name] = &passWriter{Writer: w}
+			writers[table.Name] = &passWriter{Writer: w, key: table.PrimaryKey}
 			rows[table.Name] = writers[table.Name]
 			if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 				return err
@@ -1034,11 +1034,16 @@ func (r *run) passTables(ctx context.Context, pass connector.PassKind, src conne
 
 // passWriter is a table's snapshot in a full read, keeping the error that
 // stopped it, so a limit names its table, and what of its stored rows the
-// kind keeps (connector.RowKeeper), which publishFull copies in.
+// kind keeps (connector.RowKeeper, connector.UnwrittenKeeper), which
+// publishFull copies in.
 type passWriter struct {
 	*snapshot.Writer
 	err  error
 	kept []snapshot.Where
+	// key is the table's key. written, set once the kind keeps the stored
+	// rows its read leaves out, holds the keys of the rows it wrote.
+	key     []string
+	written map[[16]byte]struct{}
 }
 
 func (w *passWriter) KeepWhere(column string, value any) error {
@@ -1046,8 +1051,41 @@ func (w *passWriter) KeepWhere(column string, value any) error {
 	return nil
 }
 
-func (w *passWriter) Write(row map[string]any) error { return w.keep(w.Writer.Write(row)) }
-func (w *passWriter) WriteJSON(row []byte) error     { return w.keep(w.Writer.WriteJSON(row)) }
+// KeepUnwritten is asked for before the read writes a row of a keyed
+// table: the keys of every row it writes are noted from then on.
+func (w *passWriter) KeepUnwritten() error {
+	switch {
+	case len(w.key) == 0:
+		return errors.New("syncer: only a keyed table keeps the stored rows its read leaves out")
+	case w.Rows() > 0 && w.written == nil:
+		return errors.New("syncer: a read keeps the stored rows it leaves out before it writes a row")
+	case w.written == nil:
+		w.written = map[[16]byte]struct{}{}
+	}
+	return nil
+}
+
+func (w *passWriter) Write(row map[string]any) error {
+	if w.written != nil {
+		k, err := snapshot.KeyHash(w.key, row)
+		if err != nil {
+			return w.keep(err)
+		}
+		w.written[k] = struct{}{}
+	}
+	return w.keep(w.Writer.Write(row))
+}
+
+func (w *passWriter) WriteJSON(row []byte) error {
+	if w.written != nil {
+		k, err := snapshot.LineKey(row, w.key)
+		if err != nil {
+			return w.keep(err)
+		}
+		w.written[k] = struct{}{}
+	}
+	return w.keep(w.Writer.WriteJSON(row))
+}
 
 func (w *passWriter) keep(err error) error {
 	if w.err == nil {
@@ -1168,7 +1206,7 @@ func (r *run) fullTable(ctx context.Context, src connector.Source, table connect
 	if err := r.docs.begin(ctx, table.Name, readingFull); err != nil {
 		return err
 	}
-	pw := &passWriter{Writer: w}
+	pw := &passWriter{Writer: w, key: table.PrimaryKey}
 	var written connector.Table
 	if kind, ok := r.kind.(connector.DocumentKind); ok && r.docs.carries(table.Name) {
 		written, err = kind.SyncDocuments(ctx, src, table, pw, r.docs)
@@ -1258,11 +1296,14 @@ func (r *run) publishFull(ctx context.Context, table, written connector.Table, p
 }
 
 // keepRows copies into pw the rows of table's last snapshot that its read
-// kept (connector.RowKeeper), byte for byte, and keeps the documents those
-// rows carry (documents.keep). A table with no snapshot keeps none.
+// kept (connector.RowKeeper), or every one it didn't write
+// (connector.UnwrittenKeeper), byte for byte, and keeps the documents those
+// rows carry (documents.keep). A table with no snapshot, or one stored
+// under another key, keeps none.
 func (r *run) keepRows(ctx context.Context, table string, pw *passWriter) error {
 	prev := r.previous[table]
-	if len(pw.kept) == 0 || prev == nil || prev.S3Key == "" {
+	if len(pw.kept) == 0 && pw.written == nil || prev == nil || prev.S3Key == "" ||
+		pw.written != nil && !slices.Equal(prevKey(prev), pw.key) {
 		return nil
 	}
 	prevPath, err := snapshot.Download(ctx, r.s.Snapshots, prev.S3Key, r.s.TempDir)
@@ -1270,7 +1311,12 @@ func (r *run) keepRows(ctx context.Context, table string, pw *passWriter) error 
 		return retryable(fmt.Errorf("read the previous snapshot of %s: %w", table, err))
 	}
 	defer func() { _ = os.Remove(prevPath) }() // best-effort: scratch file
-	err = snapshot.Keep(prevPath, pw.kept, pw.Writer, func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) })
+	kept := func(fields map[string]json.RawMessage) { r.docs.keep(table, fields) }
+	if pw.written != nil {
+		err = snapshot.KeepUnwritten(prevPath, pw.key, pw.written, pw.Writer, kept)
+	} else {
+		err = snapshot.Keep(prevPath, pw.kept, pw.Writer, kept)
+	}
 	if limit := r.limitFailure(table, err, tableOverInFull); limit != nil {
 		return limit
 	}

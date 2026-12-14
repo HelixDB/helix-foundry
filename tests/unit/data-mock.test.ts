@@ -1587,6 +1587,9 @@ describe("testing and creating", () => {
     expect(test(app("nothing")).message).toContain(
       "none of the access scopes Helix reads with",
     );
+    expect(test(app("nobulk")).message).toContain(
+      "Settings › Access requests and click Enable bulk queries",
+    );
 
     // A store's admin URL is its domain; the test sends no secret back.
     const all = tested({
@@ -1646,19 +1649,15 @@ describe("testing and creating", () => {
       (tested(app(word)).discovery.unavailable as string[]).map(
         (line) => line.split(": ")[0],
       );
-    expect(lacking("noall")).toEqual([
-      "orders",
-      "order_lines",
-      "shipping_lines",
-      "order_transactions",
-      "refunds",
-      "fulfillments",
-      "refund_lines",
-      "returns",
-      "return_lines",
+    // Without read_all_orders the order tables are read, and the test warns
+    // that Shopify gives only 60 days of them.
+    expect(lacking("noall")).toEqual([]);
+    expect(tested(app("noall")).discovery.warnings).toEqual([
+      expect.stringContaining("only the orders of the last 60 days"),
     ]);
-    expect(tested(app("noall")).discovery.unavailable[0]).toContain(
-      "only the last 60 days of orders",
+    expect(tested(app("noall-hidden")).discovery.warnings).toHaveLength(2);
+    expect(tested(app("noall-noprotected")).discovery.warnings ?? []).toEqual(
+      [],
     );
     expect(lacking("noscope")).toEqual([
       "returns",

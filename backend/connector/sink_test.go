@@ -9,6 +9,13 @@ import (
 type rowSink struct {
 	rows []map[string]any
 	kept []string // what KeepWhere kept, as column=value
+	// unwritten says KeepUnwritten was asked for.
+	unwritten bool
+}
+
+func (s *rowSink) KeepUnwritten() error {
+	s.unwritten = true
+	return nil
 }
 
 func (s *rowSink) KeepWhere(column string, value any) error {

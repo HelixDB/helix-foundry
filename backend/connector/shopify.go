@@ -38,10 +38,15 @@ import (
 // of a deleted order's lines, and whatever changes without moving its
 // order's updated_at leave or change at the daily reconcile.
 //
-// Without read_all_orders, Shopify gives an app only the last 60 days of
-// orders: a full read would drop older orders as they age out, so the
-// order tables are unavailable until the app has it. ShopifyQL reports
-// (sessions) and fulfillment orders' lines are left for a later version.
+// Without read_all_orders, Shopify gives an app only the orders created in
+// the last 60 days, and a test says so. The order tables are read all the
+// same: a full read then keeps every stored row it doesn't write
+// (UnwrittenKeeper), so an order an earlier read saw stays once it passes
+// 60 days, and its later edits (a refund) wait for the scope. The change
+// cursor notes whether its full read had the scope (shopifyCursor.AllOrders):
+// once Shopify grants it, the next change read resets the order tables, so
+// they are read in full, every order with them. ShopifyQL reports (sessions)
+// and fulfillment orders' lines are left for a later version.
 var (
 	_ PassKind     = (*shopifyKind)(nil)
 	_ ChangeReader = (*shopifyKind)(nil)
@@ -198,13 +203,15 @@ const shopifyPreviewRows = 5
 
 // Discover proves the credential with the store's details and the app's
 // granted scopes, and lists each table, or why it can't be read: a scope
-// the app lacks, no read_all_orders (the order tables would be a rolling
-// 60 days), protected customer data Shopify hasn't approved the app for,
-// or a store without Shopify Payments. It asks for one order and one
+// the app lacks, protected customer data Shopify hasn't approved the app
+// for, or a store without Shopify Payments. It asks for one order and one
 // customer on every call, a sync's too: Shopify answers an app that isn't
 // approved for them with an error or with nulls, and a sync must not
-// publish that as an empty store. A test also shows a preview of each
-// table, from paged reads, and warns of names and emails Shopify withholds.
+// publish that as an empty store. A test also starts the smallest bulk
+// read, and fails when Shopify refuses the app bulk queries; shows a
+// preview of each table, from paged reads; and warns of names and emails
+// Shopify withholds, and of orders past its 60 days without
+// read_all_orders.
 func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -252,13 +259,18 @@ func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		d.Tables = append(d.Tables, table)
 	}
 	if len(d.Tables) == 1 {
-		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders "+
-			"and read_all_orders, read_customers or read_products to the app's version, release it, then test again")
+		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders, "+
+			"read_customers or read_products to the app's version, release it, then test again")
 	}
 	if src.ForSync {
 		return d, nil
 	}
-	d.Warnings = shopifyWarnings(c.s, why, customer)
+	if slices.ContainsFunc(d.Tables, func(t Table) bool { op, ok := shopifyOpOf(t.Name); return ok && op.bulk }) {
+		if err := c.bulkAllowed(ctx); err != nil {
+			return Discovery{}, err
+		}
+	}
+	d.Warnings = shopifyWarnings(c.s, why, customer, c.granted("read_all_orders"))
 	if err := c.previews(ctx, d.Tables, shop); err != nil {
 		return Discovery{}, err
 	}
@@ -273,26 +285,37 @@ func shopifyFirst(reason, other string) string {
 	return other
 }
 
-// shopifyWarnings are what a test says of data Shopify withholds: names,
+// shopifyRecentOrders is the test's warning when the app lacks
+// read_all_orders.
+const shopifyRecentOrders = "Shopify gives this app only the orders of the last 60 days, as it lacks read_all_orders: " +
+	"in the Dev Dashboard, open the app's Settings › Access requests and request Read all orders. Orders a sync has " +
+	"read stay when they pass 60 days, and the first sync after Shopify grants it reads every order"
+
+// shopifyWarnings are what a test says of data Shopify withholds: orders
+// older than 60 days without read_all_orders (allOrders), and names,
 // emails, phones and addresses (protected customer data's level 2) on a
 // customer who has ordered but shows none of them.
-func shopifyWarnings(s ShopifySettings, why map[string]string, customer shopifyNode) []string {
+func shopifyWarnings(s ShopifySettings, why map[string]string, customer shopifyNode, allOrders bool) []string {
+	var out []string
+	if why["orders"] == "" && !allOrders {
+		out = append(out, shopifyRecentOrders)
+	}
 	if why["customers"] != "" || customer == nil || shopifyNumber(customer["numberOfOrders"]) == 0 {
-		return nil
+		return out
 	}
 	for _, path := range []string{"firstName", "lastName", "defaultEmailAddress.emailAddress", "defaultPhoneNumber.phoneNumber"} {
 		if shopifyAt(customer, path) != nil {
-			return nil
+			return out
 		}
 	}
 	if s.ClientID == "" {
-		return []string{"Shopify withholds customers' names, emails, phones and addresses from this app: a custom app made " +
-			"in the Shopify admin reads them only on stores whose plan includes them. Use a Dev Dashboard app, and request " +
-			"protected customer data access with names, emails, phones and addresses, to read them"}
+		return append(out, "Shopify withholds customers' names, emails, phones and addresses from this app: a custom app "+
+			"made in the Shopify admin reads them only on stores whose plan includes them. Use a Dev Dashboard app, and "+
+			"request protected customer data access with names, emails, phones and addresses, to read them")
 	}
-	return []string{"Shopify withholds customers' names, emails, phones and addresses from this app until it is approved " +
-		"for them: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data access, " +
-		"request access with name, email, phone and address, then test again"}
+	return append(out, "Shopify withholds customers' names, emails, phones and addresses from this app until it is "+
+		"approved for them: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data, "+
+		"click Manage, and request name, email, phone and address, then test again")
 }
 
 // Sync and SyncDocuments read one table through SyncPass. The syncer reads
@@ -310,7 +333,9 @@ func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table
 // each group of tables from one read (a bulk operation, or a paged list
 // for the small ones), each read once however many of its tables are
 // asked for. Bulk operations run at once, up to Shopify's limit, and their
-// files are written one at a time as they finish.
+// files are written one at a time as they finish. Without read_all_orders,
+// the order tables keep the stored rows the read leaves out: Shopify shows
+// only the last 60 days, and older orders still stand.
 func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -331,6 +356,16 @@ func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, 
 			return w.Write(row)
 		}
 		return nil
+	}
+	if !c.granted("read_all_orders") {
+		for _, t := range shopifyOrderTables {
+			if !asked[t] {
+				continue
+			}
+			if err := keepUnwritten(rows[t]); err != nil {
+				return tables, err
+			}
+		}
 	}
 	if asked["shop"] {
 		if err := write("shop", shopifyTableNamed("shop").row(shop)); err != nil {

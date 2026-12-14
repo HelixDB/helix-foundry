@@ -283,6 +283,7 @@ describe("SaaS guides", () => {
     const t = await load();
     const markup = t.guide(t.form("shopify"));
     expect(hrefs(markup)).toEqual([
+      "https://dev.shopify.com/dashboard",
       "https://shopify.dev/docs/apps/build/dev-dashboard/get-api-access-tokens",
       "https://shopify.dev/docs/apps/launch/protected-customer-data",
     ]);
@@ -302,11 +303,19 @@ describe("SaaS guides", () => {
       "read_shopify_payments_bank_accounts",
     ])
       expect(out).toContain(scope);
-    expect(out).toContain("Settings → Apps → Develop apps");
+    expect(out).toContain("Create app → Start from Dev Dashboard");
+    expect(out).toContain("Enable bulk queries");
     expect(out).toContain(
-      "Settings → Access requests → Protected customer data access",
+      "Settings → Access requests → Protected customer data",
     );
+    // read_all_orders is requested, not added on the version, and its
+    // absence reads the last 60 days, keeping older orders read before.
     expect(out).toContain("last 60 days of orders");
+    expect(out).toContain("Read all orders");
+    expect(out).toContain("Distribution → Custom distribution");
+    // The row cap names the local setting, not a number that changes.
+    expect(out).toContain("foundry.sync.max_rows_per_table");
+    expect(out).not.toContain("10,000,000");
     expect(out).toContain("ShopifyQL");
   });
 

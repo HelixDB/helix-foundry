@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -23,11 +24,14 @@ const shopifyEventsKept = 365 * 24 * time.Hour
 // tables the deletes are of are reset and read in full.
 var shopifyDeletesCap = 1_000
 
-// shopifyCursor is where each table's next change read begins, and the
-// store (its global id) it was taken in.
+// shopifyCursor is where each table's next change read begins, the store
+// (its global id) it was taken in, and whether the app had read_all_orders
+// when the order tables were last read in full: without it they hold what
+// Shopify showed of the last 60 days, and the orders kept from before.
 type shopifyCursor struct {
-	Shop   string               `json:"shop"`
-	Tables map[string]time.Time `json:"tables"`
+	Shop      string               `json:"shop"`
+	Tables    map[string]time.Time `json:"tables"`
+	AllOrders bool                 `json:"all_orders"`
 }
 
 // shopifyCursorAt is the cursor time of a read starting at start.
@@ -56,7 +60,7 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 	if err != nil {
 		return Start{}, err
 	}
-	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), Tables: map[string]time.Time{}}
+	cursor := shopifyCursor{Shop: shopifyString(shop["id"]), Tables: map[string]time.Time{}, AllOrders: c.granted("read_all_orders")}
 	since := shopifyCursorAt(time.Now())
 	for _, t := range tables {
 		cursor.Tables[t.Name] = since
@@ -74,7 +78,9 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 // balance transactions. A table the cursor has no time for, or whose
 // group changed past shopifyChangedCap objects, is reset and read in full;
 // a cursor of another store, or older than Shopify keeps its events, is
-// expired.
+// expired. Once the app has read_all_orders while the cursor says the
+// order tables were last read in full without it, they are reset: a
+// change read would never reach the orders older than 60 days.
 //
 // A deleted product's variants leave with it; a deleted order's lines,
 // transactions, refunds and the rest, which a delete by column would have
@@ -102,7 +108,8 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 			return nil, fmt.Errorf("shopify change cursor at %s is older than Shopify keeps events: %w", at, ErrCursorExpired)
 		}
 	}
-	out := shopifyCursor{Shop: id, Tables: map[string]time.Time{}}
+	all := c.granted("read_all_orders")
+	out := shopifyCursor{Shop: id, Tables: map[string]time.Time{}, AllOrders: all}
 	followed := map[string]bool{}
 	since := map[string]time.Time{} // each op's, by name: its tables' oldest
 	var oldest time.Time
@@ -116,6 +123,9 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 			continue
 		case !held:
 			w.Reset(t.Name, "the table has no change cursor yet")
+			continue
+		case all && !prev.AllOrders && slices.Contains(shopifyOrderTables, t.Name):
+			w.Reset(t.Name, "the app now has read_all_orders: every order is read")
 			continue
 		}
 		followed[t.Name] = true
