@@ -682,7 +682,7 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 	// and its run ends before a send would sweep it up as unknown.
 	ctx = context.WithoutCancel(ctx)
 	runCtx, cancel := context.WithTimeout(ctx, foundrymodel.FoundryAgentExecutingFor-agentRunMargin)
-	end := foundryagent.RunAction(runCtx, sessions, s.deps.ConnectorKeys, a)
+	end := foundryagent.RunAction(runCtx, sessions, s.deps.ConnectorKeys, a, foundryagent.CallerVia(ctx))
 	cancel()
 	if end.Status == foundrymodel.FoundryAgentActionSucceeded && (a.Operation == "create_workflow" || a.Operation == "update_workflow") {
 		end = s.approveOnClick(ctx, ws, userID, a.Payload, end)
@@ -830,7 +830,7 @@ func (s *Service) RefreshFoundryAgentAction(ctx context.Context, req *foundryv1.
 		return nil, status.Errorf(codes.Internal, "read the action's payload: %v", err)
 	}
 	sink := &refreshSink{s: s, action: a, userID: userID}
-	session, err := sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: a.WorkspaceID},
+	session, err := sessions.Session(ctx, foundryagent.CallerVia(ctx).Attribute(ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: a.WorkspaceID}),
 		integration.ConfirmByPerson{Sink: sink})
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "open your session: %v", err)

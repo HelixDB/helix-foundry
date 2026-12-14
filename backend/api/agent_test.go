@@ -811,7 +811,8 @@ func TestSendFoundryAgentAnswers(t *testing.T) {
 			"the optional question left out is left to the ontology agent")
 		require.Len(t, sent.GetAnswers(), 2)
 		assert.Equal(t, "Which customers churn?", sent.GetAnswers()[1].GetText())
-		assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: "ws-1"}}, f.host.actors, "as the person")
+		assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: "ws-1", Via: ports.ViaFounder}}, f.host.actors,
+			"as the person, through Founder")
 		assert.Equal(t, "answers", resp.GetTurn().GetKind())
 		assert.Empty(t, f.store.actions, "no card")
 
@@ -892,8 +893,8 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 		assert.Equal(t, "succeeded", resp.GetAction().GetStatus())
 		assert.Contains(t, resp.GetAction().GetResultJson(), "load-9")
 		assert.Equal(t, 1, f.loads.calls)
-		assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: "ws-1"}}, f.host.actors,
-			"the session is the clicker's, now, in the action's workspace")
+		assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: "ws-1", Via: ports.ViaFounder}}, f.host.actors,
+			"the session is the clicker's, now, in the action's workspace, through Founder")
 		require.Len(t, f.host.deadlines, 1, "a click's run has a deadline")
 		assert.Less(t, f.host.deadlines[0], foundrymodel.FoundryAgentExecutingFor, "it ends before a send reads it as unknown")
 		next := resp.GetContinuation()
@@ -903,6 +904,16 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 		_, err = execute(f, personCtx, "act-1", a.PayloadHash)
 		assert.Equal(t, "FOUNDRY_AGENT_ACTION_NOT_PREPARED", reasonOf(err), "a double click runs once")
 		assert.Equal(t, 1, f.loads.calls)
+	})
+	t.Run("a click in Slack runs it through Slack", func(t *testing.T) {
+		f := newAgentFixture(t)
+		a := f.prepared(t, "act-1")
+		inSlack := person
+		inSlack.Via = ports.ViaSlack
+		_, err := execute(f, ports.WithActor(context.Background(), inSlack), "act-1", a.PayloadHash)
+		require.NoError(t, err)
+		assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: "ws-1", Via: ports.ViaSlack}}, f.host.actors,
+			"attributed as the click came")
 	})
 	t.Run("another user's action isn't found", func(t *testing.T) {
 		f := newAgentFixture(t)
@@ -1035,6 +1046,8 @@ func TestRefreshAndDismissFoundryAgentAction(t *testing.T) {
 	token, err := f.s.deps.ConnectorKeys.Open(confirmation.TokenSealed, confirmation.KeyID, a.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "hlxc_new", string(token))
+	assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: "ws-1", Via: ports.ViaFounder}}, f.host.actors,
+		"drawn again as the clicker, through Founder")
 	_, err = f.s.RefreshFoundryAgentAction(ports.WithActor(context.Background(), ports.Actor{Source: ports.SourceUser, UserID: "user-eve"}),
 		&foundryv1.RefreshFoundryAgentActionRequest{WorkspaceId: "ws-1", Id: "act-1"})
 	assert.Equal(t, codes.NotFound, status.Code(err))

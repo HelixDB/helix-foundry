@@ -13,6 +13,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -70,7 +71,8 @@ func TestFounderMakesTheDashboardItWasAskedForAtOnce(t *testing.T) {
 	assert.Contains(t, string(action.Result), `"id":"dash1"`, "the dashboard Undo deletes")
 	assert.Equal(t, []string{"started", "tool_call", "action_card", "action_result", "tool_result", "text", "finished"}, h.db.eventTypes(),
 		"the card, then how it ran")
-	assert.Len(t, h.host.actors, 2, "a session for the turn, and one as the person for the action")
+	person := ports.Actor{Source: ports.SourceUser, UserID: user, WorkspaceID: ws, Via: ports.ViaFounder}
+	assert.Equal(t, []ports.Actor{person, person}, h.host.actors, "a session for the turn, and one as the person for the action, each through Founder")
 
 	cards := h.db.eventsOf(t, "action_card")
 	require.Len(t, cards, 1)

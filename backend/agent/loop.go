@@ -487,7 +487,8 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		sink.approved = step.allow
 	}
 	// A person's session confirms as them; a bot's, as a Slack install's
-	// key, proposes for an owner or admin.
+	// key, proposes for an owner or admin. Either's calls are attributed to
+	// the turn's surface, or to its automation's run (TurnVia).
 	var actor ports.Actor
 	var confirm integration.ConfirmMode
 	refused := "You no longer have access to this workspace."
@@ -500,7 +501,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	default:
 		return out, &Failure{Message: "The turn belongs to no one Founder knows", Permanent: true, Err: fmt.Errorf("turn %s: principal %T", turn.ID, turn.Principal)}
 	}
-	session, err := r.Sessions.Session(ctx, actor, confirm)
+	session, err := r.Sessions.Session(ctx, TurnVia(turn).Attribute(actor), confirm)
 	switch status.Code(err) {
 	case codes.OK:
 	case codes.PermissionDenied, codes.NotFound, codes.Unauthenticated:
