@@ -73,7 +73,7 @@ type AskRequest struct {
 	// ValidAt is the day the question is answered as of (YYYY-MM-DD, not after
 	// AskedAt), empty for now (contract 4.28.0): the engine reads entities as
 	// they were then and refuses the reads that can only show the load now.
-	ValidAt string    `json:"valid_at,omitempty"`
+	ValidAt string `json:"valid_at,omitempty"`
 	// Style is how the workspace wants its answers written (contract
 	// 4.39.0), sent only when its owners or admins set one that changes
 	// something (StyleOf): nil asks exactly as before.

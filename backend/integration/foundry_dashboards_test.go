@@ -44,6 +44,12 @@ type dashBackend struct {
 	block foundryv1.FoundryDashboardPublishBlock
 }
 
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*dashBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
+}
+
 func dashboardProto() *foundryv1.FoundryDashboard {
 	return &foundryv1.FoundryDashboard{Id: dashID, Name: "Revenue", Revision: 3, Pinned: true, CanEdit: true, CanPin: true, CanPublish: true,
 		SpecJson: `{"v":1,"tiles":[` + dashTile + `],"layout":{"rows":[["t1"]]}}`,

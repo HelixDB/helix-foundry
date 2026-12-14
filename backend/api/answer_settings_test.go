@@ -46,13 +46,6 @@ func (s *answerSettingsStore) SetFoundryAnswerSettings(_ context.Context, settin
 	return nil
 }
 
-// failingPeople can't read anyone's role.
-type failingPeople struct{ dashboardPeople }
-
-func (failingPeople) Member(context.Context, string, string) (ports.Member, error) {
-	return ports.Member{}, errors.New("directory down")
-}
-
 func newAnswerSettingsFixture(t *testing.T) (*Service, *answerSettingsStore) {
 	t.Helper()
 	s, fs, _ := foundryService(t)
@@ -167,7 +160,7 @@ func TestAnswerSettings(t *testing.T) {
 			"301 characters":        {WorkspaceId: "ws-1", Instruction: strings.Repeat("ü", 301)},
 			"two lines":             {WorkspaceId: "ws-1", Instruction: "Be brief.\nBe kind."},
 			"a control character":   {WorkspaceId: "ws-1", Instruction: "Be brief.\x07"},
-			"a line separator":      {WorkspaceId: "ws-1", Instruction: "Be brief. Be kind."},
+			"a line separator":      {WorkspaceId: "ws-1", Instruction: "Be brief.\u2028Be kind."},
 			"an unknown length":     {WorkspaceId: "ws-1", Length: foundryv1.FoundryAnswerLength(9)},
 		} {
 			_, err := update(s, asActor(dashboardOwner), req)

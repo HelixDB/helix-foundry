@@ -1623,9 +1623,9 @@ func TestAnswerStyle(t *testing.T) {
 
 	t.Run("sends none for a workspace without one, or whose row is the defaults", func(t *testing.T) {
 		for name, settings := range map[string]map[string]model.FoundryAnswerSettings{
-			"no row":                 nil,
-			"a row of defaults":      {"ws-1": {WorkspaceID: "ws-1", CompactWidgets: true, UpdatedByUserID: "user-ada"}},
-			"another workspace's":    {"ws-2": {WorkspaceID: "ws-2", Style: style(t, "fr", model.AnswerShort, "Bref.")}},
+			"no row":              nil,
+			"a row of defaults":   {"ws-1": {WorkspaceID: "ws-1", CompactWidgets: true, UpdatedByUserID: "user-ada"}},
+			"another workspace's": {"ws-2": {WorkspaceID: "ws-2", Style: style(t, "fr", model.AnswerShort, "Bref.")}},
 		} {
 			h := newHarness(t)
 			h.store.answerSettings = settings

@@ -194,7 +194,7 @@ func TestInstructionsSayTheWorkspacesAnswerStyle(t *testing.T) {
 
 func TestStyleLine(t *testing.T) {
 	for want, settings := range map[string]*foundryv1.FoundryAnswerSettings{
-		"":                {Length: foundryv1.FoundryAnswerLength_FOUNDRY_ANSWER_LENGTH_STANDARD},
+		"":               {Length: foundryv1.FoundryAnswerLength_FOUNDRY_ANSWER_LENGTH_STANDARD},
 		"answer in a-b.": {Language: "a-b"},
 		"answer in Japanese (ja); give detailed answers: the figures behind the result, what each part rests on, and what the reads didn't cover.": {
 			Language: "ja", Length: foundryv1.FoundryAnswerLength_FOUNDRY_ANSWER_LENGTH_DETAILED},

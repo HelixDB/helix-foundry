@@ -150,6 +150,8 @@ const (
 	FoundryService_UnpublishFoundryDashboard_FullMethodName             = "/helix.foundry.v1.FoundryService/UnpublishFoundryDashboard"
 	FoundryService_GetFoundryDashboardSettings_FullMethodName           = "/helix.foundry.v1.FoundryService/GetFoundryDashboardSettings"
 	FoundryService_UpdateFoundryDashboardSettings_FullMethodName        = "/helix.foundry.v1.FoundryService/UpdateFoundryDashboardSettings"
+	FoundryService_GetFoundryAnswerSettings_FullMethodName              = "/helix.foundry.v1.FoundryService/GetFoundryAnswerSettings"
+	FoundryService_UpdateFoundryAnswerSettings_FullMethodName           = "/helix.foundry.v1.FoundryService/UpdateFoundryAnswerSettings"
 	FoundryService_ListFoundryAutomations_FullMethodName                = "/helix.foundry.v1.FoundryService/ListFoundryAutomations"
 	FoundryService_GetFoundryAutomation_FullMethodName                  = "/helix.foundry.v1.FoundryService/GetFoundryAutomation"
 	FoundryService_CreateFoundryAutomation_FullMethodName               = "/helix.foundry.v1.FoundryService/CreateFoundryAutomation"
@@ -456,6 +458,11 @@ type FoundryServiceClient interface {
 	// only an owner changes them.
 	GetFoundryDashboardSettings(ctx context.Context, in *GetFoundryDashboardSettingsRequest, opts ...grpc.CallOption) (*FoundryDashboardSettingsResponse, error)
 	UpdateFoundryDashboardSettings(ctx context.Context, in *UpdateFoundryDashboardSettingsRequest, opts ...grpc.CallOption) (*FoundryDashboardSettingsResponse, error)
+	// How the workspace's answers read (FoundryAnswerSettings): any member,
+	// grantee or key of the workspace reads it, since their answers and
+	// answer cards follow it; only an owner or admin changes it.
+	GetFoundryAnswerSettings(ctx context.Context, in *GetFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
+	UpdateFoundryAnswerSettings(ctx context.Context, in *UpdateFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
 	// Automations (package automation): a person's graph of steps, WHEN its
 	// trigger fires (a schedule, or a sync, load, upload or draft that ended)
 	// THEN Assistant steps, approved actions, conditions and emails, run as
@@ -1995,6 +2002,26 @@ func (c *foundryServiceClient) UpdateFoundryDashboardSettings(ctx context.Contex
 	return out, nil
 }
 
+func (c *foundryServiceClient) GetFoundryAnswerSettings(ctx context.Context, in *GetFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryAnswerSettingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryAnswerSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) UpdateFoundryAnswerSettings(ctx context.Context, in *UpdateFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryAnswerSettingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryAnswerSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) ListFoundryAutomations(ctx context.Context, in *ListFoundryAutomationsRequest, opts ...grpc.CallOption) (*ListFoundryAutomationsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFoundryAutomationsResponse)
@@ -2722,6 +2749,11 @@ type FoundryServiceServer interface {
 	// only an owner changes them.
 	GetFoundryDashboardSettings(context.Context, *GetFoundryDashboardSettingsRequest) (*FoundryDashboardSettingsResponse, error)
 	UpdateFoundryDashboardSettings(context.Context, *UpdateFoundryDashboardSettingsRequest) (*FoundryDashboardSettingsResponse, error)
+	// How the workspace's answers read (FoundryAnswerSettings): any member,
+	// grantee or key of the workspace reads it, since their answers and
+	// answer cards follow it; only an owner or admin changes it.
+	GetFoundryAnswerSettings(context.Context, *GetFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
+	UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
 	// Automations (package automation): a person's graph of steps, WHEN its
 	// trigger fires (a schedule, or a sync, load, upload or draft that ended)
 	// THEN Assistant steps, approved actions, conditions and emails, run as
@@ -3349,6 +3381,12 @@ func (UnimplementedFoundryServiceServer) GetFoundryDashboardSettings(context.Con
 }
 func (UnimplementedFoundryServiceServer) UpdateFoundryDashboardSettings(context.Context, *UpdateFoundryDashboardSettingsRequest) (*FoundryDashboardSettingsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryDashboardSettings not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryAnswerSettings(context.Context, *GetFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryAnswerSettings not implemented")
+}
+func (UnimplementedFoundryServiceServer) UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryAnswerSettings not implemented")
 }
 func (UnimplementedFoundryServiceServer) ListFoundryAutomations(context.Context, *ListFoundryAutomationsRequest) (*ListFoundryAutomationsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAutomations not implemented")
@@ -5851,6 +5889,42 @@ func _FoundryService_UpdateFoundryDashboardSettings_Handler(srv interface{}, ctx
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_GetFoundryAnswerSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryAnswerSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryAnswerSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryAnswerSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryAnswerSettings(ctx, req.(*GetFoundryAnswerSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_UpdateFoundryAnswerSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateFoundryAnswerSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).UpdateFoundryAnswerSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_UpdateFoundryAnswerSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).UpdateFoundryAnswerSettings(ctx, req.(*UpdateFoundryAnswerSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_ListFoundryAutomations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListFoundryAutomationsRequest)
 	if err := dec(in); err != nil {
@@ -7223,6 +7297,14 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateFoundryDashboardSettings",
 			Handler:    _FoundryService_UpdateFoundryDashboardSettings_Handler,
+		},
+		{
+			MethodName: "GetFoundryAnswerSettings",
+			Handler:    _FoundryService_GetFoundryAnswerSettings_Handler,
+		},
+		{
+			MethodName: "UpdateFoundryAnswerSettings",
+			Handler:    _FoundryService_UpdateFoundryAnswerSettings_Handler,
 		},
 		{
 			MethodName: "ListFoundryAutomations",

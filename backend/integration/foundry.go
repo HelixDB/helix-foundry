@@ -1301,7 +1301,7 @@ func callFoundryTool[In, Out any](
 		if result.Meta == nil {
 			result.Meta = mcp.Meta{}
 		}
-		result.Meta[appMetaKey] = viewed.appView()
+		result.Meta[appMetaKey] = viewed.appView(ctx, s, identity)
 	}
 	return result, out, err
 }
@@ -1813,7 +1813,7 @@ func (s *Service) AskFoundryQuestion(
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
 	out := FoundryQuestion(question)
-	out.view = s.questionView(ctx, identity, input.WorkspaceID, input.OntologyID, question)
+	out.view = s.questionView(input.WorkspaceID, input.OntologyID, question)
 	return out, 1, nil
 }
 
@@ -1840,7 +1840,7 @@ func (s *Service) GetFoundryQuestion(
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
 	out := FoundryQuestion(question)
-	out.view = s.questionView(ctx, identity, input.WorkspaceID, input.OntologyID, question)
+	out.view = s.questionView(input.WorkspaceID, input.OntologyID, question)
 	if !input.IncludeOutputs || len(out.view.Outputs) == 0 {
 		return out, 1, nil
 	}

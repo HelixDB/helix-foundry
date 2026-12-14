@@ -50,7 +50,7 @@ func TestNewAnswerStyle(t *testing.T) {
 		{name: "nothing is the default", want: AnswerStyle{}},
 		{name: "a language in its canonical form", language: "zh-hant-tw", want: AnswerStyle{Language: "zh-Hant-TW"}},
 		{name: "a bare language", language: " fr ", want: AnswerStyle{Language: "fr"}},
-		{name: "a blank instruction is none", instruction: " \t ﻿\n", want: AnswerStyle{}},
+		{name: "a blank instruction is none", instruction: " \t\u00a0\uFEFF\n", want: AnswerStyle{}},
 		{name: "300 characters, counted as code points", instruction: widest, want: AnswerStyle{Instruction: widest}},
 		{name: "trimmed of its line ends", instruction: "\r\nBe brief.\u0085\n", want: AnswerStyle{Instruction: "Be brief."}},
 	} {
@@ -75,8 +75,8 @@ func TestNewAnswerStyle(t *testing.T) {
 		{name: "301 characters", instruction: widest + "!", says: "301 characters, at most 300"},
 		{name: "two lines", instruction: "One.\nTwo.", says: "one line"},
 		{name: "a tab", instruction: "One.\tTwo.", says: "one line"},
-		{name: "a line separator", instruction: "One. Two.", says: "one line"},
-		{name: "a paragraph separator", instruction: "One. Two.", says: "one line"},
+		{name: "a line separator", instruction: "One.\u2028Two.", says: "one line"},
+		{name: "a paragraph separator", instruction: "One.\u2029Two.", says: "one line"},
 		{name: "a C1 control", instruction: "One.\u0085Two.", says: "one line"},
 		{name: "DEL", instruction: "One.\u007fTwo.", says: "one line"},
 		{name: "not UTF-8", instruction: "caf\xe9", says: "not UTF-8"},

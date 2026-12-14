@@ -50,7 +50,7 @@ type Identity struct {
 	// settings the MCP's instructions name (instructions.go: at most MaxStyledWorkspaces are
 	// read). Nil names none: an agent is then told only the settings of the Workspace an empty
 	// workspace_id names.
-	Workspaces func(context.Context) []string
+	Workspaces    func(context.Context) []string
 	EventSource   *EventSourceIdentity
 	HasPermission func(Permission) bool
 	Allows        func(workspaceID, projectID string, grant Grant) bool

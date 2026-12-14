@@ -1033,15 +1033,15 @@ func TestAskStyleSchema(t *testing.T) {
 	schema := contracttest.Schema(t, "ask_request.json")
 	body, _ := json.Marshal(askRequest())
 	for style, ok := range map[string]bool{
-		`{}`:                          true,
-		`{"length":"standard"}`:       true,
-		`{"language":null}`:           true,
-		`{"length":"brief"}`:          false,
-		`{"language":"en US"}`:        false,
-		`{"instruction":""}`:          false,
+		`{}`:                         true,
+		`{"length":"standard"}`:      true,
+		`{"language":null}`:          true,
+		`{"length":"brief"}`:         false,
+		`{"language":"en US"}`:       false,
+		`{"instruction":""}`:         false,
 		`{"instruction":"a\nb"}`:     false,
 		`{"instruction":"a\u2028b"}`: false,
-		`{"tone":"warm"}`:             false,
+		`{"tone":"warm"}`:            false,
 	} {
 		loose := strings.Replace(string(body), `"limits":`, `"style":`+style+`,"limits":`, 1)
 		if err := contracttest.Validate(t, schema, []byte(loose)); (err == nil) != ok {

@@ -246,6 +246,12 @@ type connectorsBackend struct {
 	batches int
 }
 
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*connectorsBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
+}
+
 func (b *connectorsBackend) ListConnectors(context.Context, *foundryv1.ListConnectorsRequest, ...grpc.CallOption) (*foundryv1.ListConnectorsResponse, error) {
 	return &foundryv1.ListConnectorsResponse{Connectors: []*foundryv1.Connector{
 		{Id: "stripe-1", Kind: "stripe", Name: "Stripe"},
@@ -1233,13 +1239,16 @@ func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 			identity := &Identity{User: true, HasPermission: func(Permission) bool { return true },
 				OnlyWorkspace: func(context.Context) string { reads++; return only },
 				Authorize: func(_ context.Context, req any, _ Grant, _ ...string) error {
-					asked = req.(*foundryv1.ListConnectorsRequest).GetWorkspaceId()
+					if r, ok := req.(*foundryv1.ListConnectorsRequest); ok {
+						asked = r.GetWorkspaceId()
+					}
 					return nil
 				}}
 			client := connect(t, &Service{Foundry: &connectorsBackend{}}, identity)
+			assert.Equal(t, 1, reads, "connecting reads it once, for its answer style")
 			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: toolFoundryListConnectors, Arguments: map[string]any{}})
 			require.NoError(t, err)
-			assert.Equal(t, 1, reads)
+			assert.Equal(t, 2, reads)
 			if only == "" {
 				require.True(t, result.IsError)
 				assert.Equal(t, errWorkspaceRequired.Error(), result.Content[0].(*mcp.TextContent).Text)
@@ -1254,7 +1263,7 @@ func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 				Arguments: map[string]any{"workspace_id": "workspace-2"}})
 			require.NoError(t, err)
 			assert.Equal(t, "workspace-2", asked)
-			assert.Equal(t, 1, reads)
+			assert.Equal(t, 2, reads)
 		})
 	}
 	// A key's own workspace comes before any membership read.

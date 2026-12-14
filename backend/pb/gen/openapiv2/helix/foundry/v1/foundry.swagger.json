@@ -1246,6 +1246,73 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/answer-settings": {
+      "get": {
+        "summary": "How the workspace's answers read (FoundryAnswerSettings): any member,\ngrantee or key of the workspace reads it, since their answers and\nanswer cards follow it; only an owner or admin changes it.",
+        "operationId": "FoundryService_GetFoundryAnswerSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAnswerSettingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "patch": {
+        "operationId": "FoundryService_UpdateFoundryAnswerSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAnswerSettingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceUpdateFoundryAnswerSettingsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/automation-suggestions": {
       "get": {
         "summary": "Suggestions for Founder, written for one ontology's current version:\nprompts of four kinds (2 questions, 2 dashboards, 2 changes to the\nontology and 4 workflows, in that order) that fill a composer for the\nperson to edit and send, never run: Founder's new chat shows each\nkind's first 2 as cards, the new workflow page the workflows. Founder\nwrites them once per version in one call, on the workspace's cheapest\ntask model (the AI setting's extraction model), charged to its monthly\nbudget. Each kind is filled to its count, in order, from: questions,\nthe version's competency questions, then the model's; dashboards and\nworkflows, the model's, then the competency questions'; changes to the\nontology, its open audit findings and the connections and document sets\nit doesn't read, then the model's; then fixed examples. So until\nFounder has written them (generating), and where it can't (no AI\nprovider, Founder off, its budget or the workspace's 20 writes an hour\nspent, a failure), every kind still has its count. Without a current\nversion, every kind is fixed examples. Workflows are left out where the\ndeployment has none. Any signed-in member may read them (a grantee may\nnot); an ontology the workspace hasn't is NOT_FOUND.",
@@ -8313,6 +8380,24 @@
       },
       "description": "UpdateFoundryAgentRuntimeRequest sets the runtime the workspace's new\nthreads take (a thread keeps its own): api, claude_code or codex. codex\nruns with the owner's own Codex setup, so it needs their confirmation,\nonce (confirm_codex, kept as FoundryAgentRuntime.codex_confirmed_at):\nwithout it, codex is FAILED_PRECONDITION (reason\nFOUNDRY_AGENT_CODEX_UNCONFIRMED). A helper need not be online to choose\none; sending in its thread then is FAILED_PRECONDITION (reason\nFOUNDRY_AGENT_HOST_OFFLINE) until it is."
     },
+    "FoundryServiceUpdateFoundryAnswerSettingsBody": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "type": "string"
+        },
+        "length": {
+          "$ref": "#/definitions/v1FoundryAnswerLength"
+        },
+        "instruction": {
+          "type": "string"
+        },
+        "compactWidgets": {
+          "type": "boolean"
+        }
+      },
+      "description": "UpdateFoundryAnswerSettingsRequest writes the whole of the workspace's\nanswer settings: owners and admins only. language must be a BCP 47 tag of\na known language (stored canonical) or empty, and instruction one line of\nat most 300 characters once trimmed, without control characters, or\nempty; else INVALID_ARGUMENT. An unset length is standard. The next\nattempt of every question reads it, and agents read it when they next\nconnect."
+    },
     "FoundryServiceUpdateFoundryAutomationBody": {
       "type": "object",
       "properties": {
@@ -10698,6 +10783,59 @@
         },
         "thread": {
           "$ref": "#/definitions/v1FoundryAgentThread"
+        }
+      }
+    },
+    "v1FoundryAnswerLength": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_ANSWER_LENGTH_UNSPECIFIED",
+        "FOUNDRY_ANSWER_LENGTH_SHORT",
+        "FOUNDRY_ANSWER_LENGTH_STANDARD",
+        "FOUNDRY_ANSWER_LENGTH_DETAILED"
+      ],
+      "default": "FOUNDRY_ANSWER_LENGTH_UNSPECIFIED",
+      "description": "FoundryAnswerLength is how long a workspace's answers run.\n\n - FOUNDRY_ANSWER_LENGTH_UNSPECIFIED: Read as FOUNDRY_ANSWER_LENGTH_STANDARD; never answered.\n - FOUNDRY_ANSWER_LENGTH_SHORT: The result, or what is missing, first, in about 60 words, with at most\none visual unless the question asks for more.\n - FOUNDRY_ANSWER_LENGTH_STANDARD: As answers always read.\n - FOUNDRY_ANSWER_LENGTH_DETAILED: More of what the reads showed: the figures behind the result, what each\npart rests on, and what the reads didn't cover."
+    },
+    "v1FoundryAnswerSettings": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "type": "string",
+          "description": "A canonical BCP 47 tag (such as fr or pt-BR) to write answers in,\nwhatever the question's language; empty for the question's own."
+        },
+        "length": {
+          "$ref": "#/definitions/v1FoundryAnswerLength",
+          "description": "Never UNSPECIFIED."
+        },
+        "instruction": {
+          "type": "string",
+          "description": "A note on style in the workspace's own words: one trimmed line of at\nmost 300 characters, shown to the model quoted; empty for none."
+        },
+        "compactWidgets": {
+          "type": "boolean",
+          "description": "Whether agents' answer cards lead with the result, or the gap, and keep\nthe rest of the answer and its sources one click away."
+        },
+        "canChange": {
+          "type": "boolean",
+          "description": "Whether the caller may change it: owners and admins."
+        },
+        "updatedByUserId": {
+          "type": "string",
+          "description": "Who last changed it, and when; unset until someone did."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryAnswerSettings is how a workspace's answers read, as its owners and\nadmins set it: the ontology agent writes every answer of the workspace\n(the Analyst's, Founder's and every agent's through the MCP) in its\nlanguage, length and style note, read when each attempt starts; agents'\nanswer cards (the MCP App) draw compactly with compact_widgets, and agents\nconnecting through the MCP are told the style in its instructions. It\nshapes how answers read, never what they say or cite. Unset until someone\nchanges it: answers then read as they always have."
+    },
+    "v1FoundryAnswerSettingsResponse": {
+      "type": "object",
+      "properties": {
+        "settings": {
+          "$ref": "#/definitions/v1FoundryAnswerSettings"
         }
       }
     },

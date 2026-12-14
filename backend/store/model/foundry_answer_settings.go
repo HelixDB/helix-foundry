@@ -106,11 +106,11 @@ func NewAnswerStyle(lang string, length AnswerLength, instruction string) (Answe
 	if !utf8.ValidString(instruction) {
 		return AnswerStyle{}, fmt.Errorf("%w: the instruction is not UTF-8", ErrAnswerStyle)
 	}
-	out.Instruction = strings.TrimFunc(instruction, func(r rune) bool { return unicode.IsSpace(r) || r == '﻿' })
+	out.Instruction = strings.TrimFunc(instruction, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
 	if n := utf8.RuneCountInString(out.Instruction); n > MaxAnswerInstruction {
 		return AnswerStyle{}, fmt.Errorf("%w: the instruction is %d characters, at most %d", ErrAnswerStyle, n, MaxAnswerInstruction)
 	}
-	if strings.ContainsFunc(out.Instruction, func(r rune) bool { return unicode.IsControl(r) || r == ' ' || r == ' ' }) {
+	if strings.ContainsFunc(out.Instruction, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) {
 		return AnswerStyle{}, fmt.Errorf("%w: the instruction is one line, without control characters", ErrAnswerStyle)
 	}
 	return out, nil

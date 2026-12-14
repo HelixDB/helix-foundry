@@ -35,8 +35,12 @@ var answerAppHTML string
 var answerApp = mcp.Meta{"ui": map[string]any{"resourceUri": answerAppURI}}
 
 // viewOutput is a tool output with what its view reads beyond the agent's output (appView), which
-// addFoundryTool puts in the result's _meta under appMetaKey, beside the SDK's own keys.
-type viewOutput interface{ appView() any }
+// callFoundryTool puts in the result's _meta under appMetaKey, beside the SDK's own keys. Only an
+// MCP tool's result has a view, so what only a view reads (such as how the workspace draws its
+// cards) is read there, as identity may, never by the HTTP API's calls of the same handlers.
+type viewOutput interface {
+	appView(ctx context.Context, s *Service, identity *Identity) any
+}
 
 // addFoundryApps serves the views of the tools AddFoundryTools registers.
 func addFoundryApps(server *mcp.Server) {
@@ -62,21 +66,27 @@ type questionView struct {
 	// Display is displayCompact when the workspace's owners or admins turned compact answer
 	// cards on (FoundryAnswerSettings.compact_widgets); absent, the card draws in full.
 	Display string `json:"display,omitempty"`
+	// workspaceID is the question's workspace, whose answer settings appView reads.
+	workspaceID string
 }
 
 // displayCompact draws a card with the result, or the gap, first and the rest one click away.
 const displayCompact = "compact"
 
-func (o FoundryQuestionOutput) appView() any { return o.view }
-
-// questionView is q's view in the workspace's ontology: its thread's link on a stamp that names
-// the website, and compact when the workspace draws its cards so (one read of its answer
-// settings, as identity may; one it can't read draws in full).
-func (s *Service) questionView(ctx context.Context, identity *Identity, workspaceID, ontologyID string, q *foundryv1.FoundryQuestion) questionView {
-	view := questionView{Outputs: ontologyagent.VisualOutputs(json.RawMessage(q.GetResultJson()))}
-	if s.answerSettings(ctx, identity, workspaceID).GetCompactWidgets() {
+// appView is the question's view, compact when its workspace draws its cards so: one read of its
+// answer settings, as identity may; one it can't read draws in full.
+func (o FoundryQuestionOutput) appView(ctx context.Context, s *Service, identity *Identity) any {
+	view := o.view
+	if s.answerSettings(ctx, identity, view.workspaceID).GetCompactWidgets() {
 		view.Display = displayCompact
 	}
+	return view
+}
+
+// questionView is q's view in the workspace's ontology: its thread's link on a stamp that names
+// the website.
+func (s *Service) questionView(workspaceID, ontologyID string, q *foundryv1.FoundryQuestion) questionView {
+	view := questionView{Outputs: ontologyagent.VisualOutputs(json.RawMessage(q.GetResultJson())), workspaceID: workspaceID}
 	if link := s.FoundryLink(workspaceID, "ask", ontologyID); link != "" {
 		view.AskURL = link + "&" + url.Values{"thread": {q.GetThreadId()}}.Encode()
 	}
