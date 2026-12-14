@@ -2198,7 +2198,9 @@ describe("questions and threads", () => {
     });
     // An attempt given back before the agent began says why too.
     expect(
-      questionView(q({ error: "the ontology agent is busy; Helix will retry" })),
+      questionView(
+        q({ error: "the ontology agent is busy; Helix will retry" }),
+      ),
     ).toEqual({
       kind: "held",
       error: "The ontology agent is busy; Helix will retry.",
