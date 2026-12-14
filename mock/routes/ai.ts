@@ -599,7 +599,7 @@ export function aiModel(ws: string, role: FoundryAiRole): string | undefined {
  */
 export function aiAskFree(ws: string): boolean {
   const c = active(ws);
-  return c ? !!c.models.ask.free : deploymentDefault()?.kind === "FOUNDRY_AI_KIND_OLLAMA";
+  return c ? "free" in c.models.ask : deploymentDefault()?.kind === "FOUNDRY_AI_KIND_OLLAMA";
 }
 
 /** The provider in force as failure copy names it: "Claude" for the house. */
