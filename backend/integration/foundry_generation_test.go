@@ -264,7 +264,7 @@ func TestAQueuedGenerationsTaskSaysWhatIsAhead(t *testing.T) {
 	b.generation.Status, b.generation.QueueAhead = foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED, new(int32(2))
 	w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
 	args := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "generation_id": "generation-1", "wait": true}
-	answer := w.tool(toolFoundryGetGeneration, args, nil)
+	answer := w.tool(toolFoundryGetGeneration, args)
 	assert.Equal(t, "task", answer["resultType"])
 	assert.Equal(t, "Generation queued, 2 ahead", answer["statusMessage"])
 

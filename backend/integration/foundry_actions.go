@@ -377,14 +377,6 @@ const resolveReachNote = "A resolve that chooses an entity reaches past this rev
 	"A first name or a short name often means different entities in different documents: say so to the person before you execute. " +
 	"remove_review_decision removes the decision for later loads, but the current load keeps a link it already wrote until a new load."
 
-// reachNote is resolveReachNote for a resolve that chooses an entity, else nothing.
-func (p SettleReviewPayload) reachNote() string {
-	if p.Decision.Resolve == nil || p.Decision.Resolve.EntityKey == "" {
-		return ""
-	}
-	return resolveReachNote
-}
-
 func (s *Service) ExecuteFoundryOperation(
 	ctx context.Context, identity *Identity, call *Call, input ExecuteFoundryInput,
 ) (FoundryOperationOutput, int, error) {
@@ -1461,7 +1453,12 @@ func (o SettleReviewOperation) CanonicalPayload() []byte { return mustCanonical(
 
 // note says how far a resolve that chooses an entity reaches. It reads nothing: hosted's tests
 // assert a settle's prepare makes no call.
-func (o SettleReviewOperation) note(context.Context, *Service) string { return o.payload.reachNote() }
+func (o SettleReviewOperation) note(context.Context, *Service) string {
+	if o.payload.Decision.Resolve == nil || o.payload.Decision.Resolve.EntityKey == "" {
+		return ""
+	}
+	return resolveReachNote
+}
 func (o SettleReviewOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SettleFoundryReview(ctx, o.Req)
 	if err != nil {
