@@ -28,7 +28,8 @@ import (
 )
 
 // auditStore keeps the events written to it as the table does: once by id
-// (a repeat changes nothing), refusing an invalid one; appendErr fails
+// (a repeat sets the resource, ontology and details again, as the store's
+// upsert does), refusing an invalid one; appendErr fails
 // every write. It reads the names a call's event reads before it.
 type auditStore struct {
 	foundrystore.Unimplemented
@@ -48,8 +49,10 @@ func (s *auditStore) AppendFoundryAuditEvent(_ context.Context, ev audit.Event) 
 	if err := ev.Validate(); err != nil {
 		return err
 	}
-	for _, e := range s.events {
+	for i, e := range s.events {
 		if e.WorkspaceID == ev.WorkspaceID && e.ID == ev.ID {
+			s.events[i].Resource.ID, s.events[i].Resource.Name = ev.Resource.ID, ev.Resource.Name
+			s.events[i].OntologyID, s.events[i].Details = ev.OntologyID, ev.Details
 			return nil
 		}
 	}

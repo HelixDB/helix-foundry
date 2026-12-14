@@ -132,8 +132,9 @@ func (s *Service) auditRefused(ctx context.Context, method string, ev audit.Even
 }
 
 // appendAfter writes ev once its call has succeeded: under the id a stage
-// gave it, which then changes nothing, else as a new row. A failure is
-// counted and logged with the event, never the call's.
+// gave it, which sets that row's resource, ontology and details again,
+// else as a new row. A failure is counted and logged with the event, never
+// the call's.
 func (s *Service) appendAfter(ctx context.Context, ev audit.Event) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditAppendTimeout)
 	defer cancel()

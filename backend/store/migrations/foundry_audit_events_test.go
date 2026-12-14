@@ -12,8 +12,8 @@ const foundryAuditEvents = 20261231020000
 // The audit log's table goes up and down cleanly; it takes each actor kind
 // with the sources the audit package gives it, refuses any other pairing,
 // an empty actor or resource id, and an automation's row without its run
-// or owner; a repeat of an event's id changes nothing (the store's
-// INSERT ... ON DUPLICATE KEY UPDATE id=id), and ids order by byte.
+// or owner; a repeat of an event's id adds no row (INSERT ... ON
+// DUPLICATE KEY UPDATE), and ids order by byte.
 func TestFoundryAuditEventsMigration(t *testing.T) {
 	db := isolatedTestDB(t)
 	if err := setup(db); err != nil {

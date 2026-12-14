@@ -26,8 +26,10 @@ const (
 	// inTx has the store stage the event inside the change's transaction
 	// (audit.Pending.Stage), so the change and its event commit together.
 	// The event is written again after success under the same id, which
-	// changes nothing once it committed. The staged row is the event, so an
-	// inTx entry reads nothing from the response.
+	// sets the row's resource, ontology and details again (the store's
+	// upsert). An inTx entry reads nothing from the response, so the row
+	// committed with the change is the whole event even when that second
+	// write fails.
 	inTx
 )
 
