@@ -446,6 +446,9 @@ func TestAuditRPCsReadNow(t *testing.T) {
 	if start := resp.GetHistoryStartsAt().AsTime(); start.Before(before.Add(-auditFreeHistory)) || start.After(time.Now().Add(-auditFreeHistory)) {
 		t.Fatalf("history starts at %v", start)
 	}
+	if len(store.queries) != 1 {
+		t.Fatalf("the list read %d times", len(store.queries))
+	}
 	s, store = auditListService(&stubFoundryPlans{status: held("pro")})
 	if _, err := s.ExportFoundryAuditEvents(ctx, &foundryv1.ListFoundryAuditEventsRequest{WorkspaceId: "ws-1"}); err != nil {
 		t.Fatal(err)
