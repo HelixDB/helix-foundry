@@ -1687,7 +1687,16 @@ func TestATurnRunsOnItsPick(t *testing.T) {
 	h := newHarness(t, say("Thought hard."))
 	turn := message("Think hard")
 	turn.Model, turn.Effort = "claude-opus-5-5", model.FoundryAgentEffortHigh
+	// High's room, 65,536 tokens at $10 a million, passes the $0.50 cap
+	// before a call: the cap must hold a call at its room.
 	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopBudget, a.Stop)
+	assert.Empty(t, h.model.requests)
+	h = newHarness(t, say("Thought hard."))
+	turn = message("Think hard")
+	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 1_000_000
+	a, err = h.runner.Run(context.Background(), turn)
 	require.NoError(t, err)
 	assert.Equal(t, StopAnswered, a.Stop)
 	assert.Equal(t, []llm.Pick{{Model: "claude-opus-5-5", Effort: llm.EffortHigh}}, h.picks)
