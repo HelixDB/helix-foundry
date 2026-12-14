@@ -1336,7 +1336,7 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   );
   await expect(
     panel.getByRole("figure", { name: "install command" }),
-  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.0 install/);
+  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.1 install/);
   await expect(panel.getByText(/in the next 10 minutes/)).toBeVisible();
   await expect(
     panel.getByText("Waiting for the helper to pair…"),
@@ -1360,9 +1360,9 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   ).toBeVisible();
   await expect(
     panel.getByRole("figure", { name: "install command" }),
-  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.0 install/);
+  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.1 install/);
   await expect(panel.getByRole("figure", { name: "run command" })).toHaveText(
-    /npx -y @helixdb\/foundry-agent-host@0\.1\.0 run/,
+    /npx -y @helixdb\/foundry-agent-host@0\.1\.1 run/,
   );
   const started = await fetch(`${MOCK}/__mock/agent-host/hello`, {
     method: "POST",

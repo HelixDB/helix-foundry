@@ -4,14 +4,14 @@
 -- reasoning effort they picked. NULL is no pick: the setting's ask model, or
 -- the helper's default, at the provider's default effort. A continuation (an
 -- action's result) copies its action's turn's; an automation's turn picks
--- nothing.
+-- nothing. The effort is binary, so its check holds its case.
 --
 -- A Vitess-based MySQL host (PlanetScale) names a CHECK by its first 38
 -- characters and a hash, so the check's name is one no other check of the
 -- table starts with, and Down drops it by that prefix.
 ALTER TABLE foundry_agent_turns
   ADD COLUMN model VARCHAR(128) NULL,
-  ADD COLUMN effort VARCHAR(8) NULL,
+  ADD COLUMN effort VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NULL,
   ADD CONSTRAINT foundry_agent_turns_effort_chk CHECK (effort IN ('low', 'medium', 'high'));
 
 -- +goose Down
