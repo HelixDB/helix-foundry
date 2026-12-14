@@ -63,6 +63,7 @@ import {
   mongodbHost,
   mongodbSignIn,
   convexHost,
+  shopifyStore,
   parseCursorColumns,
   keyProject,
   parseKeyColumns,
@@ -128,6 +129,7 @@ describe("kinds and roles", () => {
       "powerbi",
       "hubspot",
       "convex",
+      "shopify",
       "events",
       "sharepoint_server",
     ]);
@@ -164,6 +166,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("hubspot")).toBe(false);
     expect(isKnownKind("convex")).toBe(true);
     expect(isDatabase("convex")).toBe(false);
+    expect(isKnownKind("shopify")).toBe(true);
+    expect(isDatabase("shopify")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -2220,6 +2224,76 @@ describe("credential forms", () => {
       "convex.example.com:8443",
     );
     expect(convexHost("  ")).toBe("");
+  });
+
+  // Shopify's form sends its store, Client ID and secret (or a custom app's
+  // token) trimmed; it comes back without the secret, named by its store.
+  it("round-trips a Shopify form through its config", () => {
+    expect(emptyForm("shopify")).toEqual({
+      kind: "shopify",
+      shop: "",
+      clientId: "",
+      apiKey: "",
+    });
+    const form = {
+      ...emptyForm("shopify"),
+      shop: " https://admin.shopify.com/store/Acme ",
+      clientId: " abc123 ",
+      apiKey: " fake-client-secret-0000\n",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      shopify: {
+        shop: "https://admin.shopify.com/store/Acme",
+        clientId: "abc123",
+        apiKey: "fake-client-secret-0000",
+      },
+    });
+    const stored = {
+      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+    };
+    expect(formFromConfig("shopify", stored)).toEqual({
+      ...emptyForm("shopify"),
+      shop: "acme.myshopify.com",
+      clientId: "abc123",
+    });
+    expect(formFromConfig("shopify", { shopify: {} })).toEqual(
+      emptyForm("shopify"),
+    );
+    expect(hasCredential(emptyForm("shopify"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe("the client secret");
+    expect(credentialName(emptyForm("shopify"))).toBe("the access token");
+    expect(suggestedName(emptyForm("shopify"))).toBe("Shopify");
+    expect(suggestedName(form)).toBe("acme (Shopify)");
+    expect(
+      suggestedName({ ...form, shop: "shop.acme.com" } as ConnectionForm),
+    ).toBe("Shopify");
+    expect(sourceSummary(connector({ kind: "shopify", config: stored }))).toBe(
+      "acme.myshopify.com",
+    );
+    expect(
+      sourceSummary(connector({ kind: "shopify", config: { shopify: {} } })),
+    ).toBe("");
+    expect(configKind(stored)).toBe("shopify");
+    expect(hasTableChoice("shopify")).toBe(false);
+  });
+
+  // A store's name comes from its name, its myshopify.com domain or a URL of
+  // it or its admin; anything else is no store.
+  it.each([
+    [" Acme ", "acme"],
+    ["acme.myshopify.com", "acme"],
+    ["https://acme.myshopify.com/admin", "acme"],
+    ["admin.shopify.com/store/acme/orders", "acme"],
+    ["https://admin.shopify.com/store/Acme-2", "acme-2"],
+    ["admin.shopify.com", ""],
+    ["http://acme.myshopify.com", ""],
+    ["shop.acme.com", ""],
+    ["-acme", ""],
+    ["user@acme.myshopify.com", ""],
+    ["", ""],
+  ])("reads the Shopify store in %j as %j", (typed, store) => {
+    expect(shopifyStore(typed)).toBe(store);
   });
 
   // SAP HANA's form sends its endpoint, user and password, its schemas and

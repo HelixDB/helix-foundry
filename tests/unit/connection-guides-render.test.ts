@@ -265,6 +265,37 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain(".convex.site");
   });
 
+  it("Shopify makes a Dev Dashboard app with every scope a sync reads, and protected customer data", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("shopify"));
+    expect(hrefs(markup)).toEqual([
+      "https://shopify.dev/docs/apps/build/dev-dashboard/get-api-access-tokens",
+      "https://shopify.dev/docs/apps/launch/protected-customer-data",
+    ]);
+    const out = text(markup);
+    for (const scope of [
+      "read_orders",
+      "read_all_orders",
+      "read_returns",
+      "read_customers",
+      "read_products",
+      "read_inventory",
+      "read_locations",
+      "read_discounts",
+      "read_shopify_payments_accounts",
+      "read_shopify_payments_payouts",
+      "read_shopify_payments_disputes",
+      "read_shopify_payments_bank_accounts",
+    ])
+      expect(out).toContain(scope);
+    expect(out).toContain("Settings → Apps → Develop apps");
+    expect(out).toContain(
+      "Settings → Access requests → Protected customer data access",
+    );
+    expect(out).toContain("last 60 days of orders");
+    expect(out).toContain("ShopifyQL");
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));

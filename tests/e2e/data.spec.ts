@@ -1856,6 +1856,63 @@ test("connects a Convex deployment with a deploy key and the tables chosen", asy
   for (const body of bodies) expect(body).not.toContain("e2eConvexSecret");
 });
 
+test("connects a Shopify store with a Dev Dashboard app, and says what the app lacks", async ({
+  page,
+}) => {
+  // Built here, never written whole.
+  const secret = (word: string) =>
+    ["shpss", word + "x".repeat(28 - word.length) + "4f2a"].join("_");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Shopify");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Shopify" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("read_all_orders");
+  await expect(guide).toContainText("Protected customer data access");
+  await expect(
+    guide.getByRole("link", { name: "protected customer data" }),
+  ).toHaveAttribute(
+    "href",
+    "https://shopify.dev/docs/apps/launch/protected-customer-data",
+  );
+  await form
+    .getByLabel("Store", { exact: true })
+    .fill("https://admin.shopify.com/store/acme");
+  await expect(
+    form.getByLabel("Client secret or access token", { exact: true }),
+  ).toBeVisible();
+  await form.getByLabel("Client ID", { exact: true }).fill("abc123");
+  const key = form.getByLabel("Client secret", { exact: true });
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await key.fill(secret("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Shopify refused the Client ID or secret",
+  );
+  await key.fill(secret("e2eShopifynopayments"));
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "payouts: the store doesn't use Shopify Payments",
+    "balance_transactions: the store doesn't use Shopify Payments",
+    "disputes: the store doesn't use Shopify Payments",
+  ]);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "acme (Shopify)" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("acme.myshopify.com");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  for (const body of bodies) expect(body).not.toContain("e2eShopify");
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {
