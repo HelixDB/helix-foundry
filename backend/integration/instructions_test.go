@@ -200,6 +200,26 @@ func TestInstructionsSayTheWorkspacesAnswerStyle(t *testing.T) {
 		assert.ElementsMatch(t, many[:MaxStyledWorkspaces], b.read())
 	})
 
+	t.Run("a server shared by every connection tells each the settings as they are when it connects", func(t *testing.T) {
+		// The local install serves every connection of its owner from one server.
+		b := newStyleBackend()
+		server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ServerOptions{Instructions: "Base."})
+		(&Service{Foundry: b}).AddTools(server, styledUser(plainC))
+		connect := func() string {
+			clientTransport, serverTransport := mcp.NewInMemoryTransports()
+			ctx := context.Background()
+			_, err := server.Connect(ctx, serverTransport, nil)
+			require.NoError(t, err)
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, nil).Connect(ctx, clientTransport, nil)
+			require.NoError(t, err)
+			defer func() { _ = session.Close() }()
+			return session.InitializeResult().Instructions
+		}
+		assert.Equal(t, "Base.", connect(), "nothing set, nothing said")
+		b.set(plainC, &foundryv1.FoundryAnswerSettings{Language: "fr"})
+		assert.Contains(t, connect(), "- Workspace "+plainC+": answer in French (fr)", "a change reaches the next connection")
+	})
+
 	t.Run("reads a few workspaces at once, and still tells them in the host's order", func(t *testing.T) {
 		b := newStyleBackend()
 		b.slow = 20 * time.Millisecond

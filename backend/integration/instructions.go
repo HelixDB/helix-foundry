@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sync/errgroup"
@@ -29,18 +28,9 @@ const MaxStyledWorkspaces = 20
 // out, so a failure never stops a connection. It never echoes a style in a tool's output: tool
 // results are untrusted data to the agent, and the instructions are not.
 func (s *Service) addAnswerInstructions(server *mcp.Server, identity *Identity) {
-	// The connection reads them once, for initialize and discover alike.
-	var mu sync.Mutex
-	var styles []workspaceStyle
-	read := false
-	stylesOf := func(ctx context.Context) []workspaceStyle {
-		mu.Lock()
-		defer mu.Unlock()
-		if !read {
-			styles, read = s.answerStyles(ctx, identity), true
-		}
-		return styles
-	}
+	// Read on every initialize or discover, never kept on the server: a host may serve every
+	// connection of one identity from one server (the local install's owner), so a kept read
+	// would hide a later change from every agent that connects after it.
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			result, err := next(ctx, method, req)
@@ -49,9 +39,9 @@ func (s *Service) addAnswerInstructions(server *mcp.Server, identity *Identity) 
 			}
 			switch r := result.(type) {
 			case *mcp.InitializeResult:
-				r.Instructions = withAnswerStyles(r.Instructions, stylesOf(ctx))
+				r.Instructions = withAnswerStyles(r.Instructions, s.answerStyles(ctx, identity))
 			case *mcp.DiscoverResult:
-				r.Instructions = withAnswerStyles(r.Instructions, stylesOf(ctx))
+				r.Instructions = withAnswerStyles(r.Instructions, s.answerStyles(ctx, identity))
 			}
 			return result, err
 		}
