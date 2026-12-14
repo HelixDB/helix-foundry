@@ -579,12 +579,12 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
       <li>
         On the app’s <strong>Versions</strong> page, choose these Admin API
-        scopes, leave the redirect URLs empty and click{" "}
-        <strong>Release</strong>: <code>read_orders</code>,{" "}
-        <code>read_returns</code>, <code>read_customers</code>,{" "}
-        <code>read_products</code>, <code>read_inventory</code>,{" "}
-        <code>read_locations</code>, <code>read_discounts</code> and, for
-        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
+        scopes, leave the redirect URLs empty and click <strong>Release</strong>
+        : <code>read_orders</code>, <code>read_returns</code>,{" "}
+        <code>read_customers</code>, <code>read_products</code>,{" "}
+        <code>read_inventory</code>, <code>read_locations</code>,{" "}
+        <code>read_discounts</code> and, for Shopify Payments,{" "}
+        <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
@@ -594,8 +594,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         In the app’s <strong>Settings → Access requests</strong>, under{" "}
         <strong>Bulk queries</strong>, click{" "}
-        <strong>Enable bulk queries</strong>: Foundry reads the store with
-        them, and Shopify turns them off when the app goes weeks without one.
+        <strong>Enable bulk queries</strong>: Foundry reads the store with them,
+        and Shopify turns them off when the app goes weeks without one.
       </li>
       <li>
         In <strong>Settings → Access requests → Protected customer data</strong>
@@ -611,9 +611,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       <li>
         Without <code>read_all_orders</code>, Shopify gives only the last 60
         days of orders: Foundry reads those, keeps each order it has read once
-        it passes 60 days, and reads every order at the first sync after
-        Shopify grants the scope. It isn’t a scope you add on the version:
-        request it in <strong>Settings → Access requests</strong> under{" "}
+        it passes 60 days, and reads every order at the first sync after Shopify
+        grants the scope. It isn’t a scope you add on the version: request it in{" "}
+        <strong>Settings → Access requests</strong> under{" "}
         <strong>Read all orders</strong>, which needs a distribution method
         first (<strong>Distribution → Custom distribution</strong>, for which
         Shopify verifies your identity).
@@ -623,9 +623,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         page, then <strong>Install</strong> on Shopify’s page), copy the{" "}
         <strong>Client ID</strong> and <strong>Client secret</strong> from the
         app’s Settings, and paste them below with the store’s myshopify.com
-        domain (the store admin’s <strong>Settings → Domains</strong>). A
-        custom app made in the admin before 2026 works too: leave Client ID
-        blank and paste its Admin API access token (<code>shpat_…</code>).
+        domain (the store admin’s <strong>Settings → Domains</strong>). A custom
+        app made in the admin before 2026 works too: leave Client ID blank and
+        paste its Admin API access token (<code>shpat_…</code>).
       </li>
       <li>
         Foundry only reads: orders with their lines, shipping lines,
