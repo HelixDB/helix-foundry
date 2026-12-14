@@ -133,6 +133,29 @@ type Foundry struct {
 	Automations AutomationsConfig `koanf:"automations"`
 	Slack       SlackConfig       `koanf:"slack"`
 	Onboarding  OnboardingConfig  `koanf:"onboarding"`
+	Audit       AuditConfig       `koanf:"audit"`
+}
+
+// AuditConfig drives the workspace audit log (package audit,
+// foundry_audit_events): how long its events are kept. The sync worker
+// deletes older ones every hour, and every event of a deleted workspace
+// whatever its age.
+type AuditConfig struct {
+	// Retention is how long an event is kept; 0 keeps every one. Otherwise
+	// at least MinAuditRetention.
+	Retention time.Duration `koanf:"retention"`
+}
+
+// MinAuditRetention is the shortest retention foundry.audit.retention takes
+// besides 0: a month, so a Free workspace's 30 days of history always
+// holds.
+const MinAuditRetention = 720 * time.Hour
+
+func (a AuditConfig) validate() error {
+	if a.Retention < 0 || a.Retention > 0 && a.Retention < MinAuditRetention {
+		return fmt.Errorf("foundry.audit.retention is %s; it must be 0 (forever) or at least %s", a.Retention, MinAuditRetention)
+	}
+	return nil
 }
 
 // OnboardingConfig drives what helps a person set up their first
@@ -2298,7 +2321,7 @@ func (c *Config) Validate(roles Roles) error {
 	}
 	f := c.Foundry
 	for _, check := range []func() error{c.Billing.validate, f.Documents.validate, f.Connectors.validate, f.Sync.validateLimits, f.Events.Validate,
-		f.Reminders.Validate} {
+		f.Reminders.Validate, f.Audit.validate} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -2824,6 +2847,8 @@ func Defaults() Config {
 		MaxAttempts:    5,
 	}, Onboarding: OnboardingConfig{
 		Research: CompanyResearchConfig{PerUserPerHour: 20, MonthlyUSD: 2},
+	}, Audit: AuditConfig{
+		Retention: 365 * 24 * time.Hour,
 	}, Reminders: RemindersConfig{
 		MaxNewPerHour:          300,
 		MaxNewPerClientPerHour: 5,

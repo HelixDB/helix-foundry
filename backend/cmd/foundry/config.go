@@ -181,9 +181,11 @@ type LogConfig struct {
 	Level  string `koanf:"level"`
 }
 
-// defaults are Foundry's own defaults under the install's.
+// defaults are Foundry's own defaults under the install's. An install
+// keeps its audit log for ever: its owner decides, not a hosted policy.
 func defaults() Config {
 	f := foundryconfig.Defaults()
+	f.Foundry.Audit.Retention = 0
 	c := Config{
 		Foundry: f.Foundry,
 		Backend: BackendConfig{FoundryRead: f.Read},
