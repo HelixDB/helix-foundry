@@ -759,6 +759,18 @@ func TestShopifyBulkReads(t *testing.T) {
 				t.Fatalf("rows = %d, queries = %v", len(rows), s.queries)
 			}
 		}},
+		{name: "a start Shopify answers with a server error is taken up, not started twice", set: func(s *shopifyStore) { s.unsure = 1 },
+			check: func(t *testing.T, s *shopifyStore, rows []map[string]any) {
+				starts := 0
+				for _, q := range s.queries {
+					if strings.HasPrefix(q, "mutation Run") {
+						starts++
+					}
+				}
+				if len(rows) != 2 || starts != 1 || len(s.started) != 1 {
+					t.Fatalf("rows = %d, starts = %d, reads = %d", len(rows), starts, len(s.started))
+				}
+			}},
 		{name: "a download cut off resumes", set: func(s *shopifyStore) { s.cut["customers"] = true },
 			check: func(t *testing.T, s *shopifyStore, rows []map[string]any) {
 				first := strings.IndexByte(s.bulk["customers"], '\n') + 1

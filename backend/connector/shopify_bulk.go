@@ -566,8 +566,11 @@ func (c *shopifyClient) running(ctx context.Context, query string) (string, erro
 }
 
 // startBulk starts query, waiting for a slot while the app runs as many
-// bulk reads as Shopify allows.
+// bulk reads as Shopify allows. A start Shopify answered with a server
+// error may have started it: the read running is taken up, and only with
+// none is it started again.
 func (c *shopifyClient) startBulk(ctx context.Context, op shopifyOp, query string) (string, error) {
+	unsure := 0
 	for try := 1; ; try++ {
 		var data struct {
 			Run struct {
@@ -584,6 +587,17 @@ func (c *shopifyClient) startBulk(ctx context.Context, op shopifyOp, query strin
 			map[string]any{"query": query, "group": op.group}, &data)
 		if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.bulkOff() {
 			return "", refused(nil, "%s", shopifyBulkOff)
+		}
+		if u := (*shopifyUnsure)(nil); errors.As(err, &u) && unsure < maxRetries {
+			unsure++
+			id, err := c.running(ctx, query)
+			if err != nil || id != "" {
+				return id, err
+			}
+			if err := shopifySleep(ctx, retryBackoff(unsure, "")); err != nil {
+				return "", err
+			}
+			continue
 		}
 		if err != nil {
 			return "", err

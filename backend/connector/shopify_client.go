@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -216,18 +217,28 @@ func (c *shopifyClient) bulkAllowed(ctx context.Context) error {
 	return err
 }
 
+// shopifyUnsure is a mutation Shopify answered with a server error: it may
+// have taken effect (a bulk read started), so it isn't sent again unasked.
+type shopifyUnsure struct{ status int }
+
+func (e *shopifyUnsure) Error() string {
+	return fmt.Sprintf("shopify: HTTP %d to a mutation", e.status)
+}
+
 // graphql sends one query with its variables and decodes its data into
 // out. A throttled query (Shopify answers HTTP 200 THROTTLED, not 429)
 // waits until the cost it asked for is restored; a 429 or an outage is
-// retried; a refused token is asked for again once (a client credentials
-// token may be revoked within its day); every other HTTP refusal is worded
-// with its fix. Errors in the answer come back as a *shopifyQueryError in
-// a refusal.
+// retried, except an outage's answer to a mutation, which comes back as a
+// *shopifyUnsure in a refusal; a refused token is asked for again once (a
+// client credentials token may be revoked within its day); every other
+// HTTP refusal is worded with its fix. Errors in the answer come back as a
+// *shopifyQueryError in a refusal.
 func (c *shopifyClient) graphql(ctx context.Context, query string, variables map[string]any, out any) error {
 	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
 		return err
 	}
+	mutation := strings.HasPrefix(query, "mutation ")
 	stale := ""
 	for attempt := 0; ; attempt++ {
 		token, err := c.token(ctx, stale)
@@ -275,6 +286,8 @@ func (c *shopifyClient) graphql(ctx context.Context, query string, variables map
 			return refused(nil, "there is no Shopify store at %s: check its myshopify.com domain", c.s.Shop)
 		case status == http.StatusLocked:
 			return refused(nil, "Shopify locked %s for going over its API limits; contact Shopify support", c.s.Shop)
+		case status >= 500 && mutation:
+			return refused(&shopifyUnsure{status: status}, "Shopify answered HTTP %d; Helix will retry", status)
 		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries && !longWait(ctx, retryAfter):
 			if err := shopifySleep(ctx, retryBackoff(attempt, retryAfter)); err != nil {
 				return err

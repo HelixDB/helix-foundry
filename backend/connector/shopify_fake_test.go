@@ -86,6 +86,7 @@ type shopifyStore struct {
 	fileScheme           string          // the files' scheme when not http
 	lost                 bool            // every bulk read polled is unknown
 	busy                 int             // the next n starts are refused: the app runs five
+	unsure               int             // the next n starts start, answered with a 502
 	running              []shopifyFakeOp // reads running before the test
 	started              []shopifyFakeOp
 	downloads            []string // each download's Range header
@@ -183,6 +184,10 @@ func (s *shopifyStore) graphql(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, errs := s.answer(q, body.Variables)
+	if errs == "502" {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
 	answer := map[string]any{"data": json.RawMessage(data)}
 	if errs != "" {
 		answer["errors"] = json.RawMessage(errs)
@@ -269,6 +274,11 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 		op := shopifyFakeOp{id: "gid://shopify/BulkOperation/" + strconv.Itoa(s.nextID), name: name, query: query, group: group,
 			filtered: filtered, states: []string{"CREATED", "RUNNING", end}}
 		s.started = append(s.started, op)
+		if s.unsure > 0 {
+			s.unsure--
+			s.running = append(s.running, op)
+			return "", "502"
+		}
 		return fmt.Sprintf(`{"bulkOperationRunQuery":{"bulkOperation":{"id":%q,"status":"CREATED"},"userErrors":[]}}`, op.id), ""
 	case strings.HasPrefix(q, "query Op("):
 		id, _ := vars["id"].(string)
