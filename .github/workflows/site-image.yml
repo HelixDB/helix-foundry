@@ -9,7 +9,8 @@
 #                      tested images as ghcr.io/helixdb/foundry-site:<version>
 #                      and ghcr.io/helixdb/foundry-site-team:<version> (each
 #                      with :latest), from the default branch, refusing a
-#                      version that is already published in either
+#                      version that is already published in either, or a build
+#                      whose helper pin (agent-host) is not on npm
 #
 # The hosted site is built by Vercel, not here.
 name: Site image
@@ -132,6 +133,19 @@ jobs:
     env:
       RELEASE_VERSION: ${{ inputs.release_version }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: src/web/areas/agent/model.ts
+          sparse-checkout-cone-mode: false
+      # Every pair, run and install command the site shows runs the helper it
+      # pins through npx: refuse to release one that isn't on npm.
+      - name: Check the helper it pins is published
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^export const HELPER_PACKAGE = "\(.*\)";$/\1/p' src/web/areas/agent/model.ts)
+          [[ "$pinned" == @*/*@*.*.* ]] || { echo "No helper pin found in src/web/areas/agent/model.ts" >&2; exit 1; }
+          published=$(npm view "$pinned" version 2>/dev/null || true)
+          [[ "$published" == "${pinned##*@}" ]] || { echo "$pinned is not on npm: publish it first (the Agent host workflow, with publish)" >&2; exit 1; }
       - name: Check the source and version
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -386,10 +387,10 @@ func TestAttioDiscover(t *testing.T) {
 		for _, c := range people.Columns {
 			types[c.Name] = c
 		}
-		if types["email_addresses"] != (Column{Name: "email_addresses", Type: "array"}) ||
-			types["name"] != (Column{Name: "name", Type: "string", Nullable: true}) ||
-			types["company_object"] != (Column{Name: "company_object", Type: "string", Nullable: true}) ||
-			types["record_id"] != (Column{Name: "record_id", Type: "string"}) {
+		if !reflect.DeepEqual(types["email_addresses"], Column{Name: "email_addresses", Type: "array"}) ||
+			!reflect.DeepEqual(types["name"], Column{Name: "name", Type: "string", Nullable: true}) ||
+			!reflect.DeepEqual(types["company_object"], Column{Name: "company_object", Type: "string", Nullable: true}) ||
+			!reflect.DeepEqual(types["record_id"], Column{Name: "record_id", Type: "string"}) {
 			t.Fatalf("people column types = %v", people.Columns)
 		}
 		if list := findTable(t, d, "list_sales_pipeline"); !slices.Equal(columnNames(list),
@@ -841,7 +842,7 @@ func TestAttioNaming(t *testing.T) {
 		{Name: "touch", Type: "string", Nullable: true}, {Name: attioSuffixed("touch_type", "a_touch"), Type: "string", Nullable: true},
 		{Name: attioSuffixed("record_id", "a_record_id"), Type: "string", Nullable: true},
 	}
-	if deals := findTable(t, d, "deals"); !slices.Equal(deals.Columns, columns) {
+	if deals := findTable(t, d, "deals"); !reflect.DeepEqual(deals.Columns, columns) {
 		t.Fatalf("deals columns = %+v", deals.Columns)
 	}
 
@@ -857,7 +858,7 @@ func TestAttioNaming(t *testing.T) {
 		kept := slices.DeleteFunc(slices.Clone(columns), func(c Column) bool {
 			return c.Name == "name" || c.Name == "name_first_name" || c.Name == "name_last_name"
 		})
-		if !slices.Equal(deals.Columns, kept) {
+		if !reflect.DeepEqual(deals.Columns, kept) {
 			t.Fatalf("deals columns = %+v", deals.Columns)
 		}
 	})

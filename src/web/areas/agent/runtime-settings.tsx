@@ -28,7 +28,10 @@ import {
   RUNTIMES,
   accountText,
   helperAccount,
+  parsePendingSwitch,
+  pendingSwitchKey,
   threadRuntime,
+  type PendingSwitch,
   type ThreadRuntime,
 } from "./model";
 import {
@@ -43,13 +46,19 @@ import {
 // workspace's new Founder threads run (the workspace's AI model, or the
 // owner's Claude or ChatGPT subscription through a helper on their
 // computer; choosing Codex the first time shows what it runs with, their
-// own Codex setup, and the owner confirms it once), a one-time pairing code
+// own Codex setup, and the owner confirms it once). A subscription is saved
+// only once a helper running its CLI is online: chosen before, new threads
+// keep running where they do, and switch on the helper's first hello (until
+// then the page waits for it, and the choice can be cancelled; it is kept in
+// this browser, so the page coming back to it switches then), so a helper
+// that never starts leaves no thread unsendable. Then a one-time pairing code
 // with the command that spends it, then, once a helper paired, how to start it (pairing starts
 // nothing) until it runs, and the install's helpers: whether each runs,
 // what its CLIs are signed in to (Codex with its version: one older than
 // Foundry runs says to update it), and Revoke. The page reads them every 3 s
-// while a code waits for its helper, a helper paired waits to start, or the
-// chosen runtime's helper isn't running, else every 30 s. Nothing shows
+// while a code waits for its helper, a helper paired waits to start, a
+// switch waits for its helper, or the chosen runtime's helper isn't
+// running, else every 30 s. Nothing shows
 // while Founder is off. No helper token is ever shown: Foundry never
 // sends one.
 
@@ -91,16 +100,58 @@ export function AssistantRuntimePanel() {
     qc = useQueryClient();
   const [pairing, setPairing] = useState<Pairing>();
   const [choosing, setChoosing] = useState<AgentRuntime>();
+  // A subscription chosen while no helper running it is online: saved on
+  // that helper's first hello, and kept in this browser until then.
+  const [switching, setSwitching] = useState<PendingSwitch | undefined>(() => {
+    try {
+      return parsePendingSwitch(localStorage.getItem(pendingSwitchKey(ws)));
+    } catch {
+      return undefined;
+    }
+  });
+  useEffect(() => {
+    try {
+      if (switching)
+        localStorage.setItem(pendingSwitchKey(ws), JSON.stringify(switching));
+      else localStorage.removeItem(pendingSwitchKey(ws));
+    } catch {
+      // Not kept: the switch lasts while the page is open.
+    }
+  }, [ws, switching]);
   // Codex chosen the first time: what it runs with, to confirm.
   const [confirming, setConfirming] = useState(false);
   const query = useQuery({
     ...agentQueries.runtime(ws),
     refetchInterval: (q: { state: { data?: FoundryAgentRuntime | "off" } }) =>
-      pairing || (q.state.data !== "off" && waiting(q.state.data))
+      pairing || switching || (q.state.data !== "off" && waiting(q.state.data))
         ? RUNTIME_POLL_MS
         : SLOW_POLL_MS,
   });
   const data = query.data === "off" ? undefined : query.data;
+  // Saves runtime: one save at a time.
+  const save = async (next: AgentRuntime, confirmCodex: boolean) => {
+    setChoosing(next);
+    try {
+      qc.setQueryData(
+        agentQueries.runtime(ws).queryKey,
+        await setAgentRuntime(ws, next, confirmCodex),
+      );
+      notify(`New Founder threads run on ${RUNTIMES[next].on}.`);
+    } catch (e) {
+      notify(sentence((e as Error).message), true);
+    } finally {
+      setChoosing(undefined);
+    }
+  };
+  // The switch's helper said hello: switch. Already saved (another tab):
+  // nothing left to switch.
+  useEffect(() => {
+    if (!switching || choosing || !data) return;
+    if (data.runtime === switching.to) return setSwitching(undefined);
+    if (!(data.online || []).includes(switching.to)) return;
+    setSwitching(undefined);
+    void save(switching.to, switching.confirmCodex);
+  }, [data, switching, choosing]);
   // A helper the code paired: say so, and how to start it; once it runs
   // (or is revoked), put that away.
   useEffect(() => {
@@ -147,23 +198,19 @@ export function AssistantRuntimePanel() {
   const runtime = data.runtime ?? "api",
     hosts = data.hosts || [];
   // One choice saves at a time; the radios stay focusable meanwhile (a
-  // disabled one would drop the keyboard's focus).
+  // disabled one would drop the keyboard's focus). The runtime in force
+  // again cancels a switch.
   const choose = async (next: AgentRuntime, confirmCodex = false) => {
-    if (next === runtime || choosing) return;
+    if (choosing || next === (switching?.to ?? runtime)) return;
+    if (next === runtime) return setSwitching(undefined);
     if (next === "codex" && !data.codexConfirmedAt && !confirmCodex)
       return setConfirming(true);
-    setChoosing(next);
-    try {
-      qc.setQueryData(
-        agentQueries.runtime(ws).queryKey,
-        await setAgentRuntime(ws, next, confirmCodex),
-      );
-      notify(`New Founder threads run on ${RUNTIMES[next].on}.`);
-    } catch (e) {
-      notify(sentence((e as Error).message), true);
-    } finally {
-      setChoosing(undefined);
+    if (next !== "api" && !(data.online || []).includes(next)) {
+      setSwitching({ to: next, confirmCodex });
+      return;
     }
+    setSwitching(undefined);
+    await save(next, confirmCodex);
   };
   const pair = async () => {
     try {
@@ -193,13 +240,13 @@ export function AssistantRuntimePanel() {
                 title={RUNTIMES[r].title}
                 description={DESCRIPTIONS[r]}
                 icon={ICONS[r]}
-                checked={(choosing ?? runtime) === r}
+                checked={(choosing ?? switching?.to ?? runtime) === r}
                 onChange={() => void choose(r)}
               />
             ))}
           </div>
         </fieldset>
-        {runtime === "codex" && (
+        {(switching?.to ?? runtime) === "codex" && (
           <CodexTerms confirmedAt={data.codexConfirmedAt || undefined} />
         )}
         {confirming && (
@@ -221,13 +268,15 @@ export function AssistantRuntimePanel() {
             </ul>
           </ConfirmDialog>
         )}
-        {(runtime !== "api" || hosts.length > 0 || pairing) && (
+        {(runtime !== "api" || hosts.length > 0 || pairing || switching) && (
           <Helpers
             runtime={runtime}
             data={data}
             pairing={pairing}
+            switching={switching?.to}
             onPair={pair}
             onCancelPairing={() => setPairing(undefined)}
+            onCancelSwitch={() => setSwitching(undefined)}
           />
         )}
       </div>
@@ -262,16 +311,27 @@ function Helpers({
   runtime,
   data,
   pairing,
+  switching,
   onPair,
   onCancelPairing,
+  onCancelSwitch,
 }: {
   runtime: AgentRuntime;
   data: FoundryAgentRuntime;
   pairing?: Pairing;
+  // The subscription new threads switch to once its helper is online.
+  switching?: AgentHelperRuntime;
   onPair: () => Promise<void>;
   onCancelPairing: () => void;
+  onCancelSwitch: () => void;
 }) {
   const hosts = data.hosts || [];
+  // The runtime whose helper this section waits for: a switch's, else the
+  // one in force (while its helper isn't running), and what stands in its way.
+  const where = threadRuntime(undefined, {
+    ...data,
+    runtime: switching ?? runtime,
+  });
   const [making, setMaking] = useState(false);
   const pair = async () => {
     setMaking(true);
@@ -311,16 +371,35 @@ function Helpers({
       {pairing?.kind === "paired" && (
         <StartPaired name={pairing.name} onDone={onCancelPairing} />
       )}
-      {runtime !== "api" &&
-        !(data.online || []).includes(runtime) &&
+      {switching && (
+        <div className="ag-pairing" role="status">
+          <p className="ag-pairing-step">
+            New threads switch to {RUNTIMES[switching].on} once this page sees a
+            helper running {RUNTIMES[switching].cli} on your computer. Until
+            then they run on {RUNTIMES[runtime].on}.
+            {where.state === "unpaired" && !pairing
+              ? " Pair one, then start it."
+              : ""}
+          </p>
+          <div className="ag-pairing-actions">
+            <p className="ag-note">
+              <LoaderCircle size={14} className="hf-spin" aria-hidden />
+              Waiting for {RUNTIMES[switching].cli}’s helper…
+            </p>
+            <Button size="sm" variant="ghost" onClick={onCancelSwitch}>
+              Keep {RUNTIMES[runtime].title}
+            </Button>
+          </div>
+        </div>
+      )}
+      {where.state !== "ready" &&
+        where.runtime !== "api" &&
         !pairing &&
         hosts.length > 0 &&
-        (["outdated", "unstarted"].includes(
-          threadRuntime(undefined, data).state,
-        ) ? (
-          <UpdateCodex where={threadRuntime(undefined, data)} />
+        (where.state === "outdated" || where.state === "unstarted" ? (
+          <UpdateCodex where={where} switching={!!switching} />
         ) : (
-          <StartHelper runtime={runtime} />
+          <StartHelper runtime={where.runtime} switching={!!switching} />
         ))}
       {hosts.length > 0 ? (
         <ul className="wk-members" aria-label="Helpers">
@@ -426,13 +505,20 @@ function StartPaired({ name, onDone }: { name: string; onDone: () => void }) {
   );
 }
 
-/** What to run when the chosen runtime's helper isn't running. */
-function StartHelper({ runtime }: { runtime: AgentHelperRuntime }) {
+/** What to run when the chosen (or switched-to) runtime's helper isn't running. */
+function StartHelper({
+  runtime,
+  switching,
+}: {
+  runtime: AgentHelperRuntime;
+  switching: boolean;
+}) {
   return (
     <div className="ag-pairing" role="status">
       <p className="ag-pairing-step">
-        No helper running {RUNTIMES[runtime].cli} is online, so new threads
-        can’t be sent. Start it on its computer:
+        No helper running {RUNTIMES[runtime].cli} is online
+        {switching ? "" : ", so new threads can’t be sent"}. Start it on its
+        computer:
       </p>
       <Command text={HELPER_COMMANDS.run} label="run command" />
       <p className="ag-pairing-step">Or keep it running at every login:</p>
@@ -441,15 +527,21 @@ function StartHelper({ runtime }: { runtime: AgentHelperRuntime }) {
   );
 }
 
-/** What to do when the chosen runtime's helper runs a Codex too old to run turns on, or one that didn't start. */
-function UpdateCodex({ where }: { where: ThreadRuntime }) {
-  const o = where.helper;
+/** What to do when the chosen (or switched-to) runtime's helper runs a Codex too old to run turns on, or one that didn't start. */
+function UpdateCodex({
+  where,
+  switching,
+}: {
+  where: ThreadRuntime;
+  switching: boolean;
+}) {
+  const o = where.helper,
+    blocked = switching ? "" : ", so new threads can’t be sent";
   return where.state === "unstarted" ? (
     <div className="ag-pairing" role="status">
       <p className="ag-pairing-step">
-        The Codex on {o?.host ?? "your computer"} didn’t start, so new threads
-        can’t be sent. To see why, run this there; the helper tries it again
-        every 30 seconds:
+        The Codex on {o?.host ?? "your computer"} didn’t start{blocked}. To see
+        why, run this there; the helper tries it again every 30 seconds:
       </p>
       <Command text="codex --version" label="check command" />
     </div>
@@ -459,8 +551,8 @@ function UpdateCodex({ where }: { where: ThreadRuntime }) {
         The Codex on {o?.host ?? "your computer"}
         {o?.version ? ` is ${o.version},` : ""} older than{" "}
         {o?.min || "Foundry runs"}
-        {o?.min ? ", the oldest Foundry runs" : ""}, so new threads can’t be
-        sent. Update it there, and the helper runs it within a minute:
+        {o?.min ? ", the oldest Foundry runs" : ""}
+        {blocked}. Update it there, and the helper runs it within a minute:
       </p>
       <Command text={CODEX_UPDATE} label="update command" />
     </div>

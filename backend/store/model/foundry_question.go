@@ -33,6 +33,40 @@ func (s FoundryQuestionStatus) Live() bool {
 	return s == FoundryQuestionQueued || s == FoundryQuestionRunning
 }
 
+// Rateable reports a question whose answer a person may grade: one that
+// ended answered or cannot_answer.
+func (s FoundryQuestionStatus) Rateable() bool {
+	return s == FoundryQuestionAnswered || s == FoundryQuestionCannotAnswer
+}
+
+// QuestionGrade is a person's grade of an answer, 1 (poor) to 5 (excellent).
+// Only NewQuestionGrade makes one, so a grade is always in range; the zero
+// QuestionGrade is no grade and is never stored.
+type QuestionGrade struct{ n int32 }
+
+// NewQuestionGrade is n as a grade, or an error when n is not 1 to 5.
+func NewQuestionGrade(n int32) (QuestionGrade, error) {
+	if n < 1 || n > 5 {
+		return QuestionGrade{}, fmt.Errorf("a rating is 1 to 5, not %d", n)
+	}
+	return QuestionGrade{n: n}, nil
+}
+
+// Int is the grade as a number, 1 to 5.
+func (g QuestionGrade) Int() int32 { return g.n }
+
+// FoundryQuestionRating is one person's grade of one question's answer:
+// there is one per person per question, and rating again replaces it.
+type FoundryQuestionRating struct {
+	QuestionID string
+	UserID     string
+	Grade      QuestionGrade
+	// Note is what the person said was right or wrong; empty for none.
+	Note string
+	// RatedAt is when they last rated it; the store sets it.
+	RatedAt time.Time
+}
+
 // FoundryQuestion is one question asked of one load of an ontology.
 type FoundryQuestion struct {
 	ID          string

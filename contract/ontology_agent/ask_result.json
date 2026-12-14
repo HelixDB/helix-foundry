@@ -1457,6 +1457,10 @@
           ],
           "default": null
         },
+        "text_match": {
+          "description": "Which of `text`'s matches start the query: `any`, every one of the best 100 (left\nout, the default), or `best`, only those of the best way any matched. Only with `text`.",
+          "$ref": "#/$defs/TextMatch"
+        },
         "type": {
           "description": "The type.",
           "type": "string"
@@ -1705,6 +1709,21 @@
           "required": [
             "result"
           ]
+        }
+      ]
+    },
+    "TextMatch": {
+      "description": "Which of a `start.text` search's matches start a query, by how they matched\n([`Match`](store::Match)).",
+      "oneOf": [
+        {
+          "description": "Every one of the best [`MAX_TEXT_HITS`] matches, however each matched.",
+          "type": "string",
+          "const": "any"
+        },
+        {
+          "description": "Only the matches of the best way any matched: the exact ones if there are any, else\nthe names it begins, else those sharing a word with it. A count or a sum of a name\nis then of that name, never of names that only look like it.",
+          "type": "string",
+          "const": "best"
         }
       ]
     },

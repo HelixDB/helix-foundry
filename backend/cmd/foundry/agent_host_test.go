@@ -48,7 +48,7 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 	var pairing struct{ Code, Command, ExpiresAt string }
 	require.Equal(t, 200, call(t, "POST", agentURL+"/host-pairings", siteToken, map[string]any{}, &pairing))
 	require.True(t, strings.HasPrefix(pairing.Code, "hxp_"), pairing.Code)
-	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.0 pair "+pairing.Code, pairing.Command)
+	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.1 pair "+pairing.Code, pairing.Command)
 	var paired struct {
 		HostID string `json:"host_id"`
 		Token  string `json:"token"`

@@ -15,17 +15,13 @@ import (
 	"github.com/helixdb/helix-foundry/backend/local/awssecrets"
 )
 
-// teamEnvironment is what the team chart passes: no secrets directory, the
-// image's store overridden with AWS S3 itself (empty values), the site
-// token, a database password RDS keeps, and the team's settings, lists
+// teamEnvironment is what the team chart passes: no secrets directory, no
+// store (AWS S3 itself), the site token, a database password RDS keeps, and the team's settings, lists
 // comma-separated.
 func teamEnvironment(t *testing.T) {
 	t.Setenv("HELIX_DB_DSN", "foundry@tcp(foundry.abc.us-east-2.rds.amazonaws.com:3306)/foundry?tls=preferred")
 	t.Setenv("HELIX_LOCAL__SITE_TOKEN", siteToken)
 	t.Setenv("HELIX_LOCAL__SITE_ORIGIN", "https://foundry.acme.com")
-	t.Setenv("HELIX_LOCAL__S3__ENDPOINT", "")
-	t.Setenv("HELIX_LOCAL__S3__ACCESS_KEY_ID", "")
-	t.Setenv("HELIX_LOCAL__S3__SECRET_ACCESS_KEY", "")
 	t.Setenv("HELIX_AWS_REGION", "us-east-2")
 	t.Setenv("HELIX_FOUNDRY__SYNC__DATA_BUCKET", "foundry-acme-data")
 	t.Setenv("HELIX_FOUNDRY__CONNECTORS__CURRENT_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
@@ -45,8 +41,7 @@ func TestTeamConfigFromEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An empty value from the environment replaces the file's: AWS S3, with
-	// the default credentials.
+	// The image names no store: AWS S3, with the default credentials.
 	if cfg.Local.S3.Endpoint != "" || cfg.Local.S3.AccessKeyID != "" || cfg.Local.S3.SecretAccessKey != "" || !cfg.Local.S3.AWS() {
 		t.Fatalf("s3 = %+v", cfg.Local.S3)
 	}
