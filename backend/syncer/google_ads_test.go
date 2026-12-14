@@ -41,6 +41,7 @@ func (a *googleAdsAccount) serve(t *testing.T) string {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/token":
 			_, _ = io.WriteString(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3599}`)
