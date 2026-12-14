@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the accounts' time zones, wherever Helix runs
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
@@ -85,8 +86,9 @@ var (
 var klaviyoPageCap = 1000
 
 // klaviyoKeyRE is a private API key: pk_ and its secret. Klaviyo publishes
-// no length.
-var klaviyoKeyRE = regexp.MustCompile(`^pk_[0-9A-Za-z]{16,64}$`)
+// no format; keys made in 2026 are the account's public key, an
+// underscore and 34 hex digits (pk_AbC123_0f…).
+var klaviyoKeyRE = regexp.MustCompile(`^pk_[0-9A-Za-z_]{16,64}$`)
 
 // klaviyoIDRE is a metric's or a segment's id.
 var klaviyoIDRE = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
@@ -839,7 +841,11 @@ var klaviyoSendActions = []string{"send-email", "send-sms", "send-mobile-push", 
 func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) error {
 	query := url.Values{"include": {"flow-actions"}, "page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}
 	if filter != "" {
+		// Klaviyo refuses a date filter on flows unless the sort is by the
+		// same field ("sort field must also match or be omitted", though
+		// omitting it is refused too).
 		query.Set("filter", filter)
+		query.Set("sort", "updated")
 	}
 	type send struct{ action, flow string }
 	var sends []send
@@ -995,6 +1001,12 @@ func (r klaviyoRead) metricDaily(ctx context.Context, from time.Time) error {
 	if err != nil {
 		return err
 	}
+	// Klaviyo names each day by its midnight in the zone asked for, as a
+	// UTC time (London's 1 September is 2026-08-31T23:00:00+00:00).
+	zone, err := time.LoadLocation(cmp.Or(acct.Timezone, "UTC"))
+	if err != nil {
+		zone = time.UTC
+	}
 	first, end := r.days(from)
 	for _, metric := range metrics {
 		for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoAggregateDays) {
@@ -1017,7 +1029,11 @@ func (r klaviyoRead) metricDaily(ctx context.Context, from time.Time) error {
 			}
 			for _, group := range out.Data.Attributes.Data {
 				for i, at := range out.Data.Attributes.Dates {
-					date, ok := klaviyoDate(at, day, last)
+					midnight, err := time.Parse(time.RFC3339, at)
+					if err != nil {
+						continue
+					}
+					date, ok := klaviyoDate(midnight.In(zone).Format(time.DateOnly), day, last)
 					if !ok {
 						continue
 					}
@@ -1044,7 +1060,8 @@ func klaviyoEarlier(a, b time.Time) time.Time {
 }
 
 // klaviyoDate is the day a report names at, YYYY-MM-DD in the account's
-// time zone, when it falls in [from, to).
+// time zone, when it falls in [from, to). A series report names each day
+// by its date in the account's zone, written as a UTC midnight.
 func klaviyoDate(at string, from, to time.Time) (string, bool) {
 	if len(at) < 10 {
 		return "", false

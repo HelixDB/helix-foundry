@@ -81,7 +81,8 @@ import { layout, type Listed } from "./data-files";
 //   (`pat-na1-` then a UUID); one containing "noscope" lacks the tickets',
 //   emails' and custom schemas' scopes, so tickets, emails, custom objects
 //   and their associations can't be read, each saying which scope.
-//   A Klaviyo key is a private key (pk_ and 16 to 64 letters or digits).
+//   A Klaviyo key is a private key (pk_ and 16 to 64 letters, digits or
+//   underscores: the public key, an underscore and 34 hex digits).
 //   Its account has the metrics Placed Order (UZf8Rk, the events' and the
 //   reports' default), Ordered Product (WqA9yd) and Opened Email (SbXc3N),
 //   and the segments Xv7PqL and Hn2TzM; a metric or segment it lacks fails
@@ -8022,7 +8023,7 @@ function prepareKlaviyo(
   workspaceId: string,
 ): Source | SourceError {
   const key = String(raw.apiKey || "").trim();
-  if (!/^pk_[0-9A-Za-z]{16,64}$/.test(key))
+  if (!/^pk_[0-9A-Za-z_]{16,64}$/.test(key))
     return invalid("enter a Klaviyo private API key (pk_…)");
   const today = new Date().toISOString().slice(0, 10);
   let historyStart = String(raw.historyStart || "").trim();
