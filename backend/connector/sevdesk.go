@@ -34,8 +34,8 @@ import (
 //
 // Lists page by offset over a sort sevdesk doesn't keep stable (ties on a
 // document date come back in another order on each request, and sorting by
-// id is refused), so contacts, invoices, orders and vouchers, whose
-// creation time is filterable and never changes, are read in windows of
+// id is refused), so contacts, invoices, credit notes, orders and vouchers,
+// whose creation time is filterable and never changes, are read in windows of
 // creation time each answered in one page: no row crosses a page boundary.
 // The other lists have no such filter: they are paged whole, deduplicated by
 // id, and read again at other page sizes until the ids seen reach sevdesk's
@@ -45,11 +45,12 @@ import (
 // it reads, about 25 bytes an id (50 MB for two million rows, the most a
 // table holds by default).
 //
-// Plans that follow changes read contacts, invoices, orders and vouchers
-// changed since the last sync (updateAfter), and each changed document's
-// positions again; credit notes, transactions and the rest have no
-// documented change filter and are read in full, so a connector syncs at
-// most hourly (MinInterval). Deletes (drafts, vouchers not yet enshrined,
+// Plans that follow changes read contacts, invoices, credit notes, orders
+// and vouchers changed since the last sync (updateAfter, which sevdesk
+// honours on credit notes without documenting it), and each changed
+// document's positions again; transactions (whose list ignores every time
+// filter) and the rest are read in full, so a connector syncs at most
+// hourly (MinInterval). Deletes (drafts, vouchers not yet enshrined,
 // imported transactions) show at the daily reconcile. The API has no BWA,
 // SuSa or EÜR, and the kind never calls the DATEV export, the API's only
 // route to account-level bookings (manual entries, depreciation): an
@@ -97,8 +98,7 @@ const maxSevdeskPages = 20_000
 var sevdeskEpoch = time.Date(2010, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 // sevdeskMinInterval is the least time between two scheduled syncs: every
-// sync reads transactions, credit notes and the lists without a change
-// filter in full, against a rate limit the customer's other sevdesk apps
+// sync reads transactions and the lists without a change filter in full, against a rate limit the customer's other sevdesk apps
 // share.
 const sevdeskMinInterval = time.Hour
 
@@ -134,7 +134,9 @@ var sevdeskTables = []sevdeskTable{
 	// showAll lists dunnings and recurring invoices too, which the list leaves out by default.
 	{name: "invoices", path: "/Invoice", query: url.Values{"showAll": {"true"}}, key: "id", read: sevdeskWindowed},
 	{name: "invoice_positions", path: "/InvoicePos", key: "id"},
-	{name: "credit_notes", path: "/CreditNote", key: "id"},
+	// Credit notes filter by creation and update time as invoices do, though
+	// sevdesk documents only their document date filter.
+	{name: "credit_notes", path: "/CreditNote", key: "id", read: sevdeskWindowed},
 	{name: "credit_note_positions", path: "/CreditNotePos", key: "id"},
 	{name: "orders", path: "/Order", key: "id", read: sevdeskWindowed},
 	{name: "order_positions", path: "/OrderPos", key: "id"},

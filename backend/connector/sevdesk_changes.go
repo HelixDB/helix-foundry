@@ -26,8 +26,8 @@ var (
 )
 
 // sevdeskFollow is a list sevdesk can filter by last update, with the table
-// of its positions (child), whose rows name it by their ref field as its
-// objectName. Contacts have no positions.
+// of its positions (child), whose rows name it by their ref field (column
+// in the table) as its objectName. Contacts have no positions.
 type sevdeskFollow struct {
 	parent, child, ref, objectName string
 }
@@ -35,6 +35,7 @@ type sevdeskFollow struct {
 var sevdeskFollowed = []sevdeskFollow{
 	{parent: "contacts"},
 	{parent: "invoices", child: "invoice_positions", ref: "invoice", objectName: "Invoice"},
+	{parent: "credit_notes", child: "credit_note_positions", ref: "creditNote", objectName: "CreditNote"},
 	{parent: "orders", child: "order_positions", ref: "order", objectName: "Order"},
 	{parent: "vouchers", child: "voucher_positions", ref: "voucher", objectName: "Voucher"},
 }
@@ -51,8 +52,8 @@ func sevdeskCursorAt(start time.Time) time.Time {
 }
 
 // Capture follows the lists sevdesk filters by last update, and their
-// positions through them; credit notes, transactions and every other list
-// sevdesk documents no such filter for are read in full.
+// positions through them; transactions and every other list sevdesk keeps
+// no such filter for are read in full.
 func (k *sevdeskKind) Capture(_ Source, table string) Capture {
 	for _, f := range sevdeskFollowed {
 		if table == f.parent || table == f.child && f.child != "" {
@@ -174,7 +175,7 @@ func (k *sevdeskKind) follow(ctx context.Context, c *sevdeskClient, f sevdeskFol
 		return err
 	}
 	child, _ := sevdeskTableNamed(f.child)
-	column := f.ref + "_id"
+	column := snakeCase(f.ref) + "_id"
 	for _, id := range changed {
 		// A position the document no longer holds is gone.
 		if err := w.DeleteWhere(f.child, column, id); err != nil {
