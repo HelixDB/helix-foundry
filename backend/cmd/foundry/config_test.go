@@ -431,7 +431,7 @@ func TestAIDefaultDetection(t *testing.T) {
 		t.Fatalf("detector = %+v, %v", d, err)
 	}
 	// What it finds is checked as the configured default would be.
-	if err := d.Check(foundryconfig.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: foundryconfig.AIModels{
+	if _, err := d.Check(foundryconfig.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: foundryconfig.AIModels{
 		Draft: "m", Ask: "m", Extract: "m", Verify: "m"}}, nil); err == nil {
 		t.Fatal("checked an Ollama default at /v1")
 	}
