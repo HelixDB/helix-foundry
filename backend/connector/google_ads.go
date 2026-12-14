@@ -1294,7 +1294,7 @@ func (k *googleAdsKind) Sync(ctx context.Context, src Source, table Table, w Row
 // is written, moves it a day later (that day kept instead), a few times.
 func (c *googleAdsClient) read(ctx context.Context, t googleAdsTable, s GoogleAdsSettings, start time.Time, w RowWriter) error {
 	today := googleAdsDay(googleAdsNow())
-	from := max(start, googleAdsFloor(today))
+	from := slices.MaxFunc([]time.Time{start, googleAdsFloor(today)}, time.Time.Compare)
 	if err := googleAdsKeep(w, start, from); err != nil {
 		return err
 	}
@@ -1359,7 +1359,7 @@ func googleAdsKeep(w RowWriter, start, floor time.Time) error {
 func (c *googleAdsClient) days(ctx context.Context, t googleAdsTable, customer string, from, to time.Time, each func(map[string]any) error) error {
 	for chunk := from; !chunk.After(to); {
 		quarter := time.Date(chunk.Year(), time.Month((int(chunk.Month())-1)/3*3+1), 1, 0, 0, 0, 0, time.UTC)
-		end := min(quarter.AddDate(0, 3, -1), to)
+		end := slices.MinFunc([]time.Time{quarter.AddDate(0, 3, -1), to}, time.Time.Compare)
 		if err := c.span(ctx, t, customer, chunk, end, each); err != nil {
 			return err
 		}

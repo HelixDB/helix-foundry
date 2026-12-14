@@ -74,7 +74,7 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		return nil, fmt.Errorf("google ads change cursor of other accounts or settings: %w", ErrCursorExpired)
 	}
 	today := googleAdsDay(googleAdsNow())
-	first := max(start, googleAdsFloor(today))
+	first := slices.MaxFunc([]time.Time{start, googleAdsFloor(today)}, time.Time.Compare)
 	for _, table := range tables {
 		t, known := googleAdsTableOf(table.Name)
 		read, err := time.Parse(time.DateOnly, prev.Read[table.Name])
@@ -92,7 +92,8 @@ func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table,
 		if columns, ok := w.(ColumnWriter); ok {
 			columns.Columns(table.Name, t.schema().Columns)
 		}
-		from, to := max(min(read, today).AddDate(0, 0, -googleAdsRestatedDays), first), today.AddDate(0, 0, 1)
+		since := slices.MinFunc([]time.Time{read, today}, time.Time.Compare).AddDate(0, 0, -googleAdsRestatedDays)
+		from, to := slices.MaxFunc([]time.Time{since, first}, time.Time.Compare), today.AddDate(0, 0, 1)
 		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
 			if err := w.DeleteWhere(table.Name, "date", day.Format(time.DateOnly)); err != nil {
 				return nil, err
