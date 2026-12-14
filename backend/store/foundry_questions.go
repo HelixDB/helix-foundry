@@ -38,6 +38,9 @@ const ownedFoundryQuestion = ` WHERE id=? AND status='running' AND lease_owner=?
 //   - for a grantee's question, the same again of that grantee's own, within
 //     limits.GranteePerHour and limits.GranteeCapMicros.
 //
+// The money binds none of them while the workspace's questions run on a
+// model priced free (limits.Unmetered): they are charged nothing.
+//
 // A refusal is a model.FoundryQuestionRefusal. ErrConflict means the
 // ontology has a question with q's client token; ErrNotFound a workspace
 // that is gone. The caller checked the ontology, its load and the thread.
@@ -63,15 +66,24 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 			q.WorkspaceID, q.WorkspaceID, limits.Since.UTC()).Scan(&lastHour, &settled); err != nil {
 			return err
 		}
+		// Asked once, and only of a question the money would refuse.
+		var heldByMoney *bool
+		held := func(over bool) bool {
+			if over && heldByMoney == nil {
+				h := limits.HeldByMoney(ctx, q.WorkspaceID, true)
+				heldByMoney = &h
+			}
+			return over && *heldByMoney
+		}
 		switch {
 		// What the workspace asks and spends isn't a grantee's to see.
 		case lastHour >= limits.PerHour && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Reason: "too many questions have been asked here in the last hour; try again later"}
 		case lastHour >= limits.PerHour:
 			return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("the workspace has asked %d questions in the last hour; try again later", lastHour)}
-		case settled+q.MaxUSDMicros > limits.CapMicros && q.Grantee != nil:
+		case held(settled+q.MaxUSDMicros > limits.CapMicros) && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Budget: true, Reason: "this workspace's questions are used up for the month"}
-		case settled+q.MaxUSDMicros > limits.CapMicros:
+		case held(settled+q.MaxUSDMicros > limits.CapMicros):
 			return model.FoundryQuestionRefusal{Budget: true,
 				Reason: fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(limits.CapMicros)/1e6)}
 		}
@@ -91,7 +103,7 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 			switch {
 			case ownHour >= limits.GranteePerHour:
 				return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("you have asked %d questions in the last hour; try again later", ownHour)}
-			case ownSettled+q.MaxUSDMicros > limits.GranteeCapMicros:
+			case held(ownSettled+q.MaxUSDMicros > limits.GranteeCapMicros):
 				return model.FoundryQuestionRefusal{Budget: true,
 					Reason: fmt.Sprintf("you have spent this month's $%.2f of questions", float64(limits.GranteeCapMicros)/1e6)}
 			}
@@ -296,6 +308,10 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 //     claim.Defer from now, behind the questions after it, its error saying
 //     which limit holds it back ("waiting: ..."; for a grantee, without the
 //     workspace's count), in place of any a retry left.
+//
+// The month's money holds back no question of a workspace whose questions
+// run on a model priced free (Limits.Unmetered): only the running count
+// does.
 //  3. Otherwise it runs, reserving its cap, charged to the month; a
 //     reservation a dead attempt left is charged as spent first, since what
 //     that attempt spent is unknown (an attempt on a model priced free gives
@@ -353,11 +369,12 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 				return err
 			}
 			own := q.Spend.USDMicros + q.ReservedMicros + q.MaxUSDMicros
+			money := l.HeldByMoney(ctx, q.WorkspaceID, settled+reserved+own > l.CapMicros)
 			switch {
-			case settled+own > l.CapMicros:
+			case money && settled+own > l.CapMicros:
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed,
 					fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(l.CapMicros)/1e6))
-			case running >= l.Running || settled+reserved+own > l.CapMicros:
+			case running >= l.Running || money:
 				why := "waiting: this month's question budget can't hold it until running questions settle"
 				switch {
 				case running >= l.Running && q.Grantee != nil:

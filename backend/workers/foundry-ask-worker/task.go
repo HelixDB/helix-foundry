@@ -97,7 +97,11 @@ type Task struct {
 	closeFn  func() error
 	workerID string
 	now      func() time.Time
-	worker   tasks.Worker
+	// free says whether a workspace's questions run on a model priced free
+	// (ai.Resolver.AskFree), which the month's money holds none of back;
+	// nil holds every one to it.
+	free   func(ctx context.Context, workspaceID string) (bool, error)
+	worker tasks.Worker
 	// slots holds one token per running question.
 	slots   chan struct{}
 	running sync.WaitGroup
@@ -145,7 +149,7 @@ func New(d Deps) (*Task, error) {
 		}
 	}
 	return &Task{
-		deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, workerID: workerID, now: time.Now, slots: make(chan struct{}, cfg.Concurrency),
+		deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, workerID: workerID, now: time.Now, free: resolver.AskFree, slots: make(chan struct{}, cfg.Concurrency),
 		closeFn: func() error { return errors.Join(proxy.Close(), agent.Close()) },
 		runner:  &runner{db: d.DB, dbs: d.Databases, people: d.People, boosts: d.Boosts, agent: agent, ai: resolver, proxy: proxy, cfg: d.Cfg, workerID: workerID, flushEvery: flushEvery},
 		prober: &prober{
@@ -212,7 +216,7 @@ func (t *Task) claim() model.FoundryQuestionClaim {
 		Lease: t.cfg.Lease, Defer: t.cfg.Defer,
 		Limits: model.FoundryQuestionLimits{
 			Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: t.cfg.MonthlyMicros(),
-			PerHour: t.cfg.PerHour, Running: t.cfg.MaxRunning,
+			PerHour: t.cfg.PerHour, Running: t.cfg.MaxRunning, Unmetered: t.free,
 		},
 	}
 }

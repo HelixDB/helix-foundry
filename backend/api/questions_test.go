@@ -208,7 +208,7 @@ func TestAskFoundryQuestion(t *testing.T) {
 			t.Fatalf("stored = %+v", stored)
 		}
 		limits := store.limits[0]
-		if limits.CapMicros != 30_000_000 || limits.PerHour != 30 || limits.Running != 2 || limits.Since.Day() != 1 {
+		if limits.CapMicros != 30_000_000 || limits.PerHour != 30 || limits.Running != 2 || limits.Since.Day() != 1 || limits.Unmetered == nil {
 			t.Fatalf("limits = %+v", limits)
 		}
 		again, err := ask(s, "c1", "Which customers signed?")

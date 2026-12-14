@@ -115,7 +115,8 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // "ollama"`, or a setting whose ask model is free) a question is charged
 // nothing, as the worker charges it: it reserves nothing once running, its
 // result's usage is $0, a cancel charges nothing, a stop at its limits names
-// no dollars, and the list's budget says `unmetered`. A question a claim
+// no dollars, and the list's budget says `unmetered`; a month spent before
+// (`askSpentUsdMicros`) refuses, fails and holds back none of its questions. A question a claim
 // holds back says which limit in its error, in the backend's words.
 
 type Outcome = "answered" | "cannot_answer" | "budget_exhausted" | "failed";
@@ -263,8 +264,9 @@ function askRefusal(workspaceId: string, grantee?: string) {
     asked = ofWorkspace(workspaceId).filter(
       (q) => Date.parse(q.createdAt) >= hourAgo,
     ),
+    // A model priced free spends nothing, so no money cap refuses it.
     fits = (spent: number, cap: number) =>
-      spent + ASK_LIMITS.questionUsdMicros <= cap;
+      aiAskFree(workspaceId) || spent + ASK_LIMITS.questionUsdMicros <= cap;
   if (asked.length >= ASK_LIMITS.hourly)
     return fail(
       "RESOURCE_EXHAUSTED",
@@ -1541,8 +1543,13 @@ function advance(q: StoredQuestion) {
   if (q.status === "queued") {
     const due = Date.parse(q.createdAt) + q.stepMs;
     if (t < due) return;
-    const { spent, reserved } = spend(q.workspaceId);
-    if (spent + ASK_LIMITS.questionUsdMicros > ASK_LIMITS.monthlyUsdMicros) {
+    const { spent, reserved } = spend(q.workspaceId),
+      // A model priced free spends nothing, so the month holds none back.
+      free = aiAskFree(q.workspaceId);
+    if (
+      !free &&
+      spent + ASK_LIMITS.questionUsdMicros > ASK_LIMITS.monthlyUsdMicros
+    ) {
       Object.assign(q, {
         status: "failed",
         error: SPENT_MONTH,
@@ -1555,8 +1562,9 @@ function advance(q: StoredQuestion) {
     ).length;
     if (
       running >= ASK_LIMITS.concurrent ||
-      spent + reserved + ASK_LIMITS.questionUsdMicros >
-        ASK_LIMITS.monthlyUsdMicros
+      (!free &&
+        spent + reserved + ASK_LIMITS.questionUsdMicros >
+          ASK_LIMITS.monthlyUsdMicros)
     ) {
       // Which limit holds it back, as the claim's deferral words it.
       q.heldAt = t;

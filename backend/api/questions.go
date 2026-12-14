@@ -202,7 +202,8 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 }
 
 // foundryQuestionLimits are foundry.ask's limits this month on workspaceID's
-// questions asked by asker (nil: the host's caller). A grantee's own are a
+// questions asked by asker (nil: the host's caller), whose money binds no
+// question while they run on a model priced free. A grantee's own are a
 // part of the workspace's, so no one of them spends it all; but the bot of
 // the workspace's Slack install in bot mode, which a whole Slack workspace
 // asks through, has the workspace's, its spend counted in the workspace's
@@ -213,6 +214,8 @@ func (s *Service) foundryQuestionLimits(ctx context.Context, workspaceID string,
 	limits := foundrymodel.FoundryQuestionLimits{
 		Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: a.MonthlyMicros(),
 		PerHour: a.PerHour, Running: a.MaxRunning, GranteePerHour: a.GranteePerHour, GranteeCapMicros: a.GranteeMonthlyMicros(),
+		// On a model priced free the money binds nothing, as ListFoundryQuestions says.
+		Unmetered: (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI}).AskFree,
 	}
 	if asker == nil || asker.Kind != access.PrincipalServiceCredential {
 		return limits, nil

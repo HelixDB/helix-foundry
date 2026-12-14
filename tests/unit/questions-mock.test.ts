@@ -885,6 +885,17 @@ describe("mock questions", () => {
       unmetered: true,
       spentUsdMicros: "0",
     });
+    // A month spent before still asks and runs: no money cap holds it.
+    Object.assign(config, {
+      askOutcome: "answered",
+      askSpentUsdMicros: 30_000_000,
+    });
+    const d = await ask({ loadId: load });
+    expect(d.status).toBe(200);
+    later(10_000);
+    expect(await get(d.body.question.id)).toMatchObject({
+      status: "answered",
+    });
   });
 
   it("ends as the knobs say: cannot answer, a budget stop, a failure", async () => {

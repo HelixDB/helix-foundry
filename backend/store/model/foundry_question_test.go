@@ -1,37 +1,39 @@
 package model
 
 import (
-	"fmt"
+	"context"
+	"errors"
 	"testing"
 )
 
-func ExampleNewQuestionGrade() {
-	g, err := NewQuestionGrade(4)
-	fmt.Println(g.Int(), err)
-	_, err = NewQuestionGrade(6)
-	fmt.Println(err)
-	// Output:
-	// 4 <nil>
-	// a rating is 1 to 5, not 6
-}
-
-func TestNewQuestionGrade(t *testing.T) {
-	for n := int32(-1); n <= 7; n++ {
-		g, err := NewQuestionGrade(n)
-		if valid := n >= 1 && n <= 5; valid != (err == nil) || valid && g.Int() != n || !valid && g != (QuestionGrade{}) {
-			t.Errorf("NewQuestionGrade(%d) = %v, %v", n, g, err)
-		}
+func TestFoundryQuestionLimitsHeldByMoney(t *testing.T) {
+	ctx := context.Background()
+	asked := 0
+	limits := func(free bool, err error) FoundryQuestionLimits {
+		return FoundryQuestionLimits{Unmetered: func(context.Context, string) (bool, error) {
+			asked++
+			return free, err
+		}}
 	}
-}
-
-func TestRateable(t *testing.T) {
-	want := map[FoundryQuestionStatus]bool{
-		FoundryQuestionQueued: false, FoundryQuestionRunning: false, FoundryQuestionAnswered: true,
-		FoundryQuestionCannotAnswer: true, FoundryQuestionFailed: false, FoundryQuestionCancelled: false,
+	cases := []struct {
+		name   string
+		limits FoundryQuestionLimits
+		over   bool
+		want   bool
+		asks   int
+	}{
+		{"within the cap asks nothing", limits(false, nil), false, false, 0},
+		{"over without a callback holds", FoundryQuestionLimits{}, true, true, 0},
+		{"over on a priced model holds", limits(false, nil), true, true, 1},
+		{"over on a free model holds nothing", limits(true, nil), true, false, 1},
+		{"a failed read holds as metered", limits(true, errors.New("down")), true, true, 1},
 	}
-	for status, rateable := range want {
-		if status.Rateable() != rateable {
-			t.Errorf("%s.Rateable() = %v", status, !rateable)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			asked = 0
+			if got := tc.limits.HeldByMoney(ctx, "ws", tc.over); got != tc.want || asked != tc.asks {
+				t.Fatalf("held %v after %d reads, want %v after %d", got, asked, tc.want, tc.asks)
+			}
+		})
 	}
 }

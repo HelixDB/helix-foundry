@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/helixdb/helix-foundry/backend/access"
@@ -140,6 +141,22 @@ type FoundryQuestionLimits struct {
 	// of them can spend it all: they bound a question with a Grantee.
 	GranteePerHour   int
 	GranteeCapMicros int64
+	// Unmetered, when set, says whether a workspace's questions run on a
+	// model priced free now (ai.Resolver.AskFree): they are charged nothing,
+	// so the month's money (CapMicros, GranteeCapMicros) holds none of them
+	// back, only the counts. It is asked only of a question the money would
+	// hold back; an error reads as metered.
+	Unmetered func(ctx context.Context, workspaceID string) (bool, error)
+}
+
+// HeldByMoney says whether the month's money holds back a question of
+// workspaceID that over says passes it: not on a model priced free.
+func (l FoundryQuestionLimits) HeldByMoney(ctx context.Context, workspaceID string, over bool) bool {
+	if !over || l.Unmetered == nil {
+		return over
+	}
+	free, err := l.Unmetered(ctx, workspaceID)
+	return err != nil || !free
 }
 
 // FoundryQuestionSpend is what a workspace's questions charged to one month spent,

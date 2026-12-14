@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -465,6 +466,61 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, model.FoundryQuestionSpend{}, spend)
 		require.NoError(t, f.tryAsk(62, "", limits), "the month still holds a question")
+	})
+
+	// A month spent on a priced model, then a switch to one priced free: the
+	// money no longer holds a question back, at the ask or at the claim, and
+	// only the counts do. Switched back, it binds again.
+	t.Run("an unmetered workspace whose month is spent still asks and runs", func(t *testing.T) {
+		f := newQuestionFixture(t, "F2")
+		f.ask(t, 1, "")
+		f.ask(t, 2, "") // asked while the month could hold it, claimed once it can't
+		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
+		require.NoError(t, err)
+		require.NoError(t, f.db.SettleFoundryQuestion(ctx, f.id(1), "w1", answered(900_000)))
+		free, asked := true, 0
+		unmetered := f.limits()
+		unmetered.Unmetered = func(_ context.Context, ws string) (bool, error) {
+			asked++
+			assert.Equal(t, f.workspaceID, ws)
+			return free, nil
+		}
+		unmetered.Running = 2
+		require.NoError(t, f.tryAsk(3, "", unmetered), "the month's $1.00 is spent, but nothing is charged")
+		require.NoError(t, f.tryAsk(4, "", unmetered))
+		for _, n := range []int{2, 3} {
+			q, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(unmetered))
+			require.NoError(t, err)
+			require.NotNil(t, q, "question %d runs", n)
+			assert.Equal(t, f.id(n), q.ID)
+			require.NoError(t, f.db.ReleaseFoundryQuestionReservation(ctx, q.ID, "w1"))
+		}
+		q, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(unmetered))
+		require.NoError(t, err)
+		assert.Nil(t, q, "the running count still holds")
+		fourth := f.get(t, f.id(4))
+		require.NotNil(t, fourth.Error)
+		assert.Equal(t, "waiting: 2 of the workspace's questions are running, the most at once", *fourth.Error)
+		assert.Positive(t, asked)
+
+		// A grantee's own money binds no more than the workspace's.
+		grantee := unmetered
+		grantee.GranteeCapMicros = 1
+		limitsAsked := asked
+		require.NoError(t, f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+			ID: f.id(5), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-" + f.tag), VersionID: id26("FV-" + f.tag),
+			ThreadID: f.id(5), Question: "question 5?", MaxUSDMicros: questionCap,
+			Grantee: &access.Principal{Kind: access.PrincipalUser, ID: "user-grantee-f2"},
+		}, grantee))
+		assert.Greater(t, asked, limitsAsked)
+
+		// Priced again, the spent month refuses, and an error reads as priced.
+		free = false
+		var refusal model.FoundryQuestionRefusal
+		require.ErrorAs(t, f.tryAsk(6, "", unmetered), &refusal)
+		assert.True(t, refusal.Budget)
+		unmetered.Unmetered = func(context.Context, string) (bool, error) { return true, errors.New("unreadable") }
+		require.ErrorAs(t, f.tryAsk(6, "", unmetered), &refusal)
 	})
 
 	// The month's side of the budget: what its questions spent and what the
