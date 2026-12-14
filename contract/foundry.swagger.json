@@ -9004,6 +9004,9 @@
         },
         "convex": {
           "$ref": "#/definitions/v1ConvexConnectorConfig"
+        },
+        "googleAds": {
+          "$ref": "#/definitions/v1GoogleAdsConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9064,7 +9067,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, google_ads or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -15427,6 +15430,31 @@
         }
       },
       "description": "GitHubConnectorSetup is what a GitHub connector that signs in needs from\nthe customer."
+    },
+    "v1GoogleAdsConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "credentialsJson": {
+          "type": "string",
+          "description": "The service account's JSON key, or the authorized-user JSON\n(client_id, client_secret, refresh_token); write-only."
+        },
+        "loginCustomerId": {
+          "type": "string",
+          "description": "The manager account (MCC) the credential reaches the accounts through,\nas 10 digits (hyphens allowed), sent as login-customer-id; empty when\nthe credential is a user of each account itself."
+        },
+        "customerIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The client accounts to read, 10 digits each (hyphens allowed), at most\n50; empty takes every enabled client account the credential reaches\nwhen the connection is made, and stores them."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "The first day of daily data to keep, YYYY-MM-DD; empty is two years\nbefore the connection is made."
+        }
+      },
+      "description": "GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads\nAPI (REST, GAQL), signed in with the customer's own Google credential: a\nservice account's JSON key, or the authorized-user JSON of their own OAuth\nclient (client id, client secret and refresh token). The credential's\nGoogle Cloud project needs the Google Ads API with Explorer access or\nabove; no developer token is needed. It reads the accounts, campaigns, ad\ngroups, ads, keywords and conversion actions, and their daily metrics,\nsearch terms (Performance Max's too) and conversions from history_start:\nGoogle serves daily data for 37 months, so older days are kept only from\nearlier syncs. Plans that follow changes read the last 30 days again at\nevery sync, since conversions restate them."
     },
     "v1GoogleDriveFolders": {
       "type": "object",
