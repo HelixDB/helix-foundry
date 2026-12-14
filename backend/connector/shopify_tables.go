@@ -464,6 +464,19 @@ var shopifyTables = []shopifyTable{
 }
 
 // shopifyTableNamed is the table of that name; a name of no table is a kind bug.
+// parentColumn is the column a table of a parent's rows (an order's lines,
+// its transactions) holds its parent's id in; "" for a table of its own.
+func (t shopifyTable) parentColumn() string {
+	if t.parent != "" {
+		return t.parent
+	}
+	i := slices.IndexFunc(t.columns, func(c shopifyColumn) bool { return c.path == "__parentId" })
+	if i < 0 {
+		return ""
+	}
+	return t.columns[i].name
+}
+
 func shopifyTableNamed(name string) shopifyTable {
 	i := slices.IndexFunc(shopifyTables, func(t shopifyTable) bool { return t.name == name })
 	if i < 0 {

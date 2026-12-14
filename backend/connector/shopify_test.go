@@ -916,17 +916,33 @@ func TestShopifyChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A deleted order's rows of every order table go with it.
 		deletes := []string{"delete products gid://shopify/Product/99", "cascade product_variants product_id=gid://shopify/Product/99",
-			"delete orders gid://shopify/Order/3", "delete customers gid://shopify/Customer/9"}
+			"delete orders gid://shopify/Order/3", "cascade order_lines order_id=gid://shopify/Order/3",
+			"cascade shipping_lines order_id=gid://shopify/Order/3", "cascade order_transactions order_id=gid://shopify/Order/3",
+			"cascade refunds order_id=gid://shopify/Order/3", "cascade fulfillments order_id=gid://shopify/Order/3",
+			"cascade refund_lines order_id=gid://shopify/Order/3", "cascade returns order_id=gid://shopify/Order/3",
+			"delete customers gid://shopify/Customer/9"}
 		if len(w.log) < len(deletes) || !slices.Equal(w.log[:len(deletes)], deletes) {
 			t.Fatalf("log = %q", w.log)
 		}
 		upserts := slices.Sorted(slices.Values(w.log[len(deletes):]))
-		if want := []string{"upsert balance_transactions gid://shopify/ShopifyPaymentsBalanceTransaction/301",
+		if want := []string{
+			"cascade fulfillments order_id=gid://shopify/Order/1", "cascade order_lines order_id=gid://shopify/Order/1",
+			"cascade order_transactions order_id=gid://shopify/Order/1", "cascade product_variants product_id=gid://shopify/Product/100",
+			"cascade refunds order_id=gid://shopify/Order/1", "cascade shipping_lines order_id=gid://shopify/Order/1",
+			"upsert balance_transactions gid://shopify/ShopifyPaymentsBalanceTransaction/301",
 			"upsert customers gid://shopify/Customer/7", "upsert order_lines gid://shopify/LineItem/21", "upsert orders gid://shopify/Order/1",
 			"upsert payouts gid://shopify/ShopifyPaymentsPayout/401", "upsert product_variants gid://shopify/ProductVariant/101",
 			"upsert products gid://shopify/Product/100"}; !slices.Equal(upserts, want) {
 			t.Fatalf("upserts = %q, want %q", upserts, want)
+		}
+		// A changed order's or product's stored rows go before it comes back with those it has now.
+		for _, pair := range [][2]string{{"cascade order_lines order_id=gid://shopify/Order/1", "upsert order_lines gid://shopify/LineItem/21"},
+			{"cascade product_variants product_id=gid://shopify/Product/100", "upsert product_variants gid://shopify/ProductVariant/101"}} {
+			if slices.Index(w.log, pair[0]) > slices.Index(w.log, pair[1]) {
+				t.Fatalf("log = %q: %s after %s", w.log, pair[0], pair[1])
+			}
 		}
 		if got := slices.Sorted(func(yield func(string) bool) {
 			for table, reason := range w.resets {
@@ -1011,21 +1027,24 @@ func TestShopifyChanges(t *testing.T) {
 			t.Fatalf("log = %q", w.log)
 		}
 	})
-	t.Run("too many deletes reset their tables", func(t *testing.T) {
+	t.Run("too many deletes of a table reset it and the tables its read fills, alone", func(t *testing.T) {
 		saved := shopifyDeletesCap
 		shopifyDeletesCap = 1
 		t.Cleanup(func() { shopifyDeletesCap = saved })
 		s := shopifyChangedStore(t)
+		s.events = append(s.events, "PRODUCT gid://shopify/Product/98")
 		w := &shopifyChanges{}
 		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("products", "product_variants", "orders", "payouts"),
 			cursorOf("gid://shopify/Shop/1", at, "products", "product_variants", "orders", "payouts"), w); err != nil {
 			t.Fatal(err)
 		}
-		if len(w.resets) != 3 || w.resets["products"] != "more than 1 of the store's objects were deleted since the last sync" {
+		if len(w.resets) != 2 || w.resets["products"] != "more than 1 of the store's products were deleted since the last sync" ||
+			w.resets["product_variants"] == "" {
 			t.Fatalf("resets = %v", w.resets)
 		}
-		if !slices.Equal(w.log, []string{"upsert payouts gid://shopify/ShopifyPaymentsPayout/401"}) {
-			t.Fatalf("log = %q", w.log)
+		if !slices.Contains(w.log, "delete orders gid://shopify/Order/3") || slices.ContainsFunc(w.log, func(l string) bool { return strings.Contains(l, "Product/") }) ||
+			!slices.Contains(w.log, "upsert payouts gid://shopify/ShopifyPaymentsPayout/401") {
+			t.Fatalf("log = %q (the order's one delete stays; the products are read in full)", w.log)
 		}
 	})
 	t.Run("an app that may not read events", func(t *testing.T) {

@@ -82,11 +82,12 @@ func (k *shopifyKind) Start(ctx context.Context, src Source, tables []Table) (St
 // order tables were last read in full without it, they are reset: a
 // change read would never reach the orders older than 60 days.
 //
-// A deleted product's variants leave with it; a deleted order's lines,
-// transactions, refunds and the rest, which a delete by column would have
-// to compare with every stored line, leave at the daily reconcile, as do
-// merged customers and whatever changes without moving its order's or
-// product's updated_at.
+// A deleted product's variants leave with it, and a deleted order's lines,
+// transactions, refunds and the rest with it; a changed order's or
+// product's stored rows of its read are replaced by those it has now, so
+// a line an edit took out or a deleted variant goes. Merged customers, a
+// return's lines taken out, and whatever changes without moving its
+// order's or product's updated_at leave or change at the daily reconcile.
 func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	now := time.Now()
 	next := shopifyCursorAt(now)
@@ -153,6 +154,18 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 		if !followed[table] || reset[table] {
 			return nil
 		}
+		// A changed order or product comes with all its rows of the same
+		// read: its stored ones go first, so one taken out (a line an edit
+		// removed, a deleted variant) goes too.
+		if op, ok := shopifyOpOf(table); ok && op.root.table == table {
+			for _, child := range op.tables() {
+				if column := shopifyTableNamed(child).parentColumn(); child != table && followed[child] && !reset[child] && column != "" {
+					if err := w.DeleteWhere(child, column, row["id"]); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		return w.Upsert(table, row)
 	}
 	err = c.read(ctx, reads, write, func(r shopifyRead) {
@@ -170,14 +183,35 @@ func (k *shopifyKind) Changes(ctx context.Context, src Source, tables []Table, c
 }
 
 // shopifyDeleted are the tables a destroy event's subject is a row of, by
-// its subject type: a product's variants go with it.
+// its subject type.
 var shopifyDeleted = map[string]string{"PRODUCT": "products", "ORDER": "orders", "CUSTOMER": "customers"}
 
+// shopifyWith are the tables whose rows go with a deleted row of table, by
+// the column that holds its id: a product's variants, an order's lines,
+// transactions, refunds, fulfillments, refund lines and returns.
+func shopifyWith(table string) [][2]string {
+	switch table {
+	case "products":
+		return [][2]string{{"product_variants", "product_id"}}
+	case "orders":
+		var with [][2]string
+		for _, t := range shopifyOrderTables {
+			if t != "orders" && slices.ContainsFunc(shopifyTableNamed(t).columns, func(c shopifyColumn) bool { return c.name == "order_id" }) {
+				with = append(with, [2]string{t, "order_id"})
+			}
+		}
+		return with
+	}
+	return nil
+}
+
 // deletes writes the deletes of followed tables' rows that Shopify's
-// destroy events since name, before any upsert, so an object deleted and
-// made again stays. Past shopifyDeletesCap, the tables they are of are
-// reset instead, and returned. An app Shopify doesn't let read events
-// leaves deletes to the full reads.
+// destroy events since name, with the rows that go with them, before any
+// upsert, so an object deleted and made again stays. A table with more
+// than shopifyDeletesCap deletes is reset instead, with the tables its
+// read fills (an order's lines and the rest), and returned; the others
+// take theirs. An app Shopify doesn't let read events leaves deletes to
+// the full reads.
 func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed map[string]bool, w ChangeWriter) (map[string]bool, error) {
 	reset := map[string]bool{}
 	query := `query Events($after: String, $query: String!) { events(first: 100, after: $after, query: $query) { ` +
@@ -185,8 +219,19 @@ func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed m
 	filter := "action:'destroy' AND created_at:>='" + since.UTC().Format(time.RFC3339) + "'"
 	type deleted struct{ table, id string }
 	var gone []deleted
+	counts := map[string]int{}
+	// open says a followed table of deletes isn't reset yet: once none is,
+	// the events have nothing more to say.
+	open := func() bool {
+		for _, table := range shopifyDeleted {
+			if followed[table] && !reset[table] {
+				return true
+			}
+		}
+		return false
+	}
 	var after any
-	for {
+	for open() {
 		var data struct {
 			Events struct {
 				Edges []struct {
@@ -211,18 +256,21 @@ func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed m
 		}
 		for _, e := range data.Events.Edges {
 			table, ok := shopifyDeleted[e.Node.SubjectType]
-			if ok && followed[table] && e.Node.SubjectID != "" {
-				gone = append(gone, deleted{table, e.Node.SubjectID})
+			if !ok || !followed[table] || reset[table] || e.Node.SubjectID == "" {
+				continue
 			}
-		}
-		if len(gone) > shopifyDeletesCap {
-			for _, t := range []string{"products", "product_variants", "orders", "customers"} {
-				if followed[t] {
+			if counts[table]++; counts[table] <= shopifyDeletesCap {
+				gone = append(gone, deleted{table, e.Node.SubjectID})
+				continue
+			}
+			op, _ := shopifyOpOf(table)
+			for _, t := range op.tables() {
+				if followed[t] && !reset[t] {
 					reset[t] = true
-					w.Reset(t, fmt.Sprintf("more than %d of the store's objects were deleted since the last sync", shopifyDeletesCap))
+					w.Reset(t, fmt.Sprintf("more than %d of the store's %s were deleted since the last sync", shopifyDeletesCap, table))
 				}
 			}
-			return reset, nil
+			gone = slices.DeleteFunc(gone, func(d deleted) bool { return d.table == table })
 		}
 		if !data.Events.PageInfo.HasNextPage || data.Events.PageInfo.EndCursor == "" {
 			break
@@ -233,8 +281,11 @@ func (c *shopifyClient) deletes(ctx context.Context, since time.Time, followed m
 		if err := w.Delete(d.table, map[string]any{"id": d.id}); err != nil {
 			return nil, err
 		}
-		if d.table == "products" && followed["product_variants"] {
-			if err := w.DeleteWhere("product_variants", "product_id", d.id); err != nil {
+		for _, with := range shopifyWith(d.table) {
+			if !followed[with[0]] || reset[with[0]] {
+				continue
+			}
+			if err := w.DeleteWhere(with[0], with[1], d.id); err != nil {
 				return nil, err
 			}
 		}
