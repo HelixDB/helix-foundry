@@ -22,6 +22,7 @@ import type {
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
   ConvexConnectorConfig,
+  AmazonSellerConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -77,6 +78,17 @@ import { layout, type Listed } from "./data-files";
 //   (`pat-na1-` then a UUID); one containing "noscope" lacks the tickets',
 //   emails' and custom schemas' scopes, so tickets, emails, custom objects
 //   and their associations can't be read, each saying which scope.
+//   An Amazon seller (amazon_seller.go) sells in the US and Canada (na),
+//   the UK, Germany, France, Italy and Spain (eu) and Japan (fe); a chosen
+//   marketplace of the region it doesn't sell in fails the test. A refresh
+//   token containing "bad" is rejected, as is a client secret containing
+//   "expired" (Amazon's 180-day rotation); a refresh token containing
+//   "nofinance" lacks the Finance and Accounting role (transactions,
+//   financial_event_groups and settlement_lines can't be read), one
+//   containing "nobrand" the Brand Analytics role (sales_traffic_daily and
+//   sales_traffic_asin_daily). A history start over two years back, or a
+//   first read longer than a sync attempt, is warned of as the backend
+//   warns.
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -218,6 +230,11 @@ export const kinds: MockKind[] = [
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "hubspot", displayName: "HubSpot", requiresPro: false },
   { name: "convex", displayName: "Convex", requiresPro: true },
+  {
+    name: "amazon_seller",
+    displayName: "Amazon Seller Central",
+    requiresPro: false,
+  },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -7330,6 +7347,359 @@ function discoverConvex(
   };
 }
 
+// ---------------------------------------------------------------- Amazon
+
+// amazon_seller.go's regions and their marketplaces, by id.
+const AMAZON_MARKETPLACES: Record<string, Record<string, string>> = {
+  na: {
+    A2EUQ1WTGCTBG2: "CA",
+    ATVPDKIKX0DER: "US",
+    A1AM78C64UM0Y8: "MX",
+    A2Q3Y263D00KWC: "BR",
+  },
+  eu: {
+    A28R8C7NBKEWEA: "IE",
+    A1RKKUPIHCS9HS: "ES",
+    A1F83G8C2ARO7P: "UK",
+    A13V1IB3VIYZZH: "FR",
+    AMEN7PMS3EDWL: "BE",
+    A1805IZSGTT6HS: "NL",
+    A1PA6795UKMFR9: "DE",
+    APJ6JRA9NG5V4: "IT",
+    A2NODRKZP88ZB9: "SE",
+    AE08WJ6YKNBMC: "ZA",
+    A1C3SOZRARQ6R3: "PL",
+    ARBP9OOSHTCHU: "EG",
+    A33AVAJ2PDY3EV: "TR",
+    A17E79C6D8DWNP: "SA",
+    A2VIGQ35RCS4UG: "AE",
+    A21TJRUUN4KGV: "IN",
+  },
+  fe: { A19VAU5U5O7RUS: "SG", A39IBJ37TRP1C6: "AU", A1VC38T7YXB528: "JP" },
+};
+// The marketplaces the mock's seller sells in, by region.
+const amazonSells: Record<string, string[]> = {
+  na: ["A2EUQ1WTGCTBG2", "ATVPDKIKX0DER"],
+  eu: [
+    "A13V1IB3VIYZZH",
+    "A1F83G8C2ARO7P",
+    "A1PA6795UKMFR9",
+    "A1RKKUPIHCS9HS",
+    "APJ6JRA9NG5V4",
+  ],
+  fe: ["A1VC38T7YXB528"],
+};
+const AMAZON_FINANCE = "Finance and Accounting",
+  AMAZON_ORDERS = "Inventory and Order Tracking",
+  AMAZON_FULFILLMENT = "Amazon Fulfillment",
+  AMAZON_PRICING = "Pricing",
+  AMAZON_LISTING = "Product Listing",
+  AMAZON_BRAND = "Brand Analytics";
+// amazon_seller.go's tables: key, the roles any one of which reads them,
+// the report window a full read asks a report for (days), and rows a
+// marketplace.
+const amazonTables: {
+  name: string;
+  key: string[];
+  roles: string[];
+  windowDays?: number;
+  rows: number;
+}[] = [
+  { name: "marketplaces", key: ["marketplace_id"], roles: [], rows: 1 },
+  {
+    name: "order_items",
+    key: ["amazon_order_id", "order_item_id"],
+    roles: [AMAZON_ORDERS, AMAZON_FULFILLMENT, AMAZON_PRICING],
+    windowDays: 30,
+    rows: 2140,
+  },
+  {
+    name: "transactions",
+    key: ["transaction_id", "line"],
+    roles: [AMAZON_FINANCE],
+    rows: 3920,
+  },
+  {
+    name: "financial_event_groups",
+    key: ["financial_event_group_id"],
+    roles: [AMAZON_FINANCE],
+    rows: 52,
+  },
+  {
+    name: "settlement_lines",
+    key: ["settlement_id", "line"],
+    roles: [AMAZON_FINANCE],
+    rows: 610,
+  },
+  {
+    name: "fba_inventory",
+    key: ["marketplace_id", "seller_sku"],
+    roles: [AMAZON_FULFILLMENT],
+    rows: 84,
+  },
+  {
+    name: "listings",
+    key: ["marketplace_id", "seller_sku"],
+    roles: [AMAZON_LISTING, AMAZON_ORDERS, AMAZON_PRICING],
+    rows: 96,
+  },
+  {
+    name: "catalog_items",
+    key: ["marketplace_id", "asin"],
+    roles: [AMAZON_LISTING],
+    rows: 90,
+  },
+  {
+    name: "fba_returns",
+    key: ["order_id", "sku", "license_plate_number", "return_date"],
+    roles: [AMAZON_FULFILLMENT, AMAZON_PRICING],
+    windowDays: 30,
+    rows: 71,
+  },
+  {
+    name: "merchant_returns",
+    key: ["order_id", "amazon_rma_id", "order_item_id"],
+    roles: [AMAZON_ORDERS],
+    windowDays: 60,
+    rows: 12,
+  },
+  {
+    name: "sales_traffic_daily",
+    key: ["marketplace_id", "date"],
+    roles: [AMAZON_BRAND],
+    rows: 730,
+  },
+  {
+    name: "sales_traffic_asin_daily",
+    key: ["marketplace_id", "date", "asin"],
+    roles: [AMAZON_BRAND],
+    rows: 18200,
+  },
+];
+const amazonForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  ...Object.fromEntries(
+    [
+      "order_items",
+      "fba_inventory",
+      "listings",
+      "catalog_items",
+      "sales_traffic_daily",
+      "sales_traffic_asin_daily",
+    ].map((t) => [
+      t,
+      [
+        {
+          column: "marketplace_id",
+          referencedTable: "marketplaces",
+          referencedColumn: "marketplace_id",
+        },
+      ],
+    ]),
+  ),
+  transactions: [
+    {
+      column: "financial_event_group_id",
+      referencedTable: "financial_event_groups",
+      referencedColumn: "financial_event_group_id",
+    },
+  ],
+};
+
+// amazon_seller.go's amazonLacks.
+function amazonLacks(roles: string[]) {
+  const fix =
+    ": add it to the app in Seller Central, authorize the app again and enter the new refresh token";
+  return roles.length === 1
+    ? `the app lacks the ${roles[0]} role${fix}`
+    : `the app has none of the roles ${roles.slice(0, -1).join(", ")} or ${roles.at(-1)}${fix.replace("add it", "add one")}`;
+}
+
+const utcDay = (d: Date) =>
+  new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+const yearsBack = (d: Date, years: number) => {
+  const out = new Date(d);
+  out.setUTCFullYear(out.getUTCFullYear() - years);
+  return out;
+};
+
+// amazon_seller.go's Prepare and amazonSecretOf, in their words; the
+// secret is stored as their JSON, as AmazonSellerSecret seals it.
+function prepareAmazonSeller(
+  raw: AmazonSellerConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const region = String(raw.region || "")
+    .trim()
+    .toLowerCase();
+  const table = AMAZON_MARKETPLACES[region];
+  if (!table)
+    return invalid(
+      "choose the region you sell in: na (North America and Brazil), eu (Europe, Middle East, India and Africa) or fe (Far East)",
+    );
+  const clientId = String(raw.clientId || "").trim(),
+    prefix = "amzn1.application-oa2-client.";
+  if (
+    clientId.startsWith("amzn1.sp.solution.") ||
+    clientId.startsWith("amzn1.sellerapps.app.")
+  )
+    return invalid(
+      "that is the app's ID; copy the LWA client identifier under View LWA credentials (amzn1.application-oa2-client.…)",
+    );
+  if (!clientId.startsWith(prefix) || clientId.length === prefix.length)
+    return invalid(
+      "enter the app's LWA client identifier (amzn1.application-oa2-client.…)",
+    );
+  const ids: string[] = [];
+  for (const raw_ of raw.marketplaceIds || []) {
+    const id = raw_.trim().toUpperCase();
+    if (!table[id])
+      return invalid(`"${id}" is not a marketplace of the ${region} region`);
+    ids.push(id);
+  }
+  const marketplaceIds = [...new Set(ids)].sort();
+  const today = utcDay(new Date());
+  let historyStart = String(raw.historyStart || "").trim();
+  if (!historyStart) historyStart = isoDay(yearsBack(today, 2));
+  else {
+    const start = new Date(historyStart + "T00:00:00Z");
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+      isNaN(start.getTime()) ||
+      isoDay(start) !== historyStart
+    )
+      return invalid("enter the history start as a date, YYYY-MM-DD");
+    if (start > today)
+      return invalid("the history start can't be in the future");
+    if (historyStart < "2015-01-01")
+      return invalid("the history start can't be before 2015-01-01");
+  }
+  const clientSecret = String(raw.clientSecret || "").trim(),
+    refreshToken = String(raw.refreshToken || "").trim();
+  if (!clientSecret || !refreshToken)
+    return invalid(
+      !clientSecret && !refreshToken
+        ? "enter the app's client secret and the refresh token"
+        : "enter the client secret and the refresh token together: a change to either needs both",
+    );
+  if (
+    !clientSecret.startsWith("amzn1.oa2-cs.v1.") ||
+    clientSecret === "amzn1.oa2-cs.v1."
+  )
+    return invalid(
+      "enter the app's LWA client secret (amzn1.oa2-cs.v1.…), under View LWA credentials",
+    );
+  if (!refreshToken.startsWith("Atzr|") || refreshToken === "Atzr|")
+    return invalid(
+      "enter the refresh token Seller Central shows when you authorize the app (Atzr|…)",
+    );
+  return {
+    kind: "amazon_seller",
+    settings: {
+      amazonSeller: {
+        region,
+        ...(marketplaceIds.length ? { marketplaceIds } : {}),
+        clientId,
+        historyStart,
+      },
+    },
+    secret: JSON.stringify({
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+    }),
+    workspaceId,
+  };
+}
+
+/** The stored Amazon pair, as the form's fields name them. */
+export function amazonSecretPair(secret: string) {
+  try {
+    const p = JSON.parse(secret) as {
+      client_secret?: string;
+      refresh_token?: string;
+    };
+    return {
+      clientSecret: p.client_secret || "",
+      refreshToken: p.refresh_token || "",
+    };
+  } catch {
+    return { clientSecret: "", refreshToken: "" };
+  }
+}
+
+// amazon_seller.go's Discover and amazonWarnings, in their words.
+function discoverAmazonSeller(
+  s: AmazonSellerConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const { clientSecret, refreshToken } = amazonSecretPair(secret);
+  if (refreshToken.includes("bad"))
+    return {
+      ...refused(
+        "Amazon rejected the refresh token; authorize the app again in Seller Central › Apps and Services › Develop Apps and enter the new token with the client secret",
+      ),
+      rejected: true,
+    };
+  if (clientSecret.includes("expired"))
+    return {
+      ...refused(
+        "Amazon rejected the app's client id or secret. Amazon requires a new client secret every 180 days: rotate it under View LWA credentials and enter it here with the refresh token",
+      ),
+      rejected: true,
+    };
+  const region = s.region || "",
+    sells = amazonSells[region] || [];
+  for (const id of s.marketplaceIds || [])
+    if (!sells.includes(id))
+      return refused(
+        `the seller doesn't sell in marketplace ${id} (${AMAZON_MARKETPLACES[region]?.[id]}); choose another`,
+      );
+  const lacks = new Set([
+    ...(refreshToken.includes("nofinance") ? [AMAZON_FINANCE] : []),
+    ...(refreshToken.includes("nobrand") ? [AMAZON_BRAND] : []),
+  ]);
+  const readable = (t: (typeof amazonTables)[number]) =>
+    !t.roles.length || t.roles.some((r) => !lacks.has(r));
+  const ok = new Set(amazonTables.filter(readable).map((t) => t.name));
+  const d = apiDiscovery(
+    amazonTables.map((t) => object(t.name, t.key, [], t.rows)),
+    amazonForeignKeys,
+    (name) => ok.has(name),
+    (name) => amazonLacks(amazonTables.find((t) => t.name === name)!.roles),
+  );
+  if (forSync) return d;
+  const now = new Date(),
+    start = new Date((s.historyStart || "") + "T00:00:00Z"),
+    warnings: string[] = [];
+  if (
+    start < yearsBack(utcDay(now), 2) &&
+    (ok.has("sales_traffic_daily") || ok.has("settlement_lines"))
+  )
+    warnings.push(
+      "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; orders older than 2 years come from Amazon's archived-orders report",
+    );
+  // amazonFirstReadWarning: a report a window of each windowed report
+  // table, one a marketplace for listings and catalog items, seven for
+  // settlements, at one a minute after a burst of 15.
+  const days = Math.floor((now.getTime() - start.getTime()) / 86400000) + 1,
+    markets = (s.marketplaceIds?.length ? s.marketplaceIds : sells).length;
+  let reports = 0;
+  for (const t of amazonTables) {
+    if (!ok.has(t.name)) continue;
+    if (t.windowDays) reports += Math.ceil(days / t.windowDays);
+    else if (t.name === "listings" || t.name === "catalog_items")
+      reports += markets;
+    else if (t.name === "settlement_lines") reports += 7 * markets;
+  }
+  const minutes = Math.max(reports - 15, 0) + 10;
+  if (minutes >= 100)
+    warnings.push(
+      `a full read asks Amazon for about ${reports} reports, which takes about ${(minutes / 60).toFixed(1)} hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout`,
+    );
+  return warnings.length ? { ...d, warnings } : d;
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -8066,6 +8436,8 @@ export function prepare(
       return prepareMongoDB(raw, workspaceId);
     case "convex":
       return prepareConvex(raw, workspaceId);
+    case "amazon_seller":
+      return prepareAmazonSeller(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -8349,6 +8721,10 @@ export function discover(
   }
   if ("convex" in s) {
     const d = discoverConvex(s.convex, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("amazonSeller" in s) {
+    const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -8733,6 +9109,12 @@ export function hint(src: Source) {
       ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
       : keyHint(src.secret, 0);
   }
+  // The refresh token's prefix and last four characters, as
+  // amazon_seller.go's Hint.
+  if (src.kind === "amazon_seller") {
+    const token = amazonSecretPair(src.secret).refreshToken;
+    return token.length < 12 ? "…" : "Atzr|…" + token.slice(-4);
+  }
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
@@ -8889,6 +9271,9 @@ export function syncTables(
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
+          amazon_seller: amazonTables.map((t) =>
+            object(t.name, t.key, [], t.rows),
+          ),
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day

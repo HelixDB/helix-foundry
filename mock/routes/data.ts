@@ -46,6 +46,7 @@ import {
   GITHUB_APP_INSTALL_URL,
   MAX_ROWS_PER_TABLE,
   addSlackFeedMessage,
+  amazonSecretPair,
   discover,
   documentStreams,
   hint,
@@ -729,6 +730,15 @@ function responseConfig(
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
+  if ("amazonSeller" in settings)
+    return {
+      amazonSeller: {
+        marketplaceIds: [],
+        ...settings.amazonSeller,
+        clientSecret: "",
+        refreshToken: "",
+      },
+    };
   if ("salesforce" in settings)
     return {
       salesforce: {
@@ -1703,6 +1713,10 @@ export const dataRoutes: MockRoute[] = [
             // As S3: a role stores no password, so moving to one drops it.
             kept = !!part.password && !part.password.password;
             if (kept) part.password.password = c.source.secret;
+          } else if (c.kind === "amazon_seller") {
+            // Both blank keep the stored pair; one alone is refused.
+            kept = !part.clientSecret && !part.refreshToken;
+            if (kept) Object.assign(part, amazonSecretPair(c.source.secret));
           } else if (c.kind === "databricks") {
             // The secret sits in the auth the request chose: an OAuth
             // secret or a token.
@@ -1727,7 +1741,7 @@ export const dataRoutes: MockRoute[] = [
           // to the server it was entered for (a database's host, port, TLS
           // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
-          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA, a Convex deployment).
+          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA, a Convex deployment, an Amazon seller's region and app).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([
