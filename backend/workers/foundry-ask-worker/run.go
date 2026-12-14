@@ -43,6 +43,7 @@ type store interface {
 	GetOntologyVersionScope(ctx context.Context, ontologyID, versionID string) ([]string, error)
 	ListFoundryQuestionHistory(ctx context.Context, q *model.FoundryQuestion, limit int) ([]*model.FoundryQuestion, error)
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
+	ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
@@ -99,8 +100,9 @@ func permanent(message string, err error) error {
 type attempt struct {
 	outcome model.FoundryQuestionOutcome
 	// began says the agent sent an event or a result: the attempt is charged
-	// (its cap until a result says what it spent), its events are stored, and
-	// it is counted however it ended. One that never began is charged nothing.
+	// (on a priced model, its cap until a result says what it spent), its
+	// events are stored, and it is counted however it ended. One that never
+	// began is charged nothing.
 	began bool
 }
 
@@ -130,7 +132,9 @@ type runner struct {
 //  1. Check the agent speaks the vendored contract, waiting up to
 //     config.AskReadyWait for a sidecar still starting; another contract fails
 //     the question. Resolve the workspace's AI setting: the model and key the
-//     question runs on, of a provider the agent calls.
+//     question runs on, of a provider the agent calls. A model priced free
+//     (ai.PriceFree) spends nothing, so the attempt gives back the cap the
+//     claim reserved: a lease it loses, or a cancel, charges nothing.
 //  2. Read the load, which must still be ready or partial, its version's
 //     Definition, the generation's goal and tables, and the thread's history;
 //     take the question's focus as the entity it names.
@@ -159,6 +163,16 @@ func (r *runner) run(ctx context.Context, q *model.FoundryQuestion, lost func())
 	if err != nil {
 		c := ai.ResolveFailure(err).Logged(ctx, err)
 		return a, &failure{Message: c.Message, Permanent: c.Permanent, Err: err}
+	}
+	if _, free := resolved.Settings.Models.Ask.Price.(ai.PriceFree); free {
+		switch err := r.db.ReleaseFoundryQuestionReservation(ctx, q.ID, r.workerID); {
+		case errors.Is(err, foundrystore.ErrNotFound):
+			lost()
+			return a, retry("the question's lease was lost", err)
+		case err != nil:
+			// The settle releases it too; only a lease lost first would charge it.
+			log.From(ctx).Warn("foundry-ask-worker: release a free question's reservation failed", "question", q.ID, "err", err)
+		}
 	}
 	held, err := r.granted(ctx, q)
 	if err != nil {
@@ -585,10 +599,14 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 	})
 	stopFlushing()
 	<-flushing
-	// Until a result says what it spent, an attempt that started is charged its cap.
+	// Until a result says what it spent, an attempt that started on a priced
+	// model is charged its cap; one on a model priced free spent nothing.
+	_, free := resolved.Settings.Models.Ask.Price.(ai.PriceFree)
 	if events.started() {
 		a.began = true
-		a.outcome.Spend.USDMicros = q.MaxUSDMicros
+		if !free {
+			a.outcome.Spend.USDMicros = q.MaxUSDMicros
+		}
 	}
 	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
@@ -620,9 +638,14 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 	case ontologyagent.AskCannotAnswer:
 		a.outcome.Status = model.FoundryQuestionCannotAnswer
 	case ontologyagent.AskBudgetExhausted:
-		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, fmt.Sprintf(
-			"the question reached its limit of $%.2f, %d steps or %d seconds before an answer; ask something narrower",
-			float64(q.MaxUSDMicros)/1e6, cfg.MaxSteps, cfg.MaxWallSecs)
+		// The engine doesn't say which cap ended it: the error names those that
+		// apply, a dollar cap only on a priced model.
+		limits := fmt.Sprintf("$%.2f, %d steps or %d seconds", float64(q.MaxUSDMicros)/1e6, cfg.MaxSteps, cfg.MaxWallSecs)
+		if free {
+			limits = fmt.Sprintf("%d steps or %d seconds, or the model's context window,", cfg.MaxSteps, cfg.MaxWallSecs)
+		}
+		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed,
+			"the question reached its limit of "+limits+" before an answer; ask something narrower"
 	default:
 		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, failureMessage(ctx, resolved, result.Failure)
 	}

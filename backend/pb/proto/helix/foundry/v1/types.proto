@@ -2348,14 +2348,16 @@ message FoundryQuestion {
   // The agent's AskResult as JSON (ask_result.json): set once answered or
   // cannot_answer, and for a failed question whose agent sent one.
   string result_json = 8;
-  // Why it failed, for the user, or on a queued question why it waits to be
-  // retried (attempts can still be 0: an attempt stopped before the agent
-  // began is given back). Unset while an attempt claimed from the queue runs.
+  // Why it failed, for the user, or on a queued question why it waits: why
+  // its last attempt stopped (attempts can still be 0: an attempt stopped
+  // before the agent began is given back), or the workspace's limit that
+  // holds it back, "waiting: ...". Unset while an attempt claimed from the
+  // queue runs.
   string error = 9;
-  // What its attempts were charged, in millionths of a US dollar: an attempt
-  // that began and stopped before its result is charged the question's cap,
-  // since what it spent is unknown, so this can be more than its result's
-  // usage.
+  // What its attempts were charged, in millionths of a US dollar: on a priced
+  // model an attempt that began and stopped before its result is charged the
+  // question's cap, since what it spent is unknown, so this can be more than
+  // its result's usage. A model priced free is charged nothing.
   int64 usd_micros = 10;
   // The seq of its newest event; 0 before any.
   int32 last_seq = 11;
@@ -2366,9 +2368,11 @@ message FoundryQuestion {
   // Attempts claimed so far. An attempt is given back only when its worker
   // stopped, or the agent was too busy, before the agent began; every other
   // attempt is counted, so each attempt that is charged is. A queued question
-  // with attempts above 0 is waiting to be retried, and error says why.
+  // with attempts above 0 is waiting to be retried, and error says why,
+  // unless a workspace limit holds it back (an error starting "waiting: ").
   int32 attempts = 16;
-  // What a running question holds back of the month's budget: its cap.
+  // What a running question holds back of the month's budget: its cap, until
+  // its attempt finds it runs on a model priced free, which holds back none.
   int64 reserved_micros = 17;
   // The day it is answered as of, YYYY-MM-DD; empty for when it was asked.
   string valid_at = 18;
@@ -2391,7 +2395,8 @@ message FoundryQuestionRating {
 // month (UTC), apart from its loads', and the caps every question runs
 // under. A question is refused when what the month spent plus its cap passes
 // the budget, and waits, queued, while running questions' reservations
-// leave too little.
+// leave too little. On a model priced free (unmetered) nothing is charged, so
+// only the counts bind.
 message FoundryQuestionBudget {
   // In millionths of a US dollar.
   int64 monthly_usd_micros = 1;
@@ -2404,6 +2409,10 @@ message FoundryQuestionBudget {
   // Per workspace: questions running at once, and asked in an hour.
   int32 concurrent_limit = 7;
   int32 hourly_limit = 8;
+  // The workspace's questions run on a model priced free (its owner's
+  // setting, else the deployment's default): they are charged nothing, so the
+  // money fields say nothing of what a question costs. Unset is metered.
+  bool unmetered = 9;
 }
 
 // FoundryUsageTask is a kind of model work a workspace's month of AI spend

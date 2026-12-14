@@ -879,6 +879,10 @@ func (u Unimplemented) RenewFoundryQuestionLease(context.Context, string, string
 	u.unimplemented("RenewFoundryQuestionLease")
 	return nil
 }
+func (u Unimplemented) ReleaseFoundryQuestionReservation(context.Context, string, string) error {
+	u.unimplemented("ReleaseFoundryQuestionReservation")
+	return nil
+}
 func (u Unimplemented) AppendFoundryQuestionEvents(context.Context, string, string, []json.RawMessage) error {
 	u.unimplemented("AppendFoundryQuestionEvents")
 	return nil

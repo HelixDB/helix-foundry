@@ -47,7 +47,7 @@ import { PROD_STAMP, config, onReset } from "../state";
 import { tenantGraph } from "./databases";
 import { currentLoadId, ontologyLoad, validAtRefusal } from "./loads";
 import { ontologyVersion } from "./ontology";
-import { aiModel, aiProvider, aiRefusal } from "./ai";
+import { aiAskFree, aiModel, aiProvider, aiRefusal } from "./ai";
 import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 
 // An ontology's questions, as the backend's API and foundry-ask-worker
@@ -110,6 +110,13 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // misbehaving model might; `askVisuals: false` answers as a 3.10.0 engine
 // did, without outputs or visuals; `askSpentUsdMicros` is what the month
 // spent before.
+//
+// On a model priced free (`aiAskFree`: an Ollama default, `aiDefaultKind:
+// "ollama"`, or a setting whose ask model is free) a question is charged
+// nothing, as the worker charges it: it reserves nothing once running, its
+// result's usage is $0, a cancel charges nothing, a stop at its limits names
+// no dollars, and the list's budget says `unmetered`. A question a claim
+// holds back says which limit in its error, in the backend's words.
 
 type Outcome = "answered" | "cannot_answer" | "budget_exhausted" | "failed";
 type Knobs = {
@@ -236,6 +243,7 @@ export function spend(workspaceId: string, grantee?: string) {
 function budget(workspaceId: string, grantee?: string): QuestionBudget {
   const { spent, reserved } = spend(workspaceId, grantee);
   return {
+    ...(aiAskFree(workspaceId) && { unmetered: true }),
     monthlyUsdMicros: String(
       grantee ? GRANTEE_LIMITS.monthlyUsdMicros : ASK_LIMITS.monthlyUsdMicros,
     ),
@@ -1501,6 +1509,23 @@ function partAnswer(
   };
 }
 
+/**
+ * A script as a model priced free runs it: its result spends $0, it is
+ * charged nothing, and a stop at its limits names only the limits that
+ * apply, as the worker words it.
+ */
+function unpriced(x: Script): Script {
+  return {
+    ...x,
+    usdMicros: 0,
+    result: x.result && { ...x.result, usage: { ...x.result.usage, usd: 0 } },
+    error:
+      x.result?.status === "budget_exhausted"
+        ? `the question reached its limit of ${ASK_LIMITS.maxSteps} steps or ${ASK_LIMITS.maxWallSecs} seconds, or the model's context window, before an answer; ask something narrower`
+        : x.error,
+  };
+}
+
 // ---------------------------------------------------------------- the worker
 
 const SPENT_MONTH = `the workspace has spent this month's $${(ASK_LIMITS.monthlyUsdMicros / 1e6).toFixed(2)} of questions`;
@@ -1533,7 +1558,14 @@ function advance(q: StoredQuestion) {
       spent + reserved + ASK_LIMITS.questionUsdMicros >
         ASK_LIMITS.monthlyUsdMicros
     ) {
+      // Which limit holds it back, as the claim's deferral words it.
       q.heldAt = t;
+      q.error =
+        running < ASK_LIMITS.concurrent
+          ? "waiting: this month's question budget can't hold it until running questions settle"
+          : q.grantee
+            ? "waiting: the workspace runs as many questions at once as it may"
+            : `waiting: ${running} of the workspace's questions are running, the most at once`;
       return;
     }
     // A claim from the queue clears the error an attempt before left, as
@@ -1543,7 +1575,10 @@ function advance(q: StoredQuestion) {
     q.attempts += 1;
     q.claimedAt = Math.max(due, q.heldAt);
     q.startedAt = new Date(q.claimedAt).toISOString();
-    q.reservedMicros = ASK_LIMITS.questionUsdMicros;
+    // A free model's attempt gives its reservation back as it starts.
+    q.reservedMicros = aiAskFree(q.workspaceId)
+      ? 0
+      : ASK_LIMITS.questionUsdMicros;
   }
   if (q.status !== "running") return;
   const due = Math.min(
@@ -1806,6 +1841,12 @@ export function askQuestion(req: MockRequest): MockReply {
         String(def.mappings_toml || ""),
       )
     : undefined;
+  // A question about invoices billed, unpaid or overdue reads them alone.
+  const script = view
+    ? partAnswer(s.o, load.id, view, outcome)
+    : outcome === "answered" && asksInvoices(text)
+      ? invoiceAnswer(s.o, load.id)
+      : answer(s.o, load.id, outcome, !!req.grantee);
   const q: StoredQuestion = {
     id: qid,
     workspaceId: s.m.workspaceId,
@@ -1826,12 +1867,7 @@ export function askQuestion(req: MockRequest): MockReply {
     claimedAt: 0,
     heldAt: 0,
     stepMs: knobs.askStepMs ?? STEP_MS,
-    // A question about invoices billed, unpaid or overdue reads them alone.
-    script: view
-      ? partAnswer(s.o, load.id, view, outcome)
-      : outcome === "answered" && asksInvoices(text)
-        ? invoiceAnswer(s.o, load.id)
-        : answer(s.o, load.id, outcome, !!req.grantee),
+    script: aiAskFree(s.m.workspaceId) ? unpriced(script) : script,
     events: [],
     resultJson: "",
     error: "",

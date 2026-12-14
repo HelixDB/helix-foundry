@@ -13289,12 +13289,12 @@
         },
         "error": {
           "type": "string",
-          "description": "Why it failed, for the user, or on a queued question why it waits to be\nretried (attempts can still be 0: an attempt stopped before the agent\nbegan is given back). Unset while an attempt claimed from the queue runs."
+          "description": "Why it failed, for the user, or on a queued question why it waits: why\nits last attempt stopped (attempts can still be 0: an attempt stopped\nbefore the agent began is given back), or the workspace's limit that\nholds it back, \"waiting: ...\". Unset while an attempt claimed from the\nqueue runs."
         },
         "usdMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What its attempts were charged, in millionths of a US dollar: an attempt\nthat began and stopped before its result is charged the question's cap,\nsince what it spent is unknown, so this can be more than its result's\nusage."
+          "description": "What its attempts were charged, in millionths of a US dollar: on a priced\nmodel an attempt that began and stopped before its result is charged the\nquestion's cap, since what it spent is unknown, so this can be more than\nits result's usage. A model priced free is charged nothing."
         },
         "lastSeq": {
           "type": "integer",
@@ -13319,12 +13319,12 @@
         "attempts": {
           "type": "integer",
           "format": "int32",
-          "description": "Attempts claimed so far. An attempt is given back only when its worker\nstopped, or the agent was too busy, before the agent began; every other\nattempt is counted, so each attempt that is charged is. A queued question\nwith attempts above 0 is waiting to be retried, and error says why."
+          "description": "Attempts claimed so far. An attempt is given back only when its worker\nstopped, or the agent was too busy, before the agent began; every other\nattempt is counted, so each attempt that is charged is. A queued question\nwith attempts above 0 is waiting to be retried, and error says why,\nunless a workspace limit holds it back (an error starting \"waiting: \")."
         },
         "reservedMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What a running question holds back of the month's budget: its cap."
+          "description": "What a running question holds back of the month's budget: its cap, until\nits attempt finds it runs on a model priced free, which holds back none."
         },
         "validAt": {
           "type": "string",
@@ -13374,9 +13374,13 @@
         "hourlyLimit": {
           "type": "integer",
           "format": "int32"
+        },
+        "unmetered": {
+          "type": "boolean",
+          "description": "The workspace's questions run on a model priced free (its owner's\nsetting, else the deployment's default): they are charged nothing, so the\nmoney fields say nothing of what a question costs. Unset is metered."
         }
       },
-      "description": "FoundryQuestionBudget is a workspace's questions budget this calendar\nmonth (UTC), apart from its loads', and the caps every question runs\nunder. A question is refused when what the month spent plus its cap passes\nthe budget, and waits, queued, while running questions' reservations\nleave too little."
+      "description": "FoundryQuestionBudget is a workspace's questions budget this calendar\nmonth (UTC), apart from its loads', and the caps every question runs\nunder. A question is refused when what the month spent plus its cap passes\nthe budget, and waits, queued, while running questions' reservations\nleave too little. On a model priced free (unmetered) nothing is charged, so\nonly the counts bind."
     },
     "v1FoundryQuestionEvent": {
       "type": "object",

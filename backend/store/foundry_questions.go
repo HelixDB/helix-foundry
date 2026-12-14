@@ -293,12 +293,16 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 //     what it spent, plus its cap, passes the budget): it fails for good.
 //  2. Its workspace runs claim.Limits.Running questions under live leases, or
 //     the month's reservations leave too little of it: it is queued again
-//     claim.Defer from now, behind the questions after it.
+//     claim.Defer from now, behind the questions after it, its error saying
+//     which limit holds it back ("waiting: ..."; for a grantee, without the
+//     workspace's count), in place of any a retry left.
 //  3. Otherwise it runs, reserving its cap, charged to the month; a
 //     reservation a dead attempt left is charged as spent first, since what
-//     that attempt spent is unknown. Taken from the queue, it loses the error
-//     a retry left (why the attempt before failed, and that it waited), as
-//     claimLease's rows do; one deferred (2) keeps it, since it still waits.
+//     that attempt spent is unknown (an attempt on a model priced free gives
+//     its reservation back as it starts, ReleaseFoundryQuestionReservation,
+//     so it leaves none). Taken from the queue, it loses the error a retry or
+//     a deferral left (why the attempt before failed, or that it waited), as
+//     claimLease's rows do.
 //
 // A backlog asked before the month and claimed in it is held to the month's
 // budget like any other question.
@@ -354,10 +358,18 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed,
 					fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(l.CapMicros)/1e6))
 			case running >= l.Running || settled+reserved+own > l.CapMicros:
+				why := "waiting: this month's question budget can't hold it until running questions settle"
+				switch {
+				case running >= l.Running && q.Grantee != nil:
+					// What the workspace runs isn't a grantee's to see.
+					why = "waiting: the workspace runs as many questions at once as it may"
+				case running >= l.Running:
+					why = fmt.Sprintf("waiting: %d of the workspace's questions are running, the most at once", running)
+				}
 				_, err := tx.db.ExecContext(ctx, `UPDATE foundry_questions
 SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0,
-    next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND
-WHERE id=?`, claim.Defer.Microseconds(), q.ID)
+    next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND, error=?
+WHERE id=?`, claim.Defer.Microseconds(), why, q.ID)
 				return err
 			}
 			leaseUntil := time.Now().UTC().Add(claim.Lease)
@@ -396,6 +408,15 @@ WHERE id=?`, string(status), why, id)
 func (s *mysqlDB) RenewFoundryQuestionLease(ctx context.Context, id, workerID string, lease time.Duration) error {
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET lease_until=?`+ownedFoundryQuestion,
 		time.Now().UTC().Add(lease), id, workerID)
+}
+
+// ReleaseFoundryQuestionReservation gives back what workerID's running
+// attempt holds of the month: an attempt on a model priced free spends
+// nothing, so a lease it loses, or a cancel, then charges nothing either.
+// ErrNotFound means workerID lost the lease, to another worker or to a
+// cancel, and nothing changed.
+func (s *mysqlDB) ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error {
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET reserved_micros=0`+ownedFoundryQuestion, id, workerID)
 }
 
 // AppendFoundryQuestionEvents stores events after the question's newest, in

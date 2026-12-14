@@ -153,6 +153,7 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
   const { view } = card;
   switch (view.kind) {
     case "waiting":
+    case "held":
     case "queued":
     case "running":
       return (
