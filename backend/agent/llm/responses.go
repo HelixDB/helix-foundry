@@ -50,14 +50,14 @@ func (h responsesHost) kind() ai.Kind {
 
 // responsesModel is a model behind a Responses API, streamed, as the engine
 // calls it: nothing stored at the provider (store false), each call keyed
-// for its prompt cache, and with the reasoning knob, the model's encrypted
-// reasoning asked for and sent back as it came.
+// for its prompt cache, and with the reasoning knob (effort, "" for none),
+// the model's encrypted reasoning asked for and sent back as it came.
 type responsesModel struct {
-	service   responses.ResponseService
-	host      responsesHost
-	model     string
-	reasoning bool
-	calls     *gate
+	service responses.ResponseService
+	host    responsesHost
+	model   string
+	effort  shared.ReasoningEffort
+	calls   *gate
 	// writer names the model at its endpoint: only its own reasoning goes back.
 	writer string
 }
@@ -66,7 +66,7 @@ type responsesModel struct {
 // from the Responses service alone, never openai.NewClient, which would read
 // OPENAI_* from the process's environment into every call. opts follow, for
 // tests.
-func newResponses(host responsesHost, baseURL, key, model string, reasoning bool, timeout time.Duration, client *http.Client, calls *gate,
+func newResponses(host responsesHost, baseURL, key, model string, effort shared.ReasoningEffort, timeout time.Duration, client *http.Client, calls *gate,
 	opts ...option.RequestOption) *responsesModel {
 	base := []option.RequestOption{option.WithBaseURL(baseURL), option.WithHTTPClient(client), option.WithMaxRetries(2)}
 	switch {
@@ -78,7 +78,7 @@ func newResponses(host responsesHost, baseURL, key, model string, reasoning bool
 	if timeout > 0 {
 		base = append(base, option.WithRequestTimeout(timeout))
 	}
-	return &responsesModel{service: responses.NewResponseService(append(base, opts...)...), host: host, model: model, reasoning: reasoning, calls: calls,
+	return &responsesModel{service: responses.NewResponseService(append(base, opts...)...), host: host, model: model, effort: effort, calls: calls,
 		writer: writerOf(host.kind(), baseURL, model)}
 }
 
@@ -246,8 +246,8 @@ func (m *responsesModel) params(r Request) (responses.ResponseNewParams, error) 
 		key.Write([]byte("\x00" + t.Name))
 	}
 	params.PromptCacheKey = openai.String(hex.EncodeToString(key.Sum(nil))[:32])
-	if m.reasoning {
-		params.Reasoning = shared.ReasoningParam{Effort: shared.ReasoningEffortLow}
+	if m.effort != "" {
+		params.Reasoning = shared.ReasoningParam{Effort: m.effort}
 		params.Include = []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent}
 	}
 	var items responses.ResponseInputParam
@@ -280,8 +280,8 @@ func (m *responsesModel) params(r Request) (responses.ResponseNewParams, error) 
 				}})
 			case Reasoning:
 				// Only the model that wrote it, at the same endpoint, reads
-				// it, and only with the reasoning knob it was written with.
-				if m.reasoning && b.Writer == m.writer && b.Redacted != "" {
+				// it, and only with the reasoning knob, at whatever effort.
+				if m.effort != "" && b.Writer == m.writer && b.Redacted != "" {
 					items = append(items, responses.ResponseInputItemUnionParam{OfReasoning: &responses.ResponseReasoningItemParam{
 						ID: b.Signature, EncryptedContent: openai.String(b.Redacted), Summary: []responses.ResponseReasoningItemSummaryParam{},
 					}})

@@ -903,6 +903,8 @@ type harness struct {
 	host    *sessions
 	runner  *Runner
 	keys    *secretbox.Keyring
+	// picks are what the turns' attempts bound, in order.
+	picks []llm.Pick
 }
 
 func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
@@ -920,8 +922,13 @@ func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 	require.NoError(t, err)
 	cfg := config.Defaults().Foundry.Agent
 	h.runner = &Runner{DB: h.db, Sessions: h.host, AI: fixedAI{}, Catalog: catalog, Keys: keys, Cfg: cfg, WorkerID: "w1", Now: time.Now, Databases: databases{},
-		Models: func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
-			return llm.Binding{Model: h.model, Pricer: llm.Pricer{Input: 2000, Output: 10000, CacheRead: 200, CacheWrite: 2500}}, nil
+		Models: func(r ai.Resolved, c *ai.Catalog, pick llm.Pick) (llm.Binding, error) {
+			h.picks = append(h.picks, pick)
+			if _, err := llm.Offered(r, c, pick); err != nil {
+				return llm.Binding{}, err
+			}
+			return llm.Binding{Model: h.model, Pricer: llm.Pricer{Input: 2000, Output: 10000, CacheRead: 200, CacheWrite: 2500},
+				MaxOutput: pick.Effort.MaxOutput()}, nil
 		}}
 	return h
 }
@@ -1234,7 +1241,7 @@ func TestFailuresSayWhetherToRetry(t *testing.T) {
 	h.model.err = &llm.Error{Kind: llm.ErrRateLimited, Err: errors.New("429")}
 	assert.False(t, failure(t, h).Permanent)
 	h = newHarness(t)
-	h.runner.Models = func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
+	h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
 		return llm.Binding{}, errors.New("llm: anthropic claude-unknown has no price in the catalog")
 	}
 	assert.True(t, failure(t, h).Permanent)
@@ -1493,7 +1500,7 @@ func TestTheEstimateCountsTheTools(t *testing.T) {
 	turn := message("Go")
 	pricer := llm.Pricer{Input: 2000, Output: 10000, CacheRead: 200, CacheWrite: 2500}
 	// Enough for the system prompt and the message, not for the tools too.
-	turn.MaxUSDMicros = pricer.Micros(llm.Usage{In: int64(len(system(ws))/4 + 200), Out: maxOutput})
+	turn.MaxUSDMicros = pricer.Micros(llm.Usage{In: int64(len(system(ws))/4 + 200), Out: int64(llm.EffortDefault.MaxOutput())})
 	a, err := h.runner.Run(context.Background(), turn)
 	require.NoError(t, err)
 	assert.Equal(t, StopBudget, a.Stop)
@@ -1577,8 +1584,8 @@ func TestALiveTextWriteThatFailsLetsTheCallFinish(t *testing.T) {
 // window would cut: earlier turns go first, but the running one never does.
 func TestATurnPastTheWindowStopsBeforeTheCall(t *testing.T) {
 	h := newHarness(t, say("never"))
-	h.runner.Models = func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
-		return llm.Binding{Model: h.model, Window: 65_536}, nil
+	h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
+		return llm.Binding{Model: h.model, Window: 65_536, MaxOutput: llm.EffortDefault.MaxOutput()}, nil
 	}
 	a, err := h.runner.Run(context.Background(), message(strings.Repeat("long ", 48_000)))
 	require.NoError(t, err)
@@ -1641,8 +1648,8 @@ func TestAModelsWindowBoundsTheTranscript(t *testing.T) {
 		}
 	}
 	bind := func(h *harness, window int) {
-		h.runner.Models = func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
-			return llm.Binding{Model: h.model, Window: window}, nil
+		h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
+			return llm.Binding{Model: h.model, Window: window, MaxOutput: llm.EffortDefault.MaxOutput()}, nil
 		}
 	}
 	// No window: the Assistant's own cap, 100,000 tokens, holds the earlier turn.
@@ -1670,4 +1677,66 @@ func TestAModelsWindowBoundsTheTranscript(t *testing.T) {
 	assert.True(t, f.Permanent)
 	assert.Contains(t, f.Message, "16384 tokens, is too small")
 	assert.Empty(t, h.model.requests)
+}
+
+// A turn runs on the model and effort its person picked: the attempt binds
+// the pick, every call gets its effort's output room, and the started event
+// names the model. A turn with no pick binds none, the ask model at its
+// default room.
+func TestATurnRunsOnItsPick(t *testing.T) {
+	h := newHarness(t, say("Thought hard."))
+	turn := message("Think hard")
+	turn.Model, turn.Effort = "claude-opus-5-5", model.FoundryAgentEffortHigh
+	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	assert.Equal(t, []llm.Pick{{Model: "claude-opus-5-5", Effort: llm.EffortHigh}}, h.picks)
+	require.Len(t, h.model.requests, 1)
+	assert.Equal(t, 65536, h.model.requests[0].MaxOutput)
+	var started Started
+	require.NoError(t, json.Unmarshal(h.db.events[0], &started))
+	assert.Equal(t, "claude-opus-5-5", started.Model)
+
+	h = newHarness(t, say("Hi."))
+	_, err = h.runner.Run(context.Background(), message("Hi"))
+	require.NoError(t, err)
+	assert.Equal(t, []llm.Pick{{}}, h.picks)
+	assert.Equal(t, 8192, h.model.requests[0].MaxOutput)
+	require.NoError(t, json.Unmarshal(h.db.events[0], &started))
+	assert.Equal(t, "claude-sonnet-5-5", started.Model, "the setting's ask model")
+}
+
+// A pick the setting no longer offers (an owner changed it after the
+// message was sent) fails the turn for good, saying so, before any call.
+func TestATurnWhosePickIsGoneFails(t *testing.T) {
+	for _, turn := range []*model.FoundryAgentTurn{
+		{Model: "gpt-6.1-sol"},
+		{Model: "claude-opus-5-5", Effort: model.FoundryAgentEffortMedium},
+	} {
+		h := newHarness(t, say("never"))
+		m := message("Go")
+		m.Model, m.Effort = turn.Model, turn.Effort
+		h.runner.AI = fixedAI{}
+		if turn.Effort != model.FoundryAgentEffortDefault {
+			// A probe that found the ask model refuses the knob offers no effort.
+			h.runner.AI = refusingKnob{}
+		}
+		_, err := h.runner.Run(context.Background(), m)
+		var f *Failure
+		require.ErrorAs(t, err, &f)
+		assert.True(t, f.Permanent)
+		assert.ErrorIs(t, f, llm.ErrNotOffered)
+		assert.Contains(t, f.Message, turn.Model)
+		assert.Empty(t, h.model.requests)
+	}
+}
+
+// refusingKnob resolves to Claude whose probe found the ask model refuses
+// the reasoning knob.
+type refusingKnob struct{}
+
+func (refusingKnob) Resolve(context.Context, string) (ai.Resolved, error) {
+	r, err := fixedAI{}.Resolve(context.Background(), "")
+	r.Report.Checks = []ai.ProbeCheck{{Role: "ask", Passed: true, Reasoning: false}}
+	return r, err
 }

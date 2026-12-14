@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/openai/openai-go/v3/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -85,7 +87,7 @@ func TestAnthropicStreamsBlocksUsageAndStop(t *testing.T) {
 		sse(w)
 	}))
 	defer server.Close()
-	m := newAnthropic("sk-ws", "claude-sonnet-5-5", 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
+	m := newAnthropic("sk-ws", "claude-sonnet-5-5", anthropic.OutputConfigEffortLow, 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
 	chunks, err := collect(t, m, Request{
 		System: "You are the Assistant.", MaxOutput: 1000,
 		Tools: []Tool{{Name: "helix_foundry_list_ontologies", Description: "List them.",
@@ -108,8 +110,11 @@ func TestAnthropicStreamsBlocksUsageAndStop(t *testing.T) {
 		Stop{Reason: StopToolUse},
 	}, chunks)
 
-	// The prefix is cached, the tool's schema sent whole but for $schema, and
-	// another model's reasoning dropped.
+	// The prefix is cached, the tool's schema sent whole but for $schema,
+	// Claude thinks adaptively at the effort, and another model's reasoning
+	// is dropped.
+	assert.Equal(t, map[string]any{"type": "adaptive"}, body["thinking"])
+	assert.Equal(t, map[string]any{"effort": "low"}, body["output_config"])
 	system := body["system"].([]any)[0].(map[string]any)
 	assert.Equal(t, "ephemeral", system["cache_control"].(map[string]any)["type"])
 	assert.NotNil(t, body["cache_control"])
@@ -131,7 +136,7 @@ func TestAnthropicErrorsSayWhetherToRetry(t *testing.T) {
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"x","message":"no"}}`))
 		}))
-		m := newAnthropic("sk-SECRET-KEY", "claude-sonnet-5-5", 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
+		m := newAnthropic("sk-SECRET-KEY", "claude-sonnet-5-5", "", 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
 		_, err := collect(t, m, Request{System: "s", MaxOutput: 10, Messages: []Message{{Role: User, Content: []Block{Text{Text: "hi"}}}}})
 		var e *Error
 		require.True(t, errors.As(err, &e), "%d: %v", status, err)
@@ -167,7 +172,7 @@ func TestAnthropicBrokenStreamReportsItsUsage(t *testing.T) {
 				writeSSE(w, append([]string{started}, tail...)...)
 			}))
 			defer server.Close()
-			m := newAnthropic("sk", "claude-sonnet-5-5", 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
+			m := newAnthropic("sk", "claude-sonnet-5-5", "", 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
 			chunks, err := collect(t, m, Request{System: "s", MaxOutput: 10, Messages: []Message{{Role: User, Content: []Block{Text{Text: "hi"}}}}})
 			assert.Equal(t, []Chunk{Usage{In: 90000, Out: 1, CacheWrite: 5000}}, withoutDeltas(chunks), "nothing but what it used")
 			var e *Error
@@ -189,7 +194,7 @@ func TestAnthropicToolCallCutAtMaxTokens(t *testing.T) {
 			`{"type":"message_stop"}`)
 	}))
 	defer server.Close()
-	m := newAnthropic("sk", "claude-sonnet-5-5", 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
+	m := newAnthropic("sk", "claude-sonnet-5-5", "", 0, local, option.WithBaseURL(server.URL), option.WithMaxRetries(0))
 	chunks, err := collect(t, m, Request{System: "s", MaxOutput: 10, Messages: []Message{{Role: User, Content: []Block{Text{Text: "hi"}}}}})
 	require.NoError(t, err)
 	require.Len(t, chunks, 3)
@@ -229,15 +234,15 @@ func TestNewBindsEveryKind(t *testing.T) {
 		{ai.Bedrock{Region: "us-east-1"}, ai.Roles{Ask: ai.Model{Name: "global.anthropic.claude-sonnet-5-5", Price: ai.PriceTable{}}}, &converseModel{}},
 		{ai.Cohere{}, ai.Roles{Ask: ai.Model{Name: "command-a-03-2025", Price: ai.PriceRates{Input: 2500, Output: 10000}}}, &chatModel{}},
 	} {
-		b, err := New(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: c.models}, Key: ontologyagent.NewModelKey("k")}, catalog)
+		b, err := New(ai.Resolved{Settings: ai.Settings{Provider: c.provider, Models: c.models}, Key: ontologyagent.NewModelKey("k")}, catalog, Pick{})
 		require.NoError(t, err, "%T", c.provider)
 		assert.IsType(t, c.want, b.Model, "%T", c.provider)
 	}
-	_, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: "claude-unknown", Price: ai.PriceTable{}}}}}, catalog)
+	_, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: "claude-unknown", Price: ai.PriceTable{}}}}}, catalog, Pick{})
 	assert.Error(t, err, "an unpriced model is refused")
-	_, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.Compatible{BaseURL: "https://x/v1", API: "grpc", MaxCallsInFlight: 1}, Models: free}}, catalog)
+	_, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.Compatible{BaseURL: "https://x/v1", API: "grpc", MaxCallsInFlight: 1}, Models: free}}, catalog, Pick{})
 	assert.Error(t, err, "an API no wire speaks")
-	_, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.AzureOpenAI{Endpoint: "https://example.com"}, Models: free}}, catalog)
+	_, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.AzureOpenAI{Endpoint: "https://example.com"}, Models: free}}, catalog, Pick{})
 	assert.Error(t, err, "an endpoint that isn't Azure's")
 }
 
@@ -249,10 +254,10 @@ func TestNewSendsCohereNoReasoning(t *testing.T) {
 	require.NoError(t, err)
 	model := ai.Model{Name: "command-a-reasoning-08-2025", Price: ai.PriceRates{Input: 2500, Output: 10000}}
 	b, err := New(ai.Resolved{Settings: ai.Settings{Provider: ai.Cohere{}, Models: ai.Roles{Draft: model, Ask: model, Extract: model, Verify: model}},
-		Report: ai.ProbeReport{Checks: []ai.ProbeCheck{{Role: "ask", Passed: true, Reasoning: true}}}}, catalog)
+		Report: ai.ProbeReport{Checks: []ai.ProbeCheck{{Role: "ask", Passed: true, Reasoning: true}}}}, catalog, Pick{})
 	require.NoError(t, err)
 	chat := b.Model.(*chatModel)
-	assert.False(t, chat.reasoning)
+	assert.Empty(t, chat.effort)
 	assert.Nil(t, chat.calls, "a cloud API, bounded by no gate")
 	params, err := chat.params(Request{MaxOutput: 1000})
 	require.NoError(t, err)
@@ -267,14 +272,14 @@ func TestNewSetsOllamasWindow(t *testing.T) {
 	model := ai.Model{Name: "qwen3", Price: ai.PriceFree{}}
 	settings := ai.Settings{Provider: ai.Ollama{BaseURL: "http://127.0.0.1:11434", ContextTokens: 131072},
 		Models: ai.Roles{Draft: model, Ask: model, Extract: model, Verify: model}}
-	b, err := New(ai.Resolved{Settings: settings}, catalog)
+	b, err := New(ai.Resolved{Settings: settings}, catalog, Pick{})
 	require.NoError(t, err)
 	assert.Equal(t, 131072, b.Window)
 	assert.Equal(t, 131072, b.Model.(*ollamaModel).window)
-	b, err = New(ai.Resolved{Settings: settings, Report: ai.ProbeReport{Ollama: &ai.OllamaReport{ContextLength: 65536}}}, catalog)
+	b, err = New(ai.Resolved{Settings: settings, Report: ai.ProbeReport{Ollama: &ai.OllamaReport{ContextLength: 65536}}}, catalog, Pick{})
 	require.NoError(t, err)
 	assert.Equal(t, 65536, b.Window, "the model's own window caps the owner's")
-	b, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}}}}}, catalog)
+	b, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{Ask: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}}}}}, catalog, Pick{})
 	require.NoError(t, err)
 	assert.Zero(t, b.Window, "a provider that says nothing of one")
 }
@@ -290,12 +295,12 @@ func TestNewForBindsTheRolesModel(t *testing.T) {
 	b, err := NewFor(r, catalog, ai.RoleExtract)
 	require.NoError(t, err)
 	assert.Equal(t, "cheap", b.Model.(*responsesModel).model)
-	assert.False(t, b.Model.(*responsesModel).reasoning, "short structured work runs without reasoning")
+	assert.Empty(t, b.Model.(*responsesModel).effort, "short structured work runs without reasoning")
 	assert.Equal(t, Pricer{Input: 100, Output: 400, CacheRead: 100, CacheWrite: 125}, b.Pricer)
 	ask, err := NewFor(r, catalog, ai.RoleAsk)
 	require.NoError(t, err)
 	assert.Equal(t, "gpt-6.1-sol", ask.Model.(*responsesModel).model)
-	assert.True(t, ask.Model.(*responsesModel).reasoning)
+	assert.Equal(t, shared.ReasoningEffortLow, ask.Model.(*responsesModel).effort)
 	for _, role := range []ai.Role{ai.RoleDraft, ai.RoleVerify} {
 		_, err := NewFor(r, catalog, role)
 		require.NoError(t, err, role)
@@ -318,7 +323,7 @@ func TestHostedCallsRefusePrivateAddresses(t *testing.T) {
 	hits := 0
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
 	defer server.Close()
-	m := newChat(server.URL, "", "m", false, 0, guarded(ai.Rules{}), nil)
+	m := newChat(server.URL, "", "m", "", 0, guarded(ai.Rules{}), nil)
 	_, err := collect(t, m, Request{System: "s", MaxOutput: 10, Messages: []Message{{Role: User, Content: []Block{Text{Text: "hi"}}}}})
 	var e *Error
 	require.ErrorAs(t, err, &e)

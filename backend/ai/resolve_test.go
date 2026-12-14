@@ -143,6 +143,29 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
+	// Choice reads the setting and its probe as Resolve does, refusing as it
+	// does, but opens no key: a process without the keyring reads it.
+	t.Run("reads the choice without opening its key", func(t *testing.T) {
+		keys := keyring(t)
+		own := savedConfig(t, keys, "cfg-1", "ws-1", "sk-ant-own-0123456789", Settings{Provider: Anthropic{}, Models: claudeRoles(t)})
+		own.ProbeReport = json.RawMessage(`{"checks":[{"role":"ask","passed":true,"reasoning":false,"seconds":1.5}]}`)
+		r := &Resolver{DB: activeConfigs{"ws-1": own}, Deployment: hosted, Plans: pro}
+		got, err := r.Choice(ctx, "ws-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Source != SourceWorkspace || got.ConfigID != "cfg-1" || got.Key.Reveal() != "" || got.Report.Reasoning(RoleAsk) {
+			t.Fatalf("Choice() = %+v", got)
+		}
+		if def, err := r.Choice(ctx, "ws-2"); err != nil || def.Source != SourceDefault {
+			t.Fatalf("Choice() of the default = %+v, %v", def, err)
+		}
+		r.Plans = NewPlans(&onPlan{plan: freePlan})
+		if _, err := r.Choice(ctx, "ws-1"); !errors.Is(err, ErrProRequired) {
+			t.Fatalf("Choice() off Pro = %v, want ErrProRequired", err)
+		}
+	})
+
 	// A process without the keyring can't run a workspace's own provider,
 	// and says so as a retryable fault rather than a bad key.
 	t.Run("needs the keyring only for a workspace's key", func(t *testing.T) {

@@ -176,40 +176,15 @@ type Resolver struct {
 // Hosted, the owner's config runs only while the workspace is on a plan that
 // allows it (ErrProRequired), as saving it did.
 func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, error) {
-	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		def := r.Deployment.Current()
-		if def == nil {
-			return Resolved{}, ErrNotConfigured
-		}
-		return Resolved{Source: SourceDefault, Settings: def.Settings, Key: def.Key, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}, nil
-	case err != nil:
-		return Resolved{}, fmt.Errorf("read the workspace's AI setting: %w", err)
+	out, c, err := r.choice(ctx, workspaceID)
+	if err != nil || c == nil {
+		return out, err
 	}
-	if !r.Deployment.Local {
-		switch sold, err := r.Plans.Sold(ctx, workspaceID); {
-		case err != nil:
-			return Resolved{}, fmt.Errorf("read the workspace's Foundry plan: %w", err)
-		case !sold:
-			return Resolved{}, ErrProRequired
-		}
-	}
-	settings, err := DecodeSettings(c.Settings)
-	if err != nil {
-		return Resolved{}, fmt.Errorf("%w: %v", ErrSettingsUnreadable, err)
-	}
-	out := Resolved{Source: SourceWorkspace, Settings: settings, ConfigID: c.ID, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}
-	if len(c.ProbeReport) > 0 {
-		if err := json.Unmarshal(c.ProbeReport, &out.Report); err != nil {
-			return Resolved{}, fmt.Errorf("%w: probe report: %v", ErrSettingsUnreadable, err)
-		}
-	}
-	if settings.Provider.Kind().Key() == KeyRefused {
+	if out.Settings.Provider.Kind().Key() == KeyRefused {
 		return out, nil
 	}
 	switch {
-	case c.Secret == nil && settings.Provider.Kind().Key() == KeyOptional:
+	case c.Secret == nil && out.Settings.Provider.Kind().Key() == KeyOptional:
 		return out, nil
 	case c.Secret == nil:
 		return Resolved{}, ErrKeyUnreadable
@@ -220,6 +195,50 @@ func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, e
 		return Resolved{}, ErrKeyUnreadable
 	}
 	return out, nil
+}
+
+// Choice is ws's provider as Resolve finds it, refusing as it does, but
+// with no key opened (a workspace's Key is left empty): what a caller reads
+// of the setting before any call, such as the models Founder offers a
+// message (Key is the default's own, which needs no opening).
+func (r *Resolver) Choice(ctx context.Context, workspaceID string) (Resolved, error) {
+	out, _, err := r.choice(ctx, workspaceID)
+	return out, err
+}
+
+// choice is Choice, with the workspace's config Resolve opens the key of;
+// nil for the default.
+func (r *Resolver) choice(ctx context.Context, workspaceID string) (Resolved, *model.FoundryAIConfig, error) {
+	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		def := r.Deployment.Current()
+		if def == nil {
+			return Resolved{}, nil, ErrNotConfigured
+		}
+		return Resolved{Source: SourceDefault, Settings: def.Settings, Key: def.Key, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}, nil, nil
+	case err != nil:
+		return Resolved{}, nil, fmt.Errorf("read the workspace's AI setting: %w", err)
+	}
+	if !r.Deployment.Local {
+		switch sold, err := r.Plans.Sold(ctx, workspaceID); {
+		case err != nil:
+			return Resolved{}, nil, fmt.Errorf("read the workspace's Foundry plan: %w", err)
+		case !sold:
+			return Resolved{}, nil, ErrProRequired
+		}
+	}
+	settings, err := DecodeSettings(c.Settings)
+	if err != nil {
+		return Resolved{}, nil, fmt.Errorf("%w: %v", ErrSettingsUnreadable, err)
+	}
+	out := Resolved{Source: SourceWorkspace, Settings: settings, ConfigID: c.ID, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}
+	if len(c.ProbeReport) > 0 {
+		if err := json.Unmarshal(c.ProbeReport, &out.Report); err != nil {
+			return Resolved{}, nil, fmt.Errorf("%w: probe report: %v", ErrSettingsUnreadable, err)
+		}
+	}
+	return out, c, nil
 }
 
 // ResolveServed is Resolve for a call to an agent that calls providers

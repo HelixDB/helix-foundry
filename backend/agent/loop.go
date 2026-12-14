@@ -40,8 +40,6 @@ import (
 )
 
 const (
-	// maxOutput is the most one call may write.
-	maxOutput = llm.MaxOutput
 	// toolTimeout bounds one tool call; ask waits 25 s of it.
 	toolTimeout = 30 * time.Second
 	// maxResultBytes is the most of one tool's result the model reads, and
@@ -100,9 +98,18 @@ type Resolver interface {
 	Resolve(ctx context.Context, workspaceID string) (ai.Resolved, error)
 }
 
-// Models binds the model a turn calls (the workspace's ask model), its price
-// and its window; llm.New, or a test's.
-type Models func(r ai.Resolved, catalog *ai.Catalog) (llm.Binding, error)
+// Models binds the model a turn calls (its pick, else the workspace's ask
+// model), its price, its output room and its window; llm.New, or a test's.
+// A pick the setting doesn't offer is llm.ErrNotOffered.
+type Models func(r ai.Resolved, catalog *ai.Catalog, pick llm.Pick) (llm.Binding, error)
+
+// PickOf is the model and effort turn's person picked, as the model calls
+// take them: the zero Pick for none.
+func PickOf(turn *model.FoundryAgentTurn) llm.Pick {
+	return llm.Pick{Model: turn.Model, Effort: map[model.FoundryAgentEffort]llm.Effort{
+		model.FoundryAgentEffortLow: llm.EffortLow, model.FoundryAgentEffortMedium: llm.EffortMedium, model.FoundryAgentEffortHigh: llm.EffortHigh,
+	}[turn.Effort]}
+}
 
 // Runner runs the attempts of turns.
 type Runner struct {
@@ -419,9 +426,11 @@ type turnRun struct {
 	uses       *AutomationUses
 	model      llm.Model
 	pricer     llm.Pricer
-	client     *mcp.ClientSession
-	offered    map[string]*mcp.Tool
-	tools      []llm.Tool
+	// maxOutput is the most one call may write: the pick's effort's room.
+	maxOutput int
+	client    *mcp.ClientSession
+	offered   map[string]*mcp.Tool
+	tools     []llm.Tool
 	// fixedTokens is about what every call sends besides the transcript: the
 	// system prompt and the tools' definitions.
 	fixedTokens int
@@ -468,8 +477,13 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	if check := resolved.Report.Assistant; !check.Runs() {
 		return out, &Failure{Message: checkFailure(check, resolved.Label(), ask.Name), Permanent: true, Err: fmt.Errorf("the setting's tool check: %s", check)}
 	}
-	bound, err := r.Models(resolved, r.Catalog)
-	if err != nil {
+	bound, err := r.Models(resolved, r.Catalog, PickOf(turn))
+	switch {
+	case errors.Is(err, llm.ErrNotOffered):
+		// The setting changed since the message was sent.
+		return out, &Failure{Message: fmt.Sprintf("The workspace's AI setting no longer offers %s at the effort picked: pick another model and send again.",
+			cmp.Or(turn.Model, ask.Name)), Permanent: true, Err: err}
+	case err != nil:
 		return out, &Failure{Message: "Founder can't call the workspace's model; an owner can check Settings › AI models.", Permanent: true, Err: err}
 	}
 	sink := &actionSink{db: r.DB, keys: r.Keys, turn: turn, workerID: r.WorkerID, maxPending: r.Cfg.MaxPendingActions, sessions: r.Sessions,
@@ -518,8 +532,8 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	sink.reach = reach
 	// A card is drawn as its person reads the workspace.
 	sink.cards = SessionCards(r.DB, r.Databases, session, turn.WorkspaceID)
-	t := &turnRun{r: r, turn: turn, session: session, reach: reach, automation: step, model: bound.Model, pricer: bound.Pricer, started: r.Now(), out: out,
-		asked: turn.Asked != nil}
+	t := &turnRun{r: r, turn: turn, session: session, reach: reach, automation: step, model: bound.Model, pricer: bound.Pricer, maxOutput: bound.MaxOutput,
+		started: r.Now(), out: out, asked: turn.Asked != nil}
 	if step != nil {
 		t.uses = NewAutomationUses(r.DB, step.run, step.name, step.spec)
 	}
@@ -557,7 +571,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 		// Estimates count four bytes a token, which JSON beats: three
 		// quarters of the window's room holds a transcript of three. A
 		// server that loads the window cuts what passes it without a word.
-		room := (bound.Window-maxOutput)*3/4 - t.fixedTokens
+		room := (bound.Window-t.maxOutput)*3/4 - t.fixedTokens
 		if room < minContextTokens {
 			return out, &Failure{Message: fmt.Sprintf("The model's context window, %d tokens, is too small for Founder. An owner can choose a larger one in Settings › AI models.", bound.Window),
 				Permanent: true, Err: fmt.Errorf("window %d leaves %d tokens", bound.Window, room)}
@@ -566,7 +580,7 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	}
 	// One order every call, so the cached prefix holds.
 	slices.SortFunc(t.tools, func(a, b llm.Tool) int { return strings.Compare(a.Name, b.Name) })
-	if err := t.event(ctx, Started{Model: ask.Name, Attempt: turn.Attempts}); err != nil {
+	if err := t.event(ctx, Started{Model: cmp.Or(turn.Model, ask.Name), Attempt: turn.Attempts}); err != nil {
 		return out, err
 	}
 	if !slices.ContainsFunc(all, func(e entry) bool { return e.turnID == turn.ID }) {
@@ -775,7 +789,7 @@ func (t *turnRun) loop(ctx context.Context) error {
 			return t.finish(ctx, StopSteps)
 		case t.outOfTime():
 			return t.finish(ctx, StopWallTime)
-		case spent+t.pricer.Micros(llm.Usage{In: int64(in), Out: maxOutput}) > t.turn.MaxUSDMicros:
+		case spent+t.pricer.Micros(llm.Usage{In: int64(in), Out: int64(t.maxOutput)}) > t.turn.MaxUSDMicros:
 			return t.finish(ctx, StopBudget)
 		}
 		answer, stop, dropped, streamed, err := t.call(ctx, messages)
@@ -830,7 +844,7 @@ func (t *turnRun) call(ctx context.Context, messages []llm.Message) (llm.Message
 	t.out.Steps++
 	var live strings.Builder
 	shown := t.r.Now()
-	for chunk, err := range t.model.Stream(ctx, llm.Request{System: t.system(), Messages: messages, Tools: t.tools, MaxOutput: maxOutput}) {
+	for chunk, err := range t.model.Stream(ctx, llm.Request{System: t.system(), Messages: messages, Tools: t.tools, MaxOutput: t.maxOutput}) {
 		if err != nil {
 			var refused *llm.Error
 			if errors.As(err, &refused) && !refused.Retryable() {

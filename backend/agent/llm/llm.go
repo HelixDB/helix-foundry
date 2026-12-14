@@ -27,6 +27,7 @@
 package llm
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -37,6 +38,9 @@ import (
 	"iter"
 	"net/http"
 	"sync"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/openai/openai-go/v3/shared"
 
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/connector"
@@ -184,25 +188,37 @@ func (e *Error) Unwrap() error { return e.Err }
 // Retryable reports a refusal a later attempt may pass.
 func (e *Error) Retryable() bool { return e.Kind == ErrRateLimited || e.Kind == ErrUnavailable }
 
-// Binding is the model a turn calls: how to call it, its price, and its
-// context window in tokens (0 where the provider says nothing of one, so
-// the Assistant's own cap applies).
+// Binding is the model a turn calls: how to call it, its price, the most
+// one of its calls may write (MaxOutput: an Effort's, at most its catalog
+// row's), and its context window in tokens (0 where the provider says
+// nothing of one, so the Assistant's own cap applies).
 type Binding struct {
-	Model  Model
-	Pricer Pricer
-	Window int
+	Model     Model
+	Pricer    Pricer
+	MaxOutput int
+	Window    int
 }
 
-// New is r's ask model, the one the Assistant runs on, bound to r's
-// provider.
-func New(r ai.Resolved, catalog *ai.Catalog) (Binding, error) { return NewFor(r, catalog, ai.RoleAsk) }
+// New is the model a Founder turn runs on: pick's, as Offered checks it
+// (ErrNotOffered for one the setting doesn't offer), or with no pick r's
+// ask model. Its reasoning knob is sent unless the setting's probe found
+// the ask model refuses it: at the picked effort, or with none picked at
+// the wire's default (none for Claude, low for the OpenAI wires).
+func New(r ai.Resolved, catalog *ai.Catalog, pick Pick) (Binding, error) {
+	offer, err := Offered(r, catalog, pick)
+	if err != nil {
+		return Binding{}, err
+	}
+	// Ollama's window is the owner's for every model, or what its probe
+	// read when the setting runs one model, which is then the offer's.
+	return bind(r, catalog, offer.Model, reasons(r), pick.Effort, int(r.Ask().Ask.ContextTokens))
+}
 
-// NewFor is r's model for role, bound to r's provider: an exhaustive switch
-// over the kinds, so a kind added to ai fails to build here until it is
-// called. The ask model is sent its reasoning knob unless the setting's
-// probe found the model refuses it; any other role's runs with reasoning
-// off, as titles do: short structured work. Ollama loads the model in the
-// role's window.
+// NewFor is r's model for role, bound to r's provider: the ask model is sent
+// its reasoning knob at the wire's default effort unless the setting's probe
+// found the model refuses it; any other role's runs with reasoning off, as
+// titles do: short structured work. Ollama loads the model in the role's
+// window.
 func NewFor(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (Binding, error) {
 	var spec ontologyagent.ModelSpec
 	switch role {
@@ -223,40 +239,65 @@ func NewFor(r ai.Resolved, catalog *ai.Catalog, role ai.Role) (Binding, error) {
 			m = rm.Model
 		}
 	}
-	pricer, err := NewPricer(catalog, r.Settings.Provider.Kind(), m)
+	return bind(r, catalog, m, role == ai.RoleAsk && reasons(r), EffortDefault, int(spec.ContextTokens))
+}
+
+// reasons reports whether r's ask model is sent its reasoning knob: its
+// kind has one, and the setting's probe didn't find the model refuses it.
+func reasons(r ai.Resolved) bool {
+	return r.Report.Reasoning(ai.RoleAsk) && r.Settings.Provider.Kind().Reasons()
+}
+
+// bind is m on r's provider, priced, reasoning at effort where reasoning
+// allows it (the OpenAI wires at low with none picked), and on Ollama
+// loaded in window: an exhaustive switch over the kinds, so a kind added
+// to ai fails to build here until it is called.
+func bind(r ai.Resolved, catalog *ai.Catalog, m ai.Model, reasoning bool, effort Effort, window int) (Binding, error) {
+	kind := r.Settings.Provider.Kind()
+	pricer, err := NewPricer(catalog, kind, m)
 	if err != nil {
 		return Binding{}, err
 	}
+	out := Binding{Pricer: pricer, MaxOutput: effort.MaxOutput()}
+	if row, ok := rowOf(catalog, kind, m); ok && row.MaxOutput > 0 {
+		out.MaxOutput = min(out.MaxOutput, row.MaxOutput)
+	}
+	// The OpenAI wires' knob, as the engine sends it: the effort picked,
+	// else low. Claude thinks only at an effort picked.
+	var openAIEffort shared.ReasoningEffort
+	var claudeEffort anthropic.OutputConfigEffort
+	if reasoning {
+		openAIEffort, claudeEffort = shared.ReasoningEffort(cmp.Or(effort.String(), EffortLow.String())), anthropic.OutputConfigEffort(effort.String())
+	}
 	key, client := r.Key.Reveal(), guarded(r.Rules)
-	reasoning := role == ai.RoleAsk && r.Report.Reasoning(ai.RoleAsk) && r.Settings.Provider.Kind().Reasons()
-	out := Binding{Pricer: pricer}
 	switch p := r.Settings.Provider.(type) {
 	case ai.Anthropic:
-		out.Model = newAnthropic(key, m.Name, r.CallTimeout, client)
+		out.Model = newAnthropic(key, m.Name, claudeEffort, r.CallTimeout, client)
 	case ai.OpenAI:
-		out.Model = newResponses(responsesOpenAI, openAIBaseURL, key, m.Name, reasoning, r.CallTimeout, client, nil)
+		out.Model = newResponses(responsesOpenAI, openAIBaseURL, key, m.Name, openAIEffort, r.CallTimeout, client, nil)
 	case ai.AzureOpenAI:
 		endpoint, err := ai.AzureEndpoint(p.Endpoint)
 		if err != nil {
 			return Binding{}, err
 		}
-		out.Model = newResponses(responsesAzure, endpoint, key, m.Name, reasoning, r.CallTimeout, client, nil)
+		out.Model = newResponses(responsesAzure, endpoint, key, m.Name, openAIEffort, r.CallTimeout, client, nil)
 	case ai.Compatible:
 		calls := gateOf(r.ConfigID, p.BaseURL, int(p.MaxCallsInFlight))
 		switch p.API {
 		case ai.CompatChatCompletions:
-			out.Model = newChat(p.BaseURL, key, m.Name, reasoning, r.CallTimeout, client, calls)
+			out.Model = newChat(p.BaseURL, key, m.Name, openAIEffort, r.CallTimeout, client, calls)
 		case ai.CompatResponses:
-			out.Model = newResponses(responsesCompatible, p.BaseURL, key, m.Name, reasoning, r.CallTimeout, client, calls)
+			out.Model = newResponses(responsesCompatible, p.BaseURL, key, m.Name, openAIEffort, r.CallTimeout, client, calls)
 		default:
 			return Binding{}, fmt.Errorf("llm: unknown API %q of an OpenAI-compatible server", p.API)
 		}
 	case ai.Cohere:
-		out.Model = newChat(ai.CohereBaseURL, key, m.Name, reasoning, r.CallTimeout, client, nil)
+		// Cohere never reasons (ai.Kind.Reasons): its knob is always none.
+		out.Model = newChat(ai.CohereBaseURL, key, m.Name, openAIEffort, r.CallTimeout, client, nil)
 	case ai.Ollama:
 		// The window the engine loads the model with: the owner's, at most
 		// what the probe read of the model.
-		out.Window = int(spec.ContextTokens)
+		out.Window = window
 		out.Model = newOllama(p.BaseURL, m.Name, out.Window, r.CallTimeout, client, gateOf(r.ConfigID, p.BaseURL, 1))
 	case ai.Bedrock:
 		out.Model = newConverse(converseURL(p.Region, p.FIPS), key, m.Name, r.CallTimeout, client)

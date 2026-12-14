@@ -1,0 +1,191 @@
+package llm
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/openai/openai-go/v3/shared"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+)
+
+// offered is offers by name, each with its efforts and whether it is the default.
+func offered(offers []Offer) []string {
+	out := make([]string, 0, len(offers))
+	for _, o := range offers {
+		out = append(out, fmt.Sprintf("%s %v %v", o.Model.Name, o.Efforts, o.Default))
+	}
+	return out
+}
+
+func every(m ai.Model) ai.Roles { return ai.Roles{Draft: m, Ask: m, Extract: m, Verify: m} }
+
+func ExampleEffort_MaxOutput() {
+	for _, e := range []Effort{EffortDefault, EffortLow, EffortMedium, EffortHigh} {
+		fmt.Printf("%q %d\n", e.String(), e.MaxOutput())
+	}
+	// Output:
+	// "" 8192
+	// "low" 16384
+	// "medium" 32768
+	// "high" 65536
+}
+
+// Claude, OpenAI and Bedrock offer the setting's models, the ask model first
+// and default, then the catalog's other rows of the kind; the kinds whose
+// owner names every model offer only the setting's. Efforts go only to a
+// model whose row reasons, on a wire that takes one, while the probe let
+// the knob through.
+func TestOffers(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	claude := ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: ai.Roles{
+		Draft: ai.Model{Name: "claude-opus-5-5", Price: ai.PriceTable{}}, Ask: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}},
+		Extract: ai.Model{Name: "claude-haiku-5-5", Price: ai.PriceTable{}}, Verify: ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}},
+	}}}
+	all := fmt.Sprint(efforts)
+	assert.Equal(t, []string{
+		"claude-sonnet-5-5 " + all + " true", "claude-opus-5-5 " + all + " false", "claude-haiku-5-5 " + all + " false",
+		"claude-opus-5 " + all + " false", "claude-opus-4-8 " + all + " false",
+	}, offered(Offers(claude, catalog)), "the ask model first, the setting's next, the rest in the table's order, once each")
+
+	// A probe that found the ask model refuses the knob offers no effort.
+	refused := claude
+	refused.Report = ai.ProbeReport{Checks: []ai.ProbeCheck{{Role: "ask", Passed: true, Reasoning: false}}}
+	for _, o := range Offers(refused, catalog) {
+		assert.Empty(t, o.Efforts, o.Model.Name)
+	}
+
+	openai := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: every(ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}})}}
+	assert.Len(t, Offers(openai, catalog), 4, "every OpenAI row, the setting's once")
+
+	// Azure's deployments are the owner's: priced as a reasoning row, they
+	// take an effort; at rates, they take none; and no catalog row is added.
+	azure := ai.Resolved{Settings: ai.Settings{Provider: ai.AzureOpenAI{Endpoint: "https://acme.openai.azure.com"}, Models: ai.Roles{
+		Draft: ai.Model{Name: "sol", Price: ai.PriceTableAs{Model: "gpt-6.1-sol"}}, Ask: ai.Model{Name: "sol", Price: ai.PriceTableAs{Model: "gpt-6.1-sol"}},
+		Extract: ai.Model{Name: "cheap", Price: ai.PriceRates{Input: 1, Output: 2}}, Verify: ai.Model{Name: "sol", Price: ai.PriceTableAs{Model: "gpt-6.1-sol"}},
+	}}}
+	assert.Equal(t, []string{"sol " + all + " true", "cheap [] false"}, offered(Offers(azure, catalog)))
+
+	// Bedrock offers rows under the ask model's profile only, and no effort:
+	// Converse takes none here.
+	bedrock := ai.Resolved{Settings: ai.Settings{Provider: ai.Bedrock{Region: "us-east-1"},
+		Models: every(ai.Model{Name: "global.anthropic.claude-sonnet-5-5", Price: ai.PriceTable{}})}}
+	for _, o := range Offers(bedrock, catalog) {
+		assert.Equal(t, "global.", ai.BedrockProfile(o.Model.Name), o.Model.Name)
+		assert.Empty(t, o.Efforts, o.Model.Name)
+	}
+	assert.Len(t, Offers(bedrock, catalog), 6, "the global profiles' rows")
+	regional := bedrock
+	regional.Settings.Models = every(ai.Model{Name: "anthropic.claude-sonnet-5-5", Price: ai.PriceTable{}})
+	for _, o := range Offers(regional, catalog) {
+		assert.Empty(t, ai.BedrockProfile(o.Model.Name), "a region's setting stays in its region: %s", o.Model.Name)
+	}
+
+	for _, settings := range []ai.Settings{
+		{Provider: ai.Compatible{BaseURL: "https://llm.example.com/v1", API: ai.CompatResponses, MaxCallsInFlight: 4}, Models: every(ai.Model{Name: "m", Price: ai.PriceFree{}})},
+		{Provider: ai.Ollama{BaseURL: "http://127.0.0.1:11434", ContextTokens: 65536}, Models: every(ai.Model{Name: "qwen3", Price: ai.PriceFree{}})},
+		{Provider: ai.Cohere{}, Models: every(ai.Model{Name: "command-a", Price: ai.PriceRates{Input: 1, Output: 2}})},
+	} {
+		got := Offers(ai.Resolved{Settings: settings}, catalog)
+		require.Len(t, got, 1, "%T", settings.Provider)
+		assert.True(t, got[0].Default)
+		assert.Empty(t, got[0].Efforts, "%T: no catalog row that reasons", settings.Provider)
+	}
+}
+
+// A pick is the setting's offer, or refused: a model it doesn't list, an
+// effort the model doesn't take.
+func TestOffered(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	r := ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: every(ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}})}}
+	o, err := Offered(r, catalog, Pick{})
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", o.Model.Name, "no pick is the ask model")
+	o, err = Offered(r, catalog, Pick{Model: "claude-opus-5-5", Effort: EffortHigh})
+	require.NoError(t, err)
+	assert.Equal(t, ai.Model{Name: "claude-opus-5-5", Price: ai.PriceTable{}}, o.Model)
+	_, err = Offered(r, catalog, Pick{Model: "gpt-6.1-sol"})
+	assert.ErrorIs(t, err, ErrNotOffered, "another kind's model")
+	_, err = Offered(r, catalog, Pick{Effort: Effort(9)})
+	assert.ErrorIs(t, err, ErrNotOffered, "an effort no model takes")
+	free := ai.Resolved{Settings: ai.Settings{Provider: ai.Compatible{BaseURL: "https://llm.example.com/v1", API: ai.CompatChatCompletions,
+		MaxCallsInFlight: 1}, Models: every(ai.Model{Name: "m", Price: ai.PriceFree{}})}}
+	_, err = Offered(free, catalog, Pick{Effort: EffortLow})
+	assert.ErrorIs(t, err, ErrNotOffered, "a model with no row that reasons takes no effort")
+	_, err = New(r, catalog, Pick{Model: "claude-unknown"})
+	assert.ErrorIs(t, err, ErrNotOffered, "New refuses as Offered does")
+}
+
+// A pick reaches the wire: Claude thinks adaptively at the effort picked,
+// and not at all without one; the OpenAI wires reason at the effort picked,
+// else low; the output room grows with the effort, within the row's limit.
+func TestNewSendsThePick(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	key := ontologyagent.NewModelKey("k")
+	claude := ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: every(ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}})}, Key: key}
+
+	plain, err := New(claude, catalog, Pick{})
+	require.NoError(t, err)
+	assert.Equal(t, 8192, plain.MaxOutput)
+	params, err := plain.Model.(*anthropicModel).params(Request{MaxOutput: plain.MaxOutput, Messages: []Message{{Role: Assistant, Content: []Block{
+		Reasoning{Writer: plain.Model.(*anthropicModel).writer, Signature: "s", Text: "thought"}, Text{Text: "hi"}}}}})
+	require.NoError(t, err)
+	assert.Nil(t, params.Thinking.OfAdaptive, "no pick: Claude doesn't think")
+	assert.Empty(t, params.OutputConfig.Effort)
+	require.Len(t, params.Messages, 1)
+	assert.Len(t, params.Messages[0].Content, 1, "thinking isn't sent back to a call that doesn't think")
+
+	high, err := New(claude, catalog, Pick{Model: "claude-opus-5-5", Effort: EffortHigh})
+	require.NoError(t, err)
+	m := high.Model.(*anthropicModel)
+	assert.Equal(t, "claude-opus-5-5", m.model)
+	assert.Equal(t, 65536, high.MaxOutput)
+	assert.Equal(t, Pricer{Input: 4000, Output: 20000, CacheRead: 200, CacheWrite: 5000}, high.Pricer, "priced by the picked model's row")
+	params, err = m.params(Request{MaxOutput: high.MaxOutput, Messages: []Message{{Role: Assistant, Content: []Block{
+		Reasoning{Writer: m.writer, Signature: "s", Text: "thought"}, Reasoning{Writer: "anthropic:other", Signature: "s", Text: "theirs"}, Text{Text: "hi"}}}}})
+	require.NoError(t, err)
+	assert.NotNil(t, params.Thinking.OfAdaptive)
+	assert.Equal(t, anthropic.OutputConfigEffortHigh, params.OutputConfig.Effort)
+	assert.EqualValues(t, 65536, params.MaxTokens)
+	assert.Len(t, params.Messages[0].Content, 2, "its own thinking goes back, another model's doesn't")
+
+	openai := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: every(ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}})}, Key: key}
+	for pick, want := range map[Effort]shared.ReasoningEffort{
+		EffortDefault: shared.ReasoningEffortLow, EffortLow: shared.ReasoningEffortLow, EffortMedium: shared.ReasoningEffortMedium,
+		EffortHigh: shared.ReasoningEffortHigh,
+	} {
+		b, err := New(openai, catalog, Pick{Effort: pick})
+		require.NoError(t, err)
+		rm := b.Model.(*responsesModel)
+		assert.Equal(t, want, rm.effort, pick.String())
+		p, err := rm.params(Request{MaxOutput: b.MaxOutput})
+		require.NoError(t, err)
+		assert.Equal(t, want, p.Reasoning.Effort)
+	}
+	refused := openai
+	refused.Report = ai.ProbeReport{Checks: []ai.ProbeCheck{{Role: "ask", Passed: true, Reasoning: false}}}
+	b, err := New(refused, catalog, Pick{})
+	require.NoError(t, err)
+	assert.Empty(t, b.Model.(*responsesModel).effort, "a model that refused the knob is sent none")
+
+	// A row that writes less than the effort's room bounds it.
+	small, err := ai.ParseCatalog([]byte(`{"models":[{"kind":"openai","model":"gpt-small","output":1,"reasoning":true,"max_output":20000}]}`))
+	require.NoError(t, err)
+	b, err = New(ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: every(ai.Model{Name: "gpt-small", Price: ai.PriceTable{}})}, Key: key},
+		small, Pick{Effort: EffortHigh})
+	require.NoError(t, err)
+	assert.Equal(t, 20000, b.MaxOutput)
+
+	chat := ai.Resolved{Settings: ai.Settings{Provider: ai.Compatible{BaseURL: "https://llm.example.com/v1", API: ai.CompatChatCompletions, MaxCallsInFlight: 1},
+		Models: every(ai.Model{Name: "m", Price: ai.PriceFree{}})}}
+	b, err = New(chat, catalog, Pick{})
+	require.NoError(t, err)
+	assert.Equal(t, shared.ReasoningEffortLow, b.Model.(*chatModel).effort, "a custom server reasons low, as before picks")
+}
