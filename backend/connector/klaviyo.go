@@ -79,6 +79,8 @@ var (
 	klaviyoFirstDay = time.Date(2012, 1, 1, 0, 0, 0, 0, time.UTC)
 	// klaviyoSegmentDataFrom is the first day Klaviyo keeps segment reports of.
 	klaviyoSegmentDataFrom = time.Date(2023, 6, 1, 0, 0, 0, 0, time.UTC)
+	// klaviyoNow is the clock a read dates its days and reports by. Tests set it.
+	klaviyoNow = time.Now
 )
 
 // klaviyoPageCap bounds every page a read asks for below Klaviyo's own
@@ -384,7 +386,7 @@ func (k *klaviyoKind) Prepare(src Source) (json.RawMessage, error) {
 	if err := decoder.Decode(&s); err != nil {
 		return nil, invalid("this connector takes only its key, a history start, its event metrics, segments and conversion metric, and whether to read predictive analytics")
 	}
-	today := time.Now().UTC().Truncate(24 * time.Hour)
+	today := klaviyoNow().UTC().Truncate(24 * time.Hour)
 	s.HistoryStart = strings.TrimSpace(s.HistoryStart)
 	if s.HistoryStart == "" {
 		s.HistoryStart = today.AddDate(-2, 0, 0).Format(time.DateOnly)
@@ -433,7 +435,7 @@ func klaviyoSettingsOf(raw json.RawMessage) (KlaviyoSettings, error) {
 		return s, invalid("the Klaviyo settings are not valid")
 	}
 	if s.HistoryStart == "" {
-		s.HistoryStart = time.Now().UTC().AddDate(-2, 0, 0).Format(time.DateOnly)
+		s.HistoryStart = klaviyoNow().UTC().AddDate(-2, 0, 0).Format(time.DateOnly)
 	}
 	if _, err := time.Parse(time.DateOnly, s.HistoryStart); err != nil {
 		return s, invalid("the history start must be a date from 2012-01-01 to today, like 2022-06-01")
@@ -658,7 +660,7 @@ func (k *klaviyoKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 		return table, invalid("Klaviyo has no table %q", table.Name)
 	}
 	c := k.client(src)
-	r := klaviyoRead{c: c, s: s, now: time.Now().UTC(), write: map[string]func(map[string]any) error{table.Name: w.Write}}
+	r := klaviyoRead{c: c, s: s, now: klaviyoNow().UTC(), write: map[string]func(map[string]any) error{table.Name: w.Write}}
 	return table, r.full(ctx, table.Name)
 }
 
@@ -1533,7 +1535,7 @@ func (c *klaviyoClient) allProfiles(ctx context.Context, s KlaviyoSettings, writ
 		defer mu.Unlock()
 		return write(row)
 	}
-	ranges := klaviyoSplit(from.UTC().Truncate(time.Second), time.Now().UTC().Add(time.Minute), klaviyoProfileRanges)
+	ranges := klaviyoSplit(from.UTC().Truncate(time.Second), klaviyoNow().UTC().Add(time.Minute), klaviyoProfileRanges)
 	g, gctx := errgroup.WithContext(ctx)
 	for i, span := range ranges {
 		var filters []string

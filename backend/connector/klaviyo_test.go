@@ -730,6 +730,7 @@ func TestKlaviyoSync(t *testing.T) {
 				return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": dates,
 					"data": []any{map[string]any{"dimensions": []any{}, "measurements": map[string]any{"count": counts, "sum_value": counts, "unique": counts}}}}}}
 			}
+			klaviyoPin(t, time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC))
 			rows, err := klaviyoSync(t, f, settings, "metric_daily")
 			if err != nil {
 				t.Fatal(err)
@@ -765,6 +766,7 @@ func TestKlaviyoSync(t *testing.T) {
 			}
 			return map[string]any{"data": map[string]any{"attributes": map[string]any{"results": results}}}
 		}
+		klaviyoPin(t, time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC))
 		rows, err := klaviyoSync(t, f, settings, "campaign_message_stats")
 		if err != nil {
 			t.Fatal(err)
@@ -778,7 +780,7 @@ func TestKlaviyoSync(t *testing.T) {
 		posts := f.posts["/api/campaign-values-reports"]
 		if len(posts) != 2 || posts[0]["filter"] != `contains-any(campaign_message_id,["M1","M2"])` ||
 			fmt.Sprint(posts[0]["timeframe"]) != "map[end:2026-02-27T00:00:00 start:2025-02-28T00:00:00]" ||
-			fmt.Sprint(posts[1]["timeframe"]) != "map[end:"+time.Now().UTC().AddDate(0, 0, 2).Format(time.DateOnly)+"T00:00:00 start:2026-02-28T00:00:00]" ||
+			fmt.Sprint(posts[1]["timeframe"]) != "map[end:2026-06-17T00:00:00 start:2026-02-28T00:00:00]" ||
 			posts[0]["conversion_metric_id"] != "MSHOP" || posts[1]["filter"] != `contains-any(campaign_message_id,["M3"])` {
 			t.Fatalf("posts = %v", posts)
 		}
@@ -1010,4 +1012,13 @@ func TestKlaviyoSplit(t *testing.T) {
 	if short := klaviyoSplit(from, from.Add(time.Second), 4); len(short) != 1 {
 		t.Fatalf("a second's ranges = %v", short)
 	}
+}
+
+// klaviyoPin sets the clock Klaviyo's reads date their days by to now,
+// until the test ends: a test's windows then don't move with the day.
+func klaviyoPin(t *testing.T, now time.Time) {
+	t.Helper()
+	saved := klaviyoNow
+	klaviyoNow = func() time.Time { return now }
+	t.Cleanup(func() { klaviyoNow = saved })
 }

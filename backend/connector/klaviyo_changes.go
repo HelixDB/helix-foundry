@@ -48,7 +48,7 @@ func (k *klaviyoKind) Capture(_ Source, table string) Capture {
 // Start takes the cursor before the full read lists anything, in the
 // account the key reads now.
 func (k *klaviyoKind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
-	since := timeCursor(time.Now())
+	since := timeCursor(klaviyoNow())
 	s, err := klaviyoSettingsOf(src.Settings)
 	if err != nil {
 		return Start{}, err
@@ -79,7 +79,7 @@ func (k *klaviyoKind) Start(ctx context.Context, src Source, tables []Table) (St
 // segment tables when the segments chosen changed; a cursor of another
 // account, history start or event or conversion metric is expired.
 func (k *klaviyoKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
-	now := time.Now().UTC()
+	now := klaviyoNow().UTC()
 	next := timeCursor(now)
 	s, err := klaviyoSettingsOf(src.Settings)
 	if err != nil {
