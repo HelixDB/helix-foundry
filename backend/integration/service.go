@@ -135,8 +135,8 @@ type Service struct {
 	// OnAsked, when set, is called once an ask has stored its question, before it waits for the
 	// answer: Founder marks the questions its turns ask as its own here (nil elsewhere).
 	OnAsked func(ctx context.Context, ontologyID, questionID string)
-	RunTool      Runner
-	Logger       *slog.Logger
+	RunTool Runner
+	Logger  *slog.Logger
 	// SampleDatabase is where the host serves the sample company's tables, for add_sample_data;
 	// nil where it serves none.
 	SampleDatabase *SampleDatabase

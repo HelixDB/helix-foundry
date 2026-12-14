@@ -537,7 +537,9 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	// the wait reads: the in-process server never sees callTool's deadline.
 	waits := *session.Service
 	waits.WaitDeadline = time.Now().Add(time.Duration(r.Cfg.MaxWallSecs) * time.Second)
-	waits.OnAsked = func(ctx context.Context, ontologyID, questionID string) { markAsked(ctx, r.DB, turn, ontologyID, questionID) }
+	waits.OnAsked = func(ctx context.Context, ontologyID, questionID string) {
+		markAsked(ctx, r.DB, turn, ontologyID, questionID)
+	}
 	session.Service = &waits
 	t := &turnRun{r: r, turn: turn, session: session, reach: reach, automation: step, model: bound.Model, pricer: bound.Pricer, started: r.Now(), out: out,
 		asked: turn.Asked != nil, slackSearch: offeredSlackSearch(ctx, r.SlackSearch, r.DB, turn)}

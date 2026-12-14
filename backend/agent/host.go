@@ -831,7 +831,9 @@ func (h *Hosts) Server(ctx context.Context, turn *model.FoundryAgentTurn, worker
 	sink.reach = reach
 	sink.cards = SessionCards(h.DB, h.Databases, session, turn.WorkspaceID)
 	waits := *session.Service
-	waits.OnAsked = func(ctx context.Context, ontologyID, questionID string) { markAsked(ctx, h.DB, turn, ontologyID, questionID) }
+	waits.OnAsked = func(ctx context.Context, ontologyID, questionID string) {
+		markAsked(ctx, h.DB, turn, ontologyID, questionID)
+	}
 	if turn.StartedAt != nil {
 		// A question's wait (ForAgent's MaxQuestionWait) ends with the turn's
 		// wall time, inside the CLI's own tool timeout.
