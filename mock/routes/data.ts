@@ -676,6 +676,7 @@ const secretFields: Partial<Record<string, string>> = {
   slack: "botToken",
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
+  google_ads: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
   atlassian: "apiToken",
@@ -729,6 +730,8 @@ function responseConfig(
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
   if ("convex" in settings)
     return { convex: { apiKey: "", tables: [], ...settings.convex } };
+  if ("googleAds" in settings)
+    return { googleAds: { credentialsJson: "", ...settings.googleAds } };
   if ("salesforce" in settings)
     return {
       salesforce: {

@@ -76,6 +76,7 @@ import {
   DATABASE_DEFAULTS,
   cdcLine,
   connectorBadge,
+  googleAdsCustomer,
   isDatabase,
   isEventSource,
   isGatewaySource,
@@ -526,6 +527,23 @@ function details(
         label: "Tables",
         value: c.tables?.length ? c.tables.join(", ") : "Every table",
       },
+    );
+  }
+  if (config && "googleAds" in config) {
+    const g = config.googleAds;
+    items.push(
+      {
+        label: "Accounts",
+        value: (g.customerIds || []).map(googleAdsCustomer).join(", "),
+        mono: true,
+      },
+      {
+        label: "Manager account",
+        value: g.loginCustomerId
+          ? googleAdsCustomer(g.loginCustomerId)
+          : "None: the credential is a user of each account",
+      },
+      { label: "History from", value: g.historyStart || "" },
     );
   }
   if (config && "sapHana" in config) {

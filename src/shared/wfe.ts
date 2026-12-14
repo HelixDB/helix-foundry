@@ -622,7 +622,8 @@ export type ConnectorKindName =
   | "redshift"
   | "databricks"
   | "sap_hana"
-  | "convex";
+  | "convex"
+  | "google_ads";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1073,6 +1074,29 @@ export type ConvexConnectorConfig = {
   // Empty means every table.
   tables?: string[];
 };
+/**
+ * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
+ * Ads API with the customer's own Google credential (no developer token):
+ * the accounts, campaigns, ad groups, ads, keywords and conversion
+ * actions, and their daily metrics, search terms and conversions from
+ * `historyStart`. Google serves daily data for 37 months, so older days
+ * are kept only from earlier syncs; plans that follow changes read the
+ * last 30 days again at every sync.
+ */
+export type GoogleAdsConnectorConfig = {
+  // Write-only: a service account's JSON key, or authorized-user JSON
+  // (client_id, client_secret, refresh_token).
+  credentialsJson?: string;
+  // The manager account the credential reaches the accounts through, 10
+  // digits; empty when the credential is a user of each account.
+  loginCustomerId?: string;
+  // The accounts to read, 10 digits each, at most 50; empty takes every
+  // enabled client account the credential reaches when the connection is
+  // made, and the WFE stores them.
+  customerIds?: string[];
+  // YYYY-MM-DD; empty is two years before the connection is made.
+  historyStart?: string;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1226,7 +1250,8 @@ export type ConnectorConfig =
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
   | { sapHana: SapHanaConnectorConfig }
-  | { convex: ConvexConnectorConfig };
+  | { convex: ConvexConnectorConfig }
+  | { googleAds: GoogleAdsConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

@@ -121,6 +121,8 @@ Amazon Redshift has no logo file: Simple Icons carried an `amazonredshift` mark 
 
 Convex has no logo file: Convex publishes no trademark terms that license its mark to third parties, so `src/web/kit/SourceLogo.tsx` draws Lucide's Orbit icon for it.
 
+Google Ads has no logo file: Google's brand terms (https://about.google/brand-resource-center/) license the Google Ads mark case by case, for partners in its programmes, so Simple Icons' Google Ads mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's Megaphone icon for it.
+
 SAP HANA has no logo file: SAP's trademark guidelines (https://www.sap.com/about/legal/trademark.html) let third parties name SAP products in text but give the SAP logo only under licence, as official partner logos, so Simple Icons' SAP mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap icon for it.
 
 Microsoft 365 and SharePoint app icons from Microsoft's Fluent UI product icons, served by Microsoft's own CDN, unmodified: `microsoft365.svg` is `m365_48x1.svg` and `sharepoint.svg` is `sharepoint_48x1.svg`. Both read on either theme, so neither has a dark variant. They name the Microsoft service a connection reads.

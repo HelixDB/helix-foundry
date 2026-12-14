@@ -1163,6 +1163,96 @@ db.createUser({
       </li>
     </ol>
   ),
+  google_ads: (form) => {
+    const oauth = form.kind === "google_ads" && form.auth === "oauth";
+    return (
+      <>
+        <p>
+          Helix reads through the Google Ads API with your own Google
+          credential, so it needs no developer token: the accounts, campaigns,
+          ad groups, ads, keywords and conversion actions, and their daily
+          metrics, search terms (Performance Max’s too) and conversions. It
+          syncs at most hourly, and each sync reads the last 30 days again,
+          since conversions arrive late. Google Ads serves 37 months of daily
+          data: days before that are kept only from earlier syncs.
+        </p>
+        <ol>
+          <li>
+            In the Google Cloud console, pick or create a project and turn on
+            the{" "}
+            <External href="https://console.cloud.google.com/apis/library/googleads.googleapis.com">
+              Google Ads API
+            </External>
+            . On the API’s page, under <strong>Access level</strong>, apply for{" "}
+            <strong>Explorer access</strong>: a project with Test access reads
+            test accounts only.
+          </li>
+          {oauth ? (
+            <li>
+              In{" "}
+              <External href="https://console.cloud.google.com/auth/clients">
+                Google Auth Platform › Clients
+              </External>
+              , click <strong>Create client</strong>, choose{" "}
+              <strong>Web application</strong>, add{" "}
+              <code>https://developers.google.com/oauthplayground</code> as an
+              authorized redirect URI, and copy its client ID and secret. Under{" "}
+              <strong>Audience</strong>, click{" "}
+              <strong>Publish app</strong>: a refresh token of an app in Testing
+              lasts 7 days. In the{" "}
+              <External href="https://developers.google.com/oauthplayground">
+                OAuth Playground
+              </External>
+              , open the gear, tick{" "}
+              <strong>Use your own OAuth credentials</strong> and enter them,
+              authorize the scope{" "}
+              <code>https://www.googleapis.com/auth/adwords</code> alone as a
+              user of the Google Ads accounts, click{" "}
+              <strong>Exchange authorization code for tokens</strong> and paste
+              the refresh token here. A token made by{" "}
+              <code>gcloud auth application-default login</code> carries the{" "}
+              <code>cloud-platform</code> scope, which a Google Workspace
+              admin’s session length for Google Cloud can end within hours.
+            </li>
+          ) : (
+            <li>
+              In the project’s{" "}
+              <External href="https://console.cloud.google.com/iam-admin/serviceaccounts/create">
+                Service accounts
+              </External>
+              , create one (“foundry-ads-reader”) with no roles, then click its
+              email › <strong>Keys</strong> › <strong>Add key</strong> ›{" "}
+              <strong>Create new key</strong> › <strong>JSON</strong>, and
+              paste the file it downloads here. If key creation is off, an
+              organization policy admin must allow it for this project, or use
+              an OAuth client instead.
+            </li>
+          )}
+          <li>
+            In{" "}
+            <External href="https://ads.google.com/aw/accountaccess/users">
+              Google Ads
+            </External>
+            , open <strong>Admin</strong> ›{" "}
+            <strong>Access and security</strong> › <strong>Users</strong>, click{" "}
+            <strong>+</strong> and add{" "}
+            {oauth
+              ? "the Google account you authorized"
+              : "the service account’s email"}{" "}
+            with <strong>Read only</strong> access. Added in a manager account
+            (MCC), it reads the client accounts under it: enter the manager’s ID
+            as the manager account ID.
+          </li>
+          <li>
+            Leave the account IDs blank to read every enabled account the
+            credential reaches (stored when you connect: an account added later
+            needs an edit), or list up to 50. The first day of history starts
+            two years back unless you choose another.
+          </li>
+        </ol>
+      </>
+    );
+  },
   snowflake: () => (
     <>
       <p>

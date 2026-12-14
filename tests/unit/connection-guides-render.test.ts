@@ -265,6 +265,26 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain(".convex.site");
   });
 
+  it("Google Ads needs no developer token, and words each credential's steps", async () => {
+    const t = await load();
+    const key = t.guide(t.form("google_ads"));
+    expect(hrefs(key)).toEqual([
+      "https://console.cloud.google.com/apis/library/googleads.googleapis.com",
+      "https://console.cloud.google.com/iam-admin/serviceaccounts/create",
+      "https://ads.google.com/aw/accountaccess/users",
+    ]);
+    expect(text(key)).toContain("no developer token");
+    expect(text(key)).toContain("Explorer access");
+    expect(text(key)).toContain("37 months");
+    expect(text(key)).toContain("the service account’s email");
+    const oauth = t.guide(t.form("google_ads", { auth: "oauth" }));
+    expect(hrefs(oauth)).toContain("https://developers.google.com/oauthplayground");
+    expect(text(oauth)).toContain("https://www.googleapis.com/auth/adwords");
+    expect(text(oauth)).toContain("Publish app");
+    expect(text(oauth)).toContain("session length");
+    expect(text(oauth)).toContain("the Google account you authorized");
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));

@@ -160,6 +160,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:true",
+      "google_ads:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -194,6 +195,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:false",
+      "google_ads:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1266,6 +1268,180 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key());
+  });
+
+  it("checks a Google Ads credential, settles its accounts as google_ads.go does, and syncs its tables", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // An OAuth client's grant, built here, never a real one.
+    const user = (word = "") =>
+      JSON.stringify({
+        type: "authorized_user",
+        client_id: "48210-mock.apps.googleusercontent.com",
+        client_secret: "mock-client-" + word,
+        refresh_token: "mock-refresh-" + word,
+      });
+    const ads = (extra: object = {}) => ({
+      googleAds: { credentialsJson: user(), ...extra },
+    });
+    for (const credentialsJson of [
+      "",
+      "not json",
+      '{"type":"authorized_user","client_id":"x"}',
+    ])
+      expect(test({ googleAds: { credentialsJson } })).toEqual({
+        status: 400,
+        message:
+          "paste a service account's JSON key, or the OAuth client ID, client secret and refresh token (authorized-user JSON)",
+      });
+    expect(test(ads({ customerIds: ["123-456-789"] })).message).toBe(
+      'a Google Ads customer ID is 10 digits, such as 123-456-7890: "123-456-789" is not one',
+    );
+    expect(test(ads({ loginCustomerId: "mcc" })).message).toBe(
+      'a Google Ads customer ID is 10 digits, such as 123-456-7890: "mcc" is not one',
+    );
+    expect(
+      test(
+        ads({
+          customerIds: Array.from({ length: 51 }, (_, i) =>
+            String(1000000000 + i),
+          ),
+        }),
+      ).message,
+    ).toBe("choose at most 50 Google Ads accounts");
+    for (const historyStart of ["14/12/2024", "2025-02-30"])
+      expect(test(ads({ historyStart })).message).toBe(
+        "enter the first day of history as YYYY-MM-DD",
+      );
+    for (const historyStart of ["1999-12-31", "2999-01-01"])
+      expect(test(ads({ historyStart })).message).toBe(
+        "the first day of history must be between 2000-01-01 and today",
+      );
+
+    // The credential, by the header's words.
+    const rejected = call("POST", `${base()}/connectors:test`, {
+      config: ads({ credentialsJson: user("bad") }),
+    });
+    expect(refusal(rejected).message).toMatch(
+      /^Google rejected the refresh token: it was revoked, went unused for six months/,
+    );
+    expect(
+      test(ads({ credentialsJson: googleKey({ client_email: "bad@x.iam" }) }))
+        .message,
+    ).toBe(
+      "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+    );
+    expect(test(ads({ credentialsJson: user("apioff") })).message).toBe(
+      "enable the Google Ads API in the Google Cloud project of this credential (APIs & Services › Library › Google Ads API)",
+    );
+    expect(test(ads({ credentialsJson: user("testaccess") })).message).toBe(
+      "the Google Cloud project of this credential has Test access to the Google Ads API only; apply for Explorer access on its Google Ads API page in Cloud Console",
+    );
+    expect(test(ads({ credentialsJson: user("noaccounts") })).message).toBe(
+      "this Google account or service account is a user of no Google Ads account; add it under Admin › Access and security in Google Ads",
+    );
+
+    // The accounts: chosen ones checked, none chosen settled and stored.
+    expect(test(ads({ loginCustomerId: "777-777-7777" })).message).toBe(
+      "777-777-7777 is not an account this credential is a user of; use the manager account it was added to",
+    );
+    expect(test(ads({ customerIds: ["1111111111"] })).message).toBe(
+      "111-111-1111 is a manager account: set it as the login customer ID and choose the client accounts under it",
+    );
+    expect(test(ads({ customerIds: ["9999999999"] })).message).toBe(
+      "the credential can't read Google Ads account 999-999-9999; set the manager account (login customer ID) it reaches 999-999-9999 through, or add the credential to the account",
+    );
+    expect(
+      test(ads({ loginCustomerId: "1111111111", customerIds: ["2222222222"] }))
+        .message,
+    ).toBe(
+      "the credential can't reach Google Ads account 222-222-2222 through manager account 111-111-1111; check the account IDs and the login customer ID",
+    );
+    expect(
+      test(ads({ loginCustomerId: "1111111111", customerIds: ["5555555555"] }))
+        .message,
+    ).toBe(
+      "Google Ads account 555-555-5555 is cancelled or not set up; remove it from the accounts",
+    );
+    const twoYears = new Date();
+    twoYears.setUTCFullYear(twoYears.getUTCFullYear() - 2);
+    const direct = tested(ads());
+    expect(direct.config).toEqual({
+      googleAds: {
+        credentialsJson: "",
+        customerIds: ["2222222222"],
+        historyStart: twoYears.toISOString().slice(0, 10),
+      },
+    });
+    expect(direct.discovery.warnings).toBeUndefined();
+    const managed = tested(
+      ads({ loginCustomerId: "111-111-1111", historyStart: "2000-01-01" }),
+    );
+    expect(managed.config.googleAds).toMatchObject({
+      loginCustomerId: "1111111111",
+      customerIds: ["3333333333", "4444444444"],
+    });
+    expect(managed.discovery.warnings).toEqual([
+      expect.stringMatching(
+        /^Google Ads keeps daily data for 37 months: days before \d{4}-\d{2}-\d{2} can't be read, and are kept only from earlier syncs$/,
+      ),
+    ]);
+    expect(
+      tested(ads({ credentialsJson: user("sandbox") })).discovery.warnings,
+    ).toEqual([
+      "Google Ads test accounts serve no ads, so their reports have no metrics",
+    ]);
+    expect(keys(direct)).toMatchObject({
+      customers: "customer_id",
+      ads: "ad_group_id+ad_id",
+      campaign_daily: "campaign_id+date",
+      search_terms_daily:
+        "ad_group_id+keyword_criterion_id+search_term+match_type+date",
+      pmax_search_terms_daily: "campaign_id+search_term+date",
+    });
+    expect(links(direct, "conversions_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaigns.campaign_id",
+      "conversion_action_id>conversion_actions.conversion_action_id",
+    ]);
+
+    // On Free too; the credential never comes back.
+    const secret = user("free-plan");
+    const c = create(ads({ credentialsJson: secret }), "Ads", GLOBEX);
+    expect(c.secretHint).toBe("OAuth client …8210");
+    expect(c.config).toEqual({
+      googleAds: {
+        credentialsJson: "",
+        customerIds: ["2222222222"],
+        historyStart: twoYears.toISOString().slice(0, 10),
+      },
+    });
+    expect(
+      create(ads({ credentialsJson: googleKey() }), "Ads key").secretHint,
+    ).toBe("foundry@acme-data.iam.gserviceaccount.com…9f3a");
+    syncOf(c.id, GLOBEX);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name).sort()).toEqual([
+      "ad_group_daily",
+      "ad_groups",
+      "ads",
+      "campaign_daily",
+      "campaigns",
+      "conversion_actions",
+      "conversions_daily",
+      "customers",
+      "keywords",
+      "pmax_search_terms_daily",
+      "search_terms_daily",
+    ]);
+    expect(
+      JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
+    ).not.toContain("free-plan");
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

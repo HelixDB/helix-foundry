@@ -63,6 +63,7 @@ describe("categories", () => {
       "salesforce",
       "google",
       "hubspot",
+      "google_ads",
       "events",
       "nope",
     ])
@@ -130,6 +131,7 @@ describe("the catalog", () => {
       "databuddy",
       "attio",
       "hubspot",
+      "google_ads",
       "events",
     ]);
   });
