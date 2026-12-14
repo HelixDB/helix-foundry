@@ -1,0 +1,353 @@
+package connector
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// The shopify kind reads one Shopify store through the GraphQL Admin API
+// (shopifyVersion) with an app the merchant made: a Dev Dashboard app's
+// Client ID and secret, exchanged for a 24-hour token by the client
+// credentials grant (the only kind of app a merchant can make since
+// 2026-01-01), or a custom app's Admin API access token made in the
+// Shopify admin before then. It reads the store's orders with their lines,
+// shipping lines, transactions, refunds, refunds to the line (the refund
+// and return agreements' sales), returns and fulfillments; its customers;
+// products, variants and inventory; discounts; locations; and Shopify
+// Payments payouts, balance transactions and disputes, as far as the app's
+// access scopes and protected customer data access allow. It keeps no
+// documents.
+//
+// The large tables come from bulk operations (shopify_bulk.go): one JSONL
+// file per group, which Shopify writes without the paging cap (25,000) or
+// the cost limits single queries have, downloaded through the Guard and
+// checked whole (its size, its last line, its root objects) before any of
+// it is published. The small ones are paged.
+//
+// Orders, their adjustments, customers and products are followed by their
+// updated_at, and payouts and balance transactions by re-reading their
+// last 30 days (shopify_changes.go); deleted products, orders and
+// customers leave by Shopify's destroy events. Merged customers, the rows
+// of a deleted order's lines, and whatever changes without moving its
+// order's updated_at leave or change at the daily reconcile.
+//
+// Without read_all_orders, Shopify gives an app only the last 60 days of
+// orders: a full read would drop older orders as they age out, so the
+// order tables are unavailable until the app has it. ShopifyQL reports
+// (sessions) and fulfillment orders' lines are left for a later version.
+var (
+	_ PassKind     = (*shopifyKind)(nil)
+	_ ChangeReader = (*shopifyKind)(nil)
+	_ Targeted     = (*shopifyKind)(nil)
+)
+
+// shopifyVersion is the dated version of the Admin API every request
+// names; Shopify serves it until 2027-10-16.
+const shopifyVersion = "2026-10"
+
+// shopifyTemplate is where a store's name goes in Endpoints.Shopify; a
+// test's endpoint lacks it, and every store's requests reach it.
+const shopifyTemplate = "{shop}"
+
+// shopifyShopRE is a store's permanent domain, as Prepare stores it.
+var shopifyShopRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com$`)
+
+// ShopifySettings are a Shopify connector's stored settings: its store
+// and, for a Dev Dashboard app, its Client ID. The secret is that app's
+// Client secret when ClientID is set, else a custom app's Admin API access
+// token.
+type ShopifySettings struct {
+	// Shop is the store's permanent domain, <name>.myshopify.com, in lower case.
+	Shop     string `json:"shop"`
+	ClientID string `json:"client_id,omitempty"`
+}
+
+// name is the store's name, the domain's first label.
+func (s ShopifySettings) name() string { return strings.TrimSuffix(s.Shop, ".myshopify.com") }
+
+type shopifyKind struct {
+	// stores is Endpoints.Shopify: an https URL whose "{shop}" is a store's name.
+	stores string
+	// http sends the Admin API's requests and files downloads bulk results;
+	// both go through the Guard.
+	http, files *http.Client
+	// tokens are the client credentials grant's tokens, by store, Client ID
+	// and the secret's hash, shared by every read of the process.
+	tokens *shopifyTokens
+}
+
+func newShopifyKind(stores string, guard Guard) *shopifyKind {
+	return &shopifyKind{stores: stores, http: guard.HTTPClient(),
+		files:  &http.Client{Transport: guard.Transport(), CheckRedirect: noRedirects},
+		tokens: &shopifyTokens{held: map[string]shopifyToken{}}}
+}
+
+func (k *shopifyKind) Name() string        { return "shopify" }
+func (k *shopifyKind) DisplayName() string { return "Shopify" }
+
+// Prepare takes the store (its permanent domain, its bare name, or a URL
+// of its admin or its myshopify.com domain), an optional Client ID, and
+// the secret: a Client secret with a Client ID, else an Admin API access
+// token. Shopify documents no fixed format for either, so only a swapped
+// field (an access token entered as a Client secret, a client secret with
+// no Client ID) is caught.
+func (k *shopifyKind) Prepare(src Source) (json.RawMessage, error) {
+	var s ShopifySettings
+	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&s); err != nil {
+		return nil, invalid("this connector takes a store and, for a Dev Dashboard app, its Client ID")
+	}
+	shop, err := shopifyShop(s.Shop)
+	if err != nil {
+		return nil, err
+	}
+	s.Shop, s.ClientID = shop, strings.TrimSpace(s.ClientID)
+	secret := strings.TrimSpace(src.Secret)
+	switch {
+	case strings.ContainsFunc(s.ClientID, shopifySpace):
+		return nil, invalid("the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard")
+	case secret == "" && s.ClientID != "":
+		return nil, invalid("enter the app's Client secret")
+	case secret == "":
+		return nil, invalid("enter the app's Client ID and secret, or a custom app's Admin API access token")
+	case strings.ContainsFunc(secret, shopifySpace):
+		return nil, invalid("the key has a space in it: copy it again")
+	case s.ClientID != "" && shopifyAccessToken(secret):
+		return nil, invalid("this is an Admin API access token: leave Client ID empty, or enter the app's Client secret")
+	case s.ClientID == "" && strings.HasPrefix(secret, "shpss_"):
+		return nil, invalid("this is an app's Client secret: also enter the app's Client ID")
+	}
+	return json.Marshal(s)
+}
+
+// shopifySpace is a character no Client ID, secret or token holds.
+func shopifySpace(r rune) bool { return r <= ' ' || r == 0x7f }
+
+// shopifyAccessToken says a secret is an Admin API access token by its
+// prefix: a custom app's (shpat_, shpca_) or a delegate's (shppa_).
+func shopifyAccessToken(secret string) bool {
+	return strings.HasPrefix(secret, "shpat_") || strings.HasPrefix(secret, "shpca_") || strings.HasPrefix(secret, "shppa_")
+}
+
+// shopifyShop is a store's permanent domain from what a person typed: its
+// name, its myshopify.com domain, or a URL of it or of its admin
+// (admin.shopify.com/store/<name>).
+func shopifyShop(typed string) (string, error) {
+	typed = strings.ToLower(strings.TrimSpace(typed))
+	refuse := invalid("enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain")
+	if typed == "" {
+		return "", refuse
+	}
+	if !strings.Contains(typed, "://") {
+		if !strings.ContainsAny(typed, "./") {
+			typed += ".myshopify.com"
+		}
+		typed = "https://" + typed
+	}
+	u, err := url.Parse(typed)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return "", refuse
+	}
+	host := u.Hostname()
+	if host == "admin.shopify.com" {
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(parts) < 2 || parts[0] != "store" {
+			return "", refuse
+		}
+		host = parts[1] + ".myshopify.com"
+	}
+	if !shopifyShopRE.MatchString(host) {
+		return "", refuse
+	}
+	return host, nil
+}
+
+// settings are a source's prepared settings.
+func (k *shopifyKind) settings(src Source) (ShopifySettings, error) {
+	var s ShopifySettings
+	if err := json.Unmarshal(orEmpty(src.Settings), &s); err != nil || !shopifyShopRE.MatchString(s.Shop) {
+		return s, invalid("this Shopify connector's settings are not readable; edit them and save again")
+	}
+	return s, nil
+}
+
+// Target is the store and the app's Client ID: a secret is entered for
+// one app on one store.
+func (k *shopifyKind) Target(settings json.RawMessage) (string, error) {
+	s, err := k.settings(Source{Settings: settings})
+	return s.Shop + " " + s.ClientID, err
+}
+
+// Hint keeps an access token's type (shpat…abcd); a Client secret, whose
+// format Shopify doesn't document, shows its last four characters.
+func (k *shopifyKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 1) }
+
+// Streams: the kind keeps no documents.
+func (k *shopifyKind) Streams(Source) []Stream { return nil }
+
+// shopifyPreviewRows are the rows a test shows of each table.
+const shopifyPreviewRows = 5
+
+// Discover proves the credential with the store's details and the app's
+// granted scopes, and lists each table, or why it can't be read: a scope
+// the app lacks, no read_all_orders (the order tables would be a rolling
+// 60 days), protected customer data Shopify hasn't approved the app for,
+// or a store without Shopify Payments. It asks for one order and one
+// customer on every call, a sync's too: Shopify answers an app that isn't
+// approved for them with an error or with nulls, and a sync must not
+// publish that as an empty store. A test also shows a preview of each
+// table, from paged reads, and warns of names and emails Shopify withholds.
+func (k *shopifyKind) Discover(ctx context.Context, src Source) (Discovery, error) {
+	c, err := k.client(src)
+	if err != nil {
+		return Discovery{}, err
+	}
+	shop, err := c.identity(ctx)
+	if err != nil {
+		return Discovery{}, err
+	}
+	why := c.access(shop)
+	if why["orders"] == "" {
+		reason, err := c.protected(ctx, "orders(first: 1) { edges { node { id customer { id } } } }")
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, t := range shopifyOrderTables {
+			why[t] = shopifyFirst(why[t], reason)
+		}
+	}
+	var customer shopifyNode
+	if why["customers"] == "" {
+		reason, node, err := c.firstCustomer(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		why["customers"], customer = reason, node
+	}
+	if why["payouts"] == "" || why["disputes"] == "" {
+		reason, err := c.payments(ctx)
+		if err != nil {
+			return Discovery{}, err
+		}
+		for _, t := range []string{"payouts", "balance_transactions", "disputes"} {
+			why[t] = shopifyFirst(why[t], reason)
+		}
+	}
+	var d Discovery
+	for _, t := range shopifyTables {
+		if why[t.name] != "" {
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: t.name, Reason: why[t.name]})
+			continue
+		}
+		table := t.table()
+		table.ForeignKeys = slices.DeleteFunc(table.ForeignKeys, func(fk ForeignKey) bool { return why[fk.ReferencedTable] != "" })
+		d.Tables = append(d.Tables, table)
+	}
+	if len(d.Tables) == 1 {
+		return Discovery{}, refused(nil, "this Shopify app has none of the access scopes Helix reads with; add read_orders "+
+			"and read_all_orders, read_customers or read_products to the app's version, release it, then test again")
+	}
+	if src.ForSync {
+		return d, nil
+	}
+	d.Warnings = shopifyWarnings(c.s, why, customer)
+	if err := c.previews(ctx, d.Tables, shop); err != nil {
+		return Discovery{}, err
+	}
+	return d, nil
+}
+
+// shopifyFirst is a table's first reason to be unavailable.
+func shopifyFirst(reason, other string) string {
+	if reason != "" {
+		return reason
+	}
+	return other
+}
+
+// shopifyWarnings are what a test says of data Shopify withholds: names,
+// emails, phones and addresses (protected customer data's level 2) on a
+// customer who has ordered but shows none of them.
+func shopifyWarnings(s ShopifySettings, why map[string]string, customer shopifyNode) []string {
+	if why["customers"] != "" || customer == nil || shopifyNumber(customer["numberOfOrders"]) == 0 {
+		return nil
+	}
+	for _, path := range []string{"firstName", "lastName", "defaultEmailAddress.emailAddress", "defaultPhoneNumber.phoneNumber"} {
+		if shopifyAt(customer, path) != nil {
+			return nil
+		}
+	}
+	if s.ClientID == "" {
+		return []string{"Shopify withholds customers' names, emails, phones and addresses from this app: a custom app made " +
+			"in the Shopify admin reads them only on stores whose plan includes them. Use a Dev Dashboard app, and request " +
+			"protected customer data access with names, emails, phones and addresses, to read them"}
+	}
+	return []string{"Shopify withholds customers' names, emails, phones and addresses from this app until it is approved " +
+		"for them: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data access, " +
+		"request access with name, email, phone and address, then test again"}
+}
+
+// Sync and SyncDocuments read one table through SyncPass. The syncer reads
+// a PassKind's tables in one pass and calls neither.
+func (k *shopifyKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	return k.SyncDocuments(ctx, src, table, w, noDocuments{})
+}
+
+func (k *shopifyKind) SyncDocuments(ctx context.Context, src Source, table Table, rows RowWriter, docs DocumentWriter) (Table, error) {
+	written, err := k.SyncPass(ctx, src, []Table{table}, map[string]RowWriter{table.Name: rows}, docs)
+	return written[0], err
+}
+
+// SyncPass reads each table in full: the store's row from its details,
+// each group of tables from one read (a bulk operation, or a paged list
+// for the small ones), each read once however many of its tables are
+// asked for. Bulk operations run at once, up to Shopify's limit, and their
+// files are written one at a time as they finish.
+func (k *shopifyKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, _ DocumentWriter) ([]Table, error) {
+	c, err := k.client(src)
+	if err != nil {
+		return tables, err
+	}
+	shop, err := c.identity(ctx)
+	if err != nil {
+		return tables, err
+	}
+	asked := map[string]bool{}
+	for _, t := range tables {
+		if rows[t.Name] != nil {
+			asked[t.Name] = true
+		}
+	}
+	write := func(table string, row map[string]any) error {
+		if w := rows[table]; w != nil && asked[table] {
+			return w.Write(row)
+		}
+		return nil
+	}
+	if asked["shop"] {
+		if err := write("shop", shopifyTableNamed("shop").row(shop)); err != nil {
+			return tables, err
+		}
+	}
+	var reads []shopifyRead
+	for _, op := range shopifyOps {
+		if slices.ContainsFunc(op.tables(), func(t string) bool { return asked[t] }) {
+			reads = append(reads, shopifyRead{op: op})
+		}
+	}
+	return tables, c.read(ctx, reads, write, nil)
+}
+
+// shopifyTokens are client credentials tokens a process holds.
+type shopifyTokens struct {
+	mu   sync.Mutex
+	held map[string]shopifyToken
+}
