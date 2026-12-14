@@ -812,6 +812,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		c := k.Convex
 		name, secret = "convex", strings.TrimSpace(c.GetApiKey())
 		settings = connector.ConvexSettings{URL: c.GetDeploymentUrl(), Tables: c.GetTables()}
+	case *foundryv1.ConnectorConfig_Shopify:
+		s := k.Shopify
+		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1081,6 +1085,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{Convex: &foundryv1.ConvexConnectorConfig{
 			DeploymentUrl: c.URL, Tables: c.Tables,
+		}}}, nil
+	case "shopify":
+		var s connector.ShopifySettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
+			Shop: s.Shop, ClientId: s.ClientID,
 		}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
