@@ -620,6 +620,53 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  klaviyo: () => (
+    <ol>
+      <li>
+        As an Owner, Admin or Manager in Klaviyo, click your organization’s name
+        (bottom left), then <strong>Settings → API keys</strong>, and click{" "}
+        <strong>Create Private API Key</strong> (
+        <External href="https://help.klaviyo.com/hc/en-us/articles/7423954176283">
+          Klaviyo’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        Name it “Helix Foundry”, choose <strong>Read-Only Key</strong> and click{" "}
+        <strong>Create</strong>. A Custom key works too with Read access to
+        Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics and
+        Events (<code>accounts:read</code>, <code>profiles:read</code>,{" "}
+        <code>lists:read</code>, <code>segments:read</code>,{" "}
+        <code>campaigns:read</code>, <code>flows:read</code>,{" "}
+        <code>metrics:read</code>, <code>events:read</code>); tables whose scope
+        it lacks aren’t read.
+      </li>
+      <li>
+        Copy the key (<code>pk_…</code>, shown once) and paste it below. Foundry
+        only reads: the account, profiles with their consent, lists and their
+        members, segments, campaigns with their audiences, messages and
+        variations, flows with their actions and messages, metrics, and the
+        events of the metrics you choose (Placed Order unless you name others).
+        It also reads daily statistics: each campaign message’s, each flow
+        message’s by day, each metric’s count and value by day, and the chosen
+        segments’ membership by day.
+      </li>
+      <li>
+        History starts two years back unless you pick a date, from 2012 on.
+        Klaviyo keeps segment statistics from 2023-06-01 only, so those start
+        there at the earliest. To read a segment’s members, or another metric’s
+        events, paste its id, from the address of its page in Klaviyo. Large
+        segments make large tables: pick a few.
+      </li>
+      <li>
+        Klaviyo allows an account 225 statistics reports a day, shared with its
+        other integrations, so Foundry reads them again at most every six hours.
+        Klaviyo lists no deletes: a deleted profile or campaign, or a member who
+        left, leaves Foundry at the next full read, once a day. Delete the key
+        in Klaviyo to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   granola: () => (
     <ol>
       <li>

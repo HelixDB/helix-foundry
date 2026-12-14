@@ -130,6 +130,7 @@ describe("kinds and roles", () => {
       "hubspot",
       "convex",
       "shopify",
+      "klaviyo",
       "events",
       "sharepoint_server",
     ]);
@@ -168,6 +169,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("convex")).toBe(false);
     expect(isKnownKind("shopify")).toBe(true);
     expect(isDatabase("shopify")).toBe(false);
+    expect(isKnownKind("klaviyo")).toBe(true);
+    expect(isDatabase("klaviyo")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -2294,6 +2297,89 @@ describe("credential forms", () => {
     ["", ""],
   ])("reads the Shopify store in %j as %j", (typed, store) => {
     expect(shopifyStore(typed)).toBe(store);
+  });
+
+  // Klaviyo's form sends its key trimmed, its history start, metric and
+  // segment ids from text and whether to read predictive analytics; it comes
+  // back without the key, summarised by its history start and segments.
+  it("round-trips a Klaviyo form through its config", () => {
+    expect(emptyForm("klaviyo")).toEqual({
+      kind: "klaviyo",
+      apiKey: "",
+      historyStart: "",
+      eventMetricIds: "",
+      segmentIds: "",
+      conversionMetricId: "",
+      predictiveAnalytics: false,
+    });
+    const form = {
+      ...emptyForm("klaviyo"),
+      apiKey: " pk_" + "Fake0".repeat(5) + "\n",
+      historyStart: " 2022-06-01 ",
+      eventMetricIds: "UZf8Rk\n WqA9yd, ",
+      segmentIds: "Xv7PqL",
+      conversionMetricId: " UZf8Rk ",
+      predictiveAnalytics: true,
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      klaviyo: {
+        apiKey: "pk_" + "Fake0".repeat(5),
+        historyStart: "2022-06-01",
+        eventMetricIds: ["UZf8Rk", "WqA9yd"],
+        segmentIds: ["Xv7PqL"],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: true,
+      },
+    });
+    expect(toConfig(emptyForm("klaviyo"))).toEqual({
+      klaviyo: {
+        apiKey: "",
+        historyStart: "",
+        eventMetricIds: [],
+        segmentIds: [],
+        conversionMetricId: "",
+        predictiveAnalytics: false,
+      },
+    });
+    const stored = {
+      klaviyo: {
+        apiKey: "",
+        historyStart: "2022-06-01",
+        eventMetricIds: ["UZf8Rk", "WqA9yd"],
+        segmentIds: ["Hn2TzM", "Xv7PqL"],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: true,
+      },
+    };
+    expect(formFromConfig("klaviyo", stored)).toEqual({
+      ...emptyForm("klaviyo"),
+      historyStart: "2022-06-01",
+      eventMetricIds: "UZf8Rk\nWqA9yd",
+      segmentIds: "Hn2TzM\nXv7PqL",
+      conversionMetricId: "UZf8Rk",
+      predictiveAnalytics: true,
+    });
+    expect(formFromConfig("klaviyo", { klaviyo: {} })).toEqual(
+      emptyForm("klaviyo"),
+    );
+    expect(hasCredential(emptyForm("klaviyo"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(form)).toBe("Klaviyo");
+    expect(sourceSummary(connector({ kind: "klaviyo", config: stored }))).toBe(
+      "From 2022-06-01 · 2 segments",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "klaviyo",
+          config: { klaviyo: { segmentIds: ["Xv7PqL"] } },
+        }),
+      ),
+    ).toBe("1 segment");
+    expect(
+      sourceSummary(connector({ kind: "klaviyo", config: { klaviyo: {} } })),
+    ).toBe("");
+    expect(configKind(stored)).toBe("klaviyo");
   });
 
   // SAP HANA's form sends its endpoint, user and password, its schemas and

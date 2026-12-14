@@ -816,6 +816,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		s := k.Shopify
 		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
 		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
+	case *foundryv1.ConnectorConfig_Klaviyo:
+		c := k.Klaviyo
+		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
+		settings = connector.KlaviyoSettings{HistoryStart: c.GetHistoryStart(), EventMetricIDs: c.GetEventMetricIds(), SegmentIDs: c.GetSegmentIds(),
+			ConversionMetricID: c.GetConversionMetricId(), PredictiveAnalytics: c.GetPredictiveAnalytics()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1093,6 +1098,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
 			Shop: s.Shop, ClientId: s.ClientID,
+		}}}, nil
+	case "klaviyo":
+		var c connector.KlaviyoSettings
+		if err := json.Unmarshal(settings, &c); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{Klaviyo: &foundryv1.KlaviyoConnectorConfig{
+			HistoryStart: c.HistoryStart, EventMetricIds: c.EventMetricIDs, SegmentIds: c.SegmentIDs,
+			ConversionMetricId: c.ConversionMetricID, PredictiveAnalytics: c.PredictiveAnalytics,
 		}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings

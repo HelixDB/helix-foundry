@@ -556,6 +556,70 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Klaviyo with a private key, a history start and segments, and says which tables wait for what", async ({
+  page,
+}) => {
+  // pk_ and 24 letters or digits (built here, never written whole).
+  const token = (word: string) =>
+    "pk_" + word + "x".repeat(20 - word.length) + "WXYZ";
+  const key = token("e2eKlaviyo");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Klaviyo");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Klaviyo" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Read-Only Key");
+  await expect(guide).toContainText("2023-06-01");
+  const keyField = form.getByLabel("Private API key");
+  await expect(keyField).toHaveAttribute("placeholder", "pk_…");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("pk_short");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "enter a Klaviyo private API key (pk_…)",
+  );
+  await keyField.fill(token("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Klaviyo rejected this private API key; check it and enter it again",
+  );
+  // An account without Placed Order: events and the campaign and flow
+  // statistics wait for metrics chosen in the settings.
+  await keyField.fill(token("noorders"));
+  await test();
+  const unavailable = form.locator(".dc-unavailable li");
+  await expect(unavailable).toHaveText([
+    "segment_members: choose the segments whose members to read in the connection's settings",
+    "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+  ]);
+  await keyField.fill(key);
+  await form.getByLabel("History from (optional)").fill("2022-06-01");
+  await form.getByLabel("Segments (optional)").fill("Xv7PqL");
+  await test();
+  await expect(unavailable).toHaveCount(0);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Klaviyo" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("From 2022-06-01 · 1 segment");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  // The test filled Placed Order as the events' and the reports' metric.
+  const details = page.locator(".hf-kv");
+  await expect(details).toContainText("UZf8Rk");
+  await expect(details).toContainText("Xv7PqL");
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
   page,
 }) => {

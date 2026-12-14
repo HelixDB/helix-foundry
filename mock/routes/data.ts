@@ -737,6 +737,18 @@ function responseConfig(
         apiKey: "",
       },
     };
+  if ("klaviyo" in settings)
+    return {
+      klaviyo: {
+        apiKey: "",
+        historyStart: "",
+        eventMetricIds: [],
+        segmentIds: [],
+        conversionMetricId: "",
+        predictiveAnalytics: false,
+        ...settings.klaviyo,
+      },
+    };
   if ("salesforce" in settings)
     return {
       salesforce: {

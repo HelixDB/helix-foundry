@@ -954,6 +954,100 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "klaviyo" && (
+          <>
+            <label className="span2">
+              Private API key
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : "pk_…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+            <label>
+              History from (optional)
+              <input
+                type="date"
+                min="2012-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small className="muted">
+                The first day of events and statistics. Leave blank for two
+                years back. Segment statistics start at 2023-06-01 at the
+                earliest, as far back as Klaviyo keeps them.
+              </small>
+            </label>
+            <label>
+              Conversion metric (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Placed Order"
+                value={form.conversionMetricId}
+                onChange={(e) => update("conversionMetricId", e.target.value)}
+              />
+              <small className="muted">
+                The metric id campaign and flow statistics count conversions and
+                revenue by. Leave blank for Placed Order.
+              </small>
+            </label>
+            <label className="span2">
+              Event metrics (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"Metric id\nMetric id"}
+                value={form.eventMetricIds}
+                onChange={(e) => update("eventMetricIds", e.target.value)}
+              />
+              <small className="muted">
+                One metric id per line: the events to sync. Leave blank for
+                Placed Order. Every metric’s daily totals sync either way.
+              </small>
+            </label>
+            <label className="span2">
+              Segments (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"Segment id\nSegment id"}
+                value={form.segmentIds}
+                onChange={(e) => update("segmentIds", e.target.value)}
+              />
+              <small className="muted">
+                Up to 100 segment ids, one per line: their members sync. Leave
+                blank to sync no segment’s members.
+              </small>
+            </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.predictiveAnalytics}
+                  onChange={(e) => {
+                    const predictiveAnalytics = e.target.checked;
+                    setForm((f) => ({ ...f, predictiveAnalytics }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Predictive analytics
+                  <small>
+                    Each profile’s predicted lifetime value, churn risk and next
+                    order date. Profiles sync more slowly.
+                  </small>
+                </span>
+              </label>
+            </div>
+          </>
+        )}
         {form.kind === "salesforce" && (
           <>
             <label className="span2">

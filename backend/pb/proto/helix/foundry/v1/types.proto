@@ -60,8 +60,8 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify or
-  // events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo
+  // or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -764,6 +764,29 @@ message ShopifyConnectorConfig {
   string api_key = 3;
 }
 
+// KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
+// profiles, lists, segments and their members, campaigns (audiences,
+// messages, variations), flows (actions, messages), metrics, the events of
+// chosen metrics, and campaign, flow, segment and metric reports by day
+// from a history start.
+message KlaviyoConnectorConfig {
+  // Klaviyo private API key (pk_…), best a Read-Only key; write-only.
+  string api_key = 1;
+  // First day of history, YYYY-MM-DD, for events and reports. Empty: the
+  // day two years before the connector is made, stored as that date.
+  string history_start = 2;
+  // Metrics whose events are read, by id. Empty: the account's Placed Order
+  // metrics.
+  repeated string event_metric_ids = 3;
+  // Segments whose members are read, by id, at most 100. Empty: none.
+  repeated string segment_ids = 4;
+  // Conversion metric of campaign and flow reports, by id. Empty: Placed
+  // Order.
+  string conversion_metric_id = 5;
+  // Read profiles with Klaviyo's predictive analytics (slower reads).
+  bool predictive_analytics = 6;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -801,6 +824,7 @@ message ConnectorConfig {
     HubSpotConnectorConfig hubspot = 33;
     ConvexConnectorConfig convex = 34;
     ShopifyConnectorConfig shopify = 35;
+    KlaviyoConnectorConfig klaviyo = 36;
   }
 }
 
