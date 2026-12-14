@@ -1872,7 +1872,9 @@ export const dataRoutes: MockRoute[] = [
       // follow-up every request shares, queued until the live sync ends.
       // The mock reads every table on every sync, so `full` changes nothing.
       const liveSyncs = syncsOf(c.id).filter(live),
-        current = liveSyncs.find((s) => !s.follows || !liveSyncs.some((x) => x.id === s.follows));
+        current = liveSyncs.find(
+          (s) => !s.follows || !liveSyncs.some((x) => x.id === s.follows),
+        );
       if (followUp && current) {
         const next = !current.startedAt
           ? current

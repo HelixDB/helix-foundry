@@ -193,18 +193,18 @@ test("answers a follow-up sync request with the sync that reads after it", async
       ).sync.status;
   const live = await followUp();
   expect(live.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
-  await expect.poll(() => status(live.id)).toBe(
-    "CONNECTOR_SYNC_STATUS_RUNNING",
-  );
+  await expect
+    .poll(() => status(live.id))
+    .toBe("CONNECTOR_SYNC_STATUS_RUNNING");
   const next = await followUp();
   expect(next.id).not.toBe(live.id);
   expect((await followUp()).id).toBe(next.id);
-  await expect.poll(() => status(live.id), SYNCED).toBe(
-    "CONNECTOR_SYNC_STATUS_SUCCEEDED",
-  );
-  await expect.poll(() => status(next.id), SYNCED).toBe(
-    "CONNECTOR_SYNC_STATUS_SUCCEEDED",
-  );
+  await expect
+    .poll(() => status(live.id), SYNCED)
+    .toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+  await expect
+    .poll(() => status(next.id), SYNCED)
+    .toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
 });
 
 test("connects Cal.com, syncs it and edits it keeping the stored key", async ({

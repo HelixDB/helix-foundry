@@ -3764,8 +3764,9 @@ describe("syncs", () => {
         }),
       ).sync;
     const get = (id: string) =>
-      ok<{ sync: ConnectorSync }>(call("GET", `${base()}/connector-syncs/${id}`))
-        .sync;
+      ok<{ sync: ConnectorSync }>(
+        call("GET", `${base()}/connector-syncs/${id}`),
+      ).sync;
     // None live: a new sync, which answers again while it has never started.
     const first = followUp();
     expect(first.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
