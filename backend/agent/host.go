@@ -805,7 +805,7 @@ func (h *Hosts) Server(ctx context.Context, turn *model.FoundryAgentTurn, worker
 	if !ok {
 		return nil, fmt.Errorf("agent: a helper runs a person's turns only")
 	}
-	session, err := h.Sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: turn.WorkspaceID},
+	session, err := h.Sessions.Session(ctx, TurnVia(turn).Attribute(ports.Actor{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: turn.WorkspaceID}),
 		integration.ConfirmByPerson{Sink: sink})
 	if err != nil {
 		return nil, err

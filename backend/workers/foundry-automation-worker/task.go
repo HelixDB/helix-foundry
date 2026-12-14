@@ -606,8 +606,9 @@ func (t *Task) open(ctx context.Context, run *model.FoundryAutomationRun) (*runS
 	if err != nil {
 		return nil, err
 	}
-	session, err := t.sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: run.OwnerUserID, WorkspaceID: run.WorkspaceID},
-		integration.ConfirmByCaller{})
+	// Its steps' calls are attributed to the run, for the audit log.
+	session, err := t.sessions.Session(ctx, agent.ViaRun(run.ID).Attribute(ports.Actor{Source: ports.SourceUser, UserID: run.OwnerUserID,
+		WorkspaceID: run.WorkspaceID}), integration.ConfirmByCaller{})
 	switch status.Code(err) {
 	case codes.OK:
 	case codes.PermissionDenied, codes.NotFound, codes.Unauthenticated:

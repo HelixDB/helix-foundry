@@ -245,7 +245,8 @@ func (a asker) relay(ctx context.Context, g AskGenerationInput) (*model.FoundryA
 // (integration.Service.RunAnswers): validated and authorized again, then the
 // backend's own checks. Each answer goes as given, and use_defaults when
 // they left any question to the agent. The error says why it wasn't sent,
-// for the person; Unknown when it may have been.
+// for the person; Unknown when it may have been. Its call is attributed as
+// the caller's own came (CallerVia).
 func SendAnswers(ctx context.Context, sessions integration.SessionHost, userID string, asked *model.FoundryAgentAsked, workspaceID string,
 	answers []agentquestion.Answer) error {
 	g := asked.Generation
@@ -255,7 +256,8 @@ func SendAnswers(ctx context.Context, sessions integration.SessionHost, userID s
 		given = append(given, map[string]any{"question_id": a.QuestionID, "options": append([]string{}, a.Options...), "text": a.Text})
 	}
 	payload["answers"] = given
-	session, err := sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: workspaceID}, integration.ConfirmByCaller{})
+	session, err := sessions.Session(ctx, CallerVia(ctx).Attribute(ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: workspaceID}),
+		integration.ConfirmByCaller{})
 	if err != nil {
 		return status.Error(codes.Unavailable, "your access to this workspace couldn't be read; nothing was sent, so you can send them again")
 	}
