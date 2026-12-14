@@ -395,6 +395,8 @@ type Endpoints struct {
 	// Convex replaces every Convex deployment's URL in tests; empty sends
 	// each connector's requests to its own deployment.
 	Convex string
+	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
+	GoogleAds string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -416,6 +418,7 @@ func DefaultEndpoints() Endpoints {
 		HubSpot:     "https://api.hubapi.com",
 		Atlassian:   "https://{site}.atlassian.net",
 		BigQuery:    "https://bigquery.googleapis.com",
+		GoogleAds:   "https://googleads.googleapis.com",
 
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
@@ -484,6 +487,9 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// 64 MiB or more.
 		&convexKind{origin: endpoints.Convex,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 5 * time.Minute, CheckRedirect: noRedirects}},
+		// A search stream of a quarter's search terms may take minutes to send.
+		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

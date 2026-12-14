@@ -1,0 +1,115 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// googleAdsCursor is where a Google Ads connector's change reads stand: the
+// UTC day each daily table was last read through, and the accounts, login
+// customer and history start it was read with. A change read of other
+// accounts or settings would leave days out, so it expires the cursor.
+type googleAdsCursor struct {
+	Customers    []string          `json:"customers"`
+	Login        string            `json:"login"`
+	HistoryStart string            `json:"history_start"`
+	Read         map[string]string `json:"read"`
+}
+
+// Capture follows the daily tables, which change only in their recent
+// days, where the plan allows cursors. Entity tables are small and have no
+// changed-since filter, so every sync reads them in full.
+func (k *googleAdsKind) Capture(src Source, table string) Capture {
+	if t, ok := googleAdsTableOf(table); ok && t.daily && src.Allows(CaptureCursor) {
+		return CaptureCursor
+	}
+	return CaptureFull
+}
+
+// googleAdsCursorAt is the cursor of tables read through today with s.
+func googleAdsCursorAt(tables []Table, today time.Time, s GoogleAdsSettings) (json.RawMessage, error) {
+	c := googleAdsCursor{Customers: s.CustomerIDs, Login: s.LoginCustomerID, HistoryStart: s.HistoryStart,
+		Read: make(map[string]string, len(tables))}
+	for _, t := range tables {
+		if d, ok := googleAdsTableOf(t.Name); ok && d.daily {
+			c.Read[t.Name] = today.Format(time.DateOnly)
+		}
+	}
+	return json.Marshal(c)
+}
+
+// Start takes the cursor before the full read lists anything: the next
+// change read reads from googleAdsRestatedDays before today.
+func (k *googleAdsKind) Start(_ context.Context, src Source, tables []Table) (Start, error) {
+	s, _, err := googleAdsSettingsOf(src.Settings)
+	if err != nil {
+		return Start{}, err
+	}
+	cursor, err := googleAdsCursorAt(tables, googleAdsDay(googleAdsNow()), s)
+	return Start{Cursor: cursor}, err
+}
+
+// Changes reads each followed table again from googleAdsRestatedDays before
+// the day it was last read through (no earlier than the history start or
+// Google's floor) to tomorrow, for every account: it deletes those days
+// first, so a row whose metrics restated to zero (which Google leaves out)
+// leaves, then upserts every row read. A table the cursor has no day for,
+// or one last read more than googleAdsFollowedDays ago, is reset and read
+// in full; a cursor of other accounts, login customer or history start is
+// expired. Restatements older than the days read again wait for the
+// daily reconcile.
+func (k *googleAdsKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
+	var prev googleAdsCursor
+	if err := json.Unmarshal(cursor, &prev); err != nil {
+		return nil, fmt.Errorf("decode google ads change cursor: %w", ErrCursorExpired)
+	}
+	c, s, start, err := k.client(src)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(prev.Customers, s.CustomerIDs) || prev.Login != s.LoginCustomerID || prev.HistoryStart != s.HistoryStart {
+		return nil, fmt.Errorf("google ads change cursor of other accounts or settings: %w", ErrCursorExpired)
+	}
+	today := googleAdsDay(googleAdsNow())
+	first := max(start, googleAdsFloor(today))
+	for _, table := range tables {
+		t, known := googleAdsTableOf(table.Name)
+		read, err := time.Parse(time.DateOnly, prev.Read[table.Name])
+		switch {
+		case !known || !t.daily:
+			w.Reset(table.Name, "Google Ads has no changes of this table to read")
+			continue
+		case err != nil:
+			w.Reset(table.Name, "the table has no change cursor yet")
+			continue
+		case today.Sub(read) > googleAdsFollowedDays*24*time.Hour:
+			w.Reset(table.Name, "the connector was off too long; reading it in full")
+			continue
+		}
+		if columns, ok := w.(ColumnWriter); ok {
+			columns.Columns(table.Name, t.schema().Columns)
+		}
+		from, to := max(min(read, today).AddDate(0, 0, -googleAdsRestatedDays), first), today.AddDate(0, 0, 1)
+		for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+			if err := w.DeleteWhere(table.Name, "date", day.Format(time.DateOnly)); err != nil {
+				return nil, err
+			}
+		}
+		for _, customer := range s.CustomerIDs {
+			err := c.days(ctx, t, customer, from, to, func(r map[string]any) error {
+				row, err := t.row(customer, r)
+				if err != nil {
+					return err
+				}
+				return w.Upsert(table.Name, row)
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return googleAdsCursorAt(tables, today, s)
+}
