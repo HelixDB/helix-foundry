@@ -7,10 +7,12 @@ import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type { AgentEvent, ListAgentTurnEventsResponse } from "@/shared/wfe";
 import {
   EMPTY_STREAM,
+  offeredPick,
   parseAgentEvent,
   reduceTurnEvents,
+  turnPick,
 } from "@/web/areas/agent/model";
-import { OLLAMA_MODEL } from "@/web/areas/workspace/ai-api";
+import { OLLAMA_MODEL, founderChoices } from "@/web/areas/workspace/ai-api";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { mockTitle } from "../../mock/routes/agent";
@@ -905,6 +907,69 @@ describe("a message's pick", () => {
     const other = await call("POST", `${A}/turns`, { ...body, model: "" });
     expect(other.status).toBe(400);
     expect(other.body.message).toContain("client_token was already used");
+  });
+
+  it("sends an asking turn's answers on the default once its pick is no longer offered", async () => {
+    const asked = await send("Help me set up an ontology", {
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    expect((await events(asked.body.turn.id)).events.at(-1)).toMatchObject({
+      reason: "asked",
+    });
+    const threadId = asked.body.thread.id;
+    const turn = (await call("GET", `${A}/threads/${threadId}`)).body.turns.at(
+      -1,
+    );
+    // The owner moves the setting to a server of their own meanwhile.
+    const moved = await call("PUT", AI, {
+      provider: {
+        openaiCompatible: {
+          baseUrl: "https://llm.example.com/v1",
+          api: "FOUNDRY_AI_COMPAT_API_RESPONSES",
+        },
+      },
+      models: Object.fromEntries(
+        ["draft", "ask", "extract", "verify"].map((r) => [
+          r,
+          { name: "qwen-big", free: {} },
+        ]),
+      ),
+    });
+    expect(moved.status).toBe(200);
+    later(5_000);
+    const answers = {
+      turnId: turn.id,
+      answers: [
+        { questionId: "q1", options: ["Revenue and renewals"] },
+        { questionId: "q2", text: "Everything" },
+      ],
+    };
+    // The turn's own pick is refused, and would be every time.
+    const stale = await call("POST", `${A}/turns`, {
+      threadId,
+      answers,
+      clientToken: "stale-answers",
+      ...turnPick(turn),
+    });
+    expect(stale.status).toBe(400);
+    // What the card sends: the pick only while the setting still offers it.
+    const choices = founderChoices({
+      runtime: "api",
+      ai: (await call("GET", AI)).body.ai,
+    });
+    expect(choices).toBeDefined();
+    const pick = offeredPick(choices!, turnPick(turn));
+    expect(pick).toEqual({});
+    const sent = await call("POST", `${A}/turns`, {
+      threadId,
+      answers,
+      clientToken: "answers-on-default",
+      ...pick,
+    });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn.kind).toBe("answers");
+    expect(sent.body.turn.model).toBeUndefined();
   });
 
   it("fails a turn for good as it starts while the provider refuses its model", async () => {

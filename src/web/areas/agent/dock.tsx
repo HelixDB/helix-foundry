@@ -38,6 +38,7 @@ import type {
   AgentThreadResponse,
   FoundryAgentAction,
   FoundryAgentTurn,
+  FoundryAi,
 } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import {
@@ -78,6 +79,7 @@ import {
   founderChoices,
   inForce,
   modelVendor,
+  type FounderChoices,
 } from "../workspace/ai-api";
 import { VendorMark } from "../workspace/vendor-mark";
 import { ActionCard } from "./cards";
@@ -584,7 +586,7 @@ export function Transcript({
               <TurnView
                 key={t.id}
                 turn={t}
-                helper={(data.thread.runtime ?? "api") !== "api"}
+                runtime={data.thread.runtime ?? "api"}
                 recent={all.length - i <= RECENT_TURNS}
                 compact={compact}
                 scroller={log}
@@ -692,7 +694,7 @@ function useTurnStream(turn: FoundryAgentTurn, enabled: boolean) {
 
 function TurnView({
   turn,
-  helper,
+  runtime,
   recent,
   compact,
   scroller,
@@ -709,8 +711,9 @@ function TurnView({
   asked: AskedState;
   // An answers turn's: the turn whose questions it answers.
   asking?: FoundryAgentTurn;
-  // Its thread runs on a helper: a queued turn waits for one to take it.
-  helper: boolean;
+  // Where its thread runs: on a helper, a queued turn waits for one to
+  // take it.
+  runtime: AgentRuntime;
   // One of the thread's newest: read as it opens.
   recent: boolean;
   // In the dock: an Analyst answer's sources as chips only.
@@ -849,7 +852,7 @@ function TurnView({
           {working ? (
             <Working
               turn={turn}
-              helper={helper}
+              helper={runtime !== "api"}
               items={items}
               counts={counts}
               place={place}
@@ -873,6 +876,7 @@ function TurnView({
                 key={i}
                 block={b}
                 turn={turn}
+                runtime={runtime}
                 state={asked}
                 busy={busy}
                 onNavigate={onNavigate}
@@ -1271,12 +1275,14 @@ type AskedState = "no" | "open" | "answered" | "passed";
 function AskedBlock({
   block,
   turn,
+  runtime,
   state,
   busy,
   onNavigate,
 }: {
   block: Extract<AgentBlock, { kind: "asked" }>;
   turn: FoundryAgentTurn;
+  runtime: AgentRuntime;
   state: AskedState;
   busy: boolean;
   onNavigate?: () => void;
@@ -1287,6 +1293,7 @@ function AskedBlock({
   const [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
     [token] = useState(() => crypto.randomUUID());
+  const { choices } = useFounderChoices(runtime);
   // The turn's own record, once read, else what its event showed.
   const questions = readQuestions(turn.asked?.questions ?? block.questions);
   const relayed = turn.asked?.generation,
@@ -1386,8 +1393,10 @@ function AskedBlock({
                 threadId: turn.threadId || "",
                 answers: { turnId: turn.id, answers },
                 clientToken: token,
-                // Answers run on the pick of the turn that asked.
-                ...turnPick(turn),
+                // Answers run on the pick of the turn that asked, while
+                // it is still offered (the setting or the helpers may have
+                // changed since): else on the default, as the composer does.
+                ...(choices ? offeredPick(choices, turnPick(turn)) : {}),
               },
               activeSection(location.pathname) ?? "none",
             );
@@ -1526,6 +1535,35 @@ export function useComposerFocus(
 }
 
 /**
+ * What a Founder message on runtime may run on (founderChoices), with the
+ * workspace's AI setting it reads them from: none for a grantee, as the
+ * setting isn't theirs to read, and on a helper's runtime the models its
+ * running helpers list, which only a local install's owner reads (as
+ * useThreadRuntime does). The composer and an asking turn's answers both
+ * send only a pick it still offers (offeredPick).
+ */
+function useFounderChoices(runtime: AgentRuntime): {
+  setting?: FoundryAi;
+  choices?: FounderChoices;
+} {
+  const { id: ws, role, grantee } = useWorkspace();
+  const setting = useQuery({ ...aiQuery(ws), enabled: !grantee }).data;
+  const hosts = useQuery({
+    ...agentQueries.runtime(ws),
+    enabled: LOCAL && role === "owner" && runtime !== "api",
+    retry: false,
+  }).data;
+  const choices = grantee
+    ? undefined
+    : runtime === "api"
+      ? setting && founderChoices({ runtime, ai: setting })
+      : hosts && hosts !== "off"
+        ? founderChoices({ runtime, hosts: hosts.hosts || [] })
+        : undefined;
+  return { setting, choices };
+}
+
+/**
  * What the person writes, in a box over a strip that says the page they're
  * on (which they can take off) and the model the message runs on, which
  * they may pick (ModelPicker) among those the thread's runtime offers
@@ -1595,26 +1633,10 @@ export function Composer({
   const onModel = runtime === "api",
     aiReady = useAiConfigured(),
     modelReady = onModel ? aiReady : true;
-  const setting = useQuery({ ...aiQuery(ws), enabled: !grantee }).data,
+  const { setting, choices } = useFounderChoices(runtime),
     now = setting && inForce(setting),
     checkFailed =
       onModel && now?.source === "workspace" && assistantCheckText(now.config);
-  // A helper's models are its accounts', which only a local install's owner
-  // reads (as useThreadRuntime does).
-  const hosts = useQuery({
-    ...agentQueries.runtime(ws),
-    enabled: LOCAL && role === "owner" && !onModel,
-    retry: false,
-  }).data;
-  // What the message may run on: none for a grantee, as the workspace's
-  // setting isn't theirs to read.
-  const choices = grantee
-    ? undefined
-    : runtime === "api"
-      ? setting && founderChoices({ runtime, ai: setting })
-      : hosts && hosts !== "off"
-        ? founderChoices({ runtime, hosts: hosts.hosts || [] })
-        : undefined;
   // The person's pick in this composer, for its thread; else the thread's
   // newest turn's, else the workspace's last.
   const [picked, setPicked] = useState<{
