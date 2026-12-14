@@ -283,12 +283,12 @@ func (s *Service) foundryAIKey(ctx context.Context, workspaceID string, next ai.
 	return key, nil, nil
 }
 
-// foundryAIResponse reads what the AI settings show. Only pro_required
-// needs the billing system, read through AIPlans, which keeps a sold plan a minute for
-// the page's polling: when it can't say, the page still loads, and a save
-// decides.
 // foundryAIResponse is ws's AI settings; hints shows the keys' hints, for
-// those who may change them.
+// those who may change them. Hosted, it reads the billing system once,
+// through AIPlans, which keeps a sold plan a minute for the page's polling:
+// for pro_required and for whether a workspace's own setting runs (the
+// models Founder offers on it). When it can't say, the page still loads,
+// and a save decides.
 func (s *Service) foundryAIResponse(ctx context.Context, workspaceID string, hints bool) (*foundryv1.FoundryAIResponse, error) {
 	d := s.deps.AI
 	view, err := s.deps.DB.GetFoundryAIView(ctx, workspaceID)
@@ -338,18 +338,24 @@ func (s *Service) foundryAIResponse(ctx context.Context, workspaceID string, hin
 		}
 		out.Offered = append(out.Offered, offer)
 	}
+	// The plan, read once (hosted only: a local install sells none), for
+	// pro_required and for whether the setting in force runs.
+	sold, planRead := false, d.Local
 	if !d.Local {
-		switch sold, err := s.deps.AIPlans.Sold(ctx, workspaceID); {
+		switch v, err := s.deps.AIPlans.Sold(ctx, workspaceID); {
 		case err != nil:
 			log.From(ctx).Warn("ai settings: foundry plan unreadable; pro_required left unset", "workspace", workspaceID, "err", err)
 		default:
+			sold, planRead = v, true
 			out.ProRequired = !sold
 		}
 	}
 	// What Founder's own worker offers a message on the setting in force; none
-	// while it can't run (no provider, a key off Pro) or Founder is off.
-	if s.deps.Cfg.Foundry.Agent.Enabled {
-		switch resolved, err := (&ai.Resolver{DB: s.deps.DB, Deployment: d, Plans: s.deps.AIPlans}).Choice(ctx, workspaceID); {
+	// while it can't run (no provider, a key off Pro) or Founder is off, nor
+	// while the plan a workspace's own setting needs is unreadable. The view's
+	// active config and the plan above are what it reads.
+	if s.deps.Cfg.Foundry.Agent.Enabled && (view.Active == nil || planRead) {
+		switch resolved, err := (&ai.Resolver{Deployment: d}).ChoiceOf(view.Active, sold); {
 		case errors.Is(err, ai.ErrNotConfigured) || errors.Is(err, ai.ErrProRequired):
 		case err != nil:
 			log.From(ctx).Warn("ai settings: setting unreadable; agent_models left empty", "workspace", workspaceID, "err", err)

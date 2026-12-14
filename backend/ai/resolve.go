@@ -256,9 +256,33 @@ func (r *Resolver) choice(ctx context.Context, workspaceID string) (Resolved, *m
 	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		c = nil
+	case err != nil:
+		return Resolved{}, nil, fmt.Errorf("read the workspace's AI setting: %w", err)
+	}
+	sold := false
+	if c != nil && !r.Deployment.Local {
+		if sold, err = r.Plans.Sold(ctx, workspaceID); err != nil {
+			return Resolved{}, nil, fmt.Errorf("read the workspace's Foundry plan: %w", err)
+		}
+	}
+	out, err := r.ChoiceOf(c, sold)
+	if err != nil || c == nil {
+		return out, nil, err
+	}
+	return out, c, nil
+}
+
+// ChoiceOf is Choice over what its caller already read, so a page that
+// shows the setting and the plan reads neither twice: c is the workspace's
+// active config (nil for none: the default), and sold whether its Foundry
+// plan lets it run on its own provider, which only a hosted workspace's
+// config needs (Plans.Sold; a local install sells no plan).
+func (r *Resolver) ChoiceOf(c *model.FoundryAIConfig, sold bool) (Resolved, error) {
+	if c == nil {
 		def := r.Deployment.Current()
 		if def == nil {
-			return Resolved{}, nil, ErrNotConfigured
+			return Resolved{}, ErrNotConfigured
 		}
 		source := SourceHelix
 		switch {
@@ -270,29 +294,22 @@ func (r *Resolver) choice(ctx context.Context, workspaceID string) (Resolved, *m
 		return Resolved{
 			Source: source, Settings: def.Settings, Key: def.Key, Report: def.Report, Failed: def.Failed, Extras: def.Extras,
 			CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules,
-		}, nil, nil
-	case err != nil:
-		return Resolved{}, nil, fmt.Errorf("read the workspace's AI setting: %w", err)
+		}, nil
 	}
-	if !r.Deployment.Local {
-		switch sold, err := r.Plans.Sold(ctx, workspaceID); {
-		case err != nil:
-			return Resolved{}, nil, fmt.Errorf("read the workspace's Foundry plan: %w", err)
-		case !sold:
-			return Resolved{}, nil, ErrProRequired
-		}
+	if !r.Deployment.Local && !sold {
+		return Resolved{}, ErrProRequired
 	}
 	settings, err := DecodeSettings(c.Settings)
 	if err != nil {
-		return Resolved{}, nil, fmt.Errorf("%w: %v", ErrSettingsUnreadable, err)
+		return Resolved{}, fmt.Errorf("%w: %v", ErrSettingsUnreadable, err)
 	}
 	out := Resolved{Source: SourceWorkspace, Settings: settings, ConfigID: c.ID, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}
 	if len(c.ProbeReport) > 0 {
 		if err := json.Unmarshal(c.ProbeReport, &out.Report); err != nil {
-			return Resolved{}, nil, fmt.Errorf("%w: probe report: %v", ErrSettingsUnreadable, err)
+			return Resolved{}, fmt.Errorf("%w: probe report: %v", ErrSettingsUnreadable, err)
 		}
 	}
-	return out, c, nil
+	return out, nil
 }
 
 // ResolveServed is Resolve for a call to an agent that calls providers

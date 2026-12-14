@@ -85,6 +85,8 @@ type aiStore struct {
 	full bool
 	// deleting refuses every write, as a workspace being deleted does.
 	deleting bool
+	// activeReads counts the reads of the active config alone, beside the view.
+	activeReads int
 }
 
 // aiPeople knows user-owner as ws-1's owner, who may manage its AI (a
@@ -106,6 +108,7 @@ func (s *aiStore) GetFoundryAIView(context.Context, string) (foundrymodel.Foundr
 }
 
 func (s *aiStore) GetActiveFoundryAIConfig(context.Context, string) (*foundrymodel.FoundryAIConfig, error) {
+	s.activeReads++
 	if s.view.Active == nil {
 		return nil, foundrystore.ErrNotFound
 	}
@@ -384,6 +387,35 @@ func TestGetFoundryAI(t *testing.T) {
 			if counted.reads != want {
 				t.Errorf("%s: %d reads of the billing system for 3 polls, want %d", plan, counted.reads, want)
 			}
+		}
+	})
+
+	// One read of the page reads the billing system and the setting once:
+	// the plan read for pro_required decides whether the workspace's own
+	// setting runs for the models Founder offers on it, and the view's
+	// active config is the setting. A plan it can't read offers none on a
+	// workspace's own setting.
+	t.Run("reads the plan and the setting once a read", func(t *testing.T) {
+		cfg := aiConfig(modeCloud, false)
+		cfg.Foundry.Agent.Enabled = true
+		for plan, models := range map[string]int{"pro": 5, "free": 0} {
+			s, store := aiService(t, cfg, plan)
+			store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+			counted := &countedPlans{stubFoundryPlans: &stubFoundryPlans{status: held(plan)}}
+			onPlans(s, counted)
+			out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+			if err != nil || len(out.GetAi().GetAgentModels()) != models || out.GetAi().GetProRequired() != (plan == "free") {
+				t.Fatalf("%s: %v, %v", plan, out.GetAi(), err)
+			}
+			if counted.reads != 1 || store.activeReads != 0 {
+				t.Errorf("%s: %d reads of the billing system and %d of the active config beside the view, want 1 and 0", plan, counted.reads, store.activeReads)
+			}
+		}
+		s, store := aiService(t, cfg, "pro")
+		store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+		onPlans(s, &stubFoundryPlans{err: status.Error(codes.Unavailable, "billing down")})
+		if out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 0 {
+			t.Fatalf("billing down: %v, %v", out.GetAi().GetAgentModels(), err)
 		}
 	})
 

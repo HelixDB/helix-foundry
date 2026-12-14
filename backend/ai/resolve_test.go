@@ -166,6 +166,31 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
+	// ChoiceOf is Choice over a config and plan its caller read: it reads
+	// neither again (no DB, no Plans), and a local install sells no plan.
+	t.Run("chooses from what its caller read", func(t *testing.T) {
+		own := savedConfig(t, keyring(t), "cfg-1", "ws-1", "sk-ant-own-0123456789", Settings{Provider: Anthropic{}, Models: claudeRoles(t)})
+		r := &Resolver{Deployment: hosted}
+		if got, err := r.ChoiceOf(own, true); err != nil || got.Source != SourceWorkspace || got.ConfigID != "cfg-1" {
+			t.Fatalf("ChoiceOf() on Pro = %+v, %v", got, err)
+		}
+		if _, err := r.ChoiceOf(own, false); !errors.Is(err, ErrProRequired) {
+			t.Fatalf("ChoiceOf() off Pro = %v, want ErrProRequired", err)
+		}
+		if def, err := r.ChoiceOf(nil, false); err != nil || def.Source != SourceHelix {
+			t.Fatalf("ChoiceOf() of the default = %+v, %v", def, err)
+		}
+		cfg := hostedConfig(sentinel)
+		cfg.Host.Local = true
+		d, err := NewDeployment(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := (&Resolver{Deployment: d}).ChoiceOf(own, false); err != nil || got.Source != SourceWorkspace {
+			t.Fatalf("ChoiceOf() locally = %+v, %v", got, err)
+		}
+	})
+
 	// A process without the keyring can't run a workspace's own provider,
 	// and says so as a retryable fault rather than a bad key.
 	t.Run("needs the keyring only for a workspace's key", func(t *testing.T) {
