@@ -915,7 +915,7 @@ func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 	h := &harness{db: &memStore{ontologies: []*model.FoundryOntology{{ID: ontology, WorkspaceID: ws, Name: "Sales graph"}}},
 		model: &scripted{steps: steps}, backend: b, keys: keys}
 	service := (&integration.Service{Foundry: b, Actions: integration.FoundryClients{FoundryServiceClient: b}, Confirmations: &confirmations{},
-		Workflows: b, FoundryURL: "http://localhost:3000", Wait: time.Second, Directory: directory{},
+		Workflows: b, FoundryURL: "http://localhost:3000", Wait: time.Second, QuestionWait: time.Second, Directory: directory{},
 		SampleDatabase: &integration.SampleDatabase{Host: "acme-db", DisableTLS: true}, AgentHosts: true, PublicDashboards: true, Events: true}).ForAgent()
 	h.host = &sessions{service: service}
 	catalog, err := ai.VendoredCatalog()
@@ -1172,6 +1172,39 @@ func TestAskSendsTheTurnsOwnClientToken(t *testing.T) {
 	assert.Equal(t, askClientToken("turn1", "toolu_9"), h.backend.asked[0].GetClientToken())
 }
 
+// Founder's question waits as ForAgent has it (MaxQuestionWait, no host wait), past the timeout
+// every other tool call has, and ends before the turn's wall time with the question's ID: a call
+// cut at its timeout would lose the ID, and the model would ask, and spend, again.
+func TestAQuestionWaitsUntilTheTurnsWallTime(t *testing.T) {
+	h := newHarness(t, call("toolu_1", toolAsk, `{"workspace_id":"ws1","ontology_id":"ont1","question":"Who renewed?"}`),
+		call("toolu_2", toolGetQuestion, `{"workspace_id":"ws1","ontology_id":"ont1","question_id":"q1"}`), say("It's still running."))
+	h.backend.question.Status = "running"
+	agent := *h.host.service
+	agent.QuestionWait = 0
+	h.host.service = agent.ForAgent()
+	require.Equal(t, integration.MaxQuestionWait, h.host.service.QuestionWait)
+	h.runner.Cfg.MaxWallSecs = 4
+	every := toolTimeout
+	toolTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { toolTimeout = every })
+
+	began := time.Now()
+	a, err := h.runner.Run(context.Background(), message("Who renewed?"))
+	took := time.Since(began)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	assert.Greater(t, took, 2*toolTimeout, "the question outwaited every other call's timeout")
+	assert.Less(t, took, 4*time.Second, "and ended before the turn's wall time")
+	require.Len(t, h.model.requests, 3)
+	for _, step := range h.model.requests[1:] {
+		result := step.Messages[len(step.Messages)-1].Content[0].(llm.ToolResult)
+		assert.False(t, result.IsError, result.Content)
+		assert.Contains(t, result.Content, `"q1"`)
+		assert.Contains(t, result.Content, `"running"`)
+	}
+	require.Len(t, h.backend.asked, 1, "asked once")
+}
+
 func TestAnAttemptResumesWhatItsTurnCommitted(t *testing.T) {
 	h := newHarness(t, say("Here they are."))
 	turn := message("List them")
@@ -1301,7 +1334,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-24", PromptVersion)
+	assert.Equal(t, "assistant-25", PromptVersion)
 }
 
 func TestTitle(t *testing.T) {
@@ -1764,4 +1797,12 @@ func (refusingKnob) Resolve(context.Context, string) (ai.Resolved, error) {
 	r, err := fixedAI{}.Resolve(context.Background(), "")
 	r.Report.Checks = []ai.ProbeCheck{{Role: "ask", Passed: true, Reasoning: false}}
 	return r, err
+}
+
+func TestPromptAsksOnceAndReadsNoMoreThanTheAnswer(t *testing.T) {
+	// helix_foundry_ask waits for its question in process: the prompt doesn't send the model to poll
+	// get_question, nor to read the graph again for what an answer already said.
+	assert.Contains(t, systemPrompt, "It waits for the question to end; only if it comes back not done (done is false), read it with helix_foundry_get_question.")
+	assert.Contains(t, systemPrompt, "don't read the graph again to check it or add to it")
+	assert.NotContains(t, systemPrompt, "until it ends. Use helix_foundry_read_graph for exact records you need yourself")
 }

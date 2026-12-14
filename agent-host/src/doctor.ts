@@ -7,7 +7,7 @@ import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
 
 import { claudeAccount, signedIn, type Started } from "./account.ts";
-import { cliEnv, type Query } from "./claude.ts";
+import { cliEnv, keyWarning, type Query } from "./claude.ts";
 import { MIN_CODEX, atLeast, checkCodex, checkLocked } from "./codex.ts";
 import { configPath, loadPaired } from "./config.ts";
 import { findCli } from "./find.ts";
@@ -157,6 +157,13 @@ async function claudeChecks(
           fix: "Run claude, then /login, and sign in with your Claude account.",
         },
   );
+  const key = keyWarning(env);
+  if (key)
+    checks.push({
+      ok: false,
+      what: "No API key in this environment outranks your Claude subscription",
+      fix: key,
+    });
   return { checks, account };
 }
 

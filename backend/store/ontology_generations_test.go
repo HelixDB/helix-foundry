@@ -72,11 +72,41 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		assert.Nil(t, untitled.Title, "a generation without a goal has no title")
 		assert.Equal(t, newGeneration("A").Input, active.Input)
 
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		require.Equal(t, id26("GEN-A"), claimed.ID)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", succeeded("A")))
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("B"), perHour), "a finished generation no longer blocks the next")
+	})
+
+	// Drafts and revisions wait apart in their lanes, or together in the one
+	// lane, the one due longest first.
+	t.Run("claims by lane", func(t *testing.T) {
+		ctx := context.Background()
+		for _, tc := range []struct {
+			lanes []model.OntologyGenerationLane
+			want  []string
+		}{
+			{[]model.OntologyGenerationLane{model.OntologyDraftLane, model.OntologyRevisionLane}, []string{"L2", "L1"}},
+			{[]model.OntologyGenerationLane{model.OntologyAnyLane, model.OntologyAnyLane}, []string{"L1", "L2"}},
+		} {
+			db := newStore(t)
+			revision := newGeneration("L1")
+			revision.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L1").ID
+			revision.Input.BaseVersionID = ""
+			revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), DryRun: true,
+				Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+			require.NoError(t, db.EnqueueOntologyGeneration(ctx, revision, perHour))
+			draft := newGeneration("L2")
+			draft.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L2").ID
+			require.NoError(t, db.EnqueueOntologyGeneration(ctx, draft, perHour))
+			for i, lane := range tc.lanes {
+				claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, lane)
+				require.NoError(t, err)
+				require.NotNil(t, claimed)
+				assert.Equal(t, id26("GEN-"+tc.want[i]), claimed.ID)
+			}
+		}
 	})
 
 	// Generations spend on the model whatever becomes of them, so every one
@@ -90,7 +120,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 			return gen
 		}
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, of("1"), 2))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
 			Status: model.OntologyGenerationFailed, Error: "not valid",
@@ -199,7 +229,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		gen := newGeneration("A")
 		gen.OntologyID = ontology.ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		result := succeeded("A")
 		result.Result.OntologyID = ontology.ID
@@ -225,9 +255,9 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		first, err := db.ClaimOntologyGeneration(ctx, "worker-1", -time.Second)
+		first, err := db.ClaimOntologyGeneration(ctx, "worker-1", -time.Second, model.OntologyDraftLane)
 		require.NoError(t, err)
-		second, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute)
+		second, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		require.NotNil(t, second, "an expired lease is claimable")
 		assert.Equal(t, 2, second.Attempts)
@@ -235,7 +265,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		assert.ErrorIs(t, db.FinishOntologyGeneration(ctx, first.ID, "worker-1", succeeded("A")), store.ErrNotFound)
 		_, err = db.GetOntologyVersion(ctx, ontologyID, id26("GEN-V-A"))
 		assert.ErrorIs(t, err, store.ErrNotFound, "the lost attempt's draft was rolled back")
-		again, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute)
+		again, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		assert.Nil(t, again, "a live lease is not claimable")
 	})
@@ -251,7 +281,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 				ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 				require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
 				if running {
-					_, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+					_, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 					require.NoError(t, err)
 				}
 				require.NoError(t, db.DeleteFoundryOntology(ctx, workspaceID, ontologyID, id26("GEN-DEL")))
@@ -266,7 +296,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 				assert.ErrorIs(t, db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", succeeded("A")), store.ErrNotFound)
 				_, err = db.GetOntologyVersion(ctx, ontologyID, id26("GEN-V-A"))
 				assert.ErrorIs(t, err, store.ErrNotFound, "no draft for a deleted ontology")
-				again, err := db.ClaimOntologyGeneration(ctx, "worker-2", -time.Second)
+				again, err := db.ClaimOntologyGeneration(ctx, "worker-2", -time.Second, model.OntologyDraftLane)
 				require.NoError(t, err)
 				assert.Nil(t, again, "nothing left to run")
 			})
@@ -293,7 +323,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		elsewhere := newGeneration("B")
 		elsewhere.OntologyID = sampleOntology(t, db, id26("GEN-WS-OTHER"), "GEN-ONT-ELSEWHERE").ID
 		assert.ErrorIs(t, db.EnqueueOntologyGeneration(ctx, elsewhere, perHour), store.ErrNotFound, "another workspace's ontology")
-		again, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		again, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		assert.Nil(t, again, "nothing to run")
 	})
@@ -305,7 +335,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		due := time.Now().Add(-time.Minute)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
@@ -316,7 +346,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		require.NotNil(t, waiting.Error, "a queued retry says why it waits")
 		assert.Equal(t, "Claude is unavailable", *waiting.Error)
 
-		retried, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute)
+		retried, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.NotNil(t, retried)
 		assert.Equal(t, model.OntologyGenerationRunning, retried.Status)
@@ -337,10 +367,10 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", -time.Second)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", -time.Second, model.OntologyAnyLane)
 		require.NoError(t, err)
 		assert.Nil(t, claimed.Error, "a first attempt has nothing to say")
-		again, err := db.ClaimOntologyGeneration(ctx, "worker-2", -time.Second)
+		again, err := db.ClaimOntologyGeneration(ctx, "worker-2", -time.Second, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.NotNil(t, again)
 		assert.Equal(t, 2, again.Attempts)
@@ -356,7 +386,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		// Whatever the row held: the note is of the attempt before this one.
 		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET error='written while it ran' WHERE id=?`, claimed.ID)
 		require.NoError(t, err)
-		third, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute)
+		third, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.NotNil(t, third)
 		assert.Equal(t, 3, third.Attempts)
@@ -379,7 +409,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.Equal(t, 1, claimed.Attempts)
 		due := time.Now().Add(-time.Minute)
@@ -394,7 +424,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		assert.Equal(t, "Helix restarted during the attempt; Helix will retry", *waiting.Error)
 		assert.Equal(t, 300, *waiting.InputTokens, "what it spent is still recorded")
 
-		retried, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute)
+		retried, err := db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.NotNil(t, retried)
 		assert.Equal(t, 1, retried.Attempts)
@@ -407,7 +437,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		assert.Equal(t, 1, counted.Attempts)
 
 		// Never below none, whatever the row holds.
-		third, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute)
+		third, err := db.ClaimOntologyGeneration(ctx, "worker-3", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.NotNil(t, third)
 		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET attempts=0 WHERE id=?`, third.ID)
@@ -425,7 +455,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations SET attempts=4 WHERE id=?`, claimed.ID)
 		require.NoError(t, err)
@@ -448,7 +478,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		due := time.Now().Add(time.Minute)
 		uncounted, unrun := succeeded("A"), succeeded("A")
@@ -488,7 +518,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		due := time.Now().Add(time.Hour)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
@@ -507,14 +537,14 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		db := newStore(t)
 		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, newGeneration("A"), perHour))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		// Due a minute ago, so a test database whose clock lags the host's still finds it due.
 		due := time.Now().Add(-time.Minute)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, claimed.ID, "worker-1", model.OntologyGenerationOutcome{
 			RetryAt: &due, Error: "Claude is unavailable", Model: "claude-opus-5-5", ModelProvider: "anthropic", InputTokens: 300, OutputTokens: 30,
 		}))
-		retried, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		retried, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 		require.NoError(t, err)
 		require.NotNil(t, retried)
 		require.NoError(t, db.FinishOntologyGeneration(ctx, retried.ID, "worker-1", model.OntologyGenerationOutcome{
@@ -554,7 +584,7 @@ func startedGeneration(t *testing.T, db store.Store, gen *model.OntologyGenerati
 	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, 10))
-	claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+	claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyDraftLane)
 	require.NoError(t, err)
 	require.Equal(t, gen.ID, claimed.ID)
 	return claimed
@@ -759,7 +789,7 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 		t.Helper()
 		stored, err := db.GetOntologyGeneration(ctx, gen.OntologyID, gen.ID)
 		require.NoError(t, err)
-		n, err := db.CountOntologyGenerationsAhead(ctx, stored)
+		n, err := db.CountOntologyGenerationsAhead(ctx, stored, model.OntologyAnyLane)
 		require.NoError(t, err)
 		return n
 	}
@@ -767,7 +797,7 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 	ended := func(tag string, outcome model.OntologyGenerationOutcome) *model.OntologyGeneration {
 		t.Helper()
 		gen := queue(tag)
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-0", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-0", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.Equal(t, gen.ID, claimed.ID)
 		if outcome.Result != nil {
@@ -814,7 +844,7 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 	for want, gen := range []*model.OntologyGeneration{first, tieA, tieB, retrying, last} {
 		assert.Equal(t, want, ahead(gen), gen.ID)
 	}
-	claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+	claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyAnyLane)
 	require.NoError(t, err)
 	require.Equal(t, first.ID, claimed.ID)
 	// A running one is ahead of every queued one, whenever it was due.
@@ -824,10 +854,10 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 	// Read as queued, then claimed before the count: still not ahead of itself.
 	stale, err := db.GetOntologyGeneration(ctx, tieA.OntologyID, tieA.ID)
 	require.NoError(t, err)
-	claimed, err = db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute)
+	claimed, err = db.ClaimOntologyGeneration(ctx, "worker-2", time.Minute, model.OntologyAnyLane)
 	require.NoError(t, err)
 	require.Equal(t, tieA.ID, claimed.ID, "the claim's order is the count's")
-	n, err := db.CountOntologyGenerationsAhead(ctx, stale)
+	n, err := db.CountOntologyGenerationsAhead(ctx, stale, model.OntologyAnyLane)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n, "the other running one, not itself")
 
@@ -835,4 +865,23 @@ SET next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') + INTERVAL ? SECOND WHERE i
 	require.NoError(t, db.FinishOntologyGeneration(ctx, first.ID, "worker-1", model.OntologyGenerationOutcome{
 		Status: model.OntologyGenerationFailed, Error: "the draft failed"}))
 	assert.Equal(t, 1, ahead(tieB), "one still runs")
+
+	// With a lane for revisions, only those of its own lane are ahead: the
+	// running draft and the queued revision are not ahead of each other.
+	revision := queue("REVISION")
+	_, err = testDB.ExecContext(ctx, `UPDATE foundry_ontology_generations
+SET input=JSON_SET(input, '$.revise', JSON_OBJECT()), next_attempt_at=TIMESTAMP('2026-01-01 00:00:00') WHERE id=?`, revision.ID)
+	require.NoError(t, err)
+	inLane := func(gen *model.OntologyGeneration, lane model.OntologyGenerationLane) int {
+		t.Helper()
+		stored, err := db.GetOntologyGeneration(ctx, gen.OntologyID, gen.ID)
+		require.NoError(t, err)
+		n, err := db.CountOntologyGenerationsAhead(ctx, stored, lane)
+		require.NoError(t, err)
+		return n
+	}
+	assert.Equal(t, 2, inLane(tieB, model.OntologyAnyLane), "one lane: the running draft and the revision due first")
+	assert.Equal(t, 1, inLane(tieB, model.OntologyDraftLane), "the running draft, not the revision")
+	assert.Equal(t, 0, inLane(revision, model.OntologyRevisionLane), "no draft is ahead of a revision")
+	assert.Equal(t, 1, inLane(revision, model.OntologyAnyLane), "one lane: the running draft")
 }

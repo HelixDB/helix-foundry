@@ -7,7 +7,16 @@
 #   workflow_dispatch  the same; with release_version, then publish exactly the
 #                      tested images as ghcr.io/helixdb/foundry:<version>
 #                      and :latest, from the default branch, refusing a
-#                      version that is already published
+#                      version that is already published, a build whose
+#                      helper pin (agent-host) is not on npm, or one whose
+#                      ontology agent (agent_image, else the one
+#                      local/compose.yaml pins) doesn't speak the agent
+#                      contract it was built with (agent-contract, below)
+#
+# A local release goes: release the ontology agent; release foundry here
+# with agent_image naming it; then one pull request moves both pins in
+# local/compose.yaml, which CI's required check checks again as a pair
+# (ci.yml).
 #
 # backend.yml builds the image on every change to backend/.
 name: Foundry image
@@ -38,6 +47,11 @@ on:
     inputs:
       release_version:
         description: "Publish the tested images under this new version (for example 0.1.0); empty builds and tests only"
+        type: string
+        required: false
+        default: ""
+      agent_image:
+        description: "The ontology agent image this release runs beside (ghcr.io/helixdb/ontology-agent:<version>@sha256:<digest>); empty is the one local/compose.yaml pins"
         type: string
         required: false
         default: ""
@@ -128,6 +142,7 @@ jobs:
             -e 'HELIX_DB_DSN=helix@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true' \
             -e HELIX_LOCAL__SECRETS_DIR=/secrets \
             -e HELIX_LOCAL__S3__ENDPOINT=http://storage:8333 \
+            -e HELIX_LOCAL__S3__ACCESS_KEY_ID=foundry \
             "$CI_IMAGE"
           for _ in $(seq 60); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' foundry)" = healthy ] && break
@@ -163,10 +178,55 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # foundry refuses every draft, load and question of an ontology agent that
+  # speaks another agent contract, so the two ship as a pair. A release's
+  # agent (agent_image, else local/compose.yaml's) is asked which contract it
+  # speaks, over gRPC (cmd/foundry's TestPinnedAgentContract: its images
+  # carry no label naming it), and must speak ontologyagent.ContractVersion,
+  # the one the foundry built here enforces. ci.yml checks the pair
+  # local/compose.yaml pins.
+  agent-contract:
+    name: Agent contract
+    if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Choose the agent
+        id: pick
+        env:
+          AGENT_IMAGE: ${{ inputs.agent_image }}
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^  agent: &agent-image ${[A-Z_]*:-\(.*\)}$/\1/p' local/compose.yaml)
+          agent=${AGENT_IMAGE:-$pinned}
+          [[ -n "$agent" ]] || { echo "No ontology agent pin found in local/compose.yaml" >&2; exit 1; }
+          echo "agent=$agent" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Ask the agent its contract
+        working-directory: backend
+        env:
+          AGENT: ${{ steps.pick.outputs.agent }}
+          FOUNDRY_AGENT_CONTRACT_ADDR: 127.0.0.1:50061
+        run: |
+          set -euo pipefail
+          docker run -d --name agent --network host "$AGENT" serve --addr "$FOUNDRY_AGENT_CONTRACT_ADDR" --files-root /tmp
+          healthy() { docker exec agent ontology-agent health --addr "$FOUNDRY_AGENT_CONTRACT_ADDR" >/dev/null 2>&1; }
+          for _ in $(seq 60); do
+            healthy && break
+            sleep 2
+          done
+          healthy || { docker logs agent; exit 1; }
+          go test -count=1 -run '^TestPinnedAgentContract$' -v ./cmd/foundry/
+          docker rm -f agent
+
   publish:
     name: Publish the tested images
     if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
-    needs: [image]
+    needs: [image, agent-contract]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -175,6 +235,19 @@ jobs:
     env:
       RELEASE_VERSION: ${{ inputs.release_version }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: backend/agent/host.go
+          sparse-checkout-cone-mode: false
+      # Every pair, run and install command the backend shows runs the helper it
+      # pins through npx: refuse to release one that isn't on npm.
+      - name: Check the helper it pins is published
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^const HelperPackage = "\(.*\)"$/\1/p' backend/agent/host.go)
+          [[ "$pinned" == @*/*@*.*.* ]] || { echo "No helper pin found in backend/agent/host.go" >&2; exit 1; }
+          published=$(npm view "$pinned" version 2>/dev/null || true)
+          [[ "$published" == "${pinned##*@}" ]] || { echo "$pinned is not on npm: publish it first (the Agent host workflow, with publish)" >&2; exit 1; }
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Check the source and version
         env:

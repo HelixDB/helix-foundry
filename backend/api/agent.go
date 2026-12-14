@@ -277,7 +277,7 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "look up the message: %v", err)
 	}
-	runtime, err := s.agentThreadRuntime(ctx, ws, principal, req.GetThreadId())
+	runtime, leaves, err := s.agentThreadRuntime(ctx, ws, principal, req.GetThreadId())
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +287,8 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 			return nil, err
 		}
 	}
+	t.LeavesHelper = leaves
+	// A thread that leaves its helper runs the pick on Foundry's worker.
 	if err := s.agentPick(ctx, ws, runtime, t); err != nil {
 		return nil, err
 	}
@@ -754,10 +756,13 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 		ID: id.New(), WorkspaceID: ws, ThreadID: a.ThreadID, Principal: foundrymodel.AgentPerson{UserID: userID}, Kind: foundrymodel.FoundryAgentTurnActionResult, Input: a.ID,
 		MaxUSDMicros: s.deps.Cfg.Foundry.Agent.MaxMicros(),
 	}
-	if !s.agentContinues(ctx, ws, a.ThreadID) {
+	switch continues, leaves := s.agentContinues(ctx, ws, a.ThreadID); {
+	case !continues:
 		// No helper would take it: the click ends, and the thread waits for
 		// the person's next message.
 		continuation = nil
+	case leaves:
+		continuation.LeavesHelper = true
 	}
 	first, err := foundryagent.MarshalEvent(foundryagent.ActionResult{ActionID: a.ID, Operation: a.Operation, Status: string(end.Status), Result: end.Result, Error: end.Error})
 	if err != nil {
@@ -786,19 +791,25 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 }
 
 // agentContinues reports whether a click's thread goes on from it: always
-// on Foundry's worker; on a helper's runtime only while a helper that runs
-// it is online, since a turn queued for none (the helper just revoked, or
-// stopped) would only wait. A failed read goes on, as before helpers.
-func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID string) bool {
+// on Foundry's worker; on a helper's runtime while a helper that runs it is
+// online, or when the thread goes on on Foundry's worker (agentLeavesHelper:
+// leaves, and the continuation moves it as it is queued), since a turn queued
+// for no helper (the helper just revoked, or stopped) would only wait. A
+// failed read of the thread goes on, as before helpers.
+func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID string) (continues, leaves bool) {
 	thread, err := s.deps.DB.GetFoundryAgentThread(ctx, workspaceID, threadID)
 	if err != nil || !thread.Runtime.Subscription() {
-		return true
+		return true, false
 	}
 	if s.deps.AgentHosts == nil {
-		return false
+		return false, false
 	}
-	online, err := s.deps.AgentHosts.AgentRuntimeOnline(ctx, thread.Runtime)
-	return err != nil || online
+	if online, err := s.deps.AgentHosts.AgentRuntimeOnline(ctx, thread.Runtime); err != nil || online {
+		return true, false
+	}
+	leaves, err = s.agentLeavesHelper(ctx, workspaceID)
+	leaves = err == nil && leaves
+	return leaves, leaves
 }
 
 // approveOnClick approves the automation a create or an edit the person just

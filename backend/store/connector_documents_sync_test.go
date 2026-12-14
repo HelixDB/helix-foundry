@@ -122,7 +122,7 @@ func TestSyncerConnectorDocuments(t *testing.T) {
 	run := func(tag, worker string) error {
 		t.Helper()
 		require.NoError(t, f.db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("CS-" + tag), ConnectorID: connectorID, WorkspaceID: ws}))
-		claimed, err := f.db.ClaimConnectorSync(ctx, syncWorker, time.Minute)
+		claimed, err := f.db.ClaimConnectorSync(ctx, syncWorker, time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, claimed)
 		claimed.LeaseOwner = &worker

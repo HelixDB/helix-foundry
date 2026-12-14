@@ -149,7 +149,7 @@ type ReadStore interface {
 	ListDueFoundryRefreshes(ctx context.Context, afterDue time.Time, afterID string, limit int) ([]*model.FoundryOntology, error)
 	ListFoundryRereads(ctx context.Context, classes []string, afterID string, limit int) ([]*model.FoundryOntology, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
-	CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration) (int, error)
+	CountOntologyGenerationsAhead(ctx context.Context, gen *model.OntologyGeneration, lane model.OntologyGenerationLane) (int, error)
 	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
 
 	ListFoundryLoadDecisions(ctx context.Context, loadID, afterID string, documentIDs []string, limit int) ([]*model.FoundryReviewDecision, error)
@@ -220,6 +220,8 @@ type ReadStore interface {
 	ListFoundryQuestionEvents(ctx context.Context, questionID string, afterSeq, limit int) ([]model.FoundryQuestionEvent, error)
 	SumFoundryQuestionSpend(ctx context.Context, workspaceID string, since time.Time) (model.FoundryQuestionSpend, error)
 	SumFoundryGranteeQuestionSpend(ctx context.Context, workspaceID string, grantee access.Principal, since time.Time) (model.FoundryQuestionSpend, error)
+	// The caller's own ratings of answers, by question ID, of those that have one.
+	ListFoundryQuestionRatings(ctx context.Context, userID string, questionIDs []string) (map[string]model.FoundryQuestionRating, error)
 
 	// Foundry People enrichment: consent, each load's step, the ledger and the sweep
 	GetFoundryEnrichmentConsent(ctx context.Context, workspaceID string) (*model.FoundryEnrichmentConsent, error)
@@ -420,7 +422,7 @@ type Store interface {
 	ConnectConnectorSignIn(ctx context.Context, c model.ConnectorSignInConnect) error
 	DeleteEndedConnectorSignIns(ctx context.Context, after time.Duration, limit int) (int, error)
 	EnqueueConnectorSync(ctx context.Context, sync *model.ConnectorSync) error
-	ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration) (*model.ConnectorSync, error)
+	ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error)
 	RenewConnectorSyncLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error
 	RequeueConnectorSync(ctx context.Context, id, workerID string) error
@@ -460,7 +462,8 @@ type Store interface {
 	SetCurrentOntologyVersion(ctx context.Context, ontologyID, versionID string, expected *string) error
 	EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error
 	SetOntologyGenerationTitle(ctx context.Context, id, title string) error
-	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration) (*model.OntologyGeneration, error)
+	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error)
+	SetOntologyGenerationProgress(ctx context.Context, id, workerID string, progress model.OntologyGenerationProgress) error
 	RenewOntologyGenerationLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishOntologyGeneration(ctx context.Context, id, workerID string, outcome model.OntologyGenerationOutcome) error
 	AnswerOntologyGeneration(ctx context.Context, ontologyID, id string, draftRev uint64, answers []agentquestion.Answer) error
@@ -574,6 +577,7 @@ type Store interface {
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
 	SettleFoundryQuestion(ctx context.Context, id, workerID string, outcome model.FoundryQuestionOutcome) error
 	CancelFoundryQuestion(ctx context.Context, ontologyID, id string) (*model.FoundryQuestion, error)
+	RateFoundryQuestion(ctx context.Context, r model.FoundryQuestionRating) (model.FoundryQuestionRating, error)
 	ParkFoundryGraphJob(ctx context.Context, jobID, workerID string, until time.Time) (bool, error)
 	SetFoundryEnrichmentConsent(ctx context.Context, c *model.FoundryEnrichmentConsent) error
 	StartFoundryLoadEnrichment(ctx context.Context, jobWorker string, job *model.FoundryGraphJob) (*model.FoundryLoadEnrichment, error)
@@ -890,7 +894,22 @@ func (s *mysqlDB) WithTx(ctx context.Context, fn func(Store) error) (err error) 
 // does the same on the value it returns (retryErrorCleared), checking the
 // status pick read before it sets the new one. Every table claimed here has
 // an error column.
+//
+// Claims at once (a worker's slots, replicas) lock the due rows they scan,
+// so InnoDB may roll one back as a deadlock's victim: nothing of it was
+// written, so it is tried again, three times in all, as a claim that only
+// waited would have gone on.
 func claimLease[T any](ctx context.Context, root *sql.DB, what, table, workerID string, lease time.Duration,
+	pick func(*sql.Tx) (T, string, error), claimed func(tx *sql.Tx, row T, now, leaseUntil time.Time) error) (T, error) {
+	row, err := claimLeaseOnce(ctx, root, what, table, workerID, lease, pick, claimed)
+	for tries := 1; isDeadlock(err) && tries < 3; tries++ {
+		row, err = claimLeaseOnce(ctx, root, what, table, workerID, lease, pick, claimed)
+	}
+	return row, err
+}
+
+// claimLeaseOnce is one transaction of claimLease.
+func claimLeaseOnce[T any](ctx context.Context, root *sql.DB, what, table, workerID string, lease time.Duration,
 	pick func(*sql.Tx) (T, string, error), claimed func(tx *sql.Tx, row T, now, leaseUntil time.Time) error) (_ T, err error) {
 	var none T
 	if root == nil {

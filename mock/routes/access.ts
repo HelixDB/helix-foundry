@@ -1130,7 +1130,7 @@ const W = "/v1/workspaces/{workspaceId}/foundry",
   O = `${W}/ontologies/{ontologyId}`;
 /**
  * What each of Foundry's routes lets a grantee do (access.Rules); a route
- * not named refuses it. A grantee only reads, asks and cancels its own
+ * not named refuses it. A grantee only reads, asks, cancels and rates its own
  * questions, talks to Founder in its own threads (Founder only reads and
  * asks for it), and, with its Usage permission, reads use cases and
  * starts and finishes its own runs ("workflows": as "ontology", while the
@@ -1149,6 +1149,7 @@ const RULES: Record<string, Rule> = {
   [`GET ${O}/questions/{id}`]: "ontology",
   [`GET ${O}/questions/{id}/events`]: "ontology",
   [`POST ${O}/questions/{id}:cancel`]: "ontology",
+  [`POST ${O}/questions/{id}:rate`]: "ontology",
   [`GET ${W}/documents`]: "workspace",
   [`GET ${W}/documents/{id}:content`]: "workspace",
   [`GET ${O}/documents`]: "ontology",
@@ -1193,6 +1194,7 @@ const QUERY_GATED = new Set([
   `GET ${O}/questions/{id}`,
   `GET ${O}/questions/{id}/events`,
   `POST ${O}/questions/{id}:cancel`,
+  `POST ${O}/questions/{id}:rate`,
   `GET ${O}/review-decisions`,
 ]);
 const isFoundry = (path: string) =>

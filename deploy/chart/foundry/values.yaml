@@ -171,8 +171,18 @@ persistence:
   storage: 20Gi
   # Both modes: HelixDB's disk.
   helix: 20Gi
-  # The scratch space foundry shares with the ontology agent.
-  work: 8Gi
+  # The scratch space foundry shares with the ontology agent: it holds
+  # agentWork's attempts and cache.
+  work: 32Gi
+
+# Bytes of persistence.work one load or draft may unpack its tables into, and
+# that the snapshot caches keep between them. Up to 7 attempts run at once
+# (3 loads, 2 drafts, a revision, an enrichment measure), and the loads' and
+# drafts' caches each keep keepBytes, so 7 times maxJobBytes plus twice
+# keepBytes must fit persistence.work, or the pod is evicted.
+agentWork:
+  maxJobBytes: 3221225472
+  keepBytes: 4294967296
 
 resources:
   foundry:

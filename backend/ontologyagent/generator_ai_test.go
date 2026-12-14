@@ -89,7 +89,7 @@ func TestGeneratorOnTheResolver(t *testing.T) {
 			g.AI = resolver
 			var logs bytes.Buffer
 			ctx := log.Into(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil)))
-			result, err := g.Run(ctx, ontologyagent.TestGeneration())
+			result, err := g.Run(ctx, ontologyagent.TestGeneration(), func(context.Context, model.OntologyGenerationProgress) {})
 			var f *ontologygen.Failure
 			if !errors.As(err, &f) || f.Message != tc.failure || f.Permanent == tc.raised {
 				t.Fatalf("failure = %v", err)
@@ -151,7 +151,7 @@ func TestGeneratorAfterLeavingPro(t *testing.T) {
 	resolver.Keyring = keys
 	g, calls, _ := ontologyagent.NewTestGenerator(t, `{"model_failed":{"reason":"auth"}}`)
 	g.AI = resolver
-	_, err = g.Run(context.Background(), ontologyagent.TestGeneration())
+	_, err = g.Run(context.Background(), ontologyagent.TestGeneration(), func(context.Context, model.OntologyGenerationProgress) {})
 	var f *ontologygen.Failure
 	if !errors.As(err, &f) || !f.Permanent || !strings.HasPrefix(f.Message, "Bringing your own model key needs Foundry Pro.") {
 		t.Fatalf("failure = %v", err)

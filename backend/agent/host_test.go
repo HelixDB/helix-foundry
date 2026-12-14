@@ -425,6 +425,30 @@ func actorsOf(h *harness) []actorRef {
 	return out
 }
 
+// A helper's question waits as ForAgent has it, until its turn's wall time, inside the CLI's own
+// tool timeout (Codex's is 300 s), and answers with the question's ID.
+func TestAHelpersQuestionWaitsUntilTheTurnsWallTime(t *testing.T) {
+	hosts, _, h := newHosts(t)
+	h.backend.question.Status = "running"
+	agent := *h.host.service
+	agent.QuestionWait = 0
+	h.host.service = agent.ForAgent()
+	turn := message("Who renewed?")
+	started := time.Now().Add(-time.Duration(hosts.Cfg.MaxWallSecs)*time.Second + 3*time.Second)
+	turn.StartedAt = &started
+	client := connectHost(t, hosts, turn, func(context.Context, bool) error { return nil })
+	began := time.Now()
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: toolAsk, Arguments: map[string]any{
+		"workspace_id": ws, "ontology_id": ontology, "question": "Who renewed?"}})
+	took := time.Since(began)
+	require.NoError(t, err)
+	require.False(t, result.IsError, result.Content)
+	assert.Equal(t, "running", result.StructuredContent.(map[string]any)["status"])
+	assert.Equal(t, "q1", result.StructuredContent.(map[string]any)["id"])
+	assert.Greater(t, took, 500*time.Millisecond, "it waited")
+	assert.Less(t, took, 3*time.Second, "and ended before the turn's wall time")
+}
+
 func TestAHelpersCallsAreCounted(t *testing.T) {
 	hosts, db, h := newHosts(t)
 	ctx := context.Background()

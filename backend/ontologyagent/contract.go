@@ -21,7 +21,7 @@ import (
 // ContractVersion is the contract the vendored schemas describe, the first
 // field of pb/proto/ontology_agent/v1/schema/VERSION. A generation fails
 // rather than call an agent whose GetInfo reports another.
-const ContractVersion = "4.38.0"
+const ContractVersion = "4.39.0"
 
 // TurnRequest is one turn's request (schema/turn_request.json).
 type TurnRequest struct {
@@ -31,7 +31,8 @@ type TurnRequest struct {
 	// paid for; Foundry's sidecar runs without one.
 	RequestID string `json:"request_id"`
 	// State is the last turn's state, sent back as it came: nil (JSON null)
-	// for a Start, the asking turn's for the Feedback that answers it.
+	// for a Start, the asking turn's for the Feedback that answers it, and the
+	// stopped turn's for the Continue that carries it on.
 	State   json.RawMessage `json:"state"`
 	Sources []Source        `json:"sources"`
 	Input   Input           `json:"input"`
@@ -248,7 +249,7 @@ type Limits struct {
 	MaxWallSecs uint64  `json:"max_wall_secs"`
 }
 
-// Input is what a turn is for: a Start or a Feedback, nothing else, as the
+// Input is what a turn is for: a Start, a Feedback or a Continue, nothing else, as the
 // unexported method seals it.
 type Input interface {
 	json.Marshaler
@@ -277,8 +278,25 @@ type Feedback struct {
 	Answers  []agentquestion.Answer
 }
 
+// Continue carries a turn that stopped short (budget_exhausted, or a model
+// failure that passes with time) on from the draft revision it reached,
+// sent with that turn's state. The agent refuses another revision
+// (stale_draft).
+type Continue struct {
+	DraftRev uint64 `json:"draft_rev"`
+}
+
 func (Start) input()    {}
 func (Feedback) input() {}
+func (Continue) input() {}
+
+// MarshalJSON writes {"continue": {"draft_rev": ...}}.
+func (c Continue) MarshalJSON() ([]byte, error) {
+	type cont Continue
+	return json.Marshal(struct {
+		Continue cont `json:"continue"`
+	}{cont(c)})
+}
 
 // MarshalJSON writes {"start": {"workflow": ..., "goals": [...]}}, with
 // "base" only when the start builds on one.

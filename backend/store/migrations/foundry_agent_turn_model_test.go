@@ -7,7 +7,7 @@ import (
 )
 
 // foundryAgentTurnModel stores the model and effort a person picked for a turn.
-const foundryAgentTurnModel = 20261231000000
+const foundryAgentTurnModel = 20261231020000
 
 // A turn from before has no pick; after it, a turn stores a model and one of
 // the three efforts, or neither, and any other effort is refused. Down drops

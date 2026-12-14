@@ -61,7 +61,9 @@ func TestContract(t *testing.T) {
 				Observed: ObservedSync{At: time.Date(2026, 10, 20, 6, 0, 0, 0, time.UTC), SyncID: "01JDSYNC", ChangeSeq: 3}},
 			{ID: "src_fedcba9876543210", DisplayName: "Stripe / invoices", Path: "cache/cd.jsonl", Fingerprint: "ws/w/connectors/c/invoices/1.jsonl.gz",
 				Declared: &Declared{Columns: []DeclaredColumn{{Name: "id", DBType: "text", NotNull: true}, {Name: "customer"}}, PrimaryKey: []string{"id"},
-					ForeignKeys: []DeclaredForeignKey{{Columns: [][2]string{{"customer", "id"}}, References: "src_0123456789abcdef"}}, ForeignKeysOutside: 2}},
+					ForeignKeys:        []DeclaredForeignKey{{Columns: [][2]string{{"customer", "id"}}, References: "src_0123456789abcdef"}},
+					Unique:             [][]string{{"customer", "id"}},
+					OutsideForeignKeys: []OutsideForeignKey{{Columns: []string{"customer", "id"}, Table: "billing.ledgers"}}}},
 			{ID: "01JDDOCCSV", DisplayName: "Exports / orders.csv", Path: "cache/ef.jsonl", Fingerprint: "ef",
 				Observed: ObservedUpload{DocumentID: "01JDDOCCSV", UploadedAt: time.Date(2026, 10, 19, 12, 30, 0, 0, time.UTC)}},
 			{Kind: SourceDocuments, ID: "01JDSETCONTRACTS0000000000", DisplayName: "Contracts", Description: "Signed contracts",
@@ -81,6 +83,7 @@ func TestContract(t *testing.T) {
 			"answers": {Feedback{DraftRev: 3, Answers: []agentquestion.Answer{{QuestionID: "q1", Text: "Yes"}, {QuestionID: "q2", Options: []string{"Monthly", "Yearly"}, Text: "and weekly"},
 				{QuestionID: "q3", Left: true}}}, state},
 			"no answers": {Feedback{DraftRev: 3}, state},
+			"a continue": {Continue{DraftRev: 3}, state},
 		} {
 			body, err := json.Marshal(TurnRequest{
 				SessionID: "01GEN", RequestID: "01GEN", State: turn.state, Sources: sources, Input: turn.input,

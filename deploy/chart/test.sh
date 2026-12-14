@@ -38,6 +38,15 @@ has "$local" 'HELIX_LOCAL__SECRETS_DIR' "local reads the secrets directory"
 has "$local" 'ghcr.io/helixdb/foundry-site:' "local runs the local site"
 lacks "$local" 'HELIX_LOCAL__TEAM__' "local sets no team config"
 lacks "$local" '^kind: (Route|Ingress)$' "local is never exposed"
+has "$local" 'HELIX_LOCAL__S3__ENDPOINT, value: "http://localhost:8333"' "local names its SeaweedFS"
+
+# Both modes: an agent turn for each attempt at once, and /work sized for them.
+for mode in local team; do
+  grep -A1 -- '- --max-concurrent-turns' "$work/$mode.yaml" | grep -q '"8"' || fail "$mode runs the agent with 8 turns"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES, value: "3221225472"' "$mode caps a load's work"
+  has "$work/$mode.yaml" 'HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES, value: "4294967296"' "$mode caps the draft cache"
+  has "$work/$mode.yaml" 'sizeLimit: 32Gi' "$mode's work volume holds them"
+done
 
 # Team mode: RDS, S3, the team site, a Route, and nothing for Helix.
 team=$work/team.yaml
@@ -52,7 +61,7 @@ has "$team" 'name: HELIX_LOCAL__TEAM__ENABLED, value: "true"' "team mode is on"
 has "$team" 'HELIX_LOCAL__TEAM__OWNER_EMAILS, value: "ada@acme\.example,grace@acme\.example"' "owners are comma-separated"
 has "$team" 'HELIX_LOCAL__AWS_SECRETS__DB' "the database password comes from Secrets Manager"
 has "$team" 'value: "foundry@tcp\(foundry-acme\.abc123\.us-east-2\.rds\.amazonaws\.com:3306\)/foundry\?parseTime=true&multiStatements=true&tls=preferred"' "the DSN names RDS without a password"
-has "$team" 'HELIX_LOCAL__S3__ENDPOINT, value: ""' "S3 is AWS's own"
+lacks "$team" 'HELIX_LOCAL__S3__' "S3 is AWS's own, with the pod's role"
 has "$team" 'HELIX_FOUNDRY__SYNC__DATA_BUCKET, value: "foundry-acme-data-123456789012"' "the bucket is set"
 has "$team" 'HELIX_FOUNDRY__SLACK__ENABLED, value: "false"' "Slack (Helix's relay) is off"
 has "$team" 'FOUNDRY_SSO_LABEL, value: "Sign in with Acme SSO"' "the site's SSO label"

@@ -51,7 +51,7 @@ import { handleWorkos } from "./workos";
 //
 // Test hooks: POST /__mock/reset, GET /__mock/stats, and POST /__mock/config
 // with { refuseLocalToken, accessTokenTtlSeconds, allowedRegions, checkoutCardOnFile,
-// allowedEmails, ontologyStepMs, ontologyOutcome, agentStepMs, agentOutcome,
+// allowedEmails, ontologyStepMs, ontologyOutcome, ontologyStopsEarly, agentStepMs, agentOutcome,
 // agentActionTtlMs, agentHosts, agentModelsRefused, documentUploadFailures,
 // loadStepMs, loadOutcome, documentOutcome, helixGate,
 // ontologyDatabaseHidden, startingQueries, indexesPending, readErrors,
