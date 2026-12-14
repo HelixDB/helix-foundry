@@ -75,7 +75,33 @@ type Actor struct {
 	// app's install whose token holds foundry.write. Only a service
 	// credential's grantee carries it.
 	SendsToSources bool
+	// Via is what the call came through on the caller's behalf, for the
+	// workspace's audit log only: it attributes and never grants, and
+	// Foundry never reads it to decide access.
+	Via Via
+	// AutomationRunID is the automation run the call is a step of; set
+	// exactly when Via is ViaAutomation.
+	AutomationRunID string
 }
+
+// Via is what a call came through on its caller's behalf, as the audit log
+// shows it ("via Founder").
+type Via int
+
+const (
+	// ViaUnspecified is a direct call: the site, an MCP client or an API
+	// caller itself.
+	ViaUnspecified Via = iota
+	// ViaFounder is a Founder turn on the site.
+	ViaFounder
+	// ViaSlack is a Founder turn in Slack.
+	ViaSlack
+	// ViaAutomation is a step of an automation's run (AutomationRunID).
+	ViaAutomation
+	// ViaMCP is a local install's MCP forwarding a caller with the
+	// install's site token; hosted names MCP callers by SourceMCP instead.
+	ViaMCP
+)
 
 // Scope returns the caller's read and write scopes for workspaceID: none
 // unless they are of it.
