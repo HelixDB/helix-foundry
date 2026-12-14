@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"google.golang.org/grpc"
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/audit"
+	directoryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/directory/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
@@ -141,5 +143,57 @@ func TestAuditActorAutomation(t *testing.T) {
 	if got, ok := s.auditActor(ports.WithActor(context.Background(), ports.Actor{Source: ports.SourceUser, UserID: "user-1"}), "ws-1"); !ok ||
 		got != person || len(store.asked) != asked {
 		t.Fatalf("%#v, %v", got, ok)
+	}
+}
+
+// runAuditStore is a runStore that keeps the events written to it.
+type runAuditStore struct {
+	runStore
+	events []audit.Event
+}
+
+func (s *runAuditStore) AppendFoundryAuditEvent(_ context.Context, ev audit.Event) error {
+	if err := ev.Validate(); err != nil {
+		return err
+	}
+	s.events = append(s.events, ev)
+	return nil
+}
+
+// An automation's step whose request names no workspace (a local
+// directory's CreateTenant, through the install's own gRPC) is checked
+// against the workspace its response names: its run's there, it is the
+// automation's step, and nothing is counted refused; another workspace's
+// run is its user's own call, and counted.
+func TestAuditRunCheckedAgainstResponseWorkspace(t *testing.T) {
+	store := &runAuditStore{runStore: runStore{runs: map[string]*foundrymodel.FoundryAutomationRun{
+		"run-1": {ID: "run-1", AutomationID: "auto-1", WorkspaceID: "ws-1", OwnerUserID: "user-1"},
+		"run-2": {ID: "run-2", AutomationID: "auto-2", WorkspaceID: "ws-2", OwnerUserID: "user-1"},
+	}}}
+	s := &Service{deps: &runtimeDeps{DB: store}}
+	create := func(run string) (audit.Event, float64) {
+		t.Helper()
+		ctx := ports.WithActor(context.Background(), ports.Actor{Source: ports.SourceUser, UserID: "user-1", Via: ports.ViaAutomation, AutomationRunID: run})
+		before := testutil.ToFloat64(auditViaRefused)
+		store.events = nil
+		if _, err := s.audit(ctx, &directoryv1.CreateTenantRequest{ProjectId: "proj-1", Name: "sales"},
+			&grpc.UnaryServerInfo{FullMethod: directoryv1.DirectoryService_CreateTenant_FullMethodName},
+			func(context.Context, any) (any, error) {
+				return &directoryv1.CreateTenantResponse{Tenant: &directoryv1.Tenant{Id: "ten-1", WorkspaceId: "ws-1", ProjectId: "proj-1", Name: "sales"}}, nil
+			}); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.events) != 1 {
+			t.Fatalf("%d events", len(store.events))
+		}
+		return store.events[0], testutil.ToFloat64(auditViaRefused) - before
+	}
+	ev, refused := create("run-1")
+	if want := (audit.Automation{ID: "auto-1", RunID: "run-1", OwnerUserID: "user-1"}); ev.Actor != want || refused != 0 || ev.WorkspaceID != "ws-1" {
+		t.Fatalf("%#v, refused %v", ev, refused)
+	}
+	ev, refused = create("run-2")
+	if want := (audit.User{ID: "user-1", Source: audit.UserApp}); ev.Actor != want || refused != 1 {
+		t.Fatalf("%#v, refused %v", ev, refused)
 	}
 }

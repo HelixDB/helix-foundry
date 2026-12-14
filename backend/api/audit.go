@@ -11,8 +11,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/ports"
 )
 
 // auditAppendTimeout bounds the write of an event after its call
@@ -85,7 +87,18 @@ func (s *Service) audit(ctx context.Context, req any, info *grpc.UnaryServerInfo
 	if r, ok := req.(interface{ GetWorkspaceId() string }); ok && r.GetWorkspaceId() != "" {
 		workspaceID = r.GetWorkspaceId()
 	}
-	a, ok := s.auditActor(ctx, workspaceID)
+	// An automation's step whose workspace only the response names (a
+	// local directory's CreateTenant, whose request names a project) is
+	// checked against that workspace once the call has answered, and is its
+	// user's own until then. Only after success: a staged event's actor is
+	// the change's own.
+	runLater := actor(ctx).Via == ports.ViaAutomation && workspaceID == "" && e.durability == afterSuccess
+	var a audit.Actor
+	if runLater {
+		a, ok = auditActorOf(actor(ctx), access.CallerFrom(ctx))
+	} else {
+		a, ok = s.auditActor(ctx, workspaceID)
+	}
 	if !ok {
 		auditUnattributed.WithLabelValues(info.FullMethod).Inc()
 		return handler(audit.WithPending(ctx, nil), req)
@@ -105,6 +118,15 @@ func (s *Service) audit(ctx context.Context, req any, info *grpc.UnaryServerInfo
 	}
 	if out, ok := resp.(proto.Message); ok {
 		if err := p.Update(func(ev *audit.Event) { e.apply(ev, response, out.ProtoReflect()) }); err != nil {
+			s.auditRefused(ctx, info.FullMethod, p.Event(), err)
+			return resp, nil
+		}
+	}
+	if runLater {
+		run, ok := s.auditRun(ctx, actor(ctx), p.Event().WorkspaceID)
+		if !ok {
+			auditViaRefused.Inc()
+		} else if err := p.Update(func(ev *audit.Event) { ev.Actor = run }); err != nil {
 			s.auditRefused(ctx, info.FullMethod, p.Event(), err)
 			return resp, nil
 		}
