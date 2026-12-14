@@ -17,6 +17,7 @@ import type {
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
   ListConnectorsResponse,
+  SyncConnectorRequest,
   SyncedTable,
   TestConnectorResponse,
 } from "../../src/shared/wfe";
@@ -263,8 +264,12 @@ type StoredSync = {
   error: string;
   rowsSynced: number;
   createdAt: string;
-  // How long it takes, from createdAt; queued for the first quarter.
+  // How long it takes, from createdAt (or from the end of the sync it
+  // follows); queued for the first quarter.
   runMs: number;
+  // A follow-up's: the live sync it was asked after. It stays queued until
+  // that sync ends, however it ends, and its clock starts there.
+  follows?: string;
   // Whether a person started it (Sync now, an API source's text field
   // change), whose documents it writes even into a paused set
   // (./documents.ts writeConnectorDocuments).
@@ -459,19 +464,26 @@ const live = (s: StoredSync) =>
   s.status === "CONNECTOR_SYNC_STATUS_QUEUED" ||
   s.status === "CONNECTOR_SYNC_STATUS_RUNNING";
 
-// Moves a sync along the clock; a finished sync writes its tables.
+// Moves a sync along the clock; a finished sync writes its tables. A
+// follow-up's clock starts once the sync it follows ends.
 function advance(s: StoredSync) {
   if (!live(s)) return;
-  const age = Date.now() - Date.parse(s.createdAt),
+  const followed = s.follows && syncs.find((x) => x.id === s.follows);
+  if (followed) advance(followed);
+  if (followed && live(followed)) return;
+  const from = Date.parse(
+      followed ? followed.finishedAt || s.createdAt : s.createdAt,
+    ),
+    age = Date.now() - from,
     queuedMs = s.runMs / 4;
   if (age < queuedMs) return;
   if (!s.startedAt) {
     s.status = "CONNECTOR_SYNC_STATUS_RUNNING";
     s.attempts = 1;
-    s.startedAt = new Date(Date.parse(s.createdAt) + queuedMs).toISOString();
+    s.startedAt = new Date(from + queuedMs).toISOString();
   }
   if (age < s.runMs) return;
-  s.finishedAt = new Date(Date.parse(s.createdAt) + s.runMs).toISOString();
+  s.finishedAt = new Date(from + s.runMs).toISOString();
   const c = connectors.get(s.connectorId);
   if (!c) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
@@ -1842,14 +1854,33 @@ export const dataRoutes: MockRoute[] = [
           c.workspaceId,
           `${kind.displayName} connectors need Foundry Pro`,
         );
+      const { followUp } = (req.body ?? {}) as SyncConnectorRequest;
+      if (c.account?.broken)
+        return refusedFor("ACCOUNT_NEEDS_SIGN_IN", brokenMessage(c));
+      if (c.kind === "events" && followUp)
+        return fail(
+          "FAILED_PRECONDITION",
+          "an API source syncs when pieces arrive; it takes no follow-up sync",
+        );
       if (c.kind === "events" && !holdsBatches(c.id))
         return fail(
           "FAILED_PRECONDITION",
           "an API source syncs when pieces arrive; send some first",
         );
-      if (c.account?.broken)
-        return refusedFor("ACCOUNT_NEEDS_SIGN_IN", brokenMessage(c));
-      if (syncsOf(c.id).some(live))
+      // A follow-up is the one sync that reads the source no earlier than
+      // the request: the live sync while it has never started, else the
+      // follow-up every request shares, queued until the live sync ends.
+      // The mock reads every table on every sync, so `full` changes nothing.
+      const liveSyncs = syncsOf(c.id).filter(live),
+        current = liveSyncs.find((s) => !s.follows || !liveSyncs.some((x) => x.id === s.follows));
+      if (followUp && current) {
+        const next = !current.startedAt
+          ? current
+          : (liveSyncs.find((s) => s.follows === current.id) ??
+            Object.assign(queueSync(c, true), { follows: current.id }));
+        return ok({ sync: toSync(next) } satisfies ConnectorSyncResponse);
+      }
+      if (current)
         return fail(
           "ALREADY_EXISTS",
           "a sync of this connector is already queued or running",

@@ -3752,6 +3752,65 @@ describe("syncs", () => {
     });
   });
 
+  // A publisher's last step (the backend's SyncConnectorRequest.follow_up):
+  // the one sync that reads the source no earlier than the request.
+  it("answers a follow-up request with the sync that reads after it, never ALREADY_EXISTS", () => {
+    const c = create(pg({ tables: ["orders"] }));
+    const followUp = () =>
+      ok<{ sync: ConnectorSync }>(
+        call("POST", `${base()}/connectors/${c.id}:sync`, {
+          full: true,
+          followUp: true,
+        }),
+      ).sync;
+    const get = (id: string) =>
+      ok<{ sync: ConnectorSync }>(call("GET", `${base()}/connector-syncs/${id}`))
+        .sync;
+    // None live: a new sync, which answers again while it has never started.
+    const first = followUp();
+    expect(first.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+    expect(followUp().id).toBe(first.id);
+    // Once it reads, one follow-up, which every later request shares, while
+    // a plain request is still refused.
+    vi.advanceTimersByTime(1000);
+    expect(get(first.id).status).toBe("CONNECTOR_SYNC_STATUS_RUNNING");
+    const next = followUp();
+    expect(next.id).not.toBe(first.id);
+    expect(followUp().id).toBe(next.id);
+    expect(
+      refusal(call("POST", `${base()}/connectors/${c.id}:sync`, {})).status,
+    ).toBe(409);
+    // It waits for the live sync, past its own clock, and its clock starts
+    // where that sync ended.
+    vi.advanceTimersByTime(1400);
+    const ended = get(first.id);
+    expect(ended.status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    expect(get(next.id)).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_QUEUED",
+      startedAt: null,
+    });
+    // Queued and never started, it is the sync a request now is answered.
+    expect(followUp().id).toBe(next.id);
+    vi.advanceTimersByTime(600);
+    expect(get(next.id)).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_RUNNING",
+      startedAt: new Date(Date.parse(ended.finishedAt!) + 600).toISOString(),
+    });
+    // Reading, it gets a follow-up of its own.
+    const third = followUp();
+    expect([first.id, next.id]).not.toContain(third.id);
+    vi.advanceTimersByTime(1800);
+    expect(get(next.id).status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    expect(get(third.id).status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+    vi.advanceTimersByTime(2400);
+    expect(get(third.id).status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    expect(
+      ok<{ syncs: ConnectorSync[] }>(
+        call("GET", `${base()}/connectors/${c.id}/syncs`),
+      ).syncs.map((s) => s.id),
+    ).toEqual([third.id, next.id, first.id]);
+  });
+
   it("gives API tables the column names found in their rows", () => {
     const c = create({ workos: { apiKey: "sk_live_workos1" } });
     syncOf(c.id);
