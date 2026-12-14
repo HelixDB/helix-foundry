@@ -111,11 +111,19 @@ INSERT INTO a_orders VALUES (1, 1); INSERT INTO b_lines VALUES (1, 1);`)
 		res, err := s.Run(ctx, claimed)
 		done <- ran{res, err}
 	}()
+	var early *ran
 	require.Eventually(t, func() bool {
+		select {
+		case r := <-done:
+			early = &r
+			return true
+		default:
+		}
 		var waiting int
 		err := admin.QueryRow(ctx, `SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND wait_event_type='Lock'`, database).Scan(&waiting)
 		return err == nil && waiting == 1
 	}, 30*time.Second, 50*time.Millisecond, "the sync waits on b_lines")
+	require.Nil(t, early, "the sync ended before it reached b_lines")
 	_, err = publication.Exec(ctx, "INSERT INTO a_orders VALUES (2, 2); INSERT INTO b_lines VALUES (2, 2)")
 	require.NoError(t, err)
 	require.NoError(t, publication.Commit(ctx))
