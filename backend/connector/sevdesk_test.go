@@ -722,3 +722,11 @@ func TestSevdeskSync(t *testing.T) {
 		}
 	})
 }
+
+// A table of no known read mode is refused, never read as some other mode.
+func TestSevdeskReadUnknown(t *testing.T) {
+	r := (&sevdeskClient{}).reader(sevdeskTable{name: "ghosts", read: sevdeskRead(9)}, nil)
+	if err := r.all(context.Background()); err == nil || !strings.Contains(err.Error(), "no way to read it") {
+		t.Fatalf("all = %v", err)
+	}
+}

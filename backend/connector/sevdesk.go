@@ -575,6 +575,8 @@ func (c *sevdeskClient) reader(t sevdeskTable, write func(map[string]any) error)
 // all reads every row of the table.
 func (r *sevdeskReader) all(ctx context.Context) error {
 	switch r.t.read {
+	case sevdeskPaged:
+		return r.paged(ctx, r.t.query, r.seen)
 	case sevdeskWindowed:
 		return r.windowed(ctx, r.t.query)
 	case sevdeskOneAnswer:
@@ -585,7 +587,7 @@ func (r *sevdeskReader) all(ctx context.Context) error {
 		_, err = r.emit(rows)
 		return err
 	}
-	return r.paged(ctx, r.t.query, r.seen)
+	return fmt.Errorf("sevdesk %s: no way to read it (%d)", r.t.name, r.t.read)
 }
 
 // emit writes each row the reader hasn't, as the table holds it, and
