@@ -368,7 +368,7 @@ export function LoadButton({
           title={`${staged ? "Stage" : "Load"} version ${version.version} into ${ontology.databaseName || "the database"}?`}
           description={
             staged && current
-              ? `Foundry writes this version into its database beside the current load${sameAsCurrent ? " (a load of this version too)" : `, ${loadVersion(current)},`} which keeps serving reads. Once it finishes, explore it and read its review cards, then make it current or discard it.`
+              ? `Foundry writes this version into its database beside the current load${sameAsCurrent ? " (a load of this version too)," : `, ${loadVersion(current)},`} which keeps serving reads. Once it finishes, explore it and read its review cards, then make it current or discard it.`
               : loadedBefore
                 ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted in the background.`
                 : "Foundry writes the ontology’s entities and facts into its database, beside anything already there. The Explorer reads them from it."
