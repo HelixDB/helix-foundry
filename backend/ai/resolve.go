@@ -354,3 +354,30 @@ func (r *Resolver) Usable(ctx context.Context, workspaceID string) error {
 	}
 	return nil
 }
+
+// AskFree reports whether ws's questions run on a model priced free
+// (PriceFree): its owner's active config, else the deployment's default, as
+// Resolve picks; false with no provider. Like Usable it opens no key, and it
+// reads no plan: what a question costs, not whether it may run.
+//
+//	free, err := r.AskFree(ctx, "ws_1") // false on Helix's Claude
+func (r *Resolver) AskFree(ctx context.Context, workspaceID string) (bool, error) {
+	var settings Settings
+	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		def := r.Deployment.Current()
+		if def == nil {
+			return false, nil
+		}
+		settings = def.Settings
+	case err != nil:
+		return false, fmt.Errorf("read the workspace's AI setting: %w", err)
+	default:
+		if settings, err = DecodeSettings(c.Settings); err != nil {
+			return false, fmt.Errorf("%w: %v", ErrSettingsUnreadable, err)
+		}
+	}
+	_, free := settings.Models.Ask.Price.(PriceFree)
+	return free, nil
+}

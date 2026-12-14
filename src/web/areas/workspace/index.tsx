@@ -20,6 +20,7 @@ import { NotFound } from "../../shell/ErrorBoundary";
 import { canManage, useWorkspace } from "../../ui";
 import { AccessTab } from "./access";
 import { AiTab } from "./ai";
+import { AnswersTab } from "./answers";
 import { AppearanceTab } from "./appearance";
 import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
@@ -94,6 +95,8 @@ const tabs: { id: Tab; label: string }[] = [
   // How Foundry looks in this browser: every role's, in every build.
   { id: "appearance", label: "Appearance" },
   { id: "ai", label: "AI models" },
+  // How the workspace's answers read: every build's, every role reads it.
+  { id: "answers", label: "Answers" },
   // A local build has no team, access, billing or People enrichment (its
   // lookups are a hosted service's). Its Slack goes through Helix's relay. A
   // team build has its people, managed here, and nothing else of Helix's.
@@ -157,6 +160,8 @@ function SettingsPage({ tab }: { tab: Tab }) {
           <AppearanceTab />
         ) : tab === "ai" ? (
           <AiTab />
+        ) : tab === "answers" ? (
+          <AnswersTab />
         ) : tab === "members" ? (
           TEAM ? (
             <TeamMembersTab />
@@ -179,12 +184,13 @@ function SettingsPage({ tab }: { tab: Tab }) {
   );
 }
 
-// /settings, /settings/appearance, /settings/ai, /settings/members,
-// /settings/access, /settings/apps where the build offers connected apps,
-// /settings/billing (where Stripe Checkout returns) and
+// /settings, /settings/appearance, /settings/ai, /settings/answers,
+// /settings/members, /settings/access, /settings/apps where the build offers
+// connected apps, /settings/billing (where Stripe Checkout returns) and
 // /settings/enrichment, and /settings/sharing where the build has public
-// dashboard links; only /settings, /settings/appearance and /settings/ai in
-// a local build, and those with /settings/members in a team build.
+// dashboard links; only /settings, /settings/appearance, /settings/ai and
+// /settings/answers in a local build, and those with /settings/members in a
+// team build.
 // /settings/slack, where Helix sends a local install back from linking it
 // (the relay's redirect, which hosted Helix checks) and Slack's install
 // returns without a return path, is Founder in Slack's page, /data/slack.
@@ -194,6 +200,7 @@ export function SettingsRoutes() {
       <Route index element={<SettingsPage tab="general" />} />
       <Route path="appearance" element={<SettingsPage tab="appearance" />} />
       <Route path="ai" element={<SettingsPage tab="ai" />} />
+      <Route path="answers" element={<SettingsPage tab="answers" />} />
       {TEAM && (
         <Route path="members" element={<SettingsPage tab="members" />} />
       )}

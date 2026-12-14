@@ -332,6 +332,10 @@ func (u Unimplemented) EnqueueConnectorSync(context.Context, *model.ConnectorSyn
 	u.unimplemented("EnqueueConnectorSync")
 	return nil
 }
+func (u Unimplemented) EnqueueConnectorFollowUp(context.Context, *model.ConnectorSync) (*model.ConnectorSync, error) {
+	u.unimplemented("EnqueueConnectorFollowUp")
+	return nil, nil
+}
 func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration, int) (*model.ConnectorSync, error) {
 	u.unimplemented("ClaimConnectorSync")
 	return nil, nil
@@ -879,6 +883,10 @@ func (u Unimplemented) RenewFoundryQuestionLease(context.Context, string, string
 	u.unimplemented("RenewFoundryQuestionLease")
 	return nil
 }
+func (u Unimplemented) ReleaseFoundryQuestionReservation(context.Context, string, string) error {
+	u.unimplemented("ReleaseFoundryQuestionReservation")
+	return nil
+}
 func (u Unimplemented) AppendFoundryQuestionEvents(context.Context, string, string, []json.RawMessage) error {
 	u.unimplemented("AppendFoundryQuestionEvents")
 	return nil
@@ -1178,6 +1186,14 @@ func (u Unimplemented) ListFoundryAccessWorkflowsOff(context.Context, string, []
 	return nil, nil
 }
 
+func (u Unimplemented) ListFoundryAccessSyncsOn(context.Context, string, []access.Principal) ([]access.Principal, error) {
+	u.unimplemented("ListFoundryAccessSyncsOn")
+	return nil, nil
+}
+func (u Unimplemented) SetFoundryAccessSyncs(context.Context, string, access.Principal, bool, *string) error {
+	u.unimplemented("SetFoundryAccessSyncs")
+	return nil
+}
 func (u Unimplemented) SetFoundryAccessWorkflows(context.Context, string, access.Principal, bool, *string) error {
 	u.unimplemented("SetFoundryAccessWorkflows")
 	return nil
@@ -1616,6 +1632,16 @@ func (u Unimplemented) PublishFoundryDashboard(context.Context, *model.FoundryDa
 func (u Unimplemented) GetFoundryDashboardSettings(context.Context, string) (model.FoundryDashboardSettings, error) {
 	u.unimplemented("GetFoundryDashboardSettings")
 	return model.FoundryDashboardSettings{}, nil
+}
+
+func (u Unimplemented) GetFoundryAnswerSettings(context.Context, string) (model.FoundryAnswerSettings, error) {
+	u.unimplemented("GetFoundryAnswerSettings")
+	return model.FoundryAnswerSettings{}, nil
+}
+
+func (u Unimplemented) SetFoundryAnswerSettings(context.Context, model.FoundryAnswerSettings) error {
+	u.unimplemented("SetFoundryAnswerSettings")
+	return nil
 }
 
 func (u Unimplemented) SetFoundryDashboardSettings(context.Context, string, string, bool) error {

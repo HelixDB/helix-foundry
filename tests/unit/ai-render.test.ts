@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as wfe from "@/shared/wfe";
 
 // Settings › AI models as an owner first sees it: the Ollama card only in a
@@ -34,6 +34,19 @@ const BUNDLED: wfe.FoundryOllamaServer = {
     },
   ],
 };
+
+// The first import of the page transforms its whole module graph, which takes
+// seconds while the full suite runs. Done once here, outside any case's
+// timeout, each case's fresh render (`vi.resetModules()`) runs it warm.
+beforeAll(
+  () =>
+    Promise.all([
+      import("react-dom/server"),
+      import("react-router-dom"),
+      import("@/web/areas/workspace/ai"),
+    ]),
+  60_000,
+);
 
 async function render(
   local: boolean,

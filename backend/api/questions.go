@@ -16,9 +16,11 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
@@ -212,7 +214,8 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 }
 
 // foundryQuestionLimits are foundry.ask's limits this month on workspaceID's
-// questions asked by asker (nil: the host's caller). A grantee's own are a
+// questions asked by asker (nil: the host's caller), whose money binds no
+// question while they run on a model priced free. A grantee's own are a
 // part of the workspace's, so no one of them spends it all; but the bot of
 // the workspace's Slack install in bot mode, which a whole Slack workspace
 // asks through, has the workspace's, its spend counted in the workspace's
@@ -223,6 +226,8 @@ func (s *Service) foundryQuestionLimits(ctx context.Context, workspaceID string,
 	limits := foundrymodel.FoundryQuestionLimits{
 		Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: a.MonthlyMicros(),
 		PerHour: a.PerHour, Running: a.MaxRunning, GranteePerHour: a.GranteePerHour, GranteeCapMicros: a.GranteeMonthlyMicros(),
+		// On a model priced free the money binds nothing, as ListFoundryQuestions says.
+		Unmetered: (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI}).AskFree,
 	}
 	if asker == nil || asker.Kind != access.PrincipalServiceCredential {
 		return limits, nil
@@ -246,7 +251,9 @@ func (s *Service) GetFoundryQuestion(ctx context.Context, req *foundryv1.GetFoun
 }
 
 // ListFoundryQuestions returns the ontology's questions, or one thread's,
-// newest first, with the workspace's questions budget this month. Their
+// newest first, with the workspace's questions budget this month, unmetered
+// while its questions run on a model priced free (ai.Resolver.AskFree): a
+// setting that can't be read is logged and reads as metered, as before. Their
 // results leave out the queries' outputs, which a page of answers doesn't
 // need and which can run to 512 KiB an answer: GetFoundryQuestion returns a
 // question's whole result, for its visuals.
@@ -282,11 +289,15 @@ func (s *Service) ListFoundryQuestions(ctx context.Context, req *foundryv1.ListF
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum questions spend: %v", err)
 	}
+	unmetered, err := (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI}).AskFree(ctx, o.WorkspaceID)
+	if err != nil {
+		log.From(ctx).Warn("read whether the workspace's questions are priced; listing them as metered", "workspace", o.WorkspaceID, "err", err)
+	}
 	a := s.deps.Cfg.Foundry.Ask
 	resp := &foundryv1.ListFoundryQuestionsResponse{NextPageToken: next, Budget: &foundryv1.FoundryQuestionBudget{
 		MonthlyUsdMicros: budget, SpentUsdMicros: spend.SpentMicros, ReservedUsdMicros: spend.ReservedMicros,
 		QuestionUsdMicros: a.MaxMicros(), MaxSteps: int32(a.MaxSteps), MaxWallSecs: int32(a.MaxWallSecs),
-		ConcurrentLimit: int32(limits.Running), HourlyLimit: int32(hourly),
+		ConcurrentLimit: int32(limits.Running), HourlyLimit: int32(hourly), Unmetered: unmetered,
 	}}
 	for _, q := range questions {
 		listed := *q

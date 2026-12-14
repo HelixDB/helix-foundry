@@ -161,6 +161,7 @@ const foundryUserOnly = UserOnly
 
 // FoundryBackendAPI is the backend's Foundry RPCs. The MCP adapter authorizes each call first.
 type FoundryBackendAPI interface {
+	GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (*foundryv1.FoundryAnswerSettingsResponse, error)
 	ListFoundryOntologies(context.Context, *foundryv1.ListFoundryOntologiesRequest, ...grpc.CallOption) (*foundryv1.ListFoundryOntologiesResponse, error)
 	GetFoundryOntology(context.Context, *foundryv1.GetFoundryOntologyRequest, ...grpc.CallOption) (*foundryv1.FoundryOntologyResponse, error)
 	GetCurrentOntologyVersion(context.Context, *foundryv1.GetCurrentOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyVersionResponse, error)
@@ -467,7 +468,7 @@ type FoundryLoadOutput struct {
 	Origin           string  `json:"origin,omitempty" jsonschema:"user (a person's load), refresh (a changed table queued it) or staged (written beside the current load and not made current yet: set_current_load promotes it, delete_load discards it)."`
 	CreatedAt        string  `json:"created_at"`
 	FinishedAt       string  `json:"finished_at,omitempty"`
-	USDMicros        int64   `json:"usd_micros"`
+	USDMicros        int64   `json:"usd_micros" jsonschema:"What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	IngestViolations *uint64 `json:"ingest_violations,omitempty"`
 	// Unread is its documents the model failed; absent when it failed none.
 	Unread *FoundryLoadUnreadOutput `json:"unread,omitempty" jsonschema:"Documents the model failed to read: absent when it failed none. They are not in the graph (no names or facts of them), so a load with unread documents is not complete: say how many went unread and why. A ready or partial load with them reads as ready, N documents not read (reason). A load whose every document the model failed is failed, its load job's error saying so."`
@@ -497,7 +498,7 @@ type FoundryJobOutput struct {
 	// Error is why its last attempt failed, written for the customer. The
 	// claim that takes a job from the queue clears it (claimLease).
 	Error      string `json:"error,omitempty" jsonschema:"Why the job's last attempt failed, in words for the user. On a queued job it is why Helix waits to try again. Absent while an attempt claimed from the queue runs and on a job that succeeded. On a failed, budget_exhausted or cancelled job it is why it ended."`
-	USDMicros  int64  `json:"usd_micros"`
+	USDMicros  int64  `json:"usd_micros" jsonschema:"What it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	CreatedAt  string `json:"created_at"`
 	StartedAt  string `json:"started_at,omitempty"`
 	FinishedAt string `json:"finished_at,omitempty"`
@@ -620,7 +621,7 @@ type FoundryGenerationDraftOutput struct {
 	VersionID   string   `json:"version_id"`
 	Status      string   `json:"status" jsonschema:"How the draft itself ended: done, or budget_exhausted (the agent ran out of its budget before finishing: what it had is stored for review and can't be loaded; generate again with a narrower goal or fewer sources)."`
 	LoadRefusal string   `json:"load_refusal,omitempty" jsonschema:"Why create_load would refuse the draft itself, in the backend's words; absent when nothing about the draft stops a load."`
-	USD         *float64 `json:"usd,omitempty" jsonschema:"What the draft's last turn spent on the model, in US dollars: less than the generation spent when it ran again or asked questions first. 0 for a sample's draft, a revision's and a model counted at no cost. Absent when the stored draft records none."`
+	USD         *float64 `json:"usd,omitempty" jsonschema:"What the draft's last turn spent on the model, in US dollars: less than the generation spent when it ran again or asked questions first. Absent when nothing was charged (a sample's draft, a revision's, a model counted at no cost) and when the stored draft records none."`
 }
 
 // FoundryGenerationQuestionOutput is a question the agent asked about its draft.
@@ -686,7 +687,7 @@ type FoundryExtractionOutput struct {
 	ValuesLeftOut   int32                         `json:"values_left_out,omitempty" jsonschema:"Values the model accepted that were not written because the document's write had no room left: neither evidence nor a review. Absent for none."`
 	EntitiesCreated int32                         `json:"entities_created,omitempty" jsonschema:"Entities it created rather than matched to a stored record, of the types its extraction routes may create. An entity an earlier document created is not counted. Absent for none."`
 	Reviews         int32                         `json:"reviews"`
-	USDMicros       int64                         `json:"usd_micros"`
+	USDMicros       int64                         `json:"usd_micros" jsonschema:"What reading it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."`
 	FinishedAt      string                        `json:"finished_at,omitempty"`
 	Carried         int32                         `json:"carried,omitempty" jsonschema:"Entities linked by a name a person linked to that entity in another document, which the load carries to every document."`
 	Names           []FoundryExtractionNameOutput `json:"names,omitempty" jsonschema:"What the load did with each decision on a name that met the document: its own resolve decisions, and the names carried from other documents where the load would otherwise have asked a person."`
@@ -758,13 +759,19 @@ type GetFoundryDocumentTextOutput struct {
 	Text string `json:"text"`
 }
 
+// FoundryQuestionBudgetOutput is what bounds the caller's questions: the counts always, the
+// month's money only while its questions run on a priced model. Unmetered, the money says
+// nothing of what a question costs (nothing), so it is left out rather than read as billing.
 type FoundryQuestionBudgetOutput struct {
-	MonthlyUSDMicros  int64 `json:"monthly_usd_micros"`
-	SpentUSDMicros    int64 `json:"spent_usd_micros"`
-	ReservedUSDMicros int64 `json:"reserved_usd_micros"`
-	QuestionUSDMicros int64 `json:"question_usd_micros"`
-	ConcurrentLimit   int32 `json:"concurrent_limit"`
-	HourlyLimit       int32 `json:"hourly_limit"`
+	Unmetered         bool   `json:"unmetered,omitempty" jsonschema:"The workspace's questions run on a model counted at no cost (its owner's own server): they are charged nothing, and the money fields are absent. Only the counts and the per-question steps and time bound them."`
+	MonthlyUSDMicros  *int64 `json:"monthly_usd_micros,omitempty" jsonschema:"On a priced model, the month's question budget, in millionths of a US dollar (UTC calendar month): a question is refused once what the month spent plus question_usd_micros passes it. Absent when unmetered."`
+	SpentUSDMicros    *int64 `json:"spent_usd_micros,omitempty" jsonschema:"On a priced model, what the month's questions were charged, in millionths of a US dollar. Absent when unmetered."`
+	ReservedUSDMicros *int64 `json:"reserved_usd_micros,omitempty" jsonschema:"On a priced model, what running questions hold back of the month until they settle, in millionths of a US dollar. Absent when unmetered."`
+	QuestionUSDMicros *int64 `json:"question_usd_micros,omitempty" jsonschema:"On a priced model, the most one question may spend, in millionths of a US dollar. Absent when unmetered."`
+	MaxSteps          int32  `json:"max_steps" jsonschema:"The most steps one question takes before it stops at its limit."`
+	MaxWallSecs       int32  `json:"max_wall_secs" jsonschema:"The most seconds one question runs before it stops at its limit."`
+	ConcurrentLimit   int32  `json:"concurrent_limit" jsonschema:"Questions the workspace runs at once; more wait, queued, with an error saying so."`
+	HourlyLimit       int32  `json:"hourly_limit" jsonschema:"Questions that may be asked in an hour; more are refused."`
 }
 
 type ListFoundryQuestionsOutput struct {
@@ -1040,14 +1047,14 @@ type FoundryQuestionOutput struct {
 	Result any `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: the rows the answer's visuals showed, as recorded when it was answered, are in visual_outputs when helix_foundry_get_question is called with include_outputs. Reading a query (queries[].query) again with helix_foundry_read_graph on the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since: it can differ from what the answer read."`
 	// Error is why it failed or waits; the claim that takes a question from
 	// the queue clears it (ClaimFoundryQuestion).
-	Error string `json:"error,omitempty" jsonschema:"Why it failed, or, while it is queued again, why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back). Absent while an attempt claimed from the queue runs."`
+	Error string `json:"error,omitempty" jsonschema:"Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or the month's budget). Absent while an attempt claimed from the queue runs."`
 	// Attempts and USDMicros say the same: an attempt that is charged is counted (the ask
 	// worker's outcome), so foundry.ask.max_attempts bounds how often a cap is charged.
 	Attempts  int32 `json:"attempts" jsonschema:"Attempts so far, the running one included. An attempt is given back, uncounted and charged nothing, only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted. A queued question with attempts above 0 is waiting to be tried again."`
-	USDMicros int64 `json:"usd_micros" jsonschema:"What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. An attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd."`
+	USDMicros int64 `json:"usd_micros" jsonschema:"What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."`
 	// EarlierAttemptsUSDMicros is earlierAttemptsMicros: derived, since only the settle that
 	// stores a result adds that result's usage.
-	EarlierAttemptsUSDMicros int64  `json:"earlier_attempts_usd_micros,omitempty" jsonschema:"What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. An attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."`
+	EarlierAttemptsUSDMicros int64  `json:"earlier_attempts_usd_micros,omitempty" jsonschema:"What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."`
 	CreatedAt                string `json:"created_at"`
 	FinishedAt               string `json:"finished_at,omitempty"`
 	// VisualOutputs are the outputs the answer's visuals show, as recorded, only on
@@ -1066,6 +1073,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 	if identity.Agent {
 		return
 	}
+	s.addAnswerInstructions(server, identity)
 	user := !identity.ServiceKey
 	reads := identity.HasPermission(PermissionDatabaseQueryRead) || identity.FoundryGrants
 	// How long the get tools wait on a generation, load or sync, as their descriptions and wait
@@ -1209,22 +1217,25 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			Description: "Answer a question about a business from its Foundry ontology, with every claim citing the entities, facts, rows or document quotes it read: " +
 				"use it, in plain language, for questions about the user's customers, accounts, people, deals, documents or anything else their connected data holds. " +
 				askTodayText + " A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. " + askDocumentText + " " +
-				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget. " +
-				"A question may be tried again after an attempt stops; an attempt that began and stopped before its result is charged the question's cap.",
+				"Waits up to " + waitWords(s.questionWait()) + " for it to end; until the question is done, call " + toolFoundryGetQuestion + ". " +
+				"Each question counts against the workspace's question limits: questions an hour, running at once, and, on a priced model, a monthly budget. " +
+				"A question may be tried again after an attempt stops; on a priced model, an attempt that stopped before its result is charged the question's cap.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
 		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to "+waitWords(s.questionWait())+" for it to finish. "+
-			"A queued question with an error is waiting to be retried, and error says why. "+
+			"A queued question with an error says why it waits: to be retried after an attempt stopped, or, starting waiting:, a workspace limit (questions running at once, or the month's budget). "+
 			"With include_outputs, also the rows each of its answer's visuals showed, as recorded when it was answered (visual_outputs): "+
 			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.")
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
-			"List the questions asked of a Foundry ontology, or of one thread, newest first and without their answers, with the workspace's question budget."), s.ListFoundryQuestions)
+			"List the questions asked of a Foundry ontology, or of one thread, newest first and without their answers, with the workspace's question limits "+
+				"(budget: questions an hour, running at once, the steps and time one question may take, and, on a priced model, the month's budget; "+
+				"unmetered says its model is counted at no cost, so nothing is charged)."), s.ListFoundryQuestions)
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryCancelQuestion,
-			Description: "Stop a queued or running Foundry question, so it spends no more of the workspace's question budget than it has been charged: " +
-				"a running question that is cancelled is charged its cap, since what its attempt spent is unknown. A question that ended is returned as it is.",
+			Description: "Stop a queued or running Foundry question. " +
+				"On a priced model, a running question that is cancelled is charged its cap, since what its attempt spent is unknown. A question that ended is returned as it is.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 		}, s.CancelFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviews,
@@ -1311,7 +1322,7 @@ func callFoundryTool[In, Out any](
 		if result.Meta == nil {
 			result.Meta = mcp.Meta{}
 		}
-		result.Meta[appMetaKey] = viewed.appView()
+		result.Meta[appMetaKey] = viewed.appView(ctx, s, identity)
 	}
 	return result, out, err
 }
@@ -2240,8 +2251,12 @@ func (s *Service) ListFoundryQuestions(
 	}
 	if budget := response.GetBudget(); budget != nil {
 		out.Budget = &FoundryQuestionBudgetOutput{
-			MonthlyUSDMicros: budget.GetMonthlyUsdMicros(), SpentUSDMicros: budget.GetSpentUsdMicros(), ReservedUSDMicros: budget.GetReservedUsdMicros(),
-			QuestionUSDMicros: budget.GetQuestionUsdMicros(), ConcurrentLimit: budget.GetConcurrentLimit(), HourlyLimit: budget.GetHourlyLimit(),
+			Unmetered: budget.GetUnmetered(), MaxSteps: budget.GetMaxSteps(), MaxWallSecs: budget.GetMaxWallSecs(),
+			ConcurrentLimit: budget.GetConcurrentLimit(), HourlyLimit: budget.GetHourlyLimit(),
+		}
+		if !budget.GetUnmetered() {
+			monthly, spent, reserved, question := budget.GetMonthlyUsdMicros(), budget.GetSpentUsdMicros(), budget.GetReservedUsdMicros(), budget.GetQuestionUsdMicros()
+			out.Budget.MonthlyUSDMicros, out.Budget.SpentUSDMicros, out.Budget.ReservedUSDMicros, out.Budget.QuestionUSDMicros = &monthly, &spent, &reserved, &question
 		}
 	}
 	return out, len(out.Questions), nil
@@ -2558,7 +2573,7 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 	if out.Format == "agent_bundle" {
 		out.draftStatus, _ = definition["status"].(string)
 		if usage, ok := definition["usage"].(map[string]any); ok {
-			if usd, ok := usage["usd"].(float64); ok {
+			if usd, ok := usage["usd"].(float64); ok && usd != 0 {
 				out.draftUSD = &usd
 			}
 		}

@@ -1,12 +1,13 @@
 // Package foundryaskworker answers questions asked of Foundry ontologies'
 // loads. It claims queued questions, reserving each one's cap against its
-// workspace's monthly questions budget, registers the ontology's tenant on
-// the pod's read-only loopback proxy for the question, lifts the database's
-// rate limit for the question, and runs the ontology agent sidecar's Ask on
-// the workspace's AI setting: its events are stored as they come, then its
-// result settles the question and its spend. The sidecar holds no key: each
-// call carries its model key, resolved for the attempt; the proxy holds the
-// database's, and forwards reads only.
+// workspace's monthly questions budget (given back as an attempt starts on a
+// model priced free, which is charged nothing), registers the ontology's
+// tenant on the pod's read-only loopback proxy for the question, lifts the
+// database's rate limit for the question, and runs the ontology agent
+// sidecar's Ask on the workspace's AI setting: its events are stored as they
+// come, then its result settles the question and its spend. The sidecar holds
+// no key: each call carries its model key, resolved for the attempt; the
+// proxy holds the database's, and forwards reads only.
 package foundryaskworker
 
 import (
@@ -96,7 +97,11 @@ type Task struct {
 	closeFn  func() error
 	workerID string
 	now      func() time.Time
-	worker   tasks.Worker
+	// free says whether a workspace's questions run on a model priced free
+	// (ai.Resolver.AskFree), which the month's money holds none of back;
+	// nil holds every one to it.
+	free   func(ctx context.Context, workspaceID string) (bool, error)
+	worker tasks.Worker
 	// slots holds one token per running question.
 	slots   chan struct{}
 	running sync.WaitGroup
@@ -144,7 +149,7 @@ func New(d Deps) (*Task, error) {
 		}
 	}
 	return &Task{
-		deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, workerID: workerID, now: time.Now, slots: make(chan struct{}, cfg.Concurrency),
+		deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, workerID: workerID, now: time.Now, free: resolver.AskFree, slots: make(chan struct{}, cfg.Concurrency),
 		closeFn: func() error { return errors.Join(proxy.Close(), agent.Close()) },
 		runner:  &runner{db: d.DB, dbs: d.Databases, people: d.People, boosts: d.Boosts, agent: agent, ai: resolver, proxy: proxy, cfg: d.Cfg, workerID: workerID, flushEvery: flushEvery},
 		prober: &prober{
@@ -194,9 +199,10 @@ func (t *Task) Start(ctx context.Context) error {
 
 // Stop stops claiming and cancels the questions in flight, which go back to
 // the queue: an attempt the agent hadn't begun is given back, uncounted and
-// charged nothing; one that began is charged its cap and counted, so a
-// question on its last attempt fails. Then it closes the read-only proxy and
-// the agent's connection. The wait is the task's own, not bounded by ctx.
+// charged nothing; one that began is charged its cap (nothing on a model
+// priced free) and counted, so a question on its last attempt fails. Then it
+// closes the read-only proxy and the agent's connection. The wait is the
+// task's own, not bounded by ctx.
 func (t *Task) Stop(ctx context.Context) error {
 	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), boost.ReleaseTimeout+2*finishTimeout+stopMargin)
 	defer cancel()
@@ -210,7 +216,7 @@ func (t *Task) claim() model.FoundryQuestionClaim {
 		Lease: t.cfg.Lease, Defer: t.cfg.Defer,
 		Limits: model.FoundryQuestionLimits{
 			Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: t.cfg.MonthlyMicros(),
-			PerHour: t.cfg.PerHour, Running: t.cfg.MaxRunning,
+			PerHour: t.cfg.PerHour, Running: t.cfg.MaxRunning, Unmetered: t.free,
 		},
 	}
 }
@@ -351,10 +357,10 @@ func (t *Task) renewLease(ctx context.Context, lost func(), id string) (stop fun
 // good, or a retry after RetryBackoff. An attempt is given back only when
 // its worker was stopping, or the agent was too busy, before the agent began
 // (attempt.began): it did nothing and is charged nothing. Every other attempt
-// is counted, one that began and stopped before its result at its cap, so
-// max_attempts bounds how often a question is charged a cap, and what an
-// earlier attempt's events showed a grantee stays with the question
-// (runner.request reads q.Attempts).
+// is counted, one that began and stopped before its result at its cap on a
+// priced model (at nothing on one priced free), so max_attempts bounds how
+// often a question is charged a cap, and what an earlier attempt's events
+// showed a grantee stays with the question (runner.request reads q.Attempts).
 // The agent's internal error is Helix's bug: it is logged as an error, for
 // on-call, and gets ontologyagent.InternalAttempts attempts at most, so a
 // raised max_attempts can't charge a deterministic failure's cap more often.

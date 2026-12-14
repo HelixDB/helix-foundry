@@ -71,6 +71,7 @@ const configure = (config: {
   ontologyQuestions?: boolean;
   loadStepMs?: number;
   askStepMs?: number;
+  askOutcome?: "budget_exhausted";
   agentStepMs?: number;
   // false: Founder is off (foundry.agent.enabled).
   agentEnabled?: boolean;
@@ -373,8 +374,13 @@ test("keeps only settings and the theme in the account menu", async ({
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Appearance" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Answers" })).toBeVisible();
+  // A local build's agents connect through its own MCP, not Helix's.
+  await page.getByRole("tab", { name: "Answers" }).click();
+  await expect(page.getByText(/agents’ through the MCP\./)).toBeVisible();
+  await expect(page.getByText(/Helix MCP/)).toHaveCount(0);
   // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
-  await expect(page.getByRole("tab")).toHaveCount(3);
+  await expect(page.getByRole("tab")).toHaveCount(4);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
   // No connected apps: a local install has no Helix to register them with.
   await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveCount(
@@ -1285,6 +1291,39 @@ test("continues a draft that stopped early", async ({ page }) => {
   await expect(page.getByText("Succeeded", { exact: true })).toBeVisible({
     timeout: 20_000,
   });
+});
+
+// On the install's Ollama a question costs nothing: a stop at its limits
+// names its steps and time, never dollars.
+test("names no dollars for a question on a model counted at no cost", async ({
+  page,
+}) => {
+  await configure({
+    aiDefaultKind: "ollama",
+    loadStepMs: 200,
+    askStepMs: 100,
+    askOutcome: "budget_exhausted",
+    agentEnabled: false,
+  });
+  await uploadAndLoadContract(page);
+  await page.goto("/ask/ont_acme_contracts");
+  const form = page.getByRole("form", { name: "Ask a question" });
+  await form
+    .getByRole("textbox", { name: /^Question/ })
+    .fill("Who signed the services agreement?");
+  await form.getByRole("button", { name: "Ask", exact: true }).click();
+  const stopped = page
+    .getByRole("alert")
+    .filter({ hasText: "Stopped at this question’s limit" });
+  await expect(stopped).toContainText(
+    "It used what a question may (20 steps or 4 minutes, or the model’s context window) before it could answer. Ask something narrower.",
+    { timeout: 15_000 },
+  );
+  await expect(
+    page.getByRole("article", {
+      name: "Question: Who signed the services agreement?",
+    }),
+  ).not.toContainText("$");
 });
 
 test("says so when the API refuses the site's token", async ({ page }) => {

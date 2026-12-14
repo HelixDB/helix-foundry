@@ -169,6 +169,44 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   expect(await page.content()).not.toContain(key);
 });
 
+// A publisher's last step (issue #518), through the BFF: a follow-up request
+// is never refused while a sync runs; it is answered with the one sync that
+// reads the source after it, which waits for the live sync to end.
+test("answers a follow-up sync request with the sync that reads after it", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_shop");
+  const path = "/v1/workspaces/ws_acme/foundry/connectors/conn_acme_shop:sync",
+    followUp = async () =>
+      (await postToWfe(page, path, { full: true, followUp: true })).sync as {
+        id: string;
+        status: string;
+      },
+    status = async (id: string) =>
+      (
+        await (
+          await page.request.get(
+            `/papi/v1/workspaces/ws_acme/foundry/connector-syncs/${id}`,
+          )
+        ).json()
+      ).sync.status;
+  const live = await followUp();
+  expect(live.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+  await expect
+    .poll(() => status(live.id))
+    .toBe("CONNECTOR_SYNC_STATUS_RUNNING");
+  const next = await followUp();
+  expect(next.id).not.toBe(live.id);
+  expect((await followUp()).id).toBe(next.id);
+  await expect
+    .poll(() => status(live.id), SYNCED)
+    .toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+  await expect
+    .poll(() => status(next.id), SYNCED)
+    .toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+});
+
 test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   page,
 }) => {
@@ -553,6 +591,216 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   await expect(
     documents.getByRole("listitem", { name: "Meetings" }),
   ).toContainText("1 document");
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("connects Klaviyo with a private key, a history start and segments, and says which tables wait for what", async ({
+  page,
+}) => {
+  // pk_ and 24 letters or digits (built here, never written whole).
+  const token = (word: string) =>
+    "pk_" + word + "x".repeat(20 - word.length) + "WXYZ";
+  const key = token("e2eKlaviyo");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Klaviyo");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Klaviyo" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Read-Only Key");
+  await expect(guide).toContainText("2023-06-01");
+  const keyField = form.getByLabel("Private API key");
+  await expect(keyField).toHaveAttribute("placeholder", "pk_…");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("pk_short");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "enter a Klaviyo private API key (pk_…)",
+  );
+  await keyField.fill(token("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Klaviyo rejected this private API key; check it and enter it again",
+  );
+  // An account without Placed Order: events and the campaign and flow
+  // statistics wait for metrics chosen in the settings.
+  await keyField.fill(token("noorders"));
+  await test();
+  const unavailable = form.locator(".dc-unavailable li");
+  await expect(unavailable).toHaveText([
+    "segment_members: choose the segments whose members to read in the connection's settings",
+    "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+    "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+  ]);
+  await keyField.fill(key);
+  await form.getByLabel("History from (optional)").fill("2022-06-01");
+  await form.getByLabel("Segments (optional)").fill("Xv7PqL");
+  await test();
+  await expect(unavailable).toHaveCount(0);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Klaviyo" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("From 2022-06-01 · 1 segment");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  // The test filled Placed Order as the events' and the reports' metric.
+  const details = page.locator(".hf-kv");
+  await expect(details).toContainText("UZf8Rk");
+  await expect(details).toContainText("Xv7PqL");
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("connects Meta Ads with a system user token, its ad accounts and a history start", async ({
+  page,
+}) => {
+  // Letters and digits, 32 or more (built here, never written whole).
+  const token = (word: string) =>
+    "meta" + word + "0".repeat(32 - word.length) + "WXYZ";
+  const key = token("e2eMetaAds");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=meta_ads");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Meta Ads" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Users › System users");
+  await expect(guide).toContainText("ads_read");
+  await expect(form).toContainText("Meta serves only the last 37 months");
+  const keyField = form.getByLabel("System user access token");
+  await expect(keyField).toHaveAttribute("placeholder", "EAA…");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("too-short");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "enter a Meta system user access token",
+  );
+  await keyField.fill(token("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+  );
+  await keyField.fill(token("noaccount"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+  );
+  // Named accounts, and a start older than Meta serves, which warns.
+  await keyField.fill(key);
+  await form
+    .getByRole("textbox", { name: /^Ad accounts/ })
+    .fill("act_1234567890\n2345678901");
+  await form.getByLabel(/^History start/).fill("2022-06-01");
+  await test();
+  await expect(
+    form
+      .getByRole("group", { name: "Meta Ads objects this key can read" })
+      .locator(".table-selection > [role=listitem]"),
+  ).toHaveCount(10);
+  await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
+    "Meta serves insights only from",
+  );
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Meta Ads" }),
+  ).toBeVisible();
+  // The accounts and start stand in the header where a key's hint would.
+  await expect(header(page)).toContainText(
+    "act_1234567890, act_2345678901 · from 2022-06-01",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(10);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("connects sevdesk with an API token and says what a token can't read", async ({
+  page,
+}) => {
+  // 32 hexadecimal characters, a trigger word among them.
+  const token = (word: string) => word + "0".repeat(28 - word.length) + "abcd";
+  const key = token("e2e5ec");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=sevdesk");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "sevdesk" }),
+  ).toBeVisible();
+  // No sign-in: the token is the form.
+  await expect(
+    addData(page).getByRole("button", { name: "Connect with sevdesk" }),
+  ).toHaveCount(0);
+  const guide = addData(page).locator(".connection-guide");
+  await expect(guide).toContainText("Erweiterungen → API");
+  await expect(guide).toContainText("no BWA, SuSa or EÜR");
+  const keyField = addData(page).getByLabel("API token");
+  await expect(keyField).toHaveAttribute(
+    "placeholder",
+    "32 hexadecimal characters",
+  );
+  await expect(keyField).toHaveAttribute("type", "password");
+  const test = () =>
+    addData(page).getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("too-short");
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+  );
+  await keyField.fill(token("bad"));
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+  );
+  // An account on bookkeeping system 1.0 reads the rest, warning why its
+  // booking accounts are accounting types.
+  await keyField.fill(token("decade"));
+  await test();
+  const objects = addData(page).getByRole("group", {
+    name: "sevdesk objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(19);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
+    "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+  ]);
+  await expect(
+    addData(page).getByRole("list", { name: "Warnings" }).getByRole("listitem"),
+  ).toHaveText([
+    // The page says the backend's warning as a sentence.
+    "This account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types.",
+  ]);
+  await keyField.fill(key);
+  await test();
+  await expect(listed).toHaveCount(20);
+  for (const name of ["invoices", "voucher_positions", "transaction_bookings"])
+    await expect(objects).toContainText(name);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "sevdesk" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("…abcd");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(20);
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
@@ -1854,6 +2102,220 @@ test("connects a Convex deployment with a deploy key and the tables chosen", asy
   );
   await expect(page.getByText("messages, users")).toBeVisible();
   for (const body of bodies) expect(body).not.toContain("e2eConvexSecret");
+});
+
+test("connects a Shopify store with a Dev Dashboard app, and says what the app lacks", async ({
+  page,
+}) => {
+  // Built here, never written whole.
+  const secret = (word: string) =>
+    ["shpss", word + "x".repeat(28 - word.length) + "4f2a"].join("_");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await pickKind(page, "Shopify");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Shopify" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("read_all_orders");
+  await expect(guide).toContainText("Protected customer data");
+  await expect(guide).toContainText("Enable bulk queries");
+  await expect(
+    guide.getByRole("link", { name: "protected customer data" }),
+  ).toHaveAttribute(
+    "href",
+    "https://shopify.dev/docs/apps/launch/protected-customer-data",
+  );
+  await form
+    .getByLabel("Store", { exact: true })
+    .fill("https://admin.shopify.com/store/acme");
+  await expect(
+    form.getByLabel("Client secret or access token", { exact: true }),
+  ).toBeVisible();
+  await form.getByLabel("Client ID", { exact: true }).fill("abc123");
+  const key = form.getByLabel("Client secret", { exact: true });
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await key.fill(secret("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Shopify refused the Client ID or secret",
+  );
+  await key.fill(secret("e2eShopifynobulk"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText("Enable bulk queries");
+  // Without read_all_orders the order tables are read, with a warning.
+  await key.fill(secret("e2eShopifynoallnopayments"));
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "payouts: the store doesn't use Shopify Payments",
+    "balance_transactions: the store doesn't use Shopify Payments",
+    "disputes: the store doesn't use Shopify Payments",
+  ]);
+  await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
+    "only the orders of the last 60 days",
+  );
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "acme (Shopify)" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("acme.myshopify.com");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  for (const body of bodies) expect(body).not.toContain("e2eShopify");
+});
+
+test("connects Google Ads with an OAuth client, its manager account and its history", async ({
+  page,
+}) => {
+  // Built here, never written whole.
+  const secret = ["e2e", "AdsSecret"].join("");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=google_ads");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Google Ads" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("no developer token");
+  await expect(guide).toContainText("Explorer access");
+  await form.getByRole("radio", { name: "OAuth client" }).click();
+  await expect(guide).toContainText("https://www.googleapis.com/auth/adwords");
+  await form
+    .getByLabel("Client ID", { exact: true })
+    .fill("48210-e2e.apps.googleusercontent.com");
+  await form.getByLabel("Client secret", { exact: true }).fill(secret);
+  const refresh = form.getByLabel("Refresh token", { exact: true });
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await refresh.fill("bad-" + secret);
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Google rejected the refresh token",
+  );
+  await refresh.fill(secret);
+  const manager = form.getByLabel("Manager account ID (optional)");
+  await manager.fill("777-777-7777");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "777-777-7777 is not an account this credential is a user of; use the manager account it was added to",
+  );
+  await manager.fill("111-111-1111");
+  const history = form.getByLabel("First day of history (optional)");
+  // The WFE takes 2000-01-01 to today.
+  await expect(history).toHaveAttribute("min", "2000-01-01");
+  await expect(history).toHaveAttribute(
+    "max",
+    new Date().toISOString().slice(0, 10),
+  );
+  await history.fill("2001-01-01");
+  await test();
+  await expect(
+    form
+      .getByRole("group", { name: "Google Ads objects this key can read" })
+      .getByRole("listitem"),
+  ).toHaveCount(11);
+  await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
+    "Google Ads keeps daily data for 37 months",
+  );
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Google Ads" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "333-333-3333, 444-444-4444 · through manager 111-111-1111",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("2001-01-01", { exact: true })).toBeVisible();
+
+  // Editing it opens on its OAuth client, and a partial grant is refused
+  // rather than sent with blank parts.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Google Ads" });
+  await expect(edit.getByRole("radio", { name: "OAuth client" })).toBeChecked();
+  const clientId = edit.getByLabel("Client ID", { exact: true });
+  await expect(clientId).toHaveAttribute(
+    "placeholder",
+    /^Leave blank to keep OAuth client …8210$/,
+  );
+  await expect(clientId).not.toHaveAttribute("required");
+  await edit.getByLabel("Client secret", { exact: true }).fill(secret);
+  await expect(clientId).toHaveAttribute("required");
+  await expect(
+    edit.getByLabel("Refresh token", { exact: true }),
+  ).toHaveAttribute("required");
+  await page.keyboard.press("Escape");
+  for (const body of bodies) expect(body).not.toContain(secret);
+});
+
+test("connects an Amazon seller with a private app's credentials, keeping the pair together", async ({
+  page,
+}) => {
+  // Built here, never written whole.
+  const secret = (word: string) => "amzn1.oa2-cs.v1." + word + "0000",
+    token = (word: string) => "Atzr|" + word + "IwEBI9f2a";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=amazon_seller");
+  const form = addData(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Amazon Seller Central" }),
+  ).toBeVisible();
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Apps and Services → Develop Apps");
+  await expect(guide).toContainText("Finance and Accounting");
+  await expect(guide).toContainText("every 180 days");
+  await expect(form).toContainText(
+    "Enter the client secret and the refresh token together",
+  );
+  // Another region lists its own marketplaces.
+  await form.getByRole("combobox", { name: "Region" }).click();
+  await page
+    .getByRole("option", { name: "Europe, Middle East, India and Africa" })
+    .click();
+  await form.getByRole("checkbox", { name: /^Germany/ }).check();
+  await form
+    .getByLabel("LWA client identifier", { exact: true })
+    .fill("amzn1.application-oa2-client.e2e0000");
+  const clientSecret = form.getByLabel("LWA client secret", { exact: true }),
+    refreshToken = form.getByLabel("Refresh token", { exact: true });
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await clientSecret.fill(secret("e2eAmazonSecret"));
+  await refreshToken.fill(token("nofinance"));
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    /^transactions: the app lacks the Finance and Accounting role/,
+    /^financial_event_groups: /,
+    /^settlement_lines: /,
+  ]);
+  await refreshToken.fill(token("e2eAmazonToken"));
+  await test();
+  await form.getByRole("button", { name: /^Connect and sync/ }).click();
+
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "Amazon Seller Central (EU)",
+    }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("EU · Germany");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  for (const body of bodies) {
+    expect(body).not.toContain("e2eAmazonSecret");
+    expect(body).not.toContain("e2eAmazonToken");
+  }
 });
 
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({

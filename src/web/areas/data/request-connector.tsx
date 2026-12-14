@@ -79,7 +79,7 @@ function RequestConnectorForm({
           autoFocus
           required
           maxLength={MAX_NAME}
-          placeholder="HubSpot, Salesforce, Snowflake…"
+          placeholder="Zendesk, QuickBooks, Pipedrive…"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />

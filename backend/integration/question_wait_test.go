@@ -37,6 +37,12 @@ func (b *slowQuestionBackend) GetFoundryQuestion(context.Context, *foundryv1.Get
 	return &foundryv1.FoundryQuestionResponse{Question: b.question(b.looks.Add(1))}, nil
 }
 
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*slowQuestionBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
+}
+
 // A host that sets QuestionWait (the install's MCP, Founder's tools) waits for the question past
 // the host's other waits, so its agent asks once; without it, ask waits as long as Wait.
 func TestQuestionWaitOutlastsTheHostsWait(t *testing.T) {

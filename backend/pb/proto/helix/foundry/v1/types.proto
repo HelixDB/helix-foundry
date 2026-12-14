@@ -60,7 +60,8 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
+  // meta_ads, google_ads, amazon_seller, sevdesk or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -740,6 +741,141 @@ message ConvexConnectorConfig {
   repeated string tables = 3;
 }
 
+// ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin
+// API (2026-10), its large tables with bulk operations: its orders with
+// their lines, shipping lines, transactions, refunds (to the line), returns
+// and fulfillments; customers; products, variants and inventory;
+// discounts; locations; and Shopify Payments payouts, balance transactions
+// and disputes, as far as the app's access scopes and protected customer
+// data access allow. Plans that follow changes read orders, customers and
+// products changed since the last sync, and the last 30 days of payouts and
+// balance transactions.
+message ShopifyConnectorConfig {
+  // The store's permanent domain, <name>.myshopify.com; its bare name or an
+  // admin URL (admin.shopify.com/store/<name>) is taken too. Not a custom
+  // domain.
+  string shop = 1;
+  // A Dev Dashboard app's Client ID. Empty when the credential is a custom
+  // app's Admin API access token (an app made in the Shopify admin before
+  // 2026-01-01).
+  string client_id = 2;
+  // The Dev Dashboard app's Client secret when client_id is set, else the
+  // custom app's Admin API access token (shpat_…); write-only.
+  string api_key = 3;
+}
+
+// KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
+// profiles, lists, segments and their members, campaigns (audiences,
+// messages, variations), flows (actions, messages), metrics, the events of
+// chosen metrics, and campaign, flow, segment and metric reports by day
+// from a history start.
+message KlaviyoConnectorConfig {
+  // Klaviyo private API key (pk_…), best a Read-Only key; write-only.
+  string api_key = 1;
+  // First day of history, YYYY-MM-DD, for events and reports. Empty: the
+  // day two years before the connector is made, stored as that date.
+  string history_start = 2;
+  // Metrics whose events are read, by id. Empty: the account's Placed Order
+  // metrics.
+  repeated string event_metric_ids = 3;
+  // Segments whose members are read, by id, at most 100. Empty: none.
+  repeated string segment_ids = 4;
+  // Conversion metric of campaign and flow reports, by id. Empty: Placed
+  // Order.
+  string conversion_metric_id = 5;
+  // Read profiles with Klaviyo's predictive analytics (slower reads).
+  bool predictive_analytics = 6;
+}
+
+// MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts
+// through the Marketing API with a system user's access token: the
+// accounts, their campaigns, ad sets, ads and the ads' creatives, and daily
+// ad-level insights from history_start on (archived and deleted ads
+// included), also by age and gender, by country and by placement, and the
+// ads' actions by type. Values follow each ad set's attribution setting, as
+// Ads Manager shows them. Every sync reads the last 30 days of insights
+// again: Meta updates them for 28 days.
+message MetaAdsConnectorConfig {
+  // System user access token with the ads_read permission, made in Business
+  // settings › Users › System users with expiry Never; write-only.
+  string api_key = 1;
+  // Ad account ids, as act_<digits> or <digits>; empty reads every ad
+  // account the system user is assigned.
+  repeated string ad_account_ids = 2;
+  // First day of insights to keep, YYYY-MM-DD; empty is two years before
+  // the connector was made. Meta serves only the last 37 months: earlier
+  // days are never read, and days that age past them are kept as read.
+  string history_start = 3;
+}
+
+// GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads
+// API (REST, GAQL), signed in with the customer's own Google credential: a
+// service account's JSON key, or the authorized-user JSON of their own OAuth
+// client (client id, client secret and refresh token). The credential's
+// Google Cloud project needs the Google Ads API with Explorer access or
+// above; no developer token is needed. It reads the accounts, campaigns, ad
+// groups, ads, keywords and conversion actions, and their daily metrics,
+// search terms (Performance Max's too) and conversions from history_start:
+// Google serves daily data for 37 months, so older days are kept only from
+// earlier syncs. Plans that follow changes read the last 30 days again at
+// every sync, since conversions restate them.
+message GoogleAdsConnectorConfig {
+  // The service account's JSON key, or the authorized-user JSON
+  // (client_id, client_secret, refresh_token); write-only.
+  string credentials_json = 1;
+  // The manager account (MCC) the credential reaches the accounts through,
+  // as 10 digits (hyphens allowed), sent as login-customer-id; empty when
+  // the credential is a user of each account itself.
+  string login_customer_id = 2;
+  // The client accounts to read, 10 digits each (hyphens allowed), at most
+  // 50; empty takes every enabled client account the credential reaches
+  // when the connection is made, and stores them.
+  repeated string customer_ids = 3;
+  // The first day of daily data to keep, YYYY-MM-DD; empty is two years
+  // before the connection is made.
+  string history_start = 4;
+}
+
+// AmazonSellerConnectorConfig reads an Amazon seller account through the
+// Selling Partner API as the seller's own private app: order lines from
+// Amazon's order reports (no buyer details), finances (transactions,
+// payouts, the last 90 days of settlement reports), FBA inventory, listings
+// and catalog items, returns, and daily sales and traffic, as far as the
+// app's roles allow. An update that changes the client secret or the
+// refresh token enters both; both blank keep the stored ones.
+message AmazonSellerConnectorConfig {
+  // The region the seller sells in: "na" (North America and Brazil), "eu"
+  // (Europe, Middle East, India and Africa) or "fe" (Far East).
+  string region = 1;
+  // Marketplaces to read, by id (A1PA6795UKMFR9 is Germany), all in the
+  // region; empty reads every marketplace the seller sells in there.
+  repeated string marketplace_ids = 2;
+  // The private app's LWA client identifier
+  // (amzn1.application-oa2-client.…), under View LWA credentials.
+  string client_id = 3;
+  // The app's LWA client secret (amzn1.oa2-cs.v1.…); write-only. Amazon
+  // makes you rotate it every 180 days.
+  string client_secret = 4;
+  // The refresh token Seller Central shows when you authorize the app
+  // (Atzr|…); write-only. Authorize the app again after adding a role.
+  string refresh_token = 5;
+  // First day of history the date-windowed tables read, YYYY-MM-DD; empty
+  // is two years before the connector was made. Sales and traffic reach
+  // back 2 years and settlement reports 90 days, whatever this says.
+  string history_start = 6;
+}
+
+// SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with
+// their addresses, email and phone entries and DATEV debitor and creditor
+// numbers, invoices, credit notes, orders and vouchers (Belege) with their
+// positions, check accounts and their transactions, which document each
+// transaction was booked to, booking accounts (SKR03/SKR04), parts and tags.
+message SevdeskConnectorConfig {
+  // sevdesk API token (32 hexadecimal characters) of an administrator,
+  // shown under Erweiterungen › API; write-only.
+  string api_key = 1;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -776,6 +912,12 @@ message ConnectorConfig {
     PowerBIConnectorConfig powerbi = 32;
     HubSpotConnectorConfig hubspot = 33;
     ConvexConnectorConfig convex = 34;
+    ShopifyConnectorConfig shopify = 35;
+    KlaviyoConnectorConfig klaviyo = 36;
+    MetaAdsConnectorConfig meta_ads = 37;
+    GoogleAdsConnectorConfig google_ads = 38;
+    AmazonSellerConnectorConfig amazon_seller = 39;
+    SevdeskConnectorConfig sevdesk = 40;
   }
 }
 
@@ -2207,14 +2349,16 @@ message FoundryQuestion {
   // The agent's AskResult as JSON (ask_result.json): set once answered or
   // cannot_answer, and for a failed question whose agent sent one.
   string result_json = 8;
-  // Why it failed, for the user, or on a queued question why it waits to be
-  // retried (attempts can still be 0: an attempt stopped before the agent
-  // began is given back). Unset while an attempt claimed from the queue runs.
+  // Why it failed, for the user, or on a queued question why it waits: why
+  // its last attempt stopped (attempts can still be 0: an attempt stopped
+  // before the agent began is given back), or the workspace's limit that
+  // holds it back, "waiting: ...". Unset while an attempt claimed from the
+  // queue runs.
   string error = 9;
-  // What its attempts were charged, in millionths of a US dollar: an attempt
-  // that began and stopped before its result is charged the question's cap,
-  // since what it spent is unknown, so this can be more than its result's
-  // usage.
+  // What its attempts were charged, in millionths of a US dollar: on a priced
+  // model an attempt that began and stopped before its result is charged the
+  // question's cap, since what it spent is unknown, so this can be more than
+  // its result's usage. A model priced free is charged nothing.
   int64 usd_micros = 10;
   // The seq of its newest event; 0 before any.
   int32 last_seq = 11;
@@ -2225,9 +2369,11 @@ message FoundryQuestion {
   // Attempts claimed so far. An attempt is given back only when its worker
   // stopped, or the agent was too busy, before the agent began; every other
   // attempt is counted, so each attempt that is charged is. A queued question
-  // with attempts above 0 is waiting to be retried, and error says why.
+  // with attempts above 0 is waiting to be retried, and error says why,
+  // unless a workspace limit holds it back (an error starting "waiting: ").
   int32 attempts = 16;
-  // What a running question holds back of the month's budget: its cap.
+  // What a running question holds back of the month's budget: its cap, until
+  // its attempt finds it runs on a model priced free, which holds back none.
   int64 reserved_micros = 17;
   // The day it is answered as of, YYYY-MM-DD; empty for when it was asked.
   string valid_at = 18;
@@ -2250,7 +2396,8 @@ message FoundryQuestionRating {
 // month (UTC), apart from its loads', and the caps every question runs
 // under. A question is refused when what the month spent plus its cap passes
 // the budget, and waits, queued, while running questions' reservations
-// leave too little.
+// leave too little. On a model priced free (unmetered) nothing is charged, so
+// only the counts bind.
 message FoundryQuestionBudget {
   // In millionths of a US dollar.
   int64 monthly_usd_micros = 1;
@@ -2263,6 +2410,10 @@ message FoundryQuestionBudget {
   // Per workspace: questions running at once, and asked in an hour.
   int32 concurrent_limit = 7;
   int32 hourly_limit = 8;
+  // The workspace's questions run on a model priced free (its owner's
+  // setting, else the deployment's default): they are charged nothing, so the
+  // money fields say nothing of what a question costs. Unset is metered.
+  bool unmetered = 9;
 }
 
 // FoundryUsageTask is a kind of model work a workspace's month of AI spend
@@ -4089,6 +4240,47 @@ message FoundryDashboardSettings {
   // The owner who last changed it, and when; unset until one did.
   string updated_by_user_id = 4;
   google.protobuf.Timestamp updated_at = 5;
+}
+
+// FoundryAnswerLength is how long a workspace's answers run.
+enum FoundryAnswerLength {
+  // Read as FOUNDRY_ANSWER_LENGTH_STANDARD; never answered.
+  FOUNDRY_ANSWER_LENGTH_UNSPECIFIED = 0;
+  // The result, or what is missing, first, in about 60 words, with at most
+  // one visual unless the question asks for more.
+  FOUNDRY_ANSWER_LENGTH_SHORT = 1;
+  // As answers always read.
+  FOUNDRY_ANSWER_LENGTH_STANDARD = 2;
+  // More of what the reads showed: the figures behind the result, what each
+  // part rests on, and what the reads didn't cover.
+  FOUNDRY_ANSWER_LENGTH_DETAILED = 3;
+}
+
+// FoundryAnswerSettings is how a workspace's answers read, as its owners and
+// admins set it: the ontology agent writes every answer of the workspace
+// (the Analyst's, Founder's and every agent's through the MCP) in its
+// language, length and style note, read when each attempt starts; agents'
+// answer cards (the MCP App) draw compactly with compact_widgets, and agents
+// connecting through the MCP are told the style in its instructions. It
+// shapes how answers read, never what they say or cite. Unset until someone
+// changes it: answers then read as they always have.
+message FoundryAnswerSettings {
+  // A canonical BCP 47 tag (such as fr or pt-BR) to write answers in,
+  // whatever the question's language; empty for the question's own.
+  string language = 1;
+  // Never UNSPECIFIED.
+  FoundryAnswerLength length = 2;
+  // A note on style in the workspace's own words: one trimmed line of at
+  // most 300 characters, shown to the model quoted; empty for none.
+  string instruction = 3;
+  // Whether agents' answer cards lead with the result, or the gap, and keep
+  // the rest of the answer and its sources one click away.
+  bool compact_widgets = 4;
+  // Whether the caller may change it: owners and admins.
+  bool can_change = 5;
+  // Who last changed it, and when; unset until someone did.
+  string updated_by_user_id = 6;
+  google.protobuf.Timestamp updated_at = 7;
 }
 
 // FoundryDashboardShare is a dashboard's public snapshot.

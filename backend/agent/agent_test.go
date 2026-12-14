@@ -703,6 +703,12 @@ type backend struct {
 	generation *foundryv1.OntologyGeneration
 }
 
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*backend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
+}
+
 func (b *backend) GetOntologyGeneration(context.Context, *foundryv1.GetOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error) {
 	if b.generation == nil {
 		return nil, status.Error(codes.NotFound, "ontology generation not found")

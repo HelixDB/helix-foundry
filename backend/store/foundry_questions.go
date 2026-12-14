@@ -38,6 +38,9 @@ const ownedFoundryQuestion = ` WHERE id=? AND status='running' AND lease_owner=?
 //   - for a grantee's question, the same again of that grantee's own, within
 //     limits.GranteePerHour and limits.GranteeCapMicros.
 //
+// The money binds none of them while the workspace's questions run on a
+// model priced free (limits.Unmetered): they are charged nothing.
+//
 // A refusal is a model.FoundryQuestionRefusal. ErrConflict means the
 // ontology has a question with q's client token; ErrNotFound a workspace
 // that is gone. The caller checked the ontology, its load and the thread.
@@ -66,15 +69,24 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 			q.WorkspaceID, q.WorkspaceID, limits.Since.UTC()).Scan(&lastHour, &settled); err != nil {
 			return err
 		}
+		// Asked once, and only of a question the money would refuse.
+		var heldByMoney *bool
+		held := func(over bool) bool {
+			if over && heldByMoney == nil {
+				h := limits.HeldByMoney(ctx, q.WorkspaceID, true)
+				heldByMoney = &h
+			}
+			return over && *heldByMoney
+		}
 		switch {
 		// What the workspace asks and spends isn't a grantee's to see.
 		case lastHour >= limits.PerHour && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Reason: "too many questions have been asked here in the last hour; try again later"}
 		case lastHour >= limits.PerHour:
 			return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("the workspace has asked %d questions in the last hour; try again later", lastHour)}
-		case settled+q.MaxUSDMicros > limits.CapMicros && q.Grantee != nil:
+		case held(settled+q.MaxUSDMicros > limits.CapMicros) && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Budget: true, Reason: "this workspace's questions are used up for the month"}
-		case settled+q.MaxUSDMicros > limits.CapMicros:
+		case held(settled+q.MaxUSDMicros > limits.CapMicros):
 			return model.FoundryQuestionRefusal{Budget: true,
 				Reason: fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(limits.CapMicros)/1e6)}
 		}
@@ -94,7 +106,7 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 			switch {
 			case ownHour >= limits.GranteePerHour:
 				return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("you have asked %d questions in the last hour; try again later", ownHour)}
-			case ownSettled+q.MaxUSDMicros > limits.GranteeCapMicros:
+			case held(ownSettled+q.MaxUSDMicros > limits.GranteeCapMicros):
 				return model.FoundryQuestionRefusal{Budget: true,
 					Reason: fmt.Sprintf("you have spent this month's $%.2f of questions", float64(limits.GranteeCapMicros)/1e6)}
 			}
@@ -313,12 +325,20 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 //     what it spent, plus its cap, passes the budget): it fails for good.
 //  2. Its workspace runs claim.Limits.Running questions under live leases, or
 //     the month's reservations leave too little of it: it is queued again
-//     claim.Defer from now, behind the questions after it.
+//     claim.Defer from now, behind the questions after it, its error saying
+//     which limit holds it back ("waiting: ..."; for a grantee, without the
+//     workspace's count), in place of any a retry left.
+//
+// The month's money holds back no question of a workspace whose questions
+// run on a model priced free (Limits.Unmetered): only the running count
+// does.
 //  3. Otherwise it runs, reserving its cap, charged to the month; a
 //     reservation a dead attempt left is charged as spent first, since what
-//     that attempt spent is unknown. Taken from the queue, it loses the error
-//     a retry left (why the attempt before failed, and that it waited), as
-//     claimLease's rows do; one deferred (2) keeps it, since it still waits.
+//     that attempt spent is unknown (an attempt on a model priced free gives
+//     its reservation back as it starts, ReleaseFoundryQuestionReservation,
+//     so it leaves none). Taken from the queue, it loses the error a retry or
+//     a deferral left (why the attempt before failed, or that it waited), as
+//     claimLease's rows do.
 //
 // A backlog asked before the month and claimed in it is held to the month's
 // budget like any other question.
@@ -369,15 +389,24 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 				return err
 			}
 			own := q.Spend.USDMicros + q.ReservedMicros + q.MaxUSDMicros
+			money := l.HeldByMoney(ctx, q.WorkspaceID, settled+reserved+own > l.CapMicros)
 			switch {
-			case settled+own > l.CapMicros:
+			case money && settled+own > l.CapMicros:
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed,
 					fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(l.CapMicros)/1e6))
-			case running >= l.Running || settled+reserved+own > l.CapMicros:
+			case running >= l.Running || money:
+				why := "waiting: this month's question budget can't hold it until running questions settle"
+				switch {
+				case running >= l.Running && q.Grantee != nil:
+					// What the workspace runs isn't a grantee's to see.
+					why = "waiting: the workspace runs as many questions at once as it may"
+				case running >= l.Running:
+					why = fmt.Sprintf("waiting: %d of the workspace's questions are running, the most at once", running)
+				}
 				_, err := tx.db.ExecContext(ctx, `UPDATE foundry_questions
 SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0,
-    next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND
-WHERE id=?`, claim.Defer.Microseconds(), q.ID)
+    next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND, error=?
+WHERE id=?`, claim.Defer.Microseconds(), why, q.ID)
 				return err
 			}
 			leaseUntil := time.Now().UTC().Add(claim.Lease)
@@ -416,6 +445,15 @@ WHERE id=?`, string(status), why, id)
 func (s *mysqlDB) RenewFoundryQuestionLease(ctx context.Context, id, workerID string, lease time.Duration) error {
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET lease_until=?`+ownedFoundryQuestion,
 		time.Now().UTC().Add(lease), id, workerID)
+}
+
+// ReleaseFoundryQuestionReservation gives back what workerID's running
+// attempt holds of the month: an attempt on a model priced free spends
+// nothing, so a lease it loses, or a cancel, then charges nothing either.
+// ErrNotFound means workerID lost the lease, to another worker or to a
+// cancel, and nothing changed.
+func (s *mysqlDB) ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error {
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET reserved_micros=0`+ownedFoundryQuestion, id, workerID)
 }
 
 // AppendFoundryQuestionEvents stores events after the question's newest, in

@@ -622,7 +622,13 @@ export type ConnectorKindName =
   | "redshift"
   | "databricks"
   | "sap_hana"
-  | "convex";
+  | "convex"
+  | "shopify"
+  | "klaviyo"
+  | "meta_ads"
+  | "google_ads"
+  | "amazon_seller"
+  | "sevdesk";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -798,6 +804,15 @@ export type AttioConnectorConfig = {
  * token (pat-<region>-…); the connector reads everything its scopes allow.
  */
 export type HubSpotConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+};
+/**
+ * v1SevdeskConnectorConfig: a sevdesk account's bookkeeping, read with an
+ * API token (32 hexadecimal characters, from Erweiterungen › API); the
+ * connector reads everything the token's user may read.
+ */
+export type SevdeskConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
@@ -1073,6 +1088,107 @@ export type ConvexConnectorConfig = {
   // Empty means every table.
   tables?: string[];
 };
+/**
+ * v1ShopifyConnectorConfig: one Shopify store, read through the GraphQL
+ * Admin API with an app the merchant made: a Dev Dashboard app's Client ID
+ * and secret, or a custom app's Admin API access token.
+ */
+export type ShopifyConnectorConfig = {
+  // The store's permanent domain, <name>.myshopify.com (its bare name or an
+  // admin URL is taken too); comes back as the domain, in lower case.
+  shop?: string;
+  // A Dev Dashboard app's Client ID; empty for a custom app's access token.
+  clientId?: string;
+  // Write-only: the app's Client secret, or the custom app's Admin API
+  // access token.
+  apiKey?: string;
+};
+/**
+ * v1KlaviyoConnectorConfig: a Klaviyo account read with a private API key
+ * (pk_…), best a Read-Only key: profiles, lists, segments' members,
+ * campaigns, flows, metrics, the chosen metrics' events, and daily
+ * statistics from the Reporting API.
+ */
+export type KlaviyoConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+  // YYYY-MM-DD, the first day of events and reports. Empty: two years
+  // before the connection is made, stored as that date.
+  historyStart?: string;
+  // Metrics whose events are read; empty: the account's Placed Order.
+  eventMetricIds?: string[];
+  // Segments whose members are read, at most 100; empty: none.
+  segmentIds?: string[];
+  // The reports' conversion metric; empty: Placed Order.
+  conversionMetricId?: string;
+  // Read profiles with Klaviyo's predictive analytics.
+  predictiveAnalytics?: boolean;
+};
+/**
+ * v1MetaAdsConnectorConfig: Meta (Facebook and Instagram) ad accounts read
+ * through the Marketing API with a system user's access token: the
+ * accounts, campaigns, ad sets, ads and creatives, and daily ad-level
+ * insights from historyStart on (archived and deleted ads included), also
+ * by age and gender, country and placement, and the ads' actions by type.
+ * Values follow each ad set's attribution setting; every sync reads the
+ * last 30 days again.
+ */
+export type MetaAdsConnectorConfig = {
+  // Write-only: a system user access token with ads_read.
+  apiKey?: string;
+  // Ad account ids, act_<digits> or <digits>; come back as digits, sorted.
+  // Empty reads every ad account the system user is assigned.
+  adAccountIds?: string[];
+  // First day of insights to keep, YYYY-MM-DD; empty is two years before
+  // the connector was made. Meta serves only the last 37 months: earlier
+  // days are never read, and days that age past them are kept as read.
+  historyStart?: string;
+};
+/**
+ * v1GoogleAdsConnectorConfig: Google Ads accounts read through the Google
+ * Ads API with the customer's own Google credential (no developer token):
+ * the accounts, campaigns, ad groups, ads, keywords and conversion
+ * actions, and their daily metrics, search terms and conversions from
+ * `historyStart`. Google serves daily data for 37 months, so older days
+ * are kept only from earlier syncs; plans that follow changes read the
+ * last 30 days again at every sync.
+ */
+export type GoogleAdsConnectorConfig = {
+  // Write-only: a service account's JSON key, or authorized-user JSON
+  // (client_id, client_secret, refresh_token).
+  credentialsJson?: string;
+  // The manager account the credential reaches the accounts through, 10
+  // digits; empty when the credential is a user of each account.
+  loginCustomerId?: string;
+  // The accounts to read, 10 digits each, at most 50; empty takes every
+  // enabled client account the credential reaches when the connection is
+  // made, and the WFE stores them.
+  customerIds?: string[];
+  // YYYY-MM-DD; empty is two years before the connection is made.
+  historyStart?: string;
+};
+/**
+ * v1AmazonSellerConnectorConfig: a seller's Seller Central data in one
+ * region, read through the Selling Partner API by a private app the seller
+ * self-authorized. Orders carry no buyer's name, address, city or postal
+ * code.
+ */
+export type AmazonSellerConnectorConfig = {
+  // "na", "eu" or "fe".
+  region?: string;
+  // Empty means every marketplace the seller sells in in the region.
+  marketplaceIds?: string[];
+  // The app's LWA client identifier (amzn1.application-oa2-client.…).
+  clientId?: string;
+  // Write-only: the app's LWA client secret. Sent with refreshToken, or
+  // neither to keep the stored pair.
+  clientSecret?: string;
+  // Write-only: the refresh token of the app's self-authorization (Atzr|…).
+  refreshToken?: string;
+  // YYYY-MM-DD, the first day read; comes back filled (two years before
+  // the connection was made when left empty).
+  historyStart?: string;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1226,7 +1342,13 @@ export type ConnectorConfig =
   | { redshift: RedshiftConnectorConfig }
   | { databricks: DatabricksConnectorConfig }
   | { sapHana: SapHanaConnectorConfig }
-  | { convex: ConvexConnectorConfig };
+  | { convex: ConvexConnectorConfig }
+  | { shopify: ShopifyConnectorConfig }
+  | { klaviyo: KlaviyoConnectorConfig }
+  | { metaAds: MetaAdsConnectorConfig }
+  | { googleAds: GoogleAdsConnectorConfig }
+  | { amazonSeller: AmazonSellerConnectorConfig }
+  | { sevdesk: SevdeskConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
@@ -1497,6 +1619,18 @@ export type UpdateConnectorRequest = {
   name?: string;
   config?: ConnectorConfig;
 };
+
+/**
+ * v1WfeServiceSyncConnectorBody: POST .../foundry/connectors/{id}:sync.
+ * `full` reads every table in full. Without `followUp` a connector with a
+ * live sync is ALREADY_EXISTS. With it, never: it answers the one sync that
+ * reads the source no earlier than the request (a new sync when none is
+ * live, the live sync while it is queued and has never started reading,
+ * else the connector's follow-up, shared by every later request and queued
+ * once the live sync ends). An API source refuses `followUp`
+ * (FAILED_PRECONDITION).
+ */
+export type SyncConnectorRequest = { full?: boolean; followUp?: boolean };
 
 /** helixwfev1ConnectorSyncResponse: POST ...:sync and GET .../connector-syncs/{id} */
 export type ConnectorSyncResponse = { sync: ConnectorSync };
@@ -3161,12 +3295,14 @@ export type FoundryQuestion = {
   // The engine's AskResult JSON (snake_case): set once answered or
   // cannot_answer, and for a failed question whose agent sent one.
   resultJson?: string;
-  // Why it failed, or on a queued one why it waits to be retried, for the
+  // Why it failed, or on a queued one why it waits: to be retried, or,
+  // starting "waiting: ", the workspace limit that holds it back. For the
   // user (lowercase, no period). Unset while an attempt claimed from the
   // queue runs.
   error?: string;
   // Attempts claimed so far: a queued question with attempts above 0 is
-  // waiting to be retried, and `error` says why; so is one with an `error`
+  // waiting to be retried, and `error` says why (unless it starts
+  // "waiting: ", a limit holding it back); so is one with an `error`
   // and attempts 0, whose attempt was given back: its worker stopped, or the
   // agent was too busy, before the agent began. Every other attempt is
   // counted, so each attempt that is charged is.
@@ -3208,8 +3344,11 @@ export type RateQuestionRequest = { rating: number; note?: string };
  * from loads'), and the caps every question runs under. Ask is refused once
  * what the month spent plus a question's cap passes the budget; a queued
  * question waits while running questions' reservations leave too little.
+ * `unmetered`: its questions run on a model priced free, charged nothing, so
+ * the money says nothing of what a question costs and the page names none.
  */
 export type QuestionBudget = {
+  unmetered?: boolean;
   // int64 millionths of a dollar, this calendar month (UTC).
   monthlyUsdMicros?: string;
   spentUsdMicros?: string;
@@ -6541,6 +6680,54 @@ export type AgentProviderKind =
   | "ollama"
   | "openai_compatible";
 
+// ---------------------------------------------------------------- Answers
+// GET and PATCH /v1/workspaces/{workspaceId}/foundry/answer-settings: how a
+// workspace's answers read. The ontology agent writes every answer of the
+// workspace (the Analyst's, Founder's and agents' through the MCP) in its
+// language, length and style note, read at each attempt of a question;
+// agents' answer cards (the MCP App) draw compactly with compactWidgets, and
+// agents connecting through the MCP are told the style in its instructions,
+// when they next connect. It shapes how answers read, never what they say or
+// cite. Every member, grantee and key reads it; only owners and admins
+// change it (PERMISSION_DENIED otherwise). A PATCH writes the whole setting:
+// language a BCP 47 tag of a known language (stored canonical, "fr-ca" as
+// "fr-CA") or "", instruction one line of at most 300 characters once
+// trimmed, without control characters, or ""; anything else is
+// INVALID_ARGUMENT.
+
+/** v1FoundryAnswerLength. UNSPECIFIED is standard, and never answered. */
+export type FoundryAnswerLength =
+  | "FOUNDRY_ANSWER_LENGTH_UNSPECIFIED"
+  | "FOUNDRY_ANSWER_LENGTH_SHORT"
+  | "FOUNDRY_ANSWER_LENGTH_STANDARD"
+  | "FOUNDRY_ANSWER_LENGTH_DETAILED";
+
+/** v1FoundryAnswerSettings: how a workspace's answers read. */
+export type FoundryAnswerSettings = {
+  // A canonical BCP 47 tag to answer in; missing or "" is the question's own.
+  language?: string;
+  length?: FoundryAnswerLength;
+  // A note on style in the workspace's own words; missing or "" is none.
+  instruction?: string;
+  compactWidgets?: boolean;
+  // Owners and admins.
+  canChange?: boolean;
+  // Unset until someone changed it.
+  updatedByUserId?: string;
+  updatedAt?: string | null;
+};
+/** GET and PATCH .../foundry/answer-settings. */
+export type FoundryAnswerSettingsResponse = {
+  settings?: FoundryAnswerSettings;
+};
+/** PATCH .../foundry/answer-settings, owners and admins: the whole setting. */
+export type UpdateAnswerSettingsRequest = {
+  language: string;
+  length: FoundryAnswerLength;
+  instruction: string;
+  compactWidgets: boolean;
+};
+
 // ---------------------------------------------------------------- Access
 // Routes under /v1/workspaces/{workspaceId}/foundry/access... (Foundry's
 // source grants) and /v1/workspaces/{workspaceId}/service-credentials (the
@@ -6676,6 +6863,9 @@ export type ListFoundryAccessResponse = {
   // The principals whose Usage permission is off; every other one has it
   // on. A member is refused it while they or any of their teams has it off.
   workflowsOff?: FoundryPrincipal[];
+  // The service credentials whose Syncs permission is on; off for every
+  // other principal.
+  syncsOn?: FoundryPrincipal[];
 };
 
 /**
@@ -6690,11 +6880,17 @@ export type SetFoundryAccessGrantsRequest = {
   principal: FoundryPrincipal;
   targets: FoundryAccessTarget[];
   workflows?: boolean;
+  // Its Syncs permission, a service credential's only (INVALID_ARGUMENT
+  // turning it on for anyone else): it may sync a connector its grants hold
+  // in full and read that connector's syncs. Left out, it stays (off unless
+  // turned on).
+  syncs?: boolean;
 };
 /** v1SetFoundryAccessGrantsResponse */
 export type SetFoundryAccessGrantsResponse = {
   grants?: FoundryAccessGrant[];
   workflows?: boolean;
+  syncs?: boolean;
 };
 
 /**

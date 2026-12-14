@@ -92,7 +92,8 @@ func TestGetGenerationSaysHowItsDraftEnded(t *testing.T) {
 		b := &generationBackend{generation: succeeded(), version: draftVersion(t, map[string]any{"status": "done", "rules": rules,
 			"usage": map[string]any{"input": 0.0, "cache_read": 0.0, "cache_write": 0.0, "output": 0.0, "usd": 0.0}})}
 		out := called(t, &Service{Foundry: b}, toolFoundryGetGeneration, generationArgs)["generation"].(map[string]any)
-		assert.Equal(t, map[string]any{"version_id": "version-1", "status": "done", "usd": 0.0}, out["draft"], "it would load: no refusal, and a spend of nothing is said")
+		assert.Equal(t, map[string]any{"version_id": "version-1", "status": "done"}, out["draft"],
+			"it would load: no refusal, and a spend of nothing is left out, as on a model counted at no cost")
 	})
 	t.Run("a definition that records no spend", func(t *testing.T) {
 		b := &generationBackend{generation: succeeded(), version: draftVersion(t, map[string]any{"status": "done"})}

@@ -1246,6 +1246,73 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/answer-settings": {
+      "get": {
+        "summary": "How the workspace's answers read (FoundryAnswerSettings): any member,\ngrantee or key of the workspace reads it, since their answers and\nanswer cards follow it; only an owner or admin changes it.",
+        "operationId": "FoundryService_GetFoundryAnswerSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAnswerSettingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "patch": {
+        "operationId": "FoundryService_UpdateFoundryAnswerSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAnswerSettingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceUpdateFoundryAnswerSettingsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/automation-suggestions": {
       "get": {
         "summary": "Suggestions for Founder, written for one ontology's current version:\nprompts of four kinds (2 questions, 2 dashboards, 2 changes to the\nontology and 4 workflows, in that order) that fill a composer for the\nperson to edit and send, never run: Founder's new chat shows each\nkind's first 2 as cards, the new workflow page the workflows. Founder\nwrites them once per version in one call, on the workspace's cheapest\ntask model (the AI setting's extraction model), charged to its monthly\nbudget. Each kind is filled to its count, in order, from: questions,\nthe version's competency questions, then the model's; dashboards and\nworkflows, the model's, then the competency questions'; changes to the\nontology, its open audit findings and the connections and document sets\nit doesn't read, then the model's; then fixed examples. So until\nFounder has written them (generating), and where it can't (no AI\nprovider, Founder off, its budget or the workspace's 20 writes an hour\nspent, a failure), every kind still has its count. Without a current\nversion, every kind is fixed examples. Workflows are left out where the\ndeployment has none. Any signed-in member may read them (a grantee may\nnot); an ontology the workspace hasn't is NOT_FOUND.",
@@ -8380,6 +8447,10 @@
         "workflows": {
           "type": "boolean",
           "description": "The principal's Workflows permission: on, it lists the workflows of the\nontologies it reads and records its own runs, and reads every run of an\nontology whose current load it holds all of, else only the runs it\nstarted. Absent leaves it as it is (on, unless turned off)."
+        },
+        "syncs": {
+          "type": "boolean",
+          "description": "The principal's Syncs permission, for a service credential only\n(INVALID_ARGUMENT turning it on for anyone else): on, it may start a\nsync (SyncConnector) of a connector its grants hold in full (a connector\nor workspace grant, and a source that narrows none of it to its\nreaders), and read that connector's syncs (GetConnectorSync). A sync of\nany other connector is NOT_FOUND. Absent leaves it as it is (off, unless\nturned on)."
         }
       },
       "description": "SetFoundryAccessGrantsRequest replaces a principal's grants with targets,\nnone to take them all away. Every connector or set a target names must be\nlive in the workspace (NOT_FOUND otherwise)."
@@ -8502,6 +8573,10 @@
         "full": {
           "type": "boolean",
           "description": "Read every table in full, even where changes could be read."
+        },
+        "followUp": {
+          "type": "boolean",
+          "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it\nsyncs when pieces arrive."
         }
       }
     },
@@ -8570,6 +8645,24 @@
         }
       },
       "description": "UpdateFoundryAgentRuntimeRequest sets the runtime the workspace's new\nthreads take (a thread keeps its own): api, claude_code or codex. codex\nruns with the owner's own Codex setup, so it needs their confirmation,\nonce (confirm_codex, kept as FoundryAgentRuntime.codex_confirmed_at):\nwithout it, codex is FAILED_PRECONDITION (reason\nFOUNDRY_AGENT_CODEX_UNCONFIRMED). A helper need not be online to choose\none; sending in its thread then is FAILED_PRECONDITION (reason\nFOUNDRY_AGENT_HOST_OFFLINE) until it is."
+    },
+    "FoundryServiceUpdateFoundryAnswerSettingsBody": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "type": "string"
+        },
+        "length": {
+          "$ref": "#/definitions/v1FoundryAnswerLength"
+        },
+        "instruction": {
+          "type": "string"
+        },
+        "compactWidgets": {
+          "type": "boolean"
+        }
+      },
+      "description": "UpdateFoundryAnswerSettingsRequest writes the whole of the workspace's\nanswer settings: owners and admins only. language must be a BCP 47 tag of\na known language (stored canonical) or empty, and instruction one line of\nat most 300 characters once trimmed, without control characters, or\nempty; else INVALID_ARGUMENT. An unset length is standard. The next\nattempt of every question reads it, and agents read it when they next\nconnect."
     },
     "FoundryServiceUpdateFoundryAutomationBody": {
       "type": "object",
@@ -8815,6 +8908,39 @@
           "description": "One line on what choosing it means; may be empty."
         }
       }
+    },
+    "v1AmazonSellerConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string",
+          "description": "The region the seller sells in: \"na\" (North America and Brazil), \"eu\"\n(Europe, Middle East, India and Africa) or \"fe\" (Far East)."
+        },
+        "marketplaceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Marketplaces to read, by id (A1PA6795UKMFR9 is Germany), all in the\nregion; empty reads every marketplace the seller sells in there."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The private app's LWA client identifier\n(amzn1.application-oa2-client.…), under View LWA credentials."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "The app's LWA client secret (amzn1.oa2-cs.v1.…); write-only. Amazon\nmakes you rotate it every 180 days."
+        },
+        "refreshToken": {
+          "type": "string",
+          "description": "The refresh token Seller Central shows when you authorize the app\n(Atzr|…); write-only. Authorize the app again after adding a role."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First day of history the date-windowed tables read, YYYY-MM-DD; empty\nis two years before the connector was made. Sales and traffic reach\nback 2 years and settlement reports 90 days, whatever this says."
+        }
+      },
+      "description": "AmazonSellerConnectorConfig reads an Amazon seller account through the\nSelling Partner API as the seller's own private app: order lines from\nAmazon's order reports (no buyer details), finances (transactions,\npayouts, the last 90 days of settlement reports), FBA inventory, listings\nand catalog items, returns, and daily sales and traffic, as far as the\napp's roles allow. An update that changes the client secret or the\nrefresh token enters both; both blank keep the stored ones."
     },
     "v1AtlassianConnectorConfig": {
       "type": "object",
@@ -9262,6 +9388,24 @@
         },
         "convex": {
           "$ref": "#/definitions/v1ConvexConnectorConfig"
+        },
+        "shopify": {
+          "$ref": "#/definitions/v1ShopifyConnectorConfig"
+        },
+        "klaviyo": {
+          "$ref": "#/definitions/v1KlaviyoConnectorConfig"
+        },
+        "metaAds": {
+          "$ref": "#/definitions/v1MetaAdsConnectorConfig"
+        },
+        "googleAds": {
+          "$ref": "#/definitions/v1GoogleAdsConnectorConfig"
+        },
+        "amazonSeller": {
+          "$ref": "#/definitions/v1AmazonSellerConnectorConfig"
+        },
+        "sevdesk": {
+          "$ref": "#/definitions/v1SevdeskConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9322,7 +9466,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,\nmeta_ads, google_ads, amazon_seller, sevdesk or events."
         },
         "displayName": {
           "type": "string"
@@ -11045,6 +11189,59 @@
         },
         "thread": {
           "$ref": "#/definitions/v1FoundryAgentThread"
+        }
+      }
+    },
+    "v1FoundryAnswerLength": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_ANSWER_LENGTH_UNSPECIFIED",
+        "FOUNDRY_ANSWER_LENGTH_SHORT",
+        "FOUNDRY_ANSWER_LENGTH_STANDARD",
+        "FOUNDRY_ANSWER_LENGTH_DETAILED"
+      ],
+      "default": "FOUNDRY_ANSWER_LENGTH_UNSPECIFIED",
+      "description": "FoundryAnswerLength is how long a workspace's answers run.\n\n - FOUNDRY_ANSWER_LENGTH_UNSPECIFIED: Read as FOUNDRY_ANSWER_LENGTH_STANDARD; never answered.\n - FOUNDRY_ANSWER_LENGTH_SHORT: The result, or what is missing, first, in about 60 words, with at most\none visual unless the question asks for more.\n - FOUNDRY_ANSWER_LENGTH_STANDARD: As answers always read.\n - FOUNDRY_ANSWER_LENGTH_DETAILED: More of what the reads showed: the figures behind the result, what each\npart rests on, and what the reads didn't cover."
+    },
+    "v1FoundryAnswerSettings": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "type": "string",
+          "description": "A canonical BCP 47 tag (such as fr or pt-BR) to write answers in,\nwhatever the question's language; empty for the question's own."
+        },
+        "length": {
+          "$ref": "#/definitions/v1FoundryAnswerLength",
+          "description": "Never UNSPECIFIED."
+        },
+        "instruction": {
+          "type": "string",
+          "description": "A note on style in the workspace's own words: one trimmed line of at\nmost 300 characters, shown to the model quoted; empty for none."
+        },
+        "compactWidgets": {
+          "type": "boolean",
+          "description": "Whether agents' answer cards lead with the result, or the gap, and keep\nthe rest of the answer and its sources one click away."
+        },
+        "canChange": {
+          "type": "boolean",
+          "description": "Whether the caller may change it: owners and admins."
+        },
+        "updatedByUserId": {
+          "type": "string",
+          "description": "Who last changed it, and when; unset until someone did."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryAnswerSettings is how a workspace's answers read, as its owners and\nadmins set it: the ontology agent writes every answer of the workspace\n(the Analyst's, Founder's and every agent's through the MCP) in its\nlanguage, length and style note, read when each attempt starts; agents'\nanswer cards (the MCP App) draw compactly with compact_widgets, and agents\nconnecting through the MCP are told the style in its instructions. It\nshapes how answers read, never what they say or cite. Unset until someone\nchanges it: answers then read as they always have."
+    },
+    "v1FoundryAnswerSettingsResponse": {
+      "type": "object",
+      "properties": {
+        "settings": {
+          "$ref": "#/definitions/v1FoundryAnswerSettings"
         }
       }
     },
@@ -13531,12 +13728,12 @@
         },
         "error": {
           "type": "string",
-          "description": "Why it failed, for the user, or on a queued question why it waits to be\nretried (attempts can still be 0: an attempt stopped before the agent\nbegan is given back). Unset while an attempt claimed from the queue runs."
+          "description": "Why it failed, for the user, or on a queued question why it waits: why\nits last attempt stopped (attempts can still be 0: an attempt stopped\nbefore the agent began is given back), or the workspace's limit that\nholds it back, \"waiting: ...\". Unset while an attempt claimed from the\nqueue runs."
         },
         "usdMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What its attempts were charged, in millionths of a US dollar: an attempt\nthat began and stopped before its result is charged the question's cap,\nsince what it spent is unknown, so this can be more than its result's\nusage."
+          "description": "What its attempts were charged, in millionths of a US dollar: on a priced\nmodel an attempt that began and stopped before its result is charged the\nquestion's cap, since what it spent is unknown, so this can be more than\nits result's usage. A model priced free is charged nothing."
         },
         "lastSeq": {
           "type": "integer",
@@ -13561,12 +13758,12 @@
         "attempts": {
           "type": "integer",
           "format": "int32",
-          "description": "Attempts claimed so far. An attempt is given back only when its worker\nstopped, or the agent was too busy, before the agent began; every other\nattempt is counted, so each attempt that is charged is. A queued question\nwith attempts above 0 is waiting to be retried, and error says why."
+          "description": "Attempts claimed so far. An attempt is given back only when its worker\nstopped, or the agent was too busy, before the agent began; every other\nattempt is counted, so each attempt that is charged is. A queued question\nwith attempts above 0 is waiting to be retried, and error says why,\nunless a workspace limit holds it back (an error starting \"waiting: \")."
         },
         "reservedMicros": {
           "type": "string",
           "format": "int64",
-          "description": "What a running question holds back of the month's budget: its cap."
+          "description": "What a running question holds back of the month's budget: its cap, until\nits attempt finds it runs on a model priced free, which holds back none."
         },
         "validAt": {
           "type": "string",
@@ -13616,9 +13813,13 @@
         "hourlyLimit": {
           "type": "integer",
           "format": "int32"
+        },
+        "unmetered": {
+          "type": "boolean",
+          "description": "The workspace's questions run on a model priced free (its owner's\nsetting, else the deployment's default): they are charged nothing, so the\nmoney fields say nothing of what a question costs. Unset is metered."
         }
       },
-      "description": "FoundryQuestionBudget is a workspace's questions budget this calendar\nmonth (UTC), apart from its loads', and the caps every question runs\nunder. A question is refused when what the month spent plus its cap passes\nthe budget, and waits, queued, while running questions' reservations\nleave too little."
+      "description": "FoundryQuestionBudget is a workspace's questions budget this calendar\nmonth (UTC), apart from its loads', and the caps every question runs\nunder. A question is refused when what the month spent plus its cap passes\nthe budget, and waits, queued, while running questions' reservations\nleave too little. On a model priced free (unmetered) nothing is charged, so\nonly the counts bind."
     },
     "v1FoundryQuestionEvent": {
       "type": "object",
@@ -15867,6 +16068,31 @@
       },
       "description": "GitHubConnectorSetup is what a GitHub connector that signs in needs from\nthe customer."
     },
+    "v1GoogleAdsConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "credentialsJson": {
+          "type": "string",
+          "description": "The service account's JSON key, or the authorized-user JSON\n(client_id, client_secret, refresh_token); write-only."
+        },
+        "loginCustomerId": {
+          "type": "string",
+          "description": "The manager account (MCC) the credential reaches the accounts through,\nas 10 digits (hyphens allowed), sent as login-customer-id; empty when\nthe credential is a user of each account itself."
+        },
+        "customerIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The client accounts to read, 10 digits each (hyphens allowed), at most\n50; empty takes every enabled client account the credential reaches\nwhen the connection is made, and stores them."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "The first day of daily data to keep, YYYY-MM-DD; empty is two years\nbefore the connection is made."
+        }
+      },
+      "description": "GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads\nAPI (REST, GAQL), signed in with the customer's own Google credential: a\nservice account's JSON key, or the authorized-user JSON of their own OAuth\nclient (client id, client secret and refresh token). The credential's\nGoogle Cloud project needs the Google Ads API with Explorer access or\nabove; no developer token is needed. It reads the accounts, campaigns, ad\ngroups, ads, keywords and conversion actions, and their daily metrics,\nsearch terms (Performance Max's too) and conversions from history_start:\nGoogle serves daily data for 37 months, so older days are kept only from\nearlier syncs. Plans that follow changes read the last 30 days again at\nevery sync, since conversions restate them."
+    },
     "v1GoogleDriveFolders": {
       "type": "object",
       "properties": {
@@ -15925,6 +16151,42 @@
         }
       },
       "description": "HubSpotConnectorConfig reads a HubSpot account's CRM: contacts,\ncompanies, deals, tickets, tasks, products, line items, quotes and custom\nobjects, the associations between them, owners and pipelines, and notes,\nemails, calls and meetings (each also a Markdown document), as far as the\ntoken's scopes allow."
+    },
+    "v1KlaviyoConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "Klaviyo private API key (pk_…), best a Read-Only key; write-only."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First day of history, YYYY-MM-DD, for events and reports. Empty: the\nday two years before the connector is made, stored as that date."
+        },
+        "eventMetricIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Metrics whose events are read, by id. Empty: the account's Placed Order\nmetrics."
+        },
+        "segmentIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Segments whose members are read, by id, at most 100. Empty: none."
+        },
+        "conversionMetricId": {
+          "type": "string",
+          "description": "Conversion metric of campaign and flow reports, by id. Empty: Placed\nOrder."
+        },
+        "predictiveAnalytics": {
+          "type": "boolean",
+          "description": "Read profiles with Klaviyo's predictive analytics (slower reads)."
+        }
+      },
+      "description": "KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its\nprofiles, lists, segments and their members, campaigns (audiences,\nmessages, variations), flows (actions, messages), metrics, the events of\nchosen metrics, and campaign, flow, segment and metric reports by day\nfrom a history start."
     },
     "v1LinearConnectorConfig": {
       "type": "object",
@@ -16012,6 +16274,14 @@
             "$ref": "#/definitions/v1FoundryPrincipal"
           },
           "description": "The principals whose Workflows permission is off; every other principal\nhas it on. A member is refused it while they or any of their teams has it\noff."
+        },
+        "syncsOn": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryPrincipal"
+          },
+          "description": "The service credentials whose Syncs permission is on, in the order it\nwas turned on; it is off for every other principal."
         }
       }
     },
@@ -16520,6 +16790,27 @@
           }
         }
       }
+    },
+    "v1MetaAdsConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "System user access token with the ads_read permission, made in Business\nsettings › Users › System users with expiry Never; write-only."
+        },
+        "adAccountIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ad account ids, as act_\u003cdigits\u003e or \u003cdigits\u003e; empty reads every ad\naccount the system user is assigned."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First day of insights to keep, YYYY-MM-DD; empty is two years before\nthe connector was made. Meta serves only the last 37 months: earlier\ndays are never read, and days that age past them are kept as read."
+        }
+      },
+      "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type. Values follow each ad set's attribution setting, as\nAds Manager shows them. Every sync reads the last 30 days of insights\nagain: Meta updates them for 28 days."
     },
     "v1Microsoft365ConnectorConfig": {
       "type": "object",
@@ -17509,6 +17800,10 @@
         "workflows": {
           "type": "boolean",
           "description": "The principal's Workflows permission now."
+        },
+        "syncs": {
+          "type": "boolean",
+          "description": "The principal's Syncs permission now."
         }
       }
     },
@@ -17520,6 +17815,16 @@
         }
       }
     },
+    "v1SevdeskConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "sevdesk API token (32 hexadecimal characters) of an administrator,\nshown under Erweiterungen › API; write-only."
+        }
+      },
+      "description": "SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with\ntheir addresses, email and phone entries and DATEV debitor and creditor\nnumbers, invoices, credit notes, orders and vouchers (Belege) with their\npositions, check accounts and their transactions, which document each\ntransaction was booked to, booking accounts (SKR03/SKR04), parts and tags."
+    },
     "v1SharePointServerConnectorConfig": {
       "type": "object",
       "properties": {
@@ -17529,6 +17834,24 @@
         }
       },
       "description": "SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,\nSubscription Edition) that the customer's Helix Gateway pushes to Foundry\nthrough the foundry-events door with the connection's send tokens\n(plans/SHAREPOINT_SERVER_PUSH.md): Foundry never dials the farm. It has\nno credential."
+    },
+    "v1ShopifyConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "shop": {
+          "type": "string",
+          "description": "The store's permanent domain, \u003cname\u003e.myshopify.com; its bare name or an\nadmin URL (admin.shopify.com/store/\u003cname\u003e) is taken too. Not a custom\ndomain."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "A Dev Dashboard app's Client ID. Empty when the credential is a custom\napp's Admin API access token (an app made in the Shopify admin before\n2026-01-01)."
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "The Dev Dashboard app's Client secret when client_id is set, else the\ncustom app's Admin API access token (shpat_…); write-only."
+        }
+      },
+      "description": "ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin\nAPI (2026-10), its large tables with bulk operations: its orders with\ntheir lines, shipping lines, transactions, refunds (to the line), returns\nand fulfillments; customers; products, variants and inventory;\ndiscounts; locations; and Shopify Payments payouts, balance transactions\nand disputes, as far as the app's access scopes and protected customer\ndata access allow. Plans that follow changes read orders, customers and\nproducts changed since the last sync, and the last 30 days of payouts and\nbalance transactions."
     },
     "v1SlackAppCredential": {
       "type": "object",

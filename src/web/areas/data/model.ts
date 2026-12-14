@@ -1,4 +1,5 @@
 import type {
+  AmazonSellerConnectorConfig,
   AtlassianConnectorConfig,
   ClickHouseConnectorConfig,
   Connector,
@@ -8,6 +9,7 @@ import type {
   ConnectorSync,
   ConnectorTable,
   ConvexConnectorConfig,
+  GoogleAdsConnectorConfig,
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
@@ -20,8 +22,10 @@ import type {
   GitHubConnectorConfig,
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
+  MetaAdsConnectorConfig,
   MongoDBConnectorConfig,
   GranolaConnectorConfig,
+  KlaviyoConnectorConfig,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
   RedshiftConnectorConfig,
@@ -37,6 +41,7 @@ import type {
   SyncedTable,
   SalesforceConnectorConfig,
   PowerBIConnectorConfig,
+  ShopifyConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -86,6 +91,12 @@ export const KINDS: readonly ConnectorKindName[] = [
   "powerbi",
   "hubspot",
   "convex",
+  "shopify",
+  "klaviyo",
+  "meta_ads",
+  "google_ads",
+  "amazon_seller",
+  "sevdesk",
   "events",
   "sharepoint_server",
 ];
@@ -1290,6 +1301,42 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "shopify",
+    "Shopify",
+    "Store orders, customers, products, inventory and payouts",
+    "applications",
+  ],
+  [
+    "klaviyo",
+    "Klaviyo",
+    "Email and SMS marketing: profiles, campaigns, flows, events and their statistics",
+    "applications",
+  ],
+  [
+    "meta_ads",
+    "Meta Ads",
+    "Facebook and Instagram ads: campaigns, spend and daily results",
+    "applications",
+  ],
+  [
+    "google_ads",
+    "Google Ads",
+    "Campaigns, ads, keywords and their daily metrics and search terms",
+    "applications",
+  ],
+  [
+    "amazon_seller",
+    "Amazon Seller Central",
+    "Orders, finances, inventory, listings, returns and sales and traffic",
+    "applications",
+  ],
+  [
+    "sevdesk",
+    "sevdesk",
+    "Bookkeeping: contacts, invoices, vouchers, bank transactions and accounts",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -1816,7 +1863,14 @@ export function picked(
 /** The credential form of one kind. Every field is text as typed. */
 export type ConnectionForm =
   | {
-      kind: "stripe" | "workos" | "linear" | "calcom" | "attio" | "hubspot";
+      kind:
+        | "stripe"
+        | "workos"
+        | "linear"
+        | "calcom"
+        | "attio"
+        | "hubspot"
+        | "sevdesk";
       apiKey: string;
     }
   | {
@@ -1862,6 +1916,31 @@ export type ConnectionForm =
       // website the key reads.
       websiteIds: string;
       historyDays: string;
+    }
+  | {
+      kind: "klaviyo";
+      apiKey: string;
+      // YYYY-MM-DD; blank is two years before the connection is made.
+      historyStart: string;
+      // Metric ids, one per line or comma-separated; blank reads Placed
+      // Order's events.
+      eventMetricIds: string;
+      // Segment ids, one per line or comma-separated; blank reads no
+      // segment's members.
+      segmentIds: string;
+      // Blank is Placed Order.
+      conversionMetricId: string;
+      predictiveAnalytics: boolean;
+    }
+  | {
+      kind: "meta_ads";
+      // A system user access token.
+      apiKey: string;
+      // Ad account ids (act_… or digits), one per line or comma-separated;
+      // blank reads every ad account the system user is assigned.
+      adAccountIds: string;
+      // YYYY-MM-DD; blank is two years before the connection is made.
+      historyStart: string;
     }
   | {
       kind: "github";
@@ -2058,6 +2137,48 @@ export type ConnectionForm =
       apiKey: string;
     }
   | {
+      kind: "shopify";
+      // The store's myshopify.com domain, its name, or its admin's URL.
+      shop: string;
+      // A Dev Dashboard app's Client ID; blank for a custom app's token.
+      clientId: string;
+      // The app's Client secret, or the custom app's access token.
+      apiKey: string;
+    }
+  | {
+      kind: "google_ads";
+      // Both credentials stay in the form; `auth` says which is sent: a
+      // JSON key (a service account's, or authorized-user JSON) or the
+      // three parts of a person's grant to their own OAuth client.
+      auth: "key" | "oauth";
+      credentialsJson: string;
+      clientId: string;
+      clientSecret: string;
+      refreshToken: string;
+      // The manager account (MCC), 10 digits, hyphens allowed; blank when
+      // the credential is a user of each account.
+      loginCustomerId: string;
+      // One per line or comma-separated; blank takes every enabled
+      // account the credential reaches, which the WFE stores.
+      customerIds: string;
+      // YYYY-MM-DD; blank is two years before the connection is made.
+      historyStart: string;
+    }
+  | {
+      kind: "amazon_seller";
+      region: AmazonRegion;
+      // Marketplace ids of the region; none reads every one the seller
+      // sells in there.
+      marketplaces: string[];
+      // The app's LWA client identifier (amzn1.application-oa2-client.…).
+      clientId: string;
+      // Entered together, or both left blank to keep the stored pair.
+      clientSecret: string;
+      refreshToken: string;
+      // YYYY-MM-DD; blank is two years back.
+      historyStart: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -2097,6 +2218,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "calcom":
     case "attio":
     case "hubspot":
+    case "sevdesk":
       return { kind, apiKey: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -2122,6 +2244,18 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       return { kind, token: "", repos: "", reviewDays: "90" };
     case "databuddy":
       return { kind, apiKey: "", websiteIds: "", historyDays: "90" };
+    case "klaviyo":
+      return {
+        kind,
+        apiKey: "",
+        historyStart: "",
+        eventMetricIds: "",
+        segmentIds: "",
+        conversionMetricId: "",
+        predictiveAnalytics: false,
+      };
+    case "meta_ads":
+      return { kind, apiKey: "", adAccountIds: "", historyStart: "" };
     case "posthog":
       return {
         kind,
@@ -2233,6 +2367,20 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
+    case "shopify":
+      return { kind, shop: "", clientId: "", apiKey: "" };
+    case "google_ads":
+      return {
+        kind,
+        auth: "key",
+        credentialsJson: "",
+        clientId: "",
+        clientSecret: "",
+        refreshToken: "",
+        loginCustomerId: "",
+        customerIds: "",
+        historyStart: "",
+      };
     case "atlassian":
       return {
         kind,
@@ -2271,6 +2419,16 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "amazon_seller":
+      return {
+        kind,
+        region: "na",
+        marketplaces: [],
+        clientId: "",
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "",
+      };
     case "microsoft365":
       return {
         kind,
@@ -2373,6 +2531,7 @@ function databaseOf(
 export function formFromConfig(
   kind: CredentialKind,
   config?: ConnectorConfig | null,
+  secretHint?: string,
 ): ConnectionForm {
   const form = emptyForm(kind);
   if (!config || configKind(config) !== kind) return form;
@@ -2401,6 +2560,25 @@ export function formFromConfig(
         ...form,
         websiteIds: (d.websiteIds || []).join("\n"),
         historyDays: String(d.historyDays || 90),
+      };
+    }
+    case "klaviyo": {
+      const k = (config as { klaviyo: KlaviyoConnectorConfig }).klaviyo;
+      return {
+        ...form,
+        historyStart: k.historyStart || "",
+        eventMetricIds: (k.eventMetricIds || []).join("\n"),
+        segmentIds: (k.segmentIds || []).join("\n"),
+        conversionMetricId: k.conversionMetricId || "",
+        predictiveAnalytics: !!k.predictiveAnalytics,
+      };
+    }
+    case "meta_ads": {
+      const m = (config as { metaAds: MetaAdsConnectorConfig }).metaAds;
+      return {
+        ...form,
+        adAccountIds: (m.adAccountIds || []).join("\n"),
+        historyStart: m.historyStart || "",
       };
     }
     case "granola":
@@ -2575,6 +2753,24 @@ export function formFromConfig(
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
     }
+    case "shopify": {
+      const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
+      return { ...form, shop: s.shop || "", clientId: s.clientId || "" };
+    }
+    case "google_ads": {
+      const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
+      return {
+        ...form,
+        // The config never says how it signs in; the WFE's hint names an
+        // OAuth client ("OAuth client …1234") and a key by its account.
+        auth: secretHint?.startsWith("OAuth client") ? "oauth" : "key",
+        loginCustomerId: g.loginCustomerId
+          ? googleAdsCustomer(g.loginCustomerId)
+          : "",
+        customerIds: (g.customerIds || []).map(googleAdsCustomer).join("\n"),
+        historyStart: g.historyStart || "",
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -2587,6 +2783,17 @@ export function formFromConfig(
         roleArn: ("role" in s && s.role?.roleArn) || "",
         accessKeyId: keys?.accessKeyId || "",
         endpoint: keys?.endpoint || "",
+      };
+    }
+    case "amazon_seller": {
+      const a = (config as { amazonSeller: AmazonSellerConnectorConfig })
+        .amazonSeller;
+      return {
+        ...form,
+        region: isAmazonRegion(a.region) ? a.region : "na",
+        marketplaces: a.marketplaceIds || [],
+        clientId: a.clientId || "",
+        historyStart: a.historyStart || "",
       };
     }
     case "salesforce": {
@@ -2812,6 +3019,93 @@ export function mongodbHost(text: string): string {
     : first.replace(/:\d*$/, "").toLowerCase();
 }
 
+/** Amazon's selling regions, as the Selling Partner API names them. */
+export const AMAZON_REGIONS = {
+  na: "North America and Brazil",
+  eu: "Europe, Middle East, India and Africa",
+  fe: "Far East",
+} as const;
+export type AmazonRegion = keyof typeof AMAZON_REGIONS;
+export const isAmazonRegion = (r?: string): r is AmazonRegion =>
+  !!r && Object.hasOwn(AMAZON_REGIONS, r);
+
+/**
+ * Each region's marketplaces, `[id, country]`, as the backend's table and
+ * Amazon's marketplace-ids page list them.
+ */
+export const AMAZON_MARKETPLACES: Record<
+  AmazonRegion,
+  readonly (readonly [string, string])[]
+> = {
+  na: [
+    ["ATVPDKIKX0DER", "United States"],
+    ["A2EUQ1WTGCTBG2", "Canada"],
+    ["A1AM78C64UM0Y8", "Mexico"],
+    ["A2Q3Y263D00KWC", "Brazil"],
+  ],
+  eu: [
+    ["A1F83G8C2ARO7P", "United Kingdom"],
+    ["A1PA6795UKMFR9", "Germany"],
+    ["A13V1IB3VIYZZH", "France"],
+    ["APJ6JRA9NG5V4", "Italy"],
+    ["A1RKKUPIHCS9HS", "Spain"],
+    ["A1805IZSGTT6HS", "Netherlands"],
+    ["AMEN7PMS3EDWL", "Belgium"],
+    ["A28R8C7NBKEWEA", "Ireland"],
+    ["A2NODRKZP88ZB9", "Sweden"],
+    ["A1C3SOZRARQ6R3", "Poland"],
+    ["A33AVAJ2PDY3EV", "Turkey"],
+    ["A2VIGQ35RCS4UG", "United Arab Emirates"],
+    ["A17E79C6D8DWNP", "Saudi Arabia"],
+    ["ARBP9OOSHTCHU", "Egypt"],
+    ["A21TJRUUN4KGV", "India"],
+    ["AE08WJ6YKNBMC", "South Africa"],
+  ],
+  fe: [
+    ["A1VC38T7YXB528", "Japan"],
+    ["A39IBJ37TRP1C6", "Australia"],
+    ["A19VAU5U5O7RUS", "Singapore"],
+  ],
+};
+
+/**
+ * An Amazon seller connection in a line: its region and marketplaces by
+ * country, or every one.
+ *
+ * @example
+ * amazonSummary({ region: "eu", marketplaceIds: ["A1PA6795UKMFR9"] }); // "EU · Germany"
+ * amazonSummary({ region: "na" }); // "NA · every marketplace"
+ */
+export function amazonSummary(a: AmazonSellerConnectorConfig): string {
+  const region = isAmazonRegion(a.region) ? a.region : undefined,
+    ids = a.marketplaceIds || [],
+    names = ids.map(
+      (id) =>
+        (region && AMAZON_MARKETPLACES[region].find(([m]) => m === id)?.[1]) ||
+        id,
+    );
+  return [
+    (a.region || "").toUpperCase(),
+    names.length > 3
+      ? `${names.length} marketplaces`
+      : names.join(", ") || "every marketplace",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * A Google Ads customer ID as Google Ads shows it, 123-456-7890; anything
+ * that isn't 10 digits stays as it was.
+ *
+ * @example
+ * googleAdsCustomer("1234567890"); // "123-456-7890"
+ * googleAdsCustomer("12-34"); // "12-34"
+ */
+export function googleAdsCustomer(id: string): string {
+  return id.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3");
+}
+
 /**
  * A Convex deployment URL's host, in lower case, for a connection's name and
  * line; "" for none.
@@ -2824,6 +3118,32 @@ export function convexHost(text: string): string {
   return (
     /^(?:https?:\/\/)?([^/?#@\s]+)/i.exec(text.trim())?.[1]?.toLowerCase() || ""
   );
+}
+
+/**
+ * A Shopify store's name, from what a person typed: its bare name, its
+ * myshopify.com domain, or a URL of it or of its admin
+ * (admin.shopify.com/store/<name>); "" for anything else, such as a custom
+ * domain. The WFE checks it again.
+ *
+ * @example
+ * shopifyStore(" Acme "); // "acme"
+ * shopifyStore("https://acme.myshopify.com/admin"); // "acme"
+ * shopifyStore("admin.shopify.com/store/acme/orders"); // "acme"
+ * shopifyStore("shop.acme.com"); // ""
+ */
+export function shopifyStore(text: string): string {
+  const typed = text.trim().toLowerCase(),
+    host = /^(?:https:\/\/)?([^/?#\s]+)(\/[^?#\s]*)?/.exec(typed),
+    name =
+      !host || /[@:]/.test(host[1]!)
+        ? ""
+        : host[1] === "admin.shopify.com"
+          ? (/^\/store\/([^/]+)/.exec(host[2] || "")?.[1] ?? "")
+          : host[1]!.includes(".")
+            ? (/^(.+)\.myshopify\.com$/.exec(host[1]!)?.[1] ?? "")
+            : host[1]!;
+  return /^[a-z0-9][a-z0-9-]{0,61}$/.test(name) ? name : "";
 }
 
 /**
@@ -2869,6 +3189,27 @@ export function toConfig(
       return { attio: { apiKey: form.apiKey.trim() } };
     case "hubspot":
       return { hubspot: { apiKey: form.apiKey.trim() } };
+    case "shopify":
+      return {
+        shopify: {
+          shop: form.shop.trim(),
+          clientId: form.clientId.trim(),
+          apiKey: form.apiKey.trim(),
+        },
+      };
+    case "klaviyo":
+      return {
+        klaviyo: {
+          apiKey: form.apiKey.trim(),
+          historyStart: form.historyStart.trim(),
+          eventMetricIds: form.eventMetricIds.split(/[\s,]+/).filter(Boolean),
+          segmentIds: form.segmentIds.split(/[\s,]+/).filter(Boolean),
+          conversionMetricId: form.conversionMetricId.trim(),
+          predictiveAnalytics: form.predictiveAnalytics,
+        },
+      };
+    case "sevdesk":
+      return { sevdesk: { apiKey: form.apiKey.trim() } };
     case "granola":
       return {
         granola: {
@@ -2925,6 +3266,16 @@ export function toConfig(
           historyDays: Number(form.historyDays) || 0,
         },
       };
+    case "meta_ads": {
+      const historyStart = form.historyStart.trim();
+      return {
+        metaAds: {
+          apiKey: form.apiKey.trim(),
+          adAccountIds: form.adAccountIds.split(/[\s,]+/).filter(Boolean),
+          ...(historyStart ? { historyStart } : {}),
+        },
+      };
+    }
     case "github":
       return {
         github: {
@@ -3144,6 +3495,35 @@ export function toConfig(
           ...(tables.length ? { tables } : {}),
         },
       };
+    case "google_ads": {
+      // An OAuth grant is sent whole or not at all: a blank one keeps the
+      // stored credential, and the form requires every part once one is set.
+      const grant = [form.clientId, form.clientSecret, form.refreshToken].map(
+          (part) => part.trim(),
+        ),
+        credentialsJson =
+          form.auth === "key"
+            ? form.credentialsJson.trim()
+            : grant.every(Boolean)
+              ? JSON.stringify({
+                  type: "authorized_user",
+                  client_id: grant[0],
+                  client_secret: grant[1],
+                  refresh_token: grant[2],
+                })
+              : "",
+        loginCustomerId = form.loginCustomerId.trim(),
+        customerIds = form.customerIds.split(/[\s,]+/).filter(Boolean),
+        historyStart = form.historyStart.trim();
+      return {
+        googleAds: {
+          ...(credentialsJson ? { credentialsJson } : {}),
+          ...(loginCustomerId ? { loginCustomerId } : {}),
+          ...(customerIds.length ? { customerIds } : {}),
+          ...(historyStart ? { historyStart } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -3165,6 +3545,17 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "amazon_seller":
+      return {
+        amazonSeller: {
+          region: form.region,
+          marketplaceIds: form.marketplaces,
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          refreshToken: form.refreshToken.trim(),
+          historyStart: form.historyStart.trim(),
+        },
+      };
     case "salesforce":
       return {
         salesforce: {
@@ -3285,6 +3676,14 @@ export function credentialName(form: ConnectionForm): string {
       return "the secret access key";
     case "convex":
       return "the deploy key";
+    case "shopify":
+      return form.clientId.trim() ? "the client secret" : "the access token";
+    case "google_ads":
+      return form.auth === "oauth"
+        ? "the client secret and refresh token"
+        : "the JSON key";
+    case "amazon_seller":
+      return "the client secret and the refresh token";
     default:
       return "the password";
   }
@@ -3313,6 +3712,12 @@ export function hasCredential(form: ConnectionForm) {
         : !!form.token.trim();
     case "bigquery":
       return !!form.serviceAccountKey.trim();
+    case "google_ads":
+      return form.auth === "oauth"
+        ? [form.clientId, form.clientSecret, form.refreshToken].every((part) =>
+            part.trim(),
+          )
+        : !!form.credentialsJson.trim();
     case "mongodb":
       // A password in the string is one too, and a server without sign-in
       // needs none.
@@ -3331,6 +3736,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.serviceAccountKey.trim();
     case "salesforce":
       return !!form.consumerSecret.trim();
+    case "amazon_seller":
+      return !!form.clientSecret.trim() && !!form.refreshToken.trim();
     case "atlassian":
       return !!form.apiToken.trim();
     case "microsoft365":
@@ -3380,10 +3787,30 @@ export function suggestedName(
       return "Granola";
     case "databuddy":
       return "Databuddy";
+    case "meta_ads": {
+      const accounts = form.adAccountIds.split(/[\s,]+/).filter(Boolean);
+      return accounts.length === 1
+        ? `Meta Ads act_${accounts[0]!.replace(/^act_/, "")}`
+        : "Meta Ads";
+    }
     case "attio":
       return "Attio";
     case "hubspot":
       return "HubSpot";
+    case "shopify": {
+      const store = shopifyStore(form.shop);
+      return store ? `${store} (Shopify)` : "Shopify";
+    }
+    case "klaviyo":
+      return "Klaviyo";
+    case "google_ads": {
+      const ids = form.customerIds.split(/[\s,]+/).filter(Boolean);
+      return ids.length === 1
+        ? `${googleAdsCustomer(ids[0]!)} (Google Ads)`
+        : "Google Ads";
+    }
+    case "sevdesk":
+      return "sevdesk";
     case "slack":
       return "Slack";
     case "notion":
@@ -3476,6 +3903,8 @@ export function suggestedName(
     }
     case "salesforce":
       return "Salesforce";
+    case "amazon_seller":
+      return `Amazon Seller Central (${form.region.toUpperCase()})`;
     case "microsoft365":
       return "Microsoft 365";
     case "powerbi":
@@ -3514,6 +3943,21 @@ export function sourceSummary(c: Connector): string {
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
+  if ("shopify" in config) return config.shopify.shop || "";
+  if ("googleAds" in config) {
+    const g = config.googleAds,
+      ids = g.customerIds || [];
+    return [
+      ids.length > 2
+        ? `${ids.length} accounts`
+        : ids.map(googleAdsCustomer).join(", "),
+      g.loginCustomerId &&
+        `through manager ${googleAdsCustomer(g.loginCustomerId)}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  if ("amazonSeller" in config) return amazonSummary(config.amazonSeller);
   if ("databricks" in config) {
     const d = config.databricks;
     return [
@@ -3576,11 +4020,32 @@ export function sourceSummary(c: Connector): string {
       ? `${repos.length} repositories`
       : repos.join(", ") || "Every repository";
   }
+  if ("klaviyo" in config) {
+    const k = config.klaviyo,
+      segments = k.segmentIds?.length || 0;
+    return [
+      k.historyStart && `From ${k.historyStart}`,
+      segments && `${segments} segment${segments === 1 ? "" : "s"}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if ("databuddy" in config) {
     const sites = config.databuddy.websiteIds || [];
     return sites.length > 2
       ? `${sites.length} websites`
       : sites.join(", ") || "Every website";
+  }
+  if ("metaAds" in config) {
+    const accounts = config.metaAds.adAccountIds || [];
+    return [
+      accounts.length > 2
+        ? `${accounts.length} ad accounts`
+        : accounts.map((id) => `act_${id}`).join(", ") || "Every ad account",
+      config.metaAds.historyStart && `from ${config.metaAds.historyStart}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   if ("salesforce" in config)
     return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");

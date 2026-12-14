@@ -1,0 +1,317 @@
+package syncer
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// sevdeskBooks is a sevdesk account a test edits between syncs: its
+// contacts, invoices and invoice positions as sevdesk lists them, each
+// with its creation and last update. The connector's last test found the
+// token can read nothing else (sevdeskSettings), so a sync never asks.
+type sevdeskBooks struct {
+	mu    sync.Mutex
+	lists map[string][]map[string]any
+	asked []string
+}
+
+// sevdeskSettings record every table but contacts, invoices and their
+// positions as unreadable.
+func sevdeskSettings(t *testing.T) string {
+	t.Helper()
+	unreadable := map[string]string{}
+	for _, name := range []string{"contact_addresses", "communication_ways", "accounting_contacts", "credit_notes",
+		"credit_note_positions", "orders", "order_positions", "vouchers", "voucher_positions", "check_accounts",
+		"check_account_transactions", "transaction_bookings", "accounts", "accounting_types", "parts", "tags", "tag_relations"} {
+		unreadable[name] = "the sevdesk user this token belongs to may not read it; use an administrator's API token"
+	}
+	raw, err := json.Marshal(connector.SevdeskSettings{Unreadable: unreadable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func sevdeskRecord(objectName string, id int, created, updated time.Time, fields map[string]any) map[string]any {
+	row := map[string]any{"id": strconv.Itoa(id), "objectName": objectName, "create": created.Format(time.RFC3339),
+		"update": updated.Format(time.RFC3339), "sevClient": map[string]any{"id": "77", "objectName": "SevClient"}}
+	for k, v := range fields {
+		row[k] = v
+	}
+	return row
+}
+
+func (b *sevdeskBooks) put(path string, row map[string]any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lists[path] = slices.DeleteFunc(b.lists[path], func(r map[string]any) bool { return r["id"] == row["id"] })
+	b.lists[path] = append(b.lists[path], row)
+}
+
+func (b *sevdeskBooks) remove(path, id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lists[path] = slices.DeleteFunc(b.lists[path], func(r map[string]any) bool { return r["id"] == id })
+}
+
+func (b *sevdeskBooks) serve(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.asked = append(b.asked, r.URL.Path)
+		answer := func(v any) {
+			out, _ := json.Marshal(v)
+			_, _ = w.Write(out)
+		}
+		if r.Header.Get("Authorization") != "sk_test_abc" {
+			t.Errorf("%s: Authorization = %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		if r.URL.Path == "/Tools/bookkeepingSystemVersion" {
+			answer(map[string]any{"objects": map[string]any{"version": "2.0"}})
+			return
+		}
+		rows, ok := b.lists[r.URL.Path]
+		if !ok {
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		q := r.URL.Query()
+		unix := func(row map[string]any, field string) int64 {
+			at, _ := time.Parse(time.RFC3339, row[field].(string))
+			return at.Unix()
+		}
+		bound := func(name string) int64 {
+			n, _ := strconv.ParseInt(q.Get(name), 10, 64)
+			return n
+		}
+		matched := []map[string]any{}
+		for _, row := range rows {
+			switch {
+			case q.Has("createAfter") && unix(row, "create") <= bound("createAfter"),
+				q.Has("createBefore") && unix(row, "create") >= bound("createBefore"),
+				q.Has("updateAfter") && unix(row, "update") <= bound("updateAfter"),
+				q.Has("invoice[id]") && row["invoice"].(map[string]any)["id"] != q.Get("invoice[id]"):
+				continue
+			}
+			matched = append(matched, row)
+		}
+		sort.Slice(matched, func(i, j int) bool { return matched[i]["id"].(string) > matched[j]["id"].(string) })
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		answer(map[string]any{"objects": matched[min(offset, len(matched)):min(offset+limit, len(matched))],
+			"total": strconv.Itoa(len(matched))})
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func sevdeskFixture(t *testing.T, code string, books *sevdeskBooks) fixture {
+	t.Helper()
+	f := newFixture(t, "http://unused", "sevdesk", sevdeskSettings(t), plan{code: code})
+	endpoints := connector.DefaultEndpoints()
+	endpoints.Sevdesk = books.serve(t)
+	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	return f
+}
+
+// TestSevdeskSyncs runs sevdesk through the syncer on each plan. Free reads
+// every table in full on every sync. Pro reads in full first, then follows
+// contacts and invoices by their last update: an edited invoice and a new
+// one replace their positions, and a contact sevdesk deleted stays until
+// the next full read, since sevdesk lists no deletes.
+func TestSevdeskSyncs(t *testing.T) {
+	long := time.Date(2024, time.March, 1, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	books := func() *sevdeskBooks {
+		b := &sevdeskBooks{lists: map[string][]map[string]any{}}
+		b.put("/Contact", sevdeskRecord("Contact", 5, long, long, map[string]any{"name": "Acme GmbH"}))
+		b.put("/Contact", sevdeskRecord("Contact", 6, long, long, map[string]any{"name": "Globex AG"}))
+		b.put("/Invoice", sevdeskRecord("Invoice", 101, long, long, map[string]any{"status": "200", "sumGross": "119.00",
+			"invoiceDate": "2024-03-01T00:00:00+01:00", "contact": map[string]any{"id": "5", "objectName": "Contact"}}))
+		for _, id := range []int{201, 202} {
+			b.put("/InvoicePos", sevdeskRecord("InvoicePos", id, long, long, map[string]any{"name": "Beratung",
+				"invoice": map[string]any{"id": "101", "objectName": "Invoice"}}))
+		}
+		return b
+	}
+	snapshot := func(t *testing.T, f fixture, table string) []string {
+		var out []string
+		for _, line := range f.snapshotRows(t, table) {
+			var row map[string]any
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatal(err)
+			}
+			switch table {
+			case "contacts":
+				out = append(out, fmt.Sprint(row["id"], " ", row["name"]))
+			case "invoices":
+				out = append(out, fmt.Sprint(row["id"], " ", row["status"], " ", row["sum_gross"], " ", row["invoice_date"], " ", row["contact_id"]))
+			default:
+				out = append(out, fmt.Sprint(row["id"], " ", row["invoice_id"]))
+			}
+		}
+		return out
+	}
+	t.Run("free reads every table in full on every sync", func(t *testing.T) {
+		b := books()
+		f := sevdeskFixture(t, "free", b)
+		for _, id := range []string{"sync-1", "sync-2"} {
+			if res := f.run(t, id); res.Mode != model.ConnectorSyncFull || res.MinEvery != time.Hour {
+				t.Fatalf("%s: mode = %s, min every = %s", id, res.Mode, res.MinEvery)
+			}
+		}
+		if tables := slices.Sorted(maps.Keys(f.store.tables)); !slices.Equal(tables, []string{"contacts", "invoice_positions", "invoices"}) {
+			t.Fatalf("tables = %v", tables)
+		}
+		if got := snapshot(t, f, "invoices"); !slices.Equal(got, []string{"101 200 119 2024-03-01 5"}) {
+			t.Fatalf("invoices = %v", got)
+		}
+		if got := snapshot(t, f, "invoice_positions"); !slices.Equal(got, []string{"201 101", "202 101"}) {
+			t.Fatalf("invoice_positions = %v", got)
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, path := range b.asked {
+			if !slices.Contains([]string{"/Tools/bookkeepingSystemVersion", "/Contact", "/Invoice", "/InvoicePos"}, path) {
+				t.Fatalf("asked %s, which the settings say the token can't read", path)
+			}
+		}
+	})
+	t.Run("pro follows changed documents between full reads", func(t *testing.T) {
+		b := books()
+		f := sevdeskFixture(t, "pro", b)
+		if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || f.store.connectors["conn-1"].ChangeCursor == nil {
+			t.Fatalf("mode = %s, cursor = %v", res.Mode, f.store.connectors["conn-1"].ChangeCursor)
+		}
+		now := time.Now()
+		b.put("/Invoice", sevdeskRecord("Invoice", 101, long, now, map[string]any{"status": "1000", "sumGross": "119.00",
+			"invoiceDate": "2024-03-01T00:00:00+01:00", "contact": map[string]any{"id": "5", "objectName": "Contact"}}))
+		b.remove("/InvoicePos", "202")
+		b.put("/Invoice", sevdeskRecord("Invoice", 103, now, now, map[string]any{"status": "100", "sumGross": "59.50",
+			"invoiceDate": "2024-12-01T00:00:00+01:00", "contact": map[string]any{"id": "6", "objectName": "Contact"}}))
+		b.put("/InvoicePos", sevdeskRecord("InvoicePos", 203, now, now, map[string]any{"invoice": map[string]any{"id": "103", "objectName": "Invoice"}}))
+		b.put("/Contact", sevdeskRecord("Contact", 5, long, now, map[string]any{"name": "Acme Holding GmbH"}))
+		b.remove("/Contact", "6")
+		res := f.run(t, "sync-2")
+		if res.Mode != model.ConnectorSyncChanges || !slices.Contains(res.Changed, "invoices") {
+			t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
+		}
+		if got := snapshot(t, f, "invoices"); !slices.Equal(got, []string{"101 1000 119 2024-03-01 5", "103 100 59.5 2024-12-01 6"}) {
+			t.Fatalf("invoices = %v", got)
+		}
+		if got := snapshot(t, f, "invoice_positions"); !slices.Equal(got, []string{"201 101", "203 103"}) {
+			t.Fatalf("invoice_positions = %v", got)
+		}
+		// A delete waits for the daily reconcile.
+		if got := snapshot(t, f, "contacts"); !slices.Equal(got, []string{"5 Acme Holding GmbH", "6 Globex AG"}) {
+			t.Fatalf("contacts = %v", got)
+		}
+	})
+}
+
+// TestSevdeskLiveSyncs runs the real account of FOUNDRY_LIVE_SEVDESK
+// (connector's TestSevdeskLive says its JSON) through the syncer on Pro: a
+// full read stores every readable table, then a contact this test makes
+// (and deletes) is followed by a change read. connector's TestSevdeskLive,
+// which go test may run at once, makes a contact of its own.
+func TestSevdeskLiveSyncs(t *testing.T) {
+	raw := os.Getenv("FOUNDRY_LIVE_SEVDESK")
+	if raw == "" {
+		t.Skip("FOUNDRY_LIVE_SEVDESK is not set")
+	}
+	var account struct {
+		Token  string         `json:"token"`
+		Seeded map[string]int `json:"seeded"`
+	}
+	if err := json.Unmarshal([]byte(raw), &account); err != nil || account.Token == "" {
+		t.Fatalf("FOUNDRY_LIVE_SEVDESK: %v", err)
+	}
+	f := newFixture(t, "http://unused", "sevdesk", "{}", plan{code: "pro"})
+	f.syncer.Catalog = connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	f.syncer.MaxRows, f.syncer.MaxBytes = 100_000, 256<<20
+	conn := f.store.connectors["conn-1"]
+	var err error
+	if conn.SecretCiphertext, conn.SecretKeyID, err = f.syncer.Keys.Seal([]byte(account.Token), connector.SecretContext("conn-1")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := f.run(t, "sync-1")
+	if res.Mode != model.ConnectorSyncFull || f.store.connectors["conn-1"].ChangeCursor == nil {
+		t.Fatalf("mode = %s, cursor = %v", res.Mode, f.store.connectors["conn-1"].ChangeCursor)
+	}
+	for table, least := range account.Seeded {
+		if got := len(f.snapshotRows(t, table)); got < least {
+			t.Errorf("%s holds %d rows, seeded %d", table, got, least)
+		}
+	}
+
+	name := fmt.Sprintf("Foundry syncer live test %d", time.Now().UnixNano())
+	id := sevdeskLiveContact(t, account.Token, name)
+	res = f.run(t, "sync-2")
+	if res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	found := slices.ContainsFunc(f.snapshotRows(t, "contacts"), func(line string) bool {
+		return strings.Contains(line, `"id":"`+id+`"`) && strings.Contains(line, name)
+	})
+	if !found {
+		t.Fatalf("the change read missed contact %s", id)
+	}
+}
+
+// sevdeskLiveContact makes an organisation named name in the live account,
+// deleted when the test ends, and returns its id.
+func sevdeskLiveContact(t *testing.T, token, name string) string {
+	t.Helper()
+	api := func(method, path string, body any) map[string]any {
+		t.Helper()
+		var encoded []byte
+		if body != nil {
+			encoded, _ = json.Marshal(body)
+		}
+		for attempt := 0; ; attempt++ {
+			req, _ := http.NewRequest(method, connector.DefaultEndpoints().Sevdesk+path, strings.NewReader(string(encoded)))
+			req.Header.Set("Authorization", token)
+			req.Header.Set("Content-Type", "application/json")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out map[string]any
+			_ = json.NewDecoder(res.Body).Decode(&out)
+			res.Body.Close()
+			if res.StatusCode == http.StatusTooManyRequests && attempt < 5 {
+				time.Sleep(2 * time.Second)
+				continue
+			}
+			if res.StatusCode >= 300 {
+				t.Fatalf("%s %s: HTTP %d", method, path, res.StatusCode)
+			}
+			return out
+		}
+	}
+	created := api(http.MethodPost, "/Contact", map[string]any{"name": name, "status": 100,
+		"category": map[string]any{"id": 3, "objectName": "Category"}})
+	object, _ := created["objects"].(map[string]any)
+	id := fmt.Sprint(object["id"])
+	if object == nil || id == "" {
+		t.Fatalf("sevdesk made no contact: %v", created)
+	}
+	t.Cleanup(func() { api(http.MethodDelete, "/Contact/"+id, nil) })
+	return id
+}

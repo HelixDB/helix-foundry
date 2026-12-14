@@ -119,6 +119,10 @@ var methods = map[string]check{
 	// The ontology pages read the setting: on an install it is unavailable
 	// (no lookup provider, no plan sold), and turning it on stays refused.
 	foundry("GetFoundryEnrichment"): checkWorkspace,
+	// How the workspace's answers read: Settings › Answers, the ask worker
+	// and the MCP's instructions and answer cards.
+	foundry("GetFoundryAnswerSettings"):    checkWorkspace,
+	foundry("UpdateFoundryAnswerSettings"): checkWorkspace,
 	// An install brings its own model provider, and may have none until the
 	// owner chooses one.
 	foundry("GetFoundryAI"):    checkWorkspace,

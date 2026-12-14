@@ -1,0 +1,228 @@
+{
+  "about": "Language tags of an answer style and their canonical form, null when refused: checked by the backend (store/model NewAnswerStyle, foundry_answer_settings_test.go) and the site (src/shared/answer-style.ts, tests/unit/answer-style.test.ts). backend and site, in place of canonical, are where golang.org/x/text and the browser's ICU read a tag apart; what the site sends is still a tag the backend keeps as it is.",
+  "cases": [
+    {
+      "tag": "pt-br",
+      "canonical": "pt-BR"
+    },
+    {
+      "tag": " pt-br ",
+      "canonical": "pt-BR"
+    },
+    {
+      "tag": "PT-br",
+      "canonical": "pt-BR"
+    },
+    {
+      "tag": "FR",
+      "canonical": "fr"
+    },
+    {
+      "tag": "fr-ca",
+      "canonical": "fr-CA"
+    },
+    {
+      "tag": "en",
+      "canonical": "en"
+    },
+    {
+      "tag": "EN-gb",
+      "canonical": "en-GB"
+    },
+    {
+      "tag": "zh-hant",
+      "canonical": "zh-Hant"
+    },
+    {
+      "tag": "zh-hant-tw",
+      "canonical": "zh-Hant-TW"
+    },
+    {
+      "tag": "zh-cn",
+      "canonical": "zh-CN"
+    },
+    {
+      "tag": "sr-latn",
+      "canonical": "sr-Latn"
+    },
+    {
+      "tag": "en-latn",
+      "canonical": "en-Latn"
+    },
+    {
+      "tag": "ja-Jpan-JP",
+      "canonical": "ja-Jpan-JP"
+    },
+    {
+      "tag": "es-419",
+      "canonical": "es-419"
+    },
+    {
+      "tag": "ar-001",
+      "canonical": "ar-001"
+    },
+    {
+      "tag": "de-DE-1996",
+      "canonical": "de-DE-1996"
+    },
+    {
+      "tag": "en-US-x-twain",
+      "canonical": "en-US-x-twain"
+    },
+    {
+      "tag": "en-a-bbb",
+      "canonical": "en-a-bbb"
+    },
+    {
+      "tag": "iw",
+      "canonical": "he"
+    },
+    {
+      "tag": "in",
+      "canonical": "id"
+    },
+    {
+      "tag": "ji",
+      "canonical": "yi"
+    },
+    {
+      "tag": "tl",
+      "canonical": "fil"
+    },
+    {
+      "tag": "fil",
+      "canonical": "fil"
+    },
+    {
+      "tag": "sh",
+      "canonical": "sr-Latn"
+    },
+    {
+      "tag": "art-lojban",
+      "canonical": "jbo"
+    },
+    {
+      "tag": "no",
+      "canonical": "no"
+    },
+    {
+      "tag": "nb",
+      "canonical": "nb"
+    },
+    {
+      "tag": "tlh",
+      "canonical": "tlh"
+    },
+    {
+      "tag": "aa",
+      "canonical": "aa"
+    },
+    {
+      "tag": "yue",
+      "canonical": "yue"
+    },
+    {
+      "tag": "",
+      "canonical": ""
+    },
+    {
+      "tag": "french",
+      "canonical": null
+    },
+    {
+      "tag": "english",
+      "canonical": null
+    },
+    {
+      "tag": "xx",
+      "canonical": null
+    },
+    {
+      "tag": "zz",
+      "canonical": null
+    },
+    {
+      "tag": "und",
+      "canonical": null
+    },
+    {
+      "tag": "und-US",
+      "canonical": null
+    },
+    {
+      "tag": "en US",
+      "canonical": null
+    },
+    {
+      "tag": "en_US",
+      "canonical": null
+    },
+    {
+      "tag": "e",
+      "canonical": null
+    },
+    {
+      "tag": "fr-",
+      "canonical": null
+    },
+    {
+      "tag": "x-private",
+      "canonical": null
+    },
+    {
+      "tag": "x-klingon",
+      "canonical": null
+    },
+    {
+      "tag": "i-klingon",
+      "canonical": null
+    },
+    {
+      "tag": "abcdefghi",
+      "canonical": null
+    },
+    {
+      "tag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "canonical": null
+    },
+    {
+      "tag": "fr-CA-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "canonical": null
+    },
+    {
+      "tag": "mo",
+      "backend": "ro-MD",
+      "site": "ro"
+    },
+    {
+      "tag": "cmn",
+      "backend": "cmn",
+      "site": "zh"
+    },
+    {
+      "tag": "hy-arevela",
+      "backend": "hy-arevela",
+      "site": "hy"
+    },
+    {
+      "tag": "qaa",
+      "backend": "qaa",
+      "site": null
+    },
+    {
+      "tag": "en-gb-oed",
+      "backend": "en-GB-oxendict",
+      "site": null
+    },
+    {
+      "tag": "sgn-be-fr",
+      "backend": "sfb",
+      "site": null
+    },
+    {
+      "tag": "zh-yue",
+      "backend": "yue",
+      "site": null
+    }
+  ]
+}

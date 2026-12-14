@@ -741,6 +741,19 @@ service FoundryService {
     };
   }
 
+  // How the workspace's answers read (FoundryAnswerSettings): any member,
+  // grantee or key of the workspace reads it, since their answers and
+  // answer cards follow it; only an owner or admin changes it.
+  rpc GetFoundryAnswerSettings(GetFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/answer-settings"};
+  }
+  rpc UpdateFoundryAnswerSettings(UpdateFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/answer-settings"
+      body: "*"
+    };
+  }
+
   // Automations (package automation): a person's graph of steps, WHEN its
   // trigger fires (a schedule, or a sync, load, upload or draft that ended)
   // THEN Assistant steps, approved actions, conditions and emails, run as
@@ -1432,6 +1445,16 @@ message SyncConnectorRequest {
   string id = 2;
   // Read every table in full, even where changes could be read.
   bool full = 3;
+  // Never ALREADY_EXISTS: answer the one sync that reads the source no
+  // earlier than this request. That is a new sync when none is live; the
+  // live sync while it is queued and has never started reading; else the
+  // connector's follow-up, made by the first such request, which every later
+  // one shares, and which is queued once the live sync ends, however it
+  // ends. full makes the sync answered read in full. For a publisher's last
+  // step: one call once its write committed, then poll the sync answered
+  // (GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it
+  // syncs when pieces arrive.
+  bool follow_up = 4;
 }
 message ConnectorSyncResponse {
   ConnectorSync sync = 1;
@@ -2471,6 +2494,9 @@ message ListFoundryAccessResponse {
   // has it on. A member is refused it while they or any of their teams has it
   // off.
   repeated FoundryPrincipal workflows_off = 5;
+  // The service credentials whose Syncs permission is on, in the order it
+  // was turned on; it is off for every other principal.
+  repeated FoundryPrincipal syncs_on = 6;
 }
 
 // SetFoundryAccessGrantsRequest replaces a principal's grants with targets,
@@ -2485,12 +2511,22 @@ message SetFoundryAccessGrantsRequest {
   // ontology whose current load it holds all of, else only the runs it
   // started. Absent leaves it as it is (on, unless turned off).
   optional bool workflows = 4;
+  // The principal's Syncs permission, for a service credential only
+  // (INVALID_ARGUMENT turning it on for anyone else): on, it may start a
+  // sync (SyncConnector) of a connector its grants hold in full (a connector
+  // or workspace grant, and a source that narrows none of it to its
+  // readers), and read that connector's syncs (GetConnectorSync). A sync of
+  // any other connector is NOT_FOUND. Absent leaves it as it is (off, unless
+  // turned on).
+  optional bool syncs = 5;
 }
 message SetFoundryAccessGrantsResponse {
   // The principal's grants now.
   repeated FoundryAccessGrant grants = 1;
   // The principal's Workflows permission now.
   bool workflows = 2;
+  // The principal's Syncs permission now.
+  bool syncs = 3;
 }
 
 // PreviewFoundryAccessChangeRequest asks what a change would take away.
@@ -3143,6 +3179,27 @@ message UpdateFoundryDashboardSettingsRequest {
 }
 message FoundryDashboardSettingsResponse {
   FoundryDashboardSettings settings = 1;
+}
+
+message GetFoundryAnswerSettingsRequest {
+  string workspace_id = 1;
+}
+// UpdateFoundryAnswerSettingsRequest writes the whole of the workspace's
+// answer settings: owners and admins only. language must be a BCP 47 tag of
+// a known language (stored canonical) or empty, and instruction one line of
+// at most 300 characters once trimmed, without control characters, or
+// empty; else INVALID_ARGUMENT. An unset length is standard. The next
+// attempt of every question reads it, and agents read it when they next
+// connect.
+message UpdateFoundryAnswerSettingsRequest {
+  string workspace_id = 1;
+  string language = 2;
+  FoundryAnswerLength length = 3;
+  string instruction = 4;
+  bool compact_widgets = 5;
+}
+message FoundryAnswerSettingsResponse {
+  FoundryAnswerSettings settings = 1;
 }
 
 // ListFoundryAutomationsRequest lists the workspace's automations, most

@@ -1,0 +1,932 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// googleAdsToday is the day the tests pin the kind's clock to: Google's
+// floor is then 2023-11-14, the kind's 2023-11-16.
+var googleAdsToday = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+func googleAdsPin(t *testing.T) {
+	t.Helper()
+	saved := googleAdsNow
+	googleAdsNow = func() time.Time { return googleAdsToday }
+	t.Cleanup(func() { googleAdsNow = saved })
+}
+
+// googleAdsUserSecret is authorized-user JSON, its parts built at run
+// time so no fixture looks like a real Google secret.
+func googleAdsUserSecret() string {
+	raw, _ := json.Marshal(map[string]string{"type": "authorized_user", "client_id": "48210-fake.apps.googleusercontent.com",
+		"client_secret": "fake-client-" + "secret", "refresh_token": "fake-refresh-" + "token"})
+	return string(raw)
+}
+
+// googleAdsFake plays the Google Ads API and Google's token endpoint. It
+// answers a search from results by customer and FROM resource: a query of
+// days the rows of those days, any other the rows without a day, two rows
+// a batch.
+type googleAdsFake struct {
+	t          *testing.T
+	mu         sync.Mutex
+	accessible []string
+	results    map[string]map[string][]string
+	// hook answers a search before results when its ok is true.
+	hook func(customer, query string) (status int, body string, ok bool)
+	// tokenAnswer, when set, answers the token endpoint.
+	tokenAnswer func() (int, string)
+	// reject answers the first token's first API request with 401.
+	reject    bool
+	exchanges int
+	// asked are the searches, as "customer login: query".
+	asked []string
+	// listLogins are the login-customer-id headers listAccessibleCustomers got.
+	listLogins []string
+}
+
+var googleAdsBetweenRE = regexp.MustCompile(`segments\.date BETWEEN '([0-9-]+)' AND '([0-9-]+)'`)
+var googleAdsFromRE = regexp.MustCompile(` FROM ([a-z_]+)`)
+var googleAdsLimitRE = regexp.MustCompile(` LIMIT (\d+)$`)
+
+func (f *googleAdsFake) serve() *googleAdsKind {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		status, body := f.answer(r)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	f.t.Cleanup(server.Close)
+	return kindOf(f.t, NewCatalog(Endpoints{GoogleAds: server.URL, GoogleToken: server.URL + "/token"}, Guard{AllowPrivate: true},
+		S3Options{}, EventsOptions{}), "google_ads").(*googleAdsKind)
+}
+
+func (f *googleAdsFake) answer(r *http.Request) (int, string) {
+	if r.URL.Path == "/token" {
+		if err := r.ParseForm(); err != nil {
+			f.t.Errorf("token request: %v", err)
+		}
+		switch r.PostForm.Get("grant_type") {
+		case "refresh_token":
+			if r.PostForm.Get("refresh_token") != "fake-refresh-token" || r.PostForm.Get("client_secret") != "fake-client-secret" {
+				f.t.Errorf("refresh grant = %v", r.PostForm)
+			}
+		case "urn:ietf:params:oauth:grant-type:jwt-bearer":
+			if r.PostForm.Get("assertion") == "" {
+				f.t.Errorf("jwt grant = %v", r.PostForm)
+			}
+		default:
+			f.t.Errorf("token grant = %v", r.PostForm)
+		}
+		if f.tokenAnswer != nil {
+			return f.tokenAnswer()
+		}
+		f.exchanges++
+		return http.StatusOK, fmt.Sprintf(`{"access_token":"tok-%d","token_type":"Bearer","expires_in":3599}`, f.exchanges)
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer tok-")
+	if !ok {
+		f.t.Errorf("request without a token: %s", r.URL)
+		return http.StatusUnauthorized, `{}`
+	}
+	if r.Header.Get("developer-token") != "" {
+		f.t.Errorf("a developer token was sent")
+	}
+	if f.reject && token == "1" {
+		f.reject = false
+		return http.StatusUnauthorized, `{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}`
+	}
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/v26/customers:listAccessibleCustomers":
+		f.listLogins = append(f.listLogins, r.Header.Get("login-customer-id"))
+		names := make([]string, len(f.accessible))
+		for i, id := range f.accessible {
+			names[i] = fmt.Sprintf("%q", "customers/"+id)
+		}
+		return http.StatusOK, `{"resourceNames":[` + strings.Join(names, ",") + `]}`
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/googleAds:searchStream"):
+		customer := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v26/customers/"), "/googleAds:searchStream")
+		var body struct {
+			Query string `json:"query"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			f.t.Errorf("search body: %v", err)
+		}
+		f.asked = append(f.asked, customer+" "+r.Header.Get("login-customer-id")+": "+body.Query)
+		if f.hook != nil {
+			if status, out, ok := f.hook(customer, body.Query); ok {
+				return status, out
+			}
+		}
+		return http.StatusOK, f.search(customer, body.Query)
+	}
+	f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
+	return http.StatusNotFound, `{}`
+}
+
+func (f *googleAdsFake) search(customer, query string) string {
+	from := googleAdsFromRE.FindStringSubmatch(query)
+	if from == nil {
+		f.t.Errorf("query without FROM: %s", query)
+		return `[]`
+	}
+	var rows []string
+	days := googleAdsBetweenRE.FindStringSubmatch(query)
+	for _, raw := range f.results[customer][from[1]] {
+		var r struct {
+			Segments struct {
+				Date string `json:"date"`
+			} `json:"segments"`
+		}
+		_ = json.Unmarshal([]byte(raw), &r)
+		// A query of days reads rows of those days; any other, entities.
+		if days == nil && r.Segments.Date != "" || days != nil && (r.Segments.Date < days[1] || r.Segments.Date > days[2]) {
+			continue
+		}
+		rows = append(rows, raw)
+	}
+	if limit := googleAdsLimitRE.FindStringSubmatch(query); limit != nil {
+		n, _ := strconv.Atoi(limit[1])
+		rows = rows[:min(n, len(rows))]
+	}
+	var batches []string
+	for len(rows) > 0 {
+		n := min(2, len(rows))
+		batches = append(batches, `{"results":[`+strings.Join(rows[:n], ",")+`],"fieldMask":"x"}`)
+		rows = rows[n:]
+	}
+	return `[` + strings.Join(batches, ",") + `]`
+}
+
+// took are the searches since the last call.
+func (f *googleAdsFake) took() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	asked := f.asked
+	f.asked = nil
+	return asked
+}
+
+// googleAdsAgency is a manager (1111111111) with two enabled clients, a
+// cancelled one and a sub-manager; client 2222222222 has a campaign, an
+// ad group, an ad, a keyword, a conversion action and their days.
+func googleAdsAgency(t *testing.T) *googleAdsFake {
+	client := func(id string, manager bool, status string) string {
+		return fmt.Sprintf(`{"customerClient":{"id":%q,"manager":%t,"status":%q}}`, id, manager, status)
+	}
+	customer := func(id, name string, test bool) string {
+		return fmt.Sprintf(`{"customer":{"id":%q,"descriptiveName":%q,"currencyCode":"GBP","timeZone":"Europe/London","testAccount":%t,"status":"ENABLED","autoTaggingEnabled":true}}`,
+			id, name, test)
+	}
+	day := func(date string, clicks int) string {
+		return fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q},"metrics":{"impressions":"100","clicks":"%d","costMicros":"1230000","conversions":1.5}}`,
+			date, clicks)
+	}
+	return &googleAdsFake{t: t, accessible: []string{"1111111111"}, results: map[string]map[string][]string{
+		"1111111111": {
+			"customer_client": {client("1111111111", true, "ENABLED"), client("3333333333", false, "ENABLED"),
+				client("2222222222", false, "ENABLED"), client("4444444444", false, "CANCELED"), client("5555555555", true, "ENABLED")},
+			"customer": {`{"customer":{"id":"1111111111","descriptiveName":"Agency","manager":true,"status":"ENABLED"}}`},
+		},
+		"2222222222": {
+			"customer": {customer("2222222222", "Acme Shoes", false)},
+			"campaign": {`{"campaign":{"id":"9001","name":"Brand","status":"ENABLED","advertisingChannelType":"SEARCH","campaignBudget":"customers/2222222222/campaignBudgets/77"},"campaignBudget":{"amountMicros":"5000000"}}`,
+				day("2023-11-16", 3), day("2026-11-20", 7), day("2026-12-14", 2)},
+			"ad_group":           {`{"campaign":{"id":"9001"},"adGroup":{"id":"501","name":"Shoes","status":"ENABLED","cpcBidMicros":"900000"}}`},
+			"ad_group_ad":        {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupAd":{"status":"ENABLED","ad":{"id":"7","type":"RESPONSIVE_SEARCH_AD","finalUrls":["https://acme.example/shoes"],"responsiveSearchAd":{"headlines":[{"text":"Shoes"},{"text":"Boots","pinnedField":"HEADLINE_1"}]}}}}`},
+			"ad_group_criterion": {`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"adGroupCriterion":{"criterionId":"88","keyword":{"text":"red shoes","matchType":"PHRASE"},"qualityInfo":{"qualityScore":7}}}`},
+			"conversion_action":  {`{"conversionAction":{"id":"321","name":"Purchase","primaryForGoal":true,"valueSettings":{"defaultValue":12.5}}}`},
+			"search_term_view": {
+				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"red shoes sale","status":"NONE"},"segments":{"date":"2026-12-01","searchTermMatchType":"PHRASE","keyword":{"adGroupCriterion":"customers/2222222222/adGroupCriteria/501~88","info":{"text":"red shoes"}}},"metrics":{"clicks":"2"}}`,
+				`{"campaign":{"id":"9001"},"adGroup":{"id":"501"},"searchTermView":{"searchTerm":"shoes near me"},"segments":{"date":"2026-12-01","searchTermMatchType":"NEAR_EXACT"},"metrics":{"impressions":"3"}}`,
+			},
+		},
+		"3333333333": {"customer": {customer("3333333333", "Acme Bags", false)}},
+	}}
+}
+
+// googleAdsSourceOf is a prepared source of the kind with secret and settings.
+func googleAdsSourceOf(t *testing.T, kind Kind, secret, settings string) Source {
+	t.Helper()
+	prepared, err := kind.Prepare(Source{Settings: json.RawMessage(settings), Secret: secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Source{Settings: prepared, Secret: secret, Captures: everyCapture}
+}
+
+func TestGoogleAdsPrepare(t *testing.T) {
+	googleAdsPin(t)
+	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "google_ads")
+	key, _ := googleTestKey()
+	user := googleAdsUserSecret()
+	for name, tc := range map[string]struct {
+		secret, settings, want, err string
+	}{
+		"a service account with defaults": {key, `{}`, `{"history_start":"2024-12-14"}`, ""},
+		"authorized-user JSON, ids cleaned, sorted and once each": {user,
+			`{"login_customer_id":" 111-111-1111 ","customer_ids":["333-333-3333","2222222222","333 333 3333"],"history_start":"2022-06-01"}`,
+			`{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2022-06-01"}`, ""},
+		"history today":                   {user, `{"history_start":"2026-12-14"}`, `{"history_start":"2026-12-14"}`, ""},
+		"not JSON":                        {"not json", `{}`, "", msgGoogleAdsCredential},
+		"a key of another type":           {`{"type":"external_account","audience":"x"}`, `{}`, "", msgGoogleAdsCredential},
+		"no refresh token":                {`{"type":"authorized_user","client_id":"1-x","client_secret":"s"}`, `{}`, "", msgGoogleAdsCredential},
+		"a service account without a key": {`{"type":"service_account","client_email":"a@b","private_key_id":"k"}`, `{}`, "", msgGoogleAdsCredential},
+		"a short customer id":             {user, `{"customer_ids":["123-456"]}`, "", `"123-456" is not one`},
+		"a login that is no id":           {user, `{"login_customer_id":"acme"}`, "", `"acme" is not one`},
+		"an unknown setting":              {user, `{"developer_token":"x"}`, "", "takes only its credential"},
+		"a day that isn't one":            {user, `{"history_start":"2022-13-01"}`, "", "YYYY-MM-DD"},
+		"a day after today":               {user, `{"history_start":"2026-12-15"}`, "", "between 2000-01-01 and today"},
+		"a day before 2000":               {user, `{"history_start":"1999-12-31"}`, "", "between 2000-01-01 and today"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := kind.Prepare(Source{Secret: tc.secret, Settings: json.RawMessage(tc.settings)})
+			var invalidErr *InvalidError
+			switch {
+			case tc.err == "" && (err != nil || string(got) != tc.want):
+				t.Fatalf("Prepare = %s, %v; want %s", got, err, tc.want)
+			case tc.err != "" && (!errors.As(err, &invalidErr) || !strings.Contains(err.Error(), tc.err)):
+				t.Fatalf("Prepare error = %v; want %q", err, tc.err)
+			}
+		})
+	}
+	t.Run("at most 50 accounts", func(t *testing.T) {
+		ids := make([]string, 51)
+		for i := range ids {
+			ids[i] = fmt.Sprintf(`"%010d"`, i+1)
+		}
+		_, err := kind.Prepare(Source{Secret: user, Settings: json.RawMessage(`{"customer_ids":[` + strings.Join(ids, ",") + `]}`)})
+		if err == nil || !strings.Contains(err.Error(), "at most 50") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestGoogleAdsHint(t *testing.T) {
+	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "google_ads")
+	key, _ := googleTestKey()
+	if got := kind.Hint(key); got != "foundry@acme.iam.gserviceaccount.com…1a2b" {
+		t.Fatalf("service account hint = %q", got)
+	}
+	if got := kind.Hint(googleAdsUserSecret()); got != "OAuth client …8210" || strings.Contains(got, "fake") {
+		t.Fatalf("user hint = %q", got)
+	}
+	if got := kind.Hint("nonsense"); got != "…" {
+		t.Fatalf("hint of nonsense = %q", got)
+	}
+}
+
+func TestGoogleAdsDiscover(t *testing.T) {
+	googleAdsPin(t)
+	t.Run("through a manager, takes and stores its enabled client accounts", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		kind := f.serve()
+		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"login_customer_id":"111-111-1111","history_start":"2025-01-01"}`)
+		d, err := kind.Discover(context.Background(), src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(d.Settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01"}` {
+			t.Fatalf("settings = %s", d.Settings)
+		}
+		want := []string{"customers", "campaigns", "ad_groups", "ads", "keywords", "conversion_actions", "campaign_daily",
+			"ad_group_daily", "search_terms_daily", "pmax_search_terms_daily", "conversions_daily"}
+		if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
+			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", tableNames(d), d.Unavailable, d.Warnings)
+		}
+		terms := findTable(t, d, "search_terms_daily")
+		if !slices.Equal(terms.PrimaryKey, []string{"ad_group_id", "keyword_criterion_id", "search_term", "match_type", "date"}) || !terms.Dense ||
+			terms.Columns[0].Name != "customer_id" || terms.Columns[1].Name != "date" || terms.Columns[2].Name != "month" {
+			t.Fatalf("search terms = %+v", terms)
+		}
+		if fks := findTable(t, d, "conversions_daily").ForeignKeys; len(fks) != 3 || fks[2].ReferencedTable != "conversion_actions" {
+			t.Fatalf("conversions_daily foreign keys = %v", fks)
+		}
+		if p := findTable(t, d, "campaigns").Preview; len(p) != 1 ||
+			string(p[0]) != `{"bidding_strategy_type":null,"budget_amount_micros":5000000,"budget_id":"77","campaign_id":"9001","channel_sub_type":null,"channel_type":"SEARCH","customer_id":"2222222222","end_date_time":null,"name":"Brand","primary_status":null,"serving_status":null,"start_date_time":null,"status":"ENABLED"}` {
+			t.Fatalf("campaign preview = %s", p)
+		}
+		if p := findTable(t, d, "customers").Preview; len(p) != 1 || !strings.Contains(string(p[0]), `"manager_id":"1111111111"`) {
+			t.Fatalf("customer preview = %s", p)
+		}
+		// A daily preview reads the last 30 days: 2026-11-20 and 2026-12-14, not 2023.
+		if p := findTable(t, d, "campaign_daily").Preview; len(p) != 2 {
+			t.Fatalf("campaign_daily preview = %s", p)
+		}
+		asked := f.took()
+		for _, a := range asked {
+			if !strings.Contains(a, " 1111111111: ") {
+				t.Fatalf("a search without the login customer: %s", a)
+			}
+		}
+		if !slices.Equal(f.listLogins, []string{""}) {
+			t.Fatalf("listAccessibleCustomers logins = %v", f.listLogins)
+		}
+	})
+
+	t.Run("a sync's discovery checks the stored accounts only", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		kind := f.serve()
+		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"login_customer_id":"1111111111","customer_ids":["2222222222"]}`)
+		src.ForSync = true
+		d, err := kind.Discover(context.Background(), src)
+		if err != nil || d.Settings != nil || len(d.Tables) != 11 || d.Tables[0].Preview != nil {
+			t.Fatalf("discovery = %+v, %v", d, err)
+		}
+		if asked := f.took(); len(asked) != 1 || !strings.Contains(asked[0], "FROM customer_client") {
+			t.Fatalf("asked = %v", asked)
+		}
+	})
+
+	t.Run("without a login customer, takes the accounts the credential is a user of that are no managers", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.accessible = []string{"1111111111", "2222222222", "4444444444"}
+		f.hook = func(customer, query string) (int, string, bool) {
+			if customer == "4444444444" {
+				return http.StatusForbidden, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "CUSTOMER_NOT_ENABLED", ""), true
+			}
+			return 0, "", false
+		}
+		kind := f.serve()
+		key, _ := googleTestKey()
+		d, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, key, `{"history_start":"2025-01-01"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(d.Settings) != `{"customer_ids":["2222222222"],"history_start":"2025-01-01"}` {
+			t.Fatalf("settings = %s", d.Settings)
+		}
+		for _, a := range f.took() {
+			if !strings.Contains(a, " : ") {
+				t.Fatalf("a search through a login customer: %s", a)
+			}
+		}
+	})
+
+	t.Run("a credential the API reaches nothing with, or only managers, is refused", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			accessible []string
+			settings   string
+			want       string
+		}{
+			"no account":                 {nil, `{}`, msgGoogleAdsNoAccounts},
+			"only a manager":             {[]string{"1111111111"}, `{}`, "manager accounts only; set the manager account as the login customer ID"},
+			"a login it is no user of":   {[]string{"2222222222"}, `{"login_customer_id":"1111111111"}`, "111-111-1111 is not an account this credential is a user of"},
+			"an account it can't reach":  {[]string{"1111111111"}, `{"login_customer_id":"1111111111","customer_ids":["6666666666"]}`, "can't reach Google Ads account 666-666-6666 through manager account 111-111-1111"},
+			"a cancelled account":        {[]string{"1111111111"}, `{"login_customer_id":"1111111111","customer_ids":["4444444444"]}`, "444-444-4444 is cancelled"},
+			"a manager chosen":           {[]string{"1111111111"}, `{"login_customer_id":"1111111111","customer_ids":["5555555555"]}`, "555-555-5555 is a manager account"},
+			"an account under a manager": {[]string{"1111111111"}, `{"customer_ids":["2222222222"]}`, "set the manager account (login customer ID) it reaches 222-222-2222 through"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := googleAdsAgency(t)
+				f.accessible = tc.accessible
+				kind := f.serve()
+				_, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, googleAdsUserSecret(), tc.settings))
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v; want %q", err, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("an account lost since the connection was made fails the sync by its id", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.accessible = []string{"3333333333"}
+		kind := f.serve()
+		src := googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"customer_ids":["2222222222","3333333333"]}`)
+		src.ForSync = true
+		if _, err := kind.Discover(context.Background(), src); err == nil || !strings.Contains(err.Error(), "222-222-2222") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("more than 50 accounts to choose from", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		rows := []string{}
+		for i := range 51 {
+			rows = append(rows, fmt.Sprintf(`{"customerClient":{"id":"%010d","manager":false,"status":"ENABLED"}}`, 7000000000+i))
+		}
+		f.results["1111111111"]["customer_client"] = rows
+		kind := f.serve()
+		_, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, googleAdsUserSecret(), `{"login_customer_id":"1111111111"}`))
+		var invalidErr *InvalidError
+		if !errors.As(err, &invalidErr) || !strings.Contains(err.Error(), "reaches 51 Google Ads accounts; choose up to 50") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("warns of days Google no longer serves and of test accounts", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.results["2222222222"]["customer"] = []string{`{"customer":{"id":"2222222222","testAccount":true}}`}
+		kind := f.serve()
+		d, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, googleAdsUserSecret(),
+			`{"login_customer_id":"1111111111","customer_ids":["2222222222"],"history_start":"2022-06-01"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"Google Ads keeps daily data for 37 months: days before 2023-11-16 can't be read, and are kept only from earlier syncs",
+			"Google Ads test accounts serve no ads, so their reports have no metrics"}
+		if !slices.Equal(d.Warnings, want) {
+			t.Fatalf("warnings = %q", d.Warnings)
+		}
+	})
+
+	t.Run("a table whose query Google refuses has a problem", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.hook = func(customer, query string) (int, string, bool) {
+			if strings.Contains(query, "FROM campaign_search_term_view") {
+				return http.StatusBadRequest, googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE",
+					"The following pairs of fields may not be selected together"), true
+			}
+			return 0, "", false
+		}
+		kind := f.serve()
+		d, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, googleAdsUserSecret(),
+			`{"login_customer_id":"1111111111","customer_ids":["2222222222"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := findTable(t, d, "pmax_search_terms_daily").Problem; p != "Google Ads refused the table's query: The following pairs of fields may not be selected together" {
+			t.Fatalf("problem = %q", p)
+		}
+	})
+}
+
+// googleAdsFailureBody is Google Ads' REST error with one GoogleAdsError.
+func googleAdsFailureBody(code int, status, family, value, message string) string {
+	return fmt.Sprintf(`{"error":{"code":%d,"message":"Request contains an invalid argument.","status":%q,"details":[{"@type":"type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure","errors":[{"errorCode":{%q:%q},"message":%q}],"requestId":"r1"}]}}`,
+		code, status, family, value, message)
+}
+
+func TestGoogleAdsSync(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	settings := `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2023-06-10"}`
+	sync := func(t *testing.T, f *googleAdsFake, table string) (*rowSink, error) {
+		t.Helper()
+		kind := f.serve()
+		key, _ := googleTestKey()
+		src := googleAdsSourceOf(t, kind, key, settings)
+		tbl, _ := googleAdsTableOf(table)
+		sink := &rowSink{}
+		_, err := kind.Sync(context.Background(), src, tbl.schema(), sink)
+		return sink, err
+	}
+	rowsOf := func(sink *rowSink) []string {
+		var out []string
+		for _, r := range sink.rows {
+			raw, _ := json.Marshal(r)
+			out = append(out, string(raw))
+		}
+		return out
+	}
+
+	t.Run("entity tables read every account, every column in every row", func(t *testing.T) {
+		sink, err := sync(t, googleAdsAgency(t), "ads")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{`{"ad_group_id":"501","ad_id":"7","ad_strength":null,"approval_status":null,"campaign_id":"9001","customer_id":"2222222222","descriptions":[],"final_urls":["https://acme.example/shoes"],"headlines":["Shoes","Boots"],"name":null,"status":"ENABLED","type":"RESPONSIVE_SEARCH_AD"}`}
+		if got := rowsOf(sink); !slices.Equal(got, want) {
+			t.Fatalf("ads = %v", got)
+		}
+		sink, err = sync(t, googleAdsAgency(t), "keywords")
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"ad_group_id":"501","campaign_id":"9001","cpc_bid_micros":null,"criterion_id":"88","customer_id":"2222222222","match_type":"PHRASE","negative":false,"quality_score":7,"status":null,"text":"red shoes"}`}) {
+			t.Fatalf("keywords = %v, %v", rowsOf(sink), err)
+		}
+		sink, err = sync(t, googleAdsAgency(t), "conversion_actions")
+		if err != nil || !slices.Equal(rowsOf(sink), []string{`{"category":null,"click_through_lookback_window_days":null,"conversion_action_id":"321","counting_type":null,"customer_id":"2222222222","default_value":12.5,"name":"Purchase","primary_for_goal":true,"status":null,"type":null}`}) {
+			t.Fatalf("conversion actions = %v, %v", rowsOf(sink), err)
+		}
+	})
+
+	t.Run("customers are the accounts and the manager they are read through", func(t *testing.T) {
+		sink, err := sync(t, googleAdsAgency(t), "customers")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := rowsOf(sink)
+		if len(got) != 3 || !strings.Contains(got[0], `"customer_id":"1111111111"`) || !strings.Contains(got[0], `"manager":true`) ||
+			!strings.Contains(got[0], `"manager_id":null`) || !strings.Contains(got[1], `"manager_id":"1111111111"`) ||
+			!strings.Contains(got[1], `"name":"Acme Shoes"`) {
+			t.Fatalf("customers = %v", got)
+		}
+	})
+
+	t.Run("search terms by the keyword that matched, none for a dynamic ad's", func(t *testing.T) {
+		sink, err := sync(t, googleAdsAgency(t), "search_terms_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := rowsOf(sink)
+		if len(got) != 2 || !strings.Contains(got[0], `"keyword_criterion_id":"88"`) || !strings.Contains(got[0], `"keyword_text":"red shoes"`) ||
+			!strings.Contains(got[0], `"month":"2026-12"`) || !strings.Contains(got[0], `"impressions":0`) ||
+			!strings.Contains(got[1], `"keyword_criterion_id":""`) || !strings.Contains(got[1], `"keyword_text":null`) {
+			t.Fatalf("search terms = %v", got)
+		}
+	})
+
+	t.Run("a daily table reads from Google's floor a quarter a query and keeps the days before it", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		sink, err := sync(t, f, "campaign_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowsOf(sink); len(got) != 3 || got[0] != `{"all_conversions":0,"all_conversions_value":0,"campaign_id":"9001","clicks":3,"conversions":1.5,"conversions_value":0,"cost_micros":1230000,"customer_id":"2222222222","date":"2023-11-16","impressions":100,"interactions":0,"month":"2023-11","view_through_conversions":0}` {
+			t.Fatalf("days = %v", got)
+		}
+		var spans []string
+		for _, a := range f.took() {
+			if m := googleAdsBetweenRE.FindStringSubmatch(a); m != nil && strings.HasPrefix(a, "2222222222") {
+				spans = append(spans, m[1]+".."+m[2])
+			}
+		}
+		want := []string{"2023-11-16..2023-12-31", "2024-01-01..2024-03-31", "2024-04-01..2024-06-30", "2024-07-01..2024-09-30",
+			"2024-10-01..2024-12-31", "2025-01-01..2025-03-31", "2025-04-01..2025-06-30", "2025-07-01..2025-09-30",
+			"2025-10-01..2025-12-31", "2026-01-01..2026-03-31", "2026-04-01..2026-06-30", "2026-07-01..2026-09-30", "2026-10-01..2026-12-15"}
+		if !slices.Equal(spans, want) {
+			t.Fatalf("spans = %v", spans)
+		}
+		var keptMonths, keptDays []string
+		for _, k := range sink.kept {
+			if month, ok := strings.CutPrefix(k, "month="); ok {
+				keptMonths = append(keptMonths, month)
+			} else {
+				keptDays = append(keptDays, strings.TrimPrefix(k, "date="))
+			}
+		}
+		if !slices.Equal(keptMonths, []string{"2023-07", "2023-08", "2023-09", "2023-10"}) || len(keptDays) != 21+15 ||
+			keptDays[0] != "2023-06-10" || keptDays[20] != "2023-06-30" || keptDays[21] != "2023-11-01" || keptDays[35] != "2023-11-15" {
+			t.Fatalf("kept months %v, days %v", keptMonths, keptDays)
+		}
+	})
+
+	t.Run("a first day Google no longer serves moves a day later, kept instead", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.hook = func(customer, query string) (int, string, bool) {
+			if strings.Contains(query, "BETWEEN '2023-11-16'") || strings.Contains(query, "BETWEEN '2023-11-17'") {
+				return http.StatusBadRequest, googleAdsFailureBody(400, "INVALID_ARGUMENT", "dateRangeError", "REQUESTED_DATE_GRANULARITY_NOT_SUPPORTED",
+					"Metrics with daily, hourly, or weekly segmentation are only available for the last 37 months"), true
+			}
+			return 0, "", false
+		}
+		sink, err := sync(t, f, "campaign_daily")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(sink.kept, "date=2023-11-16") || !slices.Contains(sink.kept, "date=2023-11-17") || len(sink.rows) != 2 {
+			t.Fatalf("kept %v, rows %d", sink.kept, len(sink.rows))
+		}
+	})
+
+	t.Run("a day Google refuses once rows are written fails the read", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.hook = func(customer, query string) (int, string, bool) {
+			if customer == "3333333333" {
+				return http.StatusBadRequest, googleAdsFailureBody(400, "INVALID_ARGUMENT", "dateRangeError", "INVALID_DATE", "bad day"), true
+			}
+			return 0, "", false
+		}
+		if _, err := sync(t, f, "campaign_daily"); err == nil || !strings.Contains(err.Error(), "refused the days read") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("an answer over Google's 64 MB splits its days, down to one day", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		tooLarge := `{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}`
+		f.hook = func(customer, query string) (int, string, bool) {
+			if strings.Contains(query, "BETWEEN '2026-10-01' AND '2026-12-15'") || strings.Contains(query, "BETWEEN '2026-10-01' AND '2026-11-07'") {
+				return http.StatusTooManyRequests, tooLarge, true
+			}
+			return 0, "", false
+		}
+		sink, err := sync(t, f, "campaign_daily")
+		if err != nil || len(sink.rows) != 3 {
+			t.Fatalf("rows = %d, %v", len(sink.rows), err)
+		}
+		// Every query of the days to tomorrow is too large, down to tomorrow alone.
+		f.hook = func(customer, query string) (int, string, bool) {
+			return http.StatusTooManyRequests, tooLarge, strings.Contains(query, "AND '2026-12-15'")
+		}
+		if _, err := sync(t, f, "campaign_daily"); err == nil || !strings.Contains(err.Error(), "over Google's 64 MB limit") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("a Cloud project's rate limit is waited out, not split as too large", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		limited := `{"error":{"code":429,"message":"Quota exceeded for quota metric 'Requests' of service 'googleads.googleapis.com'.","status":"RESOURCE_EXHAUSTED",` +
+			`"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED","domain":"googleapis.com"}]}}`
+		var asked []string
+		f.hook = func(customer, query string) (int, string, bool) {
+			asked = append(asked, query)
+			return http.StatusTooManyRequests, limited, true
+		}
+		_, err := sync(t, f, "campaign_daily")
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || strings.Contains(err.Error(), "64 MB") || len(asked) != maxRetries+1 || len(slices.Compact(slices.Clone(asked))) != 1 {
+			t.Fatalf("err = %v after %d queries; want the same query retried, then when the limit lifts", err, len(asked))
+		}
+	})
+
+	t.Run("a broken answer fails the read", func(t *testing.T) {
+		for name, body := range map[string]string{
+			"an error batch":        `[{"results":[{"campaign":{"id":"9001"}}]},{"error":{"code":500,"message":"Internal error encountered.","status":"INTERNAL"}}]`,
+			"cut short":             `[{"results":[{"campaign":{"id":"9001"}}]}`,
+			"no array":              `{"results":[]}`,
+			"a row without its key": `[{"results":[{"campaign":{"name":"Brand"}}]}]`,
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := googleAdsAgency(t)
+				f.hook = func(string, string) (int, string, bool) { return http.StatusOK, body, true }
+				if _, err := sync(t, f, "campaigns"); err == nil {
+					t.Fatal("the read passed")
+				}
+			})
+		}
+	})
+}
+
+func TestGoogleAdsErrors(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	settings := `{"login_customer_id":"1111111111","customer_ids":["2222222222"]}`
+	read := func(t *testing.T, f *googleAdsFake, secret string) error {
+		t.Helper()
+		kind := f.serve()
+		tbl, _ := googleAdsTableOf("campaigns")
+		_, err := kind.Sync(context.Background(), googleAdsSourceOf(t, kind, secret, settings), tbl.schema(), &rowSink{})
+		return err
+	}
+	key, _ := googleTestKey()
+	user := googleAdsUserSecret()
+	secrets := []string{"fake-client-secret", "fake-refresh-token", "PRIVATE KEY"}
+	clean := func(t *testing.T, err error) {
+		t.Helper()
+		for _, s := range secrets {
+			if strings.Contains(err.Error(), s) {
+				t.Fatalf("the error holds a secret: %v", err)
+			}
+		}
+	}
+
+	t.Run("a token Google Ads refuses is replaced once", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.reject = true
+		if err := read(t, f, user); err != nil || f.exchanges != 2 {
+			t.Fatalf("err = %v, exchanges = %d", err, f.exchanges)
+		}
+	})
+
+	t.Run("a token refused twice is the credential rejected", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.hook = func(string, string) (int, string, bool) {
+			return http.StatusUnauthorized, `{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}`, true
+		}
+		var rejected *AuthError
+		if err := read(t, f, user); !errors.As(err, &rejected) || f.exchanges != 2 {
+			t.Fatalf("err = %v, exchanges = %d", err, f.exchanges)
+		}
+	})
+
+	for name, tc := range map[string]struct {
+		secret   string
+		status   int
+		body     string
+		want     string
+		rejected bool
+	}{
+		"a refresh token revoked or expired": {user, 400, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`,
+			"session length for Google Cloud services", true},
+		"an OAuth client Google doesn't know": {user, 401, `{"error":"invalid_client","error_description":"The OAuth client was not found."}`,
+			"doesn't know this OAuth client ID and secret", true},
+		"a token of another client":  {user, 400, `{"error":"unauthorized_client","error_description":"Unauthorized"}`, "another OAuth client", true},
+		"a Workspace admin's policy": {user, 400, `{"error":"admin_policy_enforced"}`, "Google Workspace admin's policy", false},
+		"a deleted service account key": {key, 400, `{"error":"invalid_grant","error_description":"Invalid JWT Signature."}`,
+			"was deleted or disabled", true},
+		"a clock out of step": {key, 400, `{"error":"invalid_grant","error_description":"Invalid JWT: Token must be a short-lived token"}`,
+			"refused the credential a token (invalid_grant)", false},
+		"a deleted service account": {key, 401, `{"error":"invalid_client","error_description":"The OAuth client was not found."}`,
+			"was deleted or disabled", true},
+		"anything else": {key, 400, `{"error":"invalid_scope"}`, "refused the credential a token (invalid_scope)", false},
+	} {
+		t.Run("token: "+name, func(t *testing.T) {
+			f := googleAdsAgency(t)
+			f.tokenAnswer = func() (int, string) { return tc.status, tc.body }
+			err := read(t, f, tc.secret)
+			var rejected *AuthError
+			if err == nil || !strings.Contains(err.Error(), tc.want) || errors.As(err, &rejected) != tc.rejected {
+				t.Fatalf("err = %v; want %q, rejected %t", err, tc.want, tc.rejected)
+			}
+			clean(t, err)
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		status   int
+		body     string
+		want     string
+		rejected bool
+	}{
+		"no login customer for a client account": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "USER_PERMISSION_DENIED", "User doesn't have permission to access customer."),
+			"set the manager account (login customer ID) it reaches 222-222-2222 through", false},
+		"a cancelled account": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "CUSTOMER_NOT_ENABLED", "The customer account can't be accessed because it is not yet enabled or has been deactivated."),
+			"222-222-2222 is cancelled or not set up", false},
+		"a project with Test access": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION", "x"),
+			"apply for Explorer access", false},
+		"terms never accepted":               {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "MISSING_TOS", "x"), "Terms of Service", false},
+		"a project that may not use the API": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "PROJECT_DISABLED", "x"), "may not use the Google Ads API", false},
+		"a login and account that don't go together": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authorizationError", "INVALID_LOGIN_CUSTOMER_ID_SERVING_CUSTOMER_ID_COMBINATION", "x"),
+			"222-222-2222 isn't under manager account 111-111-1111", false},
+		"no account by that id":        {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "authenticationError", "CUSTOMER_NOT_FOUND", "x"), "has no account 222-222-2222", false},
+		"no Ads user":                  {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authenticationError", "NOT_ADS_USER", "x"), msgGoogleAdsNoAccounts, false},
+		"2-Step Verification":          {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authenticationError", "TWO_STEP_VERIFICATION_NOT_ENROLLED", "x"), "2-Step Verification", false},
+		"a revoked grant":              {401, googleAdsFailureBody(401, "UNAUTHENTICATED", "authenticationError", "OAUTH_TOKEN_REVOKED", "x"), "rejected the credential's access token", true},
+		"a revoked grant answered 403": {403, googleAdsFailureBody(403, "PERMISSION_DENIED", "authenticationError", "OAUTH_TOKEN_REVOKED", "x"), "OAUTH_TOKEN_REVOKED", true},
+		"the API off in the project": {403, `{"error":{"code":403,"message":"Google Ads API has not been used in project 123 before or it is disabled.","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","domain":"googleapis.com"}]}}`,
+			"enable the Google Ads API", false},
+		"no Google Ads scope": {403, `{"error":{"code":403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}`,
+			"https://www.googleapis.com/auth/adwords", false},
+		"a field a version renamed": {400, googleAdsFailureBody(400, "INVALID_ARGUMENT", "queryError", "UNRECOGNIZED_FIELD", "Unrecognized field in the query: 'campaign.start_date'."),
+			"refused a query: Unrecognized field", false},
+		"an answer that isn't JSON": {418, `I'm a teapot`, "HTTP 418: I'm a teapot", false},
+	} {
+		t.Run("api: "+name, func(t *testing.T) {
+			f := googleAdsAgency(t)
+			f.hook = func(string, string) (int, string, bool) { return tc.status, tc.body, true }
+			err := read(t, f, user)
+			var rejected *AuthError
+			if err == nil || !strings.Contains(err.Error(), tc.want) || errors.As(err, &rejected) != tc.rejected {
+				t.Fatalf("err = %v; want %q, rejected %t", err, tc.want, tc.rejected)
+			}
+			clean(t, err)
+		})
+	}
+
+	quota := func(code, delay string) string {
+		details := ""
+		if delay != "" {
+			details = fmt.Sprintf(`,"details":{"quotaErrorDetails":{"rateScope":"DEVELOPER","rateName":"Number of operations","retryDelay":%q}}`, delay)
+		}
+		return fmt.Sprintf(`{"error":{"code":429,"message":"Too many requests.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure","errors":[{"errorCode":{"quotaError":%q},"message":"Too many requests."%s}]}]}}`,
+			code, details)
+	}
+
+	t.Run("a short rate limit and a server error are retried", func(t *testing.T) {
+		for _, answer := range []struct {
+			status int
+			body   string
+		}{{429, quota("RESOURCE_TEMPORARILY_EXHAUSTED", "0.001s")}, {429, quota("RESOURCE_EXHAUSTED", "")}, {503, `{"error":{"code":503,"status":"UNAVAILABLE"}}`}} {
+			f := googleAdsAgency(t)
+			calls := 0
+			f.hook = func(string, string) (int, string, bool) {
+				calls++
+				return answer.status, answer.body, calls == 1
+			}
+			if err := read(t, f, user); err != nil || calls != 2 {
+				t.Fatalf("%d: err = %v, calls = %d", answer.status, err, calls)
+			}
+		}
+	})
+
+	t.Run("a spent daily quota is refused until it lifts, unretried", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		calls := 0
+		f.hook = func(string, string) (int, string, bool) {
+			calls++
+			return http.StatusTooManyRequests, quota("RESOURCE_EXHAUSTED", "7200s"), true
+		}
+		err := read(t, f, user)
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || calls != 1 || time.Until(limit.Until) < 119*time.Minute ||
+			!strings.Contains(err.Error(), "Google Ads API rate limit or daily quota") {
+			t.Fatalf("err = %v, calls = %d", err, calls)
+		}
+	})
+
+	t.Run("a rate limit that outlasts the retries is refused", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.hook = func(string, string) (int, string, bool) {
+			return http.StatusTooManyRequests, quota("RESOURCE_TEMPORARILY_EXHAUSTED", ""), true
+		}
+		var limit *RateLimitError
+		if err := read(t, f, user); !errors.As(err, &limit) || time.Until(limit.Until) < 14*time.Minute {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("a test waits out no long rate limit", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		calls := 0
+		f.hook = func(string, string) (int, string, bool) {
+			calls++
+			return http.StatusTooManyRequests, quota("RESOURCE_TEMPORARILY_EXHAUSTED", "60s"), true
+		}
+		kind := f.serve()
+		_, err := kind.Discover(Interactive(context.Background()), googleAdsSourceOf(t, kind, user, settings))
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || calls != 1 {
+			t.Fatalf("err = %v, calls = %d", err, calls)
+		}
+	})
+}
+
+func TestGoogleAdsIntervalFloor(t *testing.T) {
+	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}), "google_ads").(IntervalFloor)
+	if got := kind.MinInterval(Source{}); got != time.Hour {
+		t.Fatalf("floor = %s", got)
+	}
+}
+
+func TestGoogleAdsEdges(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	user := googleAdsUserSecret()
+
+	t.Run("a token endpoint that fails for a while is retried", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		calls := 0
+		f.tokenAnswer = func() (int, string) {
+			calls++
+			if calls < 3 {
+				return http.StatusServiceUnavailable, `{"error":"unavailable"}`
+			}
+			return http.StatusOK, `{"access_token":"tok-1","token_type":"Bearer","expires_in":3599}`
+		}
+		kind := f.serve()
+		tbl, _ := googleAdsTableOf("campaigns")
+		sink := &rowSink{}
+		if _, err := kind.Sync(context.Background(), googleAdsSourceOf(t, kind, user, `{"customer_ids":["2222222222"]}`), tbl.schema(), sink); err != nil || calls != 3 || len(sink.rows) != 1 {
+			t.Fatalf("err = %v, token calls = %d, rows = %d", err, calls, len(sink.rows))
+		}
+	})
+
+	t.Run("a token endpoint that never answers is refused", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.tokenAnswer = func() (int, string) { return http.StatusBadGateway, `` }
+		kind := f.serve()
+		_, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, user, `{}`))
+		var rejected *AuthError
+		if err == nil || !strings.Contains(err.Error(), "could not reach Google's token endpoint") || errors.As(err, &rejected) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("a credential that is a user of too many accounts to look through", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.accessible = nil
+		for i := range googleAdsMaxAccessible + 1 {
+			f.accessible = append(f.accessible, fmt.Sprintf("%010d", 7000000000+i))
+		}
+		kind := f.serve()
+		_, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, user, `{}`))
+		if err == nil || !strings.Contains(err.Error(), "a user of 101 Google Ads accounts; list the ones to read") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("a sync of a table the kind has not, or of no account, is refused", func(t *testing.T) {
+		kind := googleAdsAgency(t).serve()
+		src := googleAdsSourceOf(t, kind, user, `{}`)
+		var invalidErr *InvalidError
+		if _, err := kind.Sync(context.Background(), src, Table{Name: "foxpro"}, &rowSink{}); !errors.As(err, &invalidErr) {
+			t.Fatalf("unknown table: %v", err)
+		}
+		tbl, _ := googleAdsTableOf("campaigns")
+		if _, err := kind.Sync(context.Background(), src, tbl.schema(), &rowSink{}); !errors.As(err, &invalidErr) ||
+			!strings.Contains(err.Error(), "names no Google Ads account") {
+			t.Fatalf("no account: %v", err)
+		}
+		if _, err := kind.Sync(context.Background(), Source{Settings: json.RawMessage(`{}`), Secret: user}, tbl.schema(), &rowSink{}); !errors.As(err, &invalidErr) {
+			t.Fatalf("settings without a history start: %v", err)
+		}
+	})
+
+	t.Run("a value that isn't what its column holds fails the read", func(t *testing.T) {
+		for column, v := range map[googleAdsColumn]any{
+			{"clicks", "metrics.clicks", googleAdsCount}:            "many",
+			{"conversions", "metrics.conversions", googleAdsAmount}: "lots",
+			{"date", "segments.date", googleAdsKey}:                 "yesterday",
+		} {
+			if _, err := googleAdsCell(column, v); err == nil {
+				t.Fatalf("%s = %v read", column.name, v)
+			}
+		}
+	})
+}

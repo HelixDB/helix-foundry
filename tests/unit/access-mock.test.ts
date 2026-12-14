@@ -219,6 +219,8 @@ describe("mock source grants", () => {
       `POST ${F}/agent/turns/{id}:cancel`,
       // Review cards: the summary, which answers it with none.
       `GET ${F}/review-summary`,
+      // How the workspace's answers read, which its answers follow.
+      `GET ${F}/answer-settings`,
       // Slack: the install, and its own link.
       `GET ${F}/slack`,
       `POST ${F}/slack/links:preview`,
@@ -1457,6 +1459,35 @@ describe("mock source grants", () => {
         })
       ).status,
     ).toBe(200);
+  });
+
+  it("gives a key, and only a key, the Syncs permission, until it is turned off or the key revoked", async () => {
+    const key = (
+      await call("POST", `${WS}/service-credentials`, { name: "Publisher" })
+    ).body.credential as wfe.ServiceCredential;
+    const principal: wfe.FoundryPrincipal = {
+      kind: "KIND_SERVICE_CREDENTIAL",
+      id: key.id!,
+    };
+    const set = (p: wfe.FoundryPrincipal, syncs?: boolean) =>
+      call("PUT", `${A}/grants`, { principal: p, targets: [stripe], syncs });
+    // Off until turned on, and a save that leaves it out keeps it.
+    expect((await set(principal)).body.syncs).toBe(false);
+    expect((await set(principal, true)).body.syncs).toBe(true);
+    expect((await set(principal)).body.syncs).toBe(true);
+    expect((await call("GET", A)).body.syncsOn).toEqual([principal]);
+    expect((await set(principal, false)).body.syncs).toBe(false);
+    expect((await call("GET", A)).body.syncsOn).toEqual([]);
+    // A member or a team never has it; turning it off for one is a no-op.
+    expect(refusal(await set(user("usr_eve"), true))).toEqual([
+      400,
+      "only a service credential may have the Syncs permission",
+    ]);
+    expect((await set(user("usr_eve"), false)).body.syncs).toBe(false);
+    // Revoked, the key's permission goes with its grants.
+    await set(principal, true);
+    await call("DELETE", `${WS}/service-credentials/${key.id}`);
+    expect((await call("GET", A)).body.syncsOn).toEqual([]);
   });
 
   it("makes agents' keys with their token shown once, and revokes them with their grants", async () => {
