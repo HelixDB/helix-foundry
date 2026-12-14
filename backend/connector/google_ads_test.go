@@ -837,3 +837,80 @@ func TestGoogleAdsIntervalFloor(t *testing.T) {
 		t.Fatalf("floor = %s", got)
 	}
 }
+
+func TestGoogleAdsEdges(t *testing.T) {
+	googleAdsPin(t)
+	noBackoff(t)
+	user := googleAdsUserSecret()
+
+	t.Run("a token endpoint that fails for a while is retried", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		calls := 0
+		f.tokenAnswer = func() (int, string) {
+			calls++
+			if calls < 3 {
+				return http.StatusServiceUnavailable, `{"error":"unavailable"}`
+			}
+			return http.StatusOK, `{"access_token":"tok-1","token_type":"Bearer","expires_in":3599}`
+		}
+		kind := f.serve()
+		tbl, _ := googleAdsTableOf("campaigns")
+		sink := &rowSink{}
+		if _, err := kind.Sync(context.Background(), googleAdsSourceOf(t, kind, user, `{"customer_ids":["2222222222"]}`), tbl.schema(), sink); err != nil || calls != 3 || len(sink.rows) != 1 {
+			t.Fatalf("err = %v, token calls = %d, rows = %d", err, calls, len(sink.rows))
+		}
+	})
+
+	t.Run("a token endpoint that never answers is refused", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.tokenAnswer = func() (int, string) { return http.StatusBadGateway, `` }
+		kind := f.serve()
+		_, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, user, `{}`))
+		var rejected *AuthError
+		if err == nil || !strings.Contains(err.Error(), "could not reach Google's token endpoint") || errors.As(err, &rejected) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("a credential that is a user of too many accounts to look through", func(t *testing.T) {
+		f := googleAdsAgency(t)
+		f.accessible = nil
+		for i := range googleAdsMaxAccessible + 1 {
+			f.accessible = append(f.accessible, fmt.Sprintf("%010d", 7000000000+i))
+		}
+		kind := f.serve()
+		_, err := kind.Discover(context.Background(), googleAdsSourceOf(t, kind, user, `{}`))
+		if err == nil || !strings.Contains(err.Error(), "a user of 101 Google Ads accounts; list the ones to read") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("a sync of a table the kind has not, or of no account, is refused", func(t *testing.T) {
+		kind := googleAdsAgency(t).serve()
+		src := googleAdsSourceOf(t, kind, user, `{}`)
+		var invalidErr *InvalidError
+		if _, err := kind.Sync(context.Background(), src, Table{Name: "foxpro"}, &rowSink{}); !errors.As(err, &invalidErr) {
+			t.Fatalf("unknown table: %v", err)
+		}
+		tbl, _ := googleAdsTableOf("campaigns")
+		if _, err := kind.Sync(context.Background(), src, tbl.schema(), &rowSink{}); !errors.As(err, &invalidErr) ||
+			!strings.Contains(err.Error(), "names no Google Ads account") {
+			t.Fatalf("no account: %v", err)
+		}
+		if _, err := kind.Sync(context.Background(), Source{Settings: json.RawMessage(`{}`), Secret: user}, tbl.schema(), &rowSink{}); !errors.As(err, &invalidErr) {
+			t.Fatalf("settings without a history start: %v", err)
+		}
+	})
+
+	t.Run("a value that isn't what its column holds fails the read", func(t *testing.T) {
+		for column, v := range map[googleAdsColumn]any{
+			{"clicks", "metrics.clicks", googleAdsCount}:            "many",
+			{"conversions", "metrics.conversions", googleAdsAmount}: "lots",
+			{"date", "segments.date", googleAdsKey}:                 "yesterday",
+		} {
+			if _, err := googleAdsCell(column, v); err == nil {
+				t.Fatalf("%s = %v read", column.name, v)
+			}
+		}
+	})
+}
