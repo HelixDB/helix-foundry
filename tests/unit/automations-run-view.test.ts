@@ -7,7 +7,6 @@ import type {
 } from "@/shared/wfe";
 import type { StepState } from "@/web/areas/automations/model";
 import {
-  askModel,
   barOf,
   NO_STEP_EVENTS,
   UNNAMED_TARGET,
@@ -16,7 +15,6 @@ import {
   foldStepEvents,
   laneState,
   mentions,
-  modelVendor,
   nodeTargets,
   runDuration,
   runLanes,
@@ -397,63 +395,6 @@ describe("figures", () => {
     expect(spendShares(["a"], new Map(), 0)).toEqual([
       { id: "a", micros: 0, share: 0 },
     ]);
-  });
-
-  it("names the model Founder steps run on, and its maker", () => {
-    expect(askModel(undefined)).toEqual({});
-    expect(
-      askModel({
-        default: {
-          kind: "FOUNDRY_AI_KIND_ANTHROPIC",
-          models: { ask: { name: "claude-sonnet-5-5" } },
-        },
-      }),
-    ).toEqual({ vendor: "claude", model: "claude-sonnet-5-5" });
-    // The setting in force wins over the default.
-    expect(
-      askModel({
-        active: {
-          id: "x",
-          kind: "FOUNDRY_AI_KIND_AZURE_OPENAI",
-          models: { ask: { name: "gpt-6" } },
-        },
-        default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" },
-      }),
-    ).toEqual({ vendor: "openai", model: "gpt-6" });
-    expect(
-      askModel({ active: { id: "x", kind: "FOUNDRY_AI_KIND_OPENAI" } }),
-    ).toEqual({ vendor: "openai" });
-    expect(
-      askModel({ active: { id: "x", kind: "FOUNDRY_AI_KIND_COHERE" } }),
-    ).toEqual({ vendor: "cohere" });
-    expect(
-      askModel({
-        active: {
-          id: "x",
-          kind: "FOUNDRY_AI_KIND_BEDROCK",
-          models: { ask: { name: "global.anthropic.claude-opus-5" } },
-        },
-      }),
-    ).toEqual({ vendor: "claude", model: "global.anthropic.claude-opus-5" });
-    expect(
-      askModel({
-        active: {
-          id: "x",
-          kind: "FOUNDRY_AI_KIND_OLLAMA",
-          models: { ask: { name: "qwen3" } },
-        },
-      }),
-    ).toEqual({ model: "qwen3" });
-  });
-
-  it("names a recorded model's maker by its name, when Foundry has a mark", () => {
-    expect(modelVendor("claude-sonnet-5-5")).toBe("claude");
-    expect(modelVendor("global.anthropic.claude-opus-5")).toBe("claude");
-    expect(modelVendor("gpt-6")).toBe("openai");
-    expect(modelVendor("o4-mini")).toBe("openai");
-    expect(modelVendor("command-a")).toBe("cohere");
-    expect(modelVendor("qwen3")).toBeUndefined();
-    expect(modelVendor("")).toBeUndefined();
   });
 
   it("counts tokens in a few characters", () => {

@@ -81,7 +81,7 @@ export function ModelPicker({
           <MenuLabel>Effort</MenuLabel>
           <MenuItem
             checked={!shown.effort}
-            hint="Default"
+            hint={model.defaultEffort === "default" ? undefined : "Default"}
             onSelect={() => onPick({ ...shown, effort: undefined })}
           >
             {DEFAULT_EFFORT_NAMES[model.defaultEffort]}

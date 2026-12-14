@@ -214,7 +214,7 @@ export function founderChoices(
   // Dollars per million tokens, in and out summed: the setting's price for
   // its own models (rates, free, or a row it is priced as), else the row.
   const cost = (id: string): number | undefined => {
-    if (!kind) return undefined;
+    if (!kind || kind === "FOUNDRY_AI_KIND_UNSPECIFIED") return undefined;
     const own = Object.values(setting || {}).find((m) => m?.name === id);
     if (own?.free) return 0;
     if (own?.rates)
@@ -236,7 +236,7 @@ export function founderChoices(
         ...(v && { vendor: v }),
         efforts: efforts(m),
         defaultEffort: kind === "FOUNDRY_AI_KIND_ANTHROPIC" ? "off" : "low",
-        ...(base && c !== undefined && { price: c / base }),
+        ...(!!base && c !== undefined && { price: c / base }),
       };
     }),
     ...(chosen && { default: chosen }),

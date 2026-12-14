@@ -14,6 +14,7 @@ import { OLLAMA_MODEL } from "@/web/areas/workspace/ai-api";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { mockTitle } from "../../mock/routes/agent";
+import { HELPER_MODELS } from "../../mock/routes/agent-hosts";
 import { handleDocumentUpload } from "../../mock/routes/documents";
 import { config, db, resetState } from "../../mock/state";
 
@@ -770,6 +771,161 @@ describe("a turn's surface", () => {
   });
 });
 
+describe("a message's pick", () => {
+  const AI = "/v1/workspaces/ws_acme/foundry/ai";
+  const HIGH = "FOUNDRY_AGENT_EFFORT_HIGH";
+  const EFFORTS = [
+    "FOUNDRY_AGENT_EFFORT_LOW",
+    "FOUNDRY_AGENT_EFFORT_MEDIUM",
+    HIGH,
+  ];
+
+  it("lists what Founder's worker offers on the setting, as the backend's llm.Offers", async () => {
+    const ai = (await call("GET", AI)).body.ai;
+    expect(
+      ai.agentModels.map((m: any) => [m.id, m.default ?? false, m.efforts]),
+    ).toEqual([
+      ["claude-sonnet-5-5", true, EFFORTS],
+      ["claude-opus-5-5", false, EFFORTS],
+      ["claude-haiku-5-5", false, EFFORTS],
+      ["claude-opus-5", false, EFFORTS],
+      ["claude-opus-4-8", false, EFFORTS],
+    ]);
+    // Off: nothing to pick.
+    Object.assign(config, { agentEnabled: false });
+    expect((await call("GET", AI)).body.ai.agentModels).toEqual([]);
+  });
+
+  it("offers a Bedrock setting's rows under its ask model's profile only, without efforts", async () => {
+    const saved = await call("PUT", AI, {
+      provider: { bedrock: { region: "us-east-1" } },
+      apiKey: "ABSKsentinelQmVkcm9ja0FQSUtleS0wMTIz",
+      models: Object.fromEntries(
+        ["draft", "ask", "extract", "verify"].map((r) => [
+          r,
+          { name: "global.anthropic.claude-sonnet-5-5", table: {} },
+        ]),
+      ),
+    });
+    expect(saved.status).toBe(200);
+    later(5_000);
+    const models = (await call("GET", AI)).body.ai.agentModels;
+    expect(models.every((m: any) => m.id.startsWith("global."))).toBe(true);
+    expect(models.some((m: any) => m.efforts)).toBe(false);
+    expect(models[0]).toEqual({
+      id: "global.anthropic.claude-sonnet-5-5",
+      label: "global.anthropic.claude-sonnet-5-5",
+      default: true,
+    });
+  });
+
+  it("runs on the pick, echoes it, and keeps it on its action's continuation", async () => {
+    const sent = await send("Load Customer contracts", {
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn).toMatchObject({
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    const { events: evs } = await events(sent.body.turn.id);
+    expect(evs[0]).toEqual({
+      type: "started",
+      model: "claude-opus-5-5",
+      attempt: 1,
+    });
+    const thread = await call("GET", `${A}/threads/${sent.body.thread.id}`);
+    expect(thread.body.turns[0]).toMatchObject({
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    const action = thread.body.actions[0];
+    const ran = await call("POST", `${A}/actions/${action.id}:execute`, {
+      payloadHash: action.payloadHash,
+    });
+    expect(ran.body.continuation).toMatchObject({
+      kind: "action_result",
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    const { events: next } = await events(ran.body.continuation.id);
+    expect(next[0]).toMatchObject({ model: "claude-opus-5-5" });
+    // No pick: the setting's ask model, nothing echoed.
+    const plain = await send("What ontologies do I have?");
+    expect(plain.body.turn.model).toBeUndefined();
+    expect(plain.body.turn.effort).toBeUndefined();
+    expect((await events(plain.body.turn.id)).events[0]).toMatchObject({
+      model: "claude-sonnet-5-5",
+    });
+  });
+
+  it("refuses a pick the setting doesn't offer, and another pick under the same token", async () => {
+    const refused = [
+      await send("Hi", { model: "gpt-6-astra" }),
+      await send("Hi", { effort: "FOUNDRY_AGENT_EFFORT_ULTRA" }),
+      await send("Hi", { model: "m".repeat(129) }),
+    ];
+    expect(refused.map((r) => r.status)).toEqual([400, 400, 400]);
+    expect(refused[0]!.body.message).toContain(
+      "doesn't offer Founder that model and effort",
+    );
+    // An effort alone is the default model's.
+    expect((await send("Hi", { effort: HIGH })).status).toBe(200);
+    // A model that takes no effort refuses one.
+    const ollama = await call("PUT", AI, {
+      provider: {
+        openaiCompatible: {
+          baseUrl: "https://llm.example.com/v1",
+          api: "FOUNDRY_AI_COMPAT_API_RESPONSES",
+        },
+      },
+      models: Object.fromEntries(
+        ["draft", "ask", "extract", "verify"].map((r) => [
+          r,
+          { name: "qwen-big", free: {} },
+        ]),
+      ),
+    });
+    expect(ollama.status).toBe(200);
+    later(5_000);
+    expect((await send("Hi", { model: "qwen-big", effort: HIGH })).status).toBe(
+      400,
+    );
+    expect((await send("Hi", { model: "qwen-big" })).status).toBe(200);
+    const body = { text: "Hi", clientToken: "same", model: "qwen-big" };
+    const first = await call("POST", `${A}/turns`, body);
+    expect((await call("POST", `${A}/turns`, body)).body.turn.id).toBe(
+      first.body.turn.id,
+    );
+    const other = await call("POST", `${A}/turns`, { ...body, model: "" });
+    expect(other.status).toBe(400);
+    expect(other.body.message).toContain("client_token was already used");
+  });
+
+  it("fails a turn for good as it starts while the provider refuses its model", async () => {
+    Object.assign(config, { agentModelsRefused: ["claude-opus-5-5"] });
+    const sent = await send("What ontologies do I have?", {
+      model: "claude-opus-5-5",
+    });
+    expect(sent.status).toBe(200);
+    const { page, events: evs } = await events(sent.body.turn.id);
+    expect(page.status).toBe("failed");
+    expect(evs.at(-1)).toEqual({
+      type: "finished",
+      status: "failed",
+      reason: "failed",
+      error:
+        "The workspace's AI setting no longer offers claude-opus-5-5 at the effort picked: pick another model and send again.",
+    });
+    // Another model runs.
+    const other = await send("What ontologies do I have?", {
+      model: "claude-haiku-5-5",
+    });
+    expect((await events(other.body.turn.id)).page.status).toBe("done");
+  });
+});
+
 describe("a local install", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -939,13 +1095,19 @@ describe("where Founder runs", () => {
     const listed = (await at("GET", `${A}/runtime`)).body.runtime;
     expect(listed.online).toEqual(["claude_code", "codex"]);
     expect(listed.hosts[0].accounts).toEqual([
-      { runtime: "claude_code", state: "signed_in", subscription: "max" },
+      {
+        runtime: "claude_code",
+        state: "signed_in",
+        subscription: "max",
+        models: HELPER_MODELS.claude_code,
+      },
       {
         runtime: "codex",
         state: "signed_in",
         subscription: "plus",
         version: "0.169.0",
         outdated: false,
+        models: HELPER_MODELS.codex,
       },
     ]);
     expect(listed.hosts[1].runtimes).toEqual([]);
@@ -1077,7 +1239,12 @@ describe("where Founder runs", () => {
         name: "Ada's Mac",
         runtimes: ["claude_code"],
         accounts: [
-          { runtime: "claude_code", state: "signed_in", subscription: "max" },
+          {
+            runtime: "claude_code",
+            state: "signed_in",
+            subscription: "max",
+            models: HELPER_MODELS.claude_code,
+          },
         ],
         online: true,
       }),
@@ -1134,6 +1301,51 @@ describe("where Founder runs", () => {
       error:
         "Claude Code isn't signed in on the computer running the helper. Run claude, then /login there, then send your message again.",
     });
+  });
+
+  it("checks a helper thread's pick against its online helpers' models, and refuses any while they list none", async () => {
+    const { at, local } = await localInstall();
+    const HIGH = "FOUNDRY_AGENT_EFFORT_HIGH";
+    await at("PATCH", `${A}/runtime`, { runtime: "claude_code" });
+    Object.assign(local.config, {
+      agentHosts: [{ name: "Ada's Mac", runtimes: ["claude_code"] }],
+    });
+    let n = 0;
+    const post = (pick: object) =>
+      at("POST", `${A}/turns`, {
+        text: "What ontologies do I have?",
+        clientToken: `pick-${++n}`,
+        ...pick,
+      });
+    const sent = await post({ model: "sonnet", effort: HIGH });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn).toMatchObject({ model: "sonnet", effort: HIGH });
+    later(60_000);
+    const page = (
+      await at("GET", `${A}/turns/${sent.body.turn.id}/events?afterSeq=0`)
+    ).body as ListAgentTurnEventsResponse;
+    expect(parseAgentEvent(page.events![0]!.eventJson)).toEqual({
+      type: "started",
+      model: "sonnet",
+      attempt: 1,
+    });
+    // Haiku takes no effort; a model the CLI doesn't list isn't offered.
+    expect((await post({ model: "haiku", effort: HIGH })).status).toBe(400);
+    expect((await post({ model: "claude-opus-5-5" })).status).toBe(400);
+    // A helper too old to list its models offers none to pick.
+    Object.assign(local.config, {
+      agentHosts: [
+        {
+          name: "Old Mac",
+          runtimes: ["claude_code"],
+          account: { state: "signed_in", subscription: "max", models: [] },
+        },
+      ],
+    });
+    const none = await post({ model: "sonnet" });
+    expect(none.status).toBe(400);
+    expect(none.body.message).toContain("offers no model to pick");
+    expect((await post({})).status).toBe(200);
   });
 
   it("prepares where new threads run, and a helper's revoke, as cards its owner runs", async () => {

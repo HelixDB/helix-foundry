@@ -1386,11 +1386,31 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await expect(dock).toContainText(
     "New threads run on your Claude subscription, through Claude Code on your computer.",
   );
+  // It runs on a model Claude Code offers the subscription, at an effort
+  // the model takes: the CLI's default unless picked.
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await expect(chip).toHaveAccessibleName(
+    "Model: Default (Opus). Choose the model Founder runs on",
+  );
+  await chip.click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await menu.getByRole("menuitemradio", { name: /^Sonnet/ }).click();
+  await chip.click();
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Default", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await menu.getByRole("menuitemradio", { name: /^High/ }).click();
+  await expect(chip).toHaveAccessibleName(
+    "Model: Sonnet, High effort. Choose the model Founder runs on",
+  );
   await dock
     .getByRole("textbox", { name: "Message" })
     .fill("What ontologies do I have?");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toBeVisible();
+  await expect(
+    dock.getByText("On sonnet · High effort", { exact: true }),
+  ).toBeVisible();
   await expect(dock).toContainText(
     "This thread runs on your Claude subscription, through Claude Code on your computer.",
   );

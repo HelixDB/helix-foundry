@@ -896,3 +896,36 @@ test("a turn sent before the setting failed its check says why, and its link clo
   await expect(page).toHaveURL(/\/settings\/ai$/);
   await expect(drawer).toHaveCount(0);
 });
+
+test("offers a member the models to pick, but not the AI settings, and says why a turn failed when the provider refuses its model", async ({
+  page,
+}) => {
+  await mock.configure({
+    agentStepMs: 100,
+    agentModelsRefused: ["claude-haiku-5-5"],
+  });
+  await signIn(page, "alan@example.com");
+  await page.goto(DOCK_PAGE);
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
+  const dock = dockOf(page);
+  await dock.getByRole("button", { name: /^Model: / }).click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await expect(
+    menu.getByRole("menuitemradio", { name: /claude-sonnet-5-5/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(menu.getByRole("menuitem", { name: "AI settings" })).toHaveCount(
+    0,
+  );
+  await menu.getByRole("menuitemradio", { name: /claude-haiku-5-5/ }).click();
+  await say(page, "What ontologies do I have?");
+  await expect(
+    dock.getByText("On claude-haiku-5-5", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dock.getByText(
+      "The workspace's AI setting no longer offers claude-haiku-5-5 at the effort picked: pick another model and send again.",
+    ),
+  ).toBeVisible();
+});
