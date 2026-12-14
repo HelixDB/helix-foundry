@@ -9,7 +9,8 @@ import (
 
 // documentKinds are, for each kind that carries documents, settings that
 // turn every one of its streams on, and the key of each of its objects as
-// Discover gives it. Every DocumentKind must be listed.
+// Discover gives it. Every DocumentKind must be listed; one listed without
+// settings keeps no documents (a PassKind only for its one pass).
 var documentKinds = map[string]struct {
 	settings json.RawMessage
 	keys     map[string][]string
@@ -39,6 +40,7 @@ var documentKinds = map[string]struct {
 			"groups": {"group_id"}, "group_members": {"group_id", "member_id"}}},
 	"sharepoint_server": {settings: json.RawMessage(`{}`), keys: map[string][]string{"documents": {"external_id"}}},
 	// Its association tables are keyed by their two ids and type_id.
+	"shopify": {},
 	"hubspot": {settings: json.RawMessage(`{}`), keys: map[string][]string{
 		"contacts": {"id"}, "companies": {"id"}, "deals": {"id"}, "tickets": {"id"}, "tasks": {"id"}, "notes": {"id"},
 		"emails": {"id"}, "calls": {"id"}, "meetings": {"id"}, "products": {"id"}, "line_items": {"id"}, "quotes": {"id"},
@@ -83,6 +85,12 @@ func TestStreamCatalog(t *testing.T) {
 			continue
 		}
 		streams := dk.Streams(Source{Settings: kind.settings})
+		if kind.settings == nil { // a PassKind for its one pass, which keeps no documents
+			if streams != nil {
+				t.Errorf("%s is listed as keeping no documents, but has streams", k.Name())
+			}
+			continue
+		}
 		if len(streams) == 0 {
 			t.Errorf("%s: the settings turn no stream on", k.Name())
 		}

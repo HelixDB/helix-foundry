@@ -160,6 +160,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:true",
+      "shopify:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -194,6 +195,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:false",
+      "shopify:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1266,6 +1268,214 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key());
+  });
+
+  it("checks a Shopify store and its app, lists its tables, and says which scopes and approvals the app lacks", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A Client secret and an access token (built here, never written whole).
+    const secret = (word = "", prefix = "shpss") =>
+      [prefix, word + "x".repeat(28 - word.length) + "4f2a"].join("_");
+    const token = (word = "") => secret(word, "shp" + "at");
+    const app = (word = "", shop = "acme") => ({
+      shopify: { shop, clientId: "abc123", apiKey: secret(word) },
+    });
+    const domain =
+      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain";
+    for (const shop of [
+      "",
+      "shop.acme.com",
+      "http://acme.myshopify.com",
+      "https://acme.myshopify.com:443",
+      "https://ada@acme.myshopify.com",
+      "admin.shopify.com/apps",
+      "-acme",
+    ])
+      expect(test(app("", shop))).toEqual({ status: 400, message: domain });
+    for (const [config, message] of [
+      [
+        { shop: "acme", clientId: "abc 123", apiKey: secret() },
+        "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
+      ],
+      [
+        { shop: "acme", clientId: "abc123", apiKey: " " },
+        "enter the app's Client secret",
+      ],
+      [
+        { shop: "acme" },
+        "enter the app's Client ID and secret, or a custom app's Admin API access token",
+      ],
+      [
+        { shop: "acme", apiKey: "shpss_x y" },
+        "the key has a space in it: copy it again",
+      ],
+      [
+        { shop: "acme", clientId: "abc123", apiKey: token() },
+        "this is an Admin API access token: leave Client ID empty, or enter the app's Client secret",
+      ],
+      [
+        { shop: "acme", apiKey: secret() },
+        "this is an app's Client secret: also enter the app's Client ID",
+      ],
+    ] as const)
+      expect(test({ shopify: config })).toEqual({ status: 400, message });
+    expect(test(app("bad"))).toEqual({
+      status: 400,
+      message:
+        "Shopify refused the Client ID or secret: copy both from the app's Settings in the Dev Dashboard",
+    });
+    expect(test({ shopify: { shop: "acme", apiKey: token("bad") } })).toEqual({
+      status: 400,
+      message:
+        "Shopify rejected the Admin API access token: it was revoked or the app was uninstalled",
+    });
+    expect(test(app("", "missing")).message).toBe(
+      "there is no Shopify store at missing.myshopify.com: check its myshopify.com domain",
+    );
+    expect(test(app("notinstalled")).message).toBe(
+      "install the app on acme.myshopify.com from the Dev Dashboard, then test again",
+    );
+    expect(test(app("nothing")).message).toContain(
+      "none of the access scopes Helix reads with",
+    );
+
+    // A store's admin URL is its domain; the test sends no secret back.
+    const all = tested({
+      shopify: {
+        shop: " https://admin.shopify.com/store/Acme/orders ",
+        clientId: " abc123 ",
+        apiKey: ` ${secret()}\n`,
+      },
+    });
+    expect(all.config).toEqual({
+      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+    });
+    expect(all.discovery.unavailable ?? []).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toEqual([
+      "shop",
+      "orders",
+      "order_lines",
+      "shipping_lines",
+      "order_transactions",
+      "refunds",
+      "fulfillments",
+      "refund_lines",
+      "returns",
+      "return_lines",
+      "customers",
+      "products",
+      "product_variants",
+      "inventory_items",
+      "inventory_levels",
+      "locations",
+      "discounts",
+      "payouts",
+      "balance_transactions",
+      "disputes",
+    ]);
+    expect(new Set(Object.values(keys(all)))).toEqual(new Set(["id"]));
+    expect(links(all, "order_lines")).toEqual([
+      "order_id>orders.id",
+      "product_id>products.id",
+      "variant_id>product_variants.id",
+    ]);
+    expect(links(all, "balance_transactions")).toEqual([
+      "order_id>orders.id",
+      "payout_id>payouts.id",
+      "order_transaction_id>order_transactions.id",
+    ]);
+    // A custom app's token needs no Client ID.
+    expect(
+      tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
+        .config,
+    ).toEqual({
+      shopify: { shop: "acme.myshopify.com", clientId: "", apiKey: "" },
+    });
+
+    const lacking = (word: string) =>
+      (tested(app(word)).discovery.unavailable as string[]).map(
+        (line) => line.split(": ")[0],
+      );
+    expect(lacking("noall")).toEqual([
+      "orders",
+      "order_lines",
+      "shipping_lines",
+      "order_transactions",
+      "refunds",
+      "fulfillments",
+      "refund_lines",
+      "returns",
+      "return_lines",
+    ]);
+    expect(tested(app("noall")).discovery.unavailable[0]).toContain(
+      "only the last 60 days of orders",
+    );
+    expect(lacking("noscope")).toEqual([
+      "returns",
+      "return_lines",
+      "inventory_items",
+      "inventory_levels",
+      "payouts",
+      "balance_transactions",
+    ]);
+    expect(tested(app("noscope")).discovery.unavailable).toContain(
+      "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
+    );
+    expect(lacking("noprotected")).toEqual([
+      "orders",
+      "order_lines",
+      "shipping_lines",
+      "order_transactions",
+      "refunds",
+      "fulfillments",
+      "refund_lines",
+      "returns",
+      "return_lines",
+      "customers",
+    ]);
+    expect(tested(app("nopayments")).discovery.unavailable).toEqual([
+      "payouts: the store doesn't use Shopify Payments",
+      "balance_transactions: the store doesn't use Shopify Payments",
+      "disputes: the store doesn't use Shopify Payments",
+    ]);
+    // A table it can't read takes the links to it away.
+    expect(links(tested(app("noprotected")), "balance_transactions")).toEqual([
+      "payout_id>payouts.id",
+    ]);
+
+    // Names it withholds are a warning, worded by the kind of app.
+    expect(tested(app("hidden")).discovery.warnings[0]).toContain(
+      "until it is approved for them",
+    );
+    expect(
+      tested({ shopify: { shop: "acme", apiKey: token("hidden") } }).discovery
+        .warnings[0],
+    ).toContain("a custom app made in the Shopify admin");
+    expect(tested(app("hidden-noprotected")).discovery.warnings ?? []).toEqual(
+      [],
+    );
+
+    // Every plan has Shopify.
+    const c = create(app(), "Shopify", GLOBEX);
+    expect(c.secretHint).toBe("shpss…4f2a");
+    expect(c.config).toEqual({
+      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+    });
+    syncOf(c.id, GLOBEX);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "orders")).toMatchObject({
+      rowCount: "1240",
+      primaryKey: ["id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
+    ).not.toContain(secret());
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

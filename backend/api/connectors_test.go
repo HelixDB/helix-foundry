@@ -1305,6 +1305,32 @@ func TestConvexConnectorConfig(t *testing.T) {
 	}
 }
 
+// A Shopify connector stores its store's permanent domain and its app's
+// Client ID; the secret, a Client secret or an access token, never comes
+// back.
+func TestShopifyConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	secret := "fake-client-secret-0000"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{
+		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n"}}})
+	if err != nil || kind.Name() != "shopify" || kind.DisplayName() != "Shopify" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123"}` || kind.Hint(src.Secret) != "…0000" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("shopify", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
+		Shop: "acme.myshopify.com", ClientId: "abc123"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetShopify().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("shopify", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.

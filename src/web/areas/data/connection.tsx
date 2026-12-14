@@ -212,6 +212,15 @@ function details(
         mono: !!config.powerbi.workspaces?.length,
       },
     );
+  if (config && "shopify" in config)
+    items.push(
+      { label: "Store", value: config.shopify.shop || "", mono: true },
+      {
+        label: "App",
+        value: config.shopify.clientId || "A custom app’s access token",
+        mono: !!config.shopify.clientId,
+      },
+    );
   if (config && "salesforce" in config)
     items.push(
       {

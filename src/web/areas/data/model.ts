@@ -37,6 +37,7 @@ import type {
   SyncedTable,
   SalesforceConnectorConfig,
   PowerBIConnectorConfig,
+  ShopifyConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -86,6 +87,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "powerbi",
   "hubspot",
   "convex",
+  "shopify",
   "events",
   "sharepoint_server",
 ];
@@ -1290,6 +1292,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "shopify",
+    "Shopify",
+    "Store orders, customers, products, inventory and payouts",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -2058,6 +2066,15 @@ export type ConnectionForm =
       apiKey: string;
     }
   | {
+      kind: "shopify";
+      // The store's myshopify.com domain, its name, or its admin's URL.
+      shop: string;
+      // A Dev Dashboard app's Client ID; blank for a custom app's token.
+      clientId: string;
+      // The app's Client secret, or the custom app's access token.
+      apiKey: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -2233,6 +2250,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "convex":
       return { kind, deploymentUrl: "", apiKey: "" };
+    case "shopify":
+      return { kind, shop: "", clientId: "", apiKey: "" };
     case "atlassian":
       return {
         kind,
@@ -2575,6 +2594,10 @@ export function formFromConfig(
       const c = (config as { convex: ConvexConnectorConfig }).convex;
       return { ...form, deploymentUrl: c.deploymentUrl || "" };
     }
+    case "shopify": {
+      const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
+      return { ...form, shop: s.shop || "", clientId: s.clientId || "" };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -2827,6 +2850,32 @@ export function convexHost(text: string): string {
 }
 
 /**
+ * A Shopify store's name, from what a person typed: its bare name, its
+ * myshopify.com domain, or a URL of it or of its admin
+ * (admin.shopify.com/store/<name>); "" for anything else, such as a custom
+ * domain. The WFE checks it again.
+ *
+ * @example
+ * shopifyStore(" Acme "); // "acme"
+ * shopifyStore("https://acme.myshopify.com/admin"); // "acme"
+ * shopifyStore("admin.shopify.com/store/acme/orders"); // "acme"
+ * shopifyStore("shop.acme.com"); // ""
+ */
+export function shopifyStore(text: string): string {
+  const typed = text.trim().toLowerCase(),
+    host = /^(?:https:\/\/)?([^/?#\s]+)(\/[^?#\s]*)?/.exec(typed),
+    name =
+      !host || /[@:]/.test(host[1]!)
+        ? ""
+        : host[1] === "admin.shopify.com"
+          ? (/^\/store\/([^/]+)/.exec(host[2] || "")?.[1] ?? "")
+          : host[1]!.includes(".")
+            ? (/^(.+)\.myshopify\.com$/.exec(host[1]!)?.[1] ?? "")
+            : host[1]!;
+  return /^[a-z0-9][a-z0-9-]{0,61}$/.test(name) ? name : "";
+}
+
+/**
  * An Atlassian site's name, from what a person typed: its bare name, its
  * host, or any URL on it; "" for anything that is no Cloud site. The WFE
  * checks it again.
@@ -2869,6 +2918,14 @@ export function toConfig(
       return { attio: { apiKey: form.apiKey.trim() } };
     case "hubspot":
       return { hubspot: { apiKey: form.apiKey.trim() } };
+    case "shopify":
+      return {
+        shopify: {
+          shop: form.shop.trim(),
+          clientId: form.clientId.trim(),
+          apiKey: form.apiKey.trim(),
+        },
+      };
     case "granola":
       return {
         granola: {
@@ -3285,6 +3342,8 @@ export function credentialName(form: ConnectionForm): string {
       return "the secret access key";
     case "convex":
       return "the deploy key";
+    case "shopify":
+      return form.clientId.trim() ? "the client secret" : "the access token";
     default:
       return "the password";
   }
@@ -3384,6 +3443,10 @@ export function suggestedName(
       return "Attio";
     case "hubspot":
       return "HubSpot";
+    case "shopify": {
+      const store = shopifyStore(form.shop);
+      return store ? `${store} (Shopify)` : "Shopify";
+    }
     case "slack":
       return "Slack";
     case "notion":
@@ -3514,6 +3577,7 @@ export function sourceSummary(c: Connector): string {
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
+  if ("shopify" in config) return config.shopify.shop || "";
   if ("databricks" in config) {
     const d = config.databricks;
     return [

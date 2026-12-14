@@ -458,6 +458,9 @@ type Endpoints struct {
 	// Convex replaces every Convex deployment's URL in tests; empty sends
 	// each connector's requests to its own deployment.
 	Convex string
+	// Shopify is a store's root, with "{shop}" where the store's name goes;
+	// tests give one without it, which every store's requests reach.
+	Shopify string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -478,6 +481,7 @@ func DefaultEndpoints() Endpoints {
 		Attio:       "https://api.attio.com",
 		HubSpot:     "https://api.hubapi.com",
 		Atlassian:   "https://{site}.atlassian.net",
+		Shopify:     "https://{shop}.myshopify.com",
 		BigQuery:    "https://bigquery.googleapis.com",
 
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
@@ -547,6 +551,9 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// 64 MiB or more.
 		&convexKind{origin: endpoints.Convex,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 5 * time.Minute, CheckRedirect: noRedirects}},
+		// A store is the customer's, so its requests, and its bulk reads'
+		// files, go through guard.
+		newShopifyKind(endpoints.Shopify, guard),
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

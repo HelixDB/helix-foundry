@@ -36,6 +36,7 @@ import {
   SLACK_APP_HISTORY_DAYS,
   cdcMethod,
   convexHost,
+  shopifyStore,
   detectProvider,
   driveFolders,
   emptyForm,
@@ -521,6 +522,15 @@ export function ConnectionForm({
       !!storedConvex &&
       convexHost(form.deploymentUrl) !==
         convexHost(storedConvex.deploymentUrl || "");
+  // A Shopify secret is one app's on one store: another store or app takes
+  // its own.
+  const storedShopify =
+      stored && "shopify" in stored ? stored.shopify : undefined,
+    shopifyMoved =
+      form.kind === "shopify" &&
+      !!storedShopify &&
+      (shopifyStore(form.shop) !== shopifyStore(storedShopify.shop || "") ||
+        form.clientId.trim() !== (storedShopify.clientId || ""));
   // An edit that changes the Drive folders reads Drive in full again.
   const storedFolders =
       stored && "google" in stored ? stored.google.driveFolders : undefined,
@@ -537,7 +547,8 @@ export function ConnectionForm({
       !editing ||
       (form.kind === "slack" && storedApp) ||
       databricksMoved ||
-      convexMoved,
+      convexMoved ||
+      shopifyMoved,
     // A role can't be tested where role access is off.
     untestable =
       (form.kind === "s3" || form.kind === "redshift") &&
@@ -1533,6 +1544,53 @@ export function ConnectionForm({
               </a>
               . Self-hosted deployments have it.
             </p>
+          </>
+        )}
+        {form.kind === "shopify" && (
+          <>
+            <label className="span2">
+              Store
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="acme.myshopify.com"
+                value={form.shop}
+                onChange={(e) => update("shop", e.target.value)}
+              />
+            </label>
+            <label>
+              Client ID
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Blank for an access token"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              {form.clientId.trim()
+                ? "Client secret"
+                : "Client secret or access token"}
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint && !shopifyMoved
+                    ? `Leave blank to keep ${secretHint}`
+                    : form.clientId.trim()
+                      ? "From the app's Settings"
+                      : "shpat_…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
           </>
         )}
         {form.kind === "databricks" && (

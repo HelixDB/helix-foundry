@@ -562,6 +562,64 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  shopify: () => (
+    <ol>
+      <li>
+        In the Shopify admin, open{" "}
+        <strong>Settings → Apps → Develop apps</strong>, click{" "}
+        <strong>Build apps in Dev Dashboard</strong>, then{" "}
+        <strong>Create app</strong> and name it “Helix Foundry” (
+        <External href="https://shopify.dev/docs/apps/build/dev-dashboard/get-api-access-tokens">
+          Shopify’s guide
+        </External>
+        ). The app must belong to the store’s own organization.
+      </li>
+      <li>
+        On the app’s version, choose these Admin API scopes and click{" "}
+        <strong>Release</strong>: <code>read_orders</code>,{" "}
+        <code>read_all_orders</code>, <code>read_returns</code>,{" "}
+        <code>read_customers</code>, <code>read_products</code>,{" "}
+        <code>read_inventory</code>, <code>read_locations</code>,{" "}
+        <code>read_discounts</code> and, for Shopify Payments,{" "}
+        <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_shopify_payments_payouts</code> and{" "}
+        <code>read_shopify_payments_disputes</code> (
+        <code>read_shopify_payments_bank_accounts</code> adds the last digits of
+        each payout’s bank account). Without <code>read_all_orders</code>{" "}
+        Shopify gives only the last 60 days of orders, so the order tables
+        aren’t read. Tables whose scope the app lacks aren’t read.
+      </li>
+      <li>
+        In the app’s{" "}
+        <strong>
+          Settings → Access requests → Protected customer data access
+        </strong>
+        , request access with name, email, phone and address (
+        <External href="https://shopify.dev/docs/apps/launch/protected-customer-data">
+          protected customer data
+        </External>
+        ). Without it, Shopify withholds orders and customers.
+      </li>
+      <li>
+        Install the app on the store, copy the <strong>Client ID</strong> and{" "}
+        <strong>Client secret</strong> from the app’s Settings, and paste them
+        below with the store’s myshopify.com domain (
+        <strong>Settings → Domains</strong>). A custom app made in the admin
+        before 2026 works too: leave Client ID blank and paste its Admin API
+        access token (<code>shpat_…</code>).
+      </li>
+      <li>
+        Foundry only reads: orders with their lines, shipping lines,
+        transactions, refunds, returns and fulfillments; customers; products,
+        variants and inventory; discounts; locations; and Shopify Payments
+        payouts, balance transactions and disputes. It doesn’t read sessions
+        reports (ShopifyQL) or fulfillment orders’ lines yet. A table holds up
+        to 2,000,000 rows hosted and 10,000,000 on a local install (
+        <code>foundry.sync.max_rows_per_table</code>): order lines reach it
+        first. Uninstall the app to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   granola: () => (
     <ol>
       <li>

@@ -1,0 +1,1049 @@
+package connector
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestShopifyPrepare(t *testing.T) {
+	k := newShopifyKind(DefaultEndpoints().Shopify, Guard{})
+	secret := "fake-client-secret-0000"
+	for _, c := range []struct {
+		name, settings, secret, want, err string
+	}{
+		{name: "a bare name", settings: `{"shop":" Acme "}`, secret: shopifyTestToken, want: `{"shop":"acme.myshopify.com"}`},
+		{name: "a URL of the store", settings: `{"shop":"https://Acme.myshopify.com/admin"}`, secret: shopifyTestToken,
+			want: `{"shop":"acme.myshopify.com"}`},
+		{name: "the domain", settings: `{"shop":"acme-2.myshopify.com/"}`, secret: shopifyTestToken, want: `{"shop":"acme-2.myshopify.com"}`},
+		{name: "the admin's URL", settings: `{"shop":"admin.shopify.com/store/acme/orders"}`, secret: shopifyTestToken,
+			want: `{"shop":"acme.myshopify.com"}`},
+		{name: "a Dev Dashboard app", settings: `{"shop":"acme","client_id":" abc123 "}`, secret: " " + secret + " ",
+			want: `{"shop":"acme.myshopify.com","client_id":"abc123"}`},
+		{name: "a custom domain", settings: `{"shop":"shop.acme.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
+		{name: "http", settings: `{"shop":"http://acme.myshopify.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
+		{name: "a port", settings: `{"shop":"https://acme.myshopify.com:8443"}`, secret: shopifyTestToken, err: "not a custom domain"},
+		{name: "a user", settings: `{"shop":"https://ada@acme.myshopify.com"}`, secret: shopifyTestToken, err: "not a custom domain"},
+		{name: "another admin page", settings: `{"shop":"https://admin.shopify.com/apps"}`, secret: shopifyTestToken, err: "not a custom domain"},
+		{name: "no store", settings: `{}`, secret: shopifyTestToken, err: "not a custom domain"},
+		{name: "a Client ID with a space", settings: `{"shop":"acme","client_id":"ab c"}`, secret: secret,
+			err: "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard"},
+		{name: "a Client ID without its secret", settings: `{"shop":"acme","client_id":"abc"}`, secret: "  ", err: "enter the app's Client secret"},
+		{name: "nothing", settings: `{"shop":"acme"}`, err: "enter the app's Client ID and secret, or a custom app's Admin API access token"},
+		{name: "a secret with a space", settings: `{"shop":"acme"}`, secret: "abc def", err: "the key has a space in it: copy it again"},
+		{name: "an access token as a Client secret", settings: `{"shop":"acme","client_id":"abc"}`, secret: shopifyTestToken,
+			err: "this is an Admin API access token: leave Client ID empty, or enter the app's Client secret"},
+		{name: "a Client secret alone", settings: `{"shop":"acme"}`, secret: shopifyTestSecret,
+			err: "this is an app's Client secret: also enter the app's Client ID"},
+		{name: "an unknown field", settings: `{"shop":"acme","store":"acme"}`, secret: shopifyTestToken,
+			err: "this connector takes a store and, for a Dev Dashboard app, its Client ID"},
+		{name: "not JSON", settings: `[`, secret: shopifyTestToken, err: "this connector takes a store"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := k.Prepare(Source{Settings: json.RawMessage(c.settings), Secret: c.secret})
+			if c.err != "" {
+				if msg := invalidMessage(t, err); !strings.Contains(msg, c.err) {
+					t.Fatalf("message = %q, want %q", msg, c.err)
+				}
+				if strings.TrimSpace(c.secret) != "" && strings.Contains(err.Error(), strings.TrimSpace(c.secret)) {
+					t.Fatalf("the error names the secret: %v", err)
+				}
+				return
+			}
+			if err != nil || string(got) != c.want {
+				t.Fatalf("Prepare = %s, %v; want %s", got, err, c.want)
+			}
+		})
+	}
+	t.Run("hint and target", func(t *testing.T) {
+		if got := k.Hint(" " + shopifyTestToken + " "); got != "shpat…0000" {
+			t.Fatalf("Hint = %q", got)
+		}
+		if got := k.Hint("short"); got != "…" {
+			t.Fatalf("Hint of a short secret = %q", got)
+		}
+		target, err := k.Target(json.RawMessage(`{"shop":"acme.myshopify.com","client_id":"abc"}`))
+		if err != nil || target != "acme.myshopify.com abc" {
+			t.Fatalf("Target = %q, %v", target, err)
+		}
+		if _, err := k.Target(json.RawMessage(`{"shop":"acme.com"}`)); err == nil {
+			t.Fatal("Target of unreadable settings has no error")
+		}
+		if streams := k.Streams(Source{}); streams != nil {
+			t.Fatalf("Streams = %v", streams)
+		}
+	})
+}
+
+func TestShopifyTablesAndQueries(t *testing.T) {
+	all := func(string) bool { return true }
+	t.Run("every table is filled by one read, and its columns are whole", func(t *testing.T) {
+		filled := map[string]int{}
+		for _, op := range shopifyOps {
+			for _, table := range op.tables() {
+				filled[table]++
+			}
+		}
+		for _, table := range shopifyTables {
+			if want := map[bool]int{true: 0, false: 1}[table.name == "shop"]; filled[table.name] != want {
+				t.Errorf("%s is filled by %d reads", table.name, filled[table.name])
+			}
+			names := map[string]bool{}
+			for _, c := range table.columns {
+				if names[c.name] {
+					t.Errorf("%s.%s is listed twice", table.name, c.name)
+				}
+				names[c.name] = true
+			}
+			for _, fk := range table.fks {
+				if !names[fk.Column] {
+					t.Errorf("%s's foreign key names no column %s", table.name, fk.Column)
+				}
+				shopifyTableNamed(fk.ReferencedTable) // panics on a table that isn't one
+			}
+		}
+		if len(filled) != len(shopifyTables)-1 {
+			t.Errorf("the reads fill %d tables, want %d", len(filled), len(shopifyTables)-1)
+		}
+	})
+	t.Run("every query is balanced and the same each time", func(t *testing.T) {
+		for _, op := range shopifyOps {
+			for _, page := range []int{0, 5} {
+				q := op.query("updated_at:>='2026-12-01'", page, all)
+				if strings.Count(q, "{") != strings.Count(q, "}") || strings.Count(q, "(") != strings.Count(q, ")") {
+					t.Errorf("%s's query is unbalanced: %s", op.name, q)
+				}
+				if q != op.query("updated_at:>='2026-12-01'", page, all) {
+					t.Errorf("%s's query changes between calls", op.name)
+				}
+			}
+		}
+	})
+	op := func(name string) shopifyOp {
+		return shopifyOps[slices.IndexFunc(shopifyOps, func(op shopifyOp) bool { return op.name == name })]
+	}
+	t.Run("a bulk read", func(t *testing.T) {
+		q := op("orders").query("", 0, all)
+		for _, want := range []string{"{ orders { edges { node { __typename id ", "transactions { id ",
+			"lineItems { edges { node { __typename id ", "shippingLines(includeRemovals: true) { edges { node { __typename id ",
+			"taxLines { title rate priceSet { shopMoney { amount } } }", "totalPriceSet { presentmentMoney { amount } shopMoney { amount } }"} {
+			if !strings.Contains(q, want) {
+				t.Errorf("the orders read lacks %q: %s", want, q)
+			}
+		}
+		if strings.Contains(q, "pageInfo") || strings.Contains(q, "first:") || strings.Contains(q, "__parentId") {
+			t.Errorf("a bulk read pages: %s", q)
+		}
+		filtered := op("orders").query(shopifyRead{op: op("orders"), since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}.filter(), 0, all)
+		if !strings.HasPrefix(filtered, `{ orders(query: "updated_at:>='2026-12-01T00:00:00Z'") { edges`) {
+			t.Errorf("the changed orders' read = %s", filtered)
+		}
+	})
+	t.Run("a paged read", func(t *testing.T) {
+		q := op("payouts").query("issued_at:>='2026-11-01'", 50, all)
+		if !strings.HasPrefix(q, `query Page($after: String) { shopifyPaymentsAccount { payouts(first: 50, after: $after, query: "issued_at:>='2026-11-01'") { edges`) ||
+			!strings.HasSuffix(q, " pageInfo { hasNextPage endCursor } } } }") {
+			t.Errorf("the payouts read = %s", q)
+		}
+		if !strings.Contains(q, "bankAccount { accountNumberLastDigits }") {
+			t.Errorf("the payouts read leaves out the bank account the app may read: %s", q)
+		}
+		if q := op("payouts").query("", 50, func(scope string) bool { return scope != "read_shopify_payments_bank_accounts" }); strings.Contains(q, "bankAccount") {
+			t.Errorf("the payouts read asks for a bank account the app may not read: %s", q)
+		}
+		if q := op("locations").query("", 100, all); !strings.Contains(q, "locations(first: 100, after: $after, includeInactive: true)") {
+			t.Errorf("the locations read = %s", q)
+		}
+		if q := op("orders").query("", 5, all); !strings.Contains(q, "lineItems(first: 2)") || !strings.Contains(q, "transactions(first: 2) { id") {
+			t.Errorf("a preview of orders doesn't bound what it nests: %s", q)
+		}
+	})
+	t.Run("change filters", func(t *testing.T) {
+		at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.FixedZone("CET", 3600))
+		for name, want := range map[string]string{
+			"orders":               "updated_at:>='2026-12-01T09:00:00Z'",
+			"adjustments":          "updated_at:>='2026-12-01T09:00:00Z'",
+			"customers":            "updated_at:>='2026-11-30'",
+			"products":             "updated_at:>='2026-12-01T09:00:00Z'",
+			"payouts":              "issued_at:>='2026-11-01T09:00:00Z'",
+			"balance_transactions": "processed_at:>='2026-11-01T09:00:00Z'",
+			"inventory":            "",
+			"locations":            "",
+			"discounts":            "",
+			"disputes":             "",
+		} {
+			if got := (shopifyRead{op: op(name), since: at}).filter(); got != want {
+				t.Errorf("%s's filter = %q, want %q", name, got, want)
+			}
+			if got := (shopifyRead{op: op(name)}).filter(); got != "" {
+				t.Errorf("%s's full read filters %q", name, got)
+			}
+		}
+	})
+	t.Run("rows", func(t *testing.T) {
+		row := shopifyTableNamed("order_lines").row(shopifyNode{"id": "gid://shopify/LineItem/1", "quantity": "3",
+			"taxLines": []any{map[string]any{"priceSet": map[string]any{"shopMoney": map[string]any{"amount": "0.1"}}},
+				map[string]any{"priceSet": map[string]any{"shopMoney": map[string]any{"amount": "0.205"}}},
+				map[string]any{"priceSet": map[string]any{"shopMoney": map[string]any{"amount": "x"}}}}})
+		if row["quantity"] != json.Number("3") || row["tax_total"] != "0.305" || row["current_quantity"] != nil {
+			t.Errorf("row = %v", row)
+		}
+		if row := shopifyTableNamed("shipping_lines").row(shopifyNode{"id": "x"}); row["tax_total"] != nil || fmt.Sprint(row["id"]) != "x" {
+			t.Errorf("a line with no tax lines = %v", row)
+		}
+		for gid, want := range map[string]any{"gid://shopify/Order/123": "123", "gid://shopify/Order/123?x=1": "123",
+			"gid://shopify/Order/": nil, "123": nil} {
+			if got := shopifyLegacy(gid); got != want {
+				t.Errorf("shopifyLegacy(%q) = %v, want %v", gid, got, want)
+			}
+		}
+		if shopifyNumber(json.Number("7")) != 7 || shopifyNumber("8") != 8 || shopifyNumber(nil) != 0 || shopifyNumber("x") != 0 {
+			t.Error("shopifyNumber reads a count wrong")
+		}
+		if _, ok := shopifyOpOf("shop"); ok {
+			t.Error("the store's row has a read of its own")
+		}
+	})
+}
+
+// shopifySync reads names through SyncPass, each table to a sink of its own.
+func shopifySync(t *testing.T, k *shopifyKind, src Source, names ...string) (map[string][]map[string]any, error) {
+	t.Helper()
+	var tables []Table
+	sinks := map[string]*rowSink{}
+	rows := map[string]RowWriter{}
+	for _, name := range names {
+		tables = append(tables, shopifyTableNamed(name).table())
+		sinks[name] = &rowSink{}
+		rows[name] = sinks[name]
+	}
+	_, err := k.SyncPass(context.Background(), src, tables, rows, noDocuments{})
+	out := map[string][]map[string]any{}
+	for name, sink := range sinks {
+		out[name] = sink.rows
+	}
+	return out, err
+}
+
+// shopifyAllTables are every table's name.
+func shopifyAllTables() []string {
+	var names []string
+	for _, t := range shopifyTables {
+		names = append(names, t.name)
+	}
+	return names
+}
+
+func TestShopifyDiscover(t *testing.T) {
+	ctx := context.Background()
+	without := func(scopes ...string) []string {
+		return slices.DeleteFunc(slices.Clone(shopifyAllScopes), func(s string) bool { return slices.Contains(scopes, s) })
+	}
+	reasons := func(d Discovery) map[string]string {
+		out := map[string]string{}
+		for _, u := range d.Unavailable {
+			out[u.Name] = u.Reason
+		}
+		return out
+	}
+	t.Run("every table, with previews", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tableNames(d); !slices.Equal(got, shopifyAllTables()) || len(d.Unavailable) != 0 || d.Warnings != nil {
+			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", got, d.Unavailable, d.Warnings)
+		}
+		for name, want := range map[string]int{"shop": 1, "orders": 1, "order_lines": 1, "order_transactions": 1, "locations": 1,
+			"discounts": 1, "payouts": 1, "disputes": 1, "customers": 0, "shipping_lines": 0} {
+			if got := len(findTable(t, d, name).Preview); got != want {
+				t.Errorf("%s's preview has %d rows, want %d", name, got, want)
+			}
+		}
+		var line map[string]any
+		_ = json.Unmarshal(findTable(t, d, "order_lines").Preview[0], &line)
+		if line["order_id"] != "gid://shopify/Order/1" || line["sku"] != "MUG" {
+			t.Errorf("an order line's preview = %v", line)
+		}
+		if fks := findTable(t, d, "balance_transactions").ForeignKeys; len(fks) != 3 {
+			t.Errorf("balance_transactions' foreign keys = %v", fks)
+		}
+		if !slices.ContainsFunc(s.queries, func(q string) bool { return strings.Contains(q, "customer { id }") }) {
+			t.Error("Discover didn't ask for an order's customer")
+		}
+	})
+	t.Run("a sync's discovery probes protected data and shows nothing", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.notApproved["orders"] = true
+		src := shopifySource(s)
+		src.ForSync = true
+		d, err := shopifyTestKind(t, s).Discover(ctx, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reasons(d); len(got) != len(shopifyOrderTables) || got["refund_lines"] != shopifyProtected {
+			t.Fatalf("unavailable = %v", got)
+		}
+		if slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "query Page") }) {
+			t.Error("a sync's discovery read previews")
+		}
+		if fks := findTable(t, d, "disputes").ForeignKeys; len(fks) != 0 {
+			t.Errorf("disputes keep a foreign key to unavailable orders: %v", fks)
+		}
+	})
+	t.Run("customers Shopify withholds", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.notApproved["customers"] = true
+		d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reasons(d); len(got) != 1 || got["customers"] != shopifyProtected {
+			t.Fatalf("unavailable = %v", got)
+		}
+		if fks := findTable(t, d, "orders").ForeignKeys; len(fks) != 0 {
+			t.Errorf("orders keep a foreign key to unavailable customers: %v", fks)
+		}
+	})
+	t.Run("scopes", func(t *testing.T) {
+		for _, c := range []struct {
+			name        string
+			scopes      []string
+			unavailable map[string]string
+		}{
+			{name: "no read_all_orders", scopes: without("read_all_orders"), unavailable: map[string]string{
+				"orders": "without which Shopify gives only the last 60 days of orders", "return_lines": "read_all_orders"}},
+			{name: "no read_orders", scopes: without("read_orders", "read_all_orders"), unavailable: map[string]string{
+				"orders": shopifyLacks("read_orders"), "refunds": shopifyLacks("read_orders")}},
+			{name: "no read_returns", scopes: without("read_returns"), unavailable: map[string]string{
+				"returns": shopifyLacks("read_returns"), "return_lines": shopifyLacks("read_returns")}},
+			{name: "no payments account", scopes: without("read_shopify_payments_accounts"), unavailable: map[string]string{
+				"payouts": shopifyLacks("read_shopify_payments_accounts"), "balance_transactions": "read_shopify_payments_accounts",
+				"disputes": "read_shopify_payments_accounts"}},
+			{name: "the older payments scope", scopes: append(without("read_shopify_payments_accounts"), "read_shopify_payments")},
+			{name: "no payouts", scopes: without("read_shopify_payments_payouts"), unavailable: map[string]string{
+				"payouts": shopifyLacks("read_shopify_payments_payouts"), "balance_transactions": "read_shopify_payments_payouts"}},
+			{name: "no disputes", scopes: without("read_shopify_payments_disputes"), unavailable: map[string]string{
+				"disputes": shopifyLacks("read_shopify_payments_disputes")}},
+			{name: "read_products alone", scopes: append(without("write_products"), "read_products")},
+			{name: "no products", scopes: without("write_products"), unavailable: map[string]string{
+				"products": shopifyLacks("read_products"), "product_variants": shopifyLacks("read_products")}},
+			{name: "no inventory, locations or discounts", scopes: without("read_inventory", "read_locations", "read_discounts"),
+				unavailable: map[string]string{"inventory_items": "read_inventory", "inventory_levels": "read_inventory",
+					"locations": shopifyLacks("read_locations"), "discounts": shopifyLacks("read_discounts")}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				s := shopifyFullStore(t)
+				s.scopes = c.scopes
+				d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := reasons(d)
+				if len(got) < len(c.unavailable) || len(c.unavailable) == 0 && len(got) != 0 {
+					t.Fatalf("unavailable = %v, want %v", got, c.unavailable)
+				}
+				for table, want := range c.unavailable {
+					if !strings.Contains(got[table], want) {
+						t.Errorf("%s's reason = %q, want %q", table, got[table], want)
+					}
+				}
+			})
+		}
+	})
+	t.Run("payments", func(t *testing.T) {
+		for name, set := range map[string]func(*shopifyStore){
+			shopifyLacks("read_shopify_payments_accounts"): func(s *shopifyStore) { s.deniedPayments = true },
+			"the store doesn't use Shopify Payments":       func(s *shopifyStore) { s.noPayments = true },
+		} {
+			s := shopifyFullStore(t)
+			set(s)
+			d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := reasons(d); len(got) != 3 || got["payouts"] != name || got["balance_transactions"] != name || got["disputes"] != name {
+				t.Errorf("unavailable = %v, want the payments tables: %s", got, name)
+			}
+		}
+	})
+	t.Run("an app that reads nothing", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.scopes = nil
+		_, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		if msg := refusedMessage(t, err); !strings.Contains(msg, "none of the access scopes Helix reads with") {
+			t.Fatalf("message = %q", msg)
+		}
+	})
+	t.Run("warnings", func(t *testing.T) {
+		hidden := `{"id":"gid://shopify/Customer/7","numberOfOrders":"3","firstName":null,"lastName":null,"defaultEmailAddress":null,"defaultPhoneNumber":null}`
+		for _, c := range []struct {
+			name, customer, want string
+			app                  bool
+		}{
+			{name: "a custom app", customer: hidden, want: "a custom app made in the Shopify admin reads them only on stores whose plan includes them"},
+			{name: "a Dev Dashboard app", customer: hidden, app: true, want: "until it is approved for them"},
+			{name: "a customer with a name", customer: `{"id":"gid://shopify/Customer/7","numberOfOrders":3,"firstName":"Ada"}`},
+			{name: "a customer who never ordered", customer: `{"id":"gid://shopify/Customer/7","numberOfOrders":"0"}`},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				s := shopifyFullStore(t)
+				if c.app {
+					s.clientCredentials()
+				}
+				s.customer = c.customer
+				d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.want == "" && d.Warnings != nil || c.want != "" && (len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], c.want)) {
+					t.Fatalf("warnings = %q, want %q", d.Warnings, c.want)
+				}
+			})
+		}
+	})
+	t.Run("unreadable settings", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		_, err := shopifyTestKind(t, s).Discover(ctx, Source{Settings: json.RawMessage(`{"shop":"acme"}`), Secret: shopifyTestToken})
+		if msg := invalidMessage(t, err); !strings.Contains(msg, "settings are not readable") {
+			t.Fatalf("message = %q", msg)
+		}
+	})
+}
+
+func TestShopifyCredentials(t *testing.T) {
+	ctx := context.Background()
+	authError := func(t *testing.T, err error, want string) {
+		t.Helper()
+		var auth *AuthError
+		if !errors.As(err, &auth) || auth.Provider != "Shopify" {
+			t.Fatalf("error = %v, want an AuthError", err)
+		}
+		if msg := refusedMessage(t, err); !strings.Contains(msg, want) {
+			t.Fatalf("message = %q, want %q", msg, want)
+		}
+	}
+	noSecret := func(t *testing.T, err error) {
+		t.Helper()
+		for _, secret := range []string{shopifyTestSecret, shopifyTestToken, "fake-client-credentials-token"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("the error names a secret: %v", err)
+			}
+		}
+	}
+	t.Run("a client credentials token is held and asked for again once refused", func(t *testing.T) {
+		s := shopifyFullStore(t).clientCredentials()
+		k := shopifyTestKind(t, s)
+		if _, err := k.Discover(ctx, shopifySource(s)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := shopifySync(t, k, shopifySource(s), "shop"); err != nil {
+			t.Fatal(err)
+		}
+		if s.tokenRequests != 1 {
+			t.Fatalf("token requests = %d, want 1", s.tokenRequests)
+		}
+		s.unauthorized = 1
+		if _, err := shopifySync(t, k, shopifySource(s), "shop"); err != nil {
+			t.Fatal(err)
+		}
+		if s.tokenRequests != 2 {
+			t.Fatalf("token requests after a refusal = %d, want 2", s.tokenRequests)
+		}
+		s.unauthorized = 2
+		_, err := shopifySync(t, k, shopifySource(s), "shop")
+		authError(t, err, "Shopify refused the app's token: the app was uninstalled from acme.myshopify.com, or its secret was rotated")
+		noSecret(t, err)
+	})
+	t.Run("another secret is another token", func(t *testing.T) {
+		s := shopifyFullStore(t).clientCredentials()
+		k := shopifyTestKind(t, s)
+		if _, err := shopifySync(t, k, shopifySource(s), "shop"); err != nil {
+			t.Fatal(err)
+		}
+		src := shopifySource(s)
+		src.Secret = "fake-other-secret-0000"
+		_, err := shopifySync(t, k, src, "shop")
+		authError(t, err, "Shopify refused the Client ID or secret")
+		if s.tokenRequests != 2 || len(k.tokens.held) != 1 {
+			t.Fatalf("token requests = %d, held = %d", s.tokenRequests, len(k.tokens.held))
+		}
+		for key := range k.tokens.held {
+			if strings.Contains(key, shopifyTestSecret) {
+				t.Fatal("a token is held by its secret")
+			}
+		}
+	})
+	t.Run("the token endpoint's refusals", func(t *testing.T) {
+		for _, c := range []struct {
+			status     int
+			body, want string
+			auth       bool
+		}{
+			{status: 400, body: `{"error":"invalid_client"}`, want: "Shopify refused the Client ID or secret", auth: true},
+			{status: 400, body: `{"error":"application_cannot_be_found"}`, want: "Shopify refused the Client ID or secret", auth: true},
+			{status: 401, want: "Shopify refused the Client ID or secret", auth: true},
+			{status: 400, body: `{"error":"shop_not_permitted"}`, want: "the app must belong to the same Shopify organization as acme.myshopify.com"},
+			{status: 400, body: `{"error":"app_not_installed"}`, want: "install the app on acme.myshopify.com from the Dev Dashboard"},
+			{status: 404, want: "there is no Shopify store at acme.myshopify.com"},
+			{status: 503, want: "Shopify could not give the app a token (HTTP 503); Helix will retry"},
+			{status: 429, want: "Shopify could not give the app a token (HTTP 429)"},
+			{status: 400, body: `{"error":"other"}`, want: "Shopify refused the app a token (HTTP 400): check the Client ID and secret"},
+			{status: 200, body: `{"access_token":""}`, want: "Shopify refused the app a token (HTTP 200)"},
+		} {
+			t.Run(fmt.Sprint(c.status, c.body), func(t *testing.T) {
+				s := shopifyFullStore(t).clientCredentials()
+				s.tokenStatus, s.tokenBody = c.status, c.body
+				_, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+				if c.auth {
+					authError(t, err, c.want)
+				} else if msg := refusedMessage(t, err); !strings.Contains(msg, c.want) || errors.As(err, new(*AuthError)) {
+					t.Fatalf("error = %v, want %q and no AuthError", err, c.want)
+				}
+				noSecret(t, err)
+			})
+		}
+	})
+	t.Run("a custom app's token refused", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.unauthorized = 1
+		_, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		authError(t, err, "Shopify rejected the Admin API access token: it was revoked or the app was uninstalled")
+		noSecret(t, err)
+		if s.tokenRequests != 0 {
+			t.Fatal("a custom app's token was exchanged")
+		}
+	})
+}
+
+func TestShopifyAnswers(t *testing.T) {
+	ctx := context.Background()
+	identity := func(t *testing.T, s *shopifyStore) error {
+		t.Helper()
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.identity(ctx)
+		return err
+	}
+	for _, c := range []struct {
+		statuses []int
+		want     string
+	}{
+		{statuses: []int{402}, want: "the store acme.myshopify.com is frozen until its Shopify bill is paid"},
+		{statuses: []int{403}, want: "Shopify refuses API access to acme.myshopify.com (marked fraudulent)"},
+		{statuses: []int{404}, want: "there is no Shopify store at acme.myshopify.com"},
+		{statuses: []int{423}, want: "Shopify locked acme.myshopify.com for going over its API limits"},
+		{statuses: []int{503, 503, 503, 503, 503, 503, 503}, want: "Shopify answered HTTP 503; Helix will retry"},
+		{statuses: []int{429, 429, 429, 429, 429, 429, 429}, want: "Shopify's API rate limit for this app is spent; Helix will retry"},
+		{statuses: []int{400}, want: "Shopify answered HTTP 400; Helix will retry"},
+		{statuses: []int{503, 429, 500}},
+	} {
+		t.Run(fmt.Sprint(c.statuses), func(t *testing.T) {
+			s := shopifyFullStore(t)
+			s.statuses = c.statuses
+			err := identity(t, s)
+			if c.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if msg := refusedMessage(t, err); msg != c.want && !strings.HasPrefix(msg, c.want) {
+				t.Fatalf("message = %q, want %q", msg, c.want)
+			}
+		})
+	}
+	t.Run("a throttled query waits for its cost", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.throttled = 2
+		if err := identity(t, s); err != nil {
+			t.Fatal(err)
+		}
+		if len(s.queries) != 3 {
+			t.Fatalf("queries = %d, want 3", len(s.queries))
+		}
+	})
+	t.Run("a throttle too long to wait for", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.throttled, s.restore = 1, 0.0001
+		err := identity(t, s)
+		var limit *RateLimitError
+		if !errors.As(err, &limit) || time.Until(limit.Until) < time.Hour {
+			t.Fatalf("error = %v, want a RateLimitError hours away", err)
+		}
+	})
+	t.Run("a store that can't be reached", func(t *testing.T) {
+		for _, s := range []*shopifyStore{shopifyFullStore(t), shopifyFullStore(t).clientCredentials()} {
+			k := shopifyTestKind(t, s)
+			k.stores = "http://127.0.0.1:1"
+			_, err := k.Discover(ctx, shopifySource(s))
+			if msg := refusedMessage(t, err); msg != "could not reach Shopify at acme.myshopify.com; check the store and try again" ||
+				strings.Contains(err.Error(), "/admin/") {
+				t.Fatalf("error = %v", err)
+			}
+		}
+	})
+	t.Run("another error", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		c, err := shopifyTestKind(t, s).client(shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		s.unexpected = true
+		s.mu.Unlock()
+		err = c.graphql(ctx, "query Unknown { x }", nil, nil)
+		if msg := refusedMessage(t, err); msg != "Shopify refused the query: unexpected query" {
+			t.Fatalf("message = %q", msg)
+		}
+	})
+}
+
+func TestShopifySync(t *testing.T) {
+	t.Run("every table", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), shopifyAllTables()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := map[string]int{}
+		for name, rows := range got {
+			counts[name] = len(rows)
+		}
+		want := map[string]int{"shop": 1, "orders": 2, "order_lines": 1, "shipping_lines": 1, "order_transactions": 1, "refunds": 1,
+			"fulfillments": 1, "refund_lines": 1, "returns": 1, "return_lines": 1, "customers": 2, "products": 1, "product_variants": 1,
+			"inventory_items": 1, "inventory_levels": 1, "locations": 2, "discounts": 1, "payouts": 1, "balance_transactions": 1, "disputes": 1}
+		if fmt.Sprint(counts) != fmt.Sprint(want) {
+			t.Fatalf("rows = %v, want %v", counts, want)
+		}
+		check := func(table string, i int, wants map[string]any) {
+			t.Helper()
+			row := got[table][i]
+			for column, want := range wants {
+				if fmt.Sprint(row[column]) != fmt.Sprint(want) {
+					t.Errorf("%s[%d].%s = %v, want %v", table, i, column, row[column], want)
+				}
+			}
+			if len(row) != len(shopifyTableNamed(table).columns) {
+				t.Errorf("%s's row has %d columns, want %d", table, len(row), len(shopifyTableNamed(table).columns))
+			}
+		}
+		check("shop", 0, map[string]any{"id": "gid://shopify/Shop/1", "name": "Acme", "primary_domain": "acme.example", "iana_timezone": "America/New_York"})
+		check("orders", 0, map[string]any{"id": "gid://shopify/Order/1", "legacy_id": "1", "name": "#1001", "customer_id": "gid://shopify/Customer/7",
+			"total_price": "30.00", "presentment_total_price": "27.50", "tags": []any{"vip"}, "test": false, "cancelled_at": nil})
+		check("order_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "quantity": 2, "current_quantity": 1, "tax_total": "1.75",
+			"tax_lines":            []any{map[string]any{"title": "VAT", "rate": 0.2, "amount": "1.5"}, map[string]any{"title": "City", "rate": 0.01, "amount": "0.25"}},
+			"discount_allocations": []any{map[string]any{"amount": "2.00", "type": "DiscountCodeApplication", "code": "WELCOME", "title": nil}}})
+		check("shipping_lines", 0, map[string]any{"order_id": "gid://shopify/Order/1", "tax_total": nil, "is_removed": false})
+		check("order_transactions", 0, map[string]any{"id": "gid://shopify/OrderTransaction/11", "order_id": "gid://shopify/Order/1",
+			"legacy_id": "11", "amount": "30.00", "currency_code": "USD", "kind": "SALE"})
+		check("refunds", 0, map[string]any{"order_id": "gid://shopify/Order/1", "total_refunded": "10.00", "return_id": nil})
+		check("fulfillments", 0, map[string]any{"order_id": "gid://shopify/Order/1", "location_id": "gid://shopify/Location/5",
+			"tracking": []any{map[string]any{"company": "UPS", "number": "1Z", "url": "https://ups.example/1Z"}}})
+		check("refund_lines", 0, map[string]any{"id": "gid://shopify/Sale/72", "order_id": "gid://shopify/Order/1", "refund_id": "gid://shopify/Refund/31",
+			"return_id": nil, "agreement_id": "gid://shopify/SalesAgreement/62", "agreement_reason": "REFUND", "happened_at": "2026-11-03T00:00:00Z",
+			"line_item_id": "gid://shopify/LineItem/21", "quantity": -1, "total_amount": "-10.00", "action_type": "RETURN"})
+		check("returns", 0, map[string]any{"order_id": "gid://shopify/Order/1", "name": "#1001-R1", "total_quantity": 1})
+		check("return_lines", 0, map[string]any{"return_id": "gid://shopify/Return/81", "line_item_id": "gid://shopify/LineItem/21",
+			"return_reason": "SIZE_TOO_SMALL"})
+		check("customers", 0, map[string]any{"legacy_id": "7", "email": "ada@example.com", "email_marketing_state": "SUBSCRIBED",
+			"number_of_orders": 3, "amount_spent": "90.00"})
+		check("product_variants", 0, map[string]any{"product_id": "gid://shopify/Product/100", "inventory_item_id": "gid://shopify/InventoryItem/200",
+			"unit_cost": "4.00", "price": "15.00"})
+		check("inventory_levels", 0, map[string]any{"inventory_item_id": "gid://shopify/InventoryItem/200", "location_id": "gid://shopify/Location/5",
+			"available": 7, "on_hand": 9, "committed": nil})
+		check("locations", 1, map[string]any{"id": "gid://shopify/Location/6", "is_active": false})
+		check("discounts", 0, map[string]any{"type": "DiscountCodeBasic", "title": "Welcome", "codes_count": 1, "async_usage_count": 4, "summary": nil})
+		check("payouts", 0, map[string]any{"legacy_id": "401", "net": "28.83", "bank_last_digits": "6789", "charges_gross": "30.00"})
+		check("balance_transactions", 0, map[string]any{"order_transaction_id": "gid://shopify/OrderTransaction/11", "order_id": "gid://shopify/Order/1",
+			"payout_id": "gid://shopify/ShopifyPaymentsPayout/401", "payout_status": "PAID", "fee": "1.17"})
+		check("disputes", 0, map[string]any{"order_id": "gid://shopify/Order/2", "reason": "FRAUDULENT", "amount": "12.00"})
+		var started []string
+		for _, op := range s.started {
+			started = append(started, fmt.Sprint(op.name, " ", op.group))
+		}
+		slices.Sort(started)
+		if want := []string{"adjustments true", "balance_transactions false", "customers false", "inventory false", "orders false",
+			"products false"}; !slices.Equal(started, want) {
+			t.Fatalf("bulk reads = %v, want %v", started, want)
+		}
+	})
+	t.Run("only the reads the tables asked for need", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		got, err := shopifySync(t, shopifyTestKind(t, s), shopifySource(s), "order_lines", "locations")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got["order_lines"]) != 1 || len(got["locations"]) != 2 || len(s.started) != 1 || s.started[0].name != "orders" {
+			t.Fatalf("rows = %v, bulk reads = %v", got, s.started)
+		}
+	})
+	t.Run("a single table's Sync", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		sink := &rowSink{}
+		if _, err := shopifyTestKind(t, s).Sync(context.Background(), shopifySource(s), shopifyTableNamed("customers").table(), sink); err != nil {
+			t.Fatal(err)
+		}
+		if len(sink.rows) != 2 {
+			t.Fatalf("customers = %v", sink.rows)
+		}
+	})
+}
+
+func TestShopifyBulkReads(t *testing.T) {
+	queryOf := func(name string) string {
+		op, _ := shopifyOpOf(name)
+		return op.query("", 0, func(string) bool { return true })
+	}
+	for _, c := range []struct {
+		name  string
+		set   func(s *shopifyStore)
+		table string
+		want  string // "" for no error
+		check func(t *testing.T, s *shopifyStore, rows []map[string]any)
+	}{
+		{name: "a last line with no end", set: func(s *shopifyStore) { s.bulk["customers"] = strings.TrimSuffix(s.bulk["customers"], "\n") },
+			want: "the file of Shopify's bulk read of the store's customers was cut short: its last line has no end; Helix will retry"},
+		{name: "a file shorter than Shopify said", set: func(s *shopifyStore) { s.size["customers"] = 99999 },
+			want: "of its 99999 bytes; Helix will retry"},
+		{name: "fewer root objects than Shopify read", set: func(s *shopifyStore) { s.roots["customers"] = 3 },
+			want: "Shopify's bulk read of the store's customers holds 2 of its 3 objects; Helix will retry"},
+		{name: "a malformed line", set: func(s *shopifyStore) { s.bulk["customers"] = shopifyLines(`{"id":`) },
+			want: "the file of Shopify's bulk read of the store's customers was malformed; Helix will retry"},
+		{name: "no file for what it read", set: func(s *shopifyStore) { s.noURL["customers"] = true },
+			want: "Shopify's bulk read of the store's customers gave no file for its 2 objects; Helix will retry"},
+		{name: "none read while the store has some", set: func(s *shopifyStore) { s.bulk["customers"], s.firstNode["customers"] = "", true },
+			want: "Shopify's bulk read of the store's customers found none while the store has some; Helix will retry"},
+		{name: "an empty store", set: func(s *shopifyStore) { s.bulk["customers"] = "" },
+			check: func(t *testing.T, _ *shopifyStore, rows []map[string]any) {
+				if len(rows) != 0 {
+					t.Fatalf("rows = %v", rows)
+				}
+			}},
+		{name: "a read Shopify failed is started again", set: func(s *shopifyStore) { s.ends["customers"] = []string{"FAILED:INTERNAL_SERVER_ERROR"} },
+			check: func(t *testing.T, s *shopifyStore, rows []map[string]any) {
+				if len(rows) != 2 || len(s.started) != 2 {
+					t.Fatalf("rows = %d, reads = %d", len(rows), len(s.started))
+				}
+			}},
+		{name: "a read Shopify fails each time", set: func(s *shopifyStore) { s.ends["customers"] = []string{"CANCELED", "EXPIRED", "FAILED:TIMEOUT"} },
+			want: "Shopify's bulk read of the store's customers failed (TIMEOUT); Helix will retry"},
+		{name: "a read Shopify denies", set: func(s *shopifyStore) { s.ends["customers"] = []string{"FAILED:ACCESS_DENIED"} },
+			want: "Shopify refused the app the bulk read of the store's customers: check the app's access scopes and its protected customer data access"},
+		{name: "a slot frees up", set: func(s *shopifyStore) { s.busy = 3 },
+			check: func(t *testing.T, s *shopifyStore, rows []map[string]any) {
+				if len(rows) != 2 {
+					t.Fatalf("rows = %d", len(rows))
+				}
+			}},
+		{name: "no slot frees up", set: func(s *shopifyStore) { s.busy = shopifyBusyTries },
+			want: "the app runs as many bulk reads of the store as Shopify allows; Helix will retry"},
+		{name: "a query Shopify refuses", set: func(s *shopifyStore) { s.refuseRun = "Invalid bulk query: no connection" },
+			want: "Shopify refused the bulk read of the store's customers: Invalid bulk query: no connection"},
+		{name: "an earlier attempt's read is taken up", set: func(s *shopifyStore) {
+			s.running = []shopifyFakeOp{{id: "gid://shopify/BulkOperation/77", name: "customers", query: queryOf("customers")}}
+		}, check: func(t *testing.T, s *shopifyStore, rows []map[string]any) {
+			if len(rows) != 2 || slices.ContainsFunc(s.queries, func(q string) bool { return strings.HasPrefix(q, "mutation Run") }) {
+				t.Fatalf("rows = %d, queries = %v", len(rows), s.queries)
+			}
+		}},
+		{name: "a download cut off resumes", set: func(s *shopifyStore) { s.cut["customers"] = true },
+			check: func(t *testing.T, s *shopifyStore, rows []map[string]any) {
+				first := strings.IndexByte(s.bulk["customers"], '\n') + 1
+				if len(rows) != 2 || !slices.Equal(s.downloads, []string{"", fmt.Sprintf("bytes=%d-", first)}) {
+					t.Fatalf("rows = %d, downloads = %q", len(rows), s.downloads)
+				}
+			}},
+		{name: "a file at another scheme", set: func(s *shopifyStore) { s.fileScheme = "ftp" },
+			want: "Shopify's bulk read of the store's customers gave a file at an address Helix doesn't read; Helix will retry"},
+		{name: "a file the storage refuses", set: func(s *shopifyStore) { s.fileStatus = 403 },
+			want: "the file of Shopify's bulk read of the store's customers was refused (HTTP 403); Helix will retry"},
+		{name: "a read Shopify loses", set: func(s *shopifyStore) { s.lost = true },
+			want: "Shopify lost the bulk read of the store's customers; Helix will retry"},
+		{name: "an object of no table", set: func(s *shopifyStore) { s.bulk["customers"] = shopifyLines(`{"__typename":"Draft","id":"x"}`) },
+			want: `Shopify's read of the store's customers held a "Draft", which Helix doesn't read`},
+		{name: "adjustments out of order", table: "refund_lines", set: func(s *shopifyStore) {
+			s.bulk["adjustments"] = shopifyLines(`{"__typename":"Order","id":"gid://shopify/Order/1"}`,
+				`{"__typename":"ProductSale","id":"gid://shopify/Sale/72","__parentId":"gid://shopify/SalesAgreement/62"}`)
+		}, want: "Shopify's bulk read of the store's order adjustments came out of order; Helix will retry"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := shopifyFullStore(t)
+			k := shopifyTestKind(t, s)
+			c.set(s)
+			table := cmp.Or(c.table, "customers")
+			got, err := shopifySync(t, k, shopifySource(s), table)
+			if c.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.check(t, s, got[table])
+				return
+			}
+			if msg := refusedMessage(t, err); !strings.Contains(msg, c.want) {
+				t.Fatalf("message = %q, want %q", msg, c.want)
+			}
+			if strings.Contains(err.Error(), "fake-signature") || strings.Contains(err.Error(), s.url) {
+				t.Fatalf("the error names the file's address: %v", err)
+			}
+		})
+	}
+}
+
+// shopifyChanges is a ChangeWriter that logs what a change read writes.
+type shopifyChanges struct {
+	noDocuments
+	log    []string
+	rows   map[string][]map[string]any
+	resets map[string]string
+}
+
+func (c *shopifyChanges) Upsert(table string, row map[string]any) error {
+	c.log = append(c.log, fmt.Sprint("upsert ", table, " ", row["id"]))
+	if c.rows == nil {
+		c.rows = map[string][]map[string]any{}
+	}
+	c.rows[table] = append(c.rows[table], row)
+	return nil
+}
+
+func (c *shopifyChanges) UpsertJSON(table string, row []byte) error {
+	var m map[string]any
+	if err := json.Unmarshal(row, &m); err != nil {
+		return err
+	}
+	return c.Upsert(table, m)
+}
+
+func (c *shopifyChanges) Delete(table string, key map[string]any) error {
+	c.log = append(c.log, fmt.Sprint("delete ", table, " ", key["id"]))
+	return nil
+}
+
+func (c *shopifyChanges) DeleteWhere(table, column string, value any) error {
+	c.log = append(c.log, fmt.Sprintf("cascade %s %s=%v", table, column, value))
+	return nil
+}
+
+func (c *shopifyChanges) Reset(table, reason string) {
+	if c.resets == nil {
+		c.resets = map[string]string{}
+	}
+	c.resets[table] = reason
+}
+
+// shopifyChangedStore is a full store whose orders, customers, products
+// and balance transactions changed, and which deleted a product, an order
+// and a customer.
+func shopifyChangedStore(t *testing.T) *shopifyStore {
+	s := shopifyFullStore(t)
+	s.changed["orders"] = shopifyLines(`{"__typename":"Order","id":"gid://shopify/Order/1","name":"#1001"}`,
+		`{"__typename":"LineItem","id":"gid://shopify/LineItem/21","__parentId":"gid://shopify/Order/1"}`)
+	s.changed["customers"] = shopifyLines(`{"__typename":"Customer","id":"gid://shopify/Customer/7"}`)
+	s.changed["products"] = shopifyLines(`{"__typename":"Product","id":"gid://shopify/Product/100"}`,
+		`{"__typename":"ProductVariant","id":"gid://shopify/ProductVariant/101","__parentId":"gid://shopify/Product/100"}`)
+	s.changed["balance_transactions"] = s.bulk["balance_transactions"]
+	s.events = []string{"PRODUCT gid://shopify/Product/99", "COLLECTION gid://shopify/Collection/1", "ORDER gid://shopify/Order/3",
+		"CUSTOMER gid://shopify/Customer/9"}
+	return s
+}
+
+// shopifyTablesOf are the tables of names, as a change read is given them.
+func shopifyTablesOf(names ...string) []Table {
+	var tables []Table
+	for _, name := range names {
+		tables = append(tables, shopifyTableNamed(name).table())
+	}
+	return tables
+}
+
+func TestShopifyChanges(t *testing.T) {
+	ctx := context.Background()
+	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	cursorOf := func(shop string, at time.Time, names ...string) json.RawMessage {
+		c := shopifyCursor{Shop: shop, Tables: map[string]time.Time{}}
+		for _, name := range names {
+			c.Tables[name] = at
+		}
+		raw, _ := json.Marshal(c)
+		return raw
+	}
+	all := shopifyAllTables()
+	t.Run("capture", func(t *testing.T) {
+		k := newShopifyKind(DefaultEndpoints().Shopify, Guard{})
+		for _, table := range all {
+			want := CaptureFull
+			if slices.Contains([]string{"orders", "order_lines", "shipping_lines", "order_transactions", "refunds", "fulfillments",
+				"refund_lines", "returns", "return_lines", "customers", "products", "product_variants", "payouts",
+				"balance_transactions"}, table) {
+				want = CaptureCursor
+			}
+			if got := k.Capture(Source{}, table); got != want {
+				t.Errorf("%s is captured by %s, want %s", table, got, want)
+			}
+		}
+	})
+	t.Run("start", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		start, err := shopifyTestKind(t, s).Start(ctx, shopifySource(s), shopifyTablesOf("orders", "shop"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c shopifyCursor
+		if err := json.Unmarshal(start.Cursor, &c); err != nil || c.Shop != "gid://shopify/Shop/1" || len(c.Tables) != 2 {
+			t.Fatalf("cursor = %s, %v", start.Cursor, err)
+		}
+		if age := time.Since(c.Tables["orders"]); age < shopifyOverlap || age > shopifyOverlap+time.Minute {
+			t.Fatalf("the cursor is %s old", age)
+		}
+	})
+	t.Run("deletes, then what changed", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		w := &shopifyChanges{}
+		next, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf(all...), cursorOf("gid://shopify/Shop/1", at, all...), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deletes := []string{"delete products gid://shopify/Product/99", "cascade product_variants product_id=gid://shopify/Product/99",
+			"delete orders gid://shopify/Order/3", "delete customers gid://shopify/Customer/9"}
+		if len(w.log) < len(deletes) || !slices.Equal(w.log[:len(deletes)], deletes) {
+			t.Fatalf("log = %q", w.log)
+		}
+		upserts := slices.Sorted(slices.Values(w.log[len(deletes):]))
+		if want := []string{"upsert balance_transactions gid://shopify/ShopifyPaymentsBalanceTransaction/301",
+			"upsert customers gid://shopify/Customer/7", "upsert order_lines gid://shopify/LineItem/21", "upsert orders gid://shopify/Order/1",
+			"upsert payouts gid://shopify/ShopifyPaymentsPayout/401", "upsert product_variants gid://shopify/ProductVariant/101",
+			"upsert products gid://shopify/Product/100"}; !slices.Equal(upserts, want) {
+			t.Fatalf("upserts = %q, want %q", upserts, want)
+		}
+		if got := slices.Sorted(func(yield func(string) bool) {
+			for table, reason := range w.resets {
+				if !yield(table + ": " + reason) {
+					return
+				}
+			}
+		}); !slices.Equal(got, []string{"discounts: the table is read in full", "disputes: the table is read in full",
+			"inventory_items: the table is read in full", "inventory_levels: the table is read in full",
+			"locations: the table is read in full", "shop: the table is read in full"}) {
+			t.Fatalf("resets = %q", got)
+		}
+		day := at.Add(-14 * time.Hour).Format(time.DateOnly)
+		month := at.Add(-shopifyRecent).Format(time.RFC3339)
+		stamp := at.Format(time.RFC3339)
+		if got, want := slices.Sorted(slices.Values(s.filters)), []string{
+			"adjustments updated_at:>='" + stamp + "'", "balance_transactions processed_at:>='" + month + "'",
+			"customers updated_at:>='" + day + "'", "events action:'destroy' AND created_at:>='" + stamp + "'",
+			"orders updated_at:>='" + stamp + "'", "payouts issued_at:>='" + month + "'", "products updated_at:>='" + stamp + "'",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("filters = %q, want %q", got, want)
+		}
+		var c shopifyCursor
+		if err := json.Unmarshal(next, &c); err != nil || c.Shop != "gid://shopify/Shop/1" || len(c.Tables) != len(all) ||
+			!c.Tables["orders"].After(at) {
+			t.Fatalf("next cursor = %s", next)
+		}
+	})
+	t.Run("a table with no cursor yet is reset", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		w := &shopifyChanges{}
+		_, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("orders", "order_lines"),
+			cursorOf("gid://shopify/Shop/1", at, "order_lines"), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.resets["orders"] != "the table has no change cursor yet" || len(w.resets) != 1 ||
+			!slices.Equal(w.log, []string{"upsert order_lines gid://shopify/LineItem/21"}) {
+			t.Fatalf("resets = %v, log = %q", w.resets, w.log)
+		}
+	})
+	t.Run("only tables read in full", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		w := &shopifyChanges{}
+		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("shop", "locations"),
+			cursorOf("gid://shopify/Shop/1", at, "shop", "locations"), w); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.resets) != 2 || len(w.log) != 0 || len(s.filters) != 0 {
+			t.Fatalf("resets = %v, log = %q, filters = %q", w.resets, w.log, s.filters)
+		}
+	})
+	t.Run("expired cursors", func(t *testing.T) {
+		for name, cursor := range map[string]json.RawMessage{
+			"another store": cursorOf("gid://shopify/Shop/2", at, "orders"),
+			"unreadable":    json.RawMessage(`[]`),
+			"a year old":    cursorOf("gid://shopify/Shop/1", time.Now().Add(-shopifyEventsKept-time.Hour), "orders"),
+		} {
+			s := shopifyChangedStore(t)
+			_, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("orders"), cursor, &shopifyChanges{})
+			if !errors.Is(err, ErrCursorExpired) {
+				t.Errorf("%s: error = %v, want ErrCursorExpired", name, err)
+			}
+		}
+	})
+	t.Run("too many changes reset their tables", func(t *testing.T) {
+		saved := shopifyChangedCap
+		shopifyChangedCap = 1
+		t.Cleanup(func() { shopifyChangedCap = saved })
+		s := shopifyChangedStore(t)
+		w := &shopifyChanges{}
+		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("orders", "order_lines", "customers"),
+			cursorOf("gid://shopify/Shop/1", at, "orders", "order_lines", "customers"), w); err != nil {
+			t.Fatal(err)
+		}
+		if w.resets["orders"] != "more than 1 of the store's orders changed since the last sync" || w.resets["order_lines"] == "" ||
+			len(w.resets) != 2 {
+			t.Fatalf("resets = %v", w.resets)
+		}
+		if slices.ContainsFunc(w.log, func(l string) bool { return strings.HasPrefix(l, "upsert order") }) ||
+			!slices.Contains(w.log, "upsert customers gid://shopify/Customer/7") {
+			t.Fatalf("log = %q", w.log)
+		}
+	})
+	t.Run("too many deletes reset their tables", func(t *testing.T) {
+		saved := shopifyDeletesCap
+		shopifyDeletesCap = 1
+		t.Cleanup(func() { shopifyDeletesCap = saved })
+		s := shopifyChangedStore(t)
+		w := &shopifyChanges{}
+		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("products", "product_variants", "orders", "payouts"),
+			cursorOf("gid://shopify/Shop/1", at, "products", "product_variants", "orders", "payouts"), w); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.resets) != 3 || w.resets["products"] != "more than 1 of the store's objects were deleted since the last sync" {
+			t.Fatalf("resets = %v", w.resets)
+		}
+		if !slices.Equal(w.log, []string{"upsert payouts gid://shopify/ShopifyPaymentsPayout/401"}) {
+			t.Fatalf("log = %q", w.log)
+		}
+	})
+	t.Run("an app that may not read events", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		s.eventsDenied = true
+		w := &shopifyChanges{}
+		if _, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("products"),
+			cursorOf("gid://shopify/Shop/1", at, "products"), w); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(w.log, []string{"upsert products gid://shopify/Product/100"}) {
+			t.Fatalf("log = %q", w.log)
+		}
+	})
+	t.Run("a failed read fails the change read", func(t *testing.T) {
+		s := shopifyChangedStore(t)
+		s.ends["orders"] = []string{"FAILED:ACCESS_DENIED"}
+		_, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf("orders"),
+			cursorOf("gid://shopify/Shop/1", at, "orders"), &shopifyChanges{})
+		if msg := refusedMessage(t, err); !strings.Contains(msg, "refused the app the bulk read of the store's orders") {
+			t.Fatalf("message = %q", msg)
+		}
+	})
+}

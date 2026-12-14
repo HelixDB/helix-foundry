@@ -60,7 +60,8 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify or
+  // events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -740,6 +741,29 @@ message ConvexConnectorConfig {
   repeated string tables = 3;
 }
 
+// ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin
+// API (2026-10), its large tables with bulk operations: its orders with
+// their lines, shipping lines, transactions, refunds (to the line), returns
+// and fulfillments; customers; products, variants and inventory;
+// discounts; locations; and Shopify Payments payouts, balance transactions
+// and disputes, as far as the app's access scopes and protected customer
+// data access allow. Plans that follow changes read orders, customers and
+// products changed since the last sync, and the last 30 days of payouts and
+// balance transactions.
+message ShopifyConnectorConfig {
+  // The store's permanent domain, <name>.myshopify.com; its bare name or an
+  // admin URL (admin.shopify.com/store/<name>) is taken too. Not a custom
+  // domain.
+  string shop = 1;
+  // A Dev Dashboard app's Client ID. Empty when the credential is a custom
+  // app's Admin API access token (an app made in the Shopify admin before
+  // 2026-01-01).
+  string client_id = 2;
+  // The Dev Dashboard app's Client secret when client_id is set, else the
+  // custom app's Admin API access token (shpat_…); write-only.
+  string api_key = 3;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -776,6 +800,7 @@ message ConnectorConfig {
     PowerBIConnectorConfig powerbi = 32;
     HubSpotConnectorConfig hubspot = 33;
     ConvexConnectorConfig convex = 34;
+    ShopifyConnectorConfig shopify = 35;
   }
 }
 
