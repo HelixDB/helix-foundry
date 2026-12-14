@@ -1,8 +1,10 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -90,5 +92,50 @@ func TestNewAnswerStyle(t *testing.T) {
 	}
 	if s, _ := NewAnswerStyle("", AnswerDetailed, ""); s.IsDefault() {
 		t.Error("a length alone is a style")
+	}
+}
+
+// The site checks a style's language as NewAnswerStyle does
+// (src/shared/answer-style.ts); both read testdata/answer-languages.json, so
+// either drifting fails its own tests. Where the two libraries read a tag
+// apart, what the site sends is one the backend keeps as it is.
+func TestAnswerLanguagesShared(t *testing.T) {
+	raw, err := os.ReadFile("testdata/answer-languages.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Tag                      string
+			Canonical, Backend, Site *string
+		}
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Cases) == 0 {
+		t.Fatal("no cases")
+	}
+	keeps := func(tag string) (string, bool) {
+		s, err := NewAnswerStyle(tag, AnswerStandard, "")
+		return s.Language, err == nil
+	}
+	for _, c := range fixture.Cases {
+		want := c.Canonical
+		if c.Backend != nil || c.Site != nil {
+			want = c.Backend
+			if c.Site != nil {
+				if got, ok := keeps(*c.Site); !ok || got != *c.Site {
+					t.Errorf("%q: the site sends %q, which the backend reads as %q (kept %v)", c.Tag, *c.Site, got, ok)
+				}
+			}
+		}
+		got, ok := keeps(c.Tag)
+		switch {
+		case want == nil && ok:
+			t.Errorf("%q: kept as %q, want refused", c.Tag, got)
+		case want != nil && (!ok || got != *want):
+			t.Errorf("%q: got %q (kept %v), want %q", c.Tag, got, ok, *want)
+		}
 	}
 }

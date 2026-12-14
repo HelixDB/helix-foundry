@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   MAX_INSTRUCTION,
@@ -66,6 +68,35 @@ describe("an answer style", () => {
       "fr-CA-" + "x".repeat(30),
     ])
       expect(canonicalLanguage(bad), bad).toBeUndefined();
+  });
+
+  // The backend's test reads the same cases (backend/store/model
+  // TestAnswerLanguagesShared), so the two checks can't drift apart unseen.
+  // `site` stands in for `canonical` where the browser's ICU reads a tag
+  // apart from the backend's library.
+  it("reads every shared language case as the backend's test does", () => {
+    const { cases } = JSON.parse(
+      readFileSync(
+        join(
+          __dirname,
+          "../../backend/store/model/testdata/answer-languages.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      cases: {
+        tag: string;
+        canonical?: string | null;
+        site?: string | null;
+      }[];
+    };
+    expect(cases.length).toBeGreaterThan(0);
+    for (const c of cases) {
+      const want = "site" in c ? c.site : c.canonical;
+      expect(canonicalLanguage(c.tag) ?? null, JSON.stringify(c.tag)).toBe(
+        want,
+      );
+    }
   });
 
   it("says why the backend would refuse it, in its words", () => {
