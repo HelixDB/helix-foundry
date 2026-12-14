@@ -2135,7 +2135,7 @@ describe("testing and creating", () => {
       },
     });
     expect(keys(all)).toMatchObject({
-      order_items: "amazon_order_id+order_item_id",
+      order_items: "amazon_order_id+sku+line",
       transactions: "transaction_id+line",
       sales_traffic_asin_daily: "marketplace_id+date+asin",
     });

@@ -192,7 +192,9 @@ const (
 // amazonTables are the tables in display order.
 var amazonTables = []amazonTable{
 	{name: "marketplaces", key: []string{"marketplace_id"}, source: amazonFromParticipations},
-	{name: "order_items", key: []string{"amazon_order_id", "order_item_id"}, source: amazonFromReport, windowed: true,
+	// Amazon's order reports have no order item id: a line is its order's,
+	// its SKU's and its place among the order's lines of that SKU.
+	{name: "order_items", key: []string{"amazon_order_id", "sku", "line"}, source: amazonFromReport, windowed: true,
 		roles: []string{amazonRoleOrders, amazonRoleFulfillment, amazonRolePricing}, report: amazonOrdersByDate, windowDays: 30, follow: amazonUpdated},
 	{name: "transactions", key: []string{"transaction_id", "line"}, source: amazonFromTransactions, windowed: true,
 		roles: []string{amazonRoleFinance}, follow: amazonRecent, recentDays: 30, every: 4 * time.Hour},
@@ -614,14 +616,24 @@ func amazonDedupe(key []string, write func(map[string]any) error) func(amazonRep
 // orderRow writes an order report's row with its marketplace, from its
 // sales channel (Amazon.de is the marketplace whose domain is
 // www.amazon.de); a row of a marketplace not chosen is left out, and a
-// channel that is no marketplace (Non-Amazon) keeps none.
+// channel that is no marketplace (Non-Amazon) keeps none. Each row gets its
+// line: 1 for an order's first line of a SKU, 2 for its second, counted
+// within one report (windows don't overlap, so an order sits in one).
 func (r *amazonRead) orderRow(write func(map[string]any) error) func(amazonReportSpec, map[string]any) error {
 	byDomain := map[string]string{}
 	for _, m := range r.marketplaces {
 		byDomain[amazonDomain(m.Domain)] = m.ID
 	}
 	all := amazonMarketplaces[amazonRegion(r.settings.Region)]
-	return func(_ amazonReportSpec, row map[string]any) error {
+	var report amazonReportSpec
+	var lines map[string]int
+	return func(spec amazonReportSpec, row map[string]any) error {
+		if lines == nil || spec.Type != report.Type || !spec.Start.Equal(report.Start) || !spec.End.Equal(report.End) {
+			report, lines = spec, map[string]int{}
+		}
+		sku := string(encodeJSON([]any{row["amazon_order_id"], row["sku"]}))
+		lines[sku]++
+		row["line"] = lines[sku]
 		channel, _ := row["sales_channel"].(string)
 		id, ok := byDomain[amazonDomain(channel)]
 		switch {

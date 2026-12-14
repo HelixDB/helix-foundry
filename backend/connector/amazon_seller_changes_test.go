@@ -16,6 +16,8 @@ type amazonChanges struct {
 	*hsDocs
 	rows   map[string][]map[string]any
 	resets []string
+	// deletes are DeleteWhere's calls, "table.column=value", in order.
+	deletes []string
 }
 
 func newAmazonChanges() *amazonChanges {
@@ -35,8 +37,9 @@ func (c *amazonChanges) Delete(table string, _ map[string]any) error {
 	return fmt.Errorf("unexpected delete from %s", table)
 }
 
-func (c *amazonChanges) DeleteWhere(table, _ string, _ any) error {
-	return fmt.Errorf("unexpected delete from %s", table)
+func (c *amazonChanges) DeleteWhere(table, column string, value any) error {
+	c.deletes = append(c.deletes, fmt.Sprint(table, ".", column, "=", value))
+	return nil
 }
 
 func (c *amazonChanges) Reset(table, _ string) { c.resets = append(c.resets, table) }
@@ -135,7 +138,7 @@ func TestAmazonSellerChanges(t *testing.T) {
 	t.Run("order items: the orders updated since the cursor, bought after the history start", func(t *testing.T) {
 		f := newAmazonFake(t)
 		src := amazonTestSource(f.kind(), t, `,"history_start":"`+now.AddDate(-1, 0, 0).Format(time.DateOnly)+`"`)
-		f.orders = append(f.orders, amazonOrder{"303-8", "i8", "Amazon.de", "Bonn", now.AddDate(0, 0, -500), now.AddDate(0, 0, -1)})
+		f.orders = append(f.orders, amazonOrder{"303-8", "SKU-8", "Amazon.de", "Bonn", now.AddDate(0, 0, -500), now.AddDate(0, 0, -1)})
 		was := now.AddDate(0, 0, -2)
 		w, next, err := changes(t, f, src, amazonCursorOf(t, src, map[string]amazonTableCursor{"order_items": {At: was, Read: was}}), "order_items")
 		if err != nil || len(w.resets) != 0 {
@@ -143,6 +146,9 @@ func TestAmazonSellerChanges(t *testing.T) {
 		}
 		if got := amazonColumnOf(w.rows["order_items"], "amazon_order_id"); !slices.Equal(got, []string{"303-1"}) {
 			t.Fatalf("orders = %v", got)
+		}
+		if !slices.Equal(w.deletes, []string{"order_items.amazon_order_id=303-1"}) {
+			t.Fatalf("deletes = %v; an updated order's stored lines go first", w.deletes)
 		}
 		if _, ok := w.rows["order_items"][0]["ship_city"]; ok {
 			t.Fatal("a change read keeps the city")

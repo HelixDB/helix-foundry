@@ -8918,7 +8918,7 @@ const amazonTables: {
   { name: "marketplaces", key: ["marketplace_id"], roles: [], rows: 1 },
   {
     name: "order_items",
-    key: ["amazon_order_id", "order_item_id"],
+    key: ["amazon_order_id", "sku", "line"],
     roles: [AMAZON_ORDERS, AMAZON_FULFILLMENT, AMAZON_PRICING],
     windowDays: 30,
     rows: 2140,

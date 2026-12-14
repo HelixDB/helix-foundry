@@ -50,10 +50,11 @@ func amazonNoPace(t *testing.T) {
 	noBackoff(t)
 }
 
-// amazonOrder is one order line the fake's order reports hold.
+// amazonOrder is one order line the fake's order reports hold: Amazon's
+// order reports name a line by its SKU, with no order item id.
 type amazonOrder struct {
-	id, item, channel, city string
-	bought, updated         time.Time
+	id, sku, channel, city string
+	bought, updated        time.Time
 }
 
 // amazonFakeReport is one report the fake was asked for.
@@ -113,11 +114,11 @@ func newAmazonFake(t *testing.T) *amazonFake {
 	f := &amazonFake{t: t, denied: map[string]bool{}, limited: map[string]int{}, failing: map[string]int{}, invalid: map[string]int{}, status: map[string]string{},
 		reports: map[string]*amazonFakeReport{}, kioskPages: 1,
 		orders: []amazonOrder{
-			{"303-1", "i1", "Amazon.de", "Berlin", now.AddDate(0, 0, -3), now.AddDate(0, 0, -1)},
-			{"303-2", "i2", "Amazon.co.uk", "London", now.AddDate(0, 0, -40), now.AddDate(0, 0, -40)},
-			{"303-3", "i3", "Amazon.fr", "Paris", now.AddDate(0, 0, -5), now.AddDate(0, 0, -5)},
-			{"303-4", "i4", "Non-Amazon", "Hamburg", now.AddDate(0, 0, -6), now.AddDate(0, 0, -6)},
-			{"203-9", "i9", "Amazon.de", "Munich", now.AddDate(-3, 0, 0), now.AddDate(-3, 0, 0)},
+			{"303-1", "SKU-1", "Amazon.de", "Berlin", now.AddDate(0, 0, -3), now.AddDate(0, 0, -1)},
+			{"303-2", "SKU-2", "Amazon.co.uk", "London", now.AddDate(0, 0, -40), now.AddDate(0, 0, -40)},
+			{"303-3", "SKU-3", "Amazon.fr", "Paris", now.AddDate(0, 0, -5), now.AddDate(0, 0, -5)},
+			{"303-4", "SKU-4", "Non-Amazon", "Hamburg", now.AddDate(0, 0, -6), now.AddDate(0, 0, -6)},
+			{"203-9", "SKU-9", "Amazon.de", "Munich", now.AddDate(-3, 0, 0), now.AddDate(-3, 0, 0)},
 		},
 		settled: []amazonFakeSettlement{
 			{"rs-new", "S2", now.AddDate(0, 0, -2), 2},
@@ -543,7 +544,7 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 	var b strings.Builder
 	switch rep.typ {
 	case amazonOrdersByDate, amazonOrdersByUpdate:
-		b.WriteString("\ufeffamazon-order-id\tmerchant-order-id\tpurchase-date\tlast-updated-date\torder-status\torder-item-id\tsales-channel\t" +
+		b.WriteString("\ufeffamazon-order-id\tmerchant-order-id\tpurchase-date\tlast-updated-date\torder-status\tsales-channel\t" +
 			"product-name\tsku\tquantity\titem-price\tship-city\tship-state\tship-postal-code\tship-country\r\n")
 		for _, o := range f.orders {
 			at := o.bought
@@ -551,15 +552,15 @@ func (f *amazonFake) reportText(rep *amazonFakeReport) string {
 				at = o.updated
 			}
 			if in(at) && o.bought.After(time.Now().Add(-amazonArchiveAge)) {
-				fmt.Fprintf(&b, "%s\t\t%s\t%s\tShipped\t%s\t%s\tCafé Widget\tSKU-1\t1\t19.99\t%s\tBE\t10115\tDE\r\n",
-					o.id, o.bought.Format(time.RFC3339), o.updated.Format(time.RFC3339), o.item, o.channel, o.city)
+				fmt.Fprintf(&b, "%s\t\t%s\t%s\tShipped\t%s\tCafé Widget\t%s\t1\t19.99\t%s\tBE\t10115\tDE\r\n",
+					o.id, o.bought.Format(time.RFC3339), o.updated.Format(time.RFC3339), o.channel, o.sku, o.city)
 			}
 		}
 	case amazonOrdersArchived:
-		b.WriteString("amazon-order-id\tpurchase-date\tsales-channel\turl\tship-country\torder-item-id\n")
+		b.WriteString("amazon-order-id\tpurchase-date\tsales-channel\turl\tship-country\tsku\n")
 		for _, o := range f.orders {
 			if in(o.bought) && !o.bought.After(time.Now().Add(-amazonArchiveAge)) {
-				fmt.Fprintf(&b, "%s\t%s\t%s\t\tDE\t%s\n", o.id, o.bought.Format(time.RFC3339), o.channel, o.item)
+				fmt.Fprintf(&b, "%s\t%s\t%s\t\tDE\t%s\n", o.id, o.bought.Format(time.RFC3339), o.channel, o.sku)
 			}
 		}
 	case amazonFBAReturns:
@@ -695,7 +696,7 @@ func TestAmazonSellerDiscover(t *testing.T) {
 			t.Fatalf("tables = %v, unavailable = %v", tableNames(d), d.Unavailable)
 		}
 		orders := findTable(t, d, "order_items")
-		if !slices.Equal(orders.PrimaryKey, []string{"amazon_order_id", "order_item_id"}) || !orders.Windowed ||
+		if !slices.Equal(orders.PrimaryKey, []string{"amazon_order_id", "sku", "line"}) || !orders.Windowed ||
 			len(orders.ForeignKeys) != 1 || orders.ForeignKeys[0].ReferencedTable != "marketplaces" {
 			t.Fatalf("order_items = %+v", orders)
 		}
@@ -908,6 +909,27 @@ func TestAmazonSellerSync(t *testing.T) {
 		}
 		if archived < 13 || general < 24 || archived+general != len(f.reports) {
 			t.Fatalf("archived %d, general %d", archived, general)
+		}
+	})
+	t.Run("order items: an order's lines are keyed by SKU and their place among its lines of that SKU", func(t *testing.T) {
+		f := newAmazonFake(t)
+		at := time.Now().UTC().AddDate(0, 0, -2)
+		f.orders = []amazonOrder{
+			{"303-7", "SKU-A", "Amazon.de", "Bonn", at, at},
+			{"303-7", "SKU-B", "Amazon.de", "Bonn", at, at},
+			{"303-7", "SKU-A", "Amazon.de", "Bonn", at, at},
+			{"303-8", "SKU-A", "Amazon.de", "Bonn", at, at},
+		}
+		rows, err := amazonSync(t, f, "", "order_items")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, row := range rows {
+			keys = append(keys, fmt.Sprint(row["amazon_order_id"], "/", row["sku"], "/", row["line"]))
+		}
+		if !slices.Equal(keys, []string{"303-7/SKU-A/1", "303-7/SKU-B/1", "303-7/SKU-A/2", "303-8/SKU-A/1"}) {
+			t.Fatalf("keys = %v; every line keeps a key of its own", keys)
 		}
 	})
 	t.Run("a report Amazon cancels had no data; one that failed refuses", func(t *testing.T) {

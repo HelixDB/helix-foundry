@@ -135,10 +135,10 @@ func (s *amazonSeller) report(asked string) string {
 	end, _ := time.Parse(time.RFC3339, parts[2])
 	switch parts[0] {
 	case "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL", "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_LAST_UPDATE_GENERAL":
-		out := "amazon-order-id\torder-item-id\tpurchase-date\tlast-updated-date\tsales-channel\tship-city\tship-state\n"
+		out := "amazon-order-id\tsku\tpurchase-date\tlast-updated-date\tsales-channel\tship-city\tship-state\n"
 		for _, id := range slices.Sorted(maps.Keys(s.orders)) {
 			if at := s.orders[id]; !at.Before(start) && !at.After(end) {
-				out += fmt.Sprintf("%s\t1\t%s\t%s\tAmazon.de\tBerlin\tBE\n", id, at.Format(time.RFC3339), at.Format(time.RFC3339))
+				out += fmt.Sprintf("%s\tSKU-1\t%s\t%s\tAmazon.de\tBerlin\tBE\n", id, at.Format(time.RFC3339), at.Format(time.RFC3339))
 			}
 		}
 		return out

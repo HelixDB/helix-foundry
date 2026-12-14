@@ -122,10 +122,19 @@ func (k *amazonSellerKind) Changes(ctx context.Context, src Source, tables []Tab
 				continue
 			}
 			spec := amazonReportSpec{Type: amazonOrdersByUpdate, Marketplaces: r.ids(), Start: from, End: to}
+			// The report holds every line of an updated order: its stored
+			// lines go first, so a line it no longer has goes too.
+			replaced := map[any]bool{}
 			order := r.orderRow(func(row map[string]any) error {
 				// An order bought before the history start, updated since, stays out as a full read leaves it.
 				if bought, err := time.Parse(time.RFC3339, amazonString(row["purchase_date"])); err == nil && bought.Before(r.historyStart) {
 					return nil
+				}
+				if id := row["amazon_order_id"]; !replaced[id] {
+					replaced[id] = true
+					if err := w.DeleteWhere(table.Name, "amazon_order_id", id); err != nil {
+						return err
+					}
 				}
 				return upsert(row)
 			})
