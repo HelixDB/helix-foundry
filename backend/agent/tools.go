@@ -5,9 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // Tools is every tool the Assistant may offer its model: a closed list,
@@ -181,6 +187,7 @@ var Operations = map[string]bool{
 	"set_current_version": true,
 	"create_load":         true,
 	"set_current_load":    true,
+	"delete_load":         true,
 	"revise_version":      true,
 	"sync_connector":      true,
 	"add_sample_data":     true,
@@ -225,6 +232,29 @@ func askClientToken(turnID, toolUseID string) string {
 	sum := sha256.Sum256([]byte(turnID + "\x00" + toolUseID))
 	return hex.EncodeToString(sum[:])
 }
+
+// markAsked marks the question an ask of turn's asked as Founder's or, for
+// an automation's turn, the automation's (Store.SetFoundryQuestionOrigin):
+// the API stored the caller the ask reached it as. It runs as soon as the
+// API has stored the question (integration.Service.OnAsked), before the ask
+// waits for its answer, on a context the turn's end doesn't cancel, so a
+// turn cancelled while it waits still leaves its question marked. A mark
+// that fails leaves the question as the API stored it and never fails the
+// turn; a replay of the turn asks with the same token, and marks it again.
+func markAsked(ctx context.Context, db Store, turn *model.FoundryAgentTurn, ontologyID, questionID string) {
+	origin := model.FoundryQuestionOriginFounder
+	if turn.Kind == model.FoundryAgentTurnAutomation {
+		origin = model.FoundryQuestionOriginAutomation
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), markAskedTimeout)
+	defer cancel()
+	if err := db.SetFoundryQuestionOrigin(ctx, turn.WorkspaceID, ontologyID, questionID, origin); err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
+		log.From(ctx).Warn("agent: a question's origin went unmarked", "turn", turn.ID, "err", err)
+	}
+}
+
+// markAskedTimeout bounds markAsked's one UPDATE.
+const markAskedTimeout = 5 * time.Second
 
 // withAskClientToken is input with its client_token forced, for the ask tool.
 func withAskClientToken(input json.RawMessage, turnID, toolUseID string) (json.RawMessage, error) {

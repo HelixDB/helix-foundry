@@ -21,6 +21,7 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -36,6 +37,16 @@ const (
 	// maxRatingNoteChars bounds a rating's note, in characters.
 	maxRatingNoteChars = 2000
 )
+
+// questionOrigins is where a question was asked by the kind of caller that
+// asked it; any other caller's is unknown. A Founder turn's ask reaches the API
+// as one of these, and Founder's worker marks it as its own once it returns
+// (SetFoundryQuestionOrigin).
+var questionOrigins = map[ports.Source]foundrymodel.FoundryQuestionOrigin{
+	ports.SourceUser:    foundrymodel.FoundryQuestionOriginWeb,
+	ports.SourceMCP:     foundrymodel.FoundryQuestionOriginMCP,
+	ports.SourceGrantee: foundrymodel.FoundryQuestionOriginGrantee,
+}
 
 // AskFoundryQuestion queues a question of one of the ontology's loads; the
 // foundry-ask-worker answers it. Authz has checked the caller may read the
@@ -138,6 +149,7 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 	q := &foundrymodel.FoundryQuestion{
 		ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, LoadID: load.ID, VersionID: load.VersionID, Question: question,
 		Focus: focus, ValidAt: validAt, ClientToken: &token, MaxUSDMicros: s.deps.Cfg.Foundry.Ask.MaxMicros(),
+		Origin: questionOrigins[actor(ctx).Source],
 	}
 	q.ThreadID = q.ID
 	if thread := req.GetThreadId(); thread != "" {

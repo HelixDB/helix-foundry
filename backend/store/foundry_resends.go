@@ -356,7 +356,8 @@ AND NOT EXISTS (SELECT 1 FROM foundry_load_resends WHERE load_id=? AND document_
 // reads go to, and, when it was not, stops the fill the load it replaces
 // had under way (model.FoundryFillLoadReplaced), asks for a full pass of its
 // review cards and brings it the resolves its list lacks
-// (carryFoundryResolves): every path that makes a load current comes here (a
+// (carryFoundryResolves); a staged load becomes a user's (its origin user):
+// every path that makes a load current comes here (a
 // load job's end, SetCurrentFoundryLoad, an enrichment purge). The caller
 // holds the ontology's lock, and has locked the live job's row, if any,
 // before: a worker recording what became of a decision holds its job's row,
@@ -364,6 +365,11 @@ AND NOT EXISTS (SELECT 1 FROM foundry_load_resends WHERE load_id=? AND document_
 func (s *mysqlDB) makeFoundryLoadCurrent(ctx context.Context, o *model.FoundryOntology, loadID string) error {
 	was := o.CurrentLoadID
 	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_ontologies SET current_load_id=? WHERE id=?`, loadID, o.ID); err != nil {
+		return err
+	}
+	// A staged load made current is one a person loaded: no load staged and
+	// pending is ever current.
+	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET origin='user' WHERE id=? AND origin='staged'`, loadID); err != nil {
 		return err
 	}
 	o.CurrentLoadID = &loadID

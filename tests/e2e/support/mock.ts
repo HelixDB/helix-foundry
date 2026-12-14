@@ -491,8 +491,8 @@ export async function signIn(
 /**
  * Signs in as `email`, a user with no workspace yet, and creates `name` from
  * the picker: a new workspace, so on Foundry Free, with no data and no
- * ontology. It opens on its onboarding, Get started (Set up with your agent,
- * Set up here, and the sample company's link), which is all it offers
+ * ontology. It opens on its onboarding, Get started (Set up here, Set up
+ * with your agent, and the sample company's link), which is all it offers
  * besides Settings until it has an ontology (createFirstOntology).
  */
 export async function signInToNewWorkspace(

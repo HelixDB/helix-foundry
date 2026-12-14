@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -18,7 +17,6 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
-	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -66,7 +64,8 @@ var (
 )
 
 // ListFoundryReviews lists the reviews the ontology's current load holds,
-// read from its database as the caller, each with what settles it as
+// or a staged load's (load_id, reviewLoad), read from its database as the
+// caller, each with what settles it as
 // SettleFoundryReview would and the entities it concerns: a page at a time
 // (an offset into one load, at most 10,000 deep), or the reviews review_keys
 // names. A review a decision settled stays listed until a load writes the
@@ -101,17 +100,10 @@ func (s *Service) ListFoundryReviews(ctx context.Context, req *foundryv1.ListFou
 			return nil, status.Error(codes.InvalidArgument, "each review key is 1 to 256 bytes")
 		}
 	}
-	if o.CurrentLoadID == nil {
-		return nil, status.Error(codes.FailedPrecondition, "load the ontology before reading its reviews")
-	}
-	load, err := s.deps.DB.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID)
+	load, err := s.reviewLoad(ctx, o, req.GetLoadId())
 	switch {
-	case errors.Is(err, foundrystore.ErrNotFound):
-		return nil, status.Error(codes.NotFound, "load not found")
 	case err != nil:
-		return nil, status.Errorf(codes.Internal, "get load: %v", err)
-	case !load.Status.Servable():
-		return nil, status.Error(codes.FailedPrecondition, "the load is not ready")
+		return nil, err
 	case tokenLoad != "" && tokenLoad != load.ID:
 		return nil, status.Error(codes.FailedPrecondition, "another load became current since the first page: list the reviews again")
 	case s.deps.Graph == nil:

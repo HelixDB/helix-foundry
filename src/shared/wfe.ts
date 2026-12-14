@@ -3109,6 +3109,9 @@ export type GraphJob = {
   finishedAt?: string | null;
 };
 
+/** Why a load was written: see `FoundryLoad.origin`. */
+export type LoadOrigin = "user" | "refresh" | "staged";
+
 /** v1FoundryLoad: one write of a version, with its newest jobs. */
 export type FoundryLoad = {
   id: string;
@@ -3117,6 +3120,9 @@ export type FoundryLoad = {
   version?: string;
   status?: LoadStatus;
   current?: boolean;
+  // user, refresh when a changed table queued it, or staged: written beside
+  // the current load and not made current yet (it becomes user once it is).
+  origin?: LoadOrigin;
   createdAt?: string | null;
   finishedAt?: string | null;
   // Its newest jobs, newest first: at most 20.
@@ -3199,8 +3205,18 @@ export type FoundryLoadDocumentSet = {
  * v1WfeServiceCreateFoundryLoadBody: POST .../loads, for an agent draft whose
  * status is done. FAILED_PRECONDITION while a load or extract is live; a live
  * delete gives way. The same `clientToken` returns the same load.
+ *
+ * `staged`: written beside the current load and never made current by its
+ * end; :set-current promotes it, DELETE (or :cancel while it is written)
+ * discards it. FAILED_PRECONDITION without a current load, or while another
+ * staged load is writing, ready or partial. The same `clientToken` with
+ * `staged` set differently is INVALID_ARGUMENT while the load shows it.
  */
-export type CreateLoadRequest = { versionId: string; clientToken: string };
+export type CreateLoadRequest = {
+  versionId: string;
+  clientToken: string;
+  staged?: boolean;
+};
 
 /**
  * helixwfev1FoundryLoadResponse: create, get, :set-current (ready or partial
@@ -4065,7 +4081,10 @@ export type AgentActionDisplays = {
     current?: AgentVersionRef;
     removes?: DefinitionItem[];
   };
-  create_load: { ontology: AgentRef; version: AgentVersionRef };
+  // staged: written beside the current load, which keeps serving until
+  // this one is made current.
+  create_load: { ontology: AgentRef; version: AgentVersionRef; staged?: true };
+  delete_load: { ontology: AgentRef; load: AgentLoadRef };
   set_current_load: {
     ontology: AgentRef;
     load: AgentLoadRef;
@@ -5609,7 +5628,11 @@ export type ListReviewLabelsResponse = {
 // load by key. A card is open while no decision decides it and no spot
 // check drew it.
 
-/** GET .../foundry/review-summary: each current load's open cards to decide. */
+/**
+ * GET .../foundry/review-summary: each current load's open cards to decide,
+ * and each staged load's (writing, ready or partial; one being written is
+ * indexing).
+ */
 export type FoundryReviewSummary = {
   ontologyId: string;
   loadId: string;
@@ -5622,6 +5645,7 @@ export type FoundryReviewSummary = {
 // A restricted member gets none.
 export type GetFoundryReviewSummaryResponse = {
   ontologies?: FoundryReviewSummary[];
+  staged?: FoundryReviewSummary[];
 };
 export type FoundryReviewLane =
   | "FOUNDRY_REVIEW_LANE_UNSPECIFIED"

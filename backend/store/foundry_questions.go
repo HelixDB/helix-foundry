@@ -15,7 +15,7 @@ import (
 
 const foundryQuestionColumns = `id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, result, error,
        client_token, lease_owner, lease_until, attempts, next_attempt_at, max_usd_micros, reserved_micros, usd_micros,
-       input_tokens, output_tokens, last_seq, asked_by_user_id, created_at, started_at, finished_at,
+       input_tokens, output_tokens, last_seq, asked_by_user_id, origin, created_at, started_at, finished_at,
        (SELECT CONCAT(g.principal_kind, ' ', g.principal_id) FROM foundry_question_grantees g WHERE g.question_id = foundry_questions.id),
        (SELECT g.seen FROM foundry_question_grantees g WHERE g.question_id = foundry_questions.id),
        (SELECT JSON_ARRAYAGG(JSON_ARRAY(i.connector_id, i.item_key)) FROM foundry_question_source_items i
@@ -52,6 +52,9 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		return fmt.Errorf("foundry question %s has no question or cap", q.ID)
 	case limits.PerHour < 1 || limits.CapMicros <= 0 || q.Grantee != nil && (limits.GranteePerHour < 1 || limits.GranteeCapMicros <= 0):
 		return fmt.Errorf("foundry question limits must be positive")
+	}
+	if _, err := model.ParseFoundryQuestionOrigin(q.Origin.String()); err != nil {
+		return fmt.Errorf("foundry question %s: %w", q.ID, err)
 	}
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -109,10 +112,11 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 			}
 		}
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_questions
-  (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, client_token, max_usd_micros, asked_by_user_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+  (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, client_token, max_usd_micros, asked_by_user_id,
+   origin)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
 			q.ID, q.WorkspaceID, q.OntologyID, q.LoadID, q.VersionID, q.ThreadID, q.Question, nullJSON(q.Focus), nullDay(q.ValidAt),
-			q.ClientToken, q.MaxUSDMicros, q.AskedByUserID)
+			q.ClientToken, q.MaxUSDMicros, q.AskedByUserID, q.Origin.String())
 		if isDuplicateKey(err) {
 			return ErrConflict
 		}
@@ -129,6 +133,22 @@ VALUES (?, ?, ?, ?, ?)`, q.ID, q.OntologyID, q.Grantee.Kind.String(), q.Grantee.
 		}
 		return tx.addSourceItems(ctx, "foundry_question_source_items", "question_id", q.ID, q.SeenItems)
 	})
+}
+
+// SetFoundryQuestionOrigin marks the workspace's ontology's question id as
+// Founder's (model.FoundryQuestionOriginFounder) or an automation's
+// (model.FoundryQuestionOriginAutomation): the API stored the caller it saw,
+// which a Founder turn's ask reaches as (a person, an MCP agent or a
+// grantee), and Founder's worker marks its own as soon as the API has
+// stored it. Any other origin is refused: the API stores those. A question
+// the ontology doesn't have is ErrNotFound; marking one again changes
+// nothing.
+func (s *mysqlDB) SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, id string, origin model.FoundryQuestionOrigin) error {
+	if origin != model.FoundryQuestionOriginFounder && origin != model.FoundryQuestionOriginAutomation {
+		return fmt.Errorf("only Founder's questions are marked after they are asked, not %s", origin)
+	}
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET origin=? WHERE id=? AND ontology_id=? AND workspace_id=?`,
+		origin.String(), id, ontologyID, workspaceID)
 }
 
 // SetFoundryQuestionSeen records what the grantee that asked a question held of
@@ -606,13 +626,13 @@ func (s *mysqlDB) queryFoundryQuestions(ctx context.Context, query string, args 
 
 func scanFoundryQuestion(scanner rowScanner) (*model.FoundryQuestion, error) {
 	var q model.FoundryQuestion
-	var status string
+	var status, origin string
 	var focus, result, errText, clientToken, leaseOwner, askedBy, grantee, seen, seenItems sql.NullString
 	var validAt, leaseUntil, startedAt, finishedAt sql.NullTime
 	spend := &q.Spend
 	if err := scanner.Scan(&q.ID, &q.WorkspaceID, &q.OntologyID, &q.LoadID, &q.VersionID, &q.ThreadID, &q.Question, &focus, &validAt, &status,
 		&result, &errText, &clientToken, &leaseOwner, &leaseUntil, &q.Attempts, &q.NextAttemptAt, &q.MaxUSDMicros,
-		&q.ReservedMicros, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &q.LastSeq, &askedBy, &q.CreatedAt,
+		&q.ReservedMicros, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &q.LastSeq, &askedBy, &origin, &q.CreatedAt,
 		&startedAt, &finishedAt, &grantee, &seen, &seenItems,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -621,13 +641,16 @@ func scanFoundryQuestion(scanner rowScanner) (*model.FoundryQuestion, error) {
 		return nil, err
 	}
 	q.Status = model.FoundryQuestionStatus(status)
+	var err error
+	if q.Origin, err = model.ParseFoundryQuestionOrigin(origin); err != nil {
+		return nil, fmt.Errorf("foundry question %s: %w", q.ID, err)
+	}
 	if seen.Valid {
 		q.Seen = &access.Inputs{}
 		if err := json.Unmarshal([]byte(seen.String), q.Seen); err != nil {
 			return nil, fmt.Errorf("foundry question %s: read what it saw: %w", q.ID, err)
 		}
 	}
-	var err error
 	if q.SeenItems, err = parseSourceItems(seenItems); err != nil {
 		return nil, fmt.Errorf("foundry question %s: %w", q.ID, err)
 	}

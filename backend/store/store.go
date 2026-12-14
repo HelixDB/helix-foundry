@@ -165,7 +165,7 @@ type ReadStore interface {
 
 	// The review cards index (foundry_review_cards.go)
 	ListFoundryClaimDecisions(ctx context.Context, ontologyID string, docIDs []string) ([]*model.FoundryReviewDecision, error)
-	ListFoundryReviewSummaries(ctx context.Context, workspaceID string) ([]model.FoundryReviewSummary, error)
+	ListFoundryReviewSummaries(ctx context.Context, workspaceID string) (model.FoundryReviewSummaries, error)
 	FoundryReviewIndexing(ctx context.Context, loadID string) (bool, error)
 	ListFoundryReviewCards(ctx context.Context, ontologyID, loadID string, filter model.FoundryReviewCardFilter,
 		after *model.FoundryReviewCardCursor, limit int) ([]*model.FoundryReviewListedCard, error)
@@ -580,6 +580,7 @@ type Store interface {
 	ReleaseFoundryDirectoryTeams(ctx context.Context, workspaceID, directoryID string) error
 	LeaveOutFoundryTeamMembers(ctx context.Context, workspaceID, teamID string, userIDs []string) error
 	CreateFoundryQuestion(ctx context.Context, q *model.FoundryQuestion, limits model.FoundryQuestionLimits) error
+	SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, id string, origin model.FoundryQuestionOrigin) error
 	ClaimFoundryQuestion(ctx context.Context, workerID string, claim model.FoundryQuestionClaim) (*model.FoundryQuestion, error)
 	RenewFoundryQuestionLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error

@@ -9,6 +9,7 @@ import {
   DatabaseZap,
   FolderOpen,
   GitCompareArrows,
+  ListChecks,
   LoaderCircle,
   MoreHorizontal,
   RotateCcw,
@@ -99,6 +100,7 @@ import {
   loadSources,
   ruleEvaluationRefusal,
   scopeNames,
+  stagedLoad,
   loadSteps,
   loadVersion,
   lookingUp,
@@ -117,8 +119,12 @@ import {
   isLiveJob,
   ontologyQueries,
   setCurrentLoad,
+  setCurrentVersion,
   stopLoadEnrichment,
 } from "./queries";
+import { cardQueries, useStagedReviewSummary } from "../reviews/cards-api";
+import { ChangeList, useComparison } from "./version-changes";
+import { dropsDecisions } from "./version-changes-model";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type SourceInfo } from "./sources";
 import { useAccessCheck } from "../workspace/access-guard";
@@ -131,7 +137,11 @@ import { useAccessCheck } from "../workspace/access-guard";
 // feed. Each load writes a full copy of the version beside the others (every
 // node and edge carries its id), the newest that finishes becomes current,
 // and Foundry keeps five: the current one, one to switch back to and the
-// newest others.
+// newest others. A staged load (the dialog's Keep serving, or Stage a load
+// on a version that isn't current) is written beside the current load and
+// never made current by its end: its row says so and how long it has
+// waited, opens its review cards read only, and is made current or
+// discarded by a person; it is kept outside the five.
 
 // Live times tick every second; finished ones only need minutes.
 const tick = (live: boolean) => (live ? 1000 : 30_000);
@@ -236,8 +246,26 @@ export function LoadButton({
     [pending, setPending] = useState(false),
     [error, setError] = useState(""),
     // One per dialog: a retry after an unclear answer is the same load.
-    [token, setToken] = useState(() => (opened ? crypto.randomUUID() : ""));
-  if (!canManage(role) || !version.isCurrent || !bundle) return null;
+    [token, setToken] = useState(() => (opened ? crypto.randomUUID() : "")),
+    // Written beside the current load, which keeps serving until a person
+    // makes this one current.
+    [keepServing, setKeepServing] = useState(false),
+    // Once sent, the token is that choice's: a retry can't change it.
+    [sent, setSent] = useState(false);
+  const current = loads.data?.loads?.find((l) => l.current),
+    waitingStaged = stagedLoad(loads.data?.loads);
+  // A version that isn't current is only staged: beside the current load,
+  // while no other staged load waits.
+  const stageOnly = !version.isCurrent;
+  if (
+    !canManage(role) ||
+    !bundle ||
+    (stageOnly && (!current || !!waitingStaged))
+  )
+    return null;
+  const staged = stageOnly || (keepServing && !!current && !waitingStaged);
+  // A current load of this same version: its version would name either load.
+  const sameAsCurrent = current?.versionId === version.id;
   const evaluation = ruleEvaluationRefusal(version.definition);
   if (evaluation) return <p className="on-muted">{evaluation}</p>;
   const refusal = loadRefusal("agent_bundle", bundle.status);
@@ -293,10 +321,12 @@ export function LoadButton({
       }))
     )
       return setPending(false);
+    setSent(true);
     try {
       const { load } = await createLoad(id, o, {
         versionId: version.id,
         clientToken: token,
+        ...(staged ? { staged: true } : {}),
       });
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       setOpen(false);
@@ -325,20 +355,23 @@ export function LoadButton({
           icon={DatabaseZap}
           onClick={() => {
             setToken(crypto.randomUUID());
+            setSent(false);
             setError("");
             setOpen(true);
           }}
         >
-          {label}
+          {stageOnly ? "Stage a load" : label}
         </Button>
       )}
       {open && (
         <Dialog
-          title={`Load version ${version.version} into ${ontology.databaseName || "the database"}?`}
+          title={`${staged ? "Stage" : "Load"} version ${version.version} into ${ontology.databaseName || "the database"}?`}
           description={
-            loadedBefore
-              ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted in the background.`
-              : "Foundry writes the ontology’s entities and facts into its database, beside anything already there. The Explorer reads them from it."
+            staged && current
+              ? `Foundry writes this version into its database beside the current load${sameAsCurrent ? " (a load of this version too)," : `, ${loadVersion(current)},`} which keeps serving reads. Once it finishes, explore it and read its review cards, then make it current or discard it.`
+              : loadedBefore
+                ? `Foundry writes a new copy of the ontology’s entities and facts into its database, beside the earlier loads, and makes it current once it finishes. Foundry keeps ${RETAINED}: the current one, one to switch back to and the newest others; older ones are deleted in the background.`
+                : "Foundry writes the ontology’s entities and facts into its database, beside anything already there. The Explorer reads them from it."
           }
           onClose={() => setOpen(false)}
           size="md"
@@ -351,7 +384,7 @@ export function LoadButton({
                 disabled={missing.length > 0}
                 onClick={() => void start()}
               >
-                Load
+                {staged ? "Stage" : "Load"}
               </Button>
             </>
           }
@@ -417,6 +450,28 @@ export function LoadButton({
               </li>
             )}
           </ul>
+          {current && !stageOnly && (
+            <label className="checkbox on-load-stage">
+              <input
+                type="checkbox"
+                checked={staged}
+                disabled={!!waitingStaged || sent}
+                onChange={(e) => setKeepServing(e.target.checked)}
+              />
+              <span>
+                Keep serving{" "}
+                {sameAsCurrent ? "the current load" : loadVersion(current)}{" "}
+                until I make this one current
+                {waitingStaged && (
+                  <span className="on-muted">
+                    {" "}
+                    ({loadVersion(waitingStaged)} is staged already: make it
+                    current or discard it first)
+                  </span>
+                )}
+              </span>
+            </label>
+          )}
           {missing.length > 0 && (
             <p role="alert" className="hf-form-error">
               {andList(missing.map((f) => f.name || "A deleted file"))}, which
@@ -457,8 +512,54 @@ export function LiveLoad() {
       void qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     }
   }, [live?.job.id, live?.job.status]);
-  if (!live) return null;
+  if (!live) {
+    // A staged load that finished waits for a person: its cards to read,
+    // then Make current or Discard on the Loads list.
+    const staged = stagedLoad(loads.data?.loads),
+      current = loads.data?.loads?.find((l) => l.current);
+    if (!staged || (staged.status !== "ready" && staged.status !== "partial"))
+      return null;
+    return (
+      <Callout
+        icon={ListChecks}
+        title={`${current?.versionId === staged.versionId ? `A new load of ${loadVersion(staged)}` : loadVersion(staged)} is staged, ready to review`}
+        text={
+          <>
+            {current && current.versionId !== staged.versionId
+              ? `${loadVersion(current)}, the current load, keeps serving.`
+              : "The current load keeps serving."}{" "}
+            {canManage(role) ? (
+              <>
+                Explore it and read its review cards, then make it current or
+                discard it from <Link to={paths.loads(o)}>Data loads</Link>.
+              </>
+            ) : (
+              "Explore it and read its review cards; an owner or admin makes it current or discards it."
+            )}
+          </>
+        }
+        action={
+          <span className="on-card-actions">
+            <ButtonLink
+              size="sm"
+              variant="ghost"
+              to={withLoad(paths.explore(o), staged.id)}
+            >
+              Explore
+            </ButtonLink>
+            <ButtonLink
+              size="sm"
+              to={`${paths.review(o)}?load=${encodeURIComponent(staged.id)}`}
+            >
+              Review cards
+            </ButtonLink>
+          </span>
+        }
+      />
+    );
+  }
   const { job } = live;
+  const stagedNow = live.load.origin === "staged" && job.kind === "load";
   // Owners and admins may stop a load being written; the current one serves.
   const cancel =
     canManage(role) && job.kind === "load" && loadActions(live.load).cancel;
@@ -466,7 +567,7 @@ export function LiveLoad() {
     <span className="on-card-actions">
       {cancel && (
         <Button size="sm" variant="ghost" onClick={() => setCancelling(true)}>
-          Cancel load
+          {stagedNow ? "Discard" : "Cancel load"}
         </Button>
       )}
       <ButtonLink size="sm" to={paths.load(o, live.load.id)}>
@@ -526,12 +627,16 @@ export function LiveLoad() {
                   ? "New documents are queued for reading"
                   : job.kind === "resend"
                     ? "Decisions are queued for this load"
-                    : "A load is queued"
+                    : stagedNow
+                      ? `Staging ${loadVersion(live.load)} is queued`
+                      : "A load is queued"
                 : job.kind === "extract"
                   ? `Reading new documents into ${loadVersion(live.load)}`
                   : job.kind === "resend"
                     ? `Applying decisions to ${loadVersion(live.load)}`
-                    : `Loading the database: ${phaseLabel(job).toLowerCase()}`
+                    : stagedNow
+                      ? `Staging ${loadVersion(live.load)}: ${phaseLabel(job).toLowerCase()}`
+                      : `Loading the database: ${phaseLabel(job).toLowerCase()}`
       }
       text={
         paused
@@ -542,7 +647,9 @@ export function LiveLoad() {
               ? `Helix builds the database’s indexes before it writes. ${work} carries on by itself once they’re ready.`
               : job.kind === "resend"
                 ? "Approved claims are written from their documents’ saved readings, and chosen values are sent, at no model cost."
-                : "What it writes shows in the Explorer as it goes."
+                : stagedNow
+                  ? "It is written beside the current load, which keeps serving until you make this one current."
+                  : "What it writes shows in the Explorer as it goes."
       }
       action={actions}
     >
@@ -576,9 +683,13 @@ function CancelLoadDialog({
     [error, setError] = useState("");
   return (
     <ConfirmDialog
-      title={`Cancel ${loadVersion(load)} from ${formatDate(load.createdAt, false)}?`}
-      description={`Foundry stops this load and deletes the partial data it wrote from the database, in the background. ${current ? `${loadVersion(current)}, the current load, keeps serving reads.` : "No load is current yet, so there is nothing to read until the next load."} The schema version stays as it is.`}
-      confirmLabel="Cancel load"
+      title={
+        load.origin === "staged"
+          ? `Discard the staged ${loadVersion(load)}?`
+          : `Cancel ${loadVersion(load)} from ${formatDate(load.createdAt, false)}?`
+      }
+      description={`Foundry stops this load and deletes the partial data it wrote from the database, in the background. ${!current ? "No load is current yet, so there is nothing to read until the next load." : current.versionId === load.versionId ? "The current load keeps serving reads." : `${loadVersion(current)}, the current load, keeps serving reads.`} The schema version stays as it is.`}
+      confirmLabel={load.origin === "staged" ? "Discard load" : "Cancel load"}
       cancelLabel="Keep loading"
       tone="danger"
       pending={busy}
@@ -587,7 +698,9 @@ function CancelLoadDialog({
         setError("");
         try {
           await cancelLoad(id, o, load.id);
-          notify(`Cancelled ${loadVersion(load)}`);
+          notify(
+            `${load.origin === "staged" ? "Discarded" : "Cancelled"} ${loadVersion(load)}`,
+          );
           await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
           onClose();
         } catch (e) {
@@ -751,6 +864,164 @@ function jobsText(
 }
 
 /** Kept, or on its way out: what retention says of a load. */
+/**
+ * Make current for the staged load, from the Loads list or its Review page:
+ * the access check, then the load; then, ticked while the load's version
+ * isn't current, its version, checked as the version page's Make current
+ * checks one (`useComparison`): what it lacks of the current version, and
+ * whether making it current deletes review decisions about them
+ * (`dropsDecisions`), held until that is known. A load made current stays
+ * so if the version's change then fails: the dialog closes saying so.
+ */
+export function PromoteStagedDialog({
+  load,
+  onClose,
+}: {
+  load: FoundryLoad;
+  onClose: () => void;
+}) {
+  const { id, notify } = useWorkspace(),
+    { id: o, ontology } = useOntology(),
+    qc = useQueryClient();
+  const loads = useQuery(ontologyQueries.loads(id, o)),
+    currentLoad = loads.data?.loads?.find((l) => l.current);
+  const versionId = load.versionId || "",
+    currentVersionId = ontology.currentVersionId || "",
+    otherVersion = !!versionId && versionId !== currentVersionId;
+  const [withVersion, setWithVersion] = useState(otherVersion),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const access = useAccessCheck();
+  // The load's version whole (the comparison reads the same query), for
+  // its format and number.
+  const version = useQuery({
+    ...ontologyQueries.version(id, o, versionId),
+    enabled: otherVersion,
+  }).data?.version;
+  const comparison = useComparison(
+    version ?? ({ id: versionId } as OntologyVersion),
+    currentVersionId,
+    otherVersion && withVersion,
+  );
+  const removed =
+    comparison.state === "ready" ? comparison.changes.removed : [];
+  const v = loadVersion(load);
+  const run = async () => {
+    setBusy(true);
+    setError("");
+    if (
+      !(await access.check({
+        loadVersion: { ontologyId: o, versionId },
+      }))
+    ) {
+      setBusy(false);
+      return;
+    }
+    try {
+      await setCurrentLoad(id, o, load.id, true);
+    } catch (e) {
+      setError(sentence((e as Error).message));
+      setBusy(false);
+      return;
+    }
+    void qc.invalidateQueries({ queryKey: cardQueries.summary(id).queryKey });
+    if (withVersion && otherVersion) {
+      try {
+        await setCurrentVersion(id, o, {
+          versionId,
+          expectedCurrentVersionId: currentVersionId,
+        });
+        notify(`${v} is the current load and version`);
+      } catch (e) {
+        notify(
+          `${v} is the current load, but its version couldn’t be made current: ${sentence((e as Error).message)} Make it current from the version’s page.`,
+          true,
+        );
+      }
+    } else notify(`${v} is the current load`);
+    await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
+    setBusy(false);
+    onClose();
+  };
+  return (
+    <>
+      <ConfirmDialog
+        title={`Make the staged ${v} current?`}
+        description={`The Explorer, Records, Founder and review cards read it from then on${currentLoad ? `, and ${loadVersion(currentLoad)} stays as the load to switch back to` : ""}. Nothing is written or deleted.`}
+        // Unchecked, or lacking what the current version defines, it says
+        // so in the danger tone.
+        confirmLabel={
+          comparison.state === "failed"
+            ? "Make current without checking"
+            : removed.length
+              ? `Make current without ${removed.length === 1 ? "it" : "them"}`
+              : "Make current"
+        }
+        tone={
+          comparison.state === "failed" || removed.length ? "danger" : "default"
+        }
+        pending={busy || comparison.state === "loading"}
+        onConfirm={run}
+        onCancel={onClose}
+      >
+        {otherVersion && (
+          <label className="checkbox on-load-stage">
+            <input
+              type="checkbox"
+              checked={withVersion}
+              onChange={(e) => setWithVersion(e.target.checked)}
+            />
+            <span>
+              Also make {v} the current version, so new loads write it
+            </span>
+          </label>
+        )}
+        {comparison.state === "loading" && (
+          <p className="on-muted" role="status">
+            Checking what it changes from the current version…
+          </p>
+        )}
+        {comparison.state === "failed" && (
+          <p className="on-muted" role="status">
+            Couldn’t read the versions to check what {v} lacks of the current
+            one, which new loads would stop writing.{" "}
+            <button
+              type="button"
+              className="on-link"
+              onClick={comparison.retry}
+            >
+              Check again
+            </button>
+          </p>
+        )}
+        {removed.length > 0 && (
+          <>
+            <p>
+              {v} lacks{" "}
+              {removed.length === 1
+                ? "one thing"
+                : `${formatNumber(removed.length)} things`}{" "}
+              the current version defines, which new loads stop writing.{" "}
+              {version && dropsDecisions(versionFormat(version), removed)
+                ? "Review decisions about the types and properties it lacks are deleted, and making the current version current again doesn’t bring them back."
+                : "You can switch back at any time."}
+            </p>
+            <div className="on-changes-removed">
+              <ChangeList items={removed} removed />
+            </div>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="hf-form-error">
+            {error}
+          </p>
+        )}
+      </ConfirmDialog>
+      {access.dialog}
+    </>
+  );
+}
+
 const retentionText = (l: FoundryLoad) =>
   l.status === "deleting"
     ? "Deleting"
@@ -761,7 +1032,8 @@ const retentionText = (l: FoundryLoad) =>
 type Pending =
   | { kind: "delete"; load: FoundryLoad }
   | { kind: "retry"; load: FoundryLoad }
-  | { kind: "cancel"; load: FoundryLoad };
+  | { kind: "cancel"; load: FoundryLoad }
+  | { kind: "promote"; load: FoundryLoad };
 
 export function LoadsSection() {
   const { id, role, notify } = useWorkspace(),
@@ -782,7 +1054,9 @@ export function LoadsSection() {
   const [pending, setPending] = useState<Pending | null>(null),
     [busy, setBusy] = useState(""),
     [error, setError] = useState("");
-  const currentLoad = rows.find((l) => l.current);
+  const currentLoad = rows.find((l) => l.current),
+    staged = stagedLoad(rows),
+    stagedOpen = useStagedReviewSummary().get(o);
   const manage = canManage(role);
   const access = useAccessCheck();
   const act = async (
@@ -845,7 +1119,8 @@ export function LoadsSection() {
                 {
                   key: "version",
                   label: "Version",
-                  width: 150,
+                  // Room for a staged load's badge, open cards and age.
+                  width: staged ? 330 : 150,
                   sortValue: (l) => Number(loadVersion(l).slice(1)) || 0,
                   render: (l) => (
                     <span className="on-load-version">
@@ -862,6 +1137,22 @@ export function LoadsSection() {
                           label="Current"
                           size="sm"
                         />
+                      )}
+                      {l.id === staged?.id && (
+                        <StatusBadge status="review" label="Staged" size="sm" />
+                      )}
+                      {l.id === staged?.id && (
+                        <span
+                          className="on-muted on-load-staged"
+                          title={`Staged ${formatDate(l.createdAt)}`}
+                        >
+                          {stagedOpen?.loadId === l.id &&
+                          !stagedOpen.indexing &&
+                          stagedOpen.open !== undefined
+                            ? `${formatNumber(stagedOpen.open)}${stagedOpen.more ? "+" : ""} to review · `
+                            : ""}
+                          staged {formatRelative(l.createdAt || "", now)}
+                        </span>
                       )}
                     </span>
                   ),
@@ -966,7 +1257,13 @@ export function LoadsSection() {
                       setCurrent = manage && can.setCurrent,
                       remove = manage && can.remove,
                       retry = manage && can.retryDelete,
-                      cancel = manage && can.cancel;
+                      cancel = manage && can.cancel,
+                      // A staged load waiting: its cards are read only,
+                      // and Delete discards it.
+                      isStaged = l.id === staged?.id,
+                      review =
+                        isStaged &&
+                        (l.status === "ready" || l.status === "partial");
                     // Their clicks and keys (Enter opens the row) stay theirs.
                     const stop = (e: { stopPropagation: () => void }) =>
                       e.stopPropagation();
@@ -982,6 +1279,7 @@ export function LoadsSection() {
                           </ButtonLink>
                         )}
                         {(compare ||
+                          review ||
                           setCurrent ||
                           remove ||
                           retry ||
@@ -1010,7 +1308,26 @@ export function LoadsSection() {
                                 Compare with current
                               </MenuItem>
                             )}
-                            {setCurrent && (
+                            {review && (
+                              <MenuItem
+                                icon={ListChecks}
+                                to={`${paths.review(o)}?load=${encodeURIComponent(l.id)}`}
+                              >
+                                Review cards
+                              </MenuItem>
+                            )}
+                            {setCurrent && isStaged && (
+                              <MenuItem
+                                icon={CircleCheck}
+                                disabled={busy === l.id}
+                                onSelect={() =>
+                                  setPending({ kind: "promote", load: l })
+                                }
+                              >
+                                Make current
+                              </MenuItem>
+                            )}
+                            {setCurrent && !isStaged && (
                               <MenuItem
                                 icon={CircleCheck}
                                 disabled={busy === l.id}
@@ -1044,7 +1361,7 @@ export function LoadsSection() {
                                   setPending({ kind: "cancel", load: l });
                                 }}
                               >
-                                Cancel load
+                                {isStaged ? "Discard" : "Cancel load"}
                               </MenuItem>
                             )}
                             {remove && (
@@ -1056,7 +1373,7 @@ export function LoadsSection() {
                                   setPending({ kind: "delete", load: l });
                                 }}
                               >
-                                Delete
+                                {isStaged ? "Discard" : "Delete"}
                               </MenuItem>
                             )}
                             {retry && (
@@ -1092,11 +1409,27 @@ export function LoadsSection() {
           onClose={() => setPending(null)}
         />
       )}
+      {pending?.kind === "promote" && (
+        <PromoteStagedDialog
+          load={pending.load}
+          onClose={() => setPending(null)}
+        />
+      )}
       {pending?.kind === "delete" && (
         <ConfirmDialog
-          title={`Delete ${loadVersion(pending.load)} from ${formatDate(pending.load.createdAt, false)}?`}
-          description="Foundry deletes everything this load wrote from the database, in the background. Edges you added to this load’s nodes are deleted with them. Your own data and the other loads stay."
-          confirmLabel="Delete load"
+          title={
+            pending.load.id === staged?.id
+              ? `Discard the staged ${loadVersion(pending.load)}?`
+              : `Delete ${loadVersion(pending.load)} from ${formatDate(pending.load.createdAt, false)}?`
+          }
+          description={
+            pending.load.id === staged?.id
+              ? `Foundry deletes everything this staged load wrote from the database, in the background.${!currentLoad ? "" : currentLoad.versionId === pending.load.versionId ? " The current load keeps serving." : ` ${loadVersion(currentLoad)}, the current load, keeps serving.`} The schema version stays as it is.`
+              : "Foundry deletes everything this load wrote from the database, in the background. Edges you added to this load’s nodes are deleted with them. Your own data and the other loads stay."
+          }
+          confirmLabel={
+            pending.load.id === staged?.id ? "Discard load" : "Delete load"
+          }
           tone="danger"
           pending={busy === pending.load.id}
           onConfirm={() =>

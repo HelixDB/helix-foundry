@@ -16,7 +16,7 @@ import {
   type AgentStep,
 } from "@/web/areas/agent/model";
 
-// Founder's cards (src/web/areas/agent/model.ts): each of the 27
+// Founder's cards (src/web/areas/agent/model.ts): each of the 28
 // operations' displays as the backend's display.go writes them (its
 // display_test.go's), read without trust, worded by its card, and where a
 // ran one opens; a connect step's form; a call a limit kept from running.
@@ -149,6 +149,29 @@ const DISPLAYS: [string, string, unknown][] = [
     },
   ],
   ["a load", "create_load", { ontology: ONT, version: { id: "gone" } }],
+  [
+    "a staged load",
+    "create_load",
+    { ontology: ONT, version: { id: "ver3", number: 3 }, staged: true },
+  ],
+  [
+    "a load deleted",
+    "delete_load",
+    {
+      ontology: ONT,
+      load: {
+        id: "load3",
+        version: { id: "ver3", number: 3 },
+        status: "ready",
+        created_at: "2026-11-01T09:00:00Z",
+      },
+    },
+  ],
+  [
+    "a load of no version deleted",
+    "delete_load",
+    { ontology: ONT, load: { id: "load3", version: { id: "" } } },
+  ],
   [
     "a load made current",
     "set_current_load",
@@ -858,6 +881,19 @@ describe("cardView", () => {
         "Sales graph",
       ],
       ["a load", "Load a version of “Sales graph”", "Load", "Sales graph"],
+      ["a staged load", "Stage v3 of “Sales graph”", "Stage", "Sales graph"],
+      [
+        "a load deleted",
+        "Delete the v3 load of “Sales graph”",
+        "Delete",
+        "Sales graph",
+      ],
+      [
+        "a load of no version deleted",
+        "Delete a load of “Sales graph”",
+        "Delete",
+        "Sales graph",
+      ],
       [
         "a load made current",
         "Make the v2 load current for “Sales graph”",
@@ -1532,6 +1568,11 @@ describe("resultLink", () => {
       "a load made current",
       ran("set_current_load", d("a load made current"), { id: "load5" }),
       { to: "/ontology/ont1/loads/load5", label: "Open the load" },
+    ],
+    [
+      "a load deleted",
+      ran("delete_load", d("a load deleted"), { id: "load3" }),
+      { to: "/ontology/ont1#loads", label: "Open the loads" },
     ],
     [
       "the sample",
