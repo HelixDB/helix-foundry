@@ -499,6 +499,47 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  meta_ads: () => (
+    <ol>
+      <li>
+        Your business portfolio needs an app of type Business that it owns, with
+        the <strong>Marketing API</strong> product added (
+        <External href="https://developers.facebook.com/docs/marketing-api/system-users/overview">
+          Meta’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        In{" "}
+        <External href="https://business.facebook.com/settings/system-users">
+          Business settings
+        </External>
+        , open <strong>Users › System users</strong>, click <strong>Add</strong>
+        , name it “Helix Foundry” and give it the <strong>Employee</strong>{" "}
+        role.
+      </li>
+      <li>
+        Click <strong>Assign assets</strong>, choose{" "}
+        <strong>Ad accounts</strong>, pick the accounts to sync and give each{" "}
+        <strong>View performance</strong> (Full control works too).
+      </li>
+      <li>
+        Click <strong>Generate new token</strong>, pick your app, set the expiry
+        to <strong>Never</strong>, and give it only <code>ads_read</code>. Copy
+        the token and paste it below: Meta shows it only once.
+      </li>
+      <li>
+        Foundry only reads: each ad account, its campaigns, ad sets, ads and
+        creatives, and each ad’s daily results (spend, impressions, clicks,
+        reach and purchases, also by age and gender, country and placement, and
+        every action by type), archived and deleted ads included, as Ads Manager
+        shows them under each ad set’s attribution setting. Every sync reads the
+        last 30 days again, since Meta revises them for 28 days. Meta serves
+        only the last 37 months; Foundry keeps the days it has read after that.
+        Remove the system user, or its token, to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   attio: () => (
     <ol>
       <li>

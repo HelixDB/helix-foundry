@@ -234,6 +234,7 @@ test("data: each connector's form", async ({ page }) => {
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
     "Power BI": "powerbi",
+    "Meta Ads": "meta_ads",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -245,6 +246,7 @@ test("data: each connector's form", async ({ page }) => {
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
     ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
     ["Shopify", { Store: "acme.myshopify.com", "Client ID": "DocsExampleId" }],
+    ["Meta Ads", { "System user access token": "DocsExampleMetaToken" }],
     [
       "Atlassian",
       {

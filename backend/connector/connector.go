@@ -462,6 +462,8 @@ type Endpoints struct {
 	// tests give one without it, which every store's requests reach.
 	Shopify string
 	Klaviyo string
+	// Meta is the Graph API's root, which the Marketing API is part of.
+	Meta string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -490,6 +492,7 @@ func DefaultEndpoints() Endpoints {
 		MicrosoftLogin: "https://login.microsoftonline.com",
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
 		Fabric:         "https://api.fabric.microsoft.com/v1",
+		Meta:           "https://graph.facebook.com",
 	}
 }
 
@@ -557,6 +560,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// files, go through guard.
 		newShopifyKind(endpoints.Shopify, guard),
 		&klaviyoKind{base: endpoints.Klaviyo, http: saas},
+		&metaAdsKind{base: endpoints.Meta, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

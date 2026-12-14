@@ -60,8 +60,8 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo
-  // or events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
+  // meta_ads or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -787,6 +787,27 @@ message KlaviyoConnectorConfig {
   bool predictive_analytics = 6;
 }
 
+// MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts
+// through the Marketing API with a system user's access token: the
+// accounts, their campaigns, ad sets, ads and the ads' creatives, and daily
+// ad-level insights from history_start on (archived and deleted ads
+// included), also by age and gender, by country and by placement, and the
+// ads' actions by type. Values follow each ad set's attribution setting, as
+// Ads Manager shows them. Every sync reads the last 30 days of insights
+// again: Meta updates them for 28 days.
+message MetaAdsConnectorConfig {
+  // System user access token with the ads_read permission, made in Business
+  // settings › Users › System users with expiry Never; write-only.
+  string api_key = 1;
+  // Ad account ids, as act_<digits> or <digits>; empty reads every ad
+  // account the system user is assigned.
+  repeated string ad_account_ids = 2;
+  // First day of insights to keep, YYYY-MM-DD; empty is two years before
+  // the connector was made. Meta serves only the last 37 months: earlier
+  // days are never read, and days that age past them are kept as read.
+  string history_start = 3;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -825,6 +846,7 @@ message ConnectorConfig {
     ConvexConnectorConfig convex = 34;
     ShopifyConnectorConfig shopify = 35;
     KlaviyoConnectorConfig klaviyo = 36;
+    MetaAdsConnectorConfig meta_ads = 37;
   }
 }
 

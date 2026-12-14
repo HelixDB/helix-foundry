@@ -796,6 +796,14 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("metaAds" in settings)
+    return {
+      metaAds: {
+        apiKey: "",
+        adAccountIds: settings.metaAds.adAccountIds || [],
+        historyStart: settings.metaAds.historyStart || "",
+      },
+    };
   if ("powerbi" in settings)
     return {
       powerbi: {

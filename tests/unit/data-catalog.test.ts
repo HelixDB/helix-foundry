@@ -65,6 +65,7 @@ describe("categories", () => {
       "hubspot",
       "shopify",
       "klaviyo",
+      "meta_ads",
       "events",
       "nope",
     ])
@@ -134,6 +135,7 @@ describe("the catalog", () => {
       "hubspot",
       "shopify",
       "klaviyo",
+      "meta_ads",
       "events",
     ]);
   });
@@ -297,6 +299,7 @@ describe("the kinds a workspace may add", () => {
     expect(found("crm")).toEqual(["salesforce", "attio", "hubspot"]);
     expect(found("payouts")).toEqual(["shopify"]);
     expect(found("sms marketing")).toEqual(["klaviyo"]);
+    expect(found("instagram")).toEqual(["meta_ads"]);
     expect(
       addableKinds(every, { gateway: true, term: "aurora" }).map(catalogSlug),
     ).toEqual(["rds"]);

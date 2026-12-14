@@ -624,7 +624,8 @@ export type ConnectorKindName =
   | "sap_hana"
   | "convex"
   | "shopify"
-  | "klaviyo";
+  | "klaviyo"
+  | "meta_ads";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -1111,6 +1112,26 @@ export type KlaviyoConnectorConfig = {
   // Read profiles with Klaviyo's predictive analytics.
   predictiveAnalytics?: boolean;
 };
+/**
+ * v1MetaAdsConnectorConfig: Meta (Facebook and Instagram) ad accounts read
+ * through the Marketing API with a system user's access token: the
+ * accounts, campaigns, ad sets, ads and creatives, and daily ad-level
+ * insights from historyStart on (archived and deleted ads included), also
+ * by age and gender, country and placement, and the ads' actions by type.
+ * Values follow each ad set's attribution setting; every sync reads the
+ * last 30 days again.
+ */
+export type MetaAdsConnectorConfig = {
+  // Write-only: a system user access token with ads_read.
+  apiKey?: string;
+  // Ad account ids, act_<digits> or <digits>; come back as digits, sorted.
+  // Empty reads every ad account the system user is assigned.
+  adAccountIds?: string[];
+  // First day of insights to keep, YYYY-MM-DD; empty is two years before
+  // the connector was made. Meta serves only the last 37 months: earlier
+  // days are never read, and days that age past them are kept as read.
+  historyStart?: string;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -1266,7 +1287,8 @@ export type ConnectorConfig =
   | { sapHana: SapHanaConnectorConfig }
   | { convex: ConvexConnectorConfig }
   | { shopify: ShopifyConnectorConfig }
-  | { klaviyo: KlaviyoConnectorConfig };
+  | { klaviyo: KlaviyoConnectorConfig }
+  | { metaAds: MetaAdsConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
