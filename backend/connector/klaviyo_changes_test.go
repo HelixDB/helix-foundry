@@ -127,7 +127,7 @@ func TestKlaviyoChanges(t *testing.T) {
 		f.seed()
 		day := time.Now().UTC().AddDate(0, 0, -5).Format(time.DateOnly)
 		f.reports["/api/metric-aggregates"] = func(attributes map[string]any) any {
-			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": []string{day + "T00:00:00-05:00"},
+			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": []string{day + "T05:00:00+00:00"},
 				"data": []any{map[string]any{"measurements": map[string]any{"count": []any{1.0}, "sum_value": []any{10.0}, "unique": []any{1.0}}}}}}}
 		}
 		f.reports["/api/flow-series-reports"] = func(map[string]any) any {

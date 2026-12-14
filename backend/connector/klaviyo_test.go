@@ -701,34 +701,43 @@ func TestKlaviyoSync(t *testing.T) {
 			}
 		}
 	})
-	t.Run("metric aggregates by day in the account's time zone, days with nothing left out", func(t *testing.T) {
-		f := newKlaviyoFake(t)
-		f.seed()
-		f.reports["/api/metric-aggregates"] = func(attributes map[string]any) any {
-			filters := attributes["filter"].([]any)
-			start := strings.TrimSuffix(strings.TrimPrefix(filters[0].(string), "greater-or-equal(datetime,"), ")")
-			var dates []string
-			var counts []any
-			for day, _ := time.Parse("2006-01-02T15:04:05", start); len(dates) < 3; day = day.AddDate(0, 0, 1) {
-				dates = append(dates, day.Format("2006-01-02T15:04:05-05:00"))
-				counts = append(counts, map[bool]any{true: 2.0, false: 0.0}[attributes["metric_id"] == "MSHOP" && len(dates) == 2])
+	// Klaviyo names each day of an aggregate by its midnight in the zone
+	// asked for, as a UTC time: east of UTC, the day before's date.
+	for _, zone := range []string{"America/New_York", "Asia/Tokyo"} {
+		t.Run("metric aggregates by day in the account's time zone, days with nothing left out, in "+zone, func(t *testing.T) {
+			f := newKlaviyoFake(t)
+			f.seed()
+			f.listings["/api/accounts"][0].Attributes["timezone"] = zone
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": dates,
-				"data": []any{map[string]any{"dimensions": []any{}, "measurements": map[string]any{"count": counts, "sum_value": counts, "unique": counts}}}}}}
-		}
-		rows, err := klaviyoSync(t, f, settings, "metric_daily")
-		if err != nil {
-			t.Fatal(err)
-		}
-		posts := f.posts["/api/metric-aggregates"]
-		if len(rows) != 2 || rows[0]["metric_id"] != "MSHOP" || rows[0]["date"] != "2025-01-02" || rows[0]["count"] != 2.0 || len(posts) != 6 {
-			t.Fatalf("rows = %v, posts = %d", rows, len(posts))
-		}
-		if posts[0]["timezone"] != "America/New_York" || posts[0]["interval"] != "day" ||
-			fmt.Sprint(posts[0]["filter"]) != "[greater-or-equal(datetime,2025-01-01T00:00:00) less-than(datetime,2026-01-01T00:00:00)]" {
-			t.Fatalf("first post = %v", posts[0])
-		}
-	})
+			f.reports["/api/metric-aggregates"] = func(attributes map[string]any) any {
+				filters := attributes["filter"].([]any)
+				start := strings.TrimSuffix(strings.TrimPrefix(filters[0].(string), "greater-or-equal(datetime,"), ")")
+				var dates []string
+				var counts []any
+				for day, _ := time.ParseInLocation("2006-01-02T15:04:05", start, loc); len(dates) < 3; day = day.AddDate(0, 0, 1) {
+					dates = append(dates, day.UTC().Format("2006-01-02T15:04:05+00:00"))
+					counts = append(counts, map[bool]any{true: 2.0, false: 0.0}[attributes["metric_id"] == "MSHOP" && len(dates) == 2])
+				}
+				return map[string]any{"data": map[string]any{"attributes": map[string]any{"dates": dates,
+					"data": []any{map[string]any{"dimensions": []any{}, "measurements": map[string]any{"count": counts, "sum_value": counts, "unique": counts}}}}}}
+			}
+			rows, err := klaviyoSync(t, f, settings, "metric_daily")
+			if err != nil {
+				t.Fatal(err)
+			}
+			posts := f.posts["/api/metric-aggregates"]
+			if len(rows) != 2 || rows[0]["metric_id"] != "MSHOP" || rows[0]["date"] != "2025-01-02" || rows[0]["count"] != 2.0 || len(posts) != 6 {
+				t.Fatalf("rows = %v, posts = %d", rows, len(posts))
+			}
+			if posts[0]["timezone"] != zone || posts[0]["interval"] != "day" ||
+				fmt.Sprint(posts[0]["filter"]) != "[greater-or-equal(datetime,2025-01-01T00:00:00) less-than(datetime,2026-01-01T00:00:00)]" {
+				t.Fatalf("first post = %v", posts[0])
+			}
+		})
+	}
 	t.Run("campaign statistics by message, a report a batch of sends", func(t *testing.T) {
 		f := newKlaviyoFake(t)
 		f.seed()

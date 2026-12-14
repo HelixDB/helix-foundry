@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata" // the accounts' time zones, wherever Helix runs
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
@@ -996,6 +997,12 @@ func (r klaviyoRead) metricDaily(ctx context.Context, from time.Time) error {
 	if err != nil {
 		return err
 	}
+	// Klaviyo names each day by its midnight in the zone asked for, as a
+	// UTC time (London's 1 September is 2026-08-31T23:00:00+00:00).
+	zone, err := time.LoadLocation(cmp.Or(acct.Timezone, "UTC"))
+	if err != nil {
+		zone = time.UTC
+	}
 	first, end := r.days(from)
 	for _, metric := range metrics {
 		for day := first; day.Before(end); day = day.AddDate(0, 0, klaviyoAggregateDays) {
@@ -1018,7 +1025,11 @@ func (r klaviyoRead) metricDaily(ctx context.Context, from time.Time) error {
 			}
 			for _, group := range out.Data.Attributes.Data {
 				for i, at := range out.Data.Attributes.Dates {
-					date, ok := klaviyoDate(at, day, last)
+					midnight, err := time.Parse(time.RFC3339, at)
+					if err != nil {
+						continue
+					}
+					date, ok := klaviyoDate(midnight.In(zone).Format(time.DateOnly), day, last)
 					if !ok {
 						continue
 					}
@@ -1045,7 +1056,8 @@ func klaviyoEarlier(a, b time.Time) time.Time {
 }
 
 // klaviyoDate is the day a report names at, YYYY-MM-DD in the account's
-// time zone, when it falls in [from, to).
+// time zone, when it falls in [from, to). A series report names each day
+// by its date in the account's zone, written as a UTC midnight.
 func klaviyoDate(at string, from, to time.Time) (string, bool) {
 	if len(at) < 10 {
 		return "", false
