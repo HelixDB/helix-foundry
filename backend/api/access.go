@@ -208,6 +208,9 @@ func (s *Service) admit(ctx context.Context, g access.Grantee, rule access.Rule,
 	if rule == access.Sources {
 		return ctx, s.admitSources(ctx, g, req)
 	}
+	if rule == access.Syncs {
+		return ctx, s.admitSyncs(ctx, g, req)
+	}
 	if rule == access.Workflows {
 		switch on, err := s.workflowsOn(ctx, g); {
 		case err != nil:
@@ -250,6 +253,53 @@ func (s *Service) admitSources(ctx context.Context, g access.Grantee, req any) e
 	}
 	if !sources[r.GetConnectorId()] {
 		return status.Error(codes.NotFound, "API source not found")
+	}
+	return nil
+}
+
+// errSyncsOff refuses a service credential whose Syncs permission is off.
+var errSyncsOff = status.Error(codes.PermissionDenied,
+	"this key may not sync: an owner or admin turns its Syncs permission on with its grants")
+
+// admitSyncs checks a grantee's call to a Syncs method: only a service credential's whose Syncs
+// permission is on is admitted, and only for a connector its grants cover whole
+// (Grants.CoversConnector): the connector it syncs (SyncConnector), or the one whose sync it reads
+// (GetConnectorSync). Any other is NotFound, as a connector or sync it can't see is.
+func (s *Service) admitSyncs(ctx context.Context, g access.Grantee, req any) error {
+	if g.Principal.Kind != access.PrincipalServiceCredential {
+		return errNotGranted
+	}
+	on, err := s.deps.DB.ListFoundryAccessSyncsOn(ctx, g.WorkspaceID, []access.Principal{g.Principal})
+	if err != nil {
+		return status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
+	}
+	if len(on) == 0 {
+		return errSyncsOff
+	}
+	var connectorID string
+	notFound := status.Error(codes.NotFound, "connector not found")
+	switch r := req.(type) {
+	case *foundryv1.SyncConnectorRequest:
+		connectorID = r.GetId()
+	case *foundryv1.GetConnectorSyncRequest:
+		notFound = status.Error(codes.NotFound, "sync not found")
+		sync, err := s.deps.DB.GetConnectorSync(ctx, g.WorkspaceID, r.GetId())
+		switch {
+		case errors.Is(err, foundrystore.ErrNotFound):
+			return notFound
+		case err != nil:
+			return status.Errorf(codes.Internal, "get connector sync: %v", err)
+		}
+		connectorID = sync.ConnectorID
+	default:
+		return errNotGranted
+	}
+	grants, err := s.grantsOf(ctx, g)
+	if err != nil {
+		return err
+	}
+	if !grants.CoversConnector(connectorID) {
+		return notFound
 	}
 	return nil
 }
@@ -403,9 +453,16 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the Usage permission: %v", err)
 	}
+	on, err := s.deps.DB.ListFoundryAccessSyncsOn(ctx, req.GetWorkspaceId(), nil)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
+	}
 	resp := &foundryv1.ListFoundryAccessResponse{RestrictedUserIds: restricted}
 	for _, p := range off {
 		resp.WorkflowsOff = append(resp.WorkflowsOff, principalToProto(p))
+	}
+	for _, p := range on {
+		resp.SyncsOn = append(resp.SyncsOn, principalToProto(p))
 	}
 	for _, t := range teams {
 		resp.Teams = append(resp.Teams, teamToProto(t))
@@ -443,8 +500,9 @@ func (s *Service) ListFoundryAccess(ctx context.Context, req *foundryv1.ListFoun
 }
 
 // SetFoundryAccessGrants replaces a principal's grants, and sets its Workflows
-// permission when the request names it. Authz has checked
-// the caller manages the workspace's members.
+// and Syncs permissions when the request names them; only a service credential
+// may have Syncs on. Authz has checked the caller manages the workspace's
+// members.
 func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.SetFoundryAccessGrantsRequest) (*foundryv1.SetFoundryAccessGrantsResponse, error) {
 	if req.GetWorkspaceId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id is required")
@@ -452,6 +510,9 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 	principal, err := principalFromProto(req.GetPrincipal())
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if req.GetSyncs() && principal.Kind != access.PrincipalServiceCredential {
+		return nil, status.Error(codes.InvalidArgument, "only a service credential may have the Syncs permission")
 	}
 	if len(req.GetTargets()) > maxGrantsPerPrincipal {
 		return nil, status.Errorf(codes.InvalidArgument, "a principal holds at most %d grants", maxGrantsPerPrincipal)
@@ -511,6 +572,11 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 				return err
 			}
 		}
+		if req.Syncs != nil {
+			if err := tx.SetFoundryAccessSyncs(ctx, req.GetWorkspaceId(), principal, req.GetSyncs(), byUser(ctx)); err != nil {
+				return err
+			}
+		}
 		return tx.SetFoundryAccessGrants(ctx, req.GetWorkspaceId(), principal, targets, byUser(ctx))
 	})
 	switch {
@@ -527,7 +593,11 @@ func (s *Service) SetFoundryAccessGrants(ctx context.Context, req *foundryv1.Set
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the Usage permission: %v", err)
 	}
-	resp := &foundryv1.SetFoundryAccessGrantsResponse{Workflows: len(off) == 0}
+	on, err := s.deps.DB.ListFoundryAccessSyncsOn(ctx, req.GetWorkspaceId(), []access.Principal{principal})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the Syncs permission: %v", err)
+	}
+	resp := &foundryv1.SetFoundryAccessGrantsResponse{Workflows: len(off) == 0, Syncs: len(on) > 0}
 	for _, gr := range grants {
 		resp.Grants = append(resp.Grants, grantToProto(gr))
 	}

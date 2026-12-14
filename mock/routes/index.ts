@@ -3,6 +3,7 @@ import { accessRoutes, directoryRoutes, guarded } from "./access";
 import { agentRoutes, whileOn } from "./agent";
 import { agentHostRoutes } from "./agent-hosts";
 import { aiRoutes } from "./ai";
+import { answerSettingsRoutes } from "./answer-settings";
 import { auditRoutes, audited } from "./audit";
 import { authRoutes } from "./auth";
 import { automationRoutes } from "./automations";
@@ -59,6 +60,7 @@ export const routes: MockRoute[] = [
   ...loadRoutes,
   ...enrichmentRoutes,
   ...aiRoutes,
+  ...answerSettingsRoutes,
   ...questionRoutes,
   ...whileOn([...agentRoutes, ...agentHostRoutes]),
   ...dashboardRoutes,

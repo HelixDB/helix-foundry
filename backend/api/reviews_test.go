@@ -244,6 +244,40 @@ func TestListFoundryReviewsRefusals(t *testing.T) {
 	}
 }
 
+// load_id reads a staged load's reviews, ready or partial, from that load;
+// another load that isn't current, or a staged one still written, is
+// refused before anything is read.
+func TestListFoundryReviewsOfAStagedLoad(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), reviewer)
+	staged := func(req *foundryv1.ListFoundryReviewsRequest) *foundryv1.ListFoundryReviewsRequest {
+		req.LoadId = "load-s"
+		return req
+	}
+	s, db, queries := reviewService(t, `{"items":[{"review_key":"r-1","reason":"no_link"}]}`)
+	db.load = &foundrymodel.FoundryLoad{ID: "load-s", VersionID: "v", Status: foundrymodel.FoundryLoadPartial, Origin: foundrymodel.FoundryLoadStaged}
+	out, err := s.ListFoundryReviews(ctx, staged(listReviews(nil, "")))
+	if err != nil || out.GetLoadId() != "load-s" || len(out.GetReviews()) != 1 {
+		t.Fatalf("a staged load's reviews: %v %+v", err, out)
+	}
+	if !strings.Contains((*queries)[0], `"load-s"`) {
+		t.Fatalf("read another load: %s", (*queries)[0])
+	}
+	if _, err := s.ListFoundryReviews(ctx, staged(listReviews(nil, "load-1:50"))); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("another load's page: %v", err)
+	}
+	for what, change := range map[string]func(){
+		"still written":           func() { db.load.Status = foundrymodel.FoundryLoadWriting },
+		"neither current, staged": func() { db.load.Origin = foundrymodel.FoundryLoadByRefresh },
+	} {
+		s, db, queries = reviewService(t, `{"items":[]}`)
+		db.load = &foundrymodel.FoundryLoad{ID: "load-s", VersionID: "v", Status: foundrymodel.FoundryLoadReady, Origin: foundrymodel.FoundryLoadStaged}
+		change()
+		if _, err := s.ListFoundryReviews(ctx, staged(listReviews(nil, ""))); status.Code(err) != codes.FailedPrecondition || len(*queries) != 0 {
+			t.Errorf("%s: %v after %d reads", what, err, len(*queries))
+		}
+	}
+}
+
 // rowReview is a table row's review as the engine stores it: its chunk, its
 // row's kind, key and source, and its record as JSON text (item).
 func rowReview(key, kind, source, rowKey, item string) string {

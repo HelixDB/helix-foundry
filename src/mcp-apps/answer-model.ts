@@ -46,6 +46,10 @@ export type QuestionCard = {
   askUrl?: string;
   ontologyId?: string;
   finishedAt?: string;
+  // Drawn compactly: the workspace's owners or admins turned compact answer
+  // cards on (Settings › Answers; the view's display, "compact"). The result,
+  // or what is missing, first, and the rest one click away.
+  compact?: true;
 };
 
 /** What the card shows: a question, or why the tool refused it. */
@@ -163,7 +167,25 @@ export function answerCard(result: ToolResult): AnswerCard | undefined {
     ...(askUrl && { askUrl }),
     ...(ontologyId && { ontologyId }),
     ...(question.finishedAt && { finishedAt: question.finishedAt }),
+    ...(view.display === "compact" && { compact: true as const }),
   };
+}
+
+/**
+ * What a compact card says of a question the ontology can't answer, before
+ * its details: what is missing, else the reason's first sentence.
+ *
+ * @example
+ * missingTitle({ gap: "A signed_by link", reason: "No link records it. Add one." }); // "Missing: A signed_by link"
+ * missingTitle({ reason: "No link records it. Add one." }); // "No link records it."
+ * missingTitle({}); // "This ontology can’t answer that"
+ */
+export function missingTitle(result: { gap?: string; reason?: string }) {
+  const gap = result.gap?.trim(),
+    reason = result.reason?.trim();
+  if (gap) return `Missing: ${gap}`;
+  if (reason) return /^.*?[.!?](?=\s|$)/s.exec(reason)?.[0] ?? reason;
+  return "This ontology can’t answer that";
 }
 
 /**

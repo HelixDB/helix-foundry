@@ -20,6 +20,7 @@ import {
   citationLabel,
   citationLink,
   draftLink,
+  missingTitle,
   type AnswerCard,
   type QuestionCard,
 } from "./answer-model";
@@ -111,39 +112,74 @@ function Answered({
         </span>
       ),
     );
+  const block = (i: number) => {
+    const b = shown.get(i);
+    return !b ? null : b.kind === "para" ? (
+      <p key={`b${i}`}>{run(b.parts)}</p>
+    ) : (
+      <ul key={`b${i}`}>
+        {b.items.map((item, j) => (
+          <li key={j}>{run(item)}</li>
+        ))}
+      </ul>
+    );
+  };
+  const visuals = (after: (typeof placed)[number]) =>
+    after.map(({ visual }) => {
+      const d = drawn.get(visual.evidence_id);
+      return d ? (
+        <AskVisual
+          key={visual.evidence_id}
+          output={d.output}
+          query={d.query}
+          hint={visual}
+          // An entity's page needs its version's keys: the card names it
+          // only.
+          href={() => undefined}
+        />
+      ) : null;
+    });
+  if (!card.compact)
+    return (
+      <section className="ak-answer" aria-label="Answer">
+        {placed.map((after, i) => (
+          <Fragment key={i}>
+            {block(i)}
+            {visuals(after)}
+          </Fragment>
+        ))}
+      </section>
+    );
+  // Compact: the first block, the result, with its chips; the rest of the
+  // answer and its visuals folded away, then its sources as a list.
+  const lead = blocks[0]?.at ?? 0,
+    folded = placed
+      .flatMap((after, i) => [
+        ...(i === lead ? [] : [block(i)]),
+        ...visuals(after),
+      ])
+      .filter(Boolean);
   return (
     <section className="ak-answer" aria-label="Answer">
-      {placed.map((after, i) => {
-        const b = shown.get(i);
-        return (
-          <Fragment key={i}>
-            {b &&
-              (b.kind === "para" ? (
-                <p>{run(b.parts)}</p>
-              ) : (
-                <ul>
-                  {b.items.map((item, j) => (
-                    <li key={j}>{run(item)}</li>
-                  ))}
-                </ul>
-              ))}
-            {after.map(({ visual }) => {
-              const d = drawn.get(visual.evidence_id);
-              return d ? (
-                <AskVisual
-                  key={visual.evidence_id}
-                  output={d.output}
-                  query={d.query}
-                  hint={visual}
-                  // An entity's page needs its version's keys: the card
-                  // names it only.
-                  href={() => undefined}
-                />
-              ) : null;
-            })}
-          </Fragment>
-        );
-      })}
+      {block(lead)}
+      {folded.length > 0 && (
+        <details className="mx-more">
+          <summary>Show full answer</summary>
+          {folded}
+        </details>
+      )}
+      {sources.length > 0 && (
+        <details className="mx-more">
+          <summary>Sources ({sources.length})</summary>
+          <ol className="mx-sources">
+            {sources.map(({ n, citation }) => (
+              <li key={n}>
+                {chip(n, n)} {citationLabel(card, citation.target)}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
     </section>
   );
 }
@@ -153,6 +189,7 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
   const { view } = card;
   switch (view.kind) {
     case "waiting":
+    case "held":
     case "queued":
     case "running":
       return (
@@ -197,24 +234,41 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
     case "cannot_answer": {
       const { result } = view,
         draft = draftLink(card);
-      return (
+      const details = (
+        <>
+          {result.kind && <Tag>{CANNOT_ANSWER_LABELS[result.kind]}</Tag>}{" "}
+          {result.reason || "What it holds doesn’t say."}
+          {result.gap && <> It lacks: {result.gap}</>}
+        </>
+      );
+      const drafting = draft && (
+        <div>
+          <Button size="sm" onClick={() => open(draft)}>
+            Draft a new version with this
+          </Button>
+        </div>
+      );
+      return card.compact ? (
+        <div className="mx-stack">
+          <Note icon={FileQuestion} tone="muted" title={missingTitle(result)} />
+          <details className="mx-more">
+            <summary>Details</summary>
+            <div className="mx-stack">
+              <p className="mx-detail">{details}</p>
+              {drafting}
+            </div>
+          </details>
+        </div>
+      ) : (
         <div className="mx-stack">
           <Note
             icon={FileQuestion}
             tone="muted"
             title="This ontology can’t answer that"
           >
-            {result.kind && <Tag>{CANNOT_ANSWER_LABELS[result.kind]}</Tag>}{" "}
-            {result.reason || "What it holds doesn’t say."}
-            {result.gap && <> It lacks: {result.gap}</>}
+            {details}
           </Note>
-          {draft && (
-            <div>
-              <Button size="sm" onClick={() => open(draft)}>
-                Draft a new version with this
-              </Button>
-            </div>
-          )}
+          {drafting}
         </div>
       );
     }

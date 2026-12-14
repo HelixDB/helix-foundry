@@ -43,7 +43,7 @@ func TestAGranteesTurnOnlyReadsAndAsks(t *testing.T) {
 	for _, tool := range h.model.requests[0].Tools {
 		offered = append(offered, tool.Name)
 	}
-	assert.ElementsMatch(t, slices.Collect(maps.Keys(GranteeTools)), offered)
+	assert.ElementsMatch(t, slices.DeleteFunc(slices.Collect(maps.Keys(GranteeTools)), func(n string) bool { return n == toolSlackSearch }), offered)
 	for _, name := range []string{toolPrepare, toolReport, "helix_foundry_connect", "helix_foundry_preview_dashboard_tile", "helix_foundry_list_documents",
 		"helix_foundry_get_generation", "helix_foundry_list_reviews", "helix_list_projects", "helix_list_databases"} {
 		assert.NotContains(t, offered, name)
@@ -172,7 +172,7 @@ func TestAHelpersCLIOffersAGranteeGranteeToolsAlone(t *testing.T) {
 	for _, tool := range listed.Tools {
 		names = append(names, tool.Name)
 	}
-	assert.ElementsMatch(t, slices.Collect(maps.Keys(GranteeTools)), names)
+	assert.ElementsMatch(t, slices.DeleteFunc(slices.Collect(maps.Keys(GranteeTools)), func(n string) bool { return n == toolSlackSearch }), names)
 
 	// Nor in a thread begun with the whole view.
 	db.thread(turn.ThreadID).Granted = nil

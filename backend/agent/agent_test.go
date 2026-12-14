@@ -94,6 +94,9 @@ type memStore struct {
 	// id: none unless a test says.
 	holdings  map[string]access.Holdings
 	questions map[string]*model.FoundryQuestion
+	// origins are the questions marked as Founder's or an automation's, by
+	// "workspace/ontology/question id".
+	origins map[string]model.FoundryQuestionOrigin
 	// causes are the syncs and loads marked as an automation run's, by run.
 	causes map[string][]model.FoundryAutomationJob
 	// continued and first are the last finished click's continuation and
@@ -101,6 +104,8 @@ type memStore struct {
 	continued *model.FoundryAgentTurn
 	first     json.RawMessage
 	live      bool
+	// threadErr fails every read of a thread.
+	threadErr error
 }
 
 // thread is the thread id, as a restricted member made it unless a test
@@ -121,6 +126,9 @@ func (s *memStore) thread(id string) *model.FoundryAgentThread {
 func (s *memStore) GetFoundryAgentThread(_ context.Context, _, id string) (*model.FoundryAgentThread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.threadErr != nil {
+		return nil, s.threadErr
+	}
 	t := *s.thread(id)
 	return &t, nil
 }
@@ -161,6 +169,34 @@ func (s *memStore) GetFoundryQuestion(_ context.Context, ontologyID, id string) 
 		return nil, foundrystore.ErrNotFound
 	}
 	return q, nil
+}
+
+// SetFoundryQuestionOrigin records the mark; the questions themselves are
+// the backend's.
+// A mark on a cancelled context fails, as the store's would.
+func (s *memStore) SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, id string, origin model.FoundryQuestionOrigin) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.origins == nil {
+		s.origins = map[string]model.FoundryQuestionOrigin{}
+	}
+	s.origins[workspaceID+"/"+ontologyID+"/"+id] = origin
+	return nil
+}
+
+// MarkFoundryAgentThreadSlackSearched marks a thread searched, as the store
+// does, for good.
+func (s *memStore) MarkFoundryAgentThreadSlackSearched(_ context.Context, _, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lost {
+		return foundrystore.ErrNotFound
+	}
+	s.thread(id).SlackSearched = true
+	return nil
 }
 
 func (s *memStore) FoundryTeamsOf(_ context.Context, _, userID string) ([]string, error) {
@@ -631,6 +667,8 @@ type backend struct {
 	published []int64
 	// onCall runs on every read the tools make.
 	onCall func()
+	// onAsk runs once an ask has stored its question.
+	onAsk func()
 	// reviews are the current load's, by key; reviewErr refuses reading them.
 	reviews   []*foundryv1.FoundryReview
 	reviewErr error
@@ -663,6 +701,12 @@ type backend struct {
 	unrevised  bool
 	// generation is what helix_foundry_get_generation reads; none is not found.
 	generation *foundryv1.OntologyGeneration
+}
+
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*backend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
 }
 
 func (b *backend) GetOntologyGeneration(context.Context, *foundryv1.GetOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error) {
@@ -768,6 +812,9 @@ func (b *backend) ReadFoundryGraph(context.Context, *foundryv1.ReadFoundryGraphR
 
 func (b *backend) AskFoundryQuestion(_ context.Context, r *foundryv1.AskFoundryQuestionRequest, _ ...grpc.CallOption) (*foundryv1.FoundryQuestionResponse, error) {
 	b.asked = append(b.asked, r)
+	if b.onAsk != nil {
+		b.onAsk()
+	}
 	return &foundryv1.FoundryQuestionResponse{Question: b.question}, nil
 }
 
@@ -903,6 +950,8 @@ type harness struct {
 	host    *sessions
 	runner  *Runner
 	keys    *secretbox.Keyring
+	// picks are what the turns' attempts bound, in order.
+	picks []llm.Pick
 }
 
 func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
@@ -920,8 +969,13 @@ func newHarness(t *testing.T, steps ...[]llm.Chunk) *harness {
 	require.NoError(t, err)
 	cfg := config.Defaults().Foundry.Agent
 	h.runner = &Runner{DB: h.db, Sessions: h.host, AI: fixedAI{}, Catalog: catalog, Keys: keys, Cfg: cfg, WorkerID: "w1", Now: time.Now, Databases: databases{},
-		Models: func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
-			return llm.Binding{Model: h.model, Pricer: llm.Pricer{Input: 2000, Output: 10000, CacheRead: 200, CacheWrite: 2500}}, nil
+		Models: func(r ai.Resolved, c *ai.Catalog, pick llm.Pick) (llm.Binding, error) {
+			h.picks = append(h.picks, pick)
+			if _, err := llm.Offered(r, c, pick); err != nil {
+				return llm.Binding{}, err
+			}
+			return llm.Binding{Model: h.model, Pricer: llm.Pricer{Input: 2000, Output: 10000, CacheRead: 200, CacheWrite: 2500},
+				MaxOutput: pick.Effort.MaxOutput()}, nil
 		}}
 	return h
 }
@@ -974,9 +1028,10 @@ func TestToolsAreAClosedList(t *testing.T) {
 		assert.NotContains(t, offered, name)
 	}
 	// Every name the list allows is a tool a full session offers, so none is
-	// misspelled; the report is an automation's turn's alone.
+	// misspelled; the report is an automation's turn's alone, and Slack's
+	// search a person's who connected Slack (slacksearch_test.go).
 	for name := range Tools {
-		if name == toolReport {
+		if name == toolReport || name == toolSlackSearch {
 			assert.NotContains(t, offered, name)
 			continue
 		}
@@ -1164,6 +1219,28 @@ func TestAskSendsTheTurnsOwnClientToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, h.backend.asked, 1)
 	assert.Equal(t, askClientToken("turn1", "toolu_9"), h.backend.asked[0].GetClientToken())
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/q1": model.FoundryQuestionOriginFounder},
+		h.db.origins, "the question it asked is marked as Founder's")
+}
+
+// The question is marked once the API has stored it, before the ask waits
+// for its answer: a turn cancelled while its question runs still leaves it
+// marked as Founder's.
+func TestAQuestionIsMarkedBeforeItsWait(t *testing.T) {
+	h := newHarness(t, call("toolu_1", toolAsk, `{"workspace_id":"ws1","ontology_id":"ont1","question":"Who renewed?"}`), say("Cancelled."))
+	h.backend.question.Status = "running"
+	agent := *h.host.service
+	h.host.service = agent.ForAgent()
+	ctx, cancel := context.WithCancel(context.Background())
+	asked := make(chan struct{})
+	h.backend.onAsk = func() { close(asked) }
+	go func() {
+		<-asked
+		cancel()
+	}()
+	_, _ = h.runner.Run(ctx, message("Who renewed?"))
+	require.Len(t, h.backend.asked, 1)
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/q1": model.FoundryQuestionOriginFounder}, h.db.origins)
 }
 
 // Founder's question waits as ForAgent has it (MaxQuestionWait, no host wait), past the timeout
@@ -1268,7 +1345,7 @@ func TestFailuresSayWhetherToRetry(t *testing.T) {
 	h.model.err = &llm.Error{Kind: llm.ErrRateLimited, Err: errors.New("429")}
 	assert.False(t, failure(t, h).Permanent)
 	h = newHarness(t)
-	h.runner.Models = func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
+	h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
 		return llm.Binding{}, errors.New("llm: anthropic claude-unknown has no price in the catalog")
 	}
 	assert.True(t, failure(t, h).Permanent)
@@ -1527,11 +1604,41 @@ func TestTheEstimateCountsTheTools(t *testing.T) {
 	turn := message("Go")
 	pricer := llm.Pricer{Input: 2000, Output: 10000, CacheRead: 200, CacheWrite: 2500}
 	// Enough for the system prompt and the message, not for the tools too.
-	turn.MaxUSDMicros = pricer.Micros(llm.Usage{In: int64(len(system(ws))/4 + 200), Out: maxOutput})
+	turn.MaxUSDMicros = pricer.Micros(llm.Usage{In: int64(len(system(ws))/4 + 200), Out: int64(llm.EffortDefault.MaxOutput())})
 	a, err := h.runner.Run(context.Background(), turn)
 	require.NoError(t, err)
 	assert.Equal(t, StopBudget, a.Stop)
 	assert.Empty(t, h.model.requests)
+}
+
+// A model at an owner's rates that charge input only still stops at the
+// cap: the input the next call sends counts whatever output costs.
+func TestTheCapHoldsAtInputOnlyRates(t *testing.T) {
+	inputOnly := llm.Pricer{Input: 2000}
+	bind := func(h *harness) {
+		h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
+			return llm.Binding{Model: h.model, Pricer: inputOnly, MaxOutput: llm.EffortDefault.MaxOutput()}, nil
+		}
+	}
+	h := newHarness(t, say("never"))
+	bind(h)
+	turn := message("Go")
+	// Enough for the system prompt and the message, not for the tools too.
+	turn.MaxUSDMicros = inputOnly.Micros(llm.Usage{In: int64(len(system(ws))/4 + 200)})
+	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopBudget, a.Stop)
+	assert.Empty(t, h.model.requests)
+	// A cap the input fits in runs the call in its whole room: output is free.
+	h = newHarness(t, say("ok"))
+	bind(h)
+	turn = message("Go")
+	turn.MaxUSDMicros = 10_000_000
+	a, err = h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	require.Len(t, h.model.requests, 1)
+	assert.Equal(t, llm.EffortDefault.MaxOutput(), h.model.requests[0].MaxOutput)
 }
 
 func TestTextShowsAsItStreams(t *testing.T) {
@@ -1611,8 +1718,8 @@ func TestALiveTextWriteThatFailsLetsTheCallFinish(t *testing.T) {
 // window would cut: earlier turns go first, but the running one never does.
 func TestATurnPastTheWindowStopsBeforeTheCall(t *testing.T) {
 	h := newHarness(t, say("never"))
-	h.runner.Models = func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
-		return llm.Binding{Model: h.model, Window: 65_536}, nil
+	h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
+		return llm.Binding{Model: h.model, Window: 65_536, MaxOutput: llm.EffortDefault.MaxOutput()}, nil
 	}
 	a, err := h.runner.Run(context.Background(), message(strings.Repeat("long ", 48_000)))
 	require.NoError(t, err)
@@ -1675,8 +1782,8 @@ func TestAModelsWindowBoundsTheTranscript(t *testing.T) {
 		}
 	}
 	bind := func(h *harness, window int) {
-		h.runner.Models = func(ai.Resolved, *ai.Catalog) (llm.Binding, error) {
-			return llm.Binding{Model: h.model, Window: window}, nil
+		h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
+			return llm.Binding{Model: h.model, Window: window, MaxOutput: llm.EffortDefault.MaxOutput()}, nil
 		}
 	}
 	// No window: the Assistant's own cap, 100,000 tokens, holds the earlier turn.
@@ -1704,6 +1811,93 @@ func TestAModelsWindowBoundsTheTranscript(t *testing.T) {
 	assert.True(t, f.Permanent)
 	assert.Contains(t, f.Message, "16384 tokens, is too small")
 	assert.Empty(t, h.model.requests)
+}
+
+// A turn runs on the model and effort its person picked: the attempt binds
+// the pick, every call gets its effort's output room, and the started event
+// names the model. A turn with no pick binds none, the ask model at its
+// default room.
+func TestATurnRunsOnItsPick(t *testing.T) {
+	// High's room, 65,536 tokens, costs more than the $0.50 cap at the
+	// model's output price: the call writes what the cap still pays for.
+	h := newHarness(t, say("Thought hard."))
+	turn := message("Think hard")
+	turn.Model, turn.Effort = "claude-opus-5-5", model.FoundryAgentEffortHigh
+	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	assert.Equal(t, []llm.Pick{{Model: "claude-opus-5-5", Effort: llm.EffortHigh}}, h.picks)
+	require.Len(t, h.model.requests, 1)
+	assert.Less(t, h.model.requests[0].MaxOutput, 65536)
+	assert.GreaterOrEqual(t, h.model.requests[0].MaxOutput, 8192)
+	// A cap that holds High's room whole gives the call all of it.
+	h = newHarness(t, say("Thought hard."))
+	turn = message("Think hard")
+	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 10_000_000
+	a, err = h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	require.Len(t, h.model.requests, 1)
+	assert.Equal(t, 65536, h.model.requests[0].MaxOutput)
+	// One that can't pay for a default call's room stops the turn first.
+	h = newHarness(t, say("never"))
+	turn = message("Think hard")
+	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 20_000
+	a, err = h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopBudget, a.Stop)
+	assert.Empty(t, h.model.requests)
+	h = newHarness(t, say("Thought hard."))
+	turn = message("Think hard")
+	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 10_000_000
+	_, err = h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	var started Started
+	require.NoError(t, json.Unmarshal(h.db.events[0], &started))
+	assert.Equal(t, "claude-opus-5-5", started.Model)
+
+	h = newHarness(t, say("Hi."))
+	_, err = h.runner.Run(context.Background(), message("Hi"))
+	require.NoError(t, err)
+	assert.Equal(t, []llm.Pick{{}}, h.picks)
+	assert.Equal(t, 8192, h.model.requests[0].MaxOutput)
+	require.NoError(t, json.Unmarshal(h.db.events[0], &started))
+	assert.Equal(t, "claude-sonnet-5-5", started.Model, "the setting's ask model")
+}
+
+// A pick the setting no longer offers (an owner changed it after the
+// message was sent) fails the turn for good, saying so, before any call.
+func TestATurnWhosePickIsGoneFails(t *testing.T) {
+	for _, turn := range []*model.FoundryAgentTurn{
+		{Model: "gpt-6.1-sol"},
+		{Model: "claude-opus-5-5", Effort: model.FoundryAgentEffortMedium},
+	} {
+		h := newHarness(t, say("never"))
+		m := message("Go")
+		m.Model, m.Effort = turn.Model, turn.Effort
+		h.runner.AI = fixedAI{}
+		if turn.Effort != model.FoundryAgentEffortDefault {
+			// A probe that found the ask model refuses the knob offers no effort.
+			h.runner.AI = refusingKnob{}
+		}
+		_, err := h.runner.Run(context.Background(), m)
+		var f *Failure
+		require.ErrorAs(t, err, &f)
+		assert.True(t, f.Permanent)
+		assert.ErrorIs(t, f, llm.ErrNotOffered)
+		assert.Contains(t, f.Message, turn.Model)
+		assert.Empty(t, h.model.requests)
+	}
+}
+
+// refusingKnob resolves to Claude whose probe found the ask model refuses
+// the reasoning knob.
+type refusingKnob struct{}
+
+func (refusingKnob) Resolve(context.Context, string) (ai.Resolved, error) {
+	r, err := fixedAI{}.Resolve(context.Background(), "")
+	r.Report.Checks = []ai.ProbeCheck{{Role: "ask", Passed: true, Reasoning: false}}
+	return r, err
 }
 
 func TestPromptAsksOnceAndReadsNoMoreThanTheAnswer(t *testing.T) {

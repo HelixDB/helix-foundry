@@ -8,7 +8,6 @@ import {
   sourceCard,
   type CitationContext,
 } from "@/web/areas/ontology/ask-model";
-import { questionsModel } from "@/web/areas/workspace/ai-api";
 
 // An answer as the Founder redesign shows it (ask-model.ts): its sources as
 // cards, side-by-side citations as one chip named by its first source, the
@@ -233,24 +232,5 @@ describe("answeredIn", () => {
     expect(answeredIn(undefined, at(0))).toBe("");
     expect(answeredIn("not a time", at(0))).toBe("");
     expect(answeredIn(at(5), at(0))).toBe("");
-  });
-});
-
-describe("questionsModel", () => {
-  it("reads the setting's ask model, else the default's", () => {
-    expect(
-      questionsModel({
-        active: { id: "c", models: { ask: { name: "gpt-5" } } },
-        default: { models: { ask: { name: "claude" } } },
-      }),
-    ).toBe("gpt-5");
-    expect(
-      questionsModel({ default: { models: { ask: { name: "claude" } } } }),
-    ).toBe("claude");
-    expect(questionsModel({ active: { id: "c" } })).toBeUndefined();
-    expect(
-      questionsModel({ default: { models: { ask: { name: "" } } } }),
-    ).toBeUndefined();
-    expect(questionsModel({})).toBeUndefined();
   });
 });

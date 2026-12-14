@@ -2106,7 +2106,12 @@ export type Ended<S extends AskResult["status"]> = Extract<
 
 /** A question as the page shows it. */
 export type QuestionView =
+  // Queued while the month's money can't hold its reservation (metered).
   | { kind: "waiting" }
+  // Queued, and the backend's words why it waits: a workspace limit holds it
+  // back ("waiting: …", said without that prefix), or, with no attempt
+  // counted, an attempt was given back before the agent began.
+  | { kind: "held"; error: string }
   | { kind: "queued" }
   // An attempt failed (`error` says why) and the worker will try again.
   | { kind: "retrying"; error: string }
@@ -2122,10 +2127,15 @@ const micros = (s?: string) => Number(s || 0) || 0;
 
 /**
  * Whether the month's questions budget can't hold another question's
- * reservation: a queued question then waits.
+ * reservation: a queued question then waits. Never on an unmetered budget,
+ * whose questions are charged nothing.
+ *
+ * @example
+ * budgetFull({ monthlyUsdMicros: "1000000", spentUsdMicros: "900000", questionUsdMicros: "500000" }); // true
+ * budgetFull({ unmetered: true, monthlyUsdMicros: "0", questionUsdMicros: "500000" }); // false
  */
 export function budgetFull(b?: QuestionBudget | null): boolean {
-  if (!b) return false;
+  if (!b || b.unmetered) return false;
   return (
     micros(b.spentUsdMicros) +
       micros(b.reservedUsdMicros) +
@@ -2135,8 +2145,9 @@ export function budgetFull(b?: QuestionBudget | null): boolean {
 }
 
 /**
- * What a question's row says: queued (waiting for the month's budget, or
- * for another attempt after one failed), running, or how it ended. The
+ * What a question's row says: queued (held back by a limit, its `error`
+ * saying which; waiting for the month's budget, on a metered one; or for
+ * another attempt after one failed), running, or how it ended. The
  * engine's result decides an ended one's kind, so a budget stop the backend
  * records as failed shows as one, and a failure says the engine's reason:
  * a model failure but a refusal in the WFE's words, which say what failed
@@ -2150,14 +2161,18 @@ export function questionView(
 ): QuestionView {
   switch (q.status) {
     case "queued":
-      return (q.attempts || 0) > 0
-        ? {
-            kind: "retrying",
-            error: sentence(q.error || "the last attempt stopped"),
-          }
-        : budgetFull(budget)
-          ? { kind: "waiting" }
-          : { kind: "queued" };
+      // A limit that holds it back is why it waits now, after a retry too.
+      if ((q.attempts || 0) > 0 && !q.error?.startsWith("waiting: "))
+        return {
+          kind: "retrying",
+          error: sentence(q.error || "the last attempt stopped"),
+        };
+      if (q.error)
+        return {
+          kind: "held",
+          error: sentence(q.error.replace(/^waiting: /, "")),
+        };
+      return budgetFull(budget) ? { kind: "waiting" } : { kind: "queued" };
     case "running":
       return { kind: "running" };
     case "cancelled":

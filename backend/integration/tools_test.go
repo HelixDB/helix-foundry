@@ -66,7 +66,7 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 	}
 	assert.Contains(t, local, `"enum":["create_ontology","add_sample_data","sync_connector",`)
 	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample}")
-	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana or convex.")
+	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller or sevdesk.")
 	hosted := listed(&Service{FoundryURL: "https://foundry.example", Events: true})
 	for _, word := range words {
 		assert.Contains(t, hosted, word)
@@ -244,6 +244,12 @@ func TestRunGivesAFailureItsStableCode(t *testing.T) {
 type connectorsBackend struct {
 	foundryv1.FoundryServiceClient
 	batches int
+}
+
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*connectorsBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
 }
 
 func (b *connectorsBackend) ListConnectors(context.Context, *foundryv1.ListConnectorsRequest, ...grpc.CallOption) (*foundryv1.ListConnectorsResponse, error) {
@@ -1223,8 +1229,9 @@ func mustJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
-// An empty workspace_id is the caller's only workspace, a user's as a key's, read only when a call
-// leaves it empty; a user of several is told to name one.
+// An empty workspace_id is the caller's only workspace, a user's as a key's, read once as the
+// caller connects (for its answer style) and then only when a call leaves it empty; a user of
+// several is told to name one.
 func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 	for name, only := range map[string]string{"one workspace": "workspace-1", "several": ""} {
 		t.Run(name, func(t *testing.T) {
@@ -1233,13 +1240,16 @@ func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 			identity := &Identity{User: true, HasPermission: func(Permission) bool { return true },
 				OnlyWorkspace: func(context.Context) string { reads++; return only },
 				Authorize: func(_ context.Context, req any, _ Grant, _ ...string) error {
-					asked = req.(*foundryv1.ListConnectorsRequest).GetWorkspaceId()
+					if r, ok := req.(*foundryv1.ListConnectorsRequest); ok {
+						asked = r.GetWorkspaceId()
+					}
 					return nil
 				}}
 			client := connect(t, &Service{Foundry: &connectorsBackend{}}, identity)
+			assert.Equal(t, 1, reads, "connecting reads it once, for its answer style")
 			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: toolFoundryListConnectors, Arguments: map[string]any{}})
 			require.NoError(t, err)
-			assert.Equal(t, 1, reads)
+			assert.Equal(t, 2, reads)
 			if only == "" {
 				require.True(t, result.IsError)
 				assert.Equal(t, errWorkspaceRequired.Error(), result.Content[0].(*mcp.TextContent).Text)
@@ -1254,7 +1264,7 @@ func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 				Arguments: map[string]any{"workspace_id": "workspace-2"}})
 			require.NoError(t, err)
 			assert.Equal(t, "workspace-2", asked)
-			assert.Equal(t, 1, reads)
+			assert.Equal(t, 2, reads)
 		})
 	}
 	// A key's own workspace comes before any membership read.
@@ -1392,7 +1402,7 @@ func TestToolsSayWhatAJobsPhaseAndErrorMean(t *testing.T) {
 			},
 		},
 		toolFoundryGetQuestion: {
-			description: []string{"A queued question with an error is waiting to be retried"},
+			description: []string{"A queued question with an error says why it waits"},
 			schema:      []string{"attempts can still be 0", "Absent while an attempt claimed from the queue runs."},
 		},
 		toolFoundryGetSync: {
@@ -1434,10 +1444,77 @@ func TestToolsSayWhatAJobsPhaseAndErrorMean(t *testing.T) {
 type questionsBackend struct {
 	foundryv1.FoundryServiceClient
 	questions []*foundryv1.FoundryQuestion
+	budget    *foundryv1.FoundryQuestionBudget
 }
 
 func (b *questionsBackend) ListFoundryQuestions(context.Context, *foundryv1.ListFoundryQuestionsRequest, ...grpc.CallOption) (*foundryv1.ListFoundryQuestionsResponse, error) {
-	return &foundryv1.ListFoundryQuestionsResponse{Questions: b.questions}, nil
+	return &foundryv1.ListFoundryQuestionsResponse{Questions: b.questions, Budget: b.budget}, nil
+}
+
+// On a model counted at no cost a question is charged nothing, so nothing says it costs money:
+// list_questions' budget leaves the month's money out and says unmetered, carrying the counts
+// and the steps and time a question may take, and a question charged nothing says 0 in its
+// usd_micros, which stays in the contract. A priced model's budget says its money as before. The tools that ask, list
+// and cancel name no dollar amount and qualify every charge by a priced model.
+func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
+	limits := func(unmetered bool) *foundryv1.FoundryQuestionBudget {
+		return &foundryv1.FoundryQuestionBudget{
+			MonthlyUsdMicros: 30_000_000, SpentUsdMicros: 1_250_000, ReservedUsdMicros: 500_000, QuestionUsdMicros: 500_000,
+			MaxSteps: 20, MaxWallSecs: 299, ConcurrentLimit: 2, HourlyLimit: 30, Unmetered: unmetered,
+		}
+	}
+	args := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1"}
+	free := &questionsBackend{budget: limits(true), questions: []*foundryv1.FoundryQuestion{
+		{Id: "question-1", Status: "failed", Attempts: 2, Error: "the question stopped before an answer; Helix will retry (gave up after 2 attempts)"},
+		{Id: "question-2", Status: "queued", Error: "waiting: 2 of the workspace's questions are running, the most at once"},
+	}}
+	listed := called(t, &Service{Foundry: free}, toolFoundryListQuestions, args)
+	assert.Equal(t, map[string]any{
+		"unmetered": true, "max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
+	}, listed["budget"])
+	for _, q := range listed["questions"].([]any) {
+		assert.Equal(t, 0.0, q.(map[string]any)["usd_micros"], "a question charged nothing still says so")
+		assert.NotContains(t, q, "earlier_attempts_usd_micros")
+	}
+	assert.Equal(t, "waiting: 2 of the workspace's questions are running, the most at once", listed["questions"].([]any)[1].(map[string]any)["error"])
+
+	priced := called(t, &Service{Foundry: &questionsBackend{budget: limits(false)}}, toolFoundryListQuestions, args)
+	assert.Equal(t, map[string]any{
+		"monthly_usd_micros": 30_000_000.0, "spent_usd_micros": 1_250_000.0, "reserved_usd_micros": 500_000.0, "question_usd_micros": 500_000.0,
+		"max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
+	}, priced["budget"], "a priced model's budget says its money, and a month spent nothing says 0")
+	nothingYet := limits(false)
+	nothingYet.SpentUsdMicros, nothingYet.ReservedUsdMicros = 0, 0
+	fresh := called(t, &Service{Foundry: &questionsBackend{budget: nothingYet}}, toolFoundryListQuestions, args)["budget"].(map[string]any)
+	assert.Equal(t, 0.0, fresh["spent_usd_micros"], "a priced month that spent nothing says so")
+
+	// The output schema says which fields go when unmetered, and the descriptions carry no dollars.
+	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	seen := 0
+	for _, tool := range tools.Tools {
+		switch tool.Name {
+		case toolFoundryAsk, toolFoundryListQuestions, toolFoundryCancelQuestion:
+		default:
+			continue
+		}
+		seen++
+		assert.NotContains(t, tool.Description, "$", tool.Name)
+		assert.NotContains(t, tool.Description, "spends no more of the workspace's question budget", tool.Name)
+		if tool.Name != toolFoundryListQuestions {
+			assert.Contains(t, strings.ToLower(tool.Description), "on a priced model", tool.Name)
+		}
+	}
+	assert.Equal(t, 3, seen)
+	for _, tool := range tools.Tools {
+		if tool.Name != toolFoundryListQuestions {
+			continue
+		}
+		schema := mustJSON(t, tool.OutputSchema)
+		for _, text := range []string{"unmetered", "max_steps", "max_wall_secs", "Absent when unmetered."} {
+			assert.Contains(t, schema, text)
+		}
+	}
 }
 
 // A question's usd_micros is what every attempt was charged, and its result's usage what the
@@ -1507,7 +1584,7 @@ func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 		schema := mustJSON(t, tool.OutputSchema)
 		switch tool.Name {
 		case toolFoundryAsk:
-			assert.Contains(t, tool.Description, "an attempt that began and stopped before its result is charged the question's cap")
+			assert.Contains(t, tool.Description, "on a priced model, an attempt that stopped before its result is charged the question's cap")
 		case toolFoundryCancelQuestion:
 			assert.Contains(t, tool.Description, "a running question that is cancelled is charged its cap")
 		case toolFoundryGetQuestion:
@@ -1516,7 +1593,7 @@ func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
 		}
 		seen++
 		for _, text := range []string{
-			"while it is queued again, why its last attempt stopped",
+			"while it is queued, why it waits: why its last attempt stopped",
 			"only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted",
 			"is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd",
 			"earlier_attempts_usd_micros", "usd_micros less result.usage.usd", "Left out when none was charged, and when it has no result.",

@@ -499,6 +499,47 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  meta_ads: () => (
+    <ol>
+      <li>
+        Your business portfolio needs an app of type Business that it owns, with
+        the <strong>Marketing API</strong> product added (
+        <External href="https://developers.facebook.com/docs/marketing-api/system-users/overview">
+          Meta’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        In{" "}
+        <External href="https://business.facebook.com/settings/system-users">
+          Business settings
+        </External>
+        , open <strong>Users › System users</strong>, click <strong>Add</strong>
+        , name it “Helix Foundry” and give it the <strong>Employee</strong>{" "}
+        role.
+      </li>
+      <li>
+        Click <strong>Assign assets</strong>, choose{" "}
+        <strong>Ad accounts</strong>, pick the accounts to sync and give each{" "}
+        <strong>View performance</strong> (Full control works too).
+      </li>
+      <li>
+        Click <strong>Generate new token</strong>, pick your app, set the expiry
+        to <strong>Never</strong>, and give it only <code>ads_read</code>. Copy
+        the token and paste it below: Meta shows it only once.
+      </li>
+      <li>
+        Foundry only reads: each ad account, its campaigns, ad sets, ads and
+        creatives, and each ad’s daily results (spend, impressions, clicks,
+        reach and purchases, also by age and gender, country and placement, and
+        every action by type), archived and deleted ads included, as Ads Manager
+        shows them under each ad set’s attribution setting. Every sync reads the
+        last 30 days again, since Meta revises them for 28 days. Meta serves
+        only the last 37 months; Foundry keeps the days it has read after that.
+        Remove the system user, or its token, to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   attio: () => (
     <ol>
       <li>
@@ -559,6 +600,165 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         quotes, custom objects, owners, pipelines and their stages, and how
         records are associated, and keeps each note, email, call and meeting as
         a document. Delete the key in HubSpot to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
+  shopify: () => (
+    <ol>
+      <li>
+        Open the{" "}
+        <External href="https://dev.shopify.com/dashboard">
+          Dev Dashboard
+        </External>{" "}
+        signed in as the store’s owner, and in <strong>Apps</strong> click{" "}
+        <strong>Create app → Start from Dev Dashboard</strong> and name it
+        “Helix Foundry” (
+        <External href="https://shopify.dev/docs/apps/build/dev-dashboard/get-api-access-tokens">
+          Shopify’s guide
+        </External>
+        ). The app must belong to the store’s own organization.
+      </li>
+      <li>
+        On the app’s <strong>Versions</strong> page, choose these Admin API
+        scopes, leave the redirect URLs empty and click <strong>Release</strong>
+        : <code>read_orders</code>, <code>read_returns</code>,{" "}
+        <code>read_customers</code>, <code>read_products</code>,{" "}
+        <code>read_inventory</code>, <code>read_locations</code>,{" "}
+        <code>read_discounts</code> and, for Shopify Payments,{" "}
+        <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_shopify_payments_payouts</code> and{" "}
+        <code>read_shopify_payments_disputes</code> (
+        <code>read_shopify_payments_bank_accounts</code> adds the last digits of
+        each payout’s bank account). Tables whose scope the app lacks aren’t
+        read.
+      </li>
+      <li>
+        In the app’s <strong>Settings → Access requests</strong>, under{" "}
+        <strong>Bulk queries</strong>, click{" "}
+        <strong>Enable bulk queries</strong>: Foundry reads the store with them,
+        and Shopify turns them off when the app goes weeks without one.
+      </li>
+      <li>
+        In <strong>Settings → Access requests → Protected customer data</strong>
+        , click <strong>Manage</strong>, choose Level 1 and the name, email,
+        phone and address fields, each with a reason, and answer the
+        data-protection questions (<strong>Save</strong> waits for every
+        answer). Access to your own stores needs no review (
+        <External href="https://shopify.dev/docs/apps/launch/protected-customer-data">
+          protected customer data
+        </External>
+        ). Without it, Shopify withholds orders and customers.
+      </li>
+      <li>
+        Without <code>read_all_orders</code>, Shopify gives only the last 60
+        days of orders: Foundry reads those, keeps each order it has read once
+        it passes 60 days, and reads every order at the first sync after Shopify
+        grants the scope. It isn’t a scope you add on the version: request it in{" "}
+        <strong>Settings → Access requests</strong> under{" "}
+        <strong>Read all orders</strong>, which needs a distribution method
+        first (<strong>Distribution → Custom distribution</strong>, for which
+        Shopify verifies your identity).
+      </li>
+      <li>
+        Install the app on the store (<strong>Install app</strong> on the app’s
+        page, then <strong>Install</strong> on Shopify’s page), copy the{" "}
+        <strong>Client ID</strong> and <strong>Client secret</strong> from the
+        app’s Settings, and paste them below with the store’s myshopify.com
+        domain (the store admin’s <strong>Settings → Domains</strong>). A custom
+        app made in the admin before 2026 works too: leave Client ID blank and
+        paste its Admin API access token (<code>shpat_…</code>).
+      </li>
+      <li>
+        Foundry only reads: orders with their lines, shipping lines,
+        transactions, refunds, returns and fulfillments; customers; products,
+        variants and inventory; discounts; locations; and Shopify Payments
+        payouts, balance transactions and disputes. It doesn’t read sessions
+        reports (ShopifyQL) or fulfillment orders’ lines yet. A table holds up
+        to 2,000,000 rows hosted, and as many as a local install’s{" "}
+        <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
+        the cap first. Uninstall the app to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
+  klaviyo: () => (
+    <ol>
+      <li>
+        As an Owner, Admin or Manager in Klaviyo, click your organization’s name
+        (bottom left), then <strong>Settings → API keys</strong>, and click{" "}
+        <strong>Create Private API Key</strong> (
+        <External href="https://help.klaviyo.com/hc/en-us/articles/7423954176283">
+          Klaviyo’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        Name it “Helix Foundry”, choose <strong>Read-Only Key</strong> and click{" "}
+        <strong>Create</strong>. A Custom key works too with Read access to
+        Accounts, Profiles, Lists, Segments, Campaigns, Flows, Metrics and
+        Events (<code>accounts:read</code>, <code>profiles:read</code>,{" "}
+        <code>lists:read</code>, <code>segments:read</code>,{" "}
+        <code>campaigns:read</code>, <code>flows:read</code>,{" "}
+        <code>metrics:read</code>, <code>events:read</code>); tables whose scope
+        it lacks aren’t read.
+      </li>
+      <li>
+        Copy the key (<code>pk_…</code>, shown once) and paste it below. Foundry
+        only reads: the account, profiles with their consent, lists and their
+        members, segments, campaigns with their audiences, messages and
+        variations, flows with their actions and messages, metrics, and the
+        events of the metrics you choose (Placed Order unless you name others).
+        It also reads daily statistics: each campaign message’s, each flow
+        message’s by day, each metric’s count and value by day, and the chosen
+        segments’ membership by day.
+      </li>
+      <li>
+        History starts two years back unless you pick a date, from 2012 on.
+        Klaviyo keeps segment statistics from 2023-06-01 only, so those start
+        there at the earliest. To read a segment’s members, or another metric’s
+        events, paste its id, from the address of its page in Klaviyo. Large
+        segments make large tables: pick a few.
+      </li>
+      <li>
+        Klaviyo allows an account 225 statistics reports a day, shared with its
+        other integrations, so Foundry reads them again at most every six hours.
+        Klaviyo lists no deletes: a deleted profile or campaign, or a member who
+        left, leaves Foundry at the next full read, once a day. Delete the key
+        in Klaviyo to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
+  sevdesk: () => (
+    <ol>
+      <li>
+        sevdesk’s API comes with the{" "}
+        <External href="https://intercom.help/sevdesk/de/articles/9374668-sevdesk-api">
+          Buchhaltung Pro tariff or higher
+        </External>
+        . Only administrators have an API token, and it reads with all of its
+        user’s rights, so use an administrator’s.
+      </li>
+      <li>
+        As that administrator, open <strong>Erweiterungen → API</strong> (older
+        accounts: <strong>Einstellungen → Benutzer</strong>, then your user),
+        confirm your password and copy the API token (32 hexadecimal
+        characters). Generating a new one revokes the old one, and with it
+        Foundry’s access.
+      </li>
+      <li>
+        Paste it below. Foundry only reads: contacts with their addresses, email
+        and phone entries and DATEV accounts, invoices, credit notes, orders and
+        vouchers with their positions, bank accounts and their transactions,
+        which documents each transaction was booked against, the booking
+        accounts, parts and tags. It syncs at most hourly and keeps its requests
+        that fail to a minimum, since sevdesk may block a token that causes
+        errors. Changed contacts, invoices, orders and vouchers are read at each
+        sync; deletions show at the daily full read.
+      </li>
+      <li>
+        sevdesk’s API has no BWA, SuSa or EÜR. Foundry never runs its DATEV
+        export, the API’s only route to account-level bookings (manual entries,
+        depreciation), so derive a BWA in your ontology from voucher and invoice
+        positions by booking account, which leaves those out.
       </li>
     </ol>
   ),
@@ -1160,6 +1360,160 @@ db.createUser({
         <code>v.id()</code> fields link to their table; nested objects and
         arrays are JSON). Components’ tables aren’t read. After the first sync,
         each sync reads only what changed, deletes included.
+      </li>
+    </ol>
+  ),
+  google_ads: (form) => {
+    const oauth = form.kind === "google_ads" && form.auth === "oauth";
+    return (
+      <>
+        <p>
+          Helix reads through the Google Ads API with your own Google
+          credential, so it needs no developer token: the accounts, campaigns,
+          ad groups, ads, keywords and conversion actions, and their daily
+          metrics, search terms (Performance Max’s too) and conversions. It
+          syncs at most hourly, and each sync reads the last 30 days again,
+          since conversions arrive late. Google Ads serves 37 months of daily
+          data: days before that are kept only from earlier syncs.
+        </p>
+        <ol>
+          <li>
+            In the Google Cloud console, pick or create a project and turn on
+            the{" "}
+            <External href="https://console.cloud.google.com/apis/library/googleads.googleapis.com">
+              Google Ads API
+            </External>
+            . On the API’s page, under <strong>Access level</strong>, apply for{" "}
+            <strong>Explorer access</strong>: a project with Test access reads
+            test accounts only.
+          </li>
+          {oauth ? (
+            <li>
+              In{" "}
+              <External href="https://console.cloud.google.com/auth/clients">
+                Google Auth Platform › Clients
+              </External>
+              , click <strong>Create client</strong>, choose{" "}
+              <strong>Web application</strong>, add{" "}
+              <code>https://developers.google.com/oauthplayground</code> as an
+              authorized redirect URI, and copy its client ID and secret. Under{" "}
+              <strong>Audience</strong>, click <strong>Publish app</strong>: a
+              refresh token of an app in Testing lasts 7 days. In the{" "}
+              <External href="https://developers.google.com/oauthplayground">
+                OAuth Playground
+              </External>
+              , open the gear, tick{" "}
+              <strong>Use your own OAuth credentials</strong> and enter them,
+              authorize the scope{" "}
+              <code>https://www.googleapis.com/auth/adwords</code> alone as a
+              user of the Google Ads accounts, click{" "}
+              <strong>Exchange authorization code for tokens</strong> and paste
+              the refresh token here. A token made by{" "}
+              <code>gcloud auth application-default login</code> carries the{" "}
+              <code>cloud-platform</code> scope, which a Google Workspace
+              admin’s session length for Google Cloud can end within hours.
+            </li>
+          ) : (
+            <li>
+              In the project’s{" "}
+              <External href="https://console.cloud.google.com/iam-admin/serviceaccounts/create">
+                Service accounts
+              </External>
+              , create one (“foundry-ads-reader”) with no roles, then click its
+              email › <strong>Keys</strong> › <strong>Add key</strong> ›{" "}
+              <strong>Create new key</strong> › <strong>JSON</strong>, and paste
+              the file it downloads here. If key creation is off, an
+              organization policy admin must allow it for this project, or use
+              an OAuth client instead.
+            </li>
+          )}
+          <li>
+            In{" "}
+            <External href="https://ads.google.com/aw/accountaccess/users">
+              Google Ads
+            </External>
+            , open <strong>Admin</strong> › <strong>Access and security</strong>{" "}
+            › <strong>Users</strong>, click <strong>+</strong> and add{" "}
+            {oauth
+              ? "the Google account you authorized"
+              : "the service account’s email"}{" "}
+            with <strong>Read only</strong> access. Added in a manager account
+            (MCC), it reads the client accounts under it: enter the manager’s ID
+            as the manager account ID.
+          </li>
+          <li>
+            Leave the account IDs blank to read every enabled account the
+            credential reaches (stored when you connect: an account added later
+            needs an edit), or list up to 50. The first day of history starts
+            two years back unless you choose another.
+          </li>
+        </ol>
+      </>
+    );
+  },
+  amazon_seller: () => (
+    <ol>
+      <li>
+        Foundry reads as a private app of your own, which only the Seller
+        Central account’s primary user can set up. In Seller Central, open{" "}
+        <strong>Apps and Services → Develop Apps</strong>. The first time,
+        register as a developer (
+        <External href="https://developer-docs.amazon/sp-api/docs/register-as-a-private-developer">
+          Amazon’s guide
+        </External>
+        ): under <strong>Data Access</strong> choose{" "}
+        <strong>Private Developer</strong> and tick the roles below. Amazon
+        reviews the profile, which can take a few days.
+      </li>
+      <li>
+        Choose <strong>Add new app client</strong>, name it “Helix Foundry”,
+        choose the API type <strong>SP API</strong> and give it the roles
+        Foundry reads with: <strong>Inventory and Order Tracking</strong>{" "}
+        (orders, merchant returns, listings),{" "}
+        <strong>Finance and Accounting</strong> (transactions, payouts,
+        settlements), <strong>Amazon Fulfillment</strong> (FBA inventory and
+        returns), <strong>Product Listing</strong> (listings, catalog items and
+        the marketplaces you sell in, which every read starts from) and, for a
+        brand owner, <strong>Brand Analytics</strong> (daily sales and traffic).
+        Tables whose role the app lacks aren’t read. Foundry needs no restricted
+        role: it never reads a buyer’s name, address, city or postal code.
+      </li>
+      <li>
+        Under <strong>LWA credentials</strong>, choose <strong>View</strong> and
+        copy the client identifier (<code>amzn1.application-oa2-client.…</code>)
+        and the client secret (<code>amzn1.oa2-cs.v1.…</code>).
+      </li>
+      <li>
+        Open the app’s menu beside <strong>Edit App</strong>, choose{" "}
+        <strong>Authorize</strong>, then <strong>Authorize app</strong>, and
+        copy the refresh token (<code>Atzr|…</code>) (
+        <External href="https://developer-docs.amazon/sp-api/docs/self-authorization">
+          Amazon’s guide
+        </External>
+        ). A private app has at most 10 self-authorizations. After adding a
+        role, authorize the app again and enter the new token.
+      </li>
+      <li>
+        Amazon makes you rotate the client secret every 180 days, under{" "}
+        <strong>LWA credentials → View → Rotate secret</strong> (
+        <External href="https://developer-docs.amazon/sp-api/docs/rotating-your-apps-lwa-credentials">
+          Amazon’s guide
+        </External>
+        ); the old one stops working seven days later. Edit this connection and
+        enter the new secret with the refresh token: the two are entered
+        together.
+      </li>
+      <li>
+        Foundry only reads. It keeps the history from the date you choose (two
+        years back by default; orders older than two years come from Amazon’s
+        archive), but Amazon serves settlement reports for 90 days and sales and
+        traffic for two years. Amazon builds about one report a minute for an
+        app, so the first sync takes about a minute for each month of orders and
+        returns, and each full read builds them all again, settlement reports of
+        the last 90 days included. In between, each sync reads the orders
+        updated since, the last 30 days of transactions and returns and the last
+        60 days of sales and traffic, whose returns Amazon fills in late. Remove
+        the app’s authorization in Seller Central to revoke Foundry’s access.
       </li>
     </ol>
   ),

@@ -25,17 +25,21 @@ const foundryAgentThreadScans = 10
 // renewed and settled as a question is (foundry_questions.go); its events and
 // transcript are written only while its worker holds its lease.
 
-const foundryAgentThreadColumns = `id, workspace_id, principal_kind, user_id, kind, title, runtime, runtime_session_id, granted_targets, created_at, updated_at,
+const foundryAgentThreadColumns = `id, workspace_id, principal_kind, user_id, kind, title, runtime, runtime_session_id, granted_targets, slack_searched,
+  created_at, updated_at,
   (SELECT JSON_ARRAYAGG(JSON_ARRAY(i.connector_id, i.item_key)) FROM foundry_agent_thread_source_items i WHERE i.thread_id = foundry_agent_threads.id)`
 
-// foundryAgentThreadReads are a thread's first turn's surface and whether a
-// turn of it is live (an EXISTS on the live_thread key), after its columns
-// where they are read (never under a lock: it would lock the turns).
+// foundryAgentThreadReads are a thread's first turn's surface, whether a
+// turn of it is live (an EXISTS on the live_thread key) and whether a Slack
+// turn of it wasn't private (on the thread key), after its columns where
+// they are read (never under a lock: it would lock the turns).
 const foundryAgentThreadReads = `, COALESCE((SELECT u.surface FROM foundry_agent_turns u WHERE u.thread_id=foundry_agent_threads.id
   ORDER BY u.created_at, u.id LIMIT 1), 'site'),
-  EXISTS (SELECT 1 FROM foundry_agent_turns l WHERE l.live_thread=foundry_agent_threads.id)`
+  EXISTS (SELECT 1 FROM foundry_agent_turns l WHERE l.live_thread=foundry_agent_threads.id),
+  EXISTS (SELECT 1 FROM foundry_agent_turns c WHERE c.thread_id=foundry_agent_threads.id AND c.surface='slack' AND NOT c.slack_private)`
 
-const foundryAgentTurnColumns = `id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, input, automation_run_id, automation_node_id, page_context,
+const foundryAgentTurnColumns = `id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, slack_user_id, slack_private, input,
+       model, effort, automation_run_id, automation_node_id, page_context,
        asked, answers, status, error, client_token,
        lease_owner, lease_until, attempts, next_attempt_at, max_usd_micros, reserved_micros, usd_micros, lost_micros, input_tokens,
        output_tokens, steps, last_seq, created_at, started_at, finished_at`
@@ -80,6 +84,9 @@ const claimFoundryAgentTurnTries = 20
 //     (wakeFoundryAgentThread); any other turn needs the thread with no live
 //     turn and no action running (FoundryAgentThreadBusy). A click that ran
 //     past model.FoundryAgentExecutingFor is ended unknown;
+//   - a Slack turn that isn't private (its answer posts to a channel) goes
+//     to no thread a turn of which searched Slack (FoundryAgentSlackSearched):
+//     that thread's answers may hold what someone's own search found;
 //   - the principal sent fewer than limits.PerHour messages and answers in
 //     the last hour (a bot counts its own, apart from every person's);
 //   - what the month's people's turns and automation suggestions settled,
@@ -111,6 +118,13 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 	if _, err := model.ParseFoundryAgentSurface(t.Surface.String()); err != nil {
 		return fmt.Errorf("foundry agent turn %s: %w", t.ID, err)
 	}
+	slackUser, slackPrivate := any(nil), false
+	if t.Slack != nil {
+		if t.Surface != model.FoundryAgentSurfaceSlack || !model.ValidSlackID(t.Slack.UserID) {
+			return fmt.Errorf("foundry agent turn %s: only a Slack turn names its Slack user, a Slack id", t.ID)
+		}
+		slackUser, slackPrivate = t.Slack.UserID, t.Slack.Private
+	}
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
 		if err := tx.workspaces.Lock(ctx, tx.db, t.WorkspaceID); err != nil {
@@ -136,8 +150,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 			if err := tx.lockFoundryAgentThread(ctx, t.WorkspaceID, principal, t.ThreadID); err != nil {
 				return err
 			}
-			if err := tx.db.QueryRowContext(ctx, `SELECT runtime FROM foundry_agent_threads WHERE id=?`, t.ThreadID).Scan(&runtime); err != nil {
+			var searched bool
+			if err := tx.db.QueryRowContext(ctx, `SELECT runtime, slack_searched FROM foundry_agent_threads WHERE id=?`, t.ThreadID).
+				Scan(&runtime, &searched); err != nil {
 				return err
+			}
+			if searched && t.Surface == model.FoundryAgentSurfaceSlack && !slackPrivate {
+				return model.FoundryAgentRefusal{Reason: model.FoundryAgentSlackSearched,
+					Detail: "Founder searched someone's own Slack in this thread, so it doesn't answer it in a channel: start a new thread"}
 			}
 			if t.LeavesHelper {
 				// Capped and counted as Foundry's worker's from this turn on.
@@ -220,10 +240,12 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 			answers = raw
 		}
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_agent_turns
-  (id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, input, page_context, answers, status, client_token,
-   max_usd_micros)
-SELECT ?, ?, ?, ?, ?, runtime, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM foundry_agent_threads WHERE id=?`,
-			t.ID, t.WorkspaceID, t.ThreadID, principal.Kind.String(), principal.ID, string(t.Kind), t.Surface.String(), t.ReadOnly, t.Input, nullJSON(t.PageContext), nullJSON(answers), string(status), t.ClientToken, maxMicros, t.ThreadID)
+  (id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, slack_user_id, slack_private, input, model, effort,
+   page_context, answers, status, client_token, max_usd_micros)
+SELECT ?, ?, ?, ?, ?, runtime, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM foundry_agent_threads WHERE id=?`,
+			t.ID, t.WorkspaceID, t.ThreadID, principal.Kind.String(), principal.ID, string(t.Kind), t.Surface.String(), t.ReadOnly, slackUser, slackPrivate,
+			t.Input, nullString(t.Model), nullString(t.Effort.String()), nullJSON(t.PageContext), nullJSON(answers), string(status), t.ClientToken, maxMicros,
+			t.ThreadID)
 		if isDuplicateKey(err) {
 			if sent, sentErr := tx.sentFoundryAgentTurn(ctx, t); sentErr != nil || sent {
 				return cmp.Or(sentErr, ErrConflict)
@@ -574,6 +596,14 @@ func (s *mysqlDB) ListFoundryAgentThreads(ctx context.Context, workspaceID strin
 		}
 	}
 	return out, pageToken, nil
+}
+
+// MarkFoundryAgentThreadSlackSearched records that a turn of the thread
+// searched Slack as its person, for good (model.FoundryAgentThread
+// .SlackSearched); marking it again changes nothing. A thread the workspace
+// hasn't is ErrNotFound.
+func (s *mysqlDB) MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error {
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_agent_threads SET slack_searched=TRUE WHERE id=? AND workspace_id=?`, id, workspaceID)
 }
 
 // RecordFoundryAgentThreadGrants records what a turn of the thread runs
@@ -1445,15 +1475,20 @@ WHERE id=? AND status='executing'`,
 		}
 		t := continuation
 		// A helper's thread runs on its owner's subscription: its turns' cap is
-		// 0, unless the thread leaves its helper with this turn.
+		// 0, unless the thread leaves its helper with this turn. It goes on in
+		// the model, and at the effort, its turn picked; one that leaves its
+		// helper drops the helper's pick, which Foundry's worker doesn't offer.
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_agent_turns
-  (id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, input, status, max_usd_micros)
-SELECT ?, ?, ?, src.principal_kind, src.user_id, IF(?, 'api', th.runtime), ?, src.surface, src.read_only, ?, 'queued', IF(? OR th.runtime='api', ?, 0)
+  (id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, slack_user_id, slack_private, input, model, effort, status,
+   max_usd_micros)
+SELECT ?, ?, ?, src.principal_kind, src.user_id, IF(?, 'api', th.runtime), ?, src.surface, src.read_only, src.slack_user_id, src.slack_private, ?,
+  IF(?, NULL, src.model), IF(?, NULL, src.effort), 'queued', IF(? OR th.runtime='api', ?, 0)
 FROM foundry_agent_threads th
 JOIN foundry_agent_actions a ON a.id=? AND a.thread_id=th.id
 JOIN foundry_agent_turns src ON src.id=a.turn_id
 WHERE th.id=?`,
-			t.ID, t.WorkspaceID, t.ThreadID, t.LeavesHelper, string(t.Kind), t.Input, t.LeavesHelper, t.MaxUSDMicros, id, t.ThreadID)
+			t.ID, t.WorkspaceID, t.ThreadID, t.LeavesHelper, string(t.Kind), t.Input, t.LeavesHelper, t.LeavesHelper, t.LeavesHelper, t.MaxUSDMicros, id,
+			t.ThreadID)
 		if isDuplicateKey(err) {
 			// A turn went live after all: the click's end stands, and the
 			// agent reads the action's result with the thread's actions;
@@ -1471,12 +1506,22 @@ SET updated_at=NOW(6), runtime=IF(?, 'api', runtime), runtime_session_id=IF(?, N
 			return err
 		}
 		var surface, kind, owner string
-		if err := tx.db.QueryRowContext(ctx, `SELECT surface, read_only, principal_kind, user_id FROM foundry_agent_turns WHERE id=?`, t.ID).Scan(&surface,
-			&t.ReadOnly, &kind, &owner); err != nil {
+		var picked, effort, slackUser sql.NullString
+		var slackPrivate bool
+		if err := tx.db.QueryRowContext(ctx, `SELECT surface, read_only, slack_user_id, slack_private, principal_kind, user_id, model, effort
+FROM foundry_agent_turns WHERE id=?`, t.ID).Scan(&surface, &t.ReadOnly, &slackUser, &slackPrivate, &kind, &owner, &picked, &effort); err != nil {
 			return err
 		}
 		if t.Surface, err = model.ParseFoundryAgentSurface(surface); err != nil {
 			return err
+		}
+		if t.Effort, err = model.ParseFoundryAgentEffort(effort.String); err != nil {
+			return err
+		}
+		t.Model = picked.String
+		t.Slack = nil
+		if slackUser.Valid {
+			t.Slack = &model.FoundryAgentTurnSlack{UserID: slackUser.String, Private: slackPrivate}
 		}
 		if t.Principal, err = model.ParseFoundryAgentPrincipal(kind, owner); err != nil {
 			return err
@@ -1578,15 +1623,15 @@ WHERE id=?`, string(display), confirmationID, sealed, keyID, expiresAt.UTC(), id
 // foundryAgentThreadReads.
 func scanFoundryAgentThreadReads(scanner rowScanner) (*model.FoundryAgentThread, error) {
 	var surface string
-	var live bool
-	t, err := scanFoundryAgentThread(scanner, &surface, &live)
+	var live, channel bool
+	t, err := scanFoundryAgentThread(scanner, &surface, &live, &channel)
 	if err != nil {
 		return nil, err
 	}
 	if t.Surface, err = model.ParseFoundryAgentSurface(surface); err != nil {
 		return nil, err
 	}
-	t.Live = live
+	t.Live, t.SlackChannel = live, channel
 	return t, nil
 }
 
@@ -1594,8 +1639,8 @@ func scanFoundryAgentThread(scanner rowScanner, extra ...any) (*model.FoundryAge
 	var t model.FoundryAgentThread
 	var runtime, kind, principalKind, owner string
 	var session, granted, items sql.NullString
-	if err := scanner.Scan(append([]any{&t.ID, &t.WorkspaceID, &principalKind, &owner, &kind, &t.Title, &runtime, &session, &granted, &t.CreatedAt,
-		&t.UpdatedAt, &items}, extra...)...); err != nil {
+	if err := scanner.Scan(append([]any{&t.ID, &t.WorkspaceID, &principalKind, &owner, &kind, &t.Title, &runtime, &session, &granted, &t.SlackSearched,
+		&t.CreatedAt, &t.UpdatedAt, &items}, extra...)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -1622,10 +1667,12 @@ func scanFoundryAgentThread(scanner rowScanner, extra ...any) (*model.FoundryAge
 func scanFoundryAgentTurn(scanner rowScanner) (*model.FoundryAgentTurn, error) {
 	var t model.FoundryAgentTurn
 	var principalKind, owner, runtime, kind, surface, status string
-	var pageContext, asked, answers, errText, clientToken, leaseOwner, automationRun, automationNode sql.NullString
+	var picked, effort, pageContext, asked, answers, errText, clientToken, leaseOwner, automationRun, automationNode, slackUser sql.NullString
+	var slackPrivate bool
 	var leaseUntil, startedAt, finishedAt sql.NullTime
 	spend := &t.Spend
-	if err := scanner.Scan(&t.ID, &t.WorkspaceID, &t.ThreadID, &principalKind, &owner, &runtime, &kind, &surface, &t.ReadOnly, &t.Input, &automationRun, &automationNode, &pageContext,
+	if err := scanner.Scan(&t.ID, &t.WorkspaceID, &t.ThreadID, &principalKind, &owner, &runtime, &kind, &surface, &t.ReadOnly, &slackUser, &slackPrivate,
+		&t.Input, &picked, &effort, &automationRun, &automationNode, &pageContext,
 		&asked, &answers, &status, &errText, &clientToken,
 		&leaseOwner, &leaseUntil, &t.Attempts, &t.NextAttemptAt, &t.MaxUSDMicros, &t.ReservedMicros, &spend.USDMicros, &t.LostMicros, &spend.InputTokens,
 		&spend.OutputTokens, &t.Steps, &t.LastSeq, &t.CreatedAt, &startedAt, &finishedAt); err != nil {
@@ -1641,6 +1688,13 @@ func scanFoundryAgentTurn(scanner rowScanner) (*model.FoundryAgentTurn, error) {
 	}
 	if t.Principal, err = model.ParseFoundryAgentPrincipal(principalKind, owner); err != nil {
 		return nil, fmt.Errorf("read foundry agent turn %s: %w", t.ID, err)
+	}
+	if t.Effort, err = model.ParseFoundryAgentEffort(effort.String); err != nil {
+		return nil, fmt.Errorf("read foundry agent turn %s: %w", t.ID, err)
+	}
+	t.Model = picked.String
+	if slackUser.Valid {
+		t.Slack = &model.FoundryAgentTurnSlack{UserID: slackUser.String, Private: slackPrivate}
 	}
 	if pageContext.Valid {
 		t.PageContext = json.RawMessage(pageContext.String)

@@ -31,6 +31,7 @@ import type {
   Connector,
   ConnectorKind,
   FoundryAccessTarget,
+  FoundryAgentEffort,
   FoundryAgentSurface,
   FoundryAgentTurnStatus,
   FoundryAgentAction,
@@ -76,6 +77,7 @@ import {
 import { answerWords, checkAnswers } from "../agent-questions";
 import { guarded, restrictedMember } from "./access";
 import {
+  agentModels,
   aiAssistantFailure,
   aiModel,
   aiRefusal,
@@ -85,6 +87,7 @@ import {
   agentHostRoutes,
   helperById,
   helperFailure,
+  helperPickRefusal,
   hostOffline,
   leaveHelper,
   runtimeOf,
@@ -137,6 +140,7 @@ import { reviewCardOf } from "./review-cards";
 import { reviewRoutes } from "./reviews";
 import type { WorkflowCall } from "./workflows";
 import { manages } from "./workspaces";
+import { searchSlackAs, slackSearchConnected } from "./slack";
 import { decisionTypes, holdsOne } from "../review-decisions";
 import { BLOCKING } from "../../src/web/areas/reviews/queue";
 
@@ -217,6 +221,10 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   "remove", "set it to X");
 // - "connect Slack" (helix_foundry_connect: a link to the kind's form, which
 //   the dock opens in the app);
+// - "search my Slack for …", or anything asked "in Slack", once the person
+//   connected their Slack for search (./slack.ts, `slackUserSearch`), on the
+//   site: helix_foundry_slack_search as them, whoever they are, its event
+//   keeping only how many, where and the permalinks (slackSearch);
 // - on a local install, "run new threads on my Claude subscription" (or
 //   "on Codex", once its owner confirmed it in Settings, or "on Foundry's
 //   model") and "revoke the helper" (set_assistant_runtime,
@@ -266,6 +274,15 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 // card's confirmation lives (5 minutes). `{"agentEnabled": false}` is a
 // Foundry with foundry.agent.enabled off: every Assistant route (whileOn)
 // is FAILED_PRECONDITION, FOUNDRY_AGENT_DISABLED.
+//
+// A message may pick its model and effort among those its thread's runtime
+// offers (./ai.ts agentModels on the worker, every online helper's CLI on a
+// helper's: ./agent-hosts.ts helperPickRefusal), checked as the backend's
+// agentPick checks them; its turn
+// stores and echoes the pick, a continuation keeps its action's turn's, and
+// its started event names the model picked. `{"agentModelsRefused":
+// ["gpt-6-astra"]}` makes the provider refuse those models: a turn picking
+// one fails for good as it starts, in the worker's words.
 
 type Knobs = {
   agentStepMs?: number;
@@ -275,6 +292,7 @@ type Knobs = {
   agentEnabled?: boolean;
   automationAnswer?: "yes" | "no";
   automationCount?: number;
+  agentModelsRefused?: string[];
 };
 const knobs = config as typeof config & Knobs;
 
@@ -286,6 +304,8 @@ const STEP_MS = 400,
   WAIT_MS = 60_000,
   MAX_TEXT = 4000,
   MAX_TOKEN = 64,
+  // A picked model's id at most (the backend's maxAgentModelChars).
+  MAX_MODEL = 128,
   PER_HOUR = 30,
   MAX_PENDING = 3,
   PAGE = 50,
@@ -361,6 +381,10 @@ type StoredTurn = {
   // keeps its turn's.
   surface: FoundryAgentSurface;
   clientToken: string;
+  // What its person picked: "" and UNSPECIFIED for none. A continuation
+  // keeps its action's turn's.
+  model: string;
+  effort: FoundryAgentEffort;
   status: FoundryAgentTurnStatus;
   error: string;
   attempts: number;
@@ -437,6 +461,7 @@ onReset(() => {
   delete knobs.agentEnabled;
   delete knobs.automationAnswer;
   delete knobs.automationCount;
+  delete knobs.agentModelsRefused;
 });
 
 /** The Assistant's routes, as a Foundry with it off refuses every one (agentEnabled false). */
@@ -693,6 +718,8 @@ const toTurn = (t: StoredTurn): FoundryAgentTurn => ({
   ...(t.asked && { asked: structuredClone(t.asked) }),
   ...(t.answers && { answers: structuredClone(t.answers) }),
   ...(t.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && { surface: t.surface }),
+  ...(t.model && { model: t.model }),
+  ...(t.effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" && { effort: t.effort }),
 });
 const toAction = (a: StoredAction): FoundryAgentAction => ({
   id: a.id,
@@ -882,6 +909,7 @@ function loadOutput(ontologyId: string, loadId: string) {
         version: `foundry-v${versionNumber(ontologyId, l.versionId)}`,
         status: l.status,
         current: currentLoadId(ontologyId) === l.id,
+        origin: l.origin,
         created_at: l.createdAt,
         ...(l.finishedAt && { finished_at: l.finishedAt }),
         usd_micros: 0,
@@ -1143,15 +1171,19 @@ const RUNTIME_ON = {
   codex: "your ChatGPT subscription (Codex)",
 } as const;
 
-// A helper's turn runs on its CLI, as the backend names it.
+// A turn runs on the model its person picked; else a helper's on its CLI,
+// as the backend names it, and the worker's on the setting's ask model.
 const started: Step = (c) => ({
   type: "started",
   model:
-    {
-      claude_code: "Claude Code",
-      codex: "Codex",
-      api: undefined,
-    }[state.threads.find((t) => t.id === c.turn.threadId)?.runtime ?? "api"] ??
+    (c.turn.model ||
+      {
+        claude_code: "Claude Code",
+        codex: "Codex",
+        api: undefined,
+      }[
+        state.threads.find((t) => t.id === c.turn.threadId)?.runtime ?? "api"
+      ]) ??
     (aiModel(c.workspaceId, "ask") || MODEL),
   attempt: 1,
 });
@@ -1267,6 +1299,7 @@ const VERBS: Record<AgentOperation, string> = {
   set_current_version: "make a version current",
   create_load: "load an ontology",
   set_current_load: "make a load current",
+  delete_load: "delete a load",
   revise_version: "revise a version",
   sync_connector: "sync a connection",
   add_sample_data: "add the sample data",
@@ -1448,6 +1481,9 @@ type Ask = {
   threadId: string;
   text: string;
   page: AgentPageContext | null;
+  // The turn offers helix_foundry_slack_search: search is on, the person
+  // connected their Slack, and it runs on the site.
+  searchSlack?: boolean;
 };
 
 /** A plan on an ontology's target. */
@@ -1646,8 +1682,10 @@ const loadPlan = (
 /** Who sends a message: what Founder may prepare for them. */
 type Who = "manager" | "member" | "grantee";
 // No words ask for update_workflow: a workflow's edits are its page's.
+// The mock's agent never proposes deleting a load (delete_load): the
+// backend's does, for a staged load a person asks to discard.
 type Intent =
-  | Exclude<AgentOperation, "update_workflow">
+  | Exclude<AgentOperation, "update_workflow" | "delete_load">
   | "connect"
   | "relay_questions";
 
@@ -1800,6 +1838,9 @@ function reviewAdvice(a: Ask): Step[] | undefined {
 
 /** What the agent does with a person's message. */
 function messageScript(a: Ask, who: Who): Step[] {
+  // Asked about their Slack: searched as them, whoever they are (a
+  // grantee too), once they connected it.
+  if (a.searchSlack && SLACK_WORDS.test(a.text)) return slackSearch(a);
   if (who === "grantee") return granteeScript(a);
   const advice = reviewAdvice(a);
   if (advice) return advice;
@@ -1995,6 +2036,7 @@ function operationOf(
         | "create_ontology"
         | "set_assistant_runtime"
         | "revoke_assistant_helper"
+        | "delete_load"
         | `${string}_dashboard`
         | `${string}_workflow`
       >
@@ -4271,6 +4313,14 @@ function continuationScript(a: StoredAction, ask: Ask): Step[] {
         }),
       ];
     }
+    case "delete_load":
+      return [
+        started,
+        said(
+          () =>
+            `The ${a.display.load.version.number ? `v${a.display.load.version.number} ` : ""}load of ${o?.name || "the ontology"} is being deleted. The current load is not touched.`,
+        ),
+      ];
     case "sync_connector": {
       const c = a.display.connector;
       return [
@@ -4485,9 +4535,12 @@ function run(a: StoredAction, userId: string): MockReply {
       return wfe(userId, "POST", `${at}/loads`, {
         versionId: p.version_id,
         clientToken: a.id,
+        ...(p.staged && { staged: true }),
       });
     case "set_current_load":
       return wfe(userId, "POST", `${at}/loads/${p.load_id}:set-current`, {});
+    case "delete_load":
+      return wfe(userId, "DELETE", `${at}/loads/${p.load_id}`);
     case "revise_version":
       return wfe(userId, "POST", `${at}/versions/${p.version_id}:revise`, {
         edits: (p.edits as { remove: { item_id: string } }[]).map((e) => ({
@@ -4644,6 +4697,7 @@ function output(a: StoredAction, body: any) {
   switch (a.operation) {
     case "create_load":
     case "set_current_load":
+    case "delete_load":
       return loadOutput(a.ontologyId, body.load.id);
     case "move_document":
       return snake(body);
@@ -4698,7 +4752,9 @@ function queueTurn(
     StoredTurn,
     "kind" | "text" | "actionId" | "pageContext" | "clientToken" | "script"
   > &
-    Partial<Pick<StoredTurn, "answers" | "surface" | "status">>,
+    Partial<
+      Pick<StoredTurn, "answers" | "surface" | "status" | "model" | "effort">
+    >,
   first?: AgentEvent,
 ) {
   const at = Date.now(),
@@ -4709,6 +4765,8 @@ function queueTurn(
     surface: "FOUNDRY_AGENT_SURFACE_UNSPECIFIED",
     status: "queued",
     compose: null,
+    model: "",
+    effort: "FOUNDRY_AGENT_EFFORT_UNSPECIFIED",
     ...turn,
     id: id("turn"),
     threadId: thread.id,
@@ -4813,6 +4871,7 @@ function execute(req: MockRequest, userId: string) {
     wake(thread);
     return ok({ action: toAction(a) } satisfies AgentActionResponse);
   }
+  const parent = state.turns.find((t) => t.id === a.turnId);
   const continuation = queueTurn(
     thread,
     {
@@ -4822,7 +4881,12 @@ function execute(req: MockRequest, userId: string) {
       pageContext: null,
       clientToken: "",
       script: [],
-      surface: state.turns.find((t) => t.id === a.turnId)?.surface,
+      // Its action's turn's: where it is read, and what its person picked.
+      ...(parent && {
+        surface: parent.surface,
+        model: parent.model,
+        effort: parent.effort,
+      }),
     },
     {
       type: "action_result",
@@ -4904,6 +4968,8 @@ export const agentRoutes: MockRoute[] = [
           answers: Partial<FoundryAgentAnswers>;
           pageContext: AgentPageContext;
           surface: string;
+          model: string;
+          effort: string;
         }
       >;
       const text = (body.text || "").trim(),
@@ -4925,6 +4991,28 @@ export const agentRoutes: MockRoute[] = [
         body.surface !== "FOUNDRY_AGENT_SURFACE_SLACK"
       )
         return fail("INVALID_ARGUMENT", "surface is not a FoundryAgentSurface");
+      // The pick changes no setting, so anyone who sends picks: checked
+      // against what the thread's runtime offers once it is known.
+      const EFFORTS: FoundryAgentEffort[] = [
+        "FOUNDRY_AGENT_EFFORT_UNSPECIFIED",
+        "FOUNDRY_AGENT_EFFORT_LOW",
+        "FOUNDRY_AGENT_EFFORT_MEDIUM",
+        "FOUNDRY_AGENT_EFFORT_HIGH",
+      ];
+      const effort = EFFORTS.find(
+          (e) => e === (body.effort ?? "FOUNDRY_AGENT_EFFORT_UNSPECIFIED"),
+        ),
+        model = body.model ?? "";
+      if (!effort)
+        return fail(
+          "INVALID_ARGUMENT",
+          "effort is unspecified, low, medium or high",
+        );
+      if (typeof model !== "string" || model.length > MAX_MODEL)
+        return fail(
+          "INVALID_ARGUMENT",
+          `model is a model's id, at most ${MAX_MODEL} characters`,
+        );
       if (replying && body.text !== undefined)
         return fail("INVALID_ARGUMENT", "text or answers, not both");
       if (
@@ -5011,7 +5099,9 @@ export const agentRoutes: MockRoute[] = [
               reply
                 ? { turnId: reply.asking.id, answers: reply.answers }
                 : null,
-            )
+            ) ||
+          again.model !== model ||
+          again.effort !== effort
         )
           return fail(
             "INVALID_ARGUMENT",
@@ -5037,6 +5127,26 @@ export const agentRoutes: MockRoute[] = [
       if (offline) return offline;
       const ai = runtime === "api" ? aiRefusal(ws) : undefined;
       if (ai) return ai;
+      // A pick the thread's runtime offers (the backend's agentPick): the
+      // worker's on the setting, a helper's on every online helper's CLI.
+      if (model || effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED") {
+        if (runtime !== "api") {
+          const why = helperPickRefusal(runtime, model, effort);
+          if (why) return fail("INVALID_ARGUMENT", why);
+        } else {
+          const offers = agentModels(ws),
+            offer = offers.find((o) => (model ? o.id === model : o.default));
+          if (
+            !offer ||
+            (effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" &&
+              !(offer.efforts || []).includes(effort))
+          )
+            return fail(
+              "INVALID_ARGUMENT",
+              `the workspace's AI setting doesn't offer Founder that model and effort: ${model || "the default model"} at ${effort}`,
+            );
+        }
+      }
       // A relayed generation's answers go to it first, as the person, while
       // it still waits on that round; once they have, a refusal of the turn
       // says the draft has them.
@@ -5202,6 +5312,8 @@ export const agentRoutes: MockRoute[] = [
           pageContext,
           clientToken: token,
           script: [],
+          model,
+          effort,
           ...(hold && { status: "held" as const }),
           surface: reply
             ? reply.asking.surface
@@ -5232,7 +5344,14 @@ export const agentRoutes: MockRoute[] = [
         who = p.grantee ? "grantee" : manages(p.m) ? "manager" : "member";
       const compose = (said: string): Step[] => {
         const unusable =
-          runtime === "api" ? aiAssistantFailure(ws) : helperFailure(runtime);
+          (runtime === "api"
+            ? aiAssistantFailure(ws)
+            : helperFailure(runtime)) ||
+          // The provider refuses the model picked (agentModelsRefused), as
+          // the worker words a pick it can't run.
+          (model && knobs.agentModelsRefused?.includes(model)
+            ? `The workspace's AI setting no longer offers ${model} at the effort picked: pick another model and send again.`
+            : undefined);
         if (unusable)
           return [
             () => ({
@@ -5248,6 +5367,11 @@ export const agentRoutes: MockRoute[] = [
           threadId,
           text: said,
           page: pageContext,
+          // Founder's Slack search, on the site only here: the mock tells
+          // no Slack turn's direct message from a channel's.
+          searchSlack:
+            turn.surface !== "FOUNDRY_AGENT_SURFACE_SLACK" &&
+            slackSearchConnected(ws, p.userId),
         };
         return reply
           ? ending(answersScript(a, reply.asking, reply.answers))
@@ -5488,3 +5612,79 @@ export const agentRoutes: MockRoute[] = [
     },
   },
 ];
+
+// ---------------------------------------------------------------- Slack search
+
+/** helix_foundry_slack_search (backend agent.toolSlackSearch). */
+const SLACK_SEARCH = "helix_foundry_slack_search";
+/** A message that asks Founder to look in the person's Slack. */
+const SLACK_WORDS = /\b(?:search|in|on)\s+(?:my\s+|our\s+)?slack\b/i;
+
+/**
+ * A message about the person's Slack, in a turn that offers the search:
+ * one helix_foundry_slack_search as them (./slack.ts searchSlackAs), whose
+ * event keeps what the backend's does (agent.SlackSearchSummary: how many,
+ * the channels by name, direct messages by none, and the permalinks),
+ * never a message's text, and an answer that cites the permalinks. A
+ * refusal (their sign-in gone or revoked) is the tool's error, and the
+ * answer sends them to connect it again.
+ */
+function slackSearch(a: Ask): Step[] {
+  const query =
+    a.text
+      .replace(SLACK_WORDS, " ")
+      .replace(/[?!.]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500) || a.text.slice(0, 500);
+  let found: ReturnType<typeof searchSlackAs> = { messages: [] };
+  return [
+    started,
+    call("tu_slack", SLACK_SEARCH, { query }),
+    (c) => {
+      found = searchSlackAs(c.workspaceId, c.userId, query);
+      if ("refusal" in found)
+        return {
+          type: "tool_result",
+          tool_use_id: "tu_slack",
+          name: SLACK_SEARCH,
+          is_error: true,
+          error: found.refusal,
+        };
+      const channels = [
+        ...new Set(
+          found.messages.flatMap((m) =>
+            m.channelName && !m.channelId.startsWith("D")
+              ? [m.channelName]
+              : [],
+          ),
+        ),
+      ];
+      return {
+        type: "tool_result",
+        tool_use_id: "tu_slack",
+        name: SLACK_SEARCH,
+        is_error: false,
+        output: {
+          found: found.messages.length,
+          ...(channels.length && { channels }),
+          ...(found.messages.length && {
+            permalinks: found.messages.map((m) => m.permalink),
+          }),
+        },
+      };
+    },
+    said(() => {
+      if ("refusal" in found)
+        return "I couldn’t search your Slack: your Slack account isn’t connected to Foundry any more. Connect it again on /data/slack, then ask me again.";
+      if (!found.messages.length)
+        return `I searched your Slack for “${query}” and found nothing. Try other words, or a narrower question.`;
+      return `I found ${found.messages.length} message${found.messages.length === 1 ? "" : "s"} in your Slack about “${query}”. The newest are here: ${found.messages
+        .slice(0, 3)
+        .map((m) => m.permalink)
+        .join(
+          ", ",
+        )}. Open them in Slack for what they say: Foundry keeps none of their text.`;
+    }),
+  ];
+}

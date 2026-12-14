@@ -30,12 +30,16 @@ import {
   updateConnector,
 } from "./data-api";
 import {
+  AMAZON_MARKETPLACES,
+  AMAZON_REGIONS,
+  type AmazonRegion,
   DATABASE_DEFAULTS,
   ORACLE_PORT,
   DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
   cdcMethod,
   convexHost,
+  shopifyStore,
   detectProvider,
   driveFolders,
   emptyForm,
@@ -132,7 +136,14 @@ import {
 
 // Kinds whose credential is one API key: its field's label and placeholder.
 const keyFields: Record<
-  "stripe" | "workos" | "linear" | "calcom" | "granola" | "attio" | "hubspot",
+  | "stripe"
+  | "workos"
+  | "linear"
+  | "calcom"
+  | "granola"
+  | "attio"
+  | "hubspot"
+  | "sevdesk",
   [label: string, placeholder: string]
 > = {
   stripe: ["Restricted API key", "rk_live_…"],
@@ -142,6 +153,7 @@ const keyFields: Record<
   granola: ["API key", "grn_…"],
   attio: ["Access token", "64 characters"],
   hubspot: ["Service key or access token", "pat-na1-…"],
+  sevdesk: ["API token", "32 hexadecimal characters"],
 };
 
 type Field = { key: string; label: string; placeholder?: string };
@@ -225,7 +237,7 @@ export function ConnectionForm({
   const roleOff = !setup?.principalArn;
   const [form, setForm] = useState<Form>(() => {
       // An edit keeps the stored access, so a stored role stays one.
-      if (editing) return formFromConfig(kind, stored);
+      if (editing) return formFromConfig(kind, stored, connector?.secretHint);
       const f = emptyForm(kind);
       if (f.kind === "slack" && slack && !SELF_HOSTED)
         return { ...f, credential: "app", historyDays: "90" };
@@ -521,6 +533,28 @@ export function ConnectionForm({
       !!storedConvex &&
       convexHost(form.deploymentUrl) !==
         convexHost(storedConvex.deploymentUrl || "");
+  // A Shopify secret is one app's on one store: another store or app takes
+  // its own.
+  const storedShopify =
+      stored && "shopify" in stored ? stored.shopify : undefined,
+    shopifyMoved =
+      form.kind === "shopify" &&
+      !!storedShopify &&
+      (shopifyStore(form.shop) !== shopifyStore(storedShopify.shop || "") ||
+        form.clientId.trim() !== (storedShopify.clientId || ""));
+  // An Amazon secret pair belongs to its region and app: another one takes
+  // its own.
+  const storedAmazon =
+      stored && "amazonSeller" in stored ? stored.amazonSeller : undefined,
+    amazonMoved =
+      form.kind === "amazon_seller" &&
+      !!storedAmazon &&
+      (form.region !== storedAmazon.region ||
+        form.clientId.trim() !== storedAmazon.clientId),
+    // Its client secret and refresh token go together: one asks for both.
+    amazonPair =
+      form.kind === "amazon_seller" &&
+      (!!form.clientSecret.trim() || !!form.refreshToken.trim());
   // An edit that changes the Drive folders reads Drive in full again.
   const storedFolders =
       stored && "google" in stored ? stored.google.driveFolders : undefined,
@@ -537,7 +571,16 @@ export function ConnectionForm({
       !editing ||
       (form.kind === "slack" && storedApp) ||
       databricksMoved ||
-      convexMoved,
+      convexMoved ||
+      shopifyMoved ||
+      amazonMoved,
+    // An OAuth grant's parts go together: once one is set, all are needed.
+    grantStarted =
+      form.kind === "google_ads" &&
+      form.auth === "oauth" &&
+      [form.clientId, form.clientSecret, form.refreshToken].some((part) =>
+        part.trim(),
+      ),
     // A role can't be tested where role access is off.
     untestable =
       (form.kind === "s3" || form.kind === "redshift") &&
@@ -602,7 +645,8 @@ export function ConnectionForm({
           form.kind === "calcom" ||
           form.kind === "granola" ||
           form.kind === "attio" ||
-          form.kind === "hubspot") &&
+          form.kind === "hubspot" ||
+          form.kind === "sevdesk") &&
           !noKey && (
             <label className="span2">
               {keyFields[form.kind][0]}
@@ -943,6 +987,148 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "klaviyo" && (
+          <>
+            <label className="span2">
+              Private API key
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : "pk_…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+            <label>
+              History from (optional)
+              <input
+                type="date"
+                min="2012-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small className="muted">
+                The first day of events and statistics. Leave blank for two
+                years back. Segment statistics start at 2023-06-01 at the
+                earliest, as far back as Klaviyo keeps them.
+              </small>
+            </label>
+            <label>
+              Conversion metric (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Metric id"
+                value={form.conversionMetricId}
+                onChange={(e) => update("conversionMetricId", e.target.value)}
+              />
+              <small className="muted">
+                The metric id campaign and flow statistics count conversions and
+                revenue by. Leave blank for Placed Order.
+              </small>
+            </label>
+            <label className="span2">
+              Event metrics (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"Metric id\nMetric id"}
+                value={form.eventMetricIds}
+                onChange={(e) => update("eventMetricIds", e.target.value)}
+              />
+              <small className="muted">
+                One metric id per line: the events to sync. Leave blank for
+                Placed Order. Every metric’s daily totals sync either way.
+              </small>
+            </label>
+            <label className="span2">
+              Segments (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"Segment id\nSegment id"}
+                value={form.segmentIds}
+                onChange={(e) => update("segmentIds", e.target.value)}
+              />
+              <small className="muted">
+                Up to 100 segment ids, one per line: their members sync. Leave
+                blank to sync no segment’s members.
+              </small>
+            </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.predictiveAnalytics}
+                  onChange={(e) => {
+                    const predictiveAnalytics = e.target.checked;
+                    setForm((f) => ({ ...f, predictiveAnalytics }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Predictive analytics
+                  <small>
+                    Each profile’s predicted lifetime value, churn risk and next
+                    order date. Profiles sync more slowly.
+                  </small>
+                </span>
+              </label>
+            </div>
+          </>
+        )}
+        {form.kind === "meta_ads" && (
+          <>
+            <label className="span2">
+              System user access token
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : "EAA…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Ad accounts (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"act_1234567890\nact_…"}
+                value={form.adAccountIds}
+                onChange={(e) => update("adAccountIds", e.target.value)}
+              />
+              <small className="muted">
+                One ad account id per line. Leave blank to sync every ad account
+                the system user is assigned.
+              </small>
+            </label>
+            <label className="span2">
+              History start (optional)
+              <input
+                type="date"
+                min="2010-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+              <small className="muted">
+                The first day of insights to keep. Leave blank for two years
+                before today. Meta serves only the last 37 months, so Foundry
+                starts at whichever is later, and keeps every day it reads once
+                Meta stops serving it.
+              </small>
+            </label>
+          </>
+        )}
         {form.kind === "salesforce" && (
           <>
             <label className="span2">
@@ -983,6 +1169,121 @@ export function ConnectionForm({
                 onChange={(e) => update("consumerSecret", e.target.value)}
               />
             </label>
+          </>
+        )}
+        {form.kind === "amazon_seller" && (
+          <>
+            <label>
+              Region
+              <Select
+                label="Region"
+                value={form.region}
+                onChange={(region) =>
+                  change({ region, marketplaces: [] } as Partial<Form>)
+                }
+                options={(Object.keys(AMAZON_REGIONS) as AmazonRegion[]).map(
+                  (value) => ({ value, label: AMAZON_REGIONS[value] }),
+                )}
+              />
+            </label>
+            <label>
+              History start (optional)
+              <input
+                type="date"
+                min="2015-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Left blank, Foundry reads the last two years. Orders go back as
+              far as you choose (those older than two years from Amazon’s
+              archive), but Amazon keeps settlement reports for 90 days and
+              sales and traffic for two years, whatever this says. A longer
+              history takes Amazon’s report quota for longer: about a minute for
+              each month of orders.
+            </p>
+            <fieldset className="span2 plain-fieldset">
+              <legend>Marketplaces (optional)</legend>
+              <p className="muted small">
+                Leave them all unticked to read every marketplace you sell in in
+                this region.
+              </p>
+              <div className="table-selection">
+                {AMAZON_MARKETPLACES[form.region].map(([id, country]) => (
+                  <div className="selection-row" key={id}>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={form.marketplaces.includes(id)}
+                        onChange={(e) =>
+                          change({
+                            marketplaces: e.target.checked
+                              ? [...form.marketplaces, id]
+                              : form.marketplaces.filter((m) => m !== id),
+                          } as Partial<Form>)
+                        }
+                      />
+                      <span>
+                        {country}
+                        <small>{id}</small>
+                      </span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+            <label className="span2">
+              LWA client identifier
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="amzn1.application-oa2-client.…"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              LWA client secret
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired || amazonPair}
+                placeholder={
+                  secretHint && !amazonMoved && !amazonPair
+                    ? "Leave blank to keep the stored one"
+                    : "amzn1.oa2-cs.v1.…"
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label>
+              Refresh token
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired || amazonPair}
+                placeholder={
+                  secretHint && !amazonMoved && !amazonPair
+                    ? `Leave blank to keep ${secretHint}`
+                    : "Atzr|…"
+                }
+                value={form.refreshToken}
+                onChange={(e) => update("refreshToken", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Enter the client secret and the refresh token together: changing
+              either takes both. Amazon makes you rotate the client secret every
+              180 days; when you do, enter the new secret here with the refresh
+              token.
+            </p>
           </>
         )}
         {form.kind === "microsoft365" && (
@@ -1532,6 +1833,162 @@ export function ConnectionForm({
                 Pro plan
               </a>
               . Self-hosted deployments have it.
+            </p>
+          </>
+        )}
+        {form.kind === "shopify" && (
+          <>
+            <label className="span2">
+              Store
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="acme.myshopify.com"
+                value={form.shop}
+                onChange={(e) => update("shop", e.target.value)}
+              />
+            </label>
+            <label>
+              Client ID
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Blank for an access token"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label>
+              {form.clientId.trim()
+                ? "Client secret"
+                : "Client secret or access token"}
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint && !shopifyMoved
+                    ? `Leave blank to keep ${secretHint}`
+                    : form.clientId.trim()
+                      ? "From the app's Settings"
+                      : "shpat_…"
+                }
+                value={form.apiKey}
+                onChange={(e) => update("apiKey", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "google_ads" && (
+          <>
+            <div className="span2">
+              <Segmented
+                label="Sign in with"
+                value={form.auth}
+                onChange={(v) => update("auth", v)}
+                options={[
+                  { value: "key", label: "Service account key" },
+                  { value: "oauth", label: "OAuth client" },
+                ]}
+              />
+            </div>
+            {form.auth === "key" ? (
+              <label className="span2">
+                JSON key
+                <textarea
+                  autoComplete="off"
+                  spellCheck={false}
+                  required={credentialRequired}
+                  placeholder={
+                    secretHint
+                      ? `Leave blank to keep ${secretHint}`
+                      : '{"type": "service_account", …}'
+                  }
+                  {...keyFocus}
+                  value={form.credentialsJson}
+                  onChange={(e) => update("credentialsJson", e.target.value)}
+                />
+              </label>
+            ) : (
+              <>
+                <label>
+                  Client ID
+                  <input
+                    required={credentialRequired || grantStarted}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      secretHint
+                        ? `Leave blank to keep ${secretHint}`
+                        : "…apps.googleusercontent.com"
+                    }
+                    value={form.clientId}
+                    onChange={(e) => update("clientId", e.target.value)}
+                  />
+                </label>
+                <label>
+                  Client secret
+                  <input
+                    {...keyFocus}
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={credentialRequired || grantStarted}
+                    value={form.clientSecret}
+                    onChange={(e) => update("clientSecret", e.target.value)}
+                  />
+                </label>
+                <label className="span2">
+                  Refresh token
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={credentialRequired || grantStarted}
+                    value={form.refreshToken}
+                    onChange={(e) => update("refreshToken", e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+            <label>
+              Manager account ID (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                inputMode="numeric"
+                placeholder="123-456-7890"
+                value={form.loginCustomerId}
+                onChange={(e) => update("loginCustomerId", e.target.value)}
+              />
+            </label>
+            <label>
+              First day of history (optional)
+              <input
+                type="date"
+                min="2000-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Account IDs (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every account it reaches, up to 50"
+                value={form.customerIds}
+                onChange={(e) => update("customerIds", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Blank history starts two years back. Google Ads serves 37 months
+              of daily data: Foundry keeps older days only from earlier syncs.
             </p>
           </>
         )}

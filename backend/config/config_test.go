@@ -626,6 +626,24 @@ func TestValidateFoundryAI(t *testing.T) {
 		wantErr(t, local(func(a *AIConfig) { a.Default.APIKey = "sk-test" }), "no provider")
 		wantErr(t, local(func(a *AIConfig) { a.Default.ContextTokens = 65536 }), "no provider")
 	})
+	// Helix's OpenAI key beside its Claude: the key is required where model
+	// calls are made, as the default's is, and an extra needs a default.
+	t.Run("checks extras like the default", func(t *testing.T) {
+		extra := map[string]AIExtra{"openai": {APIKey: "sk-helix"}}
+		if err := cloud(func(a *AIConfig) { a.Extra = extra }); err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, cloud(func(a *AIConfig) { a.Extra = map[string]AIExtra{"openai": {}} }), "foundry.ai.extra.openai.api_key")
+		a := Defaults().Foundry.AI
+		a.Default, a.Extra = helixClaude(), map[string]AIExtra{"openai": {}}
+		if err := a.validate(false, false); err != nil {
+			t.Fatalf("the backend alone needs no extra's key: %v", err)
+		}
+		wantErr(t, local(func(a *AIConfig) { a.Extra = extra }), "foundry.ai.extra sits beside foundry.ai.default")
+		if err := local(func(a *AIConfig) { a.Default, a.Extra = helixClaude(), extra }); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // A custom OpenAI-compatible server may be offered hosted, but is never
@@ -901,6 +919,14 @@ func TestSlackLocal(t *testing.T) {
 				t.Fatalf("Validate = %v", err)
 			}
 		})
+	}
+	// Nor search as each person, whatever the roles.
+	for _, r := range []Roles{{}, roles} {
+		c := local()
+		c.Foundry.Slack.UserSearch = SlackUserSearchLegacy
+		if err := c.Validate(r); err == nil || !contains(err.Error(), "no Slack search as each person") {
+			t.Fatalf("user search on an install (%+v): %v", r, err)
+		}
 	}
 	// Its worker's own settings still bind it.
 	c := local()
@@ -1250,6 +1276,31 @@ func TestSlackFeedValidate(t *testing.T) {
 			if err := c.Validate(roles); err == nil || err.Error() != "foundry.slack.feed.enabled and foundry.slack.follow.enabled need foundry.slack.enabled" {
 				t.Fatalf("%s without the app (%+v) = %v", name, roles, err)
 			}
+		}
+	}
+	// So does each person's search, which is off by default.
+	if c := Defaults(); c.Foundry.Slack.UserSearch != SlackUserSearchOff {
+		t.Fatal("user search is on by default")
+	}
+	c := Defaults()
+	c.Foundry.Slack.UserSearch = SlackUserSearchRealtime
+	if err := c.Validate(Roles{}); err == nil || err.Error() != "foundry.slack.user_search needs foundry.slack.enabled" {
+		t.Fatalf("user search without the app = %v", err)
+	}
+	// With the app on it names one of Slack's two search methods, whatever
+	// the roles.
+	for _, search := range []SlackUserSearch{SlackUserSearchLegacy, SlackUserSearchRealtime} {
+		c := slackOn()
+		c.Foundry.Slack.UserSearch = search
+		if err := c.Validate(Roles{API: true}); err != nil {
+			t.Fatalf("user search %q = %v", search, err)
+		}
+	}
+	for _, roles := range []Roles{{}, {API: true}} {
+		c := slackOn()
+		c.Foundry.Slack.UserSearch = "true"
+		if err := c.Validate(roles); err == nil || err.Error() != `foundry.slack.user_search is "search.messages", "assistant.search.context" or empty (off): not "true"` {
+			t.Fatalf("user search of another method (%+v) = %v", roles, err)
 		}
 	}
 	type on struct{ feed, follow bool }

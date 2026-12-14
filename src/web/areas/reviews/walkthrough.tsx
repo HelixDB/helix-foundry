@@ -1308,7 +1308,11 @@ export function ReviewWalkthrough({
                   api.dispatch({ type: "undone", keys });
                 }}
                 onJump={jump}
-                spot={<SpotChecks queue={q} load={load} />}
+                spot={
+                  // A staged load's walk draws no spot checks: they are
+                  // the current load's.
+                  load.current ? <SpotChecks queue={q} load={load} /> : null
+                }
               />
             )}
           </div>

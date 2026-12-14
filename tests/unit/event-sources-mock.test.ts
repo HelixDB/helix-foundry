@@ -875,6 +875,18 @@ describe("an API source in the Data routes", () => {
     ok(await call("POST", `${base()}/connectors/${c.id}:sync`, {}));
     later(1000);
     expect((await connector(c.id)).tables[0].rowCount).toBe("1");
+    // Its syncs follow its pieces, never a publisher's request.
+    expect(
+      refusal(
+        await call("POST", `${base()}/connectors/${c.id}:sync`, {
+          followUp: true,
+        }),
+      ),
+    ).toMatchObject({
+      status: 400,
+      message:
+        "an API source syncs when pieces arrive; it takes no follow-up sync",
+    });
   });
 
   it("goes with what was sent to it once deleted", async () => {

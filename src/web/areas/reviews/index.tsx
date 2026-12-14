@@ -1,5 +1,6 @@
 // The review walk, the Review page's Facts tab (./page.tsx, at
-// /ontology/:ontologyId/review): the current load's open cards, as the
+// /ontology/:ontologyId/review): the current load's open cards (or, with
+// ?load=, the staged load's, read only until it is made current), as the
 // review cards index lists them (./cards-api.ts: the decisions that write
 // the most facts first, a page at a time, filtered by kind, type and
 // document), walked one card at a time (./walkthrough.tsx), each card with
@@ -29,6 +30,8 @@ import { useReadAccess } from "../explore/graph-reader";
 import { readQueries } from "../explore/reads";
 import { useTenantReads } from "../explore/tenant-reads";
 import { useNaming } from "../explore/use-naming";
+import { loadVersion, stagedLoad } from "../ontology/model";
+import { PromoteStagedDialog } from "../ontology/loads";
 import { ontologyQueries } from "../ontology/queries";
 import { useOntology } from "../ontology/scope";
 import { adviceContext } from "./advice";
@@ -43,6 +46,7 @@ import {
   ADVICE_PAGES,
   cardQueries,
   useReviewSummary,
+  useStagedReviewSummary,
   type CardFilter,
   type CardKind,
 } from "./cards-api";
@@ -75,8 +79,16 @@ export function useReviewCards() {
     { id: o, ontology } = useOntology();
   const access = useReadAccess();
   const loads = useQuery(ontologyQueries.loads(ws, o));
-  // Only the current load is settled, so the cards are always its.
-  const load = loads.data?.loads?.find((l) => l.current);
+  const [params] = useSearchParams();
+  // The current load's cards, which are settled; with ?load= naming the
+  // staged load, its cards, read only until it is made current.
+  const staged = stagedLoad(loads.data?.loads);
+  const loadParam = params.get("load");
+  const load =
+    loadParam && staged?.id === loadParam && staged.status !== "writing"
+      ? staged
+      : loads.data?.loads?.find((l) => l.current);
+  const readOnly = !!load && !load.current;
   const loadId = load?.id ?? "";
   const scope = useMemo(() => ({ id: loadId }), [loadId]);
   const { readLater } = useTenantReads();
@@ -84,7 +96,6 @@ export function useReviewCards() {
   const reads = access === "database" && !!loadId && !!ontology.tenantId;
   // The filters, in the URL: one kind, a type and a document, which the
   // index applies, and Founder's advice, which the page does.
-  const [params] = useSearchParams();
   const kind = KINDS.find((k) => k === params.get("kind")),
     type = params.get("type") ?? "",
     doc = params.get("doc") ?? "",
@@ -303,11 +314,14 @@ export function useReviewCards() {
     loadId,
     view,
   ]);
+  // Spot checks are the current load's: a staged load draws none.
   const spot = useQuery({
     ...cardQueries.spot(ws, o, loadId),
-    enabled: reads,
+    enabled: reads && !readOnly,
   });
-  const summary = useReviewSummary().get(o);
+  const currentSummary = useReviewSummary().get(o),
+    stagedSummary = useStagedReviewSummary().get(o);
+  const summary = readOnly ? stagedSummary : currentSummary;
   const counted = summary?.loadId === loadId ? summary : undefined;
   const indexing = !!decide.data?.pages.at(-1)?.indexing || !!counted?.indexing;
   const failed: Error | null =
@@ -325,6 +339,8 @@ export function useReviewCards() {
     access,
     loads,
     load,
+    // The staged load's cards: read only until it is made current.
+    readOnly,
     naming,
     single,
     ctx,
@@ -363,6 +379,8 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
   const { role } = useWorkspace(),
     { id: o, ontology } = useOntology();
   const { access, loads, load, all, failed, retry } = q;
+  const [promoting, setPromoting] = useState(false);
+  const current = loads.data?.loads?.find((l) => l.current);
   if (access !== "database")
     return (
       <EmptyState
@@ -423,6 +441,36 @@ export function FactsReview({ queue: q }: { queue: ReviewCards }) {
             Retry
           </Button>
         </p>
+      )}
+      {q.readOnly && (
+        <div className="rq-summary rq-staged" role="note">
+          <p>
+            <strong>
+              {canManage(role)
+                ? `Make ${current?.versionId === load.versionId ? "the staged load" : loadVersion(load)} current to settle these.`
+                : `These can be settled once an owner or admin makes ${current?.versionId === load.versionId ? "the staged load" : loadVersion(load)} current.`}
+            </strong>{" "}
+            These are the staged load’s cards, read only:{" "}
+            {current && current.versionId !== load.versionId
+              ? `${loadVersion(current)}, the current load, keeps serving until then.`
+              : "the current load keeps serving until then."}
+          </p>
+          {canManage(role) && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setPromoting(true)}
+            >
+              Make {loadVersion(load)} current
+            </Button>
+          )}
+          {promoting && (
+            <PromoteStagedDialog
+              load={load}
+              onClose={() => setPromoting(false)}
+            />
+          )}
+        </div>
       )}
       {(q.indexing || !canManage(role)) && (
         <div className="rq-summary">

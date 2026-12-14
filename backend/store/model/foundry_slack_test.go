@@ -241,3 +241,32 @@ func TestSlackReplyValidate(t *testing.T) {
 		}
 	}
 }
+
+// An effort reads back as its column keeps it; no pick is the empty string,
+// stored NULL.
+func ExampleParseFoundryAgentEffort() {
+	high, err := ParseFoundryAgentEffort("high")
+	fmt.Println(high == FoundryAgentEffortHigh, err)
+	none, err := ParseFoundryAgentEffort("")
+	fmt.Println(none == FoundryAgentEffortDefault, err)
+	_, err = ParseFoundryAgentEffort("xhigh")
+	fmt.Println(err)
+	// Output:
+	// true <nil>
+	// true <nil>
+	// unknown foundry agent effort "xhigh"
+}
+
+func ExampleSlackUserTokenContext() {
+	fmt.Println(SlackUserTokenContext("01INSTALL", "UADA"))
+	// Output: slack-user:01INSTALL:UADA
+}
+
+// A person's token never seals under the bare install id an install's bot
+// token seals under, nor under another Slack user's context.
+func TestSlackUserTokenContextApart(t *testing.T) {
+	if SlackUserTokenContext("i1", "UADA") == "i1" || SlackUserTokenContext("i1", "UADA") == SlackUserTokenContext("i1", "UGRACE") ||
+		SlackUserTokenContext("i1", "UADA") == SlackUserTokenContext("i2", "UADA") {
+		t.Fatal("contexts overlap")
+	}
+}

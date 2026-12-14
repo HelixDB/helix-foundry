@@ -516,11 +516,18 @@ text(JSON.stringify(out));`,
 
   it("says Codex's account and version, and deletes the thread's Codex threads", async () => {
     const account = await checkCodex(pc.wrapper, pc.env);
-    assert.deepEqual(account, {
+    // What model/list lists depends on Codex's own catalog: its shape is
+    // the helper's (offered), at most one the default.
+    const { models = [], ...rest } = account as typeof account & {
+      models?: { id: string; default?: boolean }[];
+    };
+    assert.deepEqual(rest, {
       runtime: "codex",
       state: "signed_in",
       version: account.version,
     });
+    assert.ok(models.every((m) => typeof m.id === "string" && m.id));
+    assert.ok(models.filter((m) => m.default).length <= 1);
     assert.match(account.version ?? "", /^\d+\.\d+\.\d+/);
     assert.deepEqual(
       await checkLocked(pc.wrapper, pc.env),

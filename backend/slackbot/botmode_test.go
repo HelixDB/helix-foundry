@@ -217,6 +217,7 @@ func TestBotModeAnswersAnyoneInOneThread(t *testing.T) {
 	assert.Equal(t, model.AgentBot{CredentialID: botCred}, first.Principal)
 	assert.Equal(t, "[Slack] alan wrote:\nhow many renewals?", first.Input, "the bot's thread is everyone's: it says who wrote it")
 	assert.Equal(t, model.FoundryAgentSurfaceSlack, first.Surface)
+	assert.Nil(t, first.Slack, "the bot's turns are no one person's")
 	assert.False(t, w.told(alan, "Link your Slack account"), "no one links to talk to the bot")
 	require.Len(t, w.slack.posts("Working"), 1)
 	w.claimTurn(first.ID).finish(agent.StopAnswered, "")

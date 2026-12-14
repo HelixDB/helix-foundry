@@ -70,7 +70,7 @@ describe("next.config.ts", () => {
       mode: undefined,
       on: "1",
     },
-    { name: "prod", appEnv: " Prod ", mode: undefined, on: "" },
+    { name: "prod", appEnv: " Prod ", mode: undefined, on: "1" },
     { name: "local mode", appEnv: undefined, mode: "local", on: "" },
     { name: "local mode on dev", appEnv: "dev", mode: "local", on: "" },
   ])("offers connected apps in $name: '$on'", async ({ appEnv, mode, on }) => {

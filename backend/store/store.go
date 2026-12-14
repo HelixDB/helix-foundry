@@ -166,7 +166,7 @@ type ReadStore interface {
 
 	// The review cards index (foundry_review_cards.go)
 	ListFoundryClaimDecisions(ctx context.Context, ontologyID string, docIDs []string) ([]*model.FoundryReviewDecision, error)
-	ListFoundryReviewSummaries(ctx context.Context, workspaceID string) ([]model.FoundryReviewSummary, error)
+	ListFoundryReviewSummaries(ctx context.Context, workspaceID string) (model.FoundryReviewSummaries, error)
 	FoundryReviewIndexing(ctx context.Context, loadID string) (bool, error)
 	ListFoundryReviewCards(ctx context.Context, ontologyID, loadID string, filter model.FoundryReviewCardFilter,
 		after *model.FoundryReviewCardCursor, limit int) ([]*model.FoundryReviewListedCard, error)
@@ -242,6 +242,7 @@ type ReadStore interface {
 	// Foundry source grants and what current loads hold
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryAccessWorkflowsOff(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
+	ListFoundryAccessSyncsOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
@@ -319,6 +320,8 @@ type ReadStore interface {
 	GetFoundrySlackInstallByEnterprise(ctx context.Context, enterpriseID string) (*model.SlackInstall, error)
 	GetFoundrySlackInstallByID(ctx context.Context, id string) (*model.SlackInstall, error)
 	GetFoundrySlackInstallToken(ctx context.Context, installID string) (model.SlackSealedToken, error)
+	GetFoundrySlackUserToken(ctx context.Context, installID, userID string) (*model.SlackUserToken, error)
+	GetFoundrySlackUserTokenBySlackUser(ctx context.Context, installID, slackUserID string) (*model.SlackUserToken, error)
 	ListFoundrySlackUninstalls(ctx context.Context, limit int) ([]*model.SlackInstall, error)
 	GetFoundrySlackLink(ctx context.Context, installID, slackUserID string) (*model.SlackLink, error)
 	ListFoundrySlackLinks(ctx context.Context, installID string) ([]*model.SlackLink, error)
@@ -368,6 +371,9 @@ type ReadStore interface {
 	ListFoundryDashboards(ctx context.Context, workspaceID string, pinnedOnly bool) ([]*model.FoundryDashboard, error)
 	GetSharedFoundryDashboard(ctx context.Context, tokenSHA256 string) (*model.FoundryDashboardShare, error)
 	GetFoundryDashboardSettings(ctx context.Context, workspaceID string) (model.FoundryDashboardSettings, error)
+
+	// How the workspace's answers read (foundry_answer_settings.go)
+	GetFoundryAnswerSettings(ctx context.Context, workspaceID string) (model.FoundryAnswerSettings, error)
 
 	// Automations and their runs (foundry_automations.go)
 	GetFoundryAutomation(ctx context.Context, workspaceID, id string) (*model.FoundryAutomation, error)
@@ -426,6 +432,7 @@ type Store interface {
 	ConnectConnectorSignIn(ctx context.Context, c model.ConnectorSignInConnect) error
 	DeleteEndedConnectorSignIns(ctx context.Context, after time.Duration, limit int) (int, error)
 	EnqueueConnectorSync(ctx context.Context, sync *model.ConnectorSync) error
+	EnqueueConnectorFollowUp(ctx context.Context, sync *model.ConnectorSync) (*model.ConnectorSync, error)
 	ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error)
 	RenewConnectorSyncLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error
@@ -562,6 +569,7 @@ type Store interface {
 	SetFoundryAccessGrants(ctx context.Context, workspaceID string, principal access.Principal, targets []access.Target, byUserID *string) error
 	DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID string, principal access.Principal) error
 	SetFoundryAccessWorkflows(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
+	SetFoundryAccessSyncs(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
 	SetFoundryMemberRestricted(ctx context.Context, workspaceID, userID string, restricted bool, byUserID *string) error
 	CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam) error
 	UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, name string, memberUserIDs []string) error
@@ -576,8 +584,10 @@ type Store interface {
 	ReleaseFoundryDirectoryTeams(ctx context.Context, workspaceID, directoryID string) error
 	LeaveOutFoundryTeamMembers(ctx context.Context, workspaceID, teamID string, userIDs []string) error
 	CreateFoundryQuestion(ctx context.Context, q *model.FoundryQuestion, limits model.FoundryQuestionLimits) error
+	SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, id string, origin model.FoundryQuestionOrigin) error
 	ClaimFoundryQuestion(ctx context.Context, workerID string, claim model.FoundryQuestionClaim) (*model.FoundryQuestion, error)
 	RenewFoundryQuestionLease(ctx context.Context, id, workerID string, lease time.Duration) error
+	ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error
 	AppendFoundryQuestionEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error
 	SettleFoundryQuestion(ctx context.Context, id, workerID string, outcome model.FoundryQuestionOutcome) error
 	CancelFoundryQuestion(ctx context.Context, ontologyID, id string) (*model.FoundryQuestion, error)
@@ -655,6 +665,7 @@ type Store interface {
 	AskFoundryAgentQuestions(ctx context.Context, turnID, workerID string, asked *model.FoundryAgentAsked, event json.RawMessage) error
 	DeleteFoundryAgentThread(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) error
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
+	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
 	CancelFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) (*model.FoundryAgentTurn, error)
 	EditFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id, text string) (*model.FoundryAgentTurn, error)
 	// TitleFoundryAgentThread retitles a thread whose title is still from.
@@ -701,7 +712,11 @@ type Store interface {
 	// when it deletes the workspace.
 	PurgeFoundrySlack(ctx context.Context, workspaceID string) error
 	CreateFoundrySlackInstallState(ctx context.Context, workspaceID, userID, stateHash, returnPath string, ttl time.Duration) error
-	SpendFoundrySlackInstallState(ctx context.Context, stateHash, userID string) (*model.SlackInstallState, error)
+	CreateFoundrySlackConnectState(ctx context.Context, workspaceID, userID, stateHash string, ttl time.Duration) error
+	SpendFoundrySlackInstallState(ctx context.Context, stateHash, userID string, purpose model.SlackStatePurpose) (*model.SlackInstallState, error)
+	ConnectFoundrySlackUser(ctx context.Context, workspaceID string, t *model.SlackUserToken) (*model.SlackUserToken, error)
+	DeleteFoundrySlackUserToken(ctx context.Context, t *model.SlackUserToken) error
+	DeleteFoundrySlackUserTokens(ctx context.Context, installID string, slackUserIDs []string, revokedAt time.Time) (int64, error)
 	CreateFoundrySlackLinkToken(ctx context.Context, installID, slackUserID, tokenHash string, ttl time.Duration) error
 	LinkFoundrySlackUser(ctx context.Context, workspaceID, tokenHash, userID string) (*model.SlackLink, error)
 	DeleteFoundrySlackLink(ctx context.Context, installID, slackUserID string) error
@@ -788,6 +803,10 @@ type Store interface {
 		*model.FoundryDashboardShare, error)
 	UnpublishFoundryDashboard(ctx context.Context, workspaceID, id string) error
 	SetFoundryDashboardSettings(ctx context.Context, workspaceID, userID string, publicLinks bool) error
+
+	// How the workspace's answers read: an owner's or admin's change
+	// (foundry_answer_settings.go)
+	SetFoundryAnswerSettings(ctx context.Context, settings model.FoundryAnswerSettings) error
 
 	// Automations: people's edits, approvals and runs by hand, and the
 	// foundry-automation-worker's fires and runs (foundry_automations.go)

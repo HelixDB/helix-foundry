@@ -741,6 +741,19 @@ service FoundryService {
     };
   }
 
+  // How the workspace's answers read (FoundryAnswerSettings): any member,
+  // grantee or key of the workspace reads it, since their answers and
+  // answer cards follow it; only an owner or admin changes it.
+  rpc GetFoundryAnswerSettings(GetFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/answer-settings"};
+  }
+  rpc UpdateFoundryAnswerSettings(UpdateFoundryAnswerSettingsRequest) returns (FoundryAnswerSettingsResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/answer-settings"
+      body: "*"
+    };
+  }
+
   // Automations (package automation): a person's graph of steps, WHEN its
   // trigger fires (a schedule, or a sync, load, upload or draft that ended)
   // THEN Assistant steps, approved actions, conditions and emails, run as
@@ -1099,6 +1112,57 @@ service FoundryService {
       put: "/v1/workspaces/{workspace_id}/foundry/slack/links/{slack_user_id}/access"
       body: "*"
     };
+  }
+
+  // A member's own Slack account for Founder's search
+  // (foundry.slack.user_search, hosted only): each member signs in to the
+  // workspace's install with user scopes only, and Founder then searches
+  // Slack live as them, in their own threads, keeping no message text. Every
+  // member calls these for themselves. Where foundry.slack.user_search is off
+  // Start and Finish are FAILED_PRECONDITION FOUNDRY_SLACK_USER_SEARCH_DISABLED;
+  // Get and Delete still answer, so a sign-in kept from before can be seen
+  // and removed.
+  //
+  // The caller's sign-in, and whether the workspace offers one.
+  rpc GetFoundrySlackUserSearch(GetFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/slack/user-search"};
+  }
+  // Starts the caller's sign-in: Slack's page asking for the user scopes
+  // search needs, in the installed Slack workspace, whose state is bound to
+  // the caller and the workspace for ten minutes, once, and returns to the
+  // site's /slack/connected. Signing in again replaces the earlier sign-in.
+  // FAILED_PRECONDITION: FOUNDRY_SLACK_USER_SEARCH_DISABLED,
+  // FOUNDRY_SLACK_APP_NOT_INSTALLED (the workspace has no install of its
+  // own), FOUNDRY_AGENT_DISABLED (Founder is off).
+  rpc StartFoundrySlackUserSearch(StartFoundrySlackUserSearchRequest) returns (StartFoundrySlackUserSearchResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/slack/user-search:start"
+      body: "*"
+    };
+  }
+  // Finishes the caller's sign-in with what Slack returned to the site: the
+  // state must be the caller's, of this workspace, unexpired and unspent
+  // (FOUNDRY_SLACK_CONNECT_EXPIRED). Slack's error in place of a code spends
+  // the state and is FOUNDRY_SLACK_CANCELLED. The sign-in proves who the
+  // caller is in Slack: with no link it links that Slack user to them.
+  // FAILED_PRECONDITION, besides Start's: FOUNDRY_SLACK_REFUSED (Slack
+  // refused the code), FOUNDRY_SLACK_CONNECT_TEAM (another Slack workspace
+  // than the installed one), FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER (a guest, or
+  // someone of another organisation), FOUNDRY_SLACK_SCOPES (no kind of
+  // conversation granted), FOUNDRY_SLACK_USER_TAKEN (the Slack user is
+  // linked to someone else), FOUNDRY_SLACK_LINKED_ELSEWHERE (the caller is
+  // linked to another Slack user). A refused sign-in's token is revoked.
+  rpc FinishFoundrySlackUserSearch(FinishFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/slack/user-search:finish"
+      body: "*"
+    };
+  }
+  // Removes the caller's sign-in: Helix asks Slack to revoke its token, then
+  // deletes it whatever Slack says, keeping the caller's link. NOT_FOUND
+  // without one.
+  rpc DeleteFoundrySlackUserSearch(DeleteFoundrySlackUserSearchRequest) returns (FoundrySlackUserSearchResponse) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/slack/user-search"};
   }
 
   // Helix's Slack relay (foundry.slack.relay), from a standalone install:
@@ -1720,6 +1784,16 @@ message SyncConnectorRequest {
   string id = 2;
   // Read every table in full, even where changes could be read.
   bool full = 3;
+  // Never ALREADY_EXISTS: answer the one sync that reads the source no
+  // earlier than this request. That is a new sync when none is live; the
+  // live sync while it is queued and has never started reading; else the
+  // connector's follow-up, made by the first such request, which every later
+  // one shares, and which is queued once the live sync ends, however it
+  // ends. full makes the sync answered read in full. For a publisher's last
+  // step: one call once its write committed, then poll the sync answered
+  // (GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it
+  // syncs when pieces arrive.
+  bool follow_up = 4;
 }
 message ConnectorSyncResponse {
   ConnectorSync sync = 1;
@@ -2320,6 +2394,12 @@ message CreateFoundryLoadRequest {
   string ontology_id = 2;
   string version_id = 3;
   string client_token = 4;
+  // Written beside the current load, never made current by its end. Promote
+  // it with loads/{id}:set-current; discard it with DELETE, or :cancel while
+  // it is written. FAILED_PRECONDITION without a current load, or while
+  // another staged load is writing, ready or partial. The same client_token
+  // with staged set differently is INVALID_ARGUMENT while the load shows it.
+  bool staged = 5;
 }
 message FoundryLoadResponse {
   FoundryLoad load = 1;
@@ -2572,12 +2652,17 @@ message ListFoundryReviewsRequest {
   // Only these reviews, at most 50, each listed once if the current load
   // holds it; never with page_token.
   repeated string review_keys = 3;
-  // The next_page_token of a previous page, of the load still current:
+  // The next_page_token of a previous page, of the same load:
   // FAILED_PRECONDITION once another load became current.
   string page_token = 4;
+  // The load to read: empty for the current load, else the current load or
+  // a staged load that is ready or partial (FAILED_PRECONDITION otherwise).
+  // A staged load's reviews are read only: settling acts on the current
+  // load.
+  string load_id = 5;
 }
 message ListFoundryReviewsResponse {
-  // The current load the reviews are of.
+  // The load the reviews are of.
   string load_id = 1;
   repeated FoundryReview reviews = 2;
   // Set while more reviews follow, up to the 10,000th.
@@ -2666,11 +2751,15 @@ message GetFoundryReviewSummaryRequest {
 message GetFoundryReviewSummaryResponse {
   // One per live ontology with a current load.
   repeated FoundryReviewSummary ontologies = 1;
+  // One per live ontology's staged load that is writing, ready or partial:
+  // its load_id is the staged load's, and one being written is indexing.
+  repeated FoundryReviewSummary staged = 2;
 }
 
-// ListFoundryReviewCardsRequest lists a page of the current load's open
-// cards. FAILED_PRECONDITION without a current load, or for a page_token of
-// a load no longer current.
+// ListFoundryReviewCardsRequest lists a page of a load's open cards, the
+// current load's unless load_id names a staged load. FAILED_PRECONDITION
+// without a current load, or for a page_token of another load than the one
+// read.
 message ListFoundryReviewCardsRequest {
   string workspace_id = 1;
   string ontology_id = 2;
@@ -2683,6 +2772,10 @@ message ListFoundryReviewCardsRequest {
   string type = 5;
   string document_id = 6;
   string page_token = 7;
+  // The load to read: empty for the current load, else the current load or
+  // a staged load that is ready or partial (FAILED_PRECONDITION otherwise).
+  // A staged load's cards are read only: settling acts on the current load.
+  string load_id = 8;
 }
 message ListFoundryReviewCardsResponse {
   string load_id = 1;
@@ -2740,6 +2833,9 @@ message ListFoundryAccessResponse {
   // has it on. A member is refused it while they or any of their teams has it
   // off.
   repeated FoundryPrincipal workflows_off = 5;
+  // The service credentials whose Syncs permission is on, in the order it
+  // was turned on; it is off for every other principal.
+  repeated FoundryPrincipal syncs_on = 6;
 }
 
 // SetFoundryAccessGrantsRequest replaces a principal's grants with targets,
@@ -2754,12 +2850,22 @@ message SetFoundryAccessGrantsRequest {
   // ontology whose current load it holds all of, else only the runs it
   // started. Absent leaves it as it is (on, unless turned off).
   optional bool workflows = 4;
+  // The principal's Syncs permission, for a service credential only
+  // (INVALID_ARGUMENT turning it on for anyone else): on, it may start a
+  // sync (SyncConnector) of a connector its grants hold in full (a connector
+  // or workspace grant, and a source that narrows none of it to its
+  // readers), and read that connector's syncs (GetConnectorSync). A sync of
+  // any other connector is NOT_FOUND. Absent leaves it as it is (off, unless
+  // turned on).
+  optional bool syncs = 5;
 }
 message SetFoundryAccessGrantsResponse {
   // The principal's grants now.
   repeated FoundryAccessGrant grants = 1;
   // The principal's Workflows permission now.
   bool workflows = 2;
+  // The principal's Syncs permission now.
+  bool syncs = 3;
 }
 
 // PreviewFoundryAccessChangeRequest asks what a change would take away.
@@ -3120,6 +3226,25 @@ message SendFoundryAgentMessageRequest {
   // while approving from Slack is off. It only narrows the turn, so any
   // caller may set it.
   bool read_only = 8;
+  // Who in Slack wrote a Slack turn's message (surface SLACK only; a Slack
+  // user id), and whether only they read the turn: a direct message with the
+  // app, never a channel thread. Founder searches Slack in such a turn only
+  // with that Slack user's own token, and only while their full link names
+  // the caller, so it reaches nothing but the caller's own and any caller may
+  // set it.
+  string slack_user_id = 9;
+  bool slack_private = 10;
+  // The model the turn runs on (FoundryAgentModel.id), at most 128
+  // characters: one the thread's runtime offers, Foundry's worker on the
+  // workspace's setting (FoundryAI.agent_models) or a helper's account
+  // (FoundryAgentHostAccount.models); INVALID_ARGUMENT otherwise. Empty is
+  // the setting's ask model, or the helper's default. It changes no
+  // setting, so anyone who may send may pick. The same client_token must
+  // pick the same.
+  string model = 11;
+  // The effort, one the model offers (FoundryAgentModel.efforts);
+  // INVALID_ARGUMENT otherwise. UNSPECIFIED is the model's default.
+  FoundryAgentEffort effort = 12;
 }
 message FoundryAgentTurnResponse {
   FoundryAgentTurn turn = 1;
@@ -3395,6 +3520,27 @@ message FoundryDashboardSettingsResponse {
   FoundryDashboardSettings settings = 1;
 }
 
+message GetFoundryAnswerSettingsRequest {
+  string workspace_id = 1;
+}
+// UpdateFoundryAnswerSettingsRequest writes the whole of the workspace's
+// answer settings: owners and admins only. language must be a BCP 47 tag of
+// a known language (stored canonical) or empty, and instruction one line of
+// at most 300 characters once trimmed, without control characters, or
+// empty; else INVALID_ARGUMENT. An unset length is standard. The next
+// attempt of every question reads it, and agents read it when they next
+// connect.
+message UpdateFoundryAnswerSettingsRequest {
+  string workspace_id = 1;
+  string language = 2;
+  FoundryAnswerLength length = 3;
+  string instruction = 4;
+  bool compact_widgets = 5;
+}
+message FoundryAnswerSettingsResponse {
+  FoundryAnswerSettings settings = 1;
+}
+
 // ListFoundryAutomationsRequest lists the workspace's automations, most
 // recently changed first, each with its newest run and when it last failed,
 // without their specs: at most foundry.automations.max_per_workspace, so one
@@ -3629,6 +3775,35 @@ message FoundrySlackLinkResponse {
 message DeleteFoundrySlackLinkRequest {
   string workspace_id = 1;
   string slack_user_id = 2;
+}
+message GetFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
+}
+message FoundrySlackUserSearchResponse {
+  FoundrySlackUserSearch search = 1;
+}
+message StartFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
+}
+message StartFoundrySlackUserSearchResponse {
+  // Slack's page that asks the caller to sign in; it returns to the site's
+  // /slack/connected with a code and the state.
+  string authorize_url = 1;
+}
+message FinishFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
+  // What Slack's return to the site's /slack/connected carried with the
+  // state: a code once the person allowed it, or Slack's error code
+  // (access_denied when they cancelled), which spends the state and is
+  // refused FOUNDRY_SLACK_CANCELLED.
+  oneof answer {
+    string code = 2;
+    string error = 3;
+  }
+  string state = 4;
+}
+message DeleteFoundrySlackUserSearchRequest {
+  string workspace_id = 1;
 }
 message SetFoundrySlackAccessRequest {
   string workspace_id = 1;

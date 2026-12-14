@@ -117,9 +117,19 @@ type FoundryAgentThread struct {
 	// Surface is where it was started: its first turn's surface; Live, that
 	// a turn of it is queued or running (held ones don't count). Both are
 	// read by GetFoundryAgentThread and ListFoundryAgentThreads only.
-	Surface   FoundryAgentSurface
-	Live      bool
-	CreatedAt time.Time
+	Surface FoundryAgentSurface
+	Live    bool
+	// SlackChannel is that a Slack turn of it wasn't private: it answers in
+	// a channel thread, which the whole channel reads, so Founder never
+	// searches anyone's own Slack in it. Read by GetFoundryAgentThread and
+	// ListFoundryAgentThreads only.
+	SlackChannel bool
+	// SlackSearched is that a turn of it searched Slack as its person
+	// (MarkFoundryAgentThreadSlackSearched): what reads other people's
+	// threads leaves it out, since Slack's terms forbid copying what the
+	// search returned.
+	SlackSearched bool
+	CreatedAt     time.Time
 	// UpdatedAt is its last activity: a turn sent, or a turn ending.
 	UpdatedAt time.Time
 }
@@ -190,6 +200,45 @@ func ParseFoundryAgentSurface(s string) (FoundryAgentSurface, error) {
 	return 0, fmt.Errorf("unknown foundry agent surface %q", s)
 }
 
+// FoundryAgentEffort is how hard a turn's model reasons, as its person
+// picked it: a closed set. The zero value is no pick, the provider's own
+// default (Claude doesn't think; the OpenAI wires reason low), stored NULL.
+type FoundryAgentEffort uint8
+
+const (
+	FoundryAgentEffortDefault FoundryAgentEffort = iota
+	FoundryAgentEffortLow
+	FoundryAgentEffortMedium
+	FoundryAgentEffortHigh
+)
+
+// String is the effort as its column keeps it: "" for no pick, which the
+// column keeps as NULL.
+func (e FoundryAgentEffort) String() string {
+	switch e {
+	case FoundryAgentEffortDefault:
+		return ""
+	case FoundryAgentEffortLow:
+		return "low"
+	case FoundryAgentEffortMedium:
+		return "medium"
+	case FoundryAgentEffortHigh:
+		return "high"
+	}
+	return fmt.Sprintf("FoundryAgentEffort(%d)", uint8(e))
+}
+
+// ParseFoundryAgentEffort reads an effort as String writes it, refusing any
+// other.
+func ParseFoundryAgentEffort(s string) (FoundryAgentEffort, error) {
+	for _, e := range []FoundryAgentEffort{FoundryAgentEffortDefault, FoundryAgentEffortLow, FoundryAgentEffortMedium, FoundryAgentEffortHigh} {
+		if e.String() == s {
+			return e, nil
+		}
+	}
+	return 0, fmt.Errorf("unknown foundry agent effort %q", s)
+}
+
 // FoundryAgentTurnStatus is where a turn is in its life.
 type FoundryAgentTurnStatus string
 
@@ -245,7 +294,20 @@ type FoundryAgentTurn struct {
 	// they keep approvals out of Slack). A continuation takes its action's
 	// turn's.
 	ReadOnly bool
-	Input    string
+	// Slack is who in Slack started it, set only on a Slack turn
+	// (FoundryAgentSurfaceSlack) and nil on one from before it was kept. A
+	// continuation takes its action's turn's.
+	Slack *FoundryAgentTurnSlack
+	Input string
+	// Model is the model its person picked, by name, as the setting or the
+	// thread's helper offered it when it was sent; "" is no pick: the
+	// setting's ask model, or the helper's default. A continuation takes its
+	// action's turn's; an automation's turn picks none.
+	Model string
+	// Effort is the reasoning effort its person picked, which the model
+	// offered; FoundryAgentEffortDefault is no pick. A continuation takes its
+	// action's turn's.
+	Effort FoundryAgentEffort
 	// AutomationRunID and AutomationNodeID are set exactly on an automation's
 	// turn: the run and step it is.
 	AutomationRunID  *string
@@ -281,6 +343,17 @@ type FoundryAgentTurn struct {
 	CreatedAt  time.Time
 	StartedAt  *time.Time
 	FinishedAt *time.Time
+}
+
+// FoundryAgentTurnSlack is who in Slack started a turn, and whether only
+// they read it.
+type FoundryAgentTurnSlack struct {
+	// UserID is the Slack user who wrote the message or clicked.
+	UserID string
+	// Private is a turn read by UserID alone: in a direct message with the
+	// bot or its agent view. A channel thread's answer posts to the channel,
+	// so a turn there is never private.
+	Private bool
 }
 
 // MaxAgentQuestions is the most questions a turn asks its person at once.
@@ -518,6 +591,9 @@ const (
 	// FoundryAgentTurnNotHeld: the turn edited is no longer held: it was
 	// queued, or cancelled.
 	FoundryAgentTurnNotHeld FoundryAgentRefusalReason = "turn_not_held"
+	// FoundryAgentSlackSearched: a Slack turn that posts to a channel, in a
+	// thread a turn of which searched someone's own Slack.
+	FoundryAgentSlackSearched FoundryAgentRefusalReason = "slack_searched"
 )
 
 // FoundryAgentRefusal is a write the Assistant's rules refuse now.

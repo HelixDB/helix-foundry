@@ -74,8 +74,10 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  amazonSummary,
   cdcLine,
   connectorBadge,
+  googleAdsCustomer,
   isDatabase,
   isEventSource,
   isGatewaySource,
@@ -201,6 +203,21 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "metaAds" in config)
+    items.push(
+      {
+        label: "Ad accounts",
+        value:
+          (config.metaAds.adAccountIds || [])
+            .map((id) => `act_${id}`)
+            .join(", ") || "Every ad account",
+        mono: !!config.metaAds.adAccountIds?.length,
+      },
+      // Prepare always stores one; an older answer may lack it.
+      ...(config.metaAds.historyStart
+        ? [{ label: "History from", value: config.metaAds.historyStart }]
+        : []),
+    );
   if (config && "powerbi" in config)
     items.push(
       { label: "Tenant", value: config.powerbi.tenantId, mono: true },
@@ -210,6 +227,15 @@ function details(
         value:
           (config.powerbi.workspaces || []).join(", ") || "Every workspace",
         mono: !!config.powerbi.workspaces?.length,
+      },
+    );
+  if (config && "shopify" in config)
+    items.push(
+      { label: "Store", value: config.shopify.shop || "", mono: true },
+      {
+        label: "App",
+        value: config.shopify.clientId || "A custom app’s access token",
+        mono: !!config.shopify.clientId,
       },
     );
   if (config && "salesforce" in config)
@@ -526,6 +552,58 @@ function details(
         label: "Tables",
         value: c.tables?.length ? c.tables.join(", ") : "Every table",
       },
+    );
+  }
+  if (config && "klaviyo" in config) {
+    const k = config.klaviyo;
+    items.push(
+      { label: "History from", value: k.historyStart || "Two years back" },
+      {
+        label: "Event metrics",
+        value: k.eventMetricIds?.length
+          ? k.eventMetricIds.join(", ")
+          : "Placed Order",
+        mono: !!k.eventMetricIds?.length,
+      },
+      {
+        label: "Conversion metric",
+        value: k.conversionMetricId || "Placed Order",
+        mono: !!k.conversionMetricId,
+      },
+      {
+        label: "Segments",
+        value: k.segmentIds?.length ? k.segmentIds.join(", ") : "None",
+        mono: !!k.segmentIds?.length,
+      },
+      {
+        label: "Predictive analytics",
+        value: k.predictiveAnalytics ? "Read" : "Not read",
+      },
+    );
+  }
+  if (config && "googleAds" in config) {
+    const g = config.googleAds;
+    items.push(
+      {
+        label: "Accounts",
+        value: (g.customerIds || []).map(googleAdsCustomer).join(", "),
+        mono: true,
+      },
+      {
+        label: "Manager account",
+        value: g.loginCustomerId
+          ? googleAdsCustomer(g.loginCustomerId)
+          : "None: the credential is a user of each account",
+      },
+      { label: "History from", value: g.historyStart || "" },
+    );
+  }
+  if (config && "amazonSeller" in config) {
+    const a = config.amazonSeller;
+    items.push(
+      { label: "App", value: a.clientId || "", mono: true },
+      { label: "Marketplaces", value: amazonSummary(a) },
+      { label: "History from", value: a.historyStart || "" },
     );
   }
   if (config && "sapHana" in config) {

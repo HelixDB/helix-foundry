@@ -3,7 +3,9 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"strings"
 	"sync/atomic"
@@ -191,11 +193,94 @@ func TestFoundryQuestionCreate(t *testing.T) {
 		assert.True(t, refusal.Budget)
 	})
 
+	// Each origin is stored and read back, one at a time, by its token and in
+	// lists; an origin past the set is refused before anything is written.
+	t.Run("keeps where each question was asked", func(t *testing.T) {
+		f := newQuestionFixture(t, "C10")
+		var asked []model.FoundryQuestionOrigin
+		for o := model.FoundryQuestionOriginUnknown; o <= model.FoundryQuestionOriginAutomation; o++ {
+			n := int(o) + 1
+			token := fmt.Sprintf("origin-%d", n)
+			require.NoError(t, f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+				ID: f.id(n), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-" + f.tag), VersionID: id26("FV-" + f.tag),
+				ThreadID: f.id(n), Question: "where from?", ClientToken: &token, MaxUSDMicros: 1, Origin: o,
+			}, f.limits()))
+			assert.Equal(t, o, f.get(t, f.id(n)).Origin)
+			byToken, err := f.db.GetFoundryQuestionByClientToken(ctx, f.ontologyID, token)
+			require.NoError(t, err)
+			assert.Equal(t, o, byToken.Origin)
+			asked = append(asked, o)
+		}
+		page, _, err := f.db.ListFoundryQuestions(ctx, f.ontologyID, "", "", 10, nil)
+		require.NoError(t, err)
+		var listed []model.FoundryQuestionOrigin
+		for _, q := range page {
+			listed = append(listed, q.Origin)
+		}
+		assert.ElementsMatch(t, asked, listed)
+
+		token := "origin-past"
+		err = f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+			ID: f.id(99), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-" + f.tag), VersionID: id26("FV-" + f.tag),
+			ThreadID: f.id(99), Question: "where from?", ClientToken: &token, MaxUSDMicros: 1, Origin: model.FoundryQuestionOriginAutomation + 1,
+		}, f.limits())
+		require.Error(t, err)
+		_, err = f.db.GetFoundryQuestion(ctx, f.ontologyID, f.id(99))
+		assert.ErrorIs(t, err, store.ErrNotFound, "nothing was written")
+	})
+
+	// The column's check refuses any other value, whoever writes it, and a
+	// row from before origins reads unknown.
+	t.Run("checks the origin column", func(t *testing.T) {
+		f := newQuestionFixture(t, "C11")
+		id := f.ask(t, 1, "")
+		assert.Equal(t, model.FoundryQuestionOriginUnknown, f.get(t, id).Origin, "a question asked with none is unknown")
+		_, err := testDB.Exec(`UPDATE foundry_questions SET origin='slack' WHERE id=?`, id)
+		require.Error(t, err, "the check refuses an origin outside the set")
+		_, err = testDB.Exec(`INSERT INTO foundry_questions (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, status, max_usd_micros)
+VALUES (?, ?, ?, ?, ?, ?, 'before origins?', 'queued', 1)`, f.id(2), f.workspaceID, f.ontologyID, id26("FL-"+f.tag), id26("FV-"+f.tag), f.id(2))
+		require.NoError(t, err)
+		assert.Equal(t, model.FoundryQuestionOriginUnknown, f.get(t, f.id(2)).Origin, "an insert naming no origin takes the default")
+	})
+
 	t.Run("refuses a workspace that is gone", func(t *testing.T) {
 		f := newQuestionFixture(t, "C4")
 		f.workspaceID = id26("QWS-GONE")
 		assert.ErrorIs(t, f.tryAsk(1, "", f.limits()), store.ErrNotFound)
 	})
+}
+
+// Founder's worker marks the question its turn asked by its id, as
+// Founder's or an automation's: again changes nothing, another workspace's,
+// ontology's or question's is not found, and an origin the API stores is
+// refused.
+func TestFoundryQuestionSetOrigin(t *testing.T) {
+	ctx := context.Background()
+	f := newQuestionFixture(t, "O1")
+	id := f.ask(t, 1, "")
+	other := f.ask(t, 2, "")
+	for _, o := range []model.FoundryQuestionOrigin{model.FoundryQuestionOriginUnknown, model.FoundryQuestionOriginWeb,
+		model.FoundryQuestionOriginMCP, model.FoundryQuestionOriginGrantee, model.FoundryQuestionOriginAutomation + 1} {
+		assert.Error(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, id, o), "%s", o)
+	}
+	assert.Equal(t, model.FoundryQuestionOriginUnknown, f.get(t, id).Origin)
+
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, id, model.FoundryQuestionOriginFounder))
+	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin)
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, id, model.FoundryQuestionOriginFounder), "marking it again")
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, other, model.FoundryQuestionOriginAutomation))
+	assert.Equal(t, model.FoundryQuestionOriginAutomation, f.get(t, other).Origin)
+	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin, "only that question")
+
+	for name, args := range map[string][3]string{
+		"another workspace": {id26("QWS-O2"), f.ontologyID, id},
+		"another ontology":  {f.workspaceID, id26("QO-O2"), id},
+		"another question":  {f.workspaceID, f.ontologyID, f.id(9)},
+		"no question":       {f.workspaceID, f.ontologyID, ""},
+	} {
+		assert.ErrorIs(t, f.db.SetFoundryQuestionOrigin(ctx, args[0], args[1], args[2], model.FoundryQuestionOriginAutomation), store.ErrNotFound, name)
+	}
+	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin)
 }
 
 func TestFoundryQuestionClaim(t *testing.T) {
@@ -225,6 +310,8 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		third := f.get(t, f.id(3))
 		assert.Equal(t, model.FoundryQuestionQueued, third.Status)
 		assert.True(t, third.NextAttemptAt.After(time.Now().Add(30*time.Minute)), "deferred by claim.Defer")
+		require.NotNil(t, third.Error, "it says which limit holds it back")
+		assert.Equal(t, "waiting: this month's question budget can't hold it until running questions settle", *third.Error)
 
 		require.NoError(t, f.db.SettleFoundryQuestion(ctx, f.id(1), "w1", answered(100_000)))
 		f.due(t, f.id(3))
@@ -237,6 +324,7 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, q)
 		assert.Equal(t, f.id(3), q.ID)
+		assert.Nil(t, q.Error, "a claim from the queue clears why it waited")
 	})
 
 	// A question the month's settled spend alone can't fit would wait for
@@ -361,8 +449,9 @@ func TestFoundryQuestionClaim(t *testing.T) {
 	})
 
 	// A retry held back at its claim (its workspace runs as many questions
-	// as it may) still waits, so it still says why.
-	t.Run("a deferred question keeps its error", func(t *testing.T) {
+	// as it may) still waits, now on that limit, which it says in place of
+	// why its attempt before stopped.
+	t.Run("a deferred question says which limit holds it back", func(t *testing.T) {
 		f := newQuestionFixture(t, "E3")
 		first, second := f.ask(t, 1, ""), f.ask(t, 2, "")
 		limits := f.limits()
@@ -386,7 +475,135 @@ func TestFoundryQuestionClaim(t *testing.T) {
 		assert.Equal(t, model.FoundryQuestionQueued, held.Status)
 		assert.True(t, held.NextAttemptAt.After(time.Now().Add(30*time.Minute)), "deferred by claim.Defer")
 		require.NotNil(t, held.Error, "it still waits to be tried again")
-		assert.Equal(t, "the agent is unavailable", *held.Error)
+		assert.Equal(t, "waiting: 1 of the workspace's questions are running, the most at once", *held.Error)
+		assert.Equal(t, 1, held.Attempts, "a deferral counts no attempt")
+	})
+
+	// A grantee waits on the workspace's running limit too, without being
+	// told what the workspace runs.
+	t.Run("a grantee's deferred question doesn't say what the workspace runs", func(t *testing.T) {
+		f := newQuestionFixture(t, "E4")
+		f.ask(t, 1, "")
+		agent := access.Principal{Kind: access.PrincipalServiceCredential, ID: id26("SC-E4")}
+		token := "ask-grantee"
+		require.NoError(t, f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+			ID: f.id(2), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-E4"), VersionID: id26("FV-E4"),
+			ThreadID: f.id(2), Question: "how many?", ClientToken: &token, MaxUSDMicros: questionCap, Grantee: &agent,
+		}, f.limits()))
+		limits := f.limits()
+		limits.Running = 1
+		q, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(limits))
+		require.NoError(t, err)
+		require.Equal(t, f.id(1), q.ID)
+		q, err = f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(limits))
+		require.NoError(t, err)
+		assert.Nil(t, q)
+		held := f.get(t, f.id(2))
+		require.NotNil(t, held.Error)
+		assert.Equal(t, "waiting: the workspace runs as many questions at once as it may", *held.Error)
+	})
+
+	// An attempt on a model priced free gives its reservation back as it
+	// starts: only the lease holder's running question, and then a lease it
+	// loses, or a cancel, charges nothing. Free attempts that stop again and
+	// again spend none of the month, so the next question is still asked.
+	t.Run("gives a free attempt's reservation back", func(t *testing.T) {
+		f := newQuestionFixture(t, "F1")
+		id := f.ask(t, 1, "")
+		assert.ErrorIs(t, f.db.ReleaseFoundryQuestionReservation(ctx, id, "w1"), store.ErrNotFound, "a queued question holds no lease")
+		claim := f.claim(f.limits())
+		claim.Lease = time.Millisecond
+		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", claim)
+		require.NoError(t, err)
+		assert.ErrorIs(t, f.db.ReleaseFoundryQuestionReservation(ctx, id, "w2"), store.ErrNotFound, "only the lease holder's")
+		assert.Equal(t, int64(questionCap), f.get(t, id).ReservedMicros)
+		require.NoError(t, f.db.ReleaseFoundryQuestionReservation(ctx, id, "w1"))
+		assert.Zero(t, f.get(t, id).ReservedMicros)
+		// Its worker dies: the next claim charges the lost lease nothing.
+		time.Sleep(20 * time.Millisecond)
+		q, err := f.db.ClaimFoundryQuestion(ctx, "w2", f.claim(f.limits()))
+		require.NoError(t, err)
+		require.NotNil(t, q)
+		assert.Zero(t, q.Spend.USDMicros, "a free attempt's lost lease is charged nothing")
+		assert.ErrorIs(t, f.db.ReleaseFoundryQuestionReservation(ctx, id, "w1"), store.ErrNotFound, "the old worker lost it")
+		// A cancel after the release charges nothing either.
+		require.NoError(t, f.db.ReleaseFoundryQuestionReservation(ctx, id, "w2"))
+		cancelled, err := f.db.CancelFoundryQuestion(ctx, f.ontologyID, id)
+		require.NoError(t, err)
+		assert.Zero(t, cancelled.Spend.USDMicros)
+
+		// Sixty free attempts that stopped before their results: none charged.
+		limits := f.limits()
+		limits.PerHour = 100
+		for n := 2; n <= 61; n++ {
+			require.NoError(t, f.tryAsk(n, "", limits))
+			qid := f.id(n)
+			_, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
+			require.NoError(t, err)
+			require.NoError(t, f.db.ReleaseFoundryQuestionReservation(ctx, qid, "w1"))
+			require.NoError(t, f.db.SettleFoundryQuestion(ctx, qid, "w1", model.FoundryQuestionOutcome{
+				Status: model.FoundryQuestionFailed, Error: "the question stopped before an answer",
+			}))
+		}
+		spend, err := f.db.SumFoundryQuestionSpend(ctx, f.workspaceID, f.limits().Since)
+		require.NoError(t, err)
+		assert.Equal(t, model.FoundryQuestionSpend{}, spend)
+		require.NoError(t, f.tryAsk(62, "", limits), "the month still holds a question")
+	})
+
+	// A month spent on a priced model, then a switch to one priced free: the
+	// money no longer holds a question back, at the ask or at the claim, and
+	// only the counts do. Switched back, it binds again.
+	t.Run("an unmetered workspace whose month is spent still asks and runs", func(t *testing.T) {
+		f := newQuestionFixture(t, "F2")
+		f.ask(t, 1, "")
+		f.ask(t, 2, "") // asked while the month could hold it, claimed once it can't
+		_, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(f.limits()))
+		require.NoError(t, err)
+		require.NoError(t, f.db.SettleFoundryQuestion(ctx, f.id(1), "w1", answered(900_000)))
+		free, asked := true, 0
+		unmetered := f.limits()
+		unmetered.Unmetered = func(_ context.Context, ws string) (bool, error) {
+			asked++
+			assert.Equal(t, f.workspaceID, ws)
+			return free, nil
+		}
+		unmetered.Running = 2
+		require.NoError(t, f.tryAsk(3, "", unmetered), "the month's $1.00 is spent, but nothing is charged")
+		require.NoError(t, f.tryAsk(4, "", unmetered))
+		for _, n := range []int{2, 3} {
+			q, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(unmetered))
+			require.NoError(t, err)
+			require.NotNil(t, q, "question %d runs", n)
+			assert.Equal(t, f.id(n), q.ID)
+			require.NoError(t, f.db.ReleaseFoundryQuestionReservation(ctx, q.ID, "w1"))
+		}
+		q, err := f.db.ClaimFoundryQuestion(ctx, "w1", f.claim(unmetered))
+		require.NoError(t, err)
+		assert.Nil(t, q, "the running count still holds")
+		fourth := f.get(t, f.id(4))
+		require.NotNil(t, fourth.Error)
+		assert.Equal(t, "waiting: 2 of the workspace's questions are running, the most at once", *fourth.Error)
+		assert.Positive(t, asked)
+
+		// A grantee's own money binds no more than the workspace's.
+		grantee := unmetered
+		grantee.GranteeCapMicros = 1
+		limitsAsked := asked
+		require.NoError(t, f.db.CreateFoundryQuestion(ctx, &model.FoundryQuestion{
+			ID: f.id(5), WorkspaceID: f.workspaceID, OntologyID: f.ontologyID, LoadID: id26("FL-" + f.tag), VersionID: id26("FV-" + f.tag),
+			ThreadID: f.id(5), Question: "question 5?", MaxUSDMicros: questionCap,
+			Grantee: &access.Principal{Kind: access.PrincipalUser, ID: "user-grantee-f2"},
+		}, grantee))
+		assert.Greater(t, asked, limitsAsked)
+
+		// Priced again, the spent month refuses, and an error reads as priced.
+		free = false
+		var refusal model.FoundryQuestionRefusal
+		require.ErrorAs(t, f.tryAsk(6, "", unmetered), &refusal)
+		assert.True(t, refusal.Budget)
+		unmetered.Unmetered = func(context.Context, string) (bool, error) { return true, errors.New("unreadable") }
+		require.ErrorAs(t, f.tryAsk(6, "", unmetered), &refusal)
 	})
 
 	// The month's side of the budget: what its questions spent and what the

@@ -6,6 +6,7 @@
 export type SettingsTab =
   | "appearance"
   | "ai"
+  | "answers"
   | "audit"
   | "members"
   | "access"

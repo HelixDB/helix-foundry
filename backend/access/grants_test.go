@@ -482,3 +482,43 @@ func ExampleGrants_WithoutConnector() {
 	fmt.Println(g.CoversTable(customers), g.WithoutConnector("stripe").CoversTable(customers))
 	// Output: true false
 }
+
+// A connector is covered whole by its own grant, or the workspace's while it
+// is live, and only while its source narrows none of it; grants of its
+// tables, of another connector or of its sets never cover it.
+func TestGrantsCoverConnector(t *testing.T) {
+	now := time.Now()
+	slackNarrowed := access.NewSharing([]string{"slack", "stripe"},
+		map[string]access.SourceReach{"slack": access.ReachOf(&now, nil, access.Shared{Items: []string{"C1"}}, now)}, kinds)
+	liveBoth := access.NewSharing([]string{"slack", "stripe"}, nil, nil)
+	for name, tc := range map[string]struct {
+		grants  []access.Target
+		sharing access.Sharing
+		stripe  bool
+		slack   bool
+	}{
+		"its own grant":                 {[]access.Target{access.ConnectorTarget("stripe")}, liveBoth, true, false},
+		"its own grant, not known live": {[]access.Target{access.ConnectorTarget("stripe")}, access.Sharing{}, true, false},
+		"the workspace's, live":         {[]access.Target{access.WorkspaceTarget()}, liveBoth, true, true},
+		"the workspace's, deleted":      {[]access.Target{access.WorkspaceTarget()}, access.NewSharing([]string{"slack"}, nil, nil), false, true},
+		"every table it has":            {[]access.Target{access.TableTarget("stripe", "customers"), access.TableTarget("stripe", "invoices")}, liveBoth, false, false},
+		"its set":                       {[]access.Target{access.DocumentSetTarget("stripe")}, liveBoth, false, false},
+		"People enrichment":             {[]access.Target{access.EnrichmentTarget()}, liveBoth, false, false},
+		"nothing":                       {nil, liveBoth, false, false},
+		"narrowed by its source":        {[]access.Target{access.ConnectorTarget("slack"), access.ConnectorTarget("stripe")}, slackNarrowed, true, false},
+		"the workspace's, narrowed":     {[]access.Target{access.WorkspaceTarget()}, slackNarrowed, true, false},
+	} {
+		g := access.NewGrants(tc.grants).WithSharing(tc.sharing)
+		assert.Equal(t, tc.stripe, g.CoversConnector("stripe"), "%s: stripe", name)
+		assert.Equal(t, tc.slack, g.CoversConnector("slack"), "%s: slack", name)
+		assert.False(t, g.CoversConnector(""), "%s: no connector", name)
+	}
+}
+
+func ExampleGrants_CoversConnector() {
+	live := access.NewSharing([]string{"stripe"}, nil, nil)
+	table := access.NewGrants([]access.Target{access.TableTarget("stripe", "customers")}).WithSharing(live)
+	connector := access.NewGrants([]access.Target{access.ConnectorTarget("stripe")}).WithSharing(live)
+	fmt.Println(table.CoversConnector("stripe"), connector.CoversConnector("stripe"))
+	// Output: false true
+}

@@ -959,13 +959,9 @@ export function NewOntologyPage() {
             title={title}
             subtitle="Foundry turns your data into an ontology: a graph you can ask questions of."
           />
+          {/* The user's own data first: those who start there create an
+              ontology of their own far more often than everyone else. */}
           <div className="on-start-cards">
-            {/* A team install offers its people no MCP to set up through. */}
-            {!TEAM && (
-              <section className="on-card on-start-card">
-                <AgentSetup />
-              </section>
-            )}
             <section className="on-card on-start-card">
               <div className="on-card-text">
                 <strong>Set up here</strong>
@@ -987,6 +983,12 @@ export function NewOntologyPage() {
                 Set up here
               </Button>
             </section>
+            {/* A team install offers its people no MCP to set up through. */}
+            {!TEAM && (
+              <section className="on-card on-start-card">
+                <AgentSetup />
+              </section>
+            )}
           </div>
           {/* Only where the build has the sample's database (a team
               install has none). */}

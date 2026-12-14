@@ -4,7 +4,9 @@
 //
 //  1. an ANTHROPIC_API_KEY where foundry was started: Claude, on the models
 //     the kind suggests (ai.Suggested);
-//  2. an OPENAI_API_KEY: OpenAI, likewise;
+//  2. an OPENAI_API_KEY: OpenAI, likewise; beside Claude, an extra
+//     (config.AIExtra) whose catalog models Founder offers too, unless
+//     OpenAI refuses the key;
 //  3. an Ollama it reaches, the bundled one (the compose file's ollama
 //     profile) and then this computer's, with a model that calls tools and
 //     loads drafting's context window: the most capable such model, on
@@ -26,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -84,9 +87,10 @@ type Detector struct {
 	// AnthropicAPI and OpenAIAPI are where a key is checked.
 	AnthropicAPI, OpenAIAPI string
 	HTTP                    *http.Client
-	// Check checks a default as the deployment would read it
-	// (ai.Deployment.CheckDefault); one it refuses is none.
-	Check  func(config.AIDefault) error
+	// Check checks a default and its extras as the deployment would read
+	// them (ai.Deployment.CheckDefault): a default it refuses is none, and
+	// an extra it drops is left out, the default found still used.
+	Check  func(config.AIDefault, map[string]config.AIExtra) (map[string]error, error)
 	Live   *config.LiveAIDefault
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -131,15 +135,30 @@ func (d *Detector) Detect(ctx context.Context) config.DetectedAIDefault {
 		defer cancel()
 		found := d.detect(ctx)
 		if found.Default.Provider != "" && d.Check != nil {
-			if err := d.Check(found.Default); err != nil {
+			dropped, err := d.Check(found.Default, found.Extra)
+			if err != nil {
 				d.logger().Error("ai default: found one the deployment refuses; none is used", "provider", found.Default.Provider, "err", err)
 				found = config.DetectedAIDefault{Summary: "No AI provider is set up: the one found couldn't be used. Choose one below.", At: found.At}
+			}
+			for _, name := range slices.Sorted(maps.Keys(dropped)) {
+				d.logger().Error("ai default: a key found beside it can't be used, so Founder doesn't offer its models; the default still runs",
+					"extra", name, "err", dropped[name])
+				delete(found.Extra, name)
+				k := keyNames[name]
+				found.Summary = strings.Replace(found.Summary, alsoOffers(k.name, k.variable),
+					fmt.Sprintf("Founder doesn't offer %s's models: the %s can't be used.", k.name, k.variable), 1)
+			}
+			if len(found.Extra) == 0 {
+				found.Extra = nil
 			}
 		}
 		d.Live.Store(found)
 		attrs := []any{"why", found.Summary}
 		if p := found.Default.Provider; p != "" {
 			attrs = append(attrs, "provider", p, "model", found.Default.Models.Draft)
+		}
+		if len(found.Extra) > 0 {
+			attrs = append(attrs, "extras", slices.Sorted(maps.Keys(found.Extra)))
 		}
 		if b := found.Default.BaseURL; b != "" {
 			attrs = append(attrs, "base_url", b)
@@ -150,32 +169,62 @@ func (d *Detector) Detect(ctx context.Context) config.DetectedAIDefault {
 	return v.(config.DetectedAIDefault)
 }
 
-// detect is the first provider found, in the package's order.
+// keyNames are the kinds a key where foundry was started names, by kind:
+// what the summary calls the provider, and the variable.
+var keyNames = map[string]struct{ name, variable string }{
+	string(ai.KindAnthropic): {"Claude", "ANTHROPIC_API_KEY"},
+	string(ai.KindOpenAI):    {"OpenAI", "OPENAI_API_KEY"},
+}
+
+// alsoOffers is the summary's sentence for an extra found beside the
+// default: the provider name's models, from the key in variable.
+func alsoOffers(name, variable string) string {
+	return fmt.Sprintf("Founder also offers %s's models: Foundry was started with an %s.", name, variable)
+}
+
+// detect is the first provider found, in the package's order, and the
+// other keys' providers as its extras.
 func (d *Detector) detect(ctx context.Context) config.DetectedAIDefault {
 	at := d.now()
+	var keyed config.DetectedAIDefault
 	for _, k := range []struct {
 		kind              ai.Kind
 		key, name, api    string
 		variable, refused string
 	}{
-		{ai.KindAnthropic, d.AnthropicKey, "Claude", or(d.AnthropicAPI, AnthropicAPI), "ANTHROPIC_API_KEY", "Anthropic"},
-		{ai.KindOpenAI, d.OpenAIKey, "OpenAI", or(d.OpenAIAPI, OpenAIAPI), "OPENAI_API_KEY", "OpenAI"},
+		{ai.KindAnthropic, d.AnthropicKey, keyNames[string(ai.KindAnthropic)].name, or(d.AnthropicAPI, AnthropicAPI), keyNames[string(ai.KindAnthropic)].variable, "Anthropic"},
+		{ai.KindOpenAI, d.OpenAIKey, keyNames[string(ai.KindOpenAI)].name, or(d.OpenAIAPI, OpenAIAPI), keyNames[string(ai.KindOpenAI)].variable, "OpenAI"},
 	} {
 		key := strings.TrimSpace(k.key)
 		if key == "" {
 			continue
 		}
+		refused := d.keyRefused(ctx, k.kind, k.api, key)
+		// A key after the first is an extra, unless its provider refuses it:
+		// Founder would offer models every call of which fails.
+		if keyed.Default.Provider != "" {
+			if refused {
+				keyed.Summary += fmt.Sprintf(" %s refused the %s, so Founder doesn't offer its models.", k.refused, k.variable)
+				continue
+			}
+			keyed.Extra = map[string]config.AIExtra{string(k.kind): {APIKey: key}}
+			keyed.Summary += " " + alsoOffers(k.name, k.variable)
+			continue
+		}
 		summary := fmt.Sprintf("Using %s: Foundry was started with an %s.", k.name, k.variable)
-		if d.keyRefused(ctx, k.kind, k.api, key) {
+		if refused {
 			summary = fmt.Sprintf("Using %s: Foundry was started with an %s, but %s refused it. Set a valid key and run docker compose up -d again, or choose a provider below.",
 				k.name, k.variable, k.refused)
 		}
 		suggested, _ := ai.Suggested(k.kind)
-		return config.DetectedAIDefault{Default: config.AIDefault{
+		keyed = config.DetectedAIDefault{Default: config.AIDefault{
 			Provider: string(k.kind), APIKey: key, Models: config.AIModels{
 				Draft: suggested.Draft.Name, Ask: suggested.Ask.Name, Extract: suggested.Extract.Name, Verify: suggested.Verify.Name,
 			},
 		}, Summary: summary, At: at}
+	}
+	if keyed.Default.Provider != "" {
+		return keyed
 	}
 
 	// Every server at once: the slowest bounds the look, not their sum.

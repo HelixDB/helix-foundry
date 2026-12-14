@@ -331,7 +331,9 @@ func TestEachReachOffersItsTools(t *testing.T) {
 	assert.Equal(t, BotTools, ReachBotWorkspace.tools(), "the whole workspace's bot reads and proposes as one of its sources does")
 	want := maps.Clone(GranteeTools)
 	want[toolPrepare] = true
+	delete(want, toolSlackSearch)
 	assert.Equal(t, want, BotTools)
+	assert.False(t, BotTools[toolSlackSearch], "the bot is no one person, whose Slack it could search")
 	for name := range BotTools {
 		assert.True(t, Tools[name], name)
 	}

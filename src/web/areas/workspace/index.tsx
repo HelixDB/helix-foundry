@@ -20,12 +20,14 @@ import { NotFound } from "../../shell/ErrorBoundary";
 import { canManage, useWorkspace } from "../../ui";
 import { AccessTab } from "./access";
 import { AiTab } from "./ai";
+import { AnswersTab } from "./answers";
 import { AppearanceTab } from "./appearance";
 import { AuditTab } from "./audit";
 import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { publicLinks } from "../dashboards/public-links";
 import { SharingTab } from "./sharing";
+import { SlackConnectedPage } from "./slack-connected";
 import { SlackInstalledPage } from "./slack-installed";
 import { SlackLinkPage } from "./slack-link";
 import { RelayLinkPage } from "./relay-link";
@@ -94,6 +96,8 @@ const tabs: { id: Tab; label: string }[] = [
   // How Foundry looks in this browser: every role's, in every build.
   { id: "appearance", label: "Appearance" },
   { id: "ai", label: "AI models" },
+  // How the workspace's answers read: every build's, every role reads it.
+  { id: "answers", label: "Answers" },
   // Who changed what: owners' and admins', in every build.
   { id: "audit", label: "Audit log" },
   // A local build has no team, access, billing or People enrichment (its
@@ -161,6 +165,8 @@ function SettingsPage({ tab }: { tab: Tab }) {
           <AppearanceTab />
         ) : tab === "ai" ? (
           <AiTab />
+        ) : tab === "answers" ? (
+          <AnswersTab />
         ) : tab === "members" ? (
           TEAM ? (
             <TeamMembersTab />
@@ -185,13 +191,14 @@ function SettingsPage({ tab }: { tab: Tab }) {
   );
 }
 
-// /settings, /settings/appearance, /settings/ai, /settings/audit (every
-// build), /settings/members,
-// /settings/access, /settings/apps where the build offers connected apps,
-// /settings/billing (where Stripe Checkout returns) and
-// /settings/enrichment, and /settings/sharing where the build has public
-// dashboard links; only /settings, /settings/appearance, /settings/ai and
-// /settings/audit in a local build, and those with /settings/members in a team build.
+// /settings, /settings/appearance, /settings/ai, /settings/answers,
+// /settings/audit (every build), /settings/members, /settings/access,
+// /settings/apps where the build offers connected apps, /settings/billing
+// (where Stripe Checkout returns) and /settings/enrichment, and
+// /settings/sharing where the build has public dashboard links; only
+// /settings, /settings/appearance, /settings/ai, /settings/answers and
+// /settings/audit in a local build, and those with /settings/members in a
+// team build.
 // /settings/slack, where Helix sends a local install back from linking it
 // (the relay's redirect, which hosted Helix checks) and Slack's install
 // returns without a return path, is Founder in Slack's page, /data/slack.
@@ -201,6 +208,7 @@ export function SettingsRoutes() {
       <Route index element={<SettingsPage tab="general" />} />
       <Route path="appearance" element={<SettingsPage tab="appearance" />} />
       <Route path="ai" element={<SettingsPage tab="ai" />} />
+      <Route path="answers" element={<SettingsPage tab="answers" />} />
       <Route path="audit" element={<SettingsPage tab="audit" />} />
       {TEAM && (
         <Route path="members" element={<SettingsPage tab="members" />} />
@@ -232,13 +240,17 @@ export function SettingsRoutes() {
 }
 
 // /slack/installed, where Slack returns from adding Helix Foundry (hosted:
-// Helix finishes a local install's), and /slack/link, the link it sends a
-// person in Slack.
+// Helix finishes a local install's), /slack/connected, where it returns
+// from a person's sign-in for Founder's search (hosted), and /slack/link,
+// the link it sends a person in Slack.
 export function SlackRoutes() {
   return (
     <Routes>
       {!SELF_HOSTED && (
         <Route path="installed" element={<SlackInstalledPage />} />
+      )}
+      {!SELF_HOSTED && (
+        <Route path="connected" element={<SlackConnectedPage />} />
       )}
       <Route path="link" element={<SlackLinkPage />} />
       <Route path="*" element={<NotFound />} />

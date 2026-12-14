@@ -73,11 +73,42 @@ type AskRequest struct {
 	// ValidAt is the day the question is answered as of (YYYY-MM-DD, not after
 	// AskedAt), empty for now (contract 4.28.0): the engine reads entities as
 	// they were then and refuses the reads that can only show the load now.
-	ValidAt string    `json:"valid_at,omitempty"`
-	Limits  AskLimits `json:"limits"`
+	ValidAt string `json:"valid_at,omitempty"`
+	// Style is how the workspace wants its answers written (contract
+	// 4.40.0), sent only when its owners or admins set one that changes
+	// something (StyleOf): nil asks exactly as before.
+	Style  *AskStyle `json:"style,omitempty"`
+	Limits AskLimits `json:"limits"`
 	// Models is the question's model, resolved for the workspace; the key
 	// goes in the call's metadata.
 	Models AskModels `json:"models"`
+}
+
+// AskStyle is how a workspace wants its answers written (ask_request.json's
+// AskStyle): their language, their length and a note of its own. The engine
+// shows it in the question, never in the system prompt, and it shapes how
+// an answer reads, never what it says or cites. Each field is left out when
+// it is the default: the question's language, standard, no note.
+type AskStyle struct {
+	// Language is a BCP 47 tag, canonical (model.NewAnswerStyle).
+	Language string `json:"language,omitempty"`
+	// Length is short or detailed; standard is left out.
+	Length      string `json:"length,omitempty"`
+	Instruction string `json:"instruction,omitempty"`
+}
+
+// StyleOf is the style an Ask request carries for a workspace's: nil for
+// the default, which changes nothing, so a workspace that never set one
+// asks byte for byte as before.
+func StyleOf(style model.AnswerStyle) *AskStyle {
+	if style.IsDefault() {
+		return nil
+	}
+	out := &AskStyle{Language: style.Language, Instruction: style.Instruction}
+	if style.Length != model.AnswerStandard {
+		out.Length = style.Length.String()
+	}
+	return out
 }
 
 // AskLimits are the hard caps on one question: its spend, model calls and

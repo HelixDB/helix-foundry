@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -99,10 +100,15 @@ const (
 )
 
 // maxSubscriptionBytes bounds a subscription's name, as a CLI gives it, and
-// maxCLIVersionBytes its version.
+// maxCLIVersionBytes its version; maxHostModels how many models an account
+// lists, maxHostModelBytes a model's id (as a turn's model column does) and
+// maxHostModelLabelBytes its label.
 const (
-	maxSubscriptionBytes = 32
-	maxCLIVersionBytes   = 64
+	maxSubscriptionBytes   = 32
+	maxCLIVersionBytes     = 64
+	maxHostModels          = 32
+	maxHostModelBytes      = 128
+	maxHostModelLabelBytes = 64
 )
 
 // MinCodexVersion is the oldest Codex a helper runs the Assistant on: the
@@ -120,12 +126,84 @@ const CodexMCPServer = "foundry_assistant_turn"
 // HostAccount is what one of a helper's CLIs is signed in to, as the helper
 // last found it. Subscription is the plan the CLI names (pro, max, team,
 // plus, ...), set only when signed in on one; Version the CLI's own, as it
-// says it (Codex's).
+// says it (Codex's). Models are what a turn on it may pick, as the CLI
+// listed them, only when signed in: none from a helper that doesn't list
+// them (before agent-host 0.1.1), whose turns take no pick.
 type HostAccount struct {
 	Runtime      model.FoundryAgentRuntime `json:"runtime"`
 	State        HostAccountState          `json:"state"`
 	Subscription string                    `json:"subscription,omitempty"`
 	Version      string                    `json:"version,omitempty"`
+	Models       []HostModel               `json:"models,omitempty"`
+}
+
+// HostModel is a model a helper's CLI offers on its subscription: its ID as
+// the CLI takes it (a Claude Code model list row's value, "default" for the
+// CLI's own; a Codex model name), Label how to show it, the Efforts it may
+// be picked at, low to high (none when it takes no effort), and whether a
+// turn that picks no model runs on it (Default). In JSON (the helper's, and
+// the accounts column's) an effort is its name: low, medium or high.
+type HostModel struct {
+	ID      string
+	Label   string
+	Efforts []model.FoundryAgentEffort
+	Default bool
+}
+
+// hostModelJSON is a HostModel as JSON writes it.
+type hostModelJSON struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Efforts []string `json:"efforts"`
+	Default bool     `json:"default,omitempty"`
+}
+
+// MarshalJSON writes a model with its efforts by name.
+func (m HostModel) MarshalJSON() ([]byte, error) {
+	out := hostModelJSON{ID: m.ID, Label: m.Label, Efforts: make([]string, 0, len(m.Efforts)), Default: m.Default}
+	for _, e := range m.Efforts {
+		out.Efforts = append(out.Efforts, e.String())
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON reads a model strictly, as the helper's routes read the rest
+// of a request: an unknown field, or an effort but low, medium or high, is
+// refused.
+func (m *HostModel) UnmarshalJSON(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var in hostModelJSON
+	if err := d.Decode(&in); err != nil {
+		return err
+	}
+	out := HostModel{ID: in.ID, Label: in.Label, Default: in.Default}
+	for _, name := range in.Efforts {
+		e, err := model.ParseFoundryAgentEffort(name)
+		if err != nil || e == model.FoundryAgentEffortDefault {
+			return fmt.Errorf("a model's efforts are low, medium and high, not %q", name)
+		}
+		out.Efforts = append(out.Efforts, e)
+	}
+	*m = out
+	return nil
+}
+
+// Offers reports a turn on this account able to run on modelID (empty: the
+// model its CLI runs with no pick, the Default one) at effort
+// (FoundryAgentEffortDefault: the model's own). An account that lists no
+// models offers no pick at all.
+//
+//	HostAccount{Models: []HostModel{{ID: "sonnet", Efforts: []model.FoundryAgentEffort{model.FoundryAgentEffortLow}}}}.Offers("sonnet", model.FoundryAgentEffortLow) // true
+//	HostAccount{}.Offers("sonnet", model.FoundryAgentEffortDefault)                                                                                    // false
+func (a HostAccount) Offers(modelID string, effort model.FoundryAgentEffort) bool {
+	i := slices.IndexFunc(a.Models, func(m HostModel) bool {
+		if modelID == "" {
+			return m.Default
+		}
+		return m.ID == modelID
+	})
+	return i >= 0 && (effort == model.FoundryAgentEffortDefault || slices.Contains(a.Models[i].Efforts, effort))
 }
 
 // Outdated reports a Codex account whose version the helper read and is
@@ -187,8 +265,8 @@ func Runnable(runtimes []model.FoundryAgentRuntime, accounts []HostAccount) []mo
 
 // ValidHostAccounts checks what a helper says its CLIs are signed in to: at
 // most one account per runtime it offers, each in a known state, a
-// subscription only when signed in, and that and its version printable and
-// bounded.
+// subscription and models only when signed in, that and its version
+// printable and bounded, and its models valid (validHostModels).
 func ValidHostAccounts(accounts []HostAccount, runtimes []model.FoundryAgentRuntime) error {
 	seen := make([]model.FoundryAgentRuntime, 0, len(accounts))
 	for _, a := range accounts {
@@ -203,8 +281,45 @@ func ValidHostAccounts(accounts []HostAccount, runtimes []model.FoundryAgentRunt
 			return fmt.Errorf("a subscription is at most %d printable ASCII bytes", maxSubscriptionBytes)
 		case len(a.Version) > maxCLIVersionBytes || !PrintableASCII(a.Version):
 			return fmt.Errorf("a CLI's version is at most %d printable ASCII bytes", maxCLIVersionBytes)
+		case len(a.Models) > 0 && a.State != AccountSignedIn:
+			return errors.New("only a signed-in account lists models")
+		}
+		if err := validHostModels(a.Models); err != nil {
+			return err
 		}
 		seen = append(seen, a.Runtime)
+	}
+	return nil
+}
+
+// validHostModels checks an account's models: at most maxHostModels, each
+// id once, ids and labels printable and bounded, each one's efforts low to
+// high, each once, and at most one default.
+func validHostModels(models []HostModel) error {
+	if len(models) > maxHostModels {
+		return fmt.Errorf("an account lists at most %d models", maxHostModels)
+	}
+	defaults := 0
+	for i, m := range models {
+		switch {
+		case m.ID == "" || len(m.ID) > maxHostModelBytes || !PrintableASCII(m.ID):
+			return fmt.Errorf("a model's id is 1 to %d printable ASCII bytes", maxHostModelBytes)
+		case slices.ContainsFunc(models[:i], func(o HostModel) bool { return o.ID == m.ID }):
+			return fmt.Errorf("an account lists model %q once", m.ID)
+		case len(m.Label) > maxHostModelLabelBytes || !PrintableASCII(m.Label):
+			return fmt.Errorf("a model's label is at most %d printable ASCII bytes", maxHostModelLabelBytes)
+		}
+		for j, e := range m.Efforts {
+			if e < model.FoundryAgentEffortLow || e > model.FoundryAgentEffortHigh || (j > 0 && e <= m.Efforts[j-1]) {
+				return fmt.Errorf("model %q's efforts are low, medium and high, low to high, each once", m.ID)
+			}
+		}
+		if m.Default {
+			defaults++
+		}
+	}
+	if defaults > 1 {
+		return errors.New("an account has at most one default model")
 	}
 	return nil
 }
@@ -305,6 +420,9 @@ const (
 
 // HostTurn is a turn a helper claimed, and what its CLI is told.
 type HostTurn struct {
+	// Turn is the turn, with the model and effort its person picked
+	// (Turn.Model, Turn.Effort: one of the account's models, checked as it
+	// was sent), which its CLI runs on; none runs on the CLI's default.
 	Turn *model.FoundryAgentTurn
 	// Lease is when the claim lapses unless renewed; Deadline when the turn's
 	// wall time runs out, whatever the lease.
@@ -830,13 +948,16 @@ func (h *Hosts) Server(ctx context.Context, turn *model.FoundryAgentTurn, worker
 	}
 	sink.reach = reach
 	sink.cards = SessionCards(h.DB, h.Databases, session, turn.WorkspaceID)
+	waits := *session.Service
+	waits.OnAsked = func(ctx context.Context, ontologyID, questionID string) {
+		markAsked(ctx, h.DB, turn, ontologyID, questionID)
+	}
 	if turn.StartedAt != nil {
 		// A question's wait (ForAgent's MaxQuestionWait) ends with the turn's
 		// wall time, inside the CLI's own tool timeout.
-		waits := *session.Service
 		waits.WaitDeadline = turn.StartedAt.Add(time.Duration(h.Cfg.MaxWallSecs) * time.Second)
-		session.Service = &waits
 	}
+	session.Service = &waits
 	server, offered, err := toolServer(session, asker{db: h.DB, session: session, turn: turn, workerID: workerID, reach: reach}.register, reach.tools())
 	if err != nil {
 		return nil, err

@@ -812,6 +812,31 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		c := k.Convex
 		name, secret = "convex", strings.TrimSpace(c.GetApiKey())
 		settings = connector.ConvexSettings{URL: c.GetDeploymentUrl(), Tables: c.GetTables()}
+	case *foundryv1.ConnectorConfig_Shopify:
+		s := k.Shopify
+		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
+	case *foundryv1.ConnectorConfig_Klaviyo:
+		c := k.Klaviyo
+		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
+		settings = connector.KlaviyoSettings{HistoryStart: c.GetHistoryStart(), EventMetricIDs: c.GetEventMetricIds(), SegmentIDs: c.GetSegmentIds(),
+			ConversionMetricID: c.GetConversionMetricId(), PredictiveAnalytics: c.GetPredictiveAnalytics()}
+	case *foundryv1.ConnectorConfig_MetaAds:
+		m := k.MetaAds
+		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
+		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart()}
+	case *foundryv1.ConnectorConfig_GoogleAds:
+		g := k.GoogleAds
+		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
+		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart()}
+	case *foundryv1.ConnectorConfig_AmazonSeller:
+		a := k.AmazonSeller
+		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
+		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
+		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
+			HistoryStart: a.GetHistoryStart()}
+	case *foundryv1.ConnectorConfig_Sevdesk:
+		name, settings, secret = "sevdesk", struct{}{}, strings.TrimSpace(k.Sevdesk.GetApiKey())
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1082,6 +1107,49 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{Convex: &foundryv1.ConvexConnectorConfig{
 			DeploymentUrl: c.URL, Tables: c.Tables,
 		}}}, nil
+	case "shopify":
+		var s connector.ShopifySettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
+			Shop: s.Shop, ClientId: s.ClientID,
+		}}}, nil
+	case "klaviyo":
+		var c connector.KlaviyoSettings
+		if err := json.Unmarshal(settings, &c); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{Klaviyo: &foundryv1.KlaviyoConnectorConfig{
+			HistoryStart: c.HistoryStart, EventMetricIds: c.EventMetricIDs, SegmentIds: c.SegmentIDs,
+			ConversionMetricId: c.ConversionMetricID, PredictiveAnalytics: c.PredictiveAnalytics,
+		}}}, nil
+	case "meta_ads":
+		var m connector.MetaAdsSettings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
+			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart,
+		}}}, nil
+	case "google_ads":
+		var g connector.GoogleAdsSettings
+		if err := json.Unmarshal(settings, &g); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
+			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart,
+		}}}, nil
+	case "amazon_seller":
+		var a connector.AmazonSellerSettings
+		if err := json.Unmarshal(settings, &a); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
+		}}}, nil
+	case "sevdesk":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {

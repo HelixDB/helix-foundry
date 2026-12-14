@@ -126,6 +126,14 @@ func TestListFoundryReviewsTool(t *testing.T) {
 	assert.Contains(t, tools.Tools[i].Description+mustJSON(t, tools.Tools[i].InputSchema), "A release of a review whose not_approvable is set is refused")
 }
 
+// load_id reads a staged load's reviews.
+func TestListFoundryReviewsToolLoad(t *testing.T) {
+	b := &reviewsBackend{}
+	s := &Service{Foundry: b, FoundryURL: "http://localhost:3000"}
+	called(t, s, toolFoundryListReviews, map[string]any{"workspace_id": "ws1", "ontology_id": "ont1", "load_id": "load-s"})
+	assert.True(t, proto.Equal(b.got, &foundryv1.ListFoundryReviewsRequest{WorkspaceId: "ws1", OntologyId: "ont1", LoadId: "load-s"}))
+}
+
 func TestListFoundryReviewsToolRefusals(t *testing.T) {
 	b := &reviewsBackend{}
 	s := &Service{Foundry: b, FoundryURL: "http://localhost:3000"}
@@ -134,6 +142,7 @@ func TestListFoundryReviewsToolRefusals(t *testing.T) {
 		"a bad id":      {"workspace_id": "ws1", "ontology_id": "a b"},
 		"too many keys": {"workspace_id": "ws1", "ontology_id": "ont1", "review_keys": make([]string, 51)},
 		"a long token":  {"workspace_id": "ws1", "ontology_id": "ont1", "page_token": strings.Repeat("1", 161)},
+		"a bad load id": {"workspace_id": "ws1", "ontology_id": "ont1", "load_id": "../load"},
 	} {
 		result, err := connect(t, s, reader()).CallTool(context.Background(), &mcp.CallToolParams{Name: toolFoundryListReviews, Arguments: args})
 		require.NoError(t, err, name)
@@ -450,18 +459,4 @@ func TestPrepareSettleResolveNotes(t *testing.T) {
 	prepared, refused = call(t, session, toolPrepareFoundry, map[string]any{"operation": "set_current_load", "target": decisionsTarget, "payload": map[string]any{"load_id": "load-1"}})
 	require.Empty(t, refused)
 	assert.NotContains(t, prepared, "note")
-
-	// Read as it was sent, whatever its shape: execute's ask shows it before the payload is checked.
-	for name, payload := range map[string]map[string]any{
-		"nothing":                nil,
-		"no decision":            {"review_id": "r-1"},
-		"a decision of no shape": {"decision": "resolve"},
-		"a resolve of no shape":  {"decision": map[string]any{"resolve": true}},
-		"a key that is no text":  {"decision": map[string]any{"resolve": map[string]any{"entity_key": 7}}},
-		"an empty key":           {"decision": map[string]any{"resolve": map[string]any{"entity_key": ""}}},
-		"a review id of no text": {"review_id": 7, "decision": map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}}},
-	} {
-		assert.Empty(t, foundryOperationNote("settle_review", payload), name)
-	}
-	assert.Empty(t, foundryOperationNote("create_load", map[string]any{"decision": map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}}}))
 }

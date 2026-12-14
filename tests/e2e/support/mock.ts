@@ -173,6 +173,9 @@ export const mock = {
     // false: Founder is off (foundry.agent.enabled): every one of its routes
     // refuses, so /ask is the Analyst's page, its composer and all.
     agentEnabled?: boolean;
+    // The provider refuses these models: a turn that picked one fails for
+    // good as it starts.
+    agentModelsRefused?: string[];
     // Automations (mock/routes/automations.ts): the worker's clock moved
     // this far ahead (a schedule fires without waiting), each step's time,
     // the runs a workspace starts a day, automations off on this stamp,
@@ -245,6 +248,9 @@ export const mock = {
     // runs out of time.
     aiProbeMs?: number;
     aiProbeOutcome?: "timeout";
+    // false: Helix's default has no OpenAI beside it, so Founder offers
+    // Claude's models alone.
+    aiDefaultExtra?: boolean;
     // The kinds the WFE offers, as a deployment's foundry.ai.kinds.
     aiKinds?: string[];
     // false: no kind connects by signing in (pipes.enabled off).
@@ -301,6 +307,14 @@ export const mock = {
     slackEventsLimited?: boolean;
     // The shared bot's key can't answer (mock/routes/slack.ts's bot mode).
     slackBotBroken?: boolean;
+    // A member's Slack sign-in for Founder's search: on, the method it
+    // searches with, what Slack grants, a token Slack revoked, and the Slack
+    // user the sign-in is.
+    slackUserSearch?: boolean;
+    slackSearchApi?: "search.messages" | "assistant.search.context";
+    slackSearchScopes?: string[];
+    slackSearchRevoked?: boolean;
+    slackConnectUser?: string;
     slackBackfillMs?: number;
     slackLossyDays?: number;
   }) =>
@@ -486,8 +500,8 @@ export async function signIn(
 /**
  * Signs in as `email`, a user with no workspace yet, and creates `name` from
  * the picker: a new workspace, so on Foundry Free, with no data and no
- * ontology. It opens on its onboarding, Get started (Set up with your agent,
- * Set up here, and the sample company's link), which is all it offers
+ * ontology. It opens on its onboarding, Get started (Set up here, Set up
+ * with your agent, and the sample company's link), which is all it offers
  * besides Settings until it has an ontology (createFirstOntology).
  */
 export async function signInToNewWorkspace(

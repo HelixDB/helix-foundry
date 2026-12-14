@@ -14,6 +14,7 @@ package config
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/netip"
@@ -90,6 +91,9 @@ type DetectedAIDefault struct {
 	// Default is the provider found, read as foundry.ai.default is; its
 	// Provider is "" when none was.
 	Default AIDefault
+	// Extra are the other providers found with a key, read as
+	// foundry.ai.extra is: Founder's turns on Default may also run on them.
+	Extra map[string]AIExtra
 	// Summary says, for the owner, what is used and why, or what was looked
 	// for and how to set a provider up. It never holds a key.
 	Summary string
@@ -958,6 +962,22 @@ func (a AssistantConfig) validate() error {
 	return nil
 }
 
+// SlackUserSearch is foundry.slack.user_search: the Slack Web API method
+// Founder searches Slack with as each member (package slack's SearchAPI, by
+// its method's name), or off. A member's sign-in is to the method in force
+// when they connected, so changing it has them connect again.
+type SlackUserSearch string
+
+const (
+	// SlackUserSearchOff offers no member a Slack sign-in.
+	SlackUserSearchOff SlackUserSearch = ""
+	// SlackUserSearchLegacy is search.messages, which any app may call.
+	SlackUserSearchLegacy SlackUserSearch = "search.messages"
+	// SlackUserSearchRealtime is assistant.search.context, Slack's Real-time
+	// Search, which only an app Slack lists in its Marketplace may call.
+	SlackUserSearchRealtime SlackUserSearch = "assistant.search.context"
+)
+
 // SlackConfig is Helix's own Slack app, Helix Foundry (foundry.slack),
 // which brings the Assistant (foundry.agent) to Slack: owners and admins
 // install it into their Slack workspace by OAuth, people link their Slack
@@ -1030,6 +1050,12 @@ type SlackConfig struct {
 	Relay SlackRelayConfig `koanf:"relay"`
 	// Bot bounds an install's shared bot (bot mode).
 	Bot SlackBotConfig `koanf:"bot"`
+	// UserSearch lets each workspace member connect their own Slack account
+	// to the install so Founder can search Slack as them, live, in their own
+	// threads (foundry.slack.user_search), and names the Slack method it
+	// searches with (slack.SearchAPI): off by default; a hosted
+	// deployment's only: a standalone install's Slack is Helix's relay.
+	UserSearch SlackUserSearch `koanf:"user_search"`
 }
 
 // SlackBotConfig bounds an install's shared bot, which a whole Slack
@@ -1257,7 +1283,13 @@ func (s SlackConfig) validate(roles Roles, local bool, agent AssistantConfig) er
 		if s.ReadsHistory() {
 			return fmt.Errorf("foundry.slack.feed.enabled and foundry.slack.follow.enabled need foundry.slack.enabled")
 		}
+		if s.UserSearch != SlackUserSearchOff {
+			return fmt.Errorf("foundry.slack.user_search needs foundry.slack.enabled")
+		}
 		return nil
+	}
+	if !slices.Contains([]SlackUserSearch{SlackUserSearchOff, SlackUserSearchLegacy, SlackUserSearchRealtime}, s.UserSearch) {
+		return fmt.Errorf("foundry.slack.user_search is %q, %q or empty (off): not %q", SlackUserSearchLegacy, SlackUserSearchRealtime, s.UserSearch)
 	}
 	if (roles.API || roles.SlackWorker) && !local {
 		for _, required := range []struct{ name, value string }{
@@ -1537,6 +1569,15 @@ type AIConfig struct {
 	// required; locally it is the install's own, and none while Provider is
 	// empty, so model work is refused until an owner chooses one.
 	Default AIDefault `koanf:"default"`
+	// Extra are providers beside Default, keyed by kind (anthropic or
+	// openai, never Default's own), each with the deployment's key for it:
+	// a Founder turn of a workspace on Default may run on any of their
+	// catalog models too, on that provider and key, priced by the catalog.
+	// Every other model call, and a workspace on its own provider, keeps
+	// to its one provider. Hosted, Helix's OpenAI key beside its Claude is
+	// foundry.ai.extra.openai.api_key, HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY
+	// in the environment. None is none.
+	Extra map[string]AIExtra `koanf:"extra"`
 	// Kinds are the provider kinds owners may choose: the rollout gate. A kind
 	// is added once the ontology-agent image implements it.
 	Kinds []string `koanf:"kinds"`
@@ -1562,6 +1603,12 @@ type AIDefault struct {
 	API           string   `koanf:"api"`
 	ContextTokens uint32   `koanf:"context_tokens"`
 	Models        AIModels `koanf:"models"`
+}
+
+// AIExtra is a provider beside the default (AIConfig.Extra): its kind is
+// its key in the map, and APIKey the key its calls send.
+type AIExtra struct {
+	APIKey string `koanf:"api_key"`
 }
 
 // AIModels names a model per task: drafting ontologies, answering
@@ -1602,8 +1649,9 @@ type AIProbe struct {
 // validate checks foundry.ai for a process that serves or makes model calls.
 // Hosted Foundry runs on Helix's Claude: an anthropic default naming every model,
 // public https endpoints only and no Ollama (a hosted Ollama would be a
-// public server with no key); the key is required where model calls are
-// made. Locally an empty provider is none. The kinds, endpoints and models
+// public server with no key); the key, and each extra's, is required where
+// model calls are made. Extras sit beside a default only. Locally an empty
+// provider is none. The kinds, endpoints and models
 // themselves are the ai package's to check when the process starts.
 func (a AIConfig) validate(local, modelCalls bool) error {
 	p := a.Probe
@@ -1623,6 +1671,8 @@ func (a AIConfig) validate(local, modelCalls bool) error {
 		return fmt.Errorf("foundry.ai.default has settings but no provider")
 	case d.Provider != "" && (models.Draft == "" || models.Ask == "" || models.Extract == "" || models.Verify == ""):
 		return fmt.Errorf("foundry.ai.default.models must name draft, ask, extract and verify")
+	case d.Provider == "" && len(a.Extra) > 0:
+		return fmt.Errorf("foundry.ai.extra sits beside foundry.ai.default, which names no provider (an install that finds its default finds its extras too)")
 	}
 	if local {
 		return nil
@@ -1636,6 +1686,11 @@ func (a AIConfig) validate(local, modelCalls bool) error {
 		return fmt.Errorf("foundry.ai.default.provider is %q; in cloud it must be anthropic, Helix's Claude", d.Provider)
 	case modelCalls && d.APIKey == "":
 		return fmt.Errorf("foundry.ai.default.api_key must be set where Foundry's workers or foundry-read run")
+	}
+	for _, kind := range slices.Sorted(maps.Keys(a.Extra)) {
+		if modelCalls && a.Extra[kind].APIKey == "" {
+			return fmt.Errorf("foundry.ai.extra.%s.api_key must be set where Foundry's workers or foundry-read run", kind)
+		}
 	}
 	return nil
 }
@@ -2133,7 +2188,7 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and the pushed kinds, event sources and
 	// SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "sharepoint_server"}
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "sevdesk", "sharepoint_server"}
 	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
@@ -2377,6 +2432,11 @@ func (c *Config) validateLocal() error {
 	// secrets.
 	if c.Foundry.Slack.ClientSecret != "" || c.Foundry.Slack.SigningSecret != "" {
 		return fmt.Errorf("local mode has no Slack app of its own: remove foundry.slack.client_secret and signing_secret")
+	}
+	// A person's Slack sign-in is to Helix's app, which an install reaches
+	// only through the relay, which carries no user token.
+	if c.Foundry.Slack.UserSearch != SlackUserSearchOff {
+		return fmt.Errorf("local mode has no Slack search as each person: remove foundry.slack.user_search")
 	}
 	return nil
 }

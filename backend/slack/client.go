@@ -38,6 +38,16 @@ type Bot struct {
 	Token     string
 }
 
+// Person is a person's own Slack user token (xoxp-) a call is made with:
+// the install it is of and their Slack user, whose per-person limits it is
+// paced under. It is a type apart from Bot, so a user token never goes
+// where a bot token is meant.
+type Person struct {
+	InstallID   string
+	SlackUserID string
+	Token       string
+}
+
 // APIError is a Web API answer that isn't ok: Slack's error code, or an
 // HTTP status other than 200 (Code empty).
 type APIError struct {
@@ -121,10 +131,11 @@ func NewClient(o ClientOptions) (*Client, error) {
 }
 
 // request is one call: a JSON body (args) or a form (form), with the
-// bot's token or the app's client credentials.
+// bot's token, a person's (person) or the app's client credentials.
 type request struct {
 	method  Method
 	bot     Bot
+	person  *Person
 	channel string
 	args    any
 	form    url.Values
@@ -135,11 +146,16 @@ type request struct {
 // call makes r and decodes an ok answer into out (when not nil).
 func (c *Client) call(ctx context.Context, r request, out any) error {
 	name := r.method.name
-	if r.bot.InstallID != "" {
-		if wait := c.limiter.Take(r.bot.InstallID, r.method, r.channel, c.now()); wait > 0 {
-			apiCalls.WithLabelValues(name, "deferred").Inc()
-			return &RateLimitedError{Method: name, RetryAfter: wait, Deferred: true}
-		}
+	var wait time.Duration
+	switch {
+	case r.person != nil:
+		wait = c.limiter.TakePerson(r.person.InstallID, r.person.SlackUserID, r.method, c.now())
+	case r.bot.InstallID != "":
+		wait = c.limiter.Take(r.bot.InstallID, r.method, r.channel, c.now())
+	}
+	if wait > 0 {
+		apiCalls.WithLabelValues(name, "deferred").Inc()
+		return &RateLimitedError{Method: name, RetryAfter: wait, Deferred: true}
 	}
 	var (
 		body        []byte
@@ -162,6 +178,8 @@ func (c *Client) call(ctx context.Context, r request, out any) error {
 	switch {
 	case r.basic != nil:
 		req.SetBasicAuth(r.basic[0], r.basic[1])
+	case r.person != nil:
+		req.Header.Set("Authorization", "Bearer "+r.person.Token)
 	case r.bot.Token != "":
 		req.Header.Set("Authorization", "Bearer "+r.bot.Token)
 	}
@@ -187,7 +205,10 @@ func (c *Client) call(ctx context.Context, r request, out any) error {
 		if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 {
 			wait = time.Duration(seconds) * time.Second
 		}
-		if r.bot.InstallID != "" {
+		switch {
+		case r.person != nil:
+			c.limiter.BlockPerson(r.person.InstallID, r.person.SlackUserID, r.method, c.now(), wait)
+		case r.bot.InstallID != "":
 			c.limiter.Block(r.bot.InstallID, r.method, c.now(), wait)
 		}
 		apiCalls.WithLabelValues(name, "ratelimited").Inc()
@@ -529,7 +550,9 @@ type Grant struct {
 }
 
 // OAuthAccess exchanges an install's code for its bot token
-// (oauth.v2.access), with the app's credentials as HTTP Basic auth.
+// (oauth.v2.access), with the app's credentials as HTTP Basic auth. An
+// install asks for bot scopes only, so a grant holding a user token is
+// refused: a person's own token comes only through OAuthUserAccess.
 func (c *Client) OAuthAccess(ctx context.Context, clientID, clientSecret, code, redirectURI string) (Grant, error) {
 	var out struct {
 		AppID       string `json:"app_id"`
@@ -546,13 +569,17 @@ func (c *Client) OAuthAccess(ctx context.Context, clientID, clientSecret, code, 
 		} `json:"enterprise"`
 		IsEnterpriseInstall bool `json:"is_enterprise_install"`
 		AuthedUser          struct {
-			ID string `json:"id"`
+			ID          string `json:"id"`
+			AccessToken string `json:"access_token"`
 		} `json:"authed_user"`
 	}
 	form := url.Values{"code": {code}, "redirect_uri": {redirectURI}, "grant_type": {"authorization_code"}}
 	r := request{method: OAuthV2Access, form: form, basic: &[2]string{clientID, clientSecret}}
 	if err := c.call(ctx, r, &out); err != nil {
 		return Grant{}, err
+	}
+	if out.AuthedUser.AccessToken != "" {
+		return Grant{}, errors.New("slack: oauth.v2.access gave an install a user token, which it never asks for")
 	}
 	g := Grant{
 		AppID: out.AppID, BotUserID: out.BotUserID, BotToken: out.AccessToken,

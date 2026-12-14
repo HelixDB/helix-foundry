@@ -140,6 +140,18 @@ export const papiRoutes = [
     method: "GET",
     path: "/v1/workspaces/{workspaceId}/foundry/ai/ollama-models",
   },
+  // Answers (Settings › Answers): how the workspace's answers read. Every
+  // member reads it; owners and admins change it.
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/answer-settings",
+  },
+  {
+    area: "workspace",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/foundry/answer-settings",
+  },
 
   // Data: connectors (kinds, test, create, read, edit, delete), their syncs
   // and synced tables (carried on the connector).
@@ -948,6 +960,29 @@ export const papiRoutes = [
     area: "slack",
     method: "DELETE",
     path: "/v1/workspaces/{workspaceId}/foundry/slack/links/{slackUserId}",
+  },
+  // Each member's own Slack sign-in for Founder's search (Founder in Slack,
+  // /slack/connected): read, started, finished once Slack returns to the
+  // site, and removed, every member for themselves.
+  {
+    area: "slack",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search",
+  },
+  {
+    area: "slack",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search:start",
+  },
+  {
+    area: "slack",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search:finish",
+  },
+  {
+    area: "slack",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search",
   },
   // A local install's Slack, through Helix's relay: its owner links it to
   // Helix (start, then complete with what Helix handed back), turns

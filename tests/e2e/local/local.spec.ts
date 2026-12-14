@@ -38,12 +38,17 @@ const configure = (config: {
   refuseLocalToken?: boolean;
   // The install's AI provider (mock/routes/ai.ts), found on its machine
   // unless its .env names it (aiDefaultNamed): false, none; "ollama",
-  // Ollama's. aiDetect is what looking again finds.
+  // Ollama's. aiDetect is what looking again finds ("both": an
+  // ANTHROPIC_API_KEY and an OPENAI_API_KEY, OpenAI beside Claude for
+  // Founder); aiDefaultExtra, OpenAI beside the default.
   aiDefault?: boolean;
   aiDefaultKind?: "ollama";
   aiDefaultNamed?: boolean;
   // Its .env names a default it can't use: none, and why.
   aiDefaultProblem?: string;
+  // Its .env names an extra beside the default it can't use: the default
+  // runs without it, and why.
+  aiExtraProblem?: string;
   // Its .env's default failed its test as the install started.
   aiDefaultTestFailure?: {
     probeRole: string;
@@ -51,7 +56,8 @@ const configure = (config: {
     probeDetail?: string;
     probeMessage?: string;
   };
-  aiDetect?: "anthropic" | "ollama" | "none";
+  aiDetect?: "anthropic" | "both" | "ollama" | "none";
+  aiDefaultExtra?: boolean;
   // false: the bundled Ollama isn't running.
   ollamaBundled?: boolean;
   // Ada's one workspace is a new install's, "My workspace", with nothing in
@@ -65,6 +71,7 @@ const configure = (config: {
   ontologyQuestions?: boolean;
   loadStepMs?: number;
   askStepMs?: number;
+  askOutcome?: "budget_exhausted";
   agentStepMs?: number;
   // false: Founder is off (foundry.agent.enabled).
   agentEnabled?: boolean;
@@ -185,9 +192,12 @@ test("opens a new install in its workspace's onboarding, never the workspace pic
   await expect(
     page.getByRole("heading", { name: "Create your first workspace" }),
   ).toHaveCount(0);
-  // The same two cards as hosted: Set up here, and its agent on the local
-  // MCP.
+  // The same two cards as hosted: Set up here first, then its agent on the
+  // local MCP.
   await expect(page.getByRole("button", { name: "Set up here" })).toBeVisible();
+  await expect(page.locator(".on-start-card").first()).toContainText(
+    "Set up here",
+  );
   await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   expect(prompt).toContain("http://localhost:8081/mcp");
@@ -364,8 +374,13 @@ test("keeps only settings and the theme in the account menu", async ({
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Appearance" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Answers" })).toBeVisible();
+  // A local build's agents connect through its own MCP, not Helix's.
+  await page.getByRole("tab", { name: "Answers" }).click();
+  await expect(page.getByText(/agents’ through the MCP\./)).toBeVisible();
+  await expect(page.getByText(/Helix MCP/)).toHaveCount(0);
   // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
-  await expect(page.getByRole("tab")).toHaveCount(3);
+  await expect(page.getByRole("tab")).toHaveCount(4);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
   // No connected apps: a local install has no Helix to register them with.
   await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveCount(
@@ -950,6 +965,24 @@ test("says why the default its .env names can't be used, and runs on a card", as
   await expect(page.getByText(/can’t be used/)).toHaveCount(0);
 });
 
+test("says why an extra its .env names beside the default is left out, and the default still runs", async ({
+  page,
+}) => {
+  await configure({
+    aiDefaultNamed: true,
+    aiExtraProblem: "FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required",
+  });
+  await page.goto("/settings/ai");
+  await expect(
+    page.getByText(
+      "The AI provider .env names runs, but Founder doesn’t offer the models beside it: FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required. To offer them, fix .env and restart Foundry.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: "Install default", exact: true }),
+  ).toBeChecked();
+});
+
 test("says why the default its .env names failed its test at start, which still runs", async ({
   page,
 }) => {
@@ -1005,6 +1038,33 @@ test("finds a model pulled since the install started once Settings › AI models
     page.getByRole("button", { name: "Generate", exact: true }),
   ).toBeEnabled();
   await expect(gate).toHaveCount(0);
+});
+
+test("finds both keys: Claude is the default, and Founder offers OpenAI's models beside it", async ({
+  page,
+}) => {
+  await configure({ aiDetect: "both", agentStepMs: 100 });
+  await page.goto("/settings/ai");
+  const setting = page.locator(".hf-panel").filter({
+    has: page.getByRole("heading", { name: "Choose where AI runs" }),
+  });
+  // Opening the page looks again, and says what it found.
+  await holds(
+    setting,
+    "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY. Sent to Anthropic under your API key. Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off.",
+  );
+  await openDock(page);
+  const dock = dockOf(page);
+  await dock.getByRole("button", { name: /^Model: / }).click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await expect(menu.getByText("Claude", { exact: true })).toBeVisible();
+  await expect(menu.getByText("OpenAI", { exact: true })).toBeVisible();
+  await menu.getByRole("menuitemradio", { name: /gpt-6\.1-sol/ }).click();
+  await dock
+    .getByRole("textbox", { name: "Message" })
+    .fill("What ontologies do I have?");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dock.getByText("On gpt-6.1-sol", { exact: true })).toBeVisible();
 });
 
 test("runs AI on Amazon Bedrock without a plan, from no provider", async ({
@@ -1231,6 +1291,39 @@ test("continues a draft that stopped early", async ({ page }) => {
   await expect(page.getByText("Succeeded", { exact: true })).toBeVisible({
     timeout: 20_000,
   });
+});
+
+// On the install's Ollama a question costs nothing: a stop at its limits
+// names its steps and time, never dollars.
+test("names no dollars for a question on a model counted at no cost", async ({
+  page,
+}) => {
+  await configure({
+    aiDefaultKind: "ollama",
+    loadStepMs: 200,
+    askStepMs: 100,
+    askOutcome: "budget_exhausted",
+    agentEnabled: false,
+  });
+  await uploadAndLoadContract(page);
+  await page.goto("/ask/ont_acme_contracts");
+  const form = page.getByRole("form", { name: "Ask a question" });
+  await form
+    .getByRole("textbox", { name: /^Question/ })
+    .fill("Who signed the services agreement?");
+  await form.getByRole("button", { name: "Ask", exact: true }).click();
+  const stopped = page
+    .getByRole("alert")
+    .filter({ hasText: "Stopped at this question’s limit" });
+  await expect(stopped).toContainText(
+    "It used what a question may (20 steps or 4 minutes, or the model’s context window) before it could answer. Ask something narrower.",
+    { timeout: 15_000 },
+  );
+  await expect(
+    page.getByRole("article", {
+      name: "Question: Who signed the services agreement?",
+    }),
+  ).not.toContainText("$");
 });
 
 test("says so when the API refuses the site's token", async ({ page }) => {
@@ -1510,11 +1603,31 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await expect(dock).toContainText(
     "New threads run on your Claude subscription, through Claude Code on your computer.",
   );
+  // It runs on a model Claude Code offers the subscription, at an effort
+  // the model takes: the CLI's default unless picked.
+  const chip = dock.getByRole("button", { name: /^Model: / });
+  await expect(chip).toHaveAccessibleName(
+    "Model: Default (Opus). Choose the model Founder runs on",
+  );
+  await chip.click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await menu.getByRole("menuitemradio", { name: /^Sonnet/ }).click();
+  await chip.click();
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Default", exact: true }),
+  ).toHaveAttribute("aria-checked", "true");
+  await menu.getByRole("menuitemradio", { name: /^High/ }).click();
+  await expect(chip).toHaveAccessibleName(
+    "Model: Sonnet, High effort. Choose the model Founder runs on",
+  );
   await dock
     .getByRole("textbox", { name: "Message" })
     .fill("What ontologies do I have?");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toBeVisible();
+  await expect(
+    dock.getByText("On sonnet · High effort", { exact: true }),
+  ).toBeVisible();
   await expect(dock).toContainText(
     "This thread runs on your Claude subscription, through Claude Code on your computer.",
   );

@@ -73,6 +73,10 @@ var refused = map[string]string{
 
 	foundry("FinishFoundrySlackInstall"):                                noFinish,
 	foundry("DisconnectFoundrySlack"):                                   noDisconnect,
+	foundry("GetFoundrySlackUserSearch"):                                noUserSearch,
+	foundry("StartFoundrySlackUserSearch"):                              noUserSearch,
+	foundry("FinishFoundrySlackUserSearch"):                             noUserSearch,
+	foundry("DeleteFoundrySlackUserSearch"):                             noUserSearch,
 	"/helix.foundry.v1.FoundryEventsService/ReceiveSlackRequest":        noDoor,
 	"/helix.foundry.v1.FoundryEventsService/RecordFoundrySlackFeedGaps": noDoor,
 	// Helix's side of the relay.
@@ -103,5 +107,6 @@ const (
 	noFinish       = "Helix finishes a relayed install, and sends its owner back"
 	noDisconnect   = "Helix holds a relayed install: unlinking the install from Helix, or removing the app in Slack, disconnects it"
 	noDoor         = "Helix receives Slack for a local install"
+	noUserSearch   = "Founder searches Slack as a person on Helix's hosted Foundry only: an install reaches Slack through Helix's relay, which carries no user token"
 	noRelayLinks   = "Helix keeps the links of the installs it relays Slack to"
 )

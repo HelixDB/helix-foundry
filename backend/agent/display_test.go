@@ -118,6 +118,11 @@ func TestEveryOperationIsACard(t *testing.T) {
 			`{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver1","number":1}}`, false},
 		{"a load", "Load the sales graph", "create_load", "ontology:ws1/ont1", `{"version_id":"gone"}`,
 			`{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"gone"}}`, true},
+		{"a staged load", "Try the new version beside the current one", "create_load", "ontology:ws1/ont1", `{"version_id":"gone","staged":true}`,
+			`{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"gone"},"staged":true}`, false},
+		{"a load deleted", "Discard the staged load", "delete_load", "ontology:ws1/ont1", `{"load_id":"load5"}`,
+			`{"ontology":{"id":"ont1","name":"Sales graph"},
+			  "load":{"id":"load5","version":{"id":"ver2","number":2},"status":"ready","created_at":"2026-11-01T09:00:00Z"}}`, false},
 		{"a load made current", "Go back to the earlier load", "set_current_load", "ontology:ws1/ont1", `{"load_id":"load5"}`,
 			`{"ontology":{"id":"ont1","name":"Sales graph"},
 			  "load":{"id":"load5","version":{"id":"ver2","number":2},"status":"ready","created_at":"2026-11-01T09:00:00Z"},
@@ -341,6 +346,7 @@ func TestAnOntologyTheWorkspaceDoesntHoldIsRefused(t *testing.T) {
 	for _, c := range []struct{ operation, payload string }{
 		{"set_current_version", `{"version_id":"ver3","expected_current_version_id":"ver2"}`},
 		{"set_current_load", `{"load_id":"load5"}`},
+		{"delete_load", `{"load_id":"load5"}`},
 		{"create_load", `{"version_id":"ver3"}`},
 	} {
 		h := workspaceHarness(t)

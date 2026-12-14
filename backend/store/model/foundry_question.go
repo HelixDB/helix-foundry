@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/helixdb/helix-foundry/backend/access"
@@ -37,6 +38,59 @@ func (s FoundryQuestionStatus) Live() bool {
 // ended answered or cannot_answer.
 func (s FoundryQuestionStatus) Rateable() bool {
 	return s == FoundryQuestionAnswered || s == FoundryQuestionCannotAnswer
+}
+
+// FoundryQuestionOrigin is where a question was asked: a closed set, kept
+// as foundry_questions.origin. The zero value is unknown: a question asked
+// before origins were kept, or by a caller of no known kind.
+type FoundryQuestionOrigin uint8
+
+const (
+	// FoundryQuestionOriginUnknown is a question asked before origins were
+	// kept, or by no known caller.
+	FoundryQuestionOriginUnknown FoundryQuestionOrigin = iota
+	// FoundryQuestionOriginWeb is a person on Foundry's site
+	// (ports.SourceUser).
+	FoundryQuestionOriginWeb
+	// FoundryQuestionOriginMCP is an agent through the Helix MCP or its HTTP
+	// API (ports.SourceMCP).
+	FoundryQuestionOriginMCP
+	// FoundryQuestionOriginGrantee is a caller Foundry admitted by its source
+	// grants (ports.SourceGrantee), through whichever front end.
+	FoundryQuestionOriginGrantee
+	// FoundryQuestionOriginFounder is a Founder turn a person started, on the
+	// site or in Slack.
+	FoundryQuestionOriginFounder
+	// FoundryQuestionOriginAutomation is an automation's Founder step.
+	FoundryQuestionOriginAutomation
+)
+
+var foundryQuestionOrigins = [...]string{
+	FoundryQuestionOriginUnknown:    "unknown",
+	FoundryQuestionOriginWeb:        "web",
+	FoundryQuestionOriginMCP:        "mcp",
+	FoundryQuestionOriginGrantee:    "grantee",
+	FoundryQuestionOriginFounder:    "founder",
+	FoundryQuestionOriginAutomation: "automation",
+}
+
+// String is the origin as its column keeps it.
+func (o FoundryQuestionOrigin) String() string {
+	if int(o) < len(foundryQuestionOrigins) {
+		return foundryQuestionOrigins[o]
+	}
+	return fmt.Sprintf("FoundryQuestionOrigin(%d)", uint8(o))
+}
+
+// ParseFoundryQuestionOrigin reads an origin as its column keeps it,
+// refusing any other.
+func ParseFoundryQuestionOrigin(s string) (FoundryQuestionOrigin, error) {
+	for o, name := range foundryQuestionOrigins {
+		if name == s {
+			return FoundryQuestionOrigin(o), nil
+		}
+	}
+	return 0, fmt.Errorf("unknown foundry question origin %q", s)
 }
 
 // QuestionGrade is a person's grade of an answer, 1 (poor) to 5 (excellent).
@@ -103,6 +157,9 @@ type FoundryQuestion struct {
 	// LastSeq is the seq of its newest event; 0 before any.
 	LastSeq       int
 	AskedByUserID *string
+	// Origin is where it was asked; the API sets it from its caller, and
+	// Founder's worker marks its own turns' (SetFoundryQuestionOrigin).
+	Origin FoundryQuestionOrigin
 	// Grantee is who asked through source grants, set only for such a
 	// question: the question is that principal's own, and runs as its.
 	Grantee *access.Principal
@@ -140,6 +197,22 @@ type FoundryQuestionLimits struct {
 	// of them can spend it all: they bound a question with a Grantee.
 	GranteePerHour   int
 	GranteeCapMicros int64
+	// Unmetered, when set, says whether a workspace's questions run on a
+	// model priced free now (ai.Resolver.AskFree): they are charged nothing,
+	// so the month's money (CapMicros, GranteeCapMicros) holds none of them
+	// back, only the counts. It is asked only of a question the money would
+	// hold back; an error reads as metered.
+	Unmetered func(ctx context.Context, workspaceID string) (bool, error)
+}
+
+// HeldByMoney says whether the month's money holds back a question of
+// workspaceID that over says passes it: not on a model priced free.
+func (l FoundryQuestionLimits) HeldByMoney(ctx context.Context, workspaceID string, over bool) bool {
+	if !over || l.Unmetered == nil {
+		return over
+	}
+	free, err := l.Unmetered(ctx, workspaceID)
+	return err != nil || !free
 }
 
 // FoundryQuestionSpend is what a workspace's questions charged to one month spent,

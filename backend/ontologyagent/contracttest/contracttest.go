@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -36,6 +37,11 @@ func Dir(t testing.TB) string {
 	}
 }
 
+// ecmaEscape is a pattern's \uXXXX, as the JSON text spells it. A schema's
+// patterns are ECMA-262 regular expressions, and Go's RE2 writes that escape
+// \x{XXXX}; outside a pattern, no schema writes a backslash before a u.
+var ecmaEscape = regexp.MustCompile(`\\\\u([0-9A-Fa-f]{4})`)
+
 // Schema is the vendored schema name, such as "ask_request.json", resolved.
 func Schema(t testing.TB, name string) *jsonschema.Resolved {
 	t.Helper()
@@ -43,6 +49,7 @@ func Schema(t testing.TB, name string) *jsonschema.Resolved {
 	if err != nil {
 		t.Fatal(err)
 	}
+	raw = ecmaEscape.ReplaceAll(raw, []byte(`\\x{$1}`))
 	var s jsonschema.Schema
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatalf("parse %s: %v", name, err)

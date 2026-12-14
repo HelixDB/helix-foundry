@@ -44,9 +44,11 @@ Drafting ontologies, reading documents and answering questions run on an AI prov
 3. **Ollama**: the bundled one (below), else Ollama on this computer, with a model that calls tools and loads drafting's 65,536-token window; the most capable such model runs every task. Pull one first (`ollama pull qwen3.5:4b`).
 4. **LM Studio** on this computer serving a model, at `http://host.docker.internal:1234/v1`: the model it has loaded, on every task.
 
+With both `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, Claude is the default and OpenAI is Founder's extra: a Founder turn on the default may pick OpenAI's models too, run on that key. Nothing else runs on it.
+
 Otherwise none yet: data, connectors and Explore work, and drafting, uploading documents and asking wait for a provider, with a link to Settings › AI models. That page says which default was found and why ("Using qwen3.5:4b from Ollama on this computer"), and shows the power of the rest: Ollama (bundled, on this computer or another server, choosing among the models the server has, with their sizes, or one not pulled yet), Claude, OpenAI, Azure OpenAI, Amazon Bedrock or Cohere with a key, or an OpenAI-compatible server, each tested before Foundry uses it, or back to the install's default. A key entered there is stored sealed with the connector key, never in `.env`.
 
-To name the install's default instead, set `FOUNDRY_AI_PROVIDER` (in the shell or `local/.env`) and the fields its kind takes, then run `docker compose up -d` again; `none` is no provider and no search. An empty `FOUNDRY_AI_PROVIDER` passes none of the other `FOUNDRY_AI_*`. Switching provider, set each task's model (`FOUNDRY_AI_DRAFT_MODEL`, `FOUNDRY_AI_ASK_MODEL`, `FOUNDRY_AI_EXTRACT_MODEL` and `FOUNDRY_AI_VERIFY_MODEL`, each of which wins over `FOUNDRY_AI_MODEL`) to the new provider's, or delete them.
+To name the install's default instead, set `FOUNDRY_AI_PROVIDER` (in the shell or `local/.env`) and the fields its kind takes, then run `docker compose up -d` again; `none` is no provider and no search. An empty `FOUNDRY_AI_PROVIDER` passes none of the other `FOUNDRY_AI_*`. Switching provider, set each task's model (`FOUNDRY_AI_DRAFT_MODEL`, `FOUNDRY_AI_ASK_MODEL`, `FOUNDRY_AI_EXTRACT_MODEL` and `FOUNDRY_AI_VERIFY_MODEL`, each of which wins over `FOUNDRY_AI_MODEL`) to the new provider's, or delete them. Beside a named provider, `FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY` or `FOUNDRY_AI_EXTRA_OPENAI_API_KEY` is a Claude or OpenAI key for a kind the provider isn't, used only by Founder's turns on the default, which may then pick that provider's models too; one of the default's own kind, or a key too long, is left out: the provider still runs without it, and Settings › AI models and the log say why.
 
 - **Claude or OpenAI:** `anthropic` or `openai`, `FOUNDRY_AI_API_KEY`, and each task's model (Claude's are `claude-opus-5-5` to draft, `claude-sonnet-5-5` to ask and verify, `claude-haiku-5-5` to extract).
 - **Ollama:** `ollama`, `FOUNDRY_AI_BASE_URL` (`http://127.0.0.1:11434` for the bundled one, `http://host.docker.internal:11434` for this computer's) and `FOUNDRY_AI_MODEL`; `FOUNDRY_AI_CONTEXT_TOKENS` is the window it loads models with, 65,536 when empty, up to 1,048,576.
@@ -86,6 +88,8 @@ Foundry runs in Docker, so a server on this computer is `host.docker.internal`, 
 ## Questions
 
 Each read of the graph a question makes may run 150 s and read 1,000,000 matches into memory, and each of its Helix requests ends at 150 s; the whole question has 299 s, the most the ontology agent allows. That answers reads over one type of a 500,000-entity load (50,000 orders of a 300,000-order load took 6 to 8 s a read), where the hosted caps, the agent's own 5 s and 20,000, stop them. Higher caps don't answer everything: a read's time grows with every row of its type, not only the month's, so a larger load reaches them again, and no read counts the entities linked more than once (how many customers ordered twice, say), whatever the caps. A `helix_query` read, which the agent writes in Helix's own query language, runs inside Helix and only the Helix timeout and the question's time bound it.
+
+On Ollama or an OpenAI-compatible server, whose models count no cost, a question costs nothing: none is charged, so the month's question budget never fills, and Ask and the MCP name no dollars (`list_questions` says `unmetered`). Questions are still bounded by their counts: 30 asked an hour and 2 running at once, a question over that waiting with an error that says which. A model priced in Settings › AI models (Claude, OpenAI and the other keyed kinds) is charged as hosted is, against the month's budget.
 
 A read stopped at a cap fails its step, which says which cap and its value, and the agent then reads narrower or answers that it can't:
 
@@ -242,21 +246,22 @@ curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/
   -d '{"syncEverySeconds":"-1"}'
 ```
 
-Its `schedule.everySeconds` then reads `-1` (`0` returns to the default interval). Then make this the publisher's last step, run only once its transaction has committed (a systemd `OnSuccess=` unit, a CI job's next step). It queues a full sync and waits for it to end:
+Its `schedule.everySeconds` then reads `-1` (`0` returns to the default interval). Give the publisher a key of its own that may sync this connection and nothing else: create a [scoped credential](#scoped-credentials-for-agents), then grant it the connection with its Syncs permission:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_CONNECTOR","connectorId":"CONNECTOR_ID"}],"workflows":false,"syncs":true}'
+```
+
+Then make this the publisher's last step, with that key's token in `FOUNDRY_SYNC_TOKEN`, run only once its transaction has committed (a systemd `OnSuccess=` unit, a CI job's next step). `followUp` is never refused while a sync is queued or running: it answers the one sync that reads the database after the request, which is a new sync when none is live, the live sync while it has not started reading, or else a follow-up that is queued once the live sync ends, however it ends, and that every later request shares. The step waits for that sync to end:
 
 ```sh
 api=http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry
-auth="Authorization: Bearer $FOUNDRY_LOCAL_TOKEN"
-# 409 (ALREADY_EXISTS): a sync is queued or running, and may have read the
-# old state, so wait for it and queue one of our own.
-while :; do
-  code=$(curl -sS -o sync.json -w '%{http_code}' -X POST "$api/connectors/CONNECTOR_ID:sync" \
-    -H "$auth" -H 'Content-Type: application/json' -d '{"full":true}')
-  [ "$code" = 200 ] && break
-  [ "$code" = 409 ] || { cat sync.json >&2; exit 1; }
-  sleep 10
-done
-sync=$(jq -r .sync.id sync.json)
+auth="Authorization: Bearer $FOUNDRY_SYNC_TOKEN"
+sync=$(curl --fail-with-body -sS -X POST "$api/connectors/CONNECTOR_ID:sync" \
+  -H "$auth" -H 'Content-Type: application/json' -d '{"full":true,"followUp":true}' | jq -r .sync.id)
 while :; do
   status=$(curl -fsS "$api/connector-syncs/$sync" -H "$auth" | jq -r .sync.status)
   case $status in
@@ -267,7 +272,7 @@ while :; do
 done
 ```
 
-A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `{"full":true}` reads every table in full; `{}` reads only what changed where the connection can tell.
+A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `"full":true` reads every table in full; without it, a sync reads only what changed where the connection can tell. Without `followUp`, a request while a sync is queued or running is refused with 409 (`ALREADY_EXISTS`). The key may start a sync of a connection its grants hold in full (a `KIND_CONNECTOR` or `KIND_WORKSPACE` target, on a connection that doesn't limit its items to their readers, as Slack does) and read that connection's syncs; any other connection's sync is 404, and the list of syncs is refused. The owner token may do the same without a key.
 
 ## Ports
 
@@ -332,7 +337,7 @@ Changes use `helix_foundry_prepare_operation` followed by `helix_foundry_execute
 
 ## Scoped credentials for agents
 
-Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install. Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
+Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install, except to start syncs of the connections it holds in full once its Syncs permission is on (`"syncs":true` with its grants; see [Start a sync from your own pipeline](#start-a-sync-from-your-own-pipeline)). Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
 
 Load the owner token into this shell, without printing it, then create a credential through the local REST API:
 

@@ -143,6 +143,54 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
+	// Choice reads the setting and its probe as Resolve does, refusing as it
+	// does, but opens no key: a process without the keyring reads it.
+	t.Run("reads the choice without opening its key", func(t *testing.T) {
+		keys := keyring(t)
+		own := savedConfig(t, keys, "cfg-1", "ws-1", "sk-ant-own-0123456789", Settings{Provider: Anthropic{}, Models: claudeRoles(t)})
+		own.ProbeReport = json.RawMessage(`{"checks":[{"role":"ask","passed":true,"reasoning":false,"seconds":1.5}]}`)
+		r := &Resolver{DB: activeConfigs{"ws-1": own}, Deployment: hosted, Plans: pro}
+		got, err := r.Choice(ctx, "ws-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Source != SourceWorkspace || got.ConfigID != "cfg-1" || got.Key.Reveal() != "" || got.Report.Reasoning(RoleAsk) {
+			t.Fatalf("Choice() = %+v", got)
+		}
+		if def, err := r.Choice(ctx, "ws-2"); err != nil || def.Source != SourceHelix {
+			t.Fatalf("Choice() of the default = %+v, %v", def, err)
+		}
+		r.Plans = NewPlans(&onPlan{plan: freePlan})
+		if _, err := r.Choice(ctx, "ws-1"); !errors.Is(err, ErrProRequired) {
+			t.Fatalf("Choice() off Pro = %v, want ErrProRequired", err)
+		}
+	})
+
+	// ChoiceOf is Choice over a config and plan its caller read: it reads
+	// neither again (no DB, no Plans), and a local install sells no plan.
+	t.Run("chooses from what its caller read", func(t *testing.T) {
+		own := savedConfig(t, keyring(t), "cfg-1", "ws-1", "sk-ant-own-0123456789", Settings{Provider: Anthropic{}, Models: claudeRoles(t)})
+		r := &Resolver{Deployment: hosted}
+		if got, err := r.ChoiceOf(own, true); err != nil || got.Source != SourceWorkspace || got.ConfigID != "cfg-1" {
+			t.Fatalf("ChoiceOf() on Pro = %+v, %v", got, err)
+		}
+		if _, err := r.ChoiceOf(own, false); !errors.Is(err, ErrProRequired) {
+			t.Fatalf("ChoiceOf() off Pro = %v, want ErrProRequired", err)
+		}
+		if def, err := r.ChoiceOf(nil, false); err != nil || def.Source != SourceHelix {
+			t.Fatalf("ChoiceOf() of the default = %+v, %v", def, err)
+		}
+		cfg := hostedConfig(sentinel)
+		cfg.Host.Local = true
+		d, err := NewDeployment(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := (&Resolver{Deployment: d}).ChoiceOf(own, false); err != nil || got.Source != SourceWorkspace {
+			t.Fatalf("ChoiceOf() locally = %+v, %v", got, err)
+		}
+	})
+
 	// A process without the keyring can't run a workspace's own provider,
 	// and says so as a retryable fault rather than a bad key.
 	t.Run("needs the keyring only for a workspace's key", func(t *testing.T) {
@@ -377,4 +425,74 @@ func TestResolve(t *testing.T) {
 			t.Fatal("a resolution encodes as JSON, key and all")
 		}
 	})
+}
+
+// Whether a workspace's questions cost anything is read from its pricing, as
+// Resolve picks the setting: a local default of a kind priced free, an
+// owner's setting whose ask model is priced free (whatever the other tasks
+// cost), never Helix's Claude or a setting that prices the ask model, and not
+// without a provider. It opens no key and reads no plan.
+func TestAskFree(t *testing.T) {
+	ctx := context.Background()
+	localDefault := func(t *testing.T, def config.AIDefault) *Deployment {
+		t.Helper()
+		cfg := config.Defaults()
+		cfg.Host.Local, cfg.Foundry.AI.AllowPrivateHosts = true, true
+		cfg.Foundry.AI.Kinds = []string{"anthropic", "ollama", "openai_compatible"}
+		cfg.Foundry.AI.Default = def
+		d, err := NewDeployment(&cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	hosted, err := NewDeployment(hostedConfig("sk-ant-house-0123456789"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := localDefault(t, config.AIDefault{})
+	ollama := localDefault(t, config.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434", Models: models("qwen3:32b")})
+	compat := localDefault(t, config.AIDefault{Provider: "openai_compatible", BaseURL: "http://host.docker.internal:1234/v1", Models: models("qwen3-32b")})
+	saved := func(ask Price) *model.FoundryAIConfig {
+		s := compatible("https://models.example.com/v1")
+		s.Models.Ask.Price = ask
+		return savedConfig(t, nil, "cfg-1", "ws-1", "", s)
+	}
+	unreadable := &model.FoundryAIConfig{ID: "cfg-2", WorkspaceID: "ws-1", Kind: "anthropic", Settings: []byte(`{"v":99}`)}
+	for name, tc := range map[string]struct {
+		deployment *Deployment
+		config     *model.FoundryAIConfig
+		want       bool
+		err        error
+	}{
+		"Helix's Claude":                    {deployment: hosted},
+		"a local install with no provider":  {deployment: none},
+		"a local Ollama default":            {deployment: ollama, want: true},
+		"a local OpenAI-compatible default": {deployment: compat, want: true},
+		"an owner's ask model priced free":  {deployment: hosted, config: saved(PriceFree{}), want: true},
+		"an owner's ask model at rates":     {deployment: ollama, config: saved(PriceRates{Input: 270, Output: 850})},
+		"an owner's setting it can't read":  {deployment: hosted, config: unreadable, err: ErrSettingsUnreadable},
+	} {
+		configs := activeConfigs{}
+		if tc.config != nil {
+			configs["ws-1"] = tc.config
+		}
+		// No keyring and no plans: neither is read.
+		r := &Resolver{DB: configs, Deployment: tc.deployment}
+		got, err := r.AskFree(ctx, "ws-1")
+		if got != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("%s: AskFree() = %v, %v; want %v, %v", name, got, err, tc.want, tc.err)
+		}
+	}
+	failing := &Resolver{DB: failingConfigs{}, Deployment: hosted}
+	if got, err := failing.AskFree(ctx, "ws-1"); got || err == nil || errors.Is(err, ErrSettingsUnreadable) {
+		t.Fatalf("a failed read: AskFree() = %v, %v", got, err)
+	}
+}
+
+// failingConfigs fails every read of a workspace's setting.
+type failingConfigs struct{}
+
+func (failingConfigs) GetActiveFoundryAIConfig(context.Context, string) (*model.FoundryAIConfig, error) {
+	return nil, errors.New("connection reset")
 }

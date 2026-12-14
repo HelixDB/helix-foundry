@@ -25,7 +25,10 @@
 //   - Claude Code's own system prompt (the claude_code preset), with
 //     Foundry's instructions appended, as t3code appends its own;
 //   - an empty working directory of the thread's, at most max_steps model
-//     calls, and the thread's session resumed.
+//     calls, and the thread's session resumed;
+//   - the model and effort its person picked (Options.model, Options.effort),
+//     else the CLI's own: its thinking is the CLI's default for the model
+//     (adaptive where the model takes it), which effort guides.
 
 import {
   deleteSession,
@@ -36,7 +39,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { checkAccount } from "./account.ts";
+import { CLAUDE_DEFAULT, checkAccount } from "./account.ts";
 import type { Sessions } from "./config.ts";
 import type { End, Turn } from "./foundry.ts";
 import { promptText, type Cli, type Ran, type Reporter } from "./runtime.ts";
@@ -129,6 +132,11 @@ export function claudeOptions(
       append: turn.system,
     },
     maxTurns: turn.max_steps,
+    // Its default row is the CLI's own model: started without --model.
+    ...(turn.model && turn.model !== CLAUDE_DEFAULT
+      ? { model: turn.model }
+      : {}),
+    ...(turn.effort ? { effort: turn.effort } : {}),
     includePartialMessages: true,
     persistSession: true,
     ...(opts.resume && turn.resume ? { resume: turn.resume } : {}),

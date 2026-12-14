@@ -454,7 +454,10 @@ ON DUPLICATE KEY UPDATE usd_micros=usd_micros+VALUES(usd_micros)`, utcMonth(time
 //   - requeues the job for RetryAt (FoundryGraphJobRetried), at documents once
 //     a load job's tables are in; an uncounted attempt is given back;
 //   - or ends it, recording what the job did to its load: a load job's
-//     load leaves writing as ready (succeeded, and it becomes current),
+//     load leaves writing as ready (succeeded, and it becomes current
+//     unless it is staged: a staged load never becomes current here, and
+//     has its review cards indexed for a person to read before they make
+//     it current),
 //     partial (budget_exhausted, current when the ontology has none, or
 //     when it refreshes the current load and holds what that load held:
 //     of the sets with an allowance its budget stop left unfinished,
@@ -631,7 +634,8 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 }
 
 // endFoundryLoadWork records on its load what an ended job did, as outcome
-// says, keeps o in step, and returns the current load it replaced, if any. A
+// says, keeps o in step, and returns the current load it replaced, if any (a
+// staged load replaces none: it waits, ready or partial, for a person). A
 // load job's load leaves writing once, at its first end: a later end of the
 // same job, merged meanwhile, changes nothing; its People enrichment step, if
 // still preparing or queued, ends with it. That end is recorded in the audit
@@ -707,6 +711,14 @@ SET status=IF(cancel_requested, 'cancelled', 'failed'), ended_at=NOW(6) WHERE lo
 		}
 		if err := s.recordFoundryLoadSources(ctx, job.LoadID, job.Sources); err != nil {
 			return "", err
+		}
+		if origin == string(model.FoundryLoadStaged) {
+			// A staged load waits beside the current load for a person to make
+			// it current (SetCurrentFoundryLoad) or discard it. Its review cards
+			// are read before then, so it is indexed now: the periodic pass asks
+			// only for current loads, and one that extracted no document has no
+			// row yet.
+			return "", s.requestFoundryReviewPass(ctx, o.ID, job.LoadID)
 		}
 		replaced := o.CurrentLoadID
 		refresh := origin == string(model.FoundryLoadByRefresh)

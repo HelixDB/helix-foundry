@@ -124,9 +124,9 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_FOUNDRY_ASSISTANT: "1",
     // Connected apps (src/web/areas/workspace/partner-apps.ts): partner
     // integrations reading a workspace through Helix's OAuth on the MCP
-    // host, offered where Helix runs it: dev (and the mock), not prod yet,
-    // never a local or team build.
-    NEXT_PUBLIC_FOUNDRY_APPS: selfHosted || appEnv === "prod" ? "" : "1",
+    // host, offered where Helix runs it (dev, prod and the mock), never a
+    // local or team build.
+    NEXT_PUBLIC_FOUNDRY_APPS: selfHosted ? "" : "1",
   },
   // foundry.new, the setup address (src/shared/setup-host.ts): its `/` is
   // the setup prompt, before the app's own `/`; any other path is the

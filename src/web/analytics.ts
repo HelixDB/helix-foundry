@@ -33,6 +33,7 @@ import type { Decidable, RuleId } from "./areas/reviews/advice";
 import type { SectionId } from "./shell/types";
 import type { PaidTier, Tier } from "./areas/workspace/plan";
 import type {
+  SlackConnectFailure,
   SlackInstallFailure,
   SlackLinkFailure,
 } from "./areas/workspace/slack-api";
@@ -292,7 +293,8 @@ export type AnalyticsEvents = {
   generation_answered: { with: "answers" | "some_defaults" | "defaults" };
   generation_answer_refused: { reason: Refusal };
   generation_cancelled: undefined;
-  load_started: undefined;
+  // staged: written beside the current load, made current by a person.
+  load_started: { staged: boolean };
   load_ready: { status: "ready" | "partial" };
   load_failed: {
     reason: "budget" | "sources_changed" | "billing_paused" | "error";
@@ -433,6 +435,9 @@ export type AnalyticsEvents = {
   version_made_current: undefined;
   load_made_current: undefined;
   load_cancelled: undefined;
+  // A staged load made current, or deleted (cancelled while written).
+  load_promoted: undefined;
+  load_discarded: undefined;
   review_settled: { kind: "resolve" | "prop" | "release" | "reject" };
   review_decision_removed: undefined;
   // The review walkthrough (areas/reviews/walkthrough.tsx): a card decided
@@ -476,6 +481,13 @@ export type AnalyticsEvents = {
   slack_linked: undefined;
   slack_link_refused: { reason: SlackLinkFailure };
   slack_disconnected: undefined;
+  // A person's own Slack sign-in for Founder's search (Founder in Slack,
+  // /slack/connected): leaving for Slack, back signed in (to every kind of
+  // conversation, or some) or why not, and signing out.
+  slack_search_connect_started: undefined;
+  slack_search_connected: { conversations: "all" | "some" };
+  slack_search_connect_failed: { reason: SlackConnectFailure };
+  slack_search_disconnected: undefined;
   // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };
@@ -867,7 +879,7 @@ export type Started =
   // The sample's tour's load and first question carry `sample`, with when
   // its database was connected, so their ends also report sample_loaded and
   // sample_answered. A question Founder asked carries `via`.
-  | { job: "load"; sample?: SampleJob }
+  | { job: "load"; sample?: SampleJob; staged?: true }
   | { job: "question"; sample?: SampleJob; via?: "founder" }
   // A message to the Assistant, from the section it was sent in, and where
   // its thread runs. One sent to a busy thread waits `held`: its start is
@@ -1014,7 +1026,7 @@ function reportStart(s: Started) {
     case "read":
       return;
     case "load":
-      return trackEvent("load_started");
+      return trackEvent("load_started", { staged: s.staged === true });
     case "question":
       return trackEvent("question_asked", {
         via: s.via === "founder" ? "founder" : "site",

@@ -36,9 +36,13 @@ const maxMCPRequestBytes = 8 << 20
 const mcpAudience = "http://localhost:8081/mcp"
 
 // onlyWorkspace is the install's one live workspace, which the owner may leave workspace_id empty
-// for; empty while it has none or several.
+// for; empty while it has none or several. A handler without a directory (one tested for what
+// stands in front of its tools) has none: the MCP asks for it whenever an agent connects.
 func onlyWorkspace(dir *directory.Store) func(context.Context) string {
 	return func(ctx context.Context) string {
+		if dir == nil {
+			return ""
+		}
 		workspaces, err := dir.ListWorkspaces(ctx, "", 2)
 		if err != nil || len(workspaces) != 1 {
 			return ""
@@ -53,6 +57,27 @@ func onlyWorkspace(dir *directory.Store) func(context.Context) string {
 // call. The MCP is stateless with JSON answers, so it sends no progress that would reset their
 // timers: a question still running then is read again with get_question.
 const localMCPWait = 50 * time.Second
+
+// installWorkspaces lists the install's live workspaces, the owner's, up to
+// integration.MaxStyledWorkspaces: those whose answer settings the MCP's
+// instructions name when the owner has several. None when they can't be read, or without a
+// directory.
+func installWorkspaces(dir *directory.Store) func(context.Context) []string {
+	return func(ctx context.Context) []string {
+		if dir == nil {
+			return nil
+		}
+		workspaces, err := dir.ListWorkspaces(ctx, "", integration.MaxStyledWorkspaces)
+		if err != nil {
+			return nil
+		}
+		ids := make([]string, 0, len(workspaces))
+		for _, w := range workspaces {
+			ids = append(ids, w.ID)
+		}
+		return ids
+	}
+}
 
 // IntegrationHandler serves local MCP and the HTTP API on the existing REST listener. siteOrigin is
 // where the browser reaches the Foundry site, which links into it start from.
@@ -84,7 +109,9 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 		}
 		return server
 	}
-	ownerServer := newServer(ownerIdentity(auth, only))
+	owner := ownerIdentity(auth, only)
+	owner.Workspaces = installWorkspaces(dir)
+	ownerServer := newServer(owner)
 	stream := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		identity := integrationIdentity(auth, r.Context(), only)
 		if !identity.ServiceKey {

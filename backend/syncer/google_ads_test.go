@@ -1,0 +1,300 @@
+package syncer
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// googleAdsAccount is a Google Ads account a test edits between syncs: one
+// campaign, its name and its clicks by day. It counts the reads of
+// campaign_daily from the first day of history (full reads).
+type googleAdsAccount struct {
+	mu     sync.Mutex
+	name   string
+	clicks map[string]int
+	full   int
+}
+
+// googleAdsStart is the first day of history the syncer tests keep.
+func googleAdsStart() string { return time.Now().UTC().AddDate(-1, 0, 0).Format(time.DateOnly) }
+
+var googleAdsBetween = regexp.MustCompile(`segments\.date BETWEEN '([0-9-]+)' AND '([0-9-]+)'`)
+
+func (a *googleAdsAccount) serve(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/token":
+			_, _ = io.WriteString(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3599}`)
+			return
+		case r.Header.Get("Authorization") != "Bearer tok":
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		case r.URL.Path == "/v26/customers:listAccessibleCustomers":
+			_, _ = io.WriteString(w, `{"resourceNames":["customers/2222222222"]}`)
+			return
+		case r.URL.Path != "/v26/customers/2222222222/googleAds:searchStream":
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			Query string `json:"query"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var rows []string
+		days := googleAdsBetween.FindStringSubmatch(body.Query)
+		switch from := body.Query[strings.Index(body.Query, " FROM ")+6:]; {
+		case strings.HasPrefix(from, "customer"):
+			rows = []string{`{"customer":{"id":"2222222222","descriptiveName":"Acme Shoes","status":"ENABLED"}}`}
+		case strings.HasPrefix(from, "campaign WHERE") && strings.Contains(body.Query, "metrics.view_through_conversions"):
+			if days[1] == googleAdsStart() {
+				a.full++
+			}
+			for _, day := range slices.Sorted(maps.Keys(a.clicks)) {
+				if day >= days[1] && day <= days[2] {
+					rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"9001"},"segments":{"date":%q},"metrics":{"clicks":"%d"}}`, day, a.clicks[day]))
+				}
+			}
+		case from == "campaign":
+			rows = []string{fmt.Sprintf(`{"campaign":{"id":"9001","name":%q,"status":"ENABLED"}}`, a.name)}
+		}
+		_, _ = io.WriteString(w, `[{"results":[`+strings.Join(rows, ",")+`]}]`)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func googleAdsFixture(t *testing.T, code string, account *googleAdsAccount) fixture {
+	t.Helper()
+	f := newFixture(t, "http://unused", "google_ads", `{"customer_ids":["2222222222"],"history_start":"`+googleAdsStart()+`"}`, plan{code: code})
+	endpoints := connector.DefaultEndpoints()
+	endpoints.GoogleAds = account.serve(t)
+	endpoints.GoogleToken = endpoints.GoogleAds + "/token"
+	f.syncer.Catalog = connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: true}, connector.S3Options{}, connector.EventsOptions{})
+	secret, _ := json.Marshal(map[string]string{"type": "authorized_user", "client_id": "48210-fake.apps.googleusercontent.com",
+		"client_secret": "fake-client-" + "secret", "refresh_token": "fake-refresh-" + "token"})
+	c := f.store.connectors["conn-1"]
+	var err error
+	if c.SecretCiphertext, c.SecretKeyID, err = f.syncer.Keys.Seal(secret, connector.SecretContext("conn-1")); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+var googleAdsTableNames = []string{"ad_group_daily", "ad_groups", "ads", "campaign_daily", "campaigns", "conversion_actions",
+	"conversions_daily", "customers", "keywords", "pmax_search_terms_daily", "search_terms_daily"}
+
+// googleAdsDay is the UTC day n days before today.
+func googleAdsDay(n int) string { return time.Now().UTC().AddDate(0, 0, -n).Format(time.DateOnly) }
+
+// TestGoogleAdsSyncs runs Google Ads through the syncer. Free includes the
+// kind and reads every table in full on every sync. Pro reads in full,
+// then follows the daily tables by reading their last 30 days again: a
+// day restated changes, a day restated to zero (which Google leaves out)
+// leaves, a new day joins, and a day older than 30 stays as it was read;
+// the entity tables are read in full in the same sync. Every plan syncs
+// at most hourly.
+func TestGoogleAdsSyncs(t *testing.T) {
+	t.Run("free reads every table in full on every sync", func(t *testing.T) {
+		account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(3): 4}}
+		f := googleAdsFixture(t, "free", account)
+		for _, id := range []string{"sync-1", "sync-2"} {
+			res := f.run(t, id)
+			if res.Mode != model.ConnectorSyncFull || res.MinEvery != time.Hour ||
+				!slices.Equal(slices.Sorted(maps.Keys(f.store.tables)), googleAdsTableNames) {
+				t.Fatalf("%s: mode = %s, floor = %s, tables = %v", id, res.Mode, res.MinEvery, slices.Sorted(maps.Keys(f.store.tables)))
+			}
+		}
+		if account.full != 2 {
+			t.Fatalf("full reads of campaign_daily = %d", account.full)
+		}
+		if rows := f.snapshotRows(t, "campaigns"); len(rows) != 1 || !strings.Contains(rows[0], `"name":"Brand"`) {
+			t.Fatalf("campaigns = %v", rows)
+		}
+	})
+
+	t.Run("pro follows the daily tables between full reads", func(t *testing.T) {
+		account := &googleAdsAccount{name: "Brand", clicks: map[string]int{googleAdsDay(60): 9, googleAdsDay(10): 1, googleAdsDay(3): 4}}
+		f := googleAdsFixture(t, "pro", account)
+		if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || account.full != 1 {
+			t.Fatalf("mode = %s, full reads = %d", res.Mode, account.full)
+		}
+		if f.store.connectors["conn-1"].ChangeCursor == nil {
+			t.Fatal("the full read stored no change cursor")
+		}
+		// Day 10 restates, day 3 restates to zero, today joins, the campaign is
+		// renamed; day 60, past the days read again, is gone from Google.
+		account.mu.Lock()
+		account.name = "Brand 2026"
+		account.clicks = map[string]int{googleAdsDay(10): 2, googleAdsDay(0): 5}
+		account.mu.Unlock()
+		res := f.run(t, "sync-2")
+		if res.Mode != model.ConnectorSyncChanges || account.full != 1 {
+			t.Fatalf("mode = %s, full reads = %d", res.Mode, account.full)
+		}
+		var clicks []string
+		for _, row := range f.snapshotRows(t, "campaign_daily") {
+			var r struct {
+				Date   string `json:"date"`
+				Clicks int    `json:"clicks"`
+			}
+			if err := json.Unmarshal([]byte(row), &r); err != nil {
+				t.Fatal(err)
+			}
+			clicks = append(clicks, fmt.Sprintf("%s=%d", r.Date, r.Clicks))
+		}
+		slices.Sort(clicks)
+		want := []string{googleAdsDay(60) + "=9", googleAdsDay(10) + "=2", googleAdsDay(0) + "=5"}
+		slices.Sort(want)
+		if !slices.Equal(clicks, want) {
+			t.Fatalf("campaign days = %v; want %v", clicks, want)
+		}
+		if rows := f.snapshotRows(t, "campaigns"); len(rows) != 1 || !strings.Contains(rows[0], `"name":"Brand 2026"`) {
+			t.Fatalf("campaigns = %v", rows)
+		}
+		if !slices.Contains(res.Changed, "campaign_daily") || !slices.Contains(res.Changed, "campaigns") {
+			t.Fatalf("changed = %v", res.Changed)
+		}
+	})
+}
+
+// TestGoogleAdsLiveSyncs reads the real account of FOUNDRY_LIVE_GOOGLE_ADS
+// (connector/google_ads_live_test.go) through the syncer on Pro: a full
+// read, then a change read. With seeded_details.editable_campaign_id it
+// renames that campaign between them, restoring it after, and the change
+// sync's full read of campaigns holds the new name (the connector's live
+// test edits nothing).
+func TestGoogleAdsLiveSyncs(t *testing.T) {
+	raw := os.Getenv("FOUNDRY_LIVE_GOOGLE_ADS")
+	if raw == "" {
+		t.Skip("FOUNDRY_LIVE_GOOGLE_ADS is not set")
+	}
+	var account struct {
+		Credentials string         `json:"credentials_json"`
+		Login       string         `json:"login_customer_id"`
+		Customers   []string       `json:"customer_ids"`
+		Seeded      map[string]int `json:"seeded"`
+		Details     struct {
+			EditableID string `json:"editable_campaign_id"`
+		} `json:"seeded_details"`
+	}
+	if err := json.Unmarshal([]byte(raw), &account); err != nil || account.Credentials == "" || len(account.Customers) == 0 {
+		t.Fatalf("FOUNDRY_LIVE_GOOGLE_ADS needs credentials_json and customer_ids: %v", err)
+	}
+	settings, _ := json.Marshal(map[string]any{"login_customer_id": account.Login, "customer_ids": account.Customers,
+		"history_start": time.Now().UTC().AddDate(-1, 0, 0).Format(time.DateOnly)})
+	f := newFixture(t, "http://unused", "google_ads", string(settings), plan{code: "pro"})
+	f.syncer.Catalog = connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	f.syncer.MaxRows, f.syncer.MaxBytes = 1_000_000, 1<<30
+	conn := f.store.connectors["conn-1"]
+	var err error
+	if conn.SecretCiphertext, conn.SecretKeyID, err = f.syncer.Keys.Seal([]byte(account.Credentials), connector.SecretContext("conn-1")); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || res.MinEvery != time.Hour {
+		t.Fatalf("mode = %s, floor = %s", res.Mode, res.MinEvery)
+	}
+	for table, least := range account.Seeded {
+		if got := len(f.snapshotRows(t, table)); got < least {
+			t.Errorf("%s: %d rows; seeded at least %d", table, got, least)
+		}
+	}
+	renamed := ""
+	if id := account.Details.EditableID; id != "" {
+		customer, name := googleAdsLiveCampaign(t, f, id)
+		renamed = name + " (Foundry live test)"
+		googleAdsLiveRename(t, account.Credentials, account.Login, customer, id, renamed)
+		t.Cleanup(func() { googleAdsLiveRename(t, account.Credentials, account.Login, customer, id, name) })
+	}
+	if res := f.run(t, "sync-2"); res.Mode != model.ConnectorSyncChanges {
+		t.Fatalf("mode = %s", res.Mode)
+	}
+	if renamed != "" {
+		if rows := f.snapshotRows(t, "campaigns"); !slices.ContainsFunc(rows, func(r string) bool {
+			return strings.Contains(r, fmt.Sprintf(`"name":%q`, renamed))
+		}) {
+			t.Fatalf("the renamed campaign is not among %d campaigns", len(rows))
+		}
+	}
+}
+
+// googleAdsLiveCampaign is the account and name of the campaign id holds
+// in the fixture's campaigns.
+func googleAdsLiveCampaign(t *testing.T, f fixture, id string) (customer, name string) {
+	t.Helper()
+	for _, row := range f.snapshotRows(t, "campaigns") {
+		var c struct {
+			Customer string `json:"customer_id"`
+			ID       string `json:"campaign_id"`
+			Name     string `json:"name"`
+		}
+		if err := json.Unmarshal([]byte(row), &c); err == nil && c.ID == id {
+			return c.Customer, c.Name
+		}
+	}
+	t.Fatalf("campaign %s is not in the full read", id)
+	return "", ""
+}
+
+// googleAdsLiveRename renames a campaign through the API's mutate, as the
+// credential, with a token of its own.
+func googleAdsLiveRename(t *testing.T, credentials, login, customer, id, name string) {
+	t.Helper()
+	var user struct {
+		Type, ClientID, ClientSecret, RefreshToken string
+	}
+	var parsed map[string]string
+	_ = json.Unmarshal([]byte(credentials), &parsed)
+	user.Type, user.ClientID, user.ClientSecret, user.RefreshToken = parsed["type"], parsed["client_id"], parsed["client_secret"], parsed["refresh_token"]
+	if user.Type != "authorized_user" {
+		t.Skip("renaming a campaign needs an authorized-user credential")
+	}
+	form := strings.NewReader("grant_type=refresh_token&client_id=" + user.ClientID + "&client_secret=" + user.ClientSecret + "&refresh_token=" + user.RefreshToken)
+	res, err := http.Post(connector.DefaultEndpoints().GoogleToken, "application/x-www-form-urlencoded", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var token struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&token)
+	res.Body.Close()
+	body, _ := json.Marshal(map[string]any{"operations": []any{map[string]any{"updateMask": "name",
+		"update": map[string]string{"resourceName": "customers/" + customer + "/campaigns/" + id, "name": name}}}})
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		connector.DefaultEndpoints().GoogleAds+"/v26/customers/"+customer+"/campaigns:mutate", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+	req.Header.Set("Content-Type", "application/json")
+	if login != "" {
+		req.Header.Set("login-customer-id", login)
+	}
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		out, _ := io.ReadAll(res.Body)
+		t.Fatalf("rename campaign %s: HTTP %d: %s", id, res.StatusCode, out)
+	}
+}

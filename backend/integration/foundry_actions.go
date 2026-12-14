@@ -114,6 +114,7 @@ type FoundryActionAPI interface {
 	CreateFoundryLoad(context.Context, *foundryv1.CreateFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	SetCurrentFoundryLoad(context.Context, *foundryv1.SetCurrentFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	CancelFoundryLoad(context.Context, *foundryv1.CancelFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
+	DeleteFoundryLoad(context.Context, *foundryv1.DeleteFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	ReviseOntologyVersion(context.Context, *foundryv1.ReviseOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	AnswerOntologyGeneration(context.Context, *foundryv1.AnswerOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	// The document and set writes go through their ontology-scoped routes: each tool names the
@@ -283,28 +284,11 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 		InputSchema: foundryOperationSchema(s, offered),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
 	}, s.PrepareFoundryOperation)
-	execute := &mcp.Tool{Name: toolExecuteFoundry,
-		Description: "Run the Foundry action " + toolPrepareFoundry + " prepared: the same operation, target and payload, with its confirmation. A confirmation runs once, and the action is never retried. " +
-			"A client that can ask the person asks them first, and runs it only on their yes.",
+	addFoundryTool(s, server, identity, &mcp.Tool{Name: toolExecuteFoundry,
+		Description: "Run the Foundry action " + toolPrepareFoundry + " prepared: the same operation, target and payload, with its confirmation. A confirmation runs once, and the action is never retried.",
 		InputSchema: executeOperationSchema(s, offered),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no},
-	}
-	foundryToolSpec[ExecuteFoundryInput, FoundryOperationOutput](s, execute)
-	mcp.AddTool(server, execute, func(ctx context.Context, req *mcp.CallToolRequest, input ExecuteFoundryInput) (*mcp.CallToolResult, FoundryOperationOutput, error) {
-		_ = decodeExact(req.Params.Arguments, &input)
-		// A client that can ask its person does first: the call answers with the ask, runs nothing
-		// and is no call of the action's; the client calls again with their answer, which runs it.
-		change := fmt.Sprintf("Run the Helix Foundry action %s on %s?", input.Operation, input.Target)
-		// What prepare told the agent to say, said to the person too: the payload alone
-		// doesn't show how far a resolve reaches.
-		if note := foundryOperationNote(input.Operation, input.Payload); note != "" {
-			change += "\n\n" + note
-		}
-		if ask, _ := PersonConfirms(req, ConfirmMessage(change, input.Payload)); ask != nil {
-			return ask, FoundryOperationOutput{}, nil
-		}
-		return callFoundryTool(ctx, s, identity, execute.Name, req, input, s.ExecuteFoundryOperation)
-	})
+	}, s.ExecuteFoundryOperation)
 	if member {
 		return
 	}
@@ -394,34 +378,6 @@ const resolveReachNote = "A resolve that chooses an entity reaches past this rev
 	"A first name or a short name often means different entities in different documents: say so to the person before you execute. " +
 	"remove_review_decision removes the decision for later loads, but the current load keeps a link it already wrote until a new load."
 
-// foundryOperationNote is what execute's ask tells the person beyond the payload, as prepare's
-// note does: Helix's own words, chosen by the payload's shape and never read from the data. It
-// makes no call. It reads the payload as validating does (the same JSON, whose field names match
-// whatever their case), but without refusing anything: the ask is shown before the payload is
-// checked, so a payload validation would refuse just gets no note.
-func foundryOperationNote(operation string, payload map[string]any) string {
-	if operation != "settle_review" {
-		return ""
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return ""
-	}
-	var settle SettleReviewPayload
-	if json.Unmarshal(raw, &settle) != nil {
-		return ""
-	}
-	return settle.reachNote()
-}
-
-// reachNote is resolveReachNote for a resolve that chooses an entity, else nothing.
-func (p SettleReviewPayload) reachNote() string {
-	if p.Decision.Resolve == nil || p.Decision.Resolve.EntityKey == "" {
-		return ""
-	}
-	return resolveReachNote
-}
-
 func (s *Service) ExecuteFoundryOperation(
 	ctx context.Context, identity *Identity, call *Call, input ExecuteFoundryInput,
 ) (FoundryOperationOutput, int, error) {
@@ -451,11 +407,6 @@ func (s *Service) executeFoundry(
 	}
 	if input.ConfirmationID == "" || input.ConfirmationToken == "" {
 		return FoundryOperationOutput{}, 0, false, detailedToolError{code: errCodeInvalidArguments, message: "confirmation_id and confirmation_token are required"}
-	}
-	// A client that can ask its person asked them before this call ran (addExecuteTool); only
-	// their yes spends the confirmation.
-	if err := personAnswer(ctx); err != nil {
-		return FoundryOperationOutput{}, 0, false, err
 	}
 	err = s.Confirmations.Consume(ctx, ConfirmationBinding{
 		ID: input.ConfirmationID, Token: input.ConfirmationToken, Operation: foundryOperationPrefix + input.Operation,
@@ -692,9 +643,9 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 	case "create_load":
 		var payload CreateLoadPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
-			return nil, invalid("create_load takes payload {version_id}")
+			return nil, invalid("create_load takes payload {version_id, staged}")
 		}
-		req := &foundryv1.CreateFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID}
+		req := &foundryv1.CreateFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, Staged: payload.Staged}
 		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CreateFoundryLoad"); err != nil {
 			return nil, err
 		}
@@ -719,6 +670,16 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, err
 		}
 		return CancelLoadOperation{payload: payload, req: req}, nil
+	case "delete_load":
+		var payload DeleteLoadPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) {
+			return nil, invalid("delete_load takes payload {load_id}")
+		}
+		req := &foundryv1.DeleteFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
+		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "DeleteFoundryLoad"); err != nil {
+			return nil, err
+		}
+		return DeleteLoadOperation{payload: payload, req: req}, nil
 	case "revise_version":
 		var payload ReviseVersionPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
@@ -1227,6 +1188,9 @@ func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *
 
 type CreateLoadPayload struct {
 	VersionID string `json:"version_id"`
+	// Staged writes the load beside the current one, which keeps serving
+	// until set_current_load makes this one current.
+	Staged bool `json:"staged,omitempty"`
 }
 
 type CreateLoadOperation struct {
@@ -1274,6 +1238,24 @@ type CancelLoadOperation struct {
 func (o CancelLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
 func (o CancelLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.CancelFoundryLoad(ctx, o.req)
+	if err != nil {
+		return nil, err
+	}
+	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
+}
+
+type DeleteLoadPayload struct {
+	LoadID string `json:"load_id"`
+}
+
+type DeleteLoadOperation struct {
+	payload DeleteLoadPayload
+	req     *foundryv1.DeleteFoundryLoadRequest
+}
+
+func (o DeleteLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+func (o DeleteLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
+	response, err := s.Actions.DeleteFoundryLoad(ctx, o.req)
 	if err != nil {
 		return nil, err
 	}
@@ -1503,7 +1485,12 @@ func (o SettleReviewOperation) CanonicalPayload() []byte { return mustCanonical(
 
 // note says how far a resolve that chooses an entity reaches. It reads nothing: hosted's tests
 // assert a settle's prepare makes no call.
-func (o SettleReviewOperation) note(context.Context, *Service) string { return o.payload.reachNote() }
+func (o SettleReviewOperation) note(context.Context, *Service) string {
+	if o.payload.Decision.Resolve == nil || o.payload.Decision.Resolve.EntityKey == "" {
+		return ""
+	}
+	return resolveReachNote
+}
 func (o SettleReviewOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SettleFoundryReview(ctx, o.Req)
 	if err != nil {

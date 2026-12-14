@@ -61,3 +61,34 @@ body {
 .mx-foot > :only-child {
   margin-left: auto;
 }
+/* A compact card's folds (Settings › Answers): the rest of the answer, its
+   sources, and why an ontology can't answer. */
+.mx-more {
+  display: grid;
+  gap: 8px;
+}
+.mx-more > summary {
+  width: fit-content;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+.mx-more[open] > summary {
+  margin-bottom: 4px;
+}
+.mx-sources {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  overflow-wrap: anywhere;
+}
+.mx-detail {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}

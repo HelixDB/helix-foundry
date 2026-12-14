@@ -331,26 +331,26 @@ func TestFoundrySlackInstallStates(t *testing.T) {
 	require.NoError(t, f.db.CreateFoundrySlackInstallState(ctx, f.workspaceID, agentUser, sha("s1"), "", 10*time.Minute))
 	assert.ErrorIs(t, f.db.CreateFoundrySlackInstallState(ctx, f.workspaceID, agentUser, sha("s1"), "", 10*time.Minute), store.ErrConflict)
 
-	_, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), "user-eve")
+	_, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), "user-eve", model.SlackStateInstall)
 	assert.ErrorIs(t, err, store.ErrNotFound, "another member's")
-	st, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), agentUser)
+	st, err := f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), agentUser, model.SlackStateInstall)
 	require.NoError(t, err, "another member's try left it unspent")
 	assert.Equal(t, f.workspaceID, st.WorkspaceID)
 	assert.Equal(t, agentUser, st.UserID)
 	assert.Empty(t, st.ReturnPath, "none: Connectors › Slack")
-	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), agentUser)
+	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), agentUser, model.SlackStateInstall)
 	assert.ErrorIs(t, err, store.ErrNotFound, "once")
 
 	require.NoError(t, f.db.CreateFoundrySlackInstallState(ctx, f.workspaceID, agentUser, sha("back"), "/data?add=slack", time.Minute))
-	st, err = f.db.SpendFoundrySlackInstallState(ctx, sha("back"), agentUser)
+	st, err = f.db.SpendFoundrySlackInstallState(ctx, sha("back"), agentUser, model.SlackStateInstall)
 	require.NoError(t, err)
 	assert.Equal(t, "/data?add=slack", st.ReturnPath, "handed back as it was kept")
 
 	require.NoError(t, f.db.CreateFoundrySlackInstallState(ctx, f.workspaceID, agentUser, sha("s2"), "", time.Minute))
 	dbExec(t, `UPDATE foundry_slack_install_states SET expires_at=NOW(6) - INTERVAL 1 SECOND WHERE state_hash=?`, sha("s2"))
-	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s2"), agentUser)
+	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s2"), agentUser, model.SlackStateInstall)
 	assert.ErrorIs(t, err, store.ErrNotFound, "expired")
-	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s3"), agentUser)
+	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s3"), agentUser, model.SlackStateInstall)
 	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 

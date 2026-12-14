@@ -669,13 +669,15 @@ test("an answer on Founder's page: the question as its heading in a bubble, Work
   await signIn(page);
   await loadContracts(page);
   await page.goto("/ask/ont_acme_contracts?new=1");
-  // The composer's strip says what Founder looks at and, read only, the
-  // model it runs on, linking to Settings › AI models.
+  // The composer's strip says what Founder looks at and the model it runs
+  // on, which opens the models it may pick.
   const composer = composerOf(page);
   await expect(
     composer.getByText(/^Looking at: Customer contracts/),
   ).toBeVisible();
-  await expect(composer.locator('a[href="/settings/ai"]')).toBeVisible();
+  await expect(
+    composer.getByRole("button", { name: /^Model: claude-sonnet-5-5\. / }),
+  ).toBeVisible();
 
   const text = "Which customers have unpaid or overdue invoices?";
   await send(page, text);
@@ -1035,4 +1037,80 @@ test("says a queued message already started when it starts while it is edited", 
     logOf(page).getByText("And Globex?", { exact: true }),
   ).toBeVisible();
   await expect(rows).toHaveText(["Queued · 1 And Initech?"]);
+});
+
+test("picks the model and effort a message runs on: the thread keeps it, its continuation runs on it, and a new chat starts from it", async ({
+  page,
+}) => {
+  await fast();
+  await signIn(page);
+  await loadContracts(page);
+  await page.goto("/ask/ont_acme_contracts?new=1");
+  const composer = composerOf(page);
+  const chip = composer.getByRole("button", { name: /^Model: / });
+  await expect(chip).toHaveAccessibleName(
+    "Model: claude-sonnet-5-5. Choose the model Founder runs on",
+  );
+  // The menu: the models, each priced next to the default, then Claude's
+  // efforts (thinking off by default), then Settings › AI models for an owner.
+  await chip.click();
+  const menu = page.getByRole("menu", { name: /^Model: / });
+  await expect(
+    menu.getByRole("menuitemradio", { name: /claude-sonnet-5-5/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    menu.getByRole("menuitemradio", { name: /claude-opus-5-5/ }),
+  ).toContainText("2× cost");
+  await expect(
+    menu.getByRole("menuitemradio", { name: /^Off/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(
+    menu.getByRole("menuitem", { name: "AI settings" }),
+  ).toHaveAttribute("href", "/settings/ai");
+  await menu.getByRole("menuitemradio", { name: /claude-opus-5-5/ }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(chip).toBeFocused();
+  // The keyboard picks too: High is the item above AI settings, the last.
+  await page.keyboard.press("Enter");
+  await expect(
+    menu.getByRole("menuitemradio", { name: /claude-opus-5-5/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowUp");
+  await expect(
+    menu.getByRole("menuitemradio", { name: /^High/ }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(chip).toHaveAccessibleName(
+    "Model: claude-opus-5-5, High effort. Choose the model Founder runs on",
+  );
+
+  await send(page, "Load Customer contracts");
+  const log = logOf(page);
+  const pick = log.getByText("On claude-opus-5-5 · High effort", {
+    exact: true,
+  });
+  await expect(pick).toHaveCount(1);
+  // The card's run goes on in a continuation, on the same pick.
+  const card = log.getByRole("region", {
+    name: "Action: Load v3 of “Customer contracts”",
+  });
+  await card.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(log.getByText(/You ran this action: it started/)).toBeVisible();
+  await expect(pick).toHaveCount(2);
+
+  // The thread keeps it, read again.
+  await page.reload();
+  await expect(
+    composerOf(page).getByRole("button", { name: /^Model: / }),
+  ).toHaveAccessibleName(
+    "Model: claude-opus-5-5, High effort. Choose the model Founder runs on",
+  );
+  // A new chat starts from the workspace's last pick, kept in this browser.
+  await page.getByRole("link", { name: "New chat" }).click();
+  await expect(
+    composerOf(page).getByRole("button", { name: /^Model: / }),
+  ).toHaveAccessibleName(
+    "Model: claude-opus-5-5, High effort. Choose the model Founder runs on",
+  );
 });

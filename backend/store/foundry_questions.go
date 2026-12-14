@@ -15,7 +15,7 @@ import (
 
 const foundryQuestionColumns = `id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, result, error,
        client_token, lease_owner, lease_until, attempts, next_attempt_at, max_usd_micros, reserved_micros, usd_micros,
-       input_tokens, output_tokens, last_seq, asked_by_user_id, created_at, started_at, finished_at,
+       input_tokens, output_tokens, last_seq, asked_by_user_id, origin, created_at, started_at, finished_at,
        (SELECT CONCAT(g.principal_kind, ' ', g.principal_id) FROM foundry_question_grantees g WHERE g.question_id = foundry_questions.id),
        (SELECT g.seen FROM foundry_question_grantees g WHERE g.question_id = foundry_questions.id),
        (SELECT JSON_ARRAYAGG(JSON_ARRAY(i.connector_id, i.item_key)) FROM foundry_question_source_items i
@@ -38,6 +38,9 @@ const ownedFoundryQuestion = ` WHERE id=? AND status='running' AND lease_owner=?
 //   - for a grantee's question, the same again of that grantee's own, within
 //     limits.GranteePerHour and limits.GranteeCapMicros.
 //
+// The money binds none of them while the workspace's questions run on a
+// model priced free (limits.Unmetered): they are charged nothing.
+//
 // A refusal is a model.FoundryQuestionRefusal. ErrConflict means the
 // ontology has a question with q's client token; ErrNotFound a workspace
 // that is gone. The caller checked the ontology, its load and the thread.
@@ -49,6 +52,9 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 		return fmt.Errorf("foundry question %s has no question or cap", q.ID)
 	case limits.PerHour < 1 || limits.CapMicros <= 0 || q.Grantee != nil && (limits.GranteePerHour < 1 || limits.GranteeCapMicros <= 0):
 		return fmt.Errorf("foundry question limits must be positive")
+	}
+	if _, err := model.ParseFoundryQuestionOrigin(q.Origin.String()); err != nil {
+		return fmt.Errorf("foundry question %s: %w", q.ID, err)
 	}
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -63,15 +69,24 @@ func (s *mysqlDB) CreateFoundryQuestion(ctx context.Context, q *model.FoundryQue
 			q.WorkspaceID, q.WorkspaceID, limits.Since.UTC()).Scan(&lastHour, &settled); err != nil {
 			return err
 		}
+		// Asked once, and only of a question the money would refuse.
+		var heldByMoney *bool
+		held := func(over bool) bool {
+			if over && heldByMoney == nil {
+				h := limits.HeldByMoney(ctx, q.WorkspaceID, true)
+				heldByMoney = &h
+			}
+			return over && *heldByMoney
+		}
 		switch {
 		// What the workspace asks and spends isn't a grantee's to see.
 		case lastHour >= limits.PerHour && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Reason: "too many questions have been asked here in the last hour; try again later"}
 		case lastHour >= limits.PerHour:
 			return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("the workspace has asked %d questions in the last hour; try again later", lastHour)}
-		case settled+q.MaxUSDMicros > limits.CapMicros && q.Grantee != nil:
+		case held(settled+q.MaxUSDMicros > limits.CapMicros) && q.Grantee != nil:
 			return model.FoundryQuestionRefusal{Budget: true, Reason: "this workspace's questions are used up for the month"}
-		case settled+q.MaxUSDMicros > limits.CapMicros:
+		case held(settled+q.MaxUSDMicros > limits.CapMicros):
 			return model.FoundryQuestionRefusal{Budget: true,
 				Reason: fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(limits.CapMicros)/1e6)}
 		}
@@ -91,16 +106,17 @@ WHERE g.principal_kind=? AND g.principal_id=? AND q.workspace_id=?`,
 			switch {
 			case ownHour >= limits.GranteePerHour:
 				return model.FoundryQuestionRefusal{Reason: fmt.Sprintf("you have asked %d questions in the last hour; try again later", ownHour)}
-			case ownSettled+q.MaxUSDMicros > limits.GranteeCapMicros:
+			case held(ownSettled+q.MaxUSDMicros > limits.GranteeCapMicros):
 				return model.FoundryQuestionRefusal{Budget: true,
 					Reason: fmt.Sprintf("you have spent this month's $%.2f of questions", float64(limits.GranteeCapMicros)/1e6)}
 			}
 		}
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_questions
-  (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, client_token, max_usd_micros, asked_by_user_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+  (id, workspace_id, ontology_id, load_id, version_id, thread_id, question, focus, as_of, status, client_token, max_usd_micros, asked_by_user_id,
+   origin)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
 			q.ID, q.WorkspaceID, q.OntologyID, q.LoadID, q.VersionID, q.ThreadID, q.Question, nullJSON(q.Focus), nullDay(q.ValidAt),
-			q.ClientToken, q.MaxUSDMicros, q.AskedByUserID)
+			q.ClientToken, q.MaxUSDMicros, q.AskedByUserID, q.Origin.String())
 		if isDuplicateKey(err) {
 			return ErrConflict
 		}
@@ -117,6 +133,22 @@ VALUES (?, ?, ?, ?, ?)`, q.ID, q.OntologyID, q.Grantee.Kind.String(), q.Grantee.
 		}
 		return tx.addSourceItems(ctx, "foundry_question_source_items", "question_id", q.ID, q.SeenItems)
 	})
+}
+
+// SetFoundryQuestionOrigin marks the workspace's ontology's question id as
+// Founder's (model.FoundryQuestionOriginFounder) or an automation's
+// (model.FoundryQuestionOriginAutomation): the API stored the caller it saw,
+// which a Founder turn's ask reaches as (a person, an MCP agent or a
+// grantee), and Founder's worker marks its own as soon as the API has
+// stored it. Any other origin is refused: the API stores those. A question
+// the ontology doesn't have is ErrNotFound; marking one again changes
+// nothing.
+func (s *mysqlDB) SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, id string, origin model.FoundryQuestionOrigin) error {
+	if origin != model.FoundryQuestionOriginFounder && origin != model.FoundryQuestionOriginAutomation {
+		return fmt.Errorf("only Founder's questions are marked after they are asked, not %s", origin)
+	}
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET origin=? WHERE id=? AND ontology_id=? AND workspace_id=?`,
+		origin.String(), id, ontologyID, workspaceID)
 }
 
 // SetFoundryQuestionSeen records what the grantee that asked a question held of
@@ -293,12 +325,20 @@ const dueFoundryQuestion = `((status='queued' AND next_attempt_at <= NOW(6)) OR 
 //     what it spent, plus its cap, passes the budget): it fails for good.
 //  2. Its workspace runs claim.Limits.Running questions under live leases, or
 //     the month's reservations leave too little of it: it is queued again
-//     claim.Defer from now, behind the questions after it.
+//     claim.Defer from now, behind the questions after it, its error saying
+//     which limit holds it back ("waiting: ..."; for a grantee, without the
+//     workspace's count), in place of any a retry left.
+//
+// The month's money holds back no question of a workspace whose questions
+// run on a model priced free (Limits.Unmetered): only the running count
+// does.
 //  3. Otherwise it runs, reserving its cap, charged to the month; a
 //     reservation a dead attempt left is charged as spent first, since what
-//     that attempt spent is unknown. Taken from the queue, it loses the error
-//     a retry left (why the attempt before failed, and that it waited), as
-//     claimLease's rows do; one deferred (2) keeps it, since it still waits.
+//     that attempt spent is unknown (an attempt on a model priced free gives
+//     its reservation back as it starts, ReleaseFoundryQuestionReservation,
+//     so it leaves none). Taken from the queue, it loses the error a retry or
+//     a deferral left (why the attempt before failed, or that it waited), as
+//     claimLease's rows do.
 //
 // A backlog asked before the month and claimed in it is held to the month's
 // budget like any other question.
@@ -349,15 +389,24 @@ FROM foundry_questions WHERE workspace_id=? AND id<>? AND (status='running' OR c
 				return err
 			}
 			own := q.Spend.USDMicros + q.ReservedMicros + q.MaxUSDMicros
+			money := l.HeldByMoney(ctx, q.WorkspaceID, settled+reserved+own > l.CapMicros)
 			switch {
-			case settled+own > l.CapMicros:
+			case money && settled+own > l.CapMicros:
 				return tx.endFoundryQuestion(ctx, q.ID, model.FoundryQuestionFailed,
 					fmt.Sprintf("the workspace has spent this month's $%.2f of questions", float64(l.CapMicros)/1e6))
-			case running >= l.Running || settled+reserved+own > l.CapMicros:
+			case running >= l.Running || money:
+				why := "waiting: this month's question budget can't hold it until running questions settle"
+				switch {
+				case running >= l.Running && q.Grantee != nil:
+					// What the workspace runs isn't a grantee's to see.
+					why = "waiting: the workspace runs as many questions at once as it may"
+				case running >= l.Running:
+					why = fmt.Sprintf("waiting: %d of the workspace's questions are running, the most at once", running)
+				}
 				_, err := tx.db.ExecContext(ctx, `UPDATE foundry_questions
 SET status='queued', lease_owner=NULL, lease_until=NULL, usd_micros=usd_micros+reserved_micros, reserved_micros=0,
-    next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND
-WHERE id=?`, claim.Defer.Microseconds(), q.ID)
+    next_attempt_at=NOW(6) + INTERVAL ? MICROSECOND, error=?
+WHERE id=?`, claim.Defer.Microseconds(), why, q.ID)
 				return err
 			}
 			leaseUntil := time.Now().UTC().Add(claim.Lease)
@@ -396,6 +445,15 @@ WHERE id=?`, string(status), why, id)
 func (s *mysqlDB) RenewFoundryQuestionLease(ctx context.Context, id, workerID string, lease time.Duration) error {
 	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET lease_until=?`+ownedFoundryQuestion,
 		time.Now().UTC().Add(lease), id, workerID)
+}
+
+// ReleaseFoundryQuestionReservation gives back what workerID's running
+// attempt holds of the month: an attempt on a model priced free spends
+// nothing, so a lease it loses, or a cancel, then charges nothing either.
+// ErrNotFound means workerID lost the lease, to another worker or to a
+// cancel, and nothing changed.
+func (s *mysqlDB) ReleaseFoundryQuestionReservation(ctx context.Context, id, workerID string) error {
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET reserved_micros=0`+ownedFoundryQuestion, id, workerID)
 }
 
 // AppendFoundryQuestionEvents stores events after the question's newest, in
@@ -568,13 +626,13 @@ func (s *mysqlDB) queryFoundryQuestions(ctx context.Context, query string, args 
 
 func scanFoundryQuestion(scanner rowScanner) (*model.FoundryQuestion, error) {
 	var q model.FoundryQuestion
-	var status string
+	var status, origin string
 	var focus, result, errText, clientToken, leaseOwner, askedBy, grantee, seen, seenItems sql.NullString
 	var validAt, leaseUntil, startedAt, finishedAt sql.NullTime
 	spend := &q.Spend
 	if err := scanner.Scan(&q.ID, &q.WorkspaceID, &q.OntologyID, &q.LoadID, &q.VersionID, &q.ThreadID, &q.Question, &focus, &validAt, &status,
 		&result, &errText, &clientToken, &leaseOwner, &leaseUntil, &q.Attempts, &q.NextAttemptAt, &q.MaxUSDMicros,
-		&q.ReservedMicros, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &q.LastSeq, &askedBy, &q.CreatedAt,
+		&q.ReservedMicros, &spend.USDMicros, &spend.InputTokens, &spend.OutputTokens, &q.LastSeq, &askedBy, &origin, &q.CreatedAt,
 		&startedAt, &finishedAt, &grantee, &seen, &seenItems,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -583,13 +641,16 @@ func scanFoundryQuestion(scanner rowScanner) (*model.FoundryQuestion, error) {
 		return nil, err
 	}
 	q.Status = model.FoundryQuestionStatus(status)
+	var err error
+	if q.Origin, err = model.ParseFoundryQuestionOrigin(origin); err != nil {
+		return nil, fmt.Errorf("foundry question %s: %w", q.ID, err)
+	}
 	if seen.Valid {
 		q.Seen = &access.Inputs{}
 		if err := json.Unmarshal([]byte(seen.String), q.Seen); err != nil {
 			return nil, fmt.Errorf("foundry question %s: read what it saw: %w", q.ID, err)
 		}
 	}
-	var err error
 	if q.SeenItems, err = parseSourceItems(seenItems); err != nil {
 		return nil, fmt.Errorf("foundry question %s: %w", q.ID, err)
 	}

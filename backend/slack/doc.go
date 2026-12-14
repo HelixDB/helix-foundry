@@ -11,9 +11,12 @@
 //     inline code, never a mass mention.
 //   - The Block Kit types marshal every mrkdwn text object with verbatim
 //     set, and Client sends every message with parse=none and no unfurls.
-//   - Client calls the Web API, through a Limiter per install and method and
-//     per channel; a rate limit, Slack's or the Limiter's, is a
-//     *RateLimitedError saying when to try again, so no caller sleeps.
+//   - Client calls the Web API, through a Limiter per install and method,
+//     per channel and per person; a rate limit, Slack's or the Limiter's, is
+//     a *RateLimitedError saying when to try again, so no caller sleeps.
+//   - Search searches Slack live as a person, with their own user token
+//     (Person, OAuthUserAccess), for Founder, through the SearchAPI
+//     foundry.slack.user_search names; nothing here keeps what it returns.
 //   - ParseEvent also reads the channel events the Slack data connector
 //     keeps (FeedEvent), and Classify sorts a request for the door's gates
 //     (bot, reply, feed) before it is verified.

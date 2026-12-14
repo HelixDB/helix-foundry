@@ -41,6 +41,12 @@ type autoBackend struct {
 	refuse  error
 }
 
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*autoBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
+}
+
 func automationProto() *foundryv1.FoundryAutomation {
 	return &foundryv1.FoundryAutomation{Id: autoID, Name: "Weekly sync", Revision: 2, Status: "needs_approval", TriggerKind: "schedule", SpecJson: autoSpec,
 		OwnerUserId: "user-ada", CanEdit: true, CanRun: false, CanDelete: true,
