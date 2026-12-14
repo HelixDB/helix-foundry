@@ -258,8 +258,9 @@ func reasons(r ai.Resolved) bool {
 	return r.Report.Reasoning(ai.RoleAsk) && r.Settings.Provider.Kind().Reasons()
 }
 
-// bind is m on r's provider, priced, reasoning at effort where reasoning
-// allows it (the OpenAI wires at low with none picked), and on Ollama
+// bind is m on r's provider, priced, given effort's room, reasoning at
+// effort where reasoning allows it (the OpenAI wires sent low with none
+// picked, in no pick's room), and on Ollama
 // loaded in window: an exhaustive switch over the kinds, so a kind added
 // to ai fails to build here until it is called.
 func bind(r ai.Resolved, catalog *ai.Catalog, m ai.Model, reasoning bool, effort Effort, window int) (Binding, error) {
@@ -268,24 +269,26 @@ func bind(r ai.Resolved, catalog *ai.Catalog, m ai.Model, reasoning bool, effort
 	if err != nil {
 		return Binding{}, err
 	}
-	// The OpenAI wires' knob, as the engine sends it: the effort picked,
-	// else low, so no pick there is Low, its room too, and the picker's
-	// folding Low into no pick sends the same call. Claude thinks only at
-	// an effort picked.
-	switch r.Settings.Provider.(type) {
-	case ai.OpenAI, ai.AzureOpenAI, ai.Compatible:
-		if reasoning && effort == EffortDefault {
-			effort = EffortLow
-		}
-	}
+	// The room follows the effort picked: no pick is EffortDefault's 8192,
+	// what CheckTools asks for, so a small-context server that passes the
+	// check runs every unpicked turn. The OpenAI wires' knob, as the engine
+	// sends it, is the effort picked, else low; Claude thinks only at an
+	// effort picked.
 	out := Binding{Pricer: pricer, MaxOutput: effort.MaxOutput()}
 	if row, ok := rowOf(catalog, kind, m); ok && row.MaxOutput > 0 {
 		out.MaxOutput = min(out.MaxOutput, row.MaxOutput)
 	}
+	knob := effort
+	switch r.Settings.Provider.(type) {
+	case ai.OpenAI, ai.AzureOpenAI, ai.Compatible:
+		if knob == EffortDefault {
+			knob = EffortLow
+		}
+	}
 	var openAIEffort shared.ReasoningEffort
 	var claudeEffort anthropic.OutputConfigEffort
 	if reasoning {
-		openAIEffort, claudeEffort = shared.ReasoningEffort(effort.String()), anthropic.OutputConfigEffort(effort.String())
+		openAIEffort, claudeEffort = shared.ReasoningEffort(knob.String()), anthropic.OutputConfigEffort(effort.String())
 	}
 	key, client := r.Key.Reveal(), guarded(r.Rules)
 	switch p := r.Settings.Provider.(type) {

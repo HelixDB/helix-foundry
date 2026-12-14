@@ -302,7 +302,7 @@ func TestNewForBindsTheRolesModel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "gpt-6.1-sol", ask.Model.(*responsesModel).model)
 	assert.Equal(t, shared.ReasoningEffortLow, ask.Model.(*responsesModel).effort)
-	assert.Equal(t, 16384, ask.MaxOutput, "reasoning low in Low's room")
+	assert.Equal(t, 8192, ask.MaxOutput, "reasoning low in no pick's room")
 	for _, role := range []ai.Role{ai.RoleDraft, ai.RoleVerify} {
 		_, err := NewFor(r, catalog, role)
 		require.NoError(t, err, role)

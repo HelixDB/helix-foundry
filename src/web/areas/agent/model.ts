@@ -246,9 +246,11 @@ export function messageQueue(
         ? [{ kind: "held", key: t.id, turnId: t.id, text: t.text || "" }]
         : [],
     ),
-    ...unseen.map(
-      (s): QueuedMessage => ({ kind: "sending", key: s.token, text: s.text }),
-    ),
+    ...unseen.map((s): QueuedMessage => ({
+      kind: "sending",
+      key: s.token,
+      text: s.text,
+    })),
   ];
 }
 
@@ -324,8 +326,7 @@ function urlContext(pathname: string, search: string): AgentPageContext | null {
 
 /** A run of the model's text: plain, or an in-app link. */
 export type TextPart =
-  | { kind: "text"; text: string }
-  | { kind: "link"; text: string; to: string };
+  { kind: "text"; text: string } | { kind: "link"; text: string; to: string };
 
 // The pages a link may open, as their routes are, each id one segment
 // (SEG); nothing else is ever a link. /ontology/new and /ontology/sample,
@@ -2824,11 +2825,7 @@ export function accountText(
  * fail).
  */
 export type RuntimeState =
-  | "ready"
-  | "stopped"
-  | "outdated"
-  | "unstarted"
-  | "unpaired";
+  "ready" | "stopped" | "outdated" | "unstarted" | "unpaired";
 
 /** Where a thread runs, whether it can be sent to, and, when its CLI is too old or didn't start, which helper's (and how old). */
 export type ThreadRuntime = {
@@ -2911,8 +2908,9 @@ export type FounderPick = { model?: string; effort?: FoundryAgentEffort };
  * is never refused for being stale: a model they don't list drops the pick
  * (the default runs), an effort its model doesn't take is dropped, and the
  * default model, or the default effort where it is a level (low on the
- * OpenAI wires, which the backend binds as a Low pick, room included), is
- * no pick.
+ * OpenAI wires, which the backend sends as Low's knob in no pick's 8,192
+ * room, not Low's 16,384), is no pick: the picker's "Low · Default" there
+ * is the default.
  *
  * @example
  * const choices = { default: "a", models: [

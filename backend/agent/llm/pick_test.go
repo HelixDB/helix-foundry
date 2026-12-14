@@ -162,8 +162,8 @@ func TestOffered(t *testing.T) {
 
 // A pick reaches the wire: Claude thinks adaptively at the effort picked,
 // and not at all without one; the OpenAI wires reason at the effort picked,
-// else at Low, Low's room too; the output room grows with the effort,
-// within the row's limit.
+// else sent low in no pick's room; the output room grows with the effort
+// picked, within the row's limit.
 func TestNewSendsThePick(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
 	require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestNewSendsThePick(t *testing.T) {
 		require.NoError(t, err)
 		rm := b.Model.(*responsesModel)
 		assert.Equal(t, want, rm.effort, pick.String())
-		assert.Equal(t, max(pick, EffortLow).MaxOutput(), b.MaxOutput, "%q: no pick is Low, its room too", pick)
+		assert.Equal(t, pick.MaxOutput(), b.MaxOutput, "%q: the room is the pick's, no pick's 8192 though sent low", pick)
 		p, err := rm.params(Request{MaxOutput: b.MaxOutput})
 		require.NoError(t, err)
 		assert.Equal(t, want, p.Reasoning.Effort)
@@ -236,13 +236,18 @@ func TestNewSendsThePick(t *testing.T) {
 	_, err = New(rated, catalog, Pick{Model: "ft:gpt-6-luna:acme", Effort: EffortLow})
 	assert.ErrorIs(t, err, ErrNotOffered, "and takes no effort")
 
-	// Azure's deployment with no pick binds Low as OpenAI's does.
+	// Azure's deployment with no pick is sent low as OpenAI's is, in no
+	// pick's room.
 	azure := ai.Resolved{Settings: ai.Settings{Provider: ai.AzureOpenAI{Endpoint: "https://acme.openai.azure.com"},
 		Models: every(ai.Model{Name: "sol", Price: ai.PriceTableAs{Model: "gpt-6.1-sol"}})}, Key: key}
 	b, err = New(azure, catalog, Pick{})
 	require.NoError(t, err)
 	assert.Equal(t, shared.ReasoningEffortLow, b.Model.(*responsesModel).effort)
-	assert.Equal(t, 16384, b.MaxOutput)
+	assert.Equal(t, 8192, b.MaxOutput)
+	b, err = New(azure, catalog, Pick{Effort: EffortLow})
+	require.NoError(t, err)
+	assert.Equal(t, shared.ReasoningEffortLow, b.Model.(*responsesModel).effort, "Low picked sends the same knob")
+	assert.Equal(t, 16384, b.MaxOutput, "in Low's room")
 
 	// A row that writes less than the effort's room bounds it.
 	small, err := ai.ParseCatalog([]byte(`{"models":[{"kind":"openai","model":"gpt-small","output":1,"reasoning":true,"max_output":20000}]}`))
@@ -257,14 +262,14 @@ func TestNewSendsThePick(t *testing.T) {
 	b, err = New(chat, catalog, Pick{})
 	require.NoError(t, err)
 	assert.Equal(t, shared.ReasoningEffortLow, b.Model.(*chatModel).effort, "a custom server reasons low, as before picks")
-	assert.Equal(t, 16384, b.MaxOutput, "at Low's room")
+	assert.Equal(t, 8192, b.MaxOutput, "in no pick's room: a 16k server still runs every unpicked turn")
 
 	// Claude keeps no pick as thinking off, in the default room.
 	assert.Equal(t, EffortDefault.MaxOutput(), plain.MaxOutput)
 }
 
 // A pick of an extra's model runs on the extra's provider, priced by its
-// row, at its wire's default without a pick: OpenAI at Low, Claude without
+// row, at its wire's default without a pick: OpenAI sent low in no pick's room, Claude without
 // thinking. The default's ask model still runs on the default.
 func TestNewOnAnExtra(t *testing.T) {
 	catalog, err := ai.VendoredCatalog()
@@ -276,8 +281,8 @@ func TestNewOnAnExtra(t *testing.T) {
 	rm := b.Model.(*responsesModel)
 	assert.Equal(t, responsesOpenAI, rm.host)
 	assert.Equal(t, "gpt-6-luna", rm.model)
-	assert.Equal(t, shared.ReasoningEffortLow, rm.effort, "no pick on OpenAI's wire is Low")
-	assert.Equal(t, EffortLow.MaxOutput(), b.MaxOutput)
+	assert.Equal(t, shared.ReasoningEffortLow, rm.effort, "no pick on OpenAI's wire is sent low")
+	assert.Equal(t, EffortDefault.MaxOutput(), b.MaxOutput, "in no pick's room")
 	want, err := NewPricer(catalog, ai.KindOpenAI, ai.Model{Name: "gpt-6-luna", Price: ai.PriceTable{}})
 	require.NoError(t, err)
 	assert.Equal(t, want, b.Pricer, "priced by OpenAI's row")

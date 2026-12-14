@@ -121,9 +121,11 @@ export function modelVendor(model: string): Vendor | undefined {
 
 /**
  * What a Founder turn runs at with no effort picked: Foundry's worker runs
- * Claude without thinking ("off") and the OpenAI wires at low ("low"),
- * exactly as a Low pick runs, its output room too; a helper's CLI at its
- * own default ("default").
+ * Claude without thinking ("off") and the OpenAI wires sending low ("low"),
+ * the knob a Low pick sends, but in no pick's 8,192-token output room, not
+ * Low's 16,384, so a small-context server that passes the tool check runs
+ * it; a helper's CLI at its own default ("default"). The picker folds Low
+ * into no pick on those wires: its "Low · Default" is that 8k default.
  */
 export type DefaultEffort = "off" | "low" | "default";
 
@@ -183,15 +185,13 @@ export function founderChoices(
   if (from.runtime !== "api") {
     const vendor: Vendor = from.runtime === "codex" ? "openai" : "claude";
     return {
-      models: unique.map(
-        (m): FounderModel => ({
-          id: m.id,
-          label: m.label || m.id,
-          vendor,
-          efforts: efforts(m),
-          defaultEffort: "default",
-        }),
-      ),
+      models: unique.map((m): FounderModel => ({
+        id: m.id,
+        label: m.label || m.id,
+        vendor,
+        efforts: efforts(m),
+        defaultEffort: "default",
+      })),
       ...(chosen && { default: chosen }),
     };
   }
@@ -1439,16 +1439,11 @@ const AZURE_HOSTS = [
  * China, or another host.
  */
 export type AzureRefusal =
-  | "shape"
-  | "gateway"
-  | "serverless"
-  | "sovereign"
-  | "other";
+  "shape" | "gateway" | "serverless" | "sovereign" | "other";
 
 /** What an Azure endpoint field makes of a URL. */
 export type AzureTarget =
-  | { endpoint: string; deployment?: string }
-  | { refusal: AzureRefusal };
+  { endpoint: string; deployment?: string } | { refusal: AzureRefusal };
 
 /**
  * A URL Azure's portals show for a resource as the WFE reads it: its
