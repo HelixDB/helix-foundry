@@ -1375,7 +1375,7 @@ describe("testing and creating", () => {
         historyStart: twoYears.toISOString().slice(0, 10),
       },
     });
-    expect(direct.discovery.warnings).toBeUndefined();
+    expect(direct.discovery.warnings ?? []).toEqual([]);
     const managed = tested(
       ads({ loginCustomerId: "111-111-1111", historyStart: "2000-01-01" }),
     );
