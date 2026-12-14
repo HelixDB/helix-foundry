@@ -565,48 +565,67 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
   shopify: () => (
     <ol>
       <li>
-        In the Shopify admin, open{" "}
-        <strong>Settings → Apps → Develop apps</strong>, click{" "}
-        <strong>Build apps in Dev Dashboard</strong>, then{" "}
-        <strong>Create app</strong> and name it “Helix Foundry” (
+        Open the{" "}
+        <External href="https://dev.shopify.com/dashboard">
+          Dev Dashboard
+        </External>{" "}
+        signed in as the store’s owner, and in <strong>Apps</strong> click{" "}
+        <strong>Create app → Start from Dev Dashboard</strong> and name it
+        “Helix Foundry” (
         <External href="https://shopify.dev/docs/apps/build/dev-dashboard/get-api-access-tokens">
           Shopify’s guide
         </External>
         ). The app must belong to the store’s own organization.
       </li>
       <li>
-        On the app’s version, choose these Admin API scopes and click{" "}
+        On the app’s <strong>Versions</strong> page, choose these Admin API
+        scopes, leave the redirect URLs empty and click{" "}
         <strong>Release</strong>: <code>read_orders</code>,{" "}
-        <code>read_all_orders</code>, <code>read_returns</code>,{" "}
-        <code>read_customers</code>, <code>read_products</code>,{" "}
-        <code>read_inventory</code>, <code>read_locations</code>,{" "}
-        <code>read_discounts</code> and, for Shopify Payments,{" "}
-        <code>read_shopify_payments_accounts</code>,{" "}
+        <code>read_returns</code>, <code>read_customers</code>,{" "}
+        <code>read_products</code>, <code>read_inventory</code>,{" "}
+        <code>read_locations</code>, <code>read_discounts</code> and, for
+        Shopify Payments, <code>read_shopify_payments_accounts</code>,{" "}
         <code>read_shopify_payments_payouts</code> and{" "}
         <code>read_shopify_payments_disputes</code> (
         <code>read_shopify_payments_bank_accounts</code> adds the last digits of
-        each payout’s bank account). Without <code>read_all_orders</code>{" "}
-        Shopify gives only the last 60 days of orders, so the order tables
-        aren’t read. Tables whose scope the app lacks aren’t read.
+        each payout’s bank account). Tables whose scope the app lacks aren’t
+        read.
       </li>
       <li>
-        In the app’s{" "}
-        <strong>
-          Settings → Access requests → Protected customer data access
-        </strong>
-        , request access with name, email, phone and address (
+        In the app’s <strong>Settings → Access requests</strong>, under{" "}
+        <strong>Bulk queries</strong>, click{" "}
+        <strong>Enable bulk queries</strong>: Foundry reads the store with
+        them, and Shopify turns them off when the app goes weeks without one.
+      </li>
+      <li>
+        In <strong>Settings → Access requests → Protected customer data</strong>
+        , click <strong>Manage</strong>, choose Level 1 and the name, email,
+        phone and address fields, each with a reason, and answer the
+        data-protection questions (<strong>Save</strong> waits for every
+        answer). Access to your own stores needs no review (
         <External href="https://shopify.dev/docs/apps/launch/protected-customer-data">
           protected customer data
         </External>
         ). Without it, Shopify withholds orders and customers.
       </li>
       <li>
-        Install the app on the store, copy the <strong>Client ID</strong> and{" "}
-        <strong>Client secret</strong> from the app’s Settings, and paste them
-        below with the store’s myshopify.com domain (
-        <strong>Settings → Domains</strong>). A custom app made in the admin
-        before 2026 works too: leave Client ID blank and paste its Admin API
-        access token (<code>shpat_…</code>).
+        Without <code>read_all_orders</code>, Shopify gives only the last 60
+        days of orders: Foundry reads those, keeps each order it has read once
+        it passes 60 days, and reads every order at the first sync after
+        Shopify grants the scope. It isn’t a scope you add on the version:
+        request it in <strong>Settings → Access requests</strong> under{" "}
+        <strong>Read all orders</strong>, which needs a distribution method
+        first (<strong>Distribution → Custom distribution</strong>, for which
+        Shopify verifies your identity).
+      </li>
+      <li>
+        Install the app on the store (<strong>Install app</strong> on the app’s
+        page, then <strong>Install</strong> on Shopify’s page), copy the{" "}
+        <strong>Client ID</strong> and <strong>Client secret</strong> from the
+        app’s Settings, and paste them below with the store’s myshopify.com
+        domain (the store admin’s <strong>Settings → Domains</strong>). A
+        custom app made in the admin before 2026 works too: leave Client ID
+        blank and paste its Admin API access token (<code>shpat_…</code>).
       </li>
       <li>
         Foundry only reads: orders with their lines, shipping lines,
@@ -614,9 +633,9 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         variants and inventory; discounts; locations; and Shopify Payments
         payouts, balance transactions and disputes. It doesn’t read sessions
         reports (ShopifyQL) or fulfillment orders’ lines yet. A table holds up
-        to 2,000,000 rows hosted and 10,000,000 on a local install (
-        <code>foundry.sync.max_rows_per_table</code>): order lines reach it
-        first. Uninstall the app to revoke Foundry’s access.
+        to 2,000,000 rows hosted, and as many as a local install’s{" "}
+        <code>foundry.sync.max_rows_per_table</code> allows: order lines reach
+        the cap first. Uninstall the app to revoke Foundry’s access.
       </li>
     </ol>
   ),

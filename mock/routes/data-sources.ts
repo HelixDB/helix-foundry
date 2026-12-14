@@ -104,7 +104,9 @@ import { layout, type Listed } from "./data-files";
 //   access token. A secret containing "bad" is refused, a store named
 //   missing doesn't exist, and a Client secret containing "notinstalled"
 //   is an app not installed on the store. A secret containing "noall"
-//   lacks read_all_orders (the order tables can't be read), "noscope"
+//   lacks read_all_orders (the test warns that Shopify gives only the
+//   last 60 days of orders), "nobulk" is an app Shopify refuses bulk
+//   queries (the test fails), "noscope"
 //   lacks read_returns, read_inventory and read_shopify_payments_payouts,
 //   "noprotected" isn't approved for protected customer data (the order
 //   tables and customers can't be read), "nopayments" is a store without
@@ -7272,7 +7274,13 @@ const shopifyLacks = (scope: string) =>
   `the app lacks the ${scope} scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store`;
 /** shopify.go's shopifyProtected. */
 const SHOPIFY_PROTECTED =
-  "the app isn't approved for protected customer data: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data access, and request access";
+  "the app isn't approved for protected customer data: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data, click Manage, and request access";
+/** shopify.go's shopifyBulkOff. */
+const SHOPIFY_BULK_OFF =
+  "Shopify refused the app bulk queries, which Helix reads the store with: in the Dev Dashboard, open the app's Settings › Access requests and click Enable bulk queries (Shopify turns them off when the app goes weeks without one), then try again";
+/** shopify.go's shopifyRecentOrders. */
+const SHOPIFY_RECENT_ORDERS =
+  "Shopify gives this app only the orders of the last 60 days, as it lacks read_all_orders: in the Dev Dashboard, open the app's Settings › Access requests and request Read all orders. Orders a sync has read stay when they pass 60 days, and the first sync after Shopify grants it reads every order";
 
 // shopify.go's shopifyShop: a store's permanent domain from its bare name,
 // its myshopify.com domain, or an https URL of it or of its admin
@@ -7353,8 +7361,9 @@ function prepareShopify(
 // shopify.go's Discover, in its words: a secret containing "bad" is
 // refused, a store named "missing" doesn't exist, and a Client secret
 // containing "notinstalled" is an app not installed on the store. A secret
-// containing "noall" lacks read_all_orders (the order tables can't be
-// read), "noscope" lacks read_returns, read_inventory and
+// containing "noall" lacks read_all_orders (a warning: Shopify gives the
+// last 60 days of orders), "nobulk" is refused bulk queries (the test
+// fails), "noscope" lacks read_returns, read_inventory and
 // read_shopify_payments_payouts, "noprotected" isn't approved for
 // protected customer data (orders and customers can't be read),
 // "nopayments" is a store without Shopify Payments, "hidden" reads
@@ -7384,16 +7393,12 @@ function discoverShopify(
     );
   if (secret.includes("nothing"))
     return refused(
-      "this Shopify app has none of the access scopes Helix reads with; add read_orders and read_all_orders, read_customers or read_products to the app's version, release it, then test again",
+      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers or read_products to the app's version, release it, then test again",
     );
+  if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
   const why = new Map<string, string>(),
     lack = (reason: string, ...tables: string[]) =>
       tables.forEach((t) => why.has(t) || why.set(t, reason));
-  if (secret.includes("noall"))
-    lack(
-      "the app lacks the read_all_orders scope, without which Shopify gives only the last 60 days of orders: add it to the app's version in the Dev Dashboard (no review for an app of the store's own organization), release it, and approve it on the store",
-      ...shopifyOrderTables,
-    );
   if (secret.includes("noscope")) {
     lack(shopifyLacks("read_returns"), "returns", "return_lines");
     lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
@@ -7423,15 +7428,16 @@ function discoverShopify(
     (name) => !why.has(name),
     (name) => why.get(name) || "",
   );
-  if (!secret.includes("hidden") || why.has("customers")) return d;
-  return {
-    ...d,
-    warnings: [
+  const warnings: string[] = [];
+  if (secret.includes("noall") && !why.has("orders"))
+    warnings.push(SHOPIFY_RECENT_ORDERS);
+  if (secret.includes("hidden") && !why.has("customers"))
+    warnings.push(
       s.clientId
-        ? "Shopify withholds customers' names, emails, phones and addresses from this app until it is approved for them: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data access, request access with name, email, phone and address, then test again"
+        ? "Shopify withholds customers' names, emails, phones and addresses from this app until it is approved for them: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data, click Manage, and request name, email, phone and address, then test again"
         : "Shopify withholds customers' names, emails, phones and addresses from this app: a custom app made in the Shopify admin reads them only on stores whose plan includes them. Use a Dev Dashboard app, and request protected customer data access with names, emails, phones and addresses, to read them",
-    ],
-  };
+    );
+  return warnings.length ? { ...d, warnings } : d;
 }
 
 // ---------------------------------------------------------------- Convex

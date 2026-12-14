@@ -1872,7 +1872,8 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("read_all_orders");
-  await expect(guide).toContainText("Protected customer data access");
+  await expect(guide).toContainText("Protected customer data");
+  await expect(guide).toContainText("Enable bulk queries");
   await expect(
     guide.getByRole("link", { name: "protected customer data" }),
   ).toHaveAttribute(
@@ -1894,13 +1895,20 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   await expect(form.getByRole("alert")).toContainText(
     "Shopify refused the Client ID or secret",
   );
-  await key.fill(secret("e2eShopifynopayments"));
+  await key.fill(secret("e2eShopifynobulk"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText("Enable bulk queries");
+  // Without read_all_orders the order tables are read, with a warning.
+  await key.fill(secret("e2eShopifynoallnopayments"));
   await test();
   await expect(form.locator(".dc-unavailable li")).toHaveText([
     "payouts: the store doesn't use Shopify Payments",
     "balance_transactions: the store doesn't use Shopify Payments",
     "disputes: the store doesn't use Shopify Payments",
   ]);
+  await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
+    "only the orders of the last 60 days",
+  );
   await form.getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
