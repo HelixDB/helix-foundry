@@ -1332,7 +1332,7 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await panel.getByRole("button", { name: "Pair a helper" }).click();
   const command = panel.getByRole("figure", { name: "pair command" });
   await expect(command).toContainText(
-    "npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_",
+    "npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_",
   );
   await expect(
     panel.getByRole("figure", { name: "install command" }),
@@ -1740,7 +1740,7 @@ test("says how to start a helper that isn't running, and when its Claude Code is
   await dock.getByRole("textbox", { name: "Message" }).fill("Hello");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dock.getByRole("alert")).toHaveText(
-    "Its helper isn’t running on your computer: start it with npx -y @helixdb/foundry-agent-host@0.1.0 run, then send again.",
+    "Its helper isn’t running on your computer: start it with npx -y @helixdb/foundry-agent-host@0.1.1 run, then send again.",
   );
   await expect(dock.getByRole("textbox", { name: "Message" })).toHaveValue(
     "Hello",

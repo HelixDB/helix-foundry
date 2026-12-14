@@ -210,16 +210,16 @@ func TestPairAndRevokeAHelper(t *testing.T) {
 	paired, err := f.s.CreateFoundryAgentHostPairing(personCtx, &foundryv1.CreateFoundryAgentHostPairingRequest{WorkspaceId: "ws-1"})
 	require.NoError(t, err)
 	assert.Equal(t, "hxp_code", paired.GetCode())
-	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_code", paired.GetCommand(), "a helper's default port needs no --foundry")
+	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_code", paired.GetCommand(), "a helper's default port needs no --foundry")
 	f.s.deps.AgentHostURL = foundryagent.DefaultHelperFoundry
 	paired, err = f.s.CreateFoundryAgentHostPairing(personCtx, &foundryv1.CreateFoundryAgentHostPairingRequest{WorkspaceId: "ws-1"})
 	require.NoError(t, err)
-	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_code", paired.GetCommand())
+	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_code", paired.GetCommand())
 	// FOUNDRY_MCP_PORT moved the listener: the command says where.
 	f.s.deps.AgentHostURL = "http://127.0.0.1:8090"
 	paired, err = f.s.CreateFoundryAgentHostPairing(personCtx, &foundryv1.CreateFoundryAgentHostPairingRequest{WorkspaceId: "ws-1"})
 	require.NoError(t, err)
-	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_code --foundry http://127.0.0.1:8090", paired.GetCommand())
+	assert.Equal(t, "npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_code --foundry http://127.0.0.1:8090", paired.GetCommand())
 
 	_, err = f.s.RevokeFoundryAgentHost(personCtx, &foundryv1.RevokeFoundryAgentHostRequest{WorkspaceId: "ws-1", Id: "../x"})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
