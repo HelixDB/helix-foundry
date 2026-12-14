@@ -1324,9 +1324,22 @@ function AskedBlock({
     location = useLocation(),
     qc = useQueryClient();
   const [pending, setPending] = useState(false),
-    [error, setError] = useState<unknown>(null),
-    [token] = useState(() => crypto.randomUUID());
+    [error, setError] = useState<unknown>(null);
   const { choices } = useFounderChoices(runtime);
+  // Answers run on the pick of the turn that asked, while it is still
+  // offered (the setting or the helpers may have changed since): else on
+  // the default, as the composer does. Until the choices are read (or for a
+  // grantee, whose turns carry none) the turn's own goes, which the backend
+  // checks. A retry keeps its client token only while the pick stays: the
+  // backend refuses one token for another pick.
+  const pick = choices ? offeredPick(choices, turnPick(turn)) : turnPick(turn),
+    pickId = JSON.stringify(pick),
+    [sent, setSent] = useState(() => ({
+      pickId,
+      token: crypto.randomUUID(),
+    }));
+  if (sent.pickId !== pickId) setSent({ pickId, token: crypto.randomUUID() });
+  const token = sent.token;
   // The turn's own record, once read, else what its event showed.
   const questions = readQuestions(turn.asked?.questions ?? block.questions);
   const relayed = turn.asked?.generation,
@@ -1426,14 +1439,7 @@ function AskedBlock({
                 threadId: turn.threadId || "",
                 answers: { turnId: turn.id, answers },
                 clientToken: token,
-                // Answers run on the pick of the turn that asked, while
-                // it is still offered (the setting or the helpers may have
-                // changed since): else on the default, as the composer does.
-                // Until the choices are read (or for a grantee, whose turns
-                // carry none) the turn's own goes, which the backend checks.
-                ...(choices
-                  ? offeredPick(choices, turnPick(turn))
-                  : turnPick(turn)),
+                ...pick,
               },
               activeSection(location.pathname) ?? "none",
             );
