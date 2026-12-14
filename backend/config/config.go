@@ -935,6 +935,22 @@ func (a AssistantConfig) validate() error {
 	return nil
 }
 
+// SlackUserSearch is foundry.slack.user_search: the Slack Web API method
+// Founder searches Slack with as each member (package slack's SearchAPI, by
+// its method's name), or off. A member's sign-in is to the method in force
+// when they connected, so changing it has them connect again.
+type SlackUserSearch string
+
+const (
+	// SlackUserSearchOff offers no member a Slack sign-in.
+	SlackUserSearchOff SlackUserSearch = ""
+	// SlackUserSearchLegacy is search.messages, which any app may call.
+	SlackUserSearchLegacy SlackUserSearch = "search.messages"
+	// SlackUserSearchRealtime is assistant.search.context, Slack's Real-time
+	// Search, which only an app Slack lists in its Marketplace may call.
+	SlackUserSearchRealtime SlackUserSearch = "assistant.search.context"
+)
+
 // SlackConfig is Helix's own Slack app, Helix Foundry (foundry.slack),
 // which brings the Assistant (foundry.agent) to Slack: owners and admins
 // install it into their Slack workspace by OAuth, people link their Slack
@@ -1007,6 +1023,12 @@ type SlackConfig struct {
 	Relay SlackRelayConfig `koanf:"relay"`
 	// Bot bounds an install's shared bot (bot mode).
 	Bot SlackBotConfig `koanf:"bot"`
+	// UserSearch lets each workspace member connect their own Slack account
+	// to the install so Founder can search Slack as them, live, in their own
+	// threads (foundry.slack.user_search), and names the Slack method it
+	// searches with (slack.SearchAPI): off by default; a hosted
+	// deployment's only: a standalone install's Slack is Helix's relay.
+	UserSearch SlackUserSearch `koanf:"user_search"`
 }
 
 // SlackBotConfig bounds an install's shared bot, which a whole Slack
@@ -1234,7 +1256,13 @@ func (s SlackConfig) validate(roles Roles, local bool, agent AssistantConfig) er
 		if s.ReadsHistory() {
 			return fmt.Errorf("foundry.slack.feed.enabled and foundry.slack.follow.enabled need foundry.slack.enabled")
 		}
+		if s.UserSearch != SlackUserSearchOff {
+			return fmt.Errorf("foundry.slack.user_search needs foundry.slack.enabled")
+		}
 		return nil
+	}
+	if !slices.Contains([]SlackUserSearch{SlackUserSearchOff, SlackUserSearchLegacy, SlackUserSearchRealtime}, s.UserSearch) {
+		return fmt.Errorf("foundry.slack.user_search is %q, %q or empty (off): not %q", SlackUserSearchLegacy, SlackUserSearchRealtime, s.UserSearch)
 	}
 	if (roles.API || roles.SlackWorker) && !local {
 		for _, required := range []struct{ name, value string }{
@@ -2354,6 +2382,11 @@ func (c *Config) validateLocal() error {
 	// secrets.
 	if c.Foundry.Slack.ClientSecret != "" || c.Foundry.Slack.SigningSecret != "" {
 		return fmt.Errorf("local mode has no Slack app of its own: remove foundry.slack.client_secret and signing_secret")
+	}
+	// A person's Slack sign-in is to Helix's app, which an install reaches
+	// only through the relay, which carries no user token.
+	if c.Foundry.Slack.UserSearch != SlackUserSearchOff {
+		return fmt.Errorf("local mode has no Slack search as each person: remove foundry.slack.user_search")
 	}
 	return nil
 }

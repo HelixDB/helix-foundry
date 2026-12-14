@@ -1261,25 +1261,15 @@ func addFoundryTool[In, Out any](
 	s *Service, server *mcp.Server, identity *Identity, t *mcp.Tool,
 	handle func(context.Context, *Identity, *Call, In) (Out, int, error),
 ) {
-	foundryToolSpec[In, Out](s, t)
-	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
-		// The SDK checked the arguments and read them through float64s, which round a large integer
-		// (in a read's filter, say). Read them again, each number as written.
-		_ = decodeExact(req.Params.Arguments, &input)
-		return callFoundryTool(ctx, s, identity, t.Name, req, input, handle)
-	})
-}
-
-// foundryToolSpec completes t as every Foundry tool is listed: its schemas, title, and the
-// visibility that keeps views from calling it.
-func foundryToolSpec[In, Out any](s *Service, t *mcp.Tool) {
+	// Complete t as every Foundry tool is listed: its schemas, title, and the
+	// visibility that keeps views from calling it.
 	if !s.Events {
 		// A tool's own output schema, else the SDK's for Out.
 		schema, _ := t.OutputSchema.(*jsonschema.Schema)
 		t.OutputSchema = withoutEventSources(cmp.Or(schema, schemaFor[Out]()))
 	}
-	input, _ := t.InputSchema.(*jsonschema.Schema)
-	t.InputSchema = notNullable(cmp.Or(input, schemaFor[In]()))
+	inputSchema, _ := t.InputSchema.(*jsonschema.Schema)
+	t.InputSchema = notNullable(cmp.Or(inputSchema, schemaFor[In]()))
 	t.Title = cmp.Or(t.Title, toolTitles[t.Name])
 	// No view calls a tool: a host with MCP Apps refuses a view's call to a tool whose visibility
 	// leaves out "app", so a script in a view, even one an answer smuggled in, can neither act
@@ -1295,11 +1285,20 @@ func foundryToolSpec[In, Out any](s *Service, t *mcp.Tool) {
 		t.Meta = mcp.Meta{}
 	}
 	t.Meta["ui"] = ui
+	mcp.AddTool(server, t, func(ctx context.Context, req *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
+		// The SDK checked the arguments and read them through float64s, which round a large integer
+		// (in a read's filter, say). Read them again, each number as written.
+		_ = decodeExact(req.Params.Arguments, &input)
+		return callFoundryTool(ctx, s, identity, t.Name, req, input, handle)
+	})
 }
 
+// toolRequestKey carries a Foundry tool call's request to its handler (callFoundryTool).
+type toolRequestKey struct{}
+
 // callFoundryTool runs one call of a Foundry tool under runTool, as tools/call does and as a
-// task's tasks/get does again (tasks.go). The handler's ctx carries the call's request, whose
-// person's answer a handler may read (personSaid).
+// task's tasks/get does again (tasks.go). The handler's ctx carries the call's request
+// (toolRequestKey), whose progress token a wait reports to.
 func callFoundryTool[In, Out any](
 	ctx context.Context, s *Service, identity *Identity, name string, req *mcp.CallToolRequest, input In,
 	handle func(context.Context, *Identity, *Call, In) (Out, int, error),

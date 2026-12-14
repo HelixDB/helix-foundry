@@ -32,6 +32,7 @@ import { initials } from "./people";
 import { relayQuery, type RelayView } from "./relay-api";
 import { RelayLinks } from "./relay-links";
 import { AllowedPeople, ApproveFromSlack, RelayPanel } from "./slack-local";
+import { SlackSearchPanel } from "./slack-search";
 import {
   SLACK_NOTICE,
   deleteSlackLink,
@@ -59,6 +60,8 @@ import {
 // (Slack's page, then back through /slack/installed), switch its mode
 // (behind a confirmation), choose what the bot reads (widening it behind a
 // confirmation), see who is linked, unlink anyone and disconnect it.
+// Where Helix offers it, each person also signs in to Slack for Founder's
+// live search of their Slack (./slack-search.tsx).
 // The install says when it lacks permissions what Helix offers here needs
 // (owners and admins add it again), and, where a Slack connection may read
 // through it (the Slack kind's setup), the connection that does or the way
@@ -210,6 +213,7 @@ function SlackSettings({
             canManage={view.canManage}
             link={view.myLink}
           />
+          {!LOCAL && <SlackSearchPanel />}
           {linked && <ApproveFromSlack relay={linked} />}
           {view.canManage &&
             (LOCAL ? <AllowedPeople /> : <LinkedPeople mode={view.mode} />)}

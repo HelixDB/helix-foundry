@@ -2012,9 +2012,44 @@ func (u Unimplemented) CreateFoundrySlackInstallState(context.Context, string, s
 	return nil
 }
 
-func (u Unimplemented) SpendFoundrySlackInstallState(context.Context, string, string) (*model.SlackInstallState, error) {
+func (u Unimplemented) CreateFoundrySlackConnectState(context.Context, string, string, string, time.Duration) error {
+	u.unimplemented("CreateFoundrySlackConnectState")
+	return nil
+}
+
+func (u Unimplemented) SpendFoundrySlackInstallState(context.Context, string, string, model.SlackStatePurpose) (*model.SlackInstallState, error) {
 	u.unimplemented("SpendFoundrySlackInstallState")
 	return nil, nil
+}
+
+func (u Unimplemented) ConnectFoundrySlackUser(context.Context, string, *model.SlackUserToken) (*model.SlackUserToken, error) {
+	u.unimplemented("ConnectFoundrySlackUser")
+	return nil, nil
+}
+
+func (u Unimplemented) GetFoundrySlackUserToken(context.Context, string, string) (*model.SlackUserToken, error) {
+	u.unimplemented("GetFoundrySlackUserToken")
+	return nil, nil
+}
+
+func (u Unimplemented) GetFoundrySlackUserTokenBySlackUser(context.Context, string, string) (*model.SlackUserToken, error) {
+	u.unimplemented("GetFoundrySlackUserTokenBySlackUser")
+	return nil, nil
+}
+
+func (u Unimplemented) DeleteFoundrySlackUserToken(context.Context, *model.SlackUserToken) error {
+	u.unimplemented("DeleteFoundrySlackUserToken")
+	return nil
+}
+
+func (u Unimplemented) DeleteFoundrySlackUserTokens(context.Context, string, []string, time.Time) (int64, error) {
+	u.unimplemented("DeleteFoundrySlackUserTokens")
+	return 0, nil
+}
+
+func (u Unimplemented) MarkFoundryAgentThreadSlackSearched(context.Context, string, string) error {
+	u.unimplemented("MarkFoundryAgentThreadSlackSearched")
+	return nil
 }
 
 func (u Unimplemented) CreateFoundrySlackLinkToken(context.Context, string, string, string, time.Duration) error {

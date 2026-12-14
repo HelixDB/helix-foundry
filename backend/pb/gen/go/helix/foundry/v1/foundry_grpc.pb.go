@@ -192,6 +192,10 @@ const (
 	FoundryService_CreateFoundrySlackLink_FullMethodName                = "/helix.foundry.v1.FoundryService/CreateFoundrySlackLink"
 	FoundryService_DeleteFoundrySlackLink_FullMethodName                = "/helix.foundry.v1.FoundryService/DeleteFoundrySlackLink"
 	FoundryService_SetFoundrySlackAccess_FullMethodName                 = "/helix.foundry.v1.FoundryService/SetFoundrySlackAccess"
+	FoundryService_GetFoundrySlackUserSearch_FullMethodName             = "/helix.foundry.v1.FoundryService/GetFoundrySlackUserSearch"
+	FoundryService_StartFoundrySlackUserSearch_FullMethodName           = "/helix.foundry.v1.FoundryService/StartFoundrySlackUserSearch"
+	FoundryService_FinishFoundrySlackUserSearch_FullMethodName          = "/helix.foundry.v1.FoundryService/FinishFoundrySlackUserSearch"
+	FoundryService_DeleteFoundrySlackUserSearch_FullMethodName          = "/helix.foundry.v1.FoundryService/DeleteFoundrySlackUserSearch"
 	FoundryService_GetFoundryRelay_FullMethodName                       = "/helix.foundry.v1.FoundryService/GetFoundryRelay"
 	FoundryService_StartFoundryRelayLink_FullMethodName                 = "/helix.foundry.v1.FoundryService/StartFoundryRelayLink"
 	FoundryService_CompleteFoundryRelayLink_FullMethodName              = "/helix.foundry.v1.FoundryService/CompleteFoundryRelayLink"
@@ -656,6 +660,42 @@ type FoundryServiceClient interface {
 	// person to their own account instead: FAILED_PRECONDITION
 	// FOUNDRY_SLACK_LOCAL_ONLY.
 	SetFoundrySlackAccess(ctx context.Context, in *SetFoundrySlackAccessRequest, opts ...grpc.CallOption) (*FoundrySlackAccessResponse, error)
+	// A member's own Slack account for Founder's search
+	// (foundry.slack.user_search, hosted only): each member signs in to the
+	// workspace's install with user scopes only, and Founder then searches
+	// Slack live as them, in their own threads, keeping no message text. Every
+	// member calls these for themselves. Where foundry.slack.user_search is off
+	// Start and Finish are FAILED_PRECONDITION FOUNDRY_SLACK_USER_SEARCH_DISABLED;
+	// Get and Delete still answer, so a sign-in kept from before can be seen
+	// and removed.
+	//
+	// The caller's sign-in, and whether the workspace offers one.
+	GetFoundrySlackUserSearch(ctx context.Context, in *GetFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*FoundrySlackUserSearchResponse, error)
+	// Starts the caller's sign-in: Slack's page asking for the user scopes
+	// search needs, in the installed Slack workspace, whose state is bound to
+	// the caller and the workspace for ten minutes, once, and returns to the
+	// site's /slack/connected. Signing in again replaces the earlier sign-in.
+	// FAILED_PRECONDITION: FOUNDRY_SLACK_USER_SEARCH_DISABLED,
+	// FOUNDRY_SLACK_APP_NOT_INSTALLED (the workspace has no install of its
+	// own), FOUNDRY_AGENT_DISABLED (Founder is off).
+	StartFoundrySlackUserSearch(ctx context.Context, in *StartFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*StartFoundrySlackUserSearchResponse, error)
+	// Finishes the caller's sign-in with what Slack returned to the site: the
+	// state must be the caller's, of this workspace, unexpired and unspent
+	// (FOUNDRY_SLACK_CONNECT_EXPIRED). Slack's error in place of a code spends
+	// the state and is FOUNDRY_SLACK_CANCELLED. The sign-in proves who the
+	// caller is in Slack: with no link it links that Slack user to them.
+	// FAILED_PRECONDITION, besides Start's: FOUNDRY_SLACK_REFUSED (Slack
+	// refused the code), FOUNDRY_SLACK_CONNECT_TEAM (another Slack workspace
+	// than the installed one), FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER (a guest, or
+	// someone of another organisation), FOUNDRY_SLACK_SCOPES (no kind of
+	// conversation granted), FOUNDRY_SLACK_USER_TAKEN (the Slack user is
+	// linked to someone else), FOUNDRY_SLACK_LINKED_ELSEWHERE (the caller is
+	// linked to another Slack user). A refused sign-in's token is revoked.
+	FinishFoundrySlackUserSearch(ctx context.Context, in *FinishFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*FoundrySlackUserSearchResponse, error)
+	// Removes the caller's sign-in: Helix asks Slack to revoke its token, then
+	// deletes it whatever Slack says, keeping the caller's link. NOT_FOUND
+	// without one.
+	DeleteFoundrySlackUserSearch(ctx context.Context, in *DeleteFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*FoundrySlackUserSearchResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.
 	// Hosted Helix serves none of these: FAILED_PRECONDITION
@@ -2424,6 +2464,46 @@ func (c *foundryServiceClient) SetFoundrySlackAccess(ctx context.Context, in *Se
 	return out, nil
 }
 
+func (c *foundryServiceClient) GetFoundrySlackUserSearch(ctx context.Context, in *GetFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*FoundrySlackUserSearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundrySlackUserSearchResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundrySlackUserSearch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) StartFoundrySlackUserSearch(ctx context.Context, in *StartFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*StartFoundrySlackUserSearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartFoundrySlackUserSearchResponse)
+	err := c.cc.Invoke(ctx, FoundryService_StartFoundrySlackUserSearch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) FinishFoundrySlackUserSearch(ctx context.Context, in *FinishFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*FoundrySlackUserSearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundrySlackUserSearchResponse)
+	err := c.cc.Invoke(ctx, FoundryService_FinishFoundrySlackUserSearch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DeleteFoundrySlackUserSearch(ctx context.Context, in *DeleteFoundrySlackUserSearchRequest, opts ...grpc.CallOption) (*FoundrySlackUserSearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundrySlackUserSearchResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DeleteFoundrySlackUserSearch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) GetFoundryRelay(ctx context.Context, in *GetFoundryRelayRequest, opts ...grpc.CallOption) (*FoundryRelayResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryRelayResponse)
@@ -2958,6 +3038,42 @@ type FoundryServiceServer interface {
 	// person to their own account instead: FAILED_PRECONDITION
 	// FOUNDRY_SLACK_LOCAL_ONLY.
 	SetFoundrySlackAccess(context.Context, *SetFoundrySlackAccessRequest) (*FoundrySlackAccessResponse, error)
+	// A member's own Slack account for Founder's search
+	// (foundry.slack.user_search, hosted only): each member signs in to the
+	// workspace's install with user scopes only, and Founder then searches
+	// Slack live as them, in their own threads, keeping no message text. Every
+	// member calls these for themselves. Where foundry.slack.user_search is off
+	// Start and Finish are FAILED_PRECONDITION FOUNDRY_SLACK_USER_SEARCH_DISABLED;
+	// Get and Delete still answer, so a sign-in kept from before can be seen
+	// and removed.
+	//
+	// The caller's sign-in, and whether the workspace offers one.
+	GetFoundrySlackUserSearch(context.Context, *GetFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error)
+	// Starts the caller's sign-in: Slack's page asking for the user scopes
+	// search needs, in the installed Slack workspace, whose state is bound to
+	// the caller and the workspace for ten minutes, once, and returns to the
+	// site's /slack/connected. Signing in again replaces the earlier sign-in.
+	// FAILED_PRECONDITION: FOUNDRY_SLACK_USER_SEARCH_DISABLED,
+	// FOUNDRY_SLACK_APP_NOT_INSTALLED (the workspace has no install of its
+	// own), FOUNDRY_AGENT_DISABLED (Founder is off).
+	StartFoundrySlackUserSearch(context.Context, *StartFoundrySlackUserSearchRequest) (*StartFoundrySlackUserSearchResponse, error)
+	// Finishes the caller's sign-in with what Slack returned to the site: the
+	// state must be the caller's, of this workspace, unexpired and unspent
+	// (FOUNDRY_SLACK_CONNECT_EXPIRED). Slack's error in place of a code spends
+	// the state and is FOUNDRY_SLACK_CANCELLED. The sign-in proves who the
+	// caller is in Slack: with no link it links that Slack user to them.
+	// FAILED_PRECONDITION, besides Start's: FOUNDRY_SLACK_REFUSED (Slack
+	// refused the code), FOUNDRY_SLACK_CONNECT_TEAM (another Slack workspace
+	// than the installed one), FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER (a guest, or
+	// someone of another organisation), FOUNDRY_SLACK_SCOPES (no kind of
+	// conversation granted), FOUNDRY_SLACK_USER_TAKEN (the Slack user is
+	// linked to someone else), FOUNDRY_SLACK_LINKED_ELSEWHERE (the caller is
+	// linked to another Slack user). A refused sign-in's token is revoked.
+	FinishFoundrySlackUserSearch(context.Context, *FinishFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error)
+	// Removes the caller's sign-in: Helix asks Slack to revoke its token, then
+	// deletes it whatever Slack says, keeping the caller's link. NOT_FOUND
+	// without one.
+	DeleteFoundrySlackUserSearch(context.Context, *DeleteFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error)
 	// Helix's Slack relay (foundry.slack.relay), from a standalone install:
 	// its owner links it to a Helix workspace, through which Slack reaches it.
 	// Hosted Helix serves none of these: FAILED_PRECONDITION
@@ -3520,6 +3636,18 @@ func (UnimplementedFoundryServiceServer) DeleteFoundrySlackLink(context.Context,
 }
 func (UnimplementedFoundryServiceServer) SetFoundrySlackAccess(context.Context, *SetFoundrySlackAccessRequest) (*FoundrySlackAccessResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetFoundrySlackAccess not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundrySlackUserSearch(context.Context, *GetFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundrySlackUserSearch not implemented")
+}
+func (UnimplementedFoundryServiceServer) StartFoundrySlackUserSearch(context.Context, *StartFoundrySlackUserSearchRequest) (*StartFoundrySlackUserSearchResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StartFoundrySlackUserSearch not implemented")
+}
+func (UnimplementedFoundryServiceServer) FinishFoundrySlackUserSearch(context.Context, *FinishFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method FinishFoundrySlackUserSearch not implemented")
+}
+func (UnimplementedFoundryServiceServer) DeleteFoundrySlackUserSearch(context.Context, *DeleteFoundrySlackUserSearchRequest) (*FoundrySlackUserSearchResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundrySlackUserSearch not implemented")
 }
 func (UnimplementedFoundryServiceServer) GetFoundryRelay(context.Context, *GetFoundryRelayRequest) (*FoundryRelayResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryRelay not implemented")
@@ -6661,6 +6789,78 @@ func _FoundryService_SetFoundrySlackAccess_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_GetFoundrySlackUserSearch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundrySlackUserSearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundrySlackUserSearch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundrySlackUserSearch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundrySlackUserSearch(ctx, req.(*GetFoundrySlackUserSearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_StartFoundrySlackUserSearch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartFoundrySlackUserSearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).StartFoundrySlackUserSearch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_StartFoundrySlackUserSearch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).StartFoundrySlackUserSearch(ctx, req.(*StartFoundrySlackUserSearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_FinishFoundrySlackUserSearch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FinishFoundrySlackUserSearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).FinishFoundrySlackUserSearch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_FinishFoundrySlackUserSearch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).FinishFoundrySlackUserSearch(ctx, req.(*FinishFoundrySlackUserSearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DeleteFoundrySlackUserSearch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteFoundrySlackUserSearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DeleteFoundrySlackUserSearch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DeleteFoundrySlackUserSearch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DeleteFoundrySlackUserSearch(ctx, req.(*DeleteFoundrySlackUserSearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_GetFoundryRelay_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetFoundryRelayRequest)
 	if err := dec(in); err != nil {
@@ -7499,6 +7699,22 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetFoundrySlackAccess",
 			Handler:    _FoundryService_SetFoundrySlackAccess_Handler,
+		},
+		{
+			MethodName: "GetFoundrySlackUserSearch",
+			Handler:    _FoundryService_GetFoundrySlackUserSearch_Handler,
+		},
+		{
+			MethodName: "StartFoundrySlackUserSearch",
+			Handler:    _FoundryService_StartFoundrySlackUserSearch_Handler,
+		},
+		{
+			MethodName: "FinishFoundrySlackUserSearch",
+			Handler:    _FoundryService_FinishFoundrySlackUserSearch_Handler,
+		},
+		{
+			MethodName: "DeleteFoundrySlackUserSearch",
+			Handler:    _FoundryService_DeleteFoundrySlackUserSearch_Handler,
 		},
 		{
 			MethodName: "GetFoundryRelay",

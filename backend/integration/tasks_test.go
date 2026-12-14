@@ -154,7 +154,7 @@ func TestAskHandsALiveQuestionToATask(t *testing.T) {
 	b := newJobsBackend()
 	w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
 	started := time.Now()
-	answer := w.tool(toolFoundryAsk, askArgs, nil)
+	answer := w.tool(toolFoundryAsk, askArgs)
 	assert.Less(t, time.Since(started), 250*time.Millisecond, "the call didn't wait")
 	assert.Equal(t, "task", answer["resultType"])
 	assert.Equal(t, "q.workspace-1.ontology-1.question-1", answer["taskId"])
@@ -192,14 +192,14 @@ func TestAskWaitsWithoutTasksAndAnswersAnEndedQuestionAtOnce(t *testing.T) {
 	b := newJobsBackend()
 	w := newWire(t, jobsService(b), jobsIdentity(), map[string]any{})
 	started := time.Now()
-	result := w.tool(toolFoundryAsk, askArgs, nil)
+	result := w.tool(toolFoundryAsk, askArgs)
 	assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond, "the call waited")
 	assert.NotEqual(t, "task", result["resultType"])
 	assert.Equal(t, "queued", result["structuredContent"].(map[string]any)["status"])
 
 	b.set(func() { b.question.Status = "answered" })
 	w.caps = tasksClient
-	result = w.tool(toolFoundryAsk, askArgs, nil)
+	result = w.tool(toolFoundryAsk, askArgs)
 	assert.Equal(t, "complete", result["resultType"])
 	assert.Equal(t, "answered", result["structuredContent"].(map[string]any)["status"])
 }
@@ -245,7 +245,7 @@ func TestGetToolsHandTheirWaitToATask(t *testing.T) {
 		t.Run(c.tool, func(t *testing.T) {
 			b := newJobsBackend()
 			w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
-			answer := w.tool(c.tool, c.args, nil)
+			answer := w.tool(c.tool, c.args)
 			assert.Equal(t, "task", answer["resultType"])
 			assert.Equal(t, c.taskID, answer["taskId"])
 			assert.Equal(t, c.message, answer["statusMessage"])
@@ -265,7 +265,7 @@ func TestGetToolsHandTheirWaitToATask(t *testing.T) {
 					args[k] = v
 				}
 				delete(args, "wait")
-				assert.NotEqual(t, "task", w.tool(c.tool, args, nil)["resultType"], "a get not asked to wait answers at once")
+				assert.NotEqual(t, "task", w.tool(c.tool, args)["resultType"], "a get not asked to wait answers at once")
 				assert.Equal(t, 1, b.reads)
 			}
 		})
@@ -278,7 +278,7 @@ func TestAQuestionTaskKeepsIncludeOutputs(t *testing.T) {
 	b := newJobsBackend()
 	w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
 	answer := w.tool(toolFoundryGetQuestion, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "question_id": "question-1",
-		"include_outputs": true}, nil)
+		"include_outputs": true})
 	require.Equal(t, "task", answer["resultType"])
 	id := "o.workspace-1.ontology-1.question-1"
 	assert.Equal(t, id, answer["taskId"])
@@ -358,7 +358,7 @@ func TestAnOverlongTaskIDIsWaitedOn(t *testing.T) {
 	w := newWire(t, jobsService(b), identity, tasksClient)
 	args := map[string]any{"workspace_id": "workspace-1", "ontology_id": long, "question": "How many?", "client_token": "token-1"}
 	started := time.Now()
-	result := w.tool(toolFoundryAsk, args, nil)
+	result := w.tool(toolFoundryAsk, args)
 	assert.NotEqual(t, "task", result["resultType"])
 	assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
 }
@@ -382,7 +382,7 @@ func TestJobWaitBoundsOnlyTheJobsWaits(t *testing.T) {
 			s.Wait, s.JobWait = 20*time.Millisecond, 400*time.Millisecond
 			w := newWire(t, s, jobsIdentity(), map[string]any{})
 			started := time.Now()
-			result := w.tool(c.tool, c.args, nil)
+			result := w.tool(c.tool, c.args)
 			took := time.Since(started)
 			assert.NotEqual(t, "task", result["resultType"])
 			if !c.long {
@@ -397,7 +397,7 @@ func TestJobWaitBoundsOnlyTheJobsWaits(t *testing.T) {
 		s.Wait = 20 * time.Millisecond
 		w := newWire(t, s, jobsIdentity(), map[string]any{})
 		started := time.Now()
-		w.tool(toolFoundryGetLoad, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1", "wait": true}, nil)
+		w.tool(toolFoundryGetLoad, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1", "wait": true})
 		assert.Less(t, time.Since(started), 300*time.Millisecond)
 	})
 }
