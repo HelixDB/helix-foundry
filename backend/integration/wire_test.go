@@ -16,10 +16,12 @@ import (
 type wire struct {
 	t       *testing.T
 	handler http.Handler
-	// caps are the client capabilities each request declares; version its protocol.
-	caps    map[string]any
-	version string
+	// caps are the client capabilities each request declares.
+	caps map[string]any
 }
+
+// wireProtocol is the protocol every wire request speaks.
+const wireProtocol = "2026-07-28"
 
 func newWire(t *testing.T, s *Service, identity *Identity, caps map[string]any) *wire {
 	t.Helper()
@@ -31,11 +33,11 @@ func newWire(t *testing.T, s *Service, identity *Identity, caps map[string]any) 
 		s.AddTasks(server, identity)
 		return server
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	return &wire{t: t, handler: handler, caps: caps, version: "2026-07-28"}
+	return &wire{t: t, handler: handler, caps: caps}
 }
 
 // tasksClient and formClient are the capabilities of a client that takes tasks, and of one that
-// asks its person through forms.
+// can elicit through forms.
 var (
 	tasksClient = map[string]any{"extensions": map[string]any{TasksExtension: map[string]any{}}}
 	formClient  = map[string]any{"elicitation": map[string]any{"form": map[string]any{}}}
@@ -48,7 +50,7 @@ func (w *wire) call(method string, params map[string]any) map[string]any {
 		params = map[string]any{}
 	}
 	params["_meta"] = map[string]any{
-		mcp.MetaKeyProtocolVersion:    w.version,
+		mcp.MetaKeyProtocolVersion:    wireProtocol,
 		mcp.MetaKeyClientInfo:         map[string]any{"name": "wire", "version": "1"},
 		mcp.MetaKeyClientCapabilities: w.caps,
 	}
@@ -57,7 +59,7 @@ func (w *wire) call(method string, params map[string]any) map[string]any {
 	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
-	r.Header.Set("MCP-Protocol-Version", w.version)
+	r.Header.Set("MCP-Protocol-Version", wireProtocol)
 	r.Header.Set("Mcp-Method", method)
 	if name, ok := params["name"].(string); ok {
 		r.Header.Set("Mcp-Name", name)
@@ -80,12 +82,8 @@ func (w *wire) call(method string, params map[string]any) map[string]any {
 	return response.Result
 }
 
-// tool calls name with arguments, and any inputResponses for a retry.
-func (w *wire) tool(name string, arguments map[string]any, inputResponses map[string]any) map[string]any {
+// tool calls name with arguments.
+func (w *wire) tool(name string, arguments map[string]any) map[string]any {
 	w.t.Helper()
-	params := map[string]any{"name": name, "arguments": arguments}
-	if inputResponses != nil {
-		params["inputResponses"] = inputResponses
-	}
-	return w.call("tools/call", params)
+	return w.call("tools/call", map[string]any{"name": name, "arguments": arguments})
 }
