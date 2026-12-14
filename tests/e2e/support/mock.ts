@@ -201,6 +201,9 @@ export const mock = {
     // month's spend out or the hourly cap.
     companyResearchMs?: number;
     companyResearchOutcome?: "fail" | "budget" | "rate_limit";
+    // The audit log's scan window for a filtered page (5,000 index
+    // entries): lower, a narrow search says Keep searching sooner.
+    auditScanWindow?: number;
     // Alan's role in Acme (a member by default).
     alanRole?: "WORKSPACE_ROLE_ADMIN" | "WORKSPACE_ROLE_MEMBER";
     // Helix offers no connected apps; Acme already has Northwind reading
