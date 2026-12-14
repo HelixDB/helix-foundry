@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -277,6 +278,45 @@ func TestGetFoundryAI(t *testing.T) {
 		if len(got.GetOffered()) != 1 || got.GetOffered()[0].GetKey() != foundryv1.FoundryAIKey_FOUNDRY_AI_KEY_REQUIRED ||
 			got.GetOffered()[0].GetSuggested().GetExtract().GetName() != "claude-haiku-5-5" {
 			t.Fatalf("offered = %v", got.GetOffered())
+		}
+	})
+
+	// Founder's picker reads what its own worker offers on the setting in
+	// force: the ask model first and default, every Claude model at three
+	// efforts; nothing while Founder is off, or the setting can't run.
+	t.Run("lists the models Founder offers", func(t *testing.T) {
+		cfg := aiConfig(modeCloud, false)
+		cfg.Foundry.Agent.Enabled = true
+		s, store := aiService(t, cfg, "pro")
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		models := out.GetAi().GetAgentModels()
+		var ids []string
+		for _, m := range models {
+			ids = append(ids, m.GetId())
+		}
+		if want := []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5", "claude-opus-4-8"}; !slices.Equal(ids, want) {
+			t.Fatalf("agent_models = %v, want %v", ids, want)
+		}
+		low, medium, high := foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW, foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM,
+			foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH
+		if !models[0].GetDefault() || models[1].GetDefault() || models[0].GetLabel() != "claude-sonnet-5-5" ||
+			!slices.Equal(models[1].GetEfforts(), []foundryv1.FoundryAgentEffort{low, medium, high}) {
+			t.Fatalf("agent_models = %v", models)
+		}
+
+		// A key off Pro runs nothing: nothing to pick.
+		store.view.Active = savedClaude(t, s.deps.ConnectorKeys, "cfg-1", ownKey)
+		onPlans(s, &stubFoundryPlans{status: held("free")})
+		if out, err = s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 0 {
+			t.Fatalf("off Pro: %v, %v", out.GetAi().GetAgentModels(), err)
+		}
+		cfg.Foundry.Agent.Enabled = false
+		store.view.Active = nil
+		if out, err = s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"}); err != nil || len(out.GetAi().GetAgentModels()) != 0 {
+			t.Fatalf("Founder off: %v, %v", out.GetAi().GetAgentModels(), err)
 		}
 	})
 

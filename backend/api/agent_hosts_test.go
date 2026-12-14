@@ -283,3 +283,26 @@ func TestASendRunsOnItsThreadsRuntime(t *testing.T) {
 		assert.Equal(t, "FOUNDRY_AGENT_HOST_OFFLINE", reasonOf(err))
 	})
 }
+
+// A helper's thread offers a pick only once its helper lists its account's
+// models: until then a message picking a model or an effort is refused, and
+// one with no pick runs on the CLI's default.
+func TestAHelpersThreadRefusesAPickItsHelperDoesntOffer(t *testing.T) {
+	f, hosts := withHosts(t)
+	hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeClaudeCode)
+	f.s.deps.AI = deployment(t, aiConfig(modeLocal, true))
+	for name, pick := range map[string]func(*foundryv1.SendFoundryAgentMessageRequest){
+		"a model": func(r *foundryv1.SendFoundryAgentMessageRequest) { r.Model = "claude-opus-5-5" },
+		"an effort": func(r *foundryv1.SendFoundryAgentMessageRequest) {
+			r.Effort = foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH
+		},
+	} {
+		req := &foundryv1.SendFoundryAgentMessageRequest{WorkspaceId: "ws-1", Input: textInput("Hi"), ClientToken: "c-" + name}
+		pick(req)
+		_, err := f.s.SendFoundryAgentMessage(personCtx, req)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
+	}
+	assert.Empty(t, f.store.turns)
+	_, err := f.s.SendFoundryAgentMessage(personCtx, &foundryv1.SendFoundryAgentMessageRequest{WorkspaceId: "ws-1", Input: textInput("Hi"), ClientToken: "c1"})
+	require.NoError(t, err)
+}

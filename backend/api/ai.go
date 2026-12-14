@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
@@ -334,6 +335,19 @@ func (s *Service) foundryAIResponse(ctx context.Context, workspaceID string, hin
 			log.From(ctx).Warn("ai settings: foundry plan unreadable; pro_required left unset", "workspace", workspaceID, "err", err)
 		default:
 			out.ProRequired = !sold
+		}
+	}
+	// What Founder's own worker offers a message on the setting in force; none
+	// while it can't run (no provider, a key off Pro) or Founder is off.
+	if s.deps.Cfg.Foundry.Agent.Enabled {
+		switch resolved, err := (&ai.Resolver{DB: s.deps.DB, Deployment: d, Plans: s.deps.AIPlans}).Choice(ctx, workspaceID); {
+		case errors.Is(err, ai.ErrNotConfigured) || errors.Is(err, ai.ErrProRequired):
+		case err != nil:
+			log.From(ctx).Warn("ai settings: setting unreadable; agent_models left empty", "workspace", workspaceID, "err", err)
+		default:
+			for _, o := range llm.Offers(resolved, d.Catalog) {
+				out.AgentModels = append(out.AgentModels, agentModelToProto(o))
+			}
 		}
 	}
 	return &foundryv1.FoundryAIResponse{Ai: out}, nil
