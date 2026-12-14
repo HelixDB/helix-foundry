@@ -9004,6 +9004,9 @@
         },
         "convex": {
           "$ref": "#/definitions/v1ConvexConnectorConfig"
+        },
+        "metaAds": {
+          "$ref": "#/definitions/v1MetaAdsConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9064,7 +9067,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake, convex, meta_ads or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -16081,6 +16084,27 @@
           }
         }
       }
+    },
+    "v1MetaAdsConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "System user access token with the ads_read permission, made in Business\nsettings › Users › System users with expiry Never; write-only."
+        },
+        "adAccountIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ad account ids, as act_\u003cdigits\u003e or \u003cdigits\u003e; empty reads every ad\naccount the system user is assigned."
+        },
+        "historyStart": {
+          "type": "string",
+          "description": "First day of insights to keep, YYYY-MM-DD; empty is two years before\nthe connector was made. Meta serves only the last 37 months: earlier\ndays are never read, and days that age past them are kept as read."
+        }
+      },
+      "description": "MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts\nthrough the Marketing API with a system user's access token: the\naccounts, their campaigns, ad sets, ads and the ads' creatives, and daily\nad-level insights from history_start on (archived and deleted ads\nincluded), also by age and gender, by country and by placement, and the\nads' actions by type. Values follow each ad set's attribution setting, as\nAds Manager shows them. Every sync reads the last 30 days of insights\nagain: Meta updates them for 28 days."
     },
     "v1Microsoft365ConnectorConfig": {
       "type": "object",
