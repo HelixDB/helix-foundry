@@ -95,7 +95,7 @@ type memStore struct {
 	holdings  map[string]access.Holdings
 	questions map[string]*model.FoundryQuestion
 	// origins are the questions marked as Founder's or an automation's, by
-	// "workspace/ontology/client token".
+	// "workspace/ontology/question id".
 	origins map[string]model.FoundryQuestionOrigin
 	// causes are the syncs and loads marked as an automation run's, by run.
 	causes map[string][]model.FoundryAutomationJob
@@ -173,13 +173,17 @@ func (s *memStore) GetFoundryQuestion(_ context.Context, ontologyID, id string) 
 
 // SetFoundryQuestionOrigin records the mark; the questions themselves are
 // the backend's.
-func (s *memStore) SetFoundryQuestionOrigin(_ context.Context, workspaceID, ontologyID, clientToken string, origin model.FoundryQuestionOrigin) error {
+// A mark on a cancelled context fails, as the store's would.
+func (s *memStore) SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, id string, origin model.FoundryQuestionOrigin) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.origins == nil {
 		s.origins = map[string]model.FoundryQuestionOrigin{}
 	}
-	s.origins[workspaceID+"/"+ontologyID+"/"+clientToken] = origin
+	s.origins[workspaceID+"/"+ontologyID+"/"+id] = origin
 	return nil
 }
 
@@ -663,6 +667,8 @@ type backend struct {
 	published []int64
 	// onCall runs on every read the tools make.
 	onCall func()
+	// onAsk runs once an ask has stored its question.
+	onAsk func()
 	// reviews are the current load's, by key; reviewErr refuses reading them.
 	reviews   []*foundryv1.FoundryReview
 	reviewErr error
@@ -800,6 +806,9 @@ func (b *backend) ReadFoundryGraph(context.Context, *foundryv1.ReadFoundryGraphR
 
 func (b *backend) AskFoundryQuestion(_ context.Context, r *foundryv1.AskFoundryQuestionRequest, _ ...grpc.CallOption) (*foundryv1.FoundryQuestionResponse, error) {
 	b.asked = append(b.asked, r)
+	if b.onAsk != nil {
+		b.onAsk()
+	}
 	return &foundryv1.FoundryQuestionResponse{Question: b.question}, nil
 }
 
@@ -1196,8 +1205,28 @@ func TestAskSendsTheTurnsOwnClientToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, h.backend.asked, 1)
 	assert.Equal(t, askClientToken("turn1", "toolu_9"), h.backend.asked[0].GetClientToken())
-	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/" + askClientToken("turn1", "toolu_9"): model.FoundryQuestionOriginFounder},
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/q1": model.FoundryQuestionOriginFounder},
 		h.db.origins, "the question it asked is marked as Founder's")
+}
+
+// The question is marked once the API has stored it, before the ask waits
+// for its answer: a turn cancelled while its question runs still leaves it
+// marked as Founder's.
+func TestAQuestionIsMarkedBeforeItsWait(t *testing.T) {
+	h := newHarness(t, call("toolu_1", toolAsk, `{"workspace_id":"ws1","ontology_id":"ont1","question":"Who renewed?"}`), say("Cancelled."))
+	h.backend.question.Status = "running"
+	agent := *h.host.service
+	h.host.service = agent.ForAgent()
+	ctx, cancel := context.WithCancel(context.Background())
+	asked := make(chan struct{})
+	h.backend.onAsk = func() { close(asked) }
+	go func() {
+		<-asked
+		cancel()
+	}()
+	_, _ = h.runner.Run(ctx, message("Who renewed?"))
+	require.Len(t, h.backend.asked, 1)
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/q1": model.FoundryQuestionOriginFounder}, h.db.origins)
 }
 
 // Founder's question waits as ForAgent has it (MaxQuestionWait, no host wait), past the timeout

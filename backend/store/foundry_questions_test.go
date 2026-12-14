@@ -248,10 +248,10 @@ VALUES (?, ?, ?, ?, ?, ?, 'before origins?', 'queued', 1)`, f.id(2), f.workspace
 	})
 }
 
-// Founder's worker marks the question its turn asked by the ontology and
-// the client token, as Founder's or an automation's: again changes nothing,
-// another workspace's, ontology's or token's is not found, and an origin
-// the API stores is refused.
+// Founder's worker marks the question its turn asked by its id, as
+// Founder's or an automation's: again changes nothing, another workspace's,
+// ontology's or question's is not found, and an origin the API stores is
+// refused.
 func TestFoundryQuestionSetOrigin(t *testing.T) {
 	ctx := context.Background()
 	f := newQuestionFixture(t, "O1")
@@ -259,22 +259,22 @@ func TestFoundryQuestionSetOrigin(t *testing.T) {
 	other := f.ask(t, 2, "")
 	for _, o := range []model.FoundryQuestionOrigin{model.FoundryQuestionOriginUnknown, model.FoundryQuestionOriginWeb,
 		model.FoundryQuestionOriginMCP, model.FoundryQuestionOriginGrantee, model.FoundryQuestionOriginAutomation + 1} {
-		assert.Error(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-1", o), "%s", o)
+		assert.Error(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, id, o), "%s", o)
 	}
 	assert.Equal(t, model.FoundryQuestionOriginUnknown, f.get(t, id).Origin)
 
-	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-1", model.FoundryQuestionOriginFounder))
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, id, model.FoundryQuestionOriginFounder))
 	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin)
-	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-1", model.FoundryQuestionOriginFounder), "marking it again")
-	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, "ask-2", model.FoundryQuestionOriginAutomation))
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, id, model.FoundryQuestionOriginFounder), "marking it again")
+	require.NoError(t, f.db.SetFoundryQuestionOrigin(ctx, f.workspaceID, f.ontologyID, other, model.FoundryQuestionOriginAutomation))
 	assert.Equal(t, model.FoundryQuestionOriginAutomation, f.get(t, other).Origin)
-	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin, "only the token's question")
+	assert.Equal(t, model.FoundryQuestionOriginFounder, f.get(t, id).Origin, "only that question")
 
 	for name, args := range map[string][3]string{
-		"another workspace": {id26("QWS-O2"), f.ontologyID, "ask-1"},
-		"another ontology":  {f.workspaceID, id26("QO-O2"), "ask-1"},
-		"another token":     {f.workspaceID, f.ontologyID, "ask-9"},
-		"no token":          {f.workspaceID, f.ontologyID, ""},
+		"another workspace": {id26("QWS-O2"), f.ontologyID, id},
+		"another ontology":  {f.workspaceID, id26("QO-O2"), id},
+		"another question":  {f.workspaceID, f.ontologyID, f.id(9)},
+		"no question":       {f.workspaceID, f.ontologyID, ""},
 	} {
 		assert.ErrorIs(t, f.db.SetFoundryQuestionOrigin(ctx, args[0], args[1], args[2], model.FoundryQuestionOriginAutomation), store.ErrNotFound, name)
 	}

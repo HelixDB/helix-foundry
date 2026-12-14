@@ -123,19 +123,20 @@ VALUES (?, ?, ?, ?, ?)`, q.ID, q.OntologyID, q.Grantee.Kind.String(), q.Grantee.
 	})
 }
 
-// SetFoundryQuestionOrigin marks the question of the workspace's ontology
-// that clientToken asked as Founder's (model.FoundryQuestionOriginFounder)
-// or an automation's (model.FoundryQuestionOriginAutomation): the API stored
-// the caller it saw, which a Founder turn's ask reaches as (a person, an MCP
-// agent or a grantee), and Founder's worker marks its own once the ask
-// returns. Marking it again changes nothing. Any other origin is refused: the
-// API stores those. A token no question of the ontology has is ErrNotFound.
-func (s *mysqlDB) SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, clientToken string, origin model.FoundryQuestionOrigin) error {
+// SetFoundryQuestionOrigin marks the workspace's ontology's question id as
+// Founder's (model.FoundryQuestionOriginFounder) or an automation's
+// (model.FoundryQuestionOriginAutomation): the API stored the caller it saw,
+// which a Founder turn's ask reaches as (a person, an MCP agent or a
+// grantee), and Founder's worker marks its own as soon as the API has
+// stored it. Any other origin is refused: the API stores those. A question
+// the ontology doesn't have is ErrNotFound; marking one again changes
+// nothing.
+func (s *mysqlDB) SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, id string, origin model.FoundryQuestionOrigin) error {
 	if origin != model.FoundryQuestionOriginFounder && origin != model.FoundryQuestionOriginAutomation {
 		return fmt.Errorf("only Founder's questions are marked after they are asked, not %s", origin)
 	}
-	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET origin=? WHERE ontology_id=? AND client_token=? AND workspace_id=?`,
-		origin.String(), ontologyID, clientToken, workspaceID)
+	return execOrNotFound(ctx, s.db, `UPDATE foundry_questions SET origin=? WHERE id=? AND ontology_id=? AND workspace_id=?`,
+		origin.String(), id, ontologyID, workspaceID)
 }
 
 // SetFoundryQuestionSeen records what the grantee that asked a question held of

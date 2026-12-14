@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -231,24 +232,28 @@ func askClientToken(turnID, toolUseID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// markAsked marks the question an ask of turn's asked, found by the
-// ontology and the client token its input was forced to, as Founder's or,
-// for an automation's turn, the automation's (Store.SetFoundryQuestionOrigin):
-// the API stored the caller the ask reached it as. An ask the API refused
-// asked none. A mark that fails leaves the question as the API stored it and
-// never fails the turn; the turn's replay asks with the same token, and marks
-// it again.
-func markAsked(ctx context.Context, db Store, turn *model.FoundryAgentTurn, args map[string]any) {
-	ontologyID, _ := args["ontology_id"].(string)
-	token, _ := args["client_token"].(string)
+// markAsked marks the question an ask of turn's asked as Founder's or, for
+// an automation's turn, the automation's (Store.SetFoundryQuestionOrigin):
+// the API stored the caller the ask reached it as. It runs as soon as the
+// API has stored the question (integration.Service.OnAsked), before the ask
+// waits for its answer, on a context the turn's end doesn't cancel, so a
+// turn cancelled while it waits still leaves its question marked. A mark
+// that fails leaves the question as the API stored it and never fails the
+// turn; a replay of the turn asks with the same token, and marks it again.
+func markAsked(ctx context.Context, db Store, turn *model.FoundryAgentTurn, ontologyID, questionID string) {
 	origin := model.FoundryQuestionOriginFounder
 	if turn.Kind == model.FoundryAgentTurnAutomation {
 		origin = model.FoundryQuestionOriginAutomation
 	}
-	if err := db.SetFoundryQuestionOrigin(ctx, turn.WorkspaceID, ontologyID, token, origin); err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), markAskedTimeout)
+	defer cancel()
+	if err := db.SetFoundryQuestionOrigin(ctx, turn.WorkspaceID, ontologyID, questionID, origin); err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
 		log.From(ctx).Warn("agent: a question's origin went unmarked", "turn", turn.ID, "err", err)
 	}
 }
+
+// markAskedTimeout bounds markAsked's one UPDATE.
+const markAskedTimeout = 5 * time.Second
 
 // withAskClientToken is input with its client_token forced, for the ask tool.
 func withAskClientToken(input json.RawMessage, turnID, toolUseID string) (json.RawMessage, error) {

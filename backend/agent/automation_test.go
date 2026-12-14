@@ -98,7 +98,7 @@ func TestAnAutomationsQuestionIsMarkedAsItsOwn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, StopAnswered, a.Stop)
 	require.Len(t, h.backend.asked, 1)
-	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/" + askClientToken("turn1", "toolu_1"): model.FoundryQuestionOriginAutomation},
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/q1": model.FoundryQuestionOriginAutomation},
 		h.db.origins)
 }
 

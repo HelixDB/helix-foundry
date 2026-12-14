@@ -132,6 +132,9 @@ type Service struct {
 	// call's context does: the in-process Assistant sets its turn's wall time here, since a
 	// client's deadline doesn't cross the MCP transport to its server's handlers.
 	WaitDeadline time.Time
+	// OnAsked, when set, is called once an ask has stored its question, before it waits for the
+	// answer: Founder marks the questions its turns ask as its own here (nil elsewhere).
+	OnAsked func(ctx context.Context, ontologyID, questionID string)
 	RunTool      Runner
 	Logger       *slog.Logger
 	// SampleDatabase is where the host serves the sample company's tables, for add_sample_data;

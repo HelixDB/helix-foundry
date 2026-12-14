@@ -1814,6 +1814,9 @@ func (s *Service) AskFoundryQuestion(
 		return FoundryQuestionOutput{}, 0, FoundryError(err)
 	}
 	call.QuestionID = asked.GetQuestion().GetId()
+	if s.OnAsked != nil {
+		s.OnAsked(ctx, input.OntologyID, asked.GetQuestion().GetId())
+	}
 	question, err := s.WaitForQuestion(ctx, started, &foundryv1.GetFoundryQuestionRequest{
 		WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID, Id: asked.GetQuestion().GetId(),
 	}, asked.GetQuestion(), false)

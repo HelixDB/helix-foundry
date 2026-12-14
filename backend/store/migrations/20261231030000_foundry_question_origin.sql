@@ -11,7 +11,8 @@
 --   automation  an automation's Founder step;
 --   unknown     a question asked before this column, or by no known caller.
 -- The API stores the caller's (the first three); Founder's worker marks its
--- own turns' questions once their ask returns.
+-- own turns' questions as soon as the API has stored them. A local install's
+-- owner calls its MCP with the site's token, so reads 'web' there.
 --
 -- One column with a default and its check: nothing here changes a row's
 -- other columns, every question asked before reads 'unknown' (nothing is
