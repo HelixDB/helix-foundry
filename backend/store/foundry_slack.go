@@ -715,10 +715,17 @@ WHERE install_id=? ORDER BY created_at, slack_user_id`, installID)
 	})
 }
 
-// DeleteFoundrySlackAccessRequest drops the Slack user's request, unanswered;
-// ErrNotFound when there was none.
+// DeleteFoundrySlackAccessRequest drops the Slack user's request, unanswered,
+// staging the call's audit event with it (an owner declining it); ErrNotFound
+// when there was none.
 func (s *mysqlDB) DeleteFoundrySlackAccessRequest(ctx context.Context, installID, slackUserID string) error {
-	return execOrNotFound(ctx, s.db, `DELETE FROM foundry_slack_access_requests WHERE install_id=? AND slack_user_id=?`, installID, slackUserID)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_slack_access_requests WHERE install_id=? AND slack_user_id=?`,
+			installID, slackUserID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
 }
 
 // --- Threads ---

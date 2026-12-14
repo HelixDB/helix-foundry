@@ -259,6 +259,11 @@ func securityFixtures() []securityFixture {
 		installed(t, st, f)
 		seeding(t, st.CreateFoundrySlackLinkToken(ctx, f.install, f.slackUser, hashToken("link-"+f.other), time.Hour))
 	}
+	asked := func(t *testing.T, st foundrystore.Store, f *securityState) {
+		installed(t, st, f)
+		_, err := st.RequestFoundrySlackAccess(ctx, &foundrymodel.SlackAccessRequest{InstallID: f.install, SlackUserID: f.slackUser, SlackName: "Grace"})
+		seeding(t, err)
+	}
 	team := func(t *testing.T, st foundrystore.Store, f *securityState) {
 		seeding(t, st.CreateFoundryTeam(ctx, &foundrymodel.FoundryTeam{ID: f.other, WorkspaceID: f.ws, Name: "Ops", CreatedByUserID: &user}))
 	}
@@ -584,6 +589,44 @@ func securityFixtures() []securityFixture {
 				return err
 			},
 			changed: exists(`SELECT COUNT(*) = 1 FROM foundry_slack_links WHERE install_id=? AND access='read'`, byInstall),
+			want: func(f *securityState) audit.Resource {
+				return audit.Resource{Type: audit.ResourceTypeSlackLink, ID: f.slackUser}
+			}},
+		{name: "Slack access declined", method: foundryv1.FoundryService_SetFoundrySlackAccess_FullMethodName, seed: asked,
+			req: func(f *securityState) proto.Message {
+				return &foundryv1.SetFoundrySlackAccessRequest{WorkspaceId: f.ws, SlackUserId: f.slackUser,
+					Access: foundryv1.FoundrySlackLinkAccess_FOUNDRY_SLACK_LINK_ACCESS_NONE}
+			},
+			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
+				// As the handler does for a request with no link.
+				return st.DeleteFoundrySlackAccessRequest(ctx, f.install, f.slackUser)
+			},
+			changed: exists(`SELECT COUNT(*) = 0 FROM foundry_slack_access_requests WHERE install_id=?`, byInstall),
+			want: func(f *securityState) audit.Resource {
+				return audit.Resource{Type: audit.ResourceTypeSlackLink, ID: f.slackUser}
+			}},
+		{name: "Slack access removed", method: foundryv1.FoundryService_SetFoundrySlackAccess_FullMethodName,
+			seed: func(t *testing.T, st foundrystore.Store, f *securityState) {
+				asked(t, st, f)
+				_, err := st.AllowFoundrySlackUser(ctx, f.install, f.slackUser, user)
+				seeding(t, err)
+			},
+			req: func(f *securityState) proto.Message {
+				return &foundryv1.SetFoundrySlackAccessRequest{WorkspaceId: f.ws, SlackUserId: f.slackUser,
+					Access: foundryv1.FoundrySlackLinkAccess_FOUNDRY_SLACK_LINK_ACCESS_NONE}
+			},
+			change: func(ctx context.Context, st foundrystore.Store, f *securityState) error {
+				// As the handler does for a read link: the link, then any
+				// request (none here, since allowing dropped it).
+				if err := st.DeleteFoundrySlackLink(ctx, f.install, f.slackUser); err != nil {
+					return err
+				}
+				if err := st.DeleteFoundrySlackAccessRequest(ctx, f.install, f.slackUser); !errors.Is(err, foundrystore.ErrNotFound) {
+					return fmt.Errorf("the request allowing dropped: %v", err)
+				}
+				return nil
+			},
+			changed: exists(`SELECT COUNT(*) = 0 FROM foundry_slack_links WHERE install_id=?`, byInstall),
 			want: func(f *securityState) audit.Resource {
 				return audit.Resource{Type: audit.ResourceTypeSlackLink, ID: f.slackUser}
 			}},
