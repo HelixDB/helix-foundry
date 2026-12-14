@@ -138,6 +138,7 @@ func TestLocalOwnerAsksThroughTheRelay(t *testing.T) {
 	turn := w.only()
 	assert.Equal(t, model.AgentPerson{UserID: adaID}, turn.Principal)
 	assert.False(t, turn.ReadOnly)
+	assert.Equal(t, &model.FoundryAgentTurnSlack{UserID: ada, Private: true}, turn.Slack)
 	require.NotEmpty(t, door.took())
 	for _, c := range door.took() {
 		assert.Equal(t, w.ws, c.workspace, c.method)
@@ -160,6 +161,7 @@ func TestLocalAllowedPersonAsksReadOnly(t *testing.T) {
 	turn := w.only()
 	assert.True(t, turn.ReadOnly)
 	assert.Equal(t, model.AgentPerson{UserID: adaID}, turn.Principal, "as the owner")
+	assert.Equal(t, &model.FoundryAgentTurnSlack{UserID: grace}, turn.Slack, "asked by grace, whose token is never the owner's")
 	thread, err := w.db.GetFoundrySlackThread(w.ctx, w.install.ID, general, ts(1), grace)
 	require.NoError(t, err, "the thread is theirs")
 	assert.Equal(t, turn.ThreadID, thread.AgentThreadID)

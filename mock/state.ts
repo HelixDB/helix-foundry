@@ -66,6 +66,13 @@ export const stats = {
 // refused, and every workspace has every feature, as with no billing.
 export const LOCAL_TOKEN = process.env.MOCK_LOCAL_TOKEN || null;
 
+// MOCK_TEAM (with MOCK_LOCAL_TOKEN, the site token) makes it a team install's
+// API instead (src/shared/deployment.ts): as a local one, every workspace has
+// every feature and nothing of Helix's, but people sign in through
+// ./routes/team.ts and call with their sessions; the site token is the
+// site's alone, for sign-in, and is no one's bearer.
+export const TEAM_MODE = !!LOCAL_TOKEN && !!process.env.MOCK_TEAM;
+
 // MOCK_STAMP=prod (pnpm docs:media) serves prod's stamp where it differs from
 // dev's: its workspace region and the monthly caps (prod's configuration),
 // as the docs describe them. Unset, the mock is dev's.

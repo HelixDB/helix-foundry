@@ -19,6 +19,15 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
 }
+/* A failed test: its line, then what the provider said, which may be a
+   long unbroken string. */
+.wk-failed p {
+  margin: 0;
+}
+.wk-failed .wk-note {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 .wk-note a {
   color: var(--hf-text-2);
   text-decoration: underline;
@@ -128,6 +137,13 @@
   .wk-member-joined {
     display: none;
   }
+}
+/* A team install's role select and Remove (members-team.tsx). */
+.wk-member-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--hf-space-1);
 }
 
 /* Access: agents, people and teams, each a row of the members list, and

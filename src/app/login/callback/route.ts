@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { authConfig } from "@/server/config";
+import { authConfig, teamConfig } from "@/server/config";
+import { teamCallbackResponse } from "@/server/team";
+import { TEAM } from "@/shared/deployment";
 import {
   cookieOptions,
   expireCookie,
@@ -57,6 +59,13 @@ function fail(
 }
 
 export async function GET(request: NextRequest) {
+  // A team build's identity provider comes back here (src/server/team.ts).
+  if (TEAM) {
+    const team = teamConfig();
+    return team
+      ? teamCallbackResponse(request, team, fetch)
+      : fail(request, "unavailable");
+  }
   const config = authConfig();
   if (!config) return fail(request, "unavailable");
   const params = request.nextUrl.searchParams,

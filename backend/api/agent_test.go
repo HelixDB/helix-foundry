@@ -140,9 +140,11 @@ func (s *agentStore) CreateFoundryAgentTurn(_ context.Context, t *foundrymodel.F
 		s.threads[thread.ID] = thread
 	} else if th, ok := s.threads[t.ThreadID]; !ok || th.Principal != t.Principal {
 		return foundrystore.ErrNotFound
+	} else if t.LeavesHelper {
+		th.Runtime, th.RuntimeSessionID = foundrymodel.FoundryAgentRuntimeAPI, ""
 	}
 	stored := *t
-	stored.Status = foundrymodel.FoundryAgentTurnQueued
+	stored.Status, stored.LeavesHelper = foundrymodel.FoundryAgentTurnQueued, false
 	s.turns[t.ID] = &stored
 	return nil
 }
@@ -259,8 +261,11 @@ func (s *agentStore) FinishFoundryAgentAction(_ context.Context, id string, end 
 	if next == nil {
 		return nil
 	}
+	if th := s.threads[next.ThreadID]; next.LeavesHelper {
+		th.Runtime, th.RuntimeSessionID = foundrymodel.FoundryAgentRuntimeAPI, ""
+	}
 	queued := *next
-	queued.Status, queued.LastSeq = foundrymodel.FoundryAgentTurnQueued, 1
+	queued.Status, queued.LastSeq, queued.LeavesHelper = foundrymodel.FoundryAgentTurnQueued, 1, false
 	s.turns[next.ID] = &queued
 	s.events[next.ID] = []json.RawMessage{first}
 	return nil
@@ -564,6 +569,37 @@ func TestSendFoundryAgentMessage(t *testing.T) {
 		})
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), "a surface the API doesn't know")
 	})
+	t.Run("who in Slack asked", func(t *testing.T) {
+		f := newAgentFixture(t)
+		asker := func(token, slackUser string, private bool) func(*foundryv1.SendFoundryAgentMessageRequest) {
+			return func(r *foundryv1.SendFoundryAgentMessageRequest) {
+				r.ClientToken, r.Surface = token, foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
+				r.SlackUserId, r.SlackPrivate = slackUser, private
+			}
+		}
+		resp, err := send(f, asker("c1", "U0ADA0001", true))
+		require.NoError(t, err)
+		assert.Equal(t, &foundrymodel.FoundryAgentTurnSlack{UserID: "U0ADA0001", Private: true}, f.store.turns[resp.GetTurn().GetId()].Slack)
+		again, err := send(f, asker("c1", "U0ADA0001", true))
+		require.NoError(t, err)
+		assert.Equal(t, resp.GetTurn().GetId(), again.GetTurn().GetId())
+		_, err = send(f, asker("c1", "U0ADA0001", false))
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "the same token from a channel is another message")
+		inChannel, err := send(f, asker("c2", "U0ADA0001", false))
+		require.NoError(t, err)
+		assert.Equal(t, &foundrymodel.FoundryAgentTurnSlack{UserID: "U0ADA0001"}, f.store.turns[inChannel.GetTurn().GetId()].Slack)
+		for name, mutate := range map[string]func(*foundryv1.SendFoundryAgentMessageRequest){
+			"on the site": func(r *foundryv1.SendFoundryAgentMessageRequest) {
+				asker("c3", "U0ADA0001", true)(r)
+				r.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_UNSPECIFIED
+			},
+			"not a Slack id":     asker("c3", "ada; drop", true),
+			"private, but whose": asker("c3", "", true),
+		} {
+			_, err := send(f, mutate)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
+		}
+	})
 	t.Run("read-only", func(t *testing.T) {
 		f := newAgentFixture(t)
 		readOnly := func(r *foundryv1.SendFoundryAgentMessageRequest) { r.ReadOnly = true }
@@ -665,6 +701,7 @@ func TestSendFoundryAgentMessage(t *testing.T) {
 	t.Run("refusals keep their reasons", func(t *testing.T) {
 		for reason, want := range map[foundrymodel.FoundryAgentRefusalReason]string{
 			foundrymodel.FoundryAgentThreadBusy: "FOUNDRY_AGENT_THREAD_BUSY", foundrymodel.FoundryAgentBudget: "FOUNDRY_AGENT_BUDGET",
+			foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
 		} {
 			f := newAgentFixture(t)
 			f.store.refusal = foundrymodel.FoundryAgentRefusal{Reason: reason, Detail: "no"}
@@ -956,6 +993,7 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 	})
 	t.Run("a helper's thread goes on only while a helper runs it", func(t *testing.T) {
 		f, hosts := withHosts(t)
+		hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeCodex)
 		a := f.prepared(t, "act-1")
 		f.store.threads["th-1"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
 		resp, err := execute(f, personCtx, "act-1", a.PayloadHash)
@@ -975,6 +1013,29 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 		resp, err = execute(f, personCtx, "act-3", c.PayloadHash)
 		require.NoError(t, err)
 		assert.Nil(t, resp.GetContinuation(), "a helper just revoked runs nothing more")
+	})
+	t.Run("a helper's thread goes on on the install's provider once the workspace runs there again", func(t *testing.T) {
+		f, hosts := withHosts(t)
+		hosts.hosts = nil
+		a := f.prepared(t, "act-1")
+		f.store.threads["th-1"].Runtime, f.store.threads["th-1"].RuntimeSessionID = foundrymodel.FoundryAgentRuntimeCodex, "s-1"
+		resp, err := execute(f, personCtx, "act-1", a.PayloadHash)
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetContinuation(), "the workspace runs on Foundry's worker: the thread goes on there")
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeAPI, f.store.threads["th-1"].Runtime)
+		assert.Empty(t, f.store.threads["th-1"].RuntimeSessionID, "the helper's session is forgotten")
+
+		// A runtime that can't be read leaves the thread on its helper, and
+		// ends with its click.
+		b := f.prepared(t, "act-2")
+		f.store.threads["th-1"].Runtime, f.store.threads["th-1"].RuntimeSessionID = foundrymodel.FoundryAgentRuntimeCodex, "s-2"
+		hosts.runtimeRefusal = errors.New("directory down")
+		resp, err = execute(f, personCtx, "act-2", b.PayloadHash)
+		require.NoError(t, err)
+		assert.Equal(t, "succeeded", resp.GetAction().GetStatus())
+		assert.Nil(t, resp.GetContinuation())
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeCodex, f.store.threads["th-1"].Runtime)
+		assert.Equal(t, "s-2", f.store.threads["th-1"].RuntimeSessionID)
 	})
 	t.Run("a helper's thread on a host without helpers ends with its click", func(t *testing.T) {
 		f := newAgentFixture(t)

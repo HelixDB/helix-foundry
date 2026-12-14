@@ -368,7 +368,8 @@ func TestAHelpersCLICallsTheAssistantsToolsAsThePerson(t *testing.T) {
 		assert.True(t, Tools[tool.Name], tool.Name)
 	}
 	assert.Contains(t, names, toolPrepare)
-	for _, name := range []string{"helix_foundry_execute_operation", "helix_foundry_send_pieces", "helix_list_workspaces"} {
+	// Nor Slack's search: a CLI keeps tool results on the machine.
+	for _, name := range []string{"helix_foundry_execute_operation", "helix_foundry_send_pieces", "helix_list_workspaces", toolSlackSearch} {
 		assert.NotContains(t, names, name)
 	}
 	assert.Equal(t, []actorRef{{user, ws}}, actorsOf(h), "the tools act as the turn's person, in its workspace")
@@ -423,6 +424,30 @@ func actorsOf(h *harness) []actorRef {
 		out = append(out, actorRef{a.UserID, a.WorkspaceID})
 	}
 	return out
+}
+
+// A helper's question waits as ForAgent has it, until its turn's wall time, inside the CLI's own
+// tool timeout (Codex's is 300 s), and answers with the question's ID.
+func TestAHelpersQuestionWaitsUntilTheTurnsWallTime(t *testing.T) {
+	hosts, _, h := newHosts(t)
+	h.backend.question.Status = "running"
+	agent := *h.host.service
+	agent.QuestionWait = 0
+	h.host.service = agent.ForAgent()
+	turn := message("Who renewed?")
+	started := time.Now().Add(-time.Duration(hosts.Cfg.MaxWallSecs)*time.Second + 3*time.Second)
+	turn.StartedAt = &started
+	client := connectHost(t, hosts, turn, func(context.Context, bool) error { return nil })
+	began := time.Now()
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: toolAsk, Arguments: map[string]any{
+		"workspace_id": ws, "ontology_id": ontology, "question": "Who renewed?"}})
+	took := time.Since(began)
+	require.NoError(t, err)
+	require.False(t, result.IsError, result.Content)
+	assert.Equal(t, "running", result.StructuredContent.(map[string]any)["status"])
+	assert.Equal(t, "q1", result.StructuredContent.(map[string]any)["id"])
+	assert.Greater(t, took, 500*time.Millisecond, "it waited")
+	assert.Less(t, took, 3*time.Second, "and ended before the turn's wall time")
 }
 
 func TestAHelpersCallsAreCounted(t *testing.T) {

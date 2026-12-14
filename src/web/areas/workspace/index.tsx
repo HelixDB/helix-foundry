@@ -2,7 +2,7 @@
 import "./workspace.css";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import type { Workspace } from "../../../shared/wfe";
 import { api } from "../../api";
 import {
@@ -25,6 +25,7 @@ import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { publicLinks } from "../dashboards/public-links";
 import { SharingTab } from "./sharing";
+import { SlackConnectedPage } from "./slack-connected";
 import { SlackInstalledPage } from "./slack-installed";
 import { SlackLinkPage } from "./slack-link";
 import { RelayLinkPage } from "./relay-link";
@@ -32,6 +33,7 @@ import { partnerApps } from "./partner-apps";
 import { PartnerAppsTab } from "./partner-apps-tab";
 import { PartnerAuthorizePage } from "./partner-authorize";
 import { DASHBOARD_URL, MembersTab } from "./members";
+import { TeamMembersTab } from "./members-team";
 import type { SettingsTab } from "./paths";
 import { roleLabel } from "./people";
 
@@ -72,7 +74,7 @@ function GeneralTab() {
           />
         )}
       </Panel>
-      {!LOCAL && (
+      {!SELF_HOSTED && (
         <p className="wk-note">
           Workspaces are shared with Helix Cloud. Rename or delete this one in
           the{" "}
@@ -93,19 +95,22 @@ const tabs: { id: Tab; label: string }[] = [
   { id: "appearance", label: "Appearance" },
   { id: "ai", label: "AI models" },
   // A local build has no team, access, billing or People enrichment (its
-  // lookups are a hosted service's). Its Slack goes through Helix's relay.
+  // lookups are a hosted service's). Its Slack goes through Helix's relay. A
+  // team build has its people, managed here, and nothing else of Helix's.
   ...(LOCAL
     ? []
-    : [
-        { id: "members" as const, label: "Members" },
-        { id: "access" as const, label: "Access" },
-        // Partner apps reading the workspace, where the build offers them.
-        ...(partnerApps
-          ? [{ id: "apps" as const, label: "Connected apps" }]
-          : []),
-        { id: "billing" as const, label: "Plan & billing" },
-        { id: "enrichment" as const, label: "People enrichment" },
-      ]),
+    : TEAM
+      ? [{ id: "members" as const, label: "Members" }]
+      : [
+          { id: "members" as const, label: "Members" },
+          { id: "access" as const, label: "Access" },
+          // Partner apps reading the workspace, where the build offers them.
+          ...(partnerApps
+            ? [{ id: "apps" as const, label: "Connected apps" }]
+            : []),
+          { id: "billing" as const, label: "Plan & billing" },
+          { id: "enrichment" as const, label: "People enrichment" },
+        ]),
   // Public dashboard links, where the build has them (never a local one).
   ...(publicLinks ? [{ id: "sharing" as const, label: "Sharing" }] : []),
 ];
@@ -153,7 +158,11 @@ function SettingsPage({ tab }: { tab: Tab }) {
         ) : tab === "ai" ? (
           <AiTab />
         ) : tab === "members" ? (
-          <MembersTab />
+          TEAM ? (
+            <TeamMembersTab />
+          ) : (
+            <MembersTab />
+          )
         ) : tab === "access" ? (
           <AccessTab />
         ) : tab === "apps" ? (
@@ -175,7 +184,7 @@ function SettingsPage({ tab }: { tab: Tab }) {
 // /settings/billing (where Stripe Checkout returns) and
 // /settings/enrichment, and /settings/sharing where the build has public
 // dashboard links; only /settings, /settings/appearance and /settings/ai in
-// a local build.
+// a local build, and those with /settings/members in a team build.
 // /settings/slack, where Helix sends a local install back from linking it
 // (the relay's redirect, which hosted Helix checks) and Slack's install
 // returns without a return path, is Founder in Slack's page, /data/slack.
@@ -185,7 +194,10 @@ export function SettingsRoutes() {
       <Route index element={<SettingsPage tab="general" />} />
       <Route path="appearance" element={<SettingsPage tab="appearance" />} />
       <Route path="ai" element={<SettingsPage tab="ai" />} />
-      {!LOCAL && (
+      {TEAM && (
+        <Route path="members" element={<SettingsPage tab="members" />} />
+      )}
+      {!SELF_HOSTED && (
         <>
           <Route path="members" element={<SettingsPage tab="members" />} />
           <Route path="access" element={<SettingsPage tab="access" />} />
@@ -212,12 +224,18 @@ export function SettingsRoutes() {
 }
 
 // /slack/installed, where Slack returns from adding Helix Foundry (hosted:
-// Helix finishes a local install's), and /slack/link, the link it sends a
-// person in Slack.
+// Helix finishes a local install's), /slack/connected, where it returns
+// from a person's sign-in for Founder's search (hosted), and /slack/link,
+// the link it sends a person in Slack.
 export function SlackRoutes() {
   return (
     <Routes>
-      {!LOCAL && <Route path="installed" element={<SlackInstalledPage />} />}
+      {!SELF_HOSTED && (
+        <Route path="installed" element={<SlackInstalledPage />} />
+      )}
+      {!SELF_HOSTED && (
+        <Route path="connected" element={<SlackConnectedPage />} />
+      )}
       <Route path="link" element={<SlackLinkPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

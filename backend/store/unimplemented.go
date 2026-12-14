@@ -332,7 +332,7 @@ func (u Unimplemented) EnqueueConnectorSync(context.Context, *model.ConnectorSyn
 	u.unimplemented("EnqueueConnectorSync")
 	return nil
 }
-func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration) (*model.ConnectorSync, error) {
+func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration, int) (*model.ConnectorSync, error) {
 	u.unimplemented("ClaimConnectorSync")
 	return nil, nil
 }
@@ -557,7 +557,7 @@ func (u Unimplemented) GetOntologyGeneration(context.Context, string, string) (*
 	u.unimplemented("GetOntologyGeneration")
 	return nil, nil
 }
-func (u Unimplemented) CountOntologyGenerationsAhead(context.Context, *model.OntologyGeneration) (int, error) {
+func (u Unimplemented) CountOntologyGenerationsAhead(context.Context, *model.OntologyGeneration, model.OntologyGenerationLane) (int, error) {
 	u.unimplemented("CountOntologyGenerationsAhead")
 	return 0, nil
 }
@@ -573,9 +573,13 @@ func (u Unimplemented) SetOntologyGenerationTitle(context.Context, string, strin
 	u.unimplemented("SetOntologyGenerationTitle")
 	return nil
 }
-func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration) (*model.OntologyGeneration, error) {
+func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration, model.OntologyGenerationLane) (*model.OntologyGeneration, error) {
 	u.unimplemented("ClaimOntologyGeneration")
 	return nil, nil
+}
+func (u Unimplemented) SetOntologyGenerationProgress(context.Context, string, string, model.OntologyGenerationProgress) error {
+	u.unimplemented("SetOntologyGenerationProgress")
+	return nil
 }
 func (u Unimplemented) RenewOntologyGenerationLease(context.Context, string, string, time.Duration) error {
 	u.unimplemented("RenewOntologyGenerationLease")
@@ -881,6 +885,14 @@ func (u Unimplemented) SettleFoundryQuestion(context.Context, string, string, mo
 }
 func (u Unimplemented) CancelFoundryQuestion(context.Context, string, string) (*model.FoundryQuestion, error) {
 	u.unimplemented("CancelFoundryQuestion")
+	return nil, nil
+}
+func (u Unimplemented) RateFoundryQuestion(context.Context, model.FoundryQuestionRating) (model.FoundryQuestionRating, error) {
+	u.unimplemented("RateFoundryQuestion")
+	return model.FoundryQuestionRating{}, nil
+}
+func (u Unimplemented) ListFoundryQuestionRatings(context.Context, string, []string) (map[string]model.FoundryQuestionRating, error) {
+	u.unimplemented("ListFoundryQuestionRatings")
 	return nil, nil
 }
 func (u Unimplemented) ListDueFoundryRefreshes(context.Context, time.Time, string, int) ([]*model.FoundryOntology, error) {
@@ -1974,9 +1986,44 @@ func (u Unimplemented) CreateFoundrySlackInstallState(context.Context, string, s
 	return nil
 }
 
-func (u Unimplemented) SpendFoundrySlackInstallState(context.Context, string, string) (*model.SlackInstallState, error) {
+func (u Unimplemented) CreateFoundrySlackConnectState(context.Context, string, string, string, time.Duration) error {
+	u.unimplemented("CreateFoundrySlackConnectState")
+	return nil
+}
+
+func (u Unimplemented) SpendFoundrySlackInstallState(context.Context, string, string, model.SlackStatePurpose) (*model.SlackInstallState, error) {
 	u.unimplemented("SpendFoundrySlackInstallState")
 	return nil, nil
+}
+
+func (u Unimplemented) ConnectFoundrySlackUser(context.Context, string, *model.SlackUserToken) (*model.SlackUserToken, error) {
+	u.unimplemented("ConnectFoundrySlackUser")
+	return nil, nil
+}
+
+func (u Unimplemented) GetFoundrySlackUserToken(context.Context, string, string) (*model.SlackUserToken, error) {
+	u.unimplemented("GetFoundrySlackUserToken")
+	return nil, nil
+}
+
+func (u Unimplemented) GetFoundrySlackUserTokenBySlackUser(context.Context, string, string) (*model.SlackUserToken, error) {
+	u.unimplemented("GetFoundrySlackUserTokenBySlackUser")
+	return nil, nil
+}
+
+func (u Unimplemented) DeleteFoundrySlackUserToken(context.Context, *model.SlackUserToken) error {
+	u.unimplemented("DeleteFoundrySlackUserToken")
+	return nil
+}
+
+func (u Unimplemented) DeleteFoundrySlackUserTokens(context.Context, string, []string, time.Time) (int64, error) {
+	u.unimplemented("DeleteFoundrySlackUserTokens")
+	return 0, nil
+}
+
+func (u Unimplemented) MarkFoundryAgentThreadSlackSearched(context.Context, string, string) error {
+	u.unimplemented("MarkFoundryAgentThreadSlackSearched")
+	return nil
 }
 
 func (u Unimplemented) CreateFoundrySlackLinkToken(context.Context, string, string, string, time.Duration) error {

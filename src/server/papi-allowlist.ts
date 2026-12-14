@@ -448,7 +448,7 @@ export const papiRoutes = [
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}",
   },
   // Questions: asking about a load, the threads asked, a question's events
-  // and result, and cancelling one. The agent only reads.
+  // and result, cancelling one, and rating an answer. The agent only reads.
   {
     area: "ontology",
     method: "POST",
@@ -473,6 +473,11 @@ export const papiRoutes = [
     area: "ontology",
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions/{id}:cancel",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions/{id}:rate",
   },
 
   // Agent: the Assistant. A person's threads with it, their messages (turns)
@@ -931,6 +936,29 @@ export const papiRoutes = [
     method: "DELETE",
     path: "/v1/workspaces/{workspaceId}/foundry/slack/links/{slackUserId}",
   },
+  // Each member's own Slack sign-in for Founder's search (Founder in Slack,
+  // /slack/connected): read, started, finished once Slack returns to the
+  // site, and removed, every member for themselves.
+  {
+    area: "slack",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search",
+  },
+  {
+    area: "slack",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search:start",
+  },
+  {
+    area: "slack",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search:finish",
+  },
+  {
+    area: "slack",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search",
+  },
   // A local install's Slack, through Helix's relay: its owner links it to
   // Helix (start, then complete with what Helix handed back), turns
   // approving changes from Slack on or off, unlinks it, and allows Slack
@@ -1006,23 +1034,59 @@ export const papiRoutes = [
   },
 ] as const satisfies readonly PapiRoute[];
 
-type Compiled = PapiRoute & { compiled: CompiledTemplate };
-const compiled: readonly Compiled[] = papiRoutes.map((r) => ({
-  ...r,
-  compiled: compileTemplate(r.path),
-}));
+// TEAM ONLY. A team install (src/shared/deployment.ts) manages its own
+// people, since it has no Helix dashboard: its owners and admins change roles,
+// remove people, and list and revoke the roles they gave by email. These are
+// the install's directory routes (contract/directory.swagger.json), never the
+// hosted WFE's, and /papi takes them only in a team build: the hosted rule
+// above (role changes and member removal stay in the dashboard) is unchanged.
+export const teamPapiRoutes = [
+  {
+    area: "workspace",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/members/{userId}",
+  },
+  {
+    area: "workspace",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/members/{userId}",
+  },
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/invitations",
+  },
+  {
+    area: "workspace",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}",
+  },
+] as const satisfies readonly PapiRoute[];
 
-/** The allowlisted route for `method` and `path`, if there is one. */
-export function findPapiRoute(method: string, path: string) {
+type Compiled = PapiRoute & { compiled: CompiledTemplate };
+const compile = (routes: readonly PapiRoute[]): readonly Compiled[] =>
+  routes.map((r) => ({ ...r, compiled: compileTemplate(r.path) }));
+const compiled = compile(papiRoutes),
+  compiledTeam = [...compiled, ...compile(teamPapiRoutes)];
+
+/**
+ * The allowlisted route for `method` and `path`, if there is one: a team
+ * build's (`team`) also takes teamPapiRoutes.
+ */
+export function findPapiRoute(method: string, path: string, team = false) {
   const m = method.toUpperCase();
-  return compiled.find((r) => r.method === m && r.compiled.regex.test(path));
+  return (team ? compiledTeam : compiled).find(
+    (r) => r.method === m && r.compiled.regex.test(path),
+  );
 }
 
 /** Every method allowed on `path`, for a 405's Allow header. */
-export function allowedMethods(path: string): HttpMethod[] {
+export function allowedMethods(path: string, team = false): HttpMethod[] {
   return [
     ...new Set(
-      compiled.filter((r) => r.compiled.regex.test(path)).map((r) => r.method),
+      (team ? compiledTeam : compiled)
+        .filter((r) => r.compiled.regex.test(path))
+        .map((r) => r.method),
     ),
   ].sort();
 }

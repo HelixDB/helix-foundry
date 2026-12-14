@@ -9,7 +9,7 @@ import {
   Server,
   SlidersHorizontal,
 } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SELF_HOSTED } from "../../../shared/deployment";
 import type {
   FoundryAi,
   FoundryAiProvider,
@@ -18,7 +18,14 @@ import type {
   FoundryAiRole,
   FoundryOllamaServer,
 } from "../../../shared/wfe";
-import { Button, ConfirmDialog, Panel, Select, SkeletonText } from "../../kit";
+import {
+  Button,
+  ConfirmDialog,
+  Panel,
+  Select,
+  SkeletonText,
+  useNow,
+} from "../../kit";
 import { trackEvent } from "../../analytics";
 import { sentence } from "../../api";
 import { paths } from "../../paths";
@@ -196,7 +203,7 @@ function Status({ ai }: { ai: FoundryAi }) {
       title="AI models"
       subtitle="The AI provider used to draft ontologies, read documents and answer questions."
     >
-      <p className="wk-note">{AI.statusText(ai, LOCAL)}</p>
+      <p className="wk-note">{AI.statusText(ai, SELF_HOSTED)}</p>
       {AI.paused(ai) && (
         <p role="alert" className="hf-form-error">
           {AI.PAUSED}
@@ -207,16 +214,60 @@ function Status({ ai }: { ai: FoundryAi }) {
 }
 
 /**
- * For owners, above their choice: no provider yet, a pause, a save under
- * test, the last save's failed test, and Founder's failed tool check
- * of the setting in force.
+ * For owners, above their choice: no provider yet (and why the .env's
+ * can't be used), a pause, a save under test (and why it may be waiting),
+ * the last save's failed test with what its provider said, and Founder's
+ * failed tool check of the setting in force.
  */
 function Notices({ ai }: { ai: FoundryAi }) {
+  const now = useNow(5_000),
+    wait = ai.pending && AI.testWait(ai.pending, now),
+    failed = ai.lastFailed,
+    current = AI.inForce(ai),
+    // Where a self-hosted install names its default: a local build's .env,
+    // a team install's chart (ai.provider).
+    named = LOCAL
+      ? {
+          what: "The AI provider .env names",
+          fix: "fix .env and restart Foundry",
+        }
+      : {
+          what: "The AI provider the install names",
+          fix: "fix the install’s AI settings and restart it",
+        },
+    // The .env's default, tested as foundry started, failed: it still runs.
+    untested =
+      current.source === "default" && current.default.probeFailure
+        ? current.default
+        : undefined;
   return (
     <>
-      {AI.inForce(ai).source === "none" && (
-        // A local install that looked for one says what it looked for.
-        <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
+      {current.source === "none" &&
+        (ai.defaultProblem ? (
+          <p role="alert" className="hf-form-error">
+            {named.what}
+            {LOCAL && " (FOUNDRY_AI_PROVIDER)"} can’t be used:{" "}
+            {ai.defaultProblem}. Choose one below, or {named.fix}.
+          </p>
+        ) : (
+          // A local install that looked for one says what it looked for.
+          <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
+        ))}
+      {untested && (
+        <div role="alert" className="hf-form-error wk-failed">
+          <p>
+            {named.what} failed its test as Foundry started:{" "}
+            {AI.testFailureText({ id: "default", ...untested })} It still runs,
+            so its tasks may fail as the test did: {named.fix}, or choose one
+            below.
+          </p>
+          {/* The provider's own words, as text: never markup. */}
+          {untested.probeMessage && (
+            <p className="wk-note">
+              {untested.label || "The provider"} said: “{untested.probeMessage}”
+            </p>
+          )}
+        </div>
       )}
       {AI.paused(ai) && (
         <p role="alert" className="hf-form-error">
@@ -230,10 +281,17 @@ function Notices({ ai }: { ai: FoundryAi }) {
           model and one structured answer…
         </p>
       )}
-      {ai.lastFailed && (
-        <p role="alert" className="hf-form-error">
-          {AI.testFailureText(ai.lastFailed)} Your current settings stay active.
-        </p>
+      {AI.testing(ai) && wait && <p className="wk-note">{wait}</p>}
+      {failed && (
+        <div role="alert" className="hf-form-error wk-failed">
+          <p>{AI.testFailureText(failed)} Your current settings stay active.</p>
+          {/* The provider's own words, as text: never markup. */}
+          {failed.probeMessage && (
+            <p className="wk-note">
+              {failed.label || "The provider"} said: “{failed.probeMessage}”
+            </p>
+          )}
+        </div>
       )}
       {ai.active && AI.assistantCheckText(ai.active) && (
         <p role="note" className="hf-form-error">
@@ -343,6 +401,8 @@ function OwnerForm({
         ? now.config.provider?.azureOpenai?.endpoint || ""
         : "",
     ),
+    // The deployment the endpoint last named into the form (editEndpoint).
+    endpointNamed = useRef<string>(undefined),
     [server, setServer] = useState(
       activeKind === COMPAT && now.source === "workspace"
         ? AI.compatFields(now.config.provider)
@@ -381,7 +441,8 @@ function OwnerForm({
   // The Ollama server whose models the card lists: one it names at once,
   // another once its address is valid and stays as typed for TYPING_MS.
   const typedServer =
-    ollama.server === "other" && !AI.endpointProblem(OLLAMA, ollama.url, LOCAL)
+    ollama.server === "other" &&
+    !AI.endpointProblem(OLLAMA, ollama.url, SELF_HOSTED)
       ? AI.baseUrl(ollama.url)
       : undefined;
   const [settled, setSettled] = useState(typedServer);
@@ -399,7 +460,7 @@ function OwnerForm({
         : AI.OLLAMA_SERVERS[ollama.server].url;
   const read = useQuery({
     ...AI.ollamaModelsQuery(id, asked || ""),
-    enabled: LOCAL && !!asked,
+    enabled: SELF_HOSTED && !!asked,
   });
   const listing: OllamaListing | undefined = asked
     ? { url: asked, loading: read.isLoading, server: read.data }
@@ -444,27 +505,38 @@ function OwnerForm({
     needsKey = offer?.key === "FOUNDRY_AI_KEY_REQUIRED" && !reuse;
   const endpointError =
     kind === AZURE && endpoint.trim()
-      ? AI.endpointProblem(kind, endpoint, LOCAL)
+      ? AI.endpointProblem(kind, endpoint, SELF_HOSTED)
       : undefined;
-  // A custom server's key belongs to its base URL: another one clears the key
-  // typed, and the setting's key stays with the setting's server.
-  const editServer = (s: AI.CompatFields) => {
-    if (AI.baseUrl(s.baseUrl) !== AI.baseUrl(server.baseUrl)) setApiKey("");
-    setServer(s);
-  };
   const keptElsewhere =
     kind === COMPAT &&
     activeKind === COMPAT &&
     !!ai.active?.hasKey &&
     !reuse &&
     ai.active?.label;
-  // An Azure key belongs to its resource and draft deployment: another one
-  // clears the key typed, and needs one.
+  // A key typed here stays as the endpoint or deployments change: the WFE
+  // keeps a saved key only for its own resource and draft deployment
+  // (canReuseKey), so none crosses to another.
   const editModels = (m: Picks) => {
-    if (kind === AZURE && m.draft.name.trim() !== models.draft.name.trim())
-      setApiKey("");
     if (kind === OLLAMA) setAuto(false);
     setModels(m);
+  };
+  // A pasted Target URI names its deployment: every task's, or the draft's
+  // when each task has its own, while that is empty or still the one the
+  // endpoint last named, so a URI typed or edited keeps it in step, and
+  // one named by hand stays.
+  const editEndpoint = (raw: string) => {
+    const t = AI.azureTarget(raw);
+    const named = "deployment" in t ? t.deployment : undefined,
+      draft = models.draft.name.trim();
+    if (named && (!draft || draft === endpointNamed.current)) {
+      endpointNamed.current = named;
+      setModels(
+        perTask
+          ? { ...models, draft: { ...models.draft, name: named } }
+          : all({ ...models.draft, name: named }),
+      );
+    }
+    setEndpoint(raw);
   };
   const gated = !!kind && !!ai.proRequired;
 
@@ -544,7 +616,7 @@ function OwnerForm({
       setConfirming(false);
       qc.setQueryData(AI.aiKey(id), next);
       if (!choice) {
-        notify(`AI models now run on ${AI.runsOn("default", LOCAL)}.`);
+        notify(`AI models now run on ${AI.runsOn("default", SELF_HOSTED)}.`);
         if (onboarding) navigate(paths.newOntology());
       }
     } catch (e) {
@@ -568,7 +640,7 @@ function OwnerForm({
     (!kind ||
       (AI.ROLE_IDS.every((r) => !AI.modelProblem(kind, models[r])) &&
         !(kind === COMPAT
-          ? (AI.endpointProblem(kind, server.baseUrl, LOCAL) ??
+          ? (AI.endpointProblem(kind, server.baseUrl, SELF_HOSTED) ??
             AI.callsProblem(server.calls))
           : AI.endpointProblem(
               kind,
@@ -577,7 +649,7 @@ function OwnerForm({
                 : kind === BEDROCK
                   ? bedrock.region
                   : endpoint,
-              LOCAL,
+              SELF_HOSTED,
             )) &&
         (kind !== OLLAMA || !AI.contextProblem(ollama.contextTokens)) &&
         (!needsKey || !!apiKey.trim()))) &&
@@ -592,7 +664,7 @@ function OwnerForm({
     <Panel
       title="Choose where AI runs"
       subtitle={
-        LOCAL
+        SELF_HOSTED
           ? "A provider you choose is tested before Foundry uses it."
           : `Run ${name}’s AI on the default, or bring your own key. A key is tested before Foundry uses it.`
       }
@@ -614,14 +686,14 @@ function OwnerForm({
             {ai.default && (
               <ChoiceCard
                 name="provider"
-                title={LOCAL ? AI.INSTALL_DEFAULT : AI.HOUSE.title}
+                title={SELF_HOSTED ? AI.INSTALL_DEFAULT : AI.HOUSE.title}
                 description={
-                  LOCAL
-                    ? `${ai.detected?.summary || `${ai.default.label || "Its provider"}, from .env.`} ${defaultDisclosure(ai)}`
+                  SELF_HOSTED
+                    ? `${ai.detected?.summary || `${ai.default.label || "Its provider"}, ${LOCAL ? "from .env" : "set by the install"}.`} ${defaultDisclosure(ai)}`
                     : AI.HOUSE.disclosure
                 }
                 icon={
-                  LOCAL ? (
+                  SELF_HOSTED ? (
                     <Monitor strokeWidth={1.5} />
                   ) : (
                     <img src="/providers/claude.svg" alt="" />
@@ -680,18 +752,13 @@ function OwnerForm({
                     placeholder="https://<resource>.openai.azure.com"
                     value={endpoint}
                     aria-invalid={!!endpointError}
-                    onChange={(e) => {
-                      if (
-                        AI.azureEndpoint(e.target.value) !==
-                        AI.azureEndpoint(endpoint)
-                      )
-                        setApiKey("");
-                      setEndpoint(e.target.value);
-                    }}
+                    onChange={(e) => editEndpoint(e.target.value)}
                   />
                   <small>
                     {endpointError ??
-                      "The resource’s endpoint, from Keys and Endpoint in the Azure portal."}
+                      (AI.azureEndpoint(endpoint)
+                        ? `Foundry calls ${AI.azureEndpoint(endpoint)}.`
+                        : "The resource’s endpoint or a deployment’s Target URI, from the Azure or Foundry portal.")}
                   </small>
                 </label>
               )}
@@ -699,7 +766,12 @@ function OwnerForm({
                 <CompatServer
                   server={server}
                   disabled={pending}
-                  onServer={editServer}
+                  onServer={
+                    // A key typed stays as the base URL is typed or pasted:
+                    // the WFE keeps a saved key only for its own server (the
+                    // same normalized base URL), so none crosses to another.
+                    setServer
+                  }
                 />
               )}
               {kind === OLLAMA && (
@@ -791,7 +863,7 @@ function OwnerForm({
               disabled={!ready}
             >
               {card === "default"
-                ? LOCAL
+                ? SELF_HOSTED
                   ? "Use the install default"
                   : "Use the default"
                 : "Test and save"}
@@ -804,11 +876,11 @@ function OwnerForm({
           title="Change where AI runs?"
           description={[
             switching &&
-              `New drafts, document reads and questions run on ${AI.runsOn(card, LOCAL, choice?.provider)}.`,
+              `New drafts, document reads and questions run on ${AI.runsOn(card, SELF_HOSTED, choice?.provider)}.`,
             reread &&
               (card === OLLAMA
                 ? "Documents are read again by Ollama on their next load."
-                : `Documents are read again at ${card === "default" ? (LOCAL ? "the install default’s" : "Helix’s") : "your"} cost on their next load.`),
+                : `Documents are read again at ${card === "default" ? (SELF_HOSTED ? "the install default’s" : "Helix’s") : "your"} cost on their next load.`),
           ]
             .filter(Boolean)
             .join(" ")}
@@ -852,7 +924,7 @@ function Region({
   );
   const region = bedrock.region.trim();
   const problem = region
-    ? AI.endpointProblem(BEDROCK, region, LOCAL)
+    ? AI.endpointProblem(BEDROCK, region, SELF_HOSTED)
     : undefined;
   const help =
     /^(us-gov|cn)-/.test(region) &&
@@ -1268,7 +1340,7 @@ function CompatServer({
   onServer: (s: AI.CompatFields) => void;
 }) {
   const urlError = server.baseUrl.trim()
-      ? AI.endpointProblem(COMPAT, server.baseUrl, LOCAL)
+      ? AI.endpointProblem(COMPAT, server.baseUrl, SELF_HOSTED)
       : undefined,
     callsError = AI.callsProblem(server.calls);
   return (
@@ -1297,7 +1369,9 @@ function CompatServer({
               ? "Most servers answer under /v1: add it unless yours says otherwise."
               : LOCAL
                 ? "Including /v1. A server on this computer is host.docker.internal, not localhost: LM Studio http://host.docker.internal:1234/v1, vLLM :8000/v1, Ollama :11434/v1."
-                : "The server’s OpenAI-compatible API, including /v1. It must be https on a public address.")}
+                : SELF_HOSTED
+                  ? "The server’s OpenAI-compatible API, including /v1: any address this install’s network reaches, such as vLLM’s :8000/v1 or Ollama’s :11434/v1."
+                  : "The server’s OpenAI-compatible API, including /v1. It must be https on a public address.")}
         </small>
       </label>
       <label className="hf-field">
@@ -1470,7 +1544,7 @@ function OllamaServer({
   onChange: (v: OllamaFields) => void;
 }) {
   const urlError = value.url.trim()
-    ? AI.endpointProblem(OLLAMA, value.url, LOCAL)
+    ? AI.endpointProblem(OLLAMA, value.url, SELF_HOSTED)
     : undefined;
   return (
     <>

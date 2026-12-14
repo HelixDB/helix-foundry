@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { authConfig } from "@/server/config";
+import { authConfig, teamConfig } from "@/server/config";
 import { setLoginCookie, signInErrorPath, startLogin } from "@/server/sign-in";
+import { teamLoginResponse } from "@/server/team";
+import { TEAM } from "@/shared/deployment";
 import { parseReturnPath } from "@/shared/return-path";
 import type { AuthProvider } from "@/shared/wfe";
 
@@ -33,6 +35,14 @@ function fail(
 }
 
 export async function GET(request: NextRequest) {
+  // A team build signs in with the company's identity provider through its
+  // API (src/server/team.ts): no provider to choose.
+  if (TEAM) {
+    const team = teamConfig();
+    return team
+      ? teamLoginResponse(request, team, fetch)
+      : fail(request, "unavailable");
+  }
   const params = request.nextUrl.searchParams;
   const providers = params.getAll("provider"),
     provider = PROVIDERS[providers[0] ?? ""];

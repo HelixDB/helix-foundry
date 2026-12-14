@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,8 +35,10 @@ import (
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/local"
+	"github.com/helixdb/helix-foundry/backend/local/awssecrets"
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	"github.com/helixdb/helix-foundry/backend/local/relay"
+	"github.com/helixdb/helix-foundry/backend/local/signin"
 	directoryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/directory/v1"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
@@ -112,7 +115,8 @@ var slackWorker = foundryslackworker.New
 //     token), foundry-read and the workers.
 //  4. Start them, then report ready on the health listener. Beside them,
 //     check once that the ontology agent speaks this build's contract
-//     (checkAgentContract), logging what it finds.
+//     (checkAgentContract), and test a configured AI default once
+//     (testAIDefault), logging what each finds.
 //  5. On shutdown, stop the workers, then the front end, within shutdownGrace.
 func run(parent context.Context, cfg *Config) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
@@ -124,7 +128,7 @@ func run(parent context.Context, cfg *Config) error {
 	ctx = log.Into(ctx, logger)
 	fcfg := cfg.foundry()
 
-	db, err := openDB(ctx, cfg.DB.DSN)
+	db, err := openInstallDB(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -134,19 +138,32 @@ func run(parent context.Context, cfg *Config) error {
 		return err
 	}
 	dir := directory.NewStore(db)
-	if err := dir.SeedOwner(ctx); err != nil {
-		return err
+	team := cfg.Local.Team.Enabled
+	// A team install has no owner of its own: its people sign in.
+	if !team {
+		if err := dir.SeedOwner(ctx); err != nil {
+			return err
+		}
 	}
 	directorySvc := directory.NewService(dir, cfg.Local.HelixURL, helixgateway.NewHTTPClient(directory.QueryTimeout))
+	if team {
+		directorySvc.EnableTeam(cfg.teamPolicy(), cfg.Local.Team.WorkspaceName)
+	}
 	switch seeded, err := directorySvc.SeedWorkspace(ctx); {
 	case err != nil:
 		return err
 	case seeded != nil:
-		logger.Info("created the owner's first workspace", "workspace", seeded.GetId(), "name", seeded.GetDisplayName())
+		logger.Info("created the install's first workspace", "workspace", seeded.GetId(), "name", seeded.GetDisplayName())
 	}
-	awsCfg := local.AWSConfig(cfg.AWS.Region, cfg.Local.S3)
-	if err := local.CreateBucket(ctx, s3.NewFromConfig(awsCfg), fcfg.Foundry.Sync.DataBucket); err != nil {
+	awsCfg, err := local.LoadAWSConfig(ctx, cfg.AWS.Region, cfg.Local.S3)
+	if err != nil {
 		return err
+	}
+	// AWS S3's bucket is the install's to use, not to make.
+	if !cfg.Local.S3.AWS() {
+		if err := local.CreateBucket(ctx, s3.NewFromConfig(awsCfg), fcfg.Foundry.Sync.DataBucket); err != nil {
+			return err
+		}
 	}
 	detector, err := newDetector(fcfg, logger, os.Getenv)
 	if err != nil {
@@ -175,10 +192,13 @@ func run(parent context.Context, cfg *Config) error {
 	if link != nil {
 		relayed = link.Transport()
 	}
-	parts, err := buildWorkers(fcfg, logger, probes, st, awsCfg, dbs, local.People{Directory: dir}, f.sessions, relayed)
+	parts, err := buildWorkers(fcfg, logger, probes, st, awsCfg, dbs, local.People{Directory: dir, Team: team}, f.sessions, relayed)
 	if err != nil {
 		_ = f.Stop(ctx)
 		return err
+	}
+	if team {
+		parts = append(parts, &sessionSweeper{dir: dir, idle: cfg.Local.Team.SessionIdle, every: sweepSessionsEvery, logger: logger})
 	}
 	// The relay runs whether or not the install is linked: unlinked, it only
 	// reads whether it was.
@@ -194,6 +214,7 @@ func run(parent context.Context, cfg *Config) error {
 		return fmt.Errorf("health listen %s: %w", cfg.Local.Listen.Health, err)
 	}
 	go checkAgentContract(ctx, fcfg.Foundry.Ontology.Agent.Addr, logger)
+	go testAIDefault(ctx, fcfg, logger)
 	return serve(ctx, logger, probes, healthLn, append([]component{f}, parts...))
 }
 
@@ -236,8 +257,29 @@ func newDetector(fcfg *foundryconfig.Config, logger *slog.Logger, getenv func(st
 	}, nil
 }
 
+// openInstallDB opens the install's database: db.dsn, with its credentials
+// from local.aws_secrets.db when that names them.
+func openInstallDB(ctx context.Context, cfg *Config) (*sql.DB, error) {
+	if cfg.Local.AWSSecrets.DB == "" {
+		return openDB(ctx, cfg.DB.DSN)
+	}
+	secrets, err := newAWSSecrets(ctx, cfg.AWS.Region)
+	if err != nil {
+		return nil, err
+	}
+	creds := &awssecrets.DBCredentials{Secrets: secrets, ID: cfg.Local.AWSSecrets.DB, TTL: dbCredentialsTTL}
+	return openDBWith(ctx, cfg.DB.DSN, func(mc *gomysql.Config) (driver.Connector, error) {
+		return rotatingConnector{cfg: mc, creds: creds}, nil
+	})
+}
+
 // openDB opens the MySQL database at dsn as Foundry's store expects it.
 func openDB(ctx context.Context, dsn string) (*sql.DB, error) {
+	return openDBWith(ctx, dsn, func(mc *gomysql.Config) (driver.Connector, error) { return gomysql.NewConnector(mc) })
+}
+
+// openDBWith opens dsn through connect's connector.
+func openDBWith(ctx context.Context, dsn string, connect func(*gomysql.Config) (driver.Connector, error)) (*sql.DB, error) {
 	mc, err := gomysql.ParseDSN(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse db.dsn: %w", err)
@@ -247,7 +289,7 @@ func openDB(ctx context.Context, dsn string) (*sql.DB, error) {
 	// so a guarded write that changes nothing is not taken for a missing
 	// row.
 	mc.ParseTime, mc.InterpolateParams, mc.ClientFoundRows = true, true, true
-	connector, err := gomysql.NewConnector(mc)
+	connector, err := connect(mc)
 	if err != nil {
 		return nil, fmt.Errorf("configure mysql: %w", err)
 	}
@@ -304,6 +346,18 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 	if err != nil {
 		return nil, err
 	}
+	team := cfg.Local.Team.Enabled
+	if team {
+		// The token Founder's sessions call this process's own gRPC with: made
+		// now, held only in memory.
+		internal, err := randomHex()
+		if err != nil {
+			return nil, err
+		}
+		if err := auth.EnableTeam(local.TeamAuth{Sessions: dir, Idle: cfg.Local.Team.SessionIdle, Internal: internal}); err != nil {
+			return nil, err
+		}
+	}
 	fcfg := cfg.foundry()
 	ep, err := endpoint.New(endpoint.Options{
 		Name: "foundry", Logger: logger.With("service", "foundry"), Health: probes,
@@ -333,7 +387,7 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		Cfg: fcfg, Logger: logger.With("service", "foundry"), DB: st, AWS: awsCfg,
 		Documents: document.New(s3.NewFromConfig(awsCfg), fcfg.Foundry.Sync.DataBucket),
 		Databases: dbs,
-		Graph:     local.GraphReader{Directory: directorySvc}, People: local.People{Directory: dir},
+		Graph:     local.GraphReader{Directory: directorySvc}, People: local.People{Directory: dir, Team: team},
 		LocalAI: detector, AgentSessions: sessions, AgentHosts: dir,
 		AgentHostURL: fmt.Sprintf("http://127.0.0.1:%d", cfg.Local.MCPPort), Relay: linker,
 	})
@@ -354,8 +408,9 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 	}
 	// The helpers on the owner's machine run the Assistant's threads on their
 	// CLIs' subscriptions, and call back to this listener (local/agent_host.go).
+	// A team install runs no helpers: Founder runs on the workspace's model.
 	var turns *foundryagent.Hosts
-	if fcfg.Foundry.Agent.Enabled {
+	if fcfg.Foundry.Agent.Enabled && !team {
 		keys, err := connector.NewKeyring(fcfg.Foundry.Connectors)
 		if err != nil {
 			_ = f.Stop(ctx)
@@ -391,8 +446,64 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 	ep.RegisterHTTPHandler("/mcp", integrations)
 	ep.RegisterHTTPHandler("/v1/ontologies/", integrations)
 	ep.RegisterHTTPHandler("/agent-host/", integrations)
+	if team {
+		signIn, err := signin.New(signin.Config{
+			Issuer: cfg.Local.Team.OIDC.Issuer, ClientID: cfg.Local.Team.OIDC.ClientID, ClientSecret: cfg.oidcClientSecret(),
+			SecretName: cfg.Local.AWSSecrets.OIDCClientSecret, Scopes: cfg.Local.Team.OIDC.Scopes, SiteOrigin: cfg.Local.SiteOrigin,
+			SiteToken: cfg.Local.SiteToken, SessionMax: cfg.Local.Team.SessionMax, Policy: cfg.teamPolicy(), Store: dir,
+			Logger: logger.With("component", "signin"),
+		})
+		if err != nil {
+			_ = f.Stop(ctx)
+			return nil, err
+		}
+		signIn.Register(func(pattern string, h http.Handler) { ep.RegisterHTTPHandler(pattern, h) })
+	}
 	return f, nil
 }
+
+// teamPolicy is who may sign in to a team install, and who owns it.
+func (c *Config) teamPolicy() directory.TeamPolicy {
+	return directory.NewTeamPolicy(c.Local.Team.OwnerEmails, c.Local.Team.AllowedDomains)
+}
+
+// sweepSessionsEvery is how often a team install deletes sessions that ran
+// out.
+const sweepSessionsEvery = time.Hour
+
+// sessionSweeper deletes a team install's sessions that ran out, every
+// every, a thousand at a time.
+type sessionSweeper struct {
+	dir    *directory.Store
+	idle   time.Duration
+	every  time.Duration
+	logger *slog.Logger
+}
+
+func (s *sessionSweeper) Name() string { return "session-sweeper" }
+
+func (s *sessionSweeper) Start(ctx context.Context) error {
+	tick := time.NewTicker(s.every)
+	defer tick.Stop()
+	for {
+		for {
+			n, err := s.dir.DeleteExpiredSessions(ctx, s.idle, time.Now(), 1000)
+			if err != nil && ctx.Err() == nil {
+				s.logger.Warn("delete expired sessions", "err", err)
+			}
+			if err != nil || n < 1000 {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *sessionSweeper) Stop(context.Context) error { return nil }
 
 func (f *front) Name() string { return "foundry" }
 

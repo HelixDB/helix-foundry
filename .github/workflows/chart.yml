@@ -1,0 +1,111 @@
+# Foundry's Helm chart (deploy/chart/foundry), which a company's install runs
+# through Ryvn (the customer-installs repository's blueprint).
+#
+#   pull_request, push (dev, main)  lint and render it in both modes
+#                                   (deploy/chart/test.sh)
+#   workflow_dispatch               the same; with chart_version, then package
+#                                   it as that version and push it to
+#                                   oci://ghcr.io/helixdb/charts/foundry, from
+#                                   the default branch, refusing a version that
+#                                   is already published
+#
+# The chart pins its images (values.yaml); publish them first (foundry-image.yml,
+# site-image.yml and the ontology agent's), then bump them here, then publish
+# the chart.
+name: Chart
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/chart.yml"
+      - "deploy/**"
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/chart.yml"
+      - "deploy/**"
+  workflow_dispatch:
+    inputs:
+      chart_version:
+        description: "Publish the chart under this new version (for example 0.1.0); empty lints and renders only"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chart-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HELM_VERSION: 3.19.1
+  CHART_REPOSITORY: oci://ghcr.io/helixdb/charts
+
+jobs:
+  check:
+    name: Lint and render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install helm
+        run: &install-helm |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          archive="helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLo "$dir/$archive" "https://get.helm.sh/$archive"
+          curl -fsSLo "$dir/$archive.sha256sum" "https://get.helm.sh/$archive.sha256sum"
+          (cd "$dir" && sha256sum -c "$archive.sha256sum")
+          tar -xzf "$dir/$archive" -C "$dir"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$dir/linux-amd64/helm" "$HOME/.local/bin/helm"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: deploy/chart/test.sh
+
+  publish:
+    name: Publish the chart
+    if: github.event_name == 'workflow_dispatch' && inputs.chart_version != ''
+    needs: [check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CHART_VERSION: ${{ inputs.chart_version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install helm
+        run: *install-helm
+      - name: Check the source and version
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "Releases come from the default branch" >&2; exit 1; }
+          [[ "$CHART_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "The version must be MAJOR.MINOR.PATCH" >&2; exit 1; }
+          repo=helixdb/charts/foundry
+          token=$(curl -fsS --user "$GITHUB_ACTOR:$GH_TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er '.token')
+          echo "::add-mask::$token"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            "https://ghcr.io/v2/$repo/manifests/$CHART_VERSION")
+          [[ "$status" == 404 ]] || { echo "Chart $CHART_VERSION is not confirmed absent (HTTP $status)" >&2; exit 1; }
+          # A team install can't run without the team site.
+          grep -Eq '^    tag: "[0-9]' <(sed -n '/^  siteTeam:/,/^  [a-zA-Z]/p' deploy/chart/foundry/values.yaml) ||
+            { echo "values.yaml pins no team site (images.siteTeam.tag): publish site-image.yml first" >&2; exit 1; }
+      - name: Package and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          export HELM_REGISTRY_CONFIG="$work/registry.json"
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'helm registry logout ghcr.io' EXIT
+          app_version=$(sed -n '/^  foundry:/,/digest:/s/^    tag: "\(.*\)"/\1/p' deploy/chart/foundry/values.yaml)
+          helm package deploy/chart/foundry --version "$CHART_VERSION" --app-version "$app_version" --destination "$work"
+          helm push "$work/foundry-$CHART_VERSION.tgz" "$CHART_REPOSITORY"

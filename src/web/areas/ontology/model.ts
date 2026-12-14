@@ -25,7 +25,7 @@ import type {
   Tenant,
   WorkspaceGateReason,
 } from "../../../shared/wfe";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { NO_WORKSPACE_SUBSCRIPTION } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import type { Status } from "../../kit";
@@ -3489,7 +3489,7 @@ export const STEP_COPY: Record<
   sources: {
     title: "Connect your data or upload documents",
     // A local build offers no API source (data-api.ts's connectorKindsQuery).
-    text: LOCAL
+    text: SELF_HOSTED
       ? "What Foundry’s agent drafts from: synced tables, table files, and folders of contracts, notes and other text. Any will do."
       : "What Foundry’s agent drafts from: synced tables, pieces your agents send, table files, and folders of contracts, notes and other text. Any will do.",
   },

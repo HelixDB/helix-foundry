@@ -31,6 +31,36 @@ export const e2eLocalPorts: MockPorts = {
   app: Number(process.env.E2E_LOCAL_APP_PORT) || 3101,
 };
 
+// The team build's suite (tests/e2e/team) runs a third app and mock.
+export const e2eTeamPorts: MockPorts = {
+  mock: Number(process.env.E2E_TEAM_MOCK_PORT) || 4112,
+  app: Number(process.env.E2E_TEAM_APP_PORT) || 3102,
+};
+
+/**
+ * A team build (src/shared/deployment.ts) against the mock as its install's
+ * API (MOCK_TEAM): people sign in at the mock's identity provider, Ada's
+ * email being the install's owner.
+ */
+export function teamMockEnv({ mock, app }: MockPorts): Record<string, string> {
+  const mockOrigin = `http://127.0.0.1:${mock}`,
+    token = "mock-only-site-token-0123456789abcdef";
+  return {
+    NEXT_PUBLIC_APP_ENV: "mock",
+    NEXT_PUBLIC_FOUNDRY_MODE: "team",
+    HELIX_WFE_ORIGIN: mockOrigin,
+    FOUNDRY_ORIGIN: `http://localhost:${app}`,
+    FOUNDRY_LOCAL_TOKEN: token,
+    FOUNDRY_SSO_LABEL: "Sign in with Acme SSO",
+    MOCK_LOCAL_TOKEN: token,
+    MOCK_TEAM: "1",
+    MOCK_AI_DEFAULT: "anthropic",
+    MOCK_PORT: String(mock),
+    MOCK_ORIGIN: mockOrigin,
+    NEXT_TELEMETRY_DISABLED: "1",
+  };
+}
+
 /** A local build (src/shared/deployment.ts) against the mock as its API. */
 export function localMockEnv({ mock, app }: MockPorts): Record<string, string> {
   const mockOrigin = `http://127.0.0.1:${mock}`,

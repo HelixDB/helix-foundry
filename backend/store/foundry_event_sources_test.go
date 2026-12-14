@@ -1416,7 +1416,7 @@ func TestEventSourceSyncReads(t *testing.T) {
 		db := newTestStore(t)
 		c := eventSource(t, db, workspaceID, "cursor")
 		require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26("ES-cursor-sync"), ConnectorID: c.ID, WorkspaceID: workspaceID}))
-		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute)
+		claimed, err := db.ClaimConnectorSync(ctx, "w1", time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, claimed)
 		done := make(chan struct{})

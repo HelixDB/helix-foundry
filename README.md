@@ -138,6 +138,7 @@ The site, the Foundry app and its same-origin API proxy (Next.js), is at the roo
 pnpm install
 pnpm dev:mock        # the hosted site against a mock API, on http://localhost:3000
 pnpm dev:mock:local  # the local build against the mock
+pnpm dev:mock:team   # the team build (a company's own install) against the mock
 ```
 
 The mock stands in for the API and sign-in, so no account or secret is needed. Before sending a change, run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm e2e` (Playwright; needs `pnpm exec playwright install chromium`). [AGENTS.md](AGENTS.md) describes the layout and the rules.

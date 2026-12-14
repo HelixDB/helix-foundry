@@ -1,7 +1,9 @@
 // What Slack's and Helix's ways back to the site carry, kept in this tab
 // before any call, and the URL then cleaned: Slack's return from adding the
 // app (/slack/installed?code=&state=, or ?error=&state= when the person
-// cancelled), the one-time link the app sends a person in Slack
+// cancelled), its return from a person's own sign-in for Founder's search
+// (/slack/connected, the same), the one-time link the app sends a person in
+// Slack
 // (/slack/link?workspace=<id>#t=<token>), a local install's request to link
 // it to Helix (the hosted site's /relay/link?state=&code_challenge=
 // &redirect_uri=&name=), and Helix's answer to that request back on the
@@ -29,7 +31,8 @@ const MAX = 512;
 /**
  * What a way back carried: a finished install, a cancelled one (with its
  * state when Slack sent it, so the WFE can say where the install was
- * started), a link, a
+ * started), a person's sign-in for search or its cancel (likewise), a
+ * link, a
  * local install asking to be linked to Helix (its state, PKCE challenge,
  * Connectors › Slack and name, as it sent them), or Helix's answer to it on
  * the local install: a code for its state, or a cancel.
@@ -37,6 +40,8 @@ const MAX = 512;
 export type SlackReturn =
   | { kind: "installed"; code: string; state: string; at: number }
   | { kind: "install_error"; error: string; state?: string; at: number }
+  | { kind: "connected"; code: string; state: string; at: number }
+  | { kind: "connect_error"; error: string; state?: string; at: number }
   | { kind: "link"; token: string; at: number }
   | {
       kind: "relay_link";
@@ -99,21 +104,31 @@ export function captureSlackReturn(
   const ok = (v: unknown): v is string =>
     typeof v === "string" && v.length > 0 && v.length <= 512;
   let kept: SlackReturn | null = null;
-  if (url.pathname === "/slack/installed") {
+  if (
+    url.pathname === "/slack/installed" ||
+    url.pathname === "/slack/connected"
+  ) {
     if (!url.search) return false;
     const q = new URLSearchParams(url.search),
       code = q.get("code"),
       state = q.get("state"),
-      error = q.get("error");
+      error = q.get("error"),
+      connect = url.pathname === "/slack/connected";
     kept =
       ok(code) && ok(state)
-        ? { kind: "installed", code, state, at: now }
+        ? connect
+          ? { kind: "connected", code, state, at: now }
+          : { kind: "installed", code, state, at: now }
         : ok(error) && /^[a-z_]{1,64}$/.test(error)
           ? ok(state)
-            ? { kind: "install_error", error, state, at: now }
-            : { kind: "install_error", error, at: now }
+            ? connect
+              ? { kind: "connect_error", error, state, at: now }
+              : { kind: "install_error", error, state, at: now }
+            : connect
+              ? { kind: "connect_error", error, at: now }
+              : { kind: "install_error", error, at: now }
           : null;
-    replace("/slack/installed");
+    replace(url.pathname);
   } else if (url.pathname === "/slack/link") {
     if (!url.hash) return false;
     const token = new URLSearchParams(url.hash.slice(1)).get("t");
@@ -246,9 +261,13 @@ export function readSlackReturn<K extends SlackReturn["kind"]>(
   )
     return null;
   const well =
-    r.kind === "installed" || r.kind === "relay_return"
+    r.kind === "installed" ||
+    r.kind === "connected" ||
+    r.kind === "relay_return"
       ? fits(r.code) && fits(r.state)
-      : r.kind === "install_error" || r.kind === "relay_error"
+      : r.kind === "install_error" ||
+          r.kind === "connect_error" ||
+          r.kind === "relay_error"
         ? fits(r.error) &&
           ERROR_CODE.test(r.error) &&
           (r.kind === "relay_error" || r.state === undefined || fits(r.state))

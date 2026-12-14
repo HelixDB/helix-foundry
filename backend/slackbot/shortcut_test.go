@@ -55,6 +55,7 @@ func TestShortcutAnswersInTheMessagesThread(t *testing.T) {
 	first := w.only()
 	assert.Equal(t, model.AgentPerson{UserID: adaID}, first.Principal)
 	assert.Equal(t, model.FoundryAgentSurfaceSlack, first.Surface)
+	assert.Equal(t, &model.FoundryAgentTurnSlack{UserID: ada}, first.Slack, "answered in the channel, which reads it")
 	assert.Equal(t, asked("@grace", "Is @alan renewing *Globex*? `x`"), first.Input)
 	working := w.slack.posts("Working")
 	require.Len(t, working, 1)

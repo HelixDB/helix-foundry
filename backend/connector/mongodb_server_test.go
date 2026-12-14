@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -130,7 +131,7 @@ func TestMongoDBServer(t *testing.T) {
 		t.Fatalf("unavailable = %+v", d.Unavailable)
 	}
 	customers := tableOf(t, d, name+".customers")
-	if !slices.Equal(customers.Columns, []Column{{Name: "_id", Type: "objectId"}, {Name: "name", Type: "string"}, {Name: "status", Type: "string", Nullable: true},
+	if !reflect.DeepEqual(customers.Columns, []Column{{Name: "_id", Type: "objectId"}, {Name: "name", Type: "string"}, {Name: "status", Type: "string", Nullable: true},
 		{Name: "balance", Type: "decimal", Nullable: true}, {Name: "address", Type: "object", Nullable: true}, {Name: "tags", Type: "array", Nullable: true},
 		{Name: "uid", Type: "uuid", Nullable: true}, {Name: "updatedAt", Type: "date"}}) || !slices.Equal(customers.PrimaryKey, []string{"_id"}) ||
 		customers.EstimatedRows == nil || *customers.EstimatedRows != 3 || len(customers.Preview) != 3 {
@@ -213,7 +214,7 @@ func TestMongoDBServer(t *testing.T) {
 	// A field the sample didn't see is read as text and added to the columns.
 	mongoInsert(t, db.Collection("customers"), bson.D{{Key: "_id", Value: bson.NewObjectID()}, {Key: "name", Value: "Hooli"}, {Key: "late", Value: int32(9)}})
 	sink = rowSink{}
-	if written, err = k.Sync(ctx, src, customers, &sink); err != nil || written.Columns[len(written.Columns)-1] != (Column{Name: "late", Type: "string", Nullable: true}) ||
+	if written, err = k.Sync(ctx, src, customers, &sink); err != nil || !reflect.DeepEqual(written.Columns[len(written.Columns)-1], Column{Name: "late", Type: "string", Nullable: true}) ||
 		len(customers.Columns) != 8 {
 		t.Fatalf("late field = (%+v, %v)", written.Columns, err)
 	}

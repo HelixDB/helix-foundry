@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -111,7 +112,9 @@ func assertCustomersAndOrders(t *testing.T, d Discovery) {
 	if !slices.Equal(orders.PrimaryKey, []string{"id"}) {
 		t.Fatalf("orders primary key = %v", orders.PrimaryKey)
 	}
-	if !slices.Equal(orders.ForeignKeys, []ForeignKey{{Column: "customer_id", ReferencedTable: "customers", ReferencedColumn: "id"}}) {
+	// The key's name is the database's own (orders_customer_id_fkey, orders_ibfk_1, FK__orders__…).
+	if fks := orders.ForeignKeys; len(fks) != 1 || fks[0].Constraint == "" ||
+		(ForeignKey{Constraint: fks[0].Constraint, Column: "customer_id", ReferencedTable: "customers", ReferencedColumn: "id"}) != fks[0] {
 		t.Fatalf("orders foreign keys = %+v", orders.ForeignKeys)
 	}
 	if len(orders.Columns) != 3 || orders.Columns[1].Name != "customer_id" || !orders.Columns[1].Nullable ||
@@ -122,6 +125,46 @@ func assertCustomersAndOrders(t *testing.T, d Discovery) {
 		t.Fatalf("notes primary key = %v", notes.PrimaryKey)
 	}
 }
+
+// assertDeclaredKeys checks what every database reports for declaredKeys'
+// tables: each foreign key whole under its name, cross-schema ones naming
+// their schema, and unique keys other than the primary key, each over whole
+// columns of every row in key order.
+func assertDeclaredKeys(t *testing.T, d Discovery, other string) {
+	t.Helper()
+	shipments := findTable(t, d, "shipments")
+	want := []ForeignKey{
+		{Constraint: "shipments_billed_fk", Column: "billed_to", ReferencedTable: "accounts", ReferencedColumn: "id", ReferencedSchema: other},
+		{Constraint: "shipments_customer_fk", Column: "customer_id", ReferencedTable: "customers", ReferencedColumn: "id"},
+		{Constraint: "shipments_from_fk", Column: "from_country", ReferencedTable: "regions", ReferencedColumn: "country"},
+		{Constraint: "shipments_from_fk", Column: "from_code", ReferencedTable: "regions", ReferencedColumn: "code"},
+		{Constraint: "shipments_to_fk", Column: "to_country", ReferencedTable: "regions", ReferencedColumn: "country"},
+		{Constraint: "shipments_to_fk", Column: "to_code", ReferencedTable: "regions", ReferencedColumn: "code"},
+	}
+	if !slices.Equal(shipments.ForeignKeys, want) {
+		t.Fatalf("shipments foreign keys = %+v\nwant %+v", shipments.ForeignKeys, want)
+	}
+	if got := UniqueKeys(findTable(t, d, "regions").Columns); !reflect.DeepEqual(got, [][]string{{"code", "country"}, {"name"}}) {
+		t.Fatalf("regions unique keys = %v", got)
+	}
+	if got := UniqueKeys(shipments.Columns); got != nil {
+		t.Fatalf("shipments unique keys = %v", got)
+	}
+}
+
+// declaredKeysTables are declared keys every database reports alike, beside
+// customersAndOrders; %[1]s is another schema (a MySQL database) holding
+// accounts.
+const declaredKeysTables = `
+CREATE TABLE regions (country CHAR(2) NOT NULL, code CHAR(3) NOT NULL, name VARCHAR(100), PRIMARY KEY (country, code),
+  CONSTRAINT regions_name_key UNIQUE (name));
+CREATE UNIQUE INDEX regions_code_country ON regions (code, country);
+CREATE TABLE shipments (id INT PRIMARY KEY, from_country CHAR(2), from_code CHAR(3), to_country CHAR(2), to_code CHAR(3),
+  customer_id INT, billed_to INT,
+  CONSTRAINT shipments_from_fk FOREIGN KEY (from_country, from_code) REFERENCES regions (country, code),
+  CONSTRAINT shipments_to_fk FOREIGN KEY (to_country, to_code) REFERENCES regions (country, code),
+  CONSTRAINT shipments_customer_fk FOREIGN KEY (customer_id) REFERENCES customers (id),
+  CONSTRAINT shipments_billed_fk FOREIGN KEY (billed_to) REFERENCES %[1]s.accounts (id));`
 
 // everyCapture is a plan that allows every capture method.
 var everyCapture = []Capture{CaptureFull, CaptureCursor, CaptureEvents, CaptureLog}
@@ -138,6 +181,23 @@ func TestMySQLConnector(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertCustomersAndOrders(t, d)
+	})
+	// A composite key, two keys into one table and a key into another
+	// database each come whole under their names; a unique key over a
+	// column's prefix or an expression is no key of its values.
+	t.Run("reports each key whole, keys into another database and unique keys", func(t *testing.T) {
+		database := mysqlFixture(t)
+		other := database + "_other"
+		seedMySQL(t, database, "CREATE DATABASE "+other+"; CREATE TABLE "+other+".accounts (id INT PRIMARY KEY)")
+		t.Cleanup(func() { seedMySQL(t, database, "SET FOREIGN_KEY_CHECKS=0; DROP DATABASE "+other) })
+		seedMySQL(t, database, fmt.Sprintf(declaredKeysTables, other)+`
+CREATE UNIQUE INDEX regions_name_prefix ON regions (name(10));
+CREATE UNIQUE INDEX regions_name_lower ON regions ((lower(name)));`)
+		d, err := discoverDatabase(t, kindOf(t, local, "mysql"), base(database), "helix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertDeclaredKeys(t, d, other)
 	})
 	// InnoDB always estimates, 0 for an empty table; ANALYZE refreshes the
 	// estimate information_schema caches. A 0 may be a cached estimate of a
@@ -229,6 +289,63 @@ func TestPostgresConnector(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertCustomersAndOrders(t, d)
+	})
+	// A composite key, two keys into one table and a key into another schema
+	// each come whole under their names, to a user that can only read. A key
+	// into a partitioned table is the parent's alone, never one per
+	// partition, a partition's copy of its parent's key is the parent's, and
+	// a NOT VALID key holds nothing of the rows already there. A unique index
+	// over an expression or some rows only is no key of its values, and its
+	// INCLUDE columns are no part of one.
+	t.Run("reports each key whole, keys into other schemas and unique keys", func(t *testing.T) {
+		schema := postgresFixture(t)
+		other := schema + "_other"
+		seedPostgres(t, schema, "CREATE SCHEMA "+other+"; CREATE TABLE "+other+".accounts (id INT PRIMARY KEY)")
+		t.Cleanup(func() { seedPostgres(t, schema, "DROP SCHEMA "+other+" CASCADE") })
+		seedPostgres(t, schema, fmt.Sprintf(declaredKeysTables, other)+`
+ALTER TABLE shipments ADD CONSTRAINT shipments_unchecked_fk FOREIGN KEY (billed_to) REFERENCES customers (id) NOT VALID;
+CREATE UNIQUE INDEX regions_name_lower ON regions (lower(name));
+CREATE UNIQUE INDEX regions_code_named ON regions (code) WHERE name IS NOT NULL;
+CREATE UNIQUE INDEX regions_name_covering ON regions (name) INCLUDE (code);
+CREATE TABLE events (id INT, at INT, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
+CREATE TABLE events_a PARTITION OF events FOR VALUES FROM (0) TO (10);
+CREATE TABLE events_b PARTITION OF events FOR VALUES FROM (10) TO (20);
+CREATE TABLE marks (id INT PRIMARY KEY, event_id INT, event_at INT,
+  CONSTRAINT marks_event_fk FOREIGN KEY (event_id, event_at) REFERENCES events (id, at));
+CREATE TABLE logs (id INT, at INT, customer_id INT, CONSTRAINT logs_customer_fk FOREIGN KEY (customer_id) REFERENCES customers (id))
+  PARTITION BY RANGE (at);
+CREATE TABLE logs_a PARTITION OF logs FOR VALUES FROM (0) TO (10);`)
+		settings := base(schema)
+		settings["user"] = postgresReader(t, schema)
+		d, err := discoverDatabase(t, kindOf(t, local, "postgres"), settings, "reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertDeclaredKeys(t, d, other)
+		wantMarks := []ForeignKey{
+			{Constraint: "marks_event_fk", Column: "event_id", ReferencedTable: "events", ReferencedColumn: "id"},
+			{Constraint: "marks_event_fk", Column: "event_at", ReferencedTable: "events", ReferencedColumn: "at"},
+		}
+		if marks := findTable(t, d, "marks"); !slices.Equal(marks.ForeignKeys, wantMarks) {
+			t.Fatalf("marks foreign keys = %+v", marks.ForeignKeys)
+		}
+		if logs := findTable(t, d, "logs"); !slices.Equal(logs.ForeignKeys, []ForeignKey{
+			{Constraint: "logs_customer_fk", Column: "customer_id", ReferencedTable: "customers", ReferencedColumn: "id"},
+		}) {
+			t.Fatalf("logs foreign keys = %+v", logs.ForeignKeys)
+		}
+		if slices.Contains(tableNames(d), "logs_a") {
+			t.Fatalf("tables = %v, want no partitions unless chosen", tableNames(d))
+		}
+		// A partition is listed once chosen, without its parent's key.
+		settings["tables"] = []string{"logs", "logs_a"}
+		d, err = discoverDatabase(t, kindOf(t, local, "postgres"), settings, "reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if part := findTable(t, d, "logs_a"); len(part.ForeignKeys) != 0 {
+			t.Fatalf("a partition's foreign keys = %+v", part.ForeignKeys)
+		}
 	})
 	// A table never analyzed has no estimate (reltuples -1), not an estimate
 	// of none; once analyzed, a reader sees what the planner counted.

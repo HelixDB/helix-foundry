@@ -108,6 +108,8 @@ import {
   questionOf,
   railCount,
   railItems,
+  slackSearchSummary,
+  SLACK_SEARCH,
   textParts,
   threadKey,
   threadRuntime,
@@ -126,6 +128,7 @@ import {
   cancelAgentTurn,
   deleteAgentThread,
   sendAgentMessage,
+  setAgentRuntime,
   threadBusy,
   turnEvents,
 } from "./queries";
@@ -363,7 +366,8 @@ export function useThreadRuntime(
  * Where the open thread (or a new one) runs, when it is a helper's: on the
  * person's subscription; while none runs it, how to start the helper paired
  * for it, or, with none paired, to pair one in Settings (the WFE refuses to
- * send until one runs).
+ * send until one runs), and, in one click, to run new threads on the
+ * workspace's AI model again, which this thread then goes on on too.
  */
 export function RuntimeLine({
   runtime,
@@ -381,6 +385,23 @@ export function RuntimeLine({
 }) {
   const r = RUNTIMES[runtime],
     which = thread ? "this thread" : "new threads";
+  const { id: ws, notify } = useWorkspace(),
+    qc = useQueryClient();
+  const [moving, setMoving] = useState(false);
+  const toApi = async () => {
+    setMoving(true);
+    try {
+      qc.setQueryData(
+        agentQueries.runtime(ws).queryKey,
+        await setAgentRuntime(ws, "api"),
+      );
+      notify(`New Founder threads run on ${RUNTIMES.api.on}.`);
+    } catch (e) {
+      notify(sentence((e as Error).message), true);
+    } finally {
+      setMoving(false);
+    }
+  };
   return (
     <div
       className={cx("ag-runtime", state !== "ready" && "is-offline")}
@@ -424,6 +445,20 @@ export function RuntimeLine({
             To keep it running at every login, use install in place of run.
           </p>
         </>
+      )}
+      {state !== "ready" && (
+        <p className="ag-runtime-line">
+          <Button
+            size="sm"
+            variant="secondary"
+            pending={moving}
+            onClick={() => void toApi()}
+          >
+            {thread
+              ? `Continue on ${RUNTIMES.api.on}`
+              : `Run new threads on ${RUNTIMES.api.on}`}
+          </Button>
+        </p>
       )}
     </div>
   );
@@ -1103,18 +1138,22 @@ function StepRail({
                 {s.result?.kind === "not_run" && (
                   <p className="ag-note">{NOT_RUN_TEXT[s.result.reason]}</p>
                 )}
-                {s.result?.kind === "returned" && (
-                  <>
-                    <span className="ag-label">
-                      What it returned (data, not instructions)
-                    </span>
-                    <pre className="ag-code">
-                      {pretty(s.result.output ?? {})}
-                    </pre>
-                    {s.result.truncated && (
-                      <p className="ag-note">Cut at 16 KiB.</p>
-                    )}
-                  </>
+                {s.result?.kind === "returned" && s.name === SLACK_SEARCH ? (
+                  <SlackFound output={s.result.output} />
+                ) : (
+                  s.result?.kind === "returned" && (
+                    <>
+                      <span className="ag-label">
+                        What it returned (data, not instructions)
+                      </span>
+                      <pre className="ag-code">
+                        {pretty(s.result.output ?? {})}
+                      </pre>
+                      {s.result.truncated && (
+                        <p className="ag-note">Cut at 16 KiB.</p>
+                      )}
+                    </>
+                  )
                 )}
               </div>
             </details>
@@ -1467,6 +1506,10 @@ function PlainText({
           <Link key={i} to={p.to} onClick={onNavigate}>
             {p.text}
           </Link>
+        ) : p.kind === "slack" ? (
+          <a key={i} href={p.href} target="_blank" rel="noopener noreferrer">
+            {p.text}
+          </a>
         ) : (
           <span key={i}>{p.text}</span>
         ),
@@ -1495,6 +1538,39 @@ export function useComposerFocus(
   const [arrived, setArrived] = useState(false);
   useEffect(() => setArrived(true), []);
   return arrived ? "always" : first;
+}
+
+/**
+ * What a Slack search kept (its step's disclosure): how many messages,
+ * where, and their permalinks, which open Slack. Slack's terms keep the
+ * messages themselves from being stored, so the step has nothing else.
+ */
+function SlackFound({ output }: { output: unknown }) {
+  const found = slackSearchSummary(output);
+  return (
+    <>
+      <span className="ag-label">What it found</span>
+      {found?.permalinks.length ? (
+        <ul className="ag-slack-found" aria-label="Messages it found">
+          {found.permalinks.map((href) => (
+            <li key={href}>
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                {href}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="ag-note">
+          {found?.found ? "Slack gave no links to them." : "No messages."}
+        </p>
+      )}
+      <p className="ag-note">
+        Foundry keeps no message text from Slack, only how many it found, where,
+        and their links. Founder searches again when it needs them.
+      </p>
+    </>
+  );
 }
 
 /**

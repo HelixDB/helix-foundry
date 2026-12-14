@@ -289,6 +289,45 @@ export type InviteWorkspaceMemberRequest = {
   role: WorkspaceRole;
 };
 
+// ---------------------------------------------------------------- Team members
+
+// A team install's own people routes (src/shared/deployment.ts; its
+// directory, contract/directory.swagger.json, in the WFE's shapes): hosted,
+// role changes, removal and invitations stay in the Helix dashboard. A team
+// install sends no email: an invitation is a role given to an email, which
+// that person gets the first time they sign in with the company's SSO, and
+// inviting someone already in changes their role.
+
+/**
+ * v1WorkspaceInvitation: a role waiting for an email's first sign-in.
+ * `expiresAt` is empty: a team install's never expire.
+ */
+export type WorkspaceInvitation = {
+  id: string;
+  workspaceId?: string;
+  email?: string;
+  role?: WorkspaceRole;
+  expiresAt?: string;
+  timestamps?: Timestamps;
+};
+
+/** GET /v1/workspaces/{workspaceId}/invitations: the pending ones. */
+export type ListWorkspaceInvitationsResponse = {
+  invitations?: WorkspaceInvitation[];
+  nextPageToken?: string;
+};
+
+/**
+ * PATCH /v1/workspaces/{workspaceId}/members/{userId}. Owners set any role;
+ * admins only admin or member, never on an owner. An owner the install names
+ * (FAILED_PRECONDITION) and the last owner can't be moved down.
+ */
+export type UpdateMemberRoleRequest = { role: WorkspaceRole };
+export type UpdateMemberRoleResponse = { member?: WorkspaceMember };
+// DELETE /v1/workspaces/{workspaceId}/members/{userId} answers {}: the person
+// is signed out at once and can't sign in again until invited again. Owners'
+// rules as for a role change; no one removes themselves.
+
 // ---------------------------------------------------------------- Directory sync
 
 /**
@@ -1830,6 +1869,81 @@ export type OntologyGeneration = {
   // and carries on (foundry.ontology.answer_days after askedAt, 7 days by
   // default).
   answersDueAt?: string | null;
+  // What an AI draft's agent has done so far, written every few seconds
+  // while it runs and kept once it ends; unset for a sample, a revision
+  // and a generation from before progress.
+  progress?: OntologyGenerationProgress | null;
+  // Its draft stopped early (progress.stopped) and the agent's turn is kept:
+  // GenerateOntologyRequest.continueGenerationId may name it, once, until
+  // the ontology's next generation.
+  continuable?: boolean;
+  // The stopped-early generation this one goes on from; "" otherwise.
+  continuedFromGenerationId?: string;
+};
+
+/** v1OntologyGenerationPhase: what the agent is doing, from its last tool. */
+export type OntologyGenerationPhase =
+  | "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED"
+  | "ONTOLOGY_GENERATION_PHASE_PREPARING"
+  | "ONTOLOGY_GENERATION_PHASE_READING"
+  | "ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS"
+  | "ONTOLOGY_GENERATION_PHASE_WRITING"
+  | "ONTOLOGY_GENERATION_PHASE_DRY_RUN"
+  | "ONTOLOGY_GENERATION_PHASE_PREVIEWING"
+  | "ONTOLOGY_GENERATION_PHASE_EVALUATING"
+  | "ONTOLOGY_GENERATION_PHASE_CHECKING"
+  | "ONTOLOGY_GENERATION_PHASE_FINISHING";
+
+/** v1OntologyGenerationStop: why a draft stopped early. */
+export type OntologyGenerationStop =
+  | "ONTOLOGY_GENERATION_STOP_UNSPECIFIED"
+  // Its turns ran out of time.
+  | "ONTOLOGY_GENERATION_STOP_WALL"
+  // It made maxSteps model calls.
+  | "ONTOLOGY_GENERATION_STOP_STEPS"
+  // It spent maxUsd.
+  | "ONTOLOGY_GENERATION_STOP_USD"
+  // The conversation grew past the model's context.
+  | "ONTOLOGY_GENERATION_STOP_CONTEXT"
+  // Evidence for its rules was still being gathered.
+  | "ONTOLOGY_GENERATION_STOP_PENDING"
+  // The model failed in a way another try may clear.
+  | "ONTOLOGY_GENERATION_STOP_MODEL"
+  // The model stopped before its draft accounted for every source.
+  | "ONTOLOGY_GENERATION_STOP_UNFINISHED";
+
+/**
+ * v1OntologyGenerationProgress: what a draft's agent turn has done against
+ * its caps, which the generation's turns share. A turn that stops for the
+ * model's context, evidence still being gathered, an unfinished draft or a
+ * model failure another try may clear goes on by itself, up to
+ * maxContinues times, while a tenth of the generation's spend, steps and
+ * time is left. A turn stopped by its spend, steps or time has used what
+ * the generation had left, so it doesn't.
+ */
+export type OntologyGenerationProgress = {
+  phase?: OntologyGenerationPhase;
+  // Model calls made, of at most maxSteps.
+  steps?: number;
+  maxSteps?: number;
+  // What the model calls cost, in US dollars, of at most maxUsd.
+  usd?: number;
+  maxUsd?: number;
+  // Seconds the generation's turns have run, the current one's so far
+  // included, of at most maxWallSecs, which its turns share.
+  elapsedSecs?: number;
+  maxWallSecs?: number;
+  // The tables (synced and table files) the agent has looked at.
+  tablesRead?: number;
+  tables?: number;
+  continues?: number;
+  maxContinues?: number;
+  // Near a cap and finishing what it has.
+  wrappingUp?: boolean;
+  // Why the draft stopped early; unspecified while it runs or when it
+  // finished. A stopped draft lists what it left out in its definition.
+  stopped?: OntologyGenerationStop;
+  updatedAt?: string | null;
 };
 
 /**
@@ -1918,6 +2032,11 @@ export type GenerateOntologyRequest = {
   // would, and email the requester when that load ends. The new-ontology
   // wizard's first ontology sets it. Not with `sample`.
   loadWhenReady?: boolean;
+  // A stopped-early generation of this ontology (`continuable`) to go on
+  // from, with a fresh budget, reading what it read toward its goal. Every
+  // other field but loadWhenReady must be unset (INVALID_ARGUMENT); one
+  // that isn't continuable is FAILED_PRECONDITION.
+  continueGenerationId?: string;
 };
 
 /**
@@ -3064,7 +3183,25 @@ export type FoundryQuestion = {
   createdAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  // The signed-in person's own rating of its answer; missing until they rate
+  // it.
+  myRating?: QuestionRating | null;
 };
+
+/**
+ * v1FoundryQuestionRating: one person's grade of an answer, 1 (poor) to 5
+ * (excellent), with an optional note. RateFoundryQuestion (`:rate`, with
+ * `{rating, note}`) sets the caller's, replacing the one before, on an
+ * answered or cannot_answer question.
+ */
+export type QuestionRating = {
+  rating?: number;
+  note?: string;
+  ratedAt?: string | null;
+};
+
+/** RateFoundryQuestion's body: 1 to 5, and a note of at most 2,000 characters. */
+export type RateQuestionRequest = { rating: number; note?: string };
 
 /**
  * v1FoundryQuestionBudget: the workspace's own questions budget (separate
@@ -3210,6 +3347,10 @@ export type OntologyQuery = {
     // property, or an object of each key property's value.
     keys?: (string | number | Record<string, string | number>)[] | null;
     text?: string | null;
+    // Which of `text`'s matches it starts from (contract 4.39.0): only the
+    // best tier there is (exact, else prefix, else shared words), or every
+    // one, as when left out.
+    text_match?: "best" | "any";
   };
   steps?: {
     via: string;
@@ -4114,7 +4255,9 @@ export type AgentStopReason =
  * Why a call the model wrote never ran (agent.NotRunReason): a reply's
  * calls past its first 8, a turn's asks past its 3, a call after the turn's
  * time ran out, one the reply was writing at its length limit, one whose
- * input isn't JSON, or one after the turn asked its person.
+ * input isn't JSON, one after the turn asked its person, a turn's Slack
+ * searches past its 5, or a prepare or Analyst question after the turn
+ * searched Slack.
  */
 export type AgentNotRunReason =
   | "calls"
@@ -4122,7 +4265,9 @@ export type AgentNotRunReason =
   | "time"
   | "length"
   | "input"
-  | "asked";
+  | "asked"
+  | "searches"
+  | "searched";
 /**
  * A turn's events (FoundryAgentEvent.eventJson), each with its `type`: a
  * closed set the page parses without trust. Text is the model's, shown as
@@ -6144,6 +6289,11 @@ export type FoundryAiConfig = {
   // its check's ProbeDetail (AgentProbeDetail).
   probeFailure?: string;
   probeDetail?: string;
+  // The task whose check failed first (draft, ask, extract, verify or
+  // title), and what its provider said (at most 400 characters, never the
+  // key); empty when unknown or when it said nothing.
+  probeRole?: string;
+  probeMessage?: string;
   createdAt?: string;
   createdByName?: string;
   // The provider as failure copy names it: "Claude", or a custom server's host.
@@ -6172,6 +6322,13 @@ export type FoundryAiDefault = {
   kind?: FoundryAiKind;
   models?: FoundryAiModels;
   label?: string;
+  // A local install's configured default (local/.env), tested once as
+  // foundry starts, when that test failed: as FoundryAiConfig's probe*
+  // say it. Empty when it passed, hasn't ended, or didn't run; it still runs.
+  probeRole?: string;
+  probeFailure?: string;
+  probeDetail?: string;
+  probeMessage?: string;
 };
 
 /**
@@ -6218,6 +6375,9 @@ export type FoundryAi = {
   // A local install that names no default: how it found `default`, or that
   // it found none. Unset hosted, and where the install's .env names one.
   detected?: FoundryAiDetected;
+  // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
+  // can't be used, so `default` is unset. Empty when it can, and hosted.
+  defaultProblem?: string;
 };
 
 /** v1FoundryAIResponse: GET, PUT's and detect's answer. */
@@ -6301,6 +6461,11 @@ export type AgentProbeDetail =
   | "text_missing"
   | "context_too_small"
   | "unpriced"
+  | "key_auth_disabled"
+  | "network_restricted"
+  | "api_unsupported"
+  | "output_too_large"
+  | "tpm_too_low"
   | "none";
 
 /** ProviderKind: which API a model is reached through. */
@@ -6887,6 +7052,93 @@ export type PreviewFoundrySlackLinkResponse = {
  * unlinks the caller's own, or, for an owner or admin, anyone's.
  */
 export type FoundrySlackLinkResponse = { link?: FoundrySlackLink };
+
+/**
+ * v1FoundrySlackConversationType: a kind of Slack conversation a member's
+ * sign-in lets Founder search. With search.messages (the deployment's
+ * `foundry.slack.user_search`) search:read covers all of them; with Real-time
+ * Search each is behind a user scope of its own: PUBLIC_CHANNEL
+ * (search:read.public), PRIVATE_CHANNEL (search:read.private, those they are
+ * in), GROUP_DM (search:read.mpim), DIRECT_MESSAGE (search:read.im). A
+ * sign-in to the other method's scopes has none: the member connects again.
+ */
+export type FoundrySlackConversationType =
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM"
+  | "FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE";
+
+/**
+ * v1FoundrySlackUserSearch: a member's own Slack sign-in
+ * (foundry.slack.user_search, hosted only), which Founder searches Slack
+ * with as them, live, in their own threads (on the web, and in Slack only in
+ * direct messages and its agent view), keeping no message text.
+ */
+export type FoundrySlackUserSearch = {
+  // The workspace offers a sign-in now: the flag is on, Founder is, and the
+  // workspace has an install of its own.
+  available?: boolean;
+  // The caller has signed in; the rest is unset while not.
+  connected?: boolean;
+  slackUserId?: string;
+  // Their name in Slack; empty when Slack can't say just now.
+  slackName?: string;
+  // The user scopes Slack granted, which may be fewer than asked.
+  scopes?: string[];
+  // The kinds of conversation those scopes let Founder search.
+  conversationTypes?: FoundrySlackConversationType[];
+  connectedAt?: string;
+};
+
+/**
+ * v1FoundrySlackUserSearchResponse: GET and DELETE
+ * .../foundry/slack/user-search, and POST .../slack/user-search:finish, every
+ * member for themselves. GET and DELETE answer while the flag is off (a
+ * sign-in kept from before shows and can be removed); DELETE asks Slack to
+ * revoke the token, deletes it whatever Slack says and keeps the caller's
+ * link, NOT_FOUND without one.
+ */
+export type FoundrySlackUserSearchResponse = {
+  search?: FoundrySlackUserSearch;
+};
+
+/**
+ * v1StartFoundrySlackUserSearchResponse: POST .../slack/user-search:start
+ * (body {}): Slack's page asking for the user scopes search needs, in the
+ * installed Slack workspace, returning to the site's /slack/connected with
+ * a code and the state, which is bound to the caller and the workspace for
+ * ten minutes, once. FAILED_PRECONDITION: FOUNDRY_SLACK_USER_SEARCH_DISABLED,
+ * FOUNDRY_SLACK_APP_NOT_INSTALLED, FOUNDRY_AGENT_DISABLED.
+ */
+export type StartFoundrySlackUserSearchResponse = { authorizeUrl?: string };
+
+/**
+ * FoundryServiceFinishFoundrySlackUserSearchBody: POST
+ * .../slack/user-search:finish, what Slack returned to /slack/connected: the
+ * state with a code, or with Slack's error (spends the state,
+ * FOUNDRY_SLACK_CANCELLED). FAILED_PRECONDITION, besides Start's:
+ * FOUNDRY_SLACK_CONNECT_EXPIRED, FOUNDRY_SLACK_REFUSED,
+ * FOUNDRY_SLACK_CONNECT_TEAM, FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER,
+ * FOUNDRY_SLACK_SCOPES, FOUNDRY_SLACK_USER_TAKEN,
+ * FOUNDRY_SLACK_LINKED_ELSEWHERE. With no link it links the Slack user to
+ * the caller.
+ */
+export type FinishFoundrySlackUserSearchRequest =
+  | { code: string; state: string }
+  | { error: string; state: string };
+
+/**
+ * helix_foundry_slack_search's output as the ToolReturned event keeps it
+ * (backend agent.SlackSearchSummary): how many messages it found, their
+ * channels by name (direct messages by none) and their permalinks, never a
+ * message's words or author. Parsed without trust.
+ */
+export type AgentSlackSearchSummary = {
+  found: number;
+  channels?: string[];
+  permalinks?: string[];
+};
 
 // ---------------------------------------------------------------- Slack relay
 // Helix's Slack relay (foundry.slack.relay): a local Foundry install linked

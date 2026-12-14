@@ -20,7 +20,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { LOCAL } from "../shared/deployment";
+import { LOCAL, SELF_HOSTED, TEAM } from "../shared/deployment";
 import type { WhoamiResponse } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
 import {
@@ -38,7 +38,12 @@ import { StarPrompt } from "./shell/star-prompt";
 import { WorkspaceRoutes } from "./routes";
 import { applyTheme, readTheme } from "./shell/theme";
 import { currentFont } from "./shell/font";
-import { SignInPage, SignedInAs, VerifyEmailPage } from "./sign-in";
+import {
+  SignInPage,
+  SignedInAs,
+  TeamSignInPage,
+  VerifyEmailPage,
+} from "./sign-in";
 import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
 import { WorkspacePicker } from "./areas/workspace/picker";
 import { myAccessQuery } from "./areas/workspace/access-api";
@@ -178,9 +183,9 @@ function WorkspaceApp({
         user={user}
         onSwitch={onSwitch}
       >
-        {/* A local build has no accounts to break, and a grantee reads no
-            connectors. */}
-        {!LOCAL && !grantee && (
+        {/* A local or team build signs no connector in through Helix, so
+            no account can break, and a grantee reads no connectors. */}
+        {!SELF_HOSTED && !grantee && (
           <ChromeBoundary name="Connector notices" fallback={null}>
             <Suspense fallback={null}>
               <AccountBreaks key={current.id} />
@@ -343,12 +348,12 @@ function Authenticated() {
         retry={() => void me.refetch()}
       />
     );
-  // Opened on another name for this computer (127.0.0.1 for localhost): the
-  // site says which one it answers.
+  // Opened on another name than the install's (127.0.0.1 for localhost, or
+  // a team install's other address): the site says which one it answers.
   if (
     me.error instanceof ApiError &&
     me.error.code === "HOST_REJECTED" &&
-    LOCAL
+    SELF_HOSTED
   )
     return (
       <GateError text={me.error.message} retry={() => void me.refetch()} />
@@ -389,28 +394,56 @@ export default function FoundryApp() {
           <Routes>
             <Route
               path="/login"
-              element={LOCAL ? <Navigate to="/" replace /> : <SignInPage />}
+              element={
+                LOCAL ? (
+                  <Navigate to="/" replace />
+                ) : TEAM ? (
+                  <TeamSignInPage />
+                ) : (
+                  <SignInPage />
+                )
+              }
             />
+            {/* A team build signs in with its company's identity provider
+                only: no email codes, accounts or passwords of its own. */}
             <Route
               path="/login/verify"
               element={
-                LOCAL ? <Navigate to="/" replace /> : <VerifyEmailPage />
+                SELF_HOSTED ? (
+                  <Navigate to={LOCAL ? "/" : "/login"} replace />
+                ) : (
+                  <VerifyEmailPage />
+                )
               }
             />
             <Route
               path="/login/sign-up"
-              element={LOCAL ? <Navigate to="/" replace /> : <SignUpPage />}
+              element={
+                SELF_HOSTED ? (
+                  <Navigate to={LOCAL ? "/" : "/login"} replace />
+                ) : (
+                  <SignUpPage />
+                )
+              }
             />
             <Route
               path="/login/forgot"
               element={
-                LOCAL ? <Navigate to="/" replace /> : <ForgotPasswordPage />
+                SELF_HOSTED ? (
+                  <Navigate to={LOCAL ? "/" : "/login"} replace />
+                ) : (
+                  <ForgotPasswordPage />
+                )
               }
             />
             <Route
               path="/login/reset"
               element={
-                LOCAL ? <Navigate to="/" replace /> : <ResetPasswordPage />
+                SELF_HOSTED ? (
+                  <Navigate to={LOCAL ? "/" : "/login"} replace />
+                ) : (
+                  <ResetPasswordPage />
+                )
               }
             />
             <Route path="*" element={<Authenticated />} />

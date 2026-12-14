@@ -136,8 +136,8 @@ func TestServesTheWFEsRoutes(t *testing.T) {
 			}
 		}
 	}
-	if ops != 12 {
-		t.Errorf("the directory has %d operations, want 12", ops)
+	if ops != 18 {
+		t.Errorf("the directory has %d operations, want 18", ops)
 	}
 
 	// And it has what the site reads of each answer.
@@ -151,6 +151,12 @@ func TestServesTheWFEsRoutes(t *testing.T) {
 		{"/v1/tenants", "get"}:               {"tenants[].id", "tenants[].projectId", "tenants[].workspaceId", "tenants[].name", "tenants[].slug", "tenants[].status", "tenants[].queryState", "nextPageToken"},
 		{"/v1/tenants", "post"}:              {"tenant.id", "tenant.name", "tenant.slug"},
 		{"/v1/databases:query-read", "post"}: {"responseJson", "statusCode", "contentType"},
+		// A team install's members and invitations.
+		{"/v1/workspaces/{workspaceId}/members", "get"}: {"members[].id", "members[].workspaceId", "members[].role", "members[].user.id",
+			"members[].user.email", "members[].user.displayName", "nextPageToken"},
+		{"/v1/workspaces/{workspaceId}/invitations", "get"}: {"invitations[].id", "invitations[].email", "invitations[].role",
+			"invitations[].timestamps.createdAt", "nextPageToken"},
+		{"/v1/workspaces/{workspaceId}/members/{userId}", "patch"}: {"member.id", "member.role", "member.user.email"},
 	} {
 		sc := ours.Paths[route[0]][route[1]].Responses["200"].Schema
 		for _, field := range fields {

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -99,6 +100,23 @@ func (c *Catalog) Lookup(kind Kind, model string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
+}
+
+// Dearest is the row of kind's that costs most, by its output rate, then
+// its input rate, then the first name; false for a kind with no rows. On
+// Azure OpenAI, the dearest OpenAI model's.
+func (c *Catalog) Dearest(kind Kind) (Entry, bool) {
+	kind = rowsOf(kind)
+	var out Entry
+	for key, e := range c.entries {
+		if key.kind != kind {
+			continue
+		}
+		if out.Model == "" || cmp.Or(cmp.Compare(out.Output, e.Output), cmp.Compare(out.Input, e.Input), cmp.Compare(e.Model, out.Model)) < 0 {
+			out = e
+		}
+	}
+	return out, out.Model != ""
 }
 
 // Unpriced are the roles whose model is priced by a catalog row the catalog

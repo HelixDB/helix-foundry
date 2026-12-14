@@ -70,7 +70,7 @@ describe("next.config.ts", () => {
       mode: undefined,
       on: "1",
     },
-    { name: "prod", appEnv: " Prod ", mode: undefined, on: "" },
+    { name: "prod", appEnv: " Prod ", mode: undefined, on: "1" },
     { name: "local mode", appEnv: undefined, mode: "local", on: "" },
     { name: "local mode on dev", appEnv: "dev", mode: "local", on: "" },
   ])("offers connected apps in $name: '$on'", async ({ appEnv, mode, on }) => {
@@ -279,5 +279,37 @@ describe("next.config.ts", () => {
       afterFiles: [],
       fallback: [],
     });
+  });
+});
+
+// A team build (src/shared/deployment.ts): a company's own install, which
+// reaches none of Helix's services, whatever stamp's env it is built with.
+describe("next.config.ts in a team build", () => {
+  it.each(["dev", "prod", "mock", undefined])(
+    "takes nothing of Helix's (app env %s)",
+    async (appEnv) => {
+      const next = await config({
+        NEXT_PUBLIC_APP_ENV: appEnv,
+        NEXT_PUBLIC_FOUNDRY_MODE: "team",
+        NEXT_PUBLIC_WORKOS_REDIRECT_URI:
+          "https://foundry.helix-db.com/login/callback",
+      });
+      expect(next.output).toBe("standalone");
+      expect(next.env).toMatchObject({
+        NEXT_PUBLIC_HELIX_EVENTS_URL: "",
+        NEXT_PUBLIC_DATABUDDY_CLIENT_ID: "",
+        NEXT_PUBLIC_FOUNDRY_APPS: "",
+        NEXT_PUBLIC_HELIX_MCP_URL: "",
+        NEXT_PUBLIC_SAMPLE_DB_HOST: "",
+        NEXT_PUBLIC_FOUNDRY_DEMO_URL: "",
+        NEXT_PUBLIC_DEFAULT_WORKSPACE_REGION: "local",
+      });
+    },
+  );
+
+  it("refuses a mode it doesn't know", async () => {
+    await expect(config({ NEXT_PUBLIC_FOUNDRY_MODE: "teams" })).rejects.toThrow(
+      /must be unset, "local" or "team"/,
+    );
   });
 });

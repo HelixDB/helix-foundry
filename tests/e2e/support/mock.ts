@@ -67,6 +67,7 @@ export const mock = {
     // provider refused the workspace's key).
     ontologyStepMs?: number;
     ontologyOutcome?: "succeed" | "fail" | "retry" | "auth";
+    ontologyStopsEarly?: boolean;
     // A new generation's agent asks three questions before it drafts.
     ontologyQuestions?: boolean | "time_zone";
     // A revision measuring rules on a comparable load is over its budget.
@@ -297,6 +298,14 @@ export const mock = {
     slackEventsLimited?: boolean;
     // The shared bot's key can't answer (mock/routes/slack.ts's bot mode).
     slackBotBroken?: boolean;
+    // A member's Slack sign-in for Founder's search: on, the method it
+    // searches with, what Slack grants, a token Slack revoked, and the Slack
+    // user the sign-in is.
+    slackUserSearch?: boolean;
+    slackSearchApi?: "search.messages" | "assistant.search.context";
+    slackSearchScopes?: string[];
+    slackSearchRevoked?: boolean;
+    slackConnectUser?: string;
     slackBackfillMs?: number;
     slackLossyDays?: number;
   }) =>

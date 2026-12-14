@@ -295,33 +295,98 @@ func agentPrivate(addr netip.Addr) bool {
 	return slices.ContainsFunc(agentPrivateV6, contains) || b[0]&0xe0 != 0x20
 }
 
-// AzureEndpoint is an Azure OpenAI resource's endpoint, normalized to
-// https://<host>/openai/v1: https on an Azure OpenAI host, with no port,
-// user, query or fragment, and no path but /openai/v1.
+// AzureEndpoint is an Azure OpenAI resource's endpoint as the agent calls
+// it, https://<host>/openai/v1, from any URL Azure's portals show for the
+// resource (parseAzure): its refusal says why one can't be.
+//
+//	AzureEndpoint("https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview")
+//	// "https://acme.openai.azure.com/openai/v1"
 func AzureEndpoint(raw string) (string, error) {
-	const field = "provider.endpoint"
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() != "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", invalid(field, "must be https://<resource>.openai.azure.com")
+	endpoint, _, refusal := parseAzure(raw)
+	if refusal != azureOK {
+		return "", invalid("provider.endpoint", azureReasons[refusal])
 	}
-	host := strings.ToLower(u.Hostname())
-	if !hasAzureSuffix(host) {
-		return "", invalid(field, "must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com")
-	}
-	if path := strings.TrimRight(u.Path, "/"); path != "" && path != "/openai/v1" {
-		return "", invalid(field, "must have no path but /openai/v1")
-	}
-	return "https://" + host + "/openai/v1", nil
+	return endpoint, nil
 }
 
-func hasAzureSuffix(host string) bool {
-	for _, suffix := range azureHosts {
-		if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
-			return true
-		}
+// azureRefusal is why a URL is no Azure OpenAI resource's endpoint, a class
+// the site's azureTarget shares (testdata/azure_endpoints.json is both
+// sides' table of them).
+type azureRefusal string
+
+const (
+	azureOK azureRefusal = ""
+	// azureShape is no https URL with a host, or one with a user or a port
+	// but 443.
+	azureShape azureRefusal = "shape"
+	// azureGateway is an API Management gateway (*.azure-api.net), which
+	// takes its own subscription key header, never the api-key the agent sends.
+	azureGateway azureRefusal = "gateway"
+	// azureServerless is a serverless model endpoint (*.models.ai.azure.com,
+	// *.inference.ml.azure.com), which serves one model and no deployments.
+	azureServerless azureRefusal = "serverless"
+	// azureSovereign is Azure Government's or Azure China's (.azure.us,
+	// .azure.cn), whose hosts the agent doesn't call.
+	azureSovereign azureRefusal = "sovereign"
+	// azureOther is any other host.
+	azureOther azureRefusal = "other"
+)
+
+// azureReasons word each refusal after the field's name.
+var azureReasons = map[azureRefusal]string{
+	azureShape: "must be https://<resource>.openai.azure.com",
+	azureGateway: "is an API Management gateway (azure-api.net), whose subscription key Foundry can't send; " +
+		"use the Azure OpenAI resource's own endpoint, like https://<resource>.openai.azure.com",
+	azureServerless: "is a serverless model endpoint, not an Azure OpenAI resource; " +
+		"deploy the model in an Azure OpenAI or Foundry resource and use its endpoint, like https://<resource>.openai.azure.com",
+	azureSovereign: "is in Azure Government or Azure China, which Foundry doesn't call; " +
+		"use a resource in Azure's commercial cloud, like https://<resource>.openai.azure.com",
+	azureOther: "must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com",
+}
+
+var (
+	// azureDeploymentPath finds the deployment a Target URI names.
+	azureDeploymentPath = regexp.MustCompile(`/openai/deployments/([^/]+)`)
+	// azureDeploymentName is a deployment's name as Azure allows one.
+	azureDeploymentName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+
+// parseAzure reads a URL Azure's portals show for a resource: its
+// endpoint, with or without /openai/v1 or /openai; a Target URI
+// (/openai/deployments/<d>/..., /openai/responses) with its api-version; a
+// Foundry project's (/api/projects/<p>) or its model inference endpoint
+// (/models). On an Azure OpenAI host (azureHosts), over https, maybe at
+// port 443, with no user, it is the resource's endpoint, https://<host>/openai/v1,
+// whatever its path, query or fragment, and the deployment its path names,
+// if it names a valid one; a missing scheme is https. Anything else is
+// refused, saying why (azureRefusal).
+func parseAzure(raw string) (endpoint, deployment string, refusal azureRefusal) {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && !strings.Contains(raw, "://") {
+		raw = "https://" + raw
 	}
-	return false
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return "", "", azureShape
+	}
+	host := strings.ToLower(u.Hostname())
+	suffixed := func(suffixes ...string) bool {
+		return slices.ContainsFunc(suffixes, func(s string) bool { return strings.HasSuffix(host, s) && len(host) > len(s) })
+	}
+	switch {
+	case suffixed(".azure-api.net"):
+		return "", "", azureGateway
+	case suffixed(".models.ai.azure.com", ".inference.ml.azure.com"):
+		return "", "", azureServerless
+	case suffixed(".azure.us", ".azure.cn"):
+		return "", "", azureSovereign
+	case !suffixed(azureHosts...):
+		return "", "", azureOther
+	}
+	if m := azureDeploymentPath.FindStringSubmatch(u.Path); m != nil && azureDeploymentName.MatchString(m[1]) {
+		deployment = m[1]
+	}
+	return "https://" + host + "/openai/v1", deployment, azureOK
 }
 
 // Normalized is the settings with their endpoint's URL normalized; they

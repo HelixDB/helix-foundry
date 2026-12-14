@@ -33,9 +33,10 @@ const (
 // rules names every method of FoundryService and FoundryEventsService, so a
 // method added without a rule fails the package's tests. A grantee only
 // reads, asks and cancels its own questions, talks to Founder in its own
-// threads, starts and finishes its own workflow runs, links and unlinks its
-// own Slack account, and, as a partner app's install, sends pieces to the API
-// sources it was given: it changes nothing else.
+// threads, starts and finishes its own workflow runs, rates the answers to
+// its own questions, links and unlinks its own Slack account, and, as a
+// partner app's install, sends pieces to the API sources it was given: it
+// changes nothing else.
 var rules = map[string]Rule{
 	// Founder: a grantee talks to Founder in its own threads, from its
 	// restriction on; Founder only reads and asks for it (the turn's Reach),
@@ -128,6 +129,8 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryQuestions_FullMethodName:      Ontology,
 	foundryv1.FoundryService_ListFoundryQuestionEvents_FullMethodName: Ontology,
 	foundryv1.FoundryService_CancelFoundryQuestion_FullMethodName:     Ontology,
+	// A grantee rates the answers to its own questions.
+	foundryv1.FoundryService_RateFoundryQuestion_FullMethodName: Ontology,
 
 	// Review decisions.
 	foundryv1.FoundryService_ListFoundryReviewDecisions_FullMethodName:  Deny,
@@ -249,7 +252,8 @@ var rules = map[string]Rule{
 	// Helix Foundry for Slack: owners and admins add, disconnect, set the
 	// bot's mode and list; a grantee sees the install and links, and
 	// unlinks, its own Slack account, whose turns are then its own narrowed
-	// Founder turns. Slack's requests are the door's.
+	// Founder turns, and signs it in for Founder's search. Slack's requests
+	// are the door's.
 	foundryv1.FoundryService_GetFoundrySlack_FullMethodName:                  Workspace,
 	foundryv1.FoundryService_StartFoundrySlackInstall_FullMethodName:         Deny,
 	foundryv1.FoundryService_FinishFoundrySlackInstall_FullMethodName:        Deny,
@@ -259,6 +263,10 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_PreviewFoundrySlackLink_FullMethodName:          Workspace,
 	foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName:           Workspace,
 	foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName:           Workspace,
+	foundryv1.FoundryService_GetFoundrySlackUserSearch_FullMethodName:        Workspace,
+	foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName:      Workspace,
+	foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName:     Workspace,
+	foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName:     Workspace,
 	foundryv1.FoundryEventsService_ReceiveSlackRequest_FullMethodName:        Deny,
 	foundryv1.FoundryEventsService_RecordFoundrySlackFeedGaps_FullMethodName: Deny,
 	// The relay is the owner's and Helix's owners' and admins'; its calls

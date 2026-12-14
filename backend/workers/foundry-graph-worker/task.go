@@ -85,14 +85,17 @@ type jobQueue interface {
 	ParkFoundryGraphJob(ctx context.Context, jobID, workerID string, until time.Time) (bool, error)
 }
 
-// Task runs queued graph jobs one at a time: its agent sidecar and work
-// volume are sized for one load's snapshots. A deployment runs more jobs at
-// once with more replicas of the worker, each with its own sidecar. The
-// claim (ClaimFoundryGraphJob, FOR UPDATE SKIP LOCKED) hands each job to one
-// worker, an ontology has at most one live job, and renewLease stops an
-// attempt before its lease could lapse, so no two workers ever write one
-// load. Each job boosts only its own database (boost), and the proxy sends
-// a query the gateway rate limited (429) again with backoff.
+// Task runs queued graph jobs, foundry.graph.concurrency at once, each on a
+// goroutine of its own: its agent sidecar and work volume are sized for that
+// many loads' snapshots, which share the worker's snapshot cache. A
+// deployment that keeps one at a time runs more jobs with more replicas of
+// the worker, each with its own sidecar. The claim (ClaimFoundryGraphJob,
+// FOR UPDATE SKIP LOCKED) hands each job to one worker, an ontology has at
+// most one live job, so slots never run two jobs of one ontology, and
+// renewLease stops an attempt before its lease could lapse, so no two
+// workers ever write one load. Each job boosts only its own database
+// (boost), and the proxy sends a query the gateway rate limited (429) again
+// with backoff.
 type Task struct {
 	deps  Deps
 	cfg   config.GraphConfig
@@ -104,6 +107,9 @@ type Task struct {
 	workerID string
 	now      func() time.Time
 	worker   tasks.Worker
+	// slots holds one token per running job.
+	slots   chan struct{}
+	running sync.WaitGroup
 	// reviews keeps the review cards index beside the jobs, and advice
 	// asks the model about the cards the rules leave undecided.
 	reviews *indexer
@@ -135,7 +141,8 @@ func New(d Deps) (*Task, error) {
 	client := s3.NewFromConfig(d.AWS)
 	bucket := d.Cfg.Foundry.Sync.DataBucket
 	workerID := id.NewWorkerID()
-	t := &Task{deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, closeFn: agent.Close, workerID: workerID, now: time.Now, refreshLag: refreshLag}
+	t := &Task{deps: d, cfg: cfg, queue: d.DB, boosts: d.Boosts, closeFn: agent.Close, workerID: workerID, now: time.Now, refreshLag: refreshLag,
+		slots: make(chan struct{}, cfg.Concurrency)}
 	snapshots := snapshot.NewS3(client, bucket)
 	enrich := &enrichment.Load{DB: d.DB, Files: &enrichment.Files{Store: snapshots}, Cfg: d.Cfg.Foundry.Enrichment, Now: time.Now}
 	// Without Foundry plans sold no workspace is on Pro: loads apply the
@@ -147,7 +154,7 @@ func New(d Deps) (*Task, error) {
 		syncWait: boostSyncWait, syncPoll: boostSyncPoll, enrichment: enrich, maxRequestBytes: ontologyagent.MaxRequestBytes,
 		snapshots: &ontologyagent.SnapshotCache{
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: ontologyagent.GraphCache,
-			MaxBytes: cfg.Agent.MaxWorkBytes, Now: time.Now,
+			MaxBytes: cfg.Agent.MaxWorkBytes, KeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now,
 		},
 		// One request waits up to the agent's Helix timeout; the margin covers the gateway's own.
 		gateway: &helixgateway.Client{
@@ -168,11 +175,11 @@ func New(d Deps) (*Task, error) {
 
 func (t *Task) Name() string { return Name }
 
-// Start claims jobs every PollInterval and, beside them, keeps the review
-// cards index every PollInterval (review_cards.go), advises review cards
-// while foundry.reviews.advise is on (review_advice.go), and sweeps lapsed load
-// boosts every boost.SweepEvery, so a long job holds neither up; Stop waits
-// for both.
+// Start claims jobs every PollInterval while it has a free slot and, beside
+// them, keeps the review cards index every PollInterval (review_cards.go),
+// advises review cards while foundry.reviews.advise is on
+// (review_advice.go), and sweeps lapsed load boosts every boost.SweepEvery,
+// so a long job holds none of them up; Stop waits for all of it.
 // First it removes what attempts staged under the work dir's jobs/: each
 // attempt removes its own as it ends, but one a worker that died (an OOM
 // kill) left, documents and the profiles People enrichment chose, would stay
@@ -206,12 +213,13 @@ func (t *Task) Start(ctx context.Context) error {
 		}
 		tasks.Tick(ctx, t.cfg.PollInterval, t.drain)
 		sweeping.Wait()
+		t.running.Wait()
 		return nil
 	})
 }
 
-// Stop stops claiming and waits for the attempt in flight to end and record
-// its outcome: ShutdownDrain for the agent's stream, boost.ReleaseTimeout for
+// Stop stops claiming and waits for the attempts in flight to end and record
+// their outcomes, all at once: ShutdownDrain for the agent's stream, boost.ReleaseTimeout for
 // its load boost, then finishTimeout, plus stopMargin (115s by default). The wait
 // is the task's own, not bounded by ctx: the process's
 // shared shutdown grace (provision.shutdown_grace, 30s) is shorter than a
@@ -223,18 +231,28 @@ func (t *Task) Stop(ctx context.Context) error {
 	return errors.Join(t.worker.Stop(waitCtx), t.closeFn())
 }
 
-// drain runs due jobs until none is left.
+// drain claims due jobs while a slot is free, each run on its own goroutine.
 func (t *Task) drain(ctx context.Context) {
 	for ctx.Err() == nil {
+		select {
+		case t.slots <- struct{}{}:
+		default:
+			return
+		}
 		job, err := t.queue.ClaimFoundryGraphJob(ctx, t.workerID, t.cfg.Lease)
-		if err != nil {
-			log.From(ctx).Error("claim graph job failed", "err", err)
+		if err != nil || job == nil {
+			<-t.slots
+			if err != nil {
+				log.From(ctx).Error("claim graph job failed", "err", err)
+			}
 			return
 		}
-		if job == nil {
-			return
-		}
-		t.process(ctx, job)
+		t.running.Add(1)
+		go func() {
+			defer t.running.Done()
+			defer func() { <-t.slots }()
+			t.process(ctx, job)
+		}()
 	}
 }
 
@@ -451,7 +469,9 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // building indexWait after an attempt first found one fails the job. So is
 // one a new database's gateway turned away before any query of it reached
 // the database (attempt.starting), but after startingRetry: it left no write
-// to settle, and the database is taken on within minutes. The agent's
+// to settle, and the database is taken on within minutes. So is one the
+// agent turned away for being busy (failure.Busy), after busyRetry: its
+// call did nothing, and every call before it in the attempt ended. The agent's
 // internal error is Helix's bug: it is logged as an error, for on-call, and
 // gets ontologyagent.InternalAttempts attempts at most.
 func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attempt, err error, stopping bool) model.FoundryGraphJobOutcome {
@@ -484,6 +504,13 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	case stopping:
 		// Interrupted, not refused: a streak of indexes still building goes on.
 		retryAt := t.now().Add(t.cfg.RetryBackoff)
+		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
+		outcome.IndexesPendingSince = job.IndexesPendingSince
+	case f.Busy:
+		// Nothing reached the database, so a streak of indexes still building
+		// goes on, as for a worker stopping.
+		busyRetries.Inc()
+		retryAt := t.now().Add(busyRetry)
 		outcome.RetryAt, outcome.Uncounted, outcome.Error = &retryAt, true, f.Message
 		outcome.IndexesPendingSince = job.IndexesPendingSince
 	case f.Uncounted:

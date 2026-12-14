@@ -1,10 +1,18 @@
 import { defineConfig } from "@playwright/test";
-import { e2eLocalPorts, e2ePorts, localMockEnv, mockEnv } from "./mock/env";
+import {
+  e2eLocalPorts,
+  e2ePorts,
+  e2eTeamPorts,
+  localMockEnv,
+  mockEnv,
+  teamMockEnv,
+} from "./mock/env";
 
 // pnpm e2e: production builds of the app against the mock WFE, on their own
 // ports and build directories so a running `pnpm dev:mock` is left alone. The
 // hosted site runs tests/e2e; a local build (src/shared/deployment.ts), with
-// its own mock as its API, runs tests/e2e/local.
+// its own mock as its API, runs tests/e2e/local, and a team build, with its
+// own mock as its install's API, tests/e2e/team.
 // A local build stars helixdb/helix-foundry with the shell's GitHub token
 // (src/server/github-star.ts): the tests' site has none, whatever this
 // shell has.
@@ -14,7 +22,8 @@ const env = { ...mockEnv(e2ePorts), NEXT_DIST_DIR: ".next-e2e" },
     NEXT_DIST_DIR: ".next-e2e-local",
     GH_TOKEN: "",
     GITHUB_TOKEN: "",
-  };
+  },
+  team = { ...teamMockEnv(e2eTeamPorts), NEXT_DIST_DIR: ".next-e2e-team" };
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -33,13 +42,18 @@ export default defineConfig({
   projects: [
     {
       name: "hosted",
-      testIgnore: ["support/**", "local/**"],
+      testIgnore: ["support/**", "local/**", "team/**"],
       use: { baseURL: `http://localhost:${e2ePorts.app}` },
     },
     {
       name: "local",
       testMatch: "local/**/*.spec.ts",
       use: { baseURL: `http://localhost:${e2eLocalPorts.app}` },
+    },
+    {
+      name: "team",
+      testMatch: "team/**/*.spec.ts",
+      use: { baseURL: `http://localhost:${e2eTeamPorts.app}` },
     },
   ],
   webServer: [
@@ -66,6 +80,19 @@ export default defineConfig({
       command: `next build && next start --port ${e2eLocalPorts.app}`,
       url: `http://localhost:${e2eLocalPorts.app}/`,
       env: local,
+      timeout: 240_000,
+      reuseExistingServer: false,
+    },
+    {
+      command: "tsx mock/server.ts",
+      url: `http://127.0.0.1:${e2eTeamPorts.mock}/__mock/stats`,
+      env: team,
+      reuseExistingServer: false,
+    },
+    {
+      command: `next build && next start --port ${e2eTeamPorts.app}`,
+      url: `http://localhost:${e2eTeamPorts.app}/login`,
+      env: team,
       timeout: 240_000,
       reuseExistingServer: false,
     },

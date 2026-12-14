@@ -144,7 +144,11 @@ LIMIT 1 FOR UPDATE SKIP LOCKED`
 
 // ClaimFoundryGraphJob leases the first due job (foundryGraphJobClaim) to
 // workerID: a queued one whose retry time has come, or a running one whose
-// lease expired. Nil means none is due.
+// lease expired. Nil means none is due. An ontology has one live job
+// (foundry_graph_jobs_active_uq), so workers running several jobs at once
+// never run two of one ontology; a job cancelled while its attempt ran may
+// still write its load until that lease ends (foundryInFlight), beside the
+// job that preempted it, as across replicas.
 func (s *mysqlDB) ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error) {
 	return claimLease(ctx, s.root, "foundry graph job", "foundry_load_jobs", workerID, lease, func(tx *sql.Tx) (*model.FoundryGraphJob, string, error) {
 		job, err := scanFoundryGraphJob(tx.QueryRowContext(ctx, foundryGraphJobClaim, foundryRefreshAging.Microseconds()))

@@ -57,17 +57,20 @@ func TestUnknownMethodsDeny(t *testing.T) {
 
 // A grantee only ever reads, apart from asking and cancelling its own
 // questions, talking to Founder in its own threads, linking its own Slack
-// account, starting and finishing its own workflow runs, and a partner app's
-// install sending to its API sources: no other method whose name says it
-// writes admits one, the runs need the Workflows permission, sending needs
-// Sources, and Founder's cards stay refused.
+// account and signing it in for Founder's search, starting and finishing its
+// own workflow runs, and a partner app's install sending to its API sources:
+// no other method whose name says it writes admits one, the runs need the
+// Workflows permission, sending needs Sources, and Founder's cards stay
+// refused.
 func TestGranteesNeverWrite(t *testing.T) {
 	writes := []string{"Create", "Update", "Delete", "Set", "Settle", "Put", "Move", "Revise", "Generate", "Sync", "Test", "Complete",
 		"Revoke", "Stop", "Resume", "Detect", "Send", "Validate", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss"}
 	runs := []string{foundryv1.FoundryService_StartFoundryWorkflowRun_FullMethodName, foundryv1.FoundryService_FinishFoundryWorkflowRun_FullMethodName}
 	threads := []string{foundryv1.FoundryService_SendFoundryAgentMessage_FullMethodName, foundryv1.FoundryService_DeleteFoundryAgentThread_FullMethodName,
-		// Its own Slack account.
-		foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName, foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName}
+		// Its own Slack account, and its sign-in for Founder's search.
+		foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName, foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName,
+		foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName, foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName,
+		foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName}
 	sends := []string{foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName}
 	for _, m := range methods() {
 		name := m[strings.LastIndex(m, "/")+1:]

@@ -1,12 +1,16 @@
-# The site's local build (Dockerfile), the image local/compose.yaml runs as
-# `site`. Each architecture is built on its own runner and started once.
+# The site's self-hosted builds (Dockerfile, by FOUNDRY_MODE): local, the image
+# local/compose.yaml runs as `site`, and team, the image a company's install
+# runs (deploy/chart/foundry, mode: team). Each build and architecture is
+# built on its own runner and started once.
 #
 #   pull_request       build and start, publish nothing
 #   push (dev, main)   the same, which fills the layer cache pull requests read
 #   workflow_dispatch  the same; with release_version, then publish exactly the
 #                      tested images as ghcr.io/helixdb/foundry-site:<version>
-#                      and :latest, from the default branch, refusing a
-#                      version that is already published
+#                      and ghcr.io/helixdb/foundry-site-team:<version> (each
+#                      with :latest), from the default branch, refusing a
+#                      version that is already published in either, or a build
+#                      whose helper pin (agent-host) is not on npm
 #
 # The hosted site is built by Vercel, not here.
 name: Site image
@@ -46,15 +50,14 @@ concurrency:
   group: site-image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  IMAGE_REPOSITORY: ghcr.io/helixdb/foundry-site
-
 jobs:
   image:
-    name: Image (${{ matrix.architecture }})
+    name: Image (${{ matrix.mode }}, ${{ matrix.architecture }})
     strategy:
       fail-fast: false
       matrix:
+        mode: [local, team]
+        architecture: [amd64, arm64]
         include:
           - architecture: amd64
             platform: linux/amd64
@@ -65,7 +68,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      CI_IMAGE: foundry-site:ci-${{ matrix.architecture }}
+      CI_IMAGE: foundry-site:ci-${{ matrix.mode }}-${{ matrix.architecture }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -74,19 +77,20 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
+          build-args: FOUNDRY_MODE=${{ matrix.mode }}
           tags: ${{ env.CI_IMAGE }}
           load: true
           push: false
           provenance: false
           labels: |
-            org.opencontainers.image.title=Helix Foundry site
+            org.opencontainers.image.title=Helix Foundry site (${{ matrix.mode }})
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0
-          cache-from: type=gha,scope=foundry-site-${{ matrix.architecture }}
-          cache-to: type=gha,mode=max,scope=foundry-site-${{ matrix.architecture }}
+          cache-from: type=gha,scope=foundry-site-${{ matrix.mode }}-${{ matrix.architecture }}
+          cache-to: type=gha,mode=max,scope=foundry-site-${{ matrix.mode }}-${{ matrix.architecture }}
       # The image's own health check fetches /, which the site serves without
-      # its API.
+      # its API. The team build is started on loopback http, as the e2e runs it.
       - name: Start it
         run: |
           set -euo pipefail
@@ -94,6 +98,7 @@ jobs:
             -e HELIX_WFE_ORIGIN=http://127.0.0.1:9 \
             -e FOUNDRY_ORIGIN=http://localhost:3000 \
             -e FOUNDRY_LOCAL_TOKEN="$(openssl rand -hex 32)" \
+            -e FOUNDRY_SSO_LABEL="Sign in with SSO" \
             "$CI_IMAGE"
           for _ in $(seq 60); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' site)" = healthy ] && break
@@ -104,29 +109,43 @@ jobs:
           docker rm -f site
       - name: Save the tested image
         if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
-        run: docker save "$CI_IMAGE" | gzip > image-${{ matrix.architecture }}.tar.gz
+        run: docker save "$CI_IMAGE" | gzip > image-${{ matrix.mode }}-${{ matrix.architecture }}.tar.gz
       - name: Upload the tested image
         if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: tested-image-${{ matrix.architecture }}
-          path: image-${{ matrix.architecture }}.tar.gz
+          name: tested-image-${{ matrix.mode }}-${{ matrix.architecture }}
+          path: image-${{ matrix.mode }}-${{ matrix.architecture }}.tar.gz
           if-no-files-found: error
           retention-days: 1
 
-  publish:
-    name: Publish the tested images
+  # Both builds' versions are checked before either is published, so a
+  # release never lands in one repository alone.
+  check:
+    name: Check the source and version
     if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
     needs: [image]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
       contents: read
-      packages: write
+      packages: read
     env:
       RELEASE_VERSION: ${{ inputs.release_version }}
     steps:
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: src/web/areas/agent/model.ts
+          sparse-checkout-cone-mode: false
+      # Every pair, run and install command the site shows runs the helper it
+      # pins through npx: refuse to release one that isn't on npm.
+      - name: Check the helper it pins is published
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^export const HELPER_PACKAGE = "\(.*\)";$/\1/p' src/web/areas/agent/model.ts)
+          [[ "$pinned" == @*/*@*.*.* ]] || { echo "No helper pin found in src/web/areas/agent/model.ts" >&2; exit 1; }
+          published=$(npm view "$pinned" version 2>/dev/null || true)
+          [[ "$published" == "${pinned##*@}" ]] || { echo "$pinned is not on npm: publish it first (the Agent host workflow, with publish)" >&2; exit 1; }
       - name: Check the source and version
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -135,16 +154,39 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "Releases come from the default branch" >&2; exit 1; }
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "The version must be MAJOR.MINOR.PATCH" >&2; exit 1; }
-          repo=${IMAGE_REPOSITORY#ghcr.io/}
-          token=$(curl -fsS --user "$GITHUB_ACTOR:$GH_TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er '.token')
-          echo "::add-mask::$token"
-          status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
-            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
-            "https://ghcr.io/v2/$repo/manifests/$RELEASE_VERSION")
-          [[ "$status" == 404 ]] || { echo "Version $RELEASE_VERSION is not confirmed absent (HTTP $status)" >&2; exit 1; }
+          for repo in helixdb/foundry-site helixdb/foundry-site-team; do
+            token=$(curl -fsS --user "$GITHUB_ACTOR:$GH_TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er '.token')
+            echo "::add-mask::$token"
+            status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
+              "https://ghcr.io/v2/$repo/manifests/$RELEASE_VERSION")
+            [[ "$status" == 404 ]] || { echo "$repo:$RELEASE_VERSION is not confirmed absent (HTTP $status)" >&2; exit 1; }
+          done
+
+  publish:
+    name: Publish the tested images (${{ matrix.mode }})
+    if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+    needs: [check]
+    strategy:
+      matrix:
+        include:
+          - mode: local
+            repository: ghcr.io/helixdb/foundry-site
+          - mode: team
+            repository: ghcr.io/helixdb/foundry-site-team
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_VERSION: ${{ inputs.release_version }}
+      IMAGE_REPOSITORY: ${{ matrix.repository }}
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: tested-image-*
+          pattern: tested-image-${{ matrix.mode }}-*
           path: tested-images
           merge-multiple: true
       - name: Publish
@@ -156,9 +198,9 @@ jobs:
           trap 'docker logout ghcr.io' EXIT
           refs=()
           for arch in amd64 arm64; do
-            docker load --input "tested-images/image-$arch.tar.gz"
+            docker load --input "tested-images/image-${{ matrix.mode }}-$arch.tar.gz"
             ref="$IMAGE_REPOSITORY:release-$GITHUB_SHA-$GITHUB_RUN_ID-$arch"
-            docker tag "foundry-site:ci-$arch" "$ref"
+            docker tag "foundry-site:ci-${{ matrix.mode }}-$arch" "$ref"
             docker push "$ref"
             digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er '.digest')
             refs+=("$IMAGE_REPOSITORY@$digest")

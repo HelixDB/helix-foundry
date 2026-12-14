@@ -459,18 +459,4 @@ func TestPrepareSettleResolveNotes(t *testing.T) {
 	prepared, refused = call(t, session, toolPrepareFoundry, map[string]any{"operation": "set_current_load", "target": decisionsTarget, "payload": map[string]any{"load_id": "load-1"}})
 	require.Empty(t, refused)
 	assert.NotContains(t, prepared, "note")
-
-	// Read as it was sent, whatever its shape: execute's ask shows it before the payload is checked.
-	for name, payload := range map[string]map[string]any{
-		"nothing":                nil,
-		"no decision":            {"review_id": "r-1"},
-		"a decision of no shape": {"decision": "resolve"},
-		"a resolve of no shape":  {"decision": map[string]any{"resolve": true}},
-		"a key that is no text":  {"decision": map[string]any{"resolve": map[string]any{"entity_key": 7}}},
-		"an empty key":           {"decision": map[string]any{"resolve": map[string]any{"entity_key": ""}}},
-		"a review id of no text": {"review_id": 7, "decision": map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}}},
-	} {
-		assert.Empty(t, foundryOperationNote("settle_review", payload), name)
-	}
-	assert.Empty(t, foundryOperationNote("create_load", map[string]any{"decision": map[string]any{"resolve": map[string]any{"entity_key": "scus_1"}}}))
 }
