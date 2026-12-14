@@ -405,6 +405,8 @@ func TestAHelpersCLICallsTheAssistantsToolsAsThePerson(t *testing.T) {
 	assert.Empty(t, h.backend.asked[0].GetWorkflowRunId(), "a person's turn records under no workflow run")
 	assert.Equal(t, h.backend.asked[0].GetClientToken(), h.backend.asked[1].GetClientToken())
 	assert.NotEqual(t, "a", h.backend.asked[0].GetClientToken())
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{ws + "/" + ontology + "/" + h.backend.asked[0].GetClientToken(): model.FoundryQuestionOriginFounder},
+		db.origins, "the question a helper's turn asked is marked as Founder's")
 	assert.Equal(t, 4, calls)
 	assert.Equal(t, 2, asks)
 

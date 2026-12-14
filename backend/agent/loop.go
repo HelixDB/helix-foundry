@@ -101,6 +101,8 @@ type Store interface {
 	// call read (drew).
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
 	GetFoundryQuestion(ctx context.Context, ontologyID, id string) (*model.FoundryQuestion, error)
+	// SetFoundryQuestionOrigin marks a turn's ask as Founder's (markAsked).
+	SetFoundryQuestionOrigin(ctx context.Context, workspaceID, ontologyID, clientToken string, origin model.FoundryQuestionOrigin) error
 }
 
 // Resolver is where a workspace's model calls go; *ai.Resolver resolves it.
@@ -1130,6 +1132,9 @@ func (t *turnRun) callTool(ctx context.Context, use llm.ToolUse, offered bool) (
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, err := t.client.CallTool(callCtx, &mcp.CallToolParams{Name: use.Name, Arguments: args})
+	if use.Name == toolAsk {
+		markAsked(ctx, t.r.DB, t.turn, args)
+	}
 	if err != nil {
 		return "The tool call failed: " + err.Error(), nil, true
 	}

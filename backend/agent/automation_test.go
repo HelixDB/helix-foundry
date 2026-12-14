@@ -89,6 +89,19 @@ func TestAnAutomationRunsWhatItsOwnerApproved(t *testing.T) {
 	assert.Equal(t, int64(3), *report.Count)
 }
 
+// An automation's step asks the Analyst as its owner, and the question it
+// asked is marked as the automation's, not a person's.
+func TestAnAutomationsQuestionIsMarkedAsItsOwn(t *testing.T) {
+	h := newHarness(t, call("toolu_1", toolAsk, `{"workspace_id":"ws1","ontology_id":"ont1","question":"Who renewed?"}`), say("Ada renewed."))
+	turn := automationTurn(h, loadOnt1)
+	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	require.Len(t, h.backend.asked, 1)
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/" + askClientToken("turn1", "toolu_1"): model.FoundryQuestionOriginAutomation},
+		h.db.origins)
+}
+
 func TestAnAutomationLeavesWhatItsOwnerDidntApproveAsACard(t *testing.T) {
 	h := newHarness(t,
 		call("toolu_1", toolPrepare, `{"operation":"create_load","target":"ontology:ws1/ont1","payload":{"version_id":"ver3"}}`),

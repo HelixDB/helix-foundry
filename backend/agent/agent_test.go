@@ -94,6 +94,9 @@ type memStore struct {
 	// id: none unless a test says.
 	holdings  map[string]access.Holdings
 	questions map[string]*model.FoundryQuestion
+	// origins are the questions marked as Founder's or an automation's, by
+	// "workspace/ontology/client token".
+	origins map[string]model.FoundryQuestionOrigin
 	// causes are the syncs and loads marked as an automation run's, by run.
 	causes map[string][]model.FoundryAutomationJob
 	// continued and first are the last finished click's continuation and
@@ -166,6 +169,18 @@ func (s *memStore) GetFoundryQuestion(_ context.Context, ontologyID, id string) 
 		return nil, foundrystore.ErrNotFound
 	}
 	return q, nil
+}
+
+// SetFoundryQuestionOrigin records the mark; the questions themselves are
+// the backend's.
+func (s *memStore) SetFoundryQuestionOrigin(_ context.Context, workspaceID, ontologyID, clientToken string, origin model.FoundryQuestionOrigin) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.origins == nil {
+		s.origins = map[string]model.FoundryQuestionOrigin{}
+	}
+	s.origins[workspaceID+"/"+ontologyID+"/"+clientToken] = origin
+	return nil
 }
 
 // MarkFoundryAgentThreadSlackSearched marks a thread searched, as the store
@@ -1181,6 +1196,8 @@ func TestAskSendsTheTurnsOwnClientToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, h.backend.asked, 1)
 	assert.Equal(t, askClientToken("turn1", "toolu_9"), h.backend.asked[0].GetClientToken())
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/" + askClientToken("turn1", "toolu_9"): model.FoundryQuestionOriginFounder},
+		h.db.origins, "the question it asked is marked as Founder's")
 }
 
 // Founder's question waits as ForAgent has it (MaxQuestionWait, no host wait), past the timeout

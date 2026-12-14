@@ -922,6 +922,12 @@ func (h *Hosts) call(ctx context.Context, turn *model.FoundryAgentTurn, workerID
 		return nil, err
 	}
 	result, err := next(ctx, method, call)
+	if name == toolAsk {
+		var args map[string]any
+		if json.Unmarshal(call.Params.Arguments, &args) == nil {
+			markAsked(ctx, h.DB, turn, args)
+		}
+	}
 	shown := ToolReturned{ToolUseID: use.ToolUseID, Name: name}
 	var ended *Failure
 	switch r, _ := result.(*mcp.CallToolResult); {
