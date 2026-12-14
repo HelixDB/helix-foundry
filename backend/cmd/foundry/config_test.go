@@ -477,14 +477,14 @@ func TestAIDefaultDetection(t *testing.T) {
 	if got := cfg.Foundry.AI.Extra; len(got) != 1 || got["openai"].APIKey != "sk-extra" {
 		t.Fatalf("foundry.ai.extra = %+v", got)
 	}
-	// One of the default's own kind leaves the install without a default,
-	// saying why by the .env's variable, as any default that can't be used.
+	// One of the default's own kind is dropped, saying why by the .env's
+	// variable, and the default runs without it.
 	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY", "sk-ant-extra")
 	if cfg, err = load("foundry.yaml"); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := ai.NewDeployment(cfg.foundry()); err != nil || d.Current() != nil ||
-		d.Problem != "FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY is the default's own kind" {
+	if d, err := ai.NewDeployment(cfg.foundry()); err != nil || d.Current() == nil || d.Problem != "" ||
+		d.Current().DroppedText() != "FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY is the default's own kind" {
 		t.Fatalf("an extra of the default's kind: %+v, %v", d, err)
 	}
 	// An empty variable, as Compose passes one .env leaves unset, is no

@@ -90,6 +90,9 @@ type Store interface {
 	StartFoundryAutomationWorkflowRun(ctx context.Context, start model.FoundryAutomationWorkflowStart) (*model.FoundryWorkflowRun, error)
 	GetFoundryAgentThread(ctx context.Context, workspaceID, id string) (*model.FoundryAgentThread, error)
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
+	// MarkFoundryAgentThreadSlackSearched marks a thread whose turn searched
+	// Slack as its person (toolSlackSearch).
+	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
 	FoundryTeamsOf(ctx context.Context, workspaceID, userID string) ([]string, error)
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	// FoundryLoadHoldings and GetFoundryQuestion tell what a grantee's
@@ -131,9 +134,12 @@ type Runner struct {
 	// Databases says whose a database is, for a create_ontology on one;
 	// nil refuses those.
 	Databases ports.Databases
-	Cfg       config.AssistantConfig
-	WorkerID  string
-	Now       func() time.Time
+	// SlackSearch searches Slack as a person who connected their Slack
+	// account (toolSlackSearch); nil while foundry.slack.user_search is off.
+	SlackSearch SlackSearch
+	Cfg         config.AssistantConfig
+	WorkerID    string
+	Now         func() time.Time
 }
 
 // Failure is why an attempt didn't end its turn, worded for the person:
@@ -448,6 +454,8 @@ type turnRun struct {
 	// asked is whether the turn asked its person (toolAskPerson), in this
 	// attempt or one before: it ends once that call's result is committed.
 	asked bool
+	// slackSearch is the turn's toolSlackSearch, nil when it offers none.
+	slackSearch *slackSearcher
 }
 
 // Run runs an attempt of turn:
@@ -543,13 +551,16 @@ func (r *Runner) Run(ctx context.Context, turn *model.FoundryAgentTurn) (*Attemp
 	waits.WaitDeadline = time.Now().Add(time.Duration(r.Cfg.MaxWallSecs) * time.Second)
 	session.Service = &waits
 	t := &turnRun{r: r, turn: turn, session: session, reach: reach, automation: step, model: bound.Model, pricer: bound.Pricer, maxOutput: bound.MaxOutput,
-		started: r.Now(), out: out, asked: turn.Asked != nil}
+		started: r.Now(), out: out, asked: turn.Asked != nil, slackSearch: offeredSlackSearch(ctx, r.SlackSearch, r.DB, turn)}
 	if step != nil {
 		t.uses = NewAutomationUses(r.DB, step.run, step.name, step.spec)
 	}
 	client, offered, err := serve(session, reach.tools(), func(server *mcp.Server) {
 		t.reportTool(server)
 		asker{db: r.DB, session: session, turn: turn, workerID: r.WorkerID, reach: reach}.register(server)
+		if t.slackSearch != nil {
+			t.slackSearch.register(server)
+		}
 	})
 	if err != nil {
 		return out, &Failure{Message: "Founder's tools couldn't start; Helix will retry", Err: err}
@@ -672,7 +683,8 @@ func (t *turnRun) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return t.commit(ctx, llm.Message{Role: llm.User, Content: []llm.Block{llm.Text{Text: text}}})
+	opening := llm.Message{Role: llm.User, Content: []llm.Block{llm.Text{Text: text}}}
+	return t.commit(ctx, opening, opening)
 }
 
 // openingText is what a turn opens its model's part of the transcript with:
@@ -819,7 +831,7 @@ func (t *turnRun) loop(ctx context.Context) error {
 			return err
 		}
 		if len(answer.Content) > 0 {
-			if err := t.commit(ctx, answer); err != nil {
+			if err := t.commit(ctx, answer, answer); err != nil {
 				return err
 			}
 		}
@@ -973,18 +985,39 @@ func checkFailure(check ai.AssistantCheck, provider, model string) string {
 
 // runTools runs the model's calls, in order, and commits their results as one
 // message. A tool the model wasn't offered isn't called, nor are the calls
-// past maxCallsPerReply, an ask past maxAsksPerTurn, anything once the
-// turn's wall time is up, or anything but toolAskPerson once the turn asked
-// its person (a second ask is the tool's to refuse): each is answered with
-// why.
+// past maxCallsPerReply, an ask past maxAsksPerTurn, a Slack search past
+// maxSlackSearchesPerTurn, a prepare or an Analyst question once the turn
+// searched Slack (each keeps what the model wrote where others read it), anything
+// once the turn's wall time is up, or anything but toolAskPerson once the
+// turn asked its person (a second ask is the tool's to refuse): each is
+// answered with why. A Slack search's result is the model's for this attempt
+// alone: the transcript keeps its summary (SlackSearchSummary) in its place.
 func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
-	asked := 0
+	// What the turn asked and searched before this reply, in this attempt or
+	// one before: a search that returned counts as searched.
+	asked, searches, searched := 0, 0, false
+	var searchIDs []string
 	for _, e := range t.all[:len(t.all)-1] {
-		if e.turnID == t.turn.ID {
-			asked += len(slices.DeleteFunc(toolUses(e.msg), func(u llm.ToolUse) bool { return u.Name != toolAsk }))
+		if e.turnID != t.turn.ID {
+			continue
+		}
+		for _, b := range e.msg.Content {
+			switch b := b.(type) {
+			case llm.ToolUse:
+				switch b.Name {
+				case toolAsk:
+					asked++
+				case toolSlackSearch:
+					searches++
+					searchIDs = append(searchIDs, b.ID)
+				}
+			case llm.ToolResult:
+				searched = searched || !b.IsError && slices.Contains(searchIDs, b.ToolUseID)
+			}
 		}
 	}
 	results := make([]llm.Block, 0, len(uses))
+	kept := make([]llm.Block, 0, len(uses))
 	for i, use := range uses {
 		// Why it isn't run, for the person, and for the model.
 		var why NotRunReason
@@ -998,15 +1031,27 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 			why, told = NotRunAsks, fmt.Sprintf("Not run: a turn asks at most %d questions. Answer with what you have, or let the person ask again.", maxAsksPerTurn)
 		case t.asked && use.Name != toolAskPerson:
 			why, told = NotRunAsked, "Not run: you asked the person, which ends your turn. Their answers come as the next message."
+		case use.Name == toolSlackSearch && searches >= maxSlackSearchesPerTurn:
+			why, told = NotRunSearches, fmt.Sprintf("Not run: a turn searches Slack at most %d times. Answer with what you found.", maxSlackSearchesPerTurn)
+		case use.Name == toolPrepare && searched:
+			why, told = NotRunSearched, "Not run: this turn searched Slack, and nothing may keep what Slack returned, so it prepares nothing. "+
+				"Answer the person, and tell them to ask for the change in a new message."
+		case use.Name == toolAsk && searched:
+			why, told = NotRunSearched, "Not run: this turn searched Slack, and the workspace reads Analyst questions, so it asks the Analyst nothing. "+
+				"Answer with what you found, and tell the person to ask about the data in a new message."
 		}
-		if use.Name == toolAsk {
+		switch use.Name {
+		case toolAsk:
 			asked++
+		case toolSlackSearch:
+			searches++
 		}
 		if why != "" {
 			if err := t.notRun(ctx, use, why); err != nil {
 				return err
 			}
-			results = append(results, llm.ToolResult{ToolUseID: use.ID, Content: told, IsError: true})
+			refusal := llm.ToolResult{ToolUseID: use.ID, Content: told, IsError: true}
+			results, kept = append(results, refusal), append(kept, refusal)
 			continue
 		}
 		tool := t.offered[use.Name]
@@ -1041,9 +1086,19 @@ func (t *turnRun) runTools(ctx context.Context, uses []llm.ToolUse) error {
 			return err
 		}
 		t.asked = t.asked || use.Name == toolAskPerson && !failed
-		results = append(results, llm.ToolResult{ToolUseID: use.ID, Content: content, IsError: failed})
+		result := llm.ToolResult{ToolUseID: use.ID, Content: content, IsError: failed}
+		results, kept = append(results, result), append(kept, result)
+		if use.Name == toolSlackSearch && tool != nil && !failed {
+			// Its structured output is its summary, which the event holds too.
+			summary, err := json.Marshal(output)
+			if err != nil {
+				return err
+			}
+			kept[len(kept)-1] = llm.ToolResult{ToolUseID: use.ID, Content: slackResultsNotKept + "\n" + string(summary)}
+			searched = true
+		}
 	}
-	return t.commit(ctx, llm.Message{Role: llm.User, Content: results})
+	return t.commit(ctx, llm.Message{Role: llm.User, Content: kept}, llm.Message{Role: llm.User, Content: results})
 }
 
 // title is a tool's name for people: its title, else its name.
@@ -1126,14 +1181,16 @@ func cut(text string) string {
 	return text[:end] + "\n[Cut at 16 KiB: ask for less, or narrower.]"
 }
 
-// commit adds a message to the transcript, under the turn's lease.
-func (t *turnRun) commit(ctx context.Context, m llm.Message) error {
-	content, err := llm.MarshalBlocks(m.Content)
+// commit adds a message to the transcript, under the turn's lease: kept is
+// what the store keeps, and live what the rest of the attempt sends, the
+// same but for a Slack search's result, which only live holds (runTools).
+func (t *turnRun) commit(ctx context.Context, kept, live llm.Message) error {
+	content, err := llm.MarshalBlocks(kept.Content)
 	if err != nil {
 		return err
 	}
 	err = t.r.DB.AppendFoundryAgentMessages(ctx, t.turn.ID, t.r.WorkerID, []model.FoundryAgentMessage{
-		{TurnID: t.turn.ID, Role: model.FoundryAgentRole(m.Role), Content: content, EstTokens: estTokens(m)},
+		{TurnID: t.turn.ID, Role: model.FoundryAgentRole(kept.Role), Content: content, EstTokens: estTokens(kept)},
 	}, keepMessages)
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		return ErrLost
@@ -1141,7 +1198,7 @@ func (t *turnRun) commit(ctx context.Context, m llm.Message) error {
 	if err != nil {
 		return err
 	}
-	t.all = append(t.all, entry{turnID: t.turn.ID, msg: m})
+	t.all = append(t.all, entry{turnID: t.turn.ID, msg: live})
 	return nil
 }
 

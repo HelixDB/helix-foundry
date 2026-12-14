@@ -135,6 +135,8 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentQueueFull: "FOUNDRY_AGENT_QUEUE_FULL",
 		// An edit of a turn that no longer waits held.
 		foundrymodel.FoundryAgentTurnNotHeld: "FOUNDRY_AGENT_TURN_NOT_HELD",
+		// A channel's turn in a thread that searched someone's own Slack.
+		foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {
 		return status.Error(codes.ResourceExhausted, r.Detail), true
@@ -214,6 +216,18 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Errorf(codes.InvalidArgument, "model is a model's id, at most %d characters", maxAgentModelChars)
 	}
 	t.Model, t.Effort = req.GetModel(), effort
+	// Who in Slack asked reaches only the caller's own Slack token, which
+	// Founder's search opens only while that Slack user's full link names
+	// the turn's person (agent.offeredSlackSearch).
+	switch slackUser := req.GetSlackUserId(); {
+	case slackUser == "" && req.GetSlackPrivate():
+		return nil, status.Error(codes.InvalidArgument, "slack_private comes with slack_user_id")
+	case slackUser == "":
+	case t.Surface != foundrymodel.FoundryAgentSurfaceSlack || !foundrymodel.ValidSlackID(slackUser):
+		return nil, status.Error(codes.InvalidArgument, "slack_user_id is a Slack user's id, on a Slack turn only")
+	default:
+		t.Slack = &foundrymodel.FoundryAgentTurnSlack{UserID: slackUser, Private: req.GetSlackPrivate()}
+	}
 	var first json.RawMessage
 	// answered is the turn the answers answer.
 	var answered *foundrymodel.FoundryAgentTurn
@@ -258,8 +272,8 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	// The same client token is the same turn: its kind, where it is read,
 	// whether it only reads, what it says, and what it picked.
 	same := func(other *foundrymodel.FoundryAgentTurn) bool {
-		return other.Kind == t.Kind && other.Surface == t.Surface && other.ReadOnly == t.ReadOnly && other.Input == t.Input &&
-			reflect.DeepEqual(other.Answers, t.Answers) && other.Model == t.Model && other.Effort == t.Effort
+		return other.Kind == t.Kind && other.Surface == t.Surface && other.ReadOnly == t.ReadOnly && reflect.DeepEqual(other.Slack, t.Slack) &&
+			other.Input == t.Input && reflect.DeepEqual(other.Answers, t.Answers) && other.Model == t.Model && other.Effort == t.Effort
 	}
 	existing, err := s.deps.DB.GetFoundryAgentTurnByClientToken(ctx, ws, principal, token)
 	switch {

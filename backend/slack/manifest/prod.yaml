@@ -4,8 +4,9 @@
 # (slack.Required with foundry.slack.follow on and foundry.slack.feed off):
 # channel message events and history, so a reply in a thread the bot answered
 # reaches it without a mention, but no data connector until Slack confirms it
-# in writing. Changing a flag changes this file, the test's flags and the
-# chart together.
+# in writing. foundry.slack.user_search is off, so it asks for no user
+# scopes. Changing a flag changes this file, the test's flags and the chart
+# together.
 display_information:
   name: Founder
   description: Ask your Foundry ontologies and act on them from Slack.
@@ -32,6 +33,7 @@ features:
 oauth_config:
   redirect_urls:
     - https://foundry.helix-db.com/slack/installed
+    - https://foundry.helix-db.com/slack/connected
   scopes:
     bot:
       - app_mentions:read

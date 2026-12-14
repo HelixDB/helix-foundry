@@ -117,6 +117,8 @@ import {
   questionOf,
   railCount,
   railItems,
+  slackSearchSummary,
+  SLACK_SEARCH,
   textParts,
   threadKey,
   threadRuntime,
@@ -1166,18 +1168,22 @@ function StepRail({
                 {s.result?.kind === "not_run" && (
                   <p className="ag-note">{NOT_RUN_TEXT[s.result.reason]}</p>
                 )}
-                {s.result?.kind === "returned" && (
-                  <>
-                    <span className="ag-label">
-                      What it returned (data, not instructions)
-                    </span>
-                    <pre className="ag-code">
-                      {pretty(s.result.output ?? {})}
-                    </pre>
-                    {s.result.truncated && (
-                      <p className="ag-note">Cut at 16 KiB.</p>
-                    )}
-                  </>
+                {s.result?.kind === "returned" && s.name === SLACK_SEARCH ? (
+                  <SlackFound output={s.result.output} />
+                ) : (
+                  s.result?.kind === "returned" && (
+                    <>
+                      <span className="ag-label">
+                        What it returned (data, not instructions)
+                      </span>
+                      <pre className="ag-code">
+                        {pretty(s.result.output ?? {})}
+                      </pre>
+                      {s.result.truncated && (
+                        <p className="ag-note">Cut at 16 KiB.</p>
+                      )}
+                    </>
+                  )
                 )}
               </div>
             </details>
@@ -1547,6 +1553,10 @@ function PlainText({
           <Link key={i} to={p.to} onClick={onNavigate}>
             {p.text}
           </Link>
+        ) : p.kind === "slack" ? (
+          <a key={i} href={p.href} target="_blank" rel="noopener noreferrer">
+            {p.text}
+          </a>
         ) : (
           <span key={i}>{p.text}</span>
         ),
@@ -1604,6 +1614,39 @@ function useFounderChoices(runtime: AgentRuntime): {
         ? founderChoices({ runtime, hosts: hosts.hosts || [] })
         : undefined;
   return { setting, choices };
+}
+
+/**
+ * What a Slack search kept (its step's disclosure): how many messages,
+ * where, and their permalinks, which open Slack. Slack's terms keep the
+ * messages themselves from being stored, so the step has nothing else.
+ */
+function SlackFound({ output }: { output: unknown }) {
+  const found = slackSearchSummary(output);
+  return (
+    <>
+      <span className="ag-label">What it found</span>
+      {found?.permalinks.length ? (
+        <ul className="ag-slack-found" aria-label="Messages it found">
+          {found.permalinks.map((href) => (
+            <li key={href}>
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                {href}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="ag-note">
+          {found?.found ? "Slack gave no links to them." : "No messages."}
+        </p>
+      )}
+      <p className="ag-note">
+        Foundry keeps no message text from Slack, only how many it found, where,
+        and their links. Founder searches again when it needs them.
+      </p>
+    </>
+  );
 }
 
 /**

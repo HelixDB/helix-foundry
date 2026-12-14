@@ -19,7 +19,7 @@ func TestEncodeDecode(t *testing.T) {
 		slack.KindReply:         slack.ThreadReply{At: at, UserID: "U1", TS: "1.3", UserTeamID: "T1", Text: "and then?", EventTime: eventTime},
 		slack.KindStopped:       slack.SessionStopped{At: at, UserID: "U1"},
 		slack.KindUninstalled:   slack.Uninstalled{TeamID: "T1", EventTime: eventTime},
-		slack.KindTokensRevoked: slack.TokensRevoked{TeamID: "T1", Bot: true, EventTime: eventTime},
+		slack.KindTokensRevoked: slack.TokensRevoked{TeamID: "T1", Bot: true, Users: []string{"UADA"}, EventTime: eventTime},
 	}
 	clicks := map[slack.Kind]slack.Interaction{
 		slack.KindApprove:  slack.Approve{Clicked: clicked, ActionID: actionID, PayloadHash: payloadHash},

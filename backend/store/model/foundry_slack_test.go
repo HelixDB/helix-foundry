@@ -256,3 +256,17 @@ func ExampleParseFoundryAgentEffort() {
 	// true <nil>
 	// unknown foundry agent effort "xhigh"
 }
+
+func ExampleSlackUserTokenContext() {
+	fmt.Println(SlackUserTokenContext("01INSTALL", "UADA"))
+	// Output: slack-user:01INSTALL:UADA
+}
+
+// A person's token never seals under the bare install id an install's bot
+// token seals under, nor under another Slack user's context.
+func TestSlackUserTokenContextApart(t *testing.T) {
+	if SlackUserTokenContext("i1", "UADA") == "i1" || SlackUserTokenContext("i1", "UADA") == SlackUserTokenContext("i1", "UGRACE") ||
+		SlackUserTokenContext("i1", "UADA") == SlackUserTokenContext("i2", "UADA") {
+		t.Fatal("contexts overlap")
+	}
+}

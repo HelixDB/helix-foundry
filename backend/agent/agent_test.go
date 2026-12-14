@@ -101,6 +101,8 @@ type memStore struct {
 	continued *model.FoundryAgentTurn
 	first     json.RawMessage
 	live      bool
+	// threadErr fails every read of a thread.
+	threadErr error
 }
 
 // thread is the thread id, as a restricted member made it unless a test
@@ -121,6 +123,9 @@ func (s *memStore) thread(id string) *model.FoundryAgentThread {
 func (s *memStore) GetFoundryAgentThread(_ context.Context, _, id string) (*model.FoundryAgentThread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.threadErr != nil {
+		return nil, s.threadErr
+	}
 	t := *s.thread(id)
 	return &t, nil
 }
@@ -161,6 +166,18 @@ func (s *memStore) GetFoundryQuestion(_ context.Context, ontologyID, id string) 
 		return nil, foundrystore.ErrNotFound
 	}
 	return q, nil
+}
+
+// MarkFoundryAgentThreadSlackSearched marks a thread searched, as the store
+// does, for good.
+func (s *memStore) MarkFoundryAgentThreadSlackSearched(_ context.Context, _, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lost {
+		return foundrystore.ErrNotFound
+	}
+	s.thread(id).SlackSearched = true
+	return nil
 }
 
 func (s *memStore) FoundryTeamsOf(_ context.Context, _, userID string) ([]string, error) {
@@ -980,9 +997,10 @@ func TestToolsAreAClosedList(t *testing.T) {
 		assert.NotContains(t, offered, name)
 	}
 	// Every name the list allows is a tool a full session offers, so none is
-	// misspelled; the report is an automation's turn's alone.
+	// misspelled; the report is an automation's turn's alone, and Slack's
+	// search a person's who connected Slack (slacksearch_test.go).
 	for name := range Tools {
-		if name == toolReport {
+		if name == toolReport || name == toolSlackSearch {
 			assert.NotContains(t, offered, name)
 			continue
 		}

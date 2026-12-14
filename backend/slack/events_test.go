@@ -51,14 +51,15 @@ func TestParseEventFixtures(t *testing.T) {
 		"dm_in_agent_thread.json": {EventID: "Ev0DM000002", AppID: "A0FOUNDRY", Event: slack.DirectMessage{
 			At:     slack.Conversation{TeamID: "T0AAA1111", ChannelID: "D0DM00001", ThreadTS: "1795000005.000001"},
 			UserID: "U0ADA0001", TS: "1795000010.000100", Text: "hello &lt;there&gt;", EventTime: eventTime}},
-		"dm_bot_message.json":      {EventID: "Ev0BOTMSG01", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: `message subtype "bot_message"`}},
-		"dm_own_post.json":         {EventID: "Ev0OWNPOST1", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: "a bot's message"}},
-		"dm_edit.json":             {EventID: "Ev0DMEDIT01", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: `message subtype "message_changed"`}},
-		"dm_delete.json":           {EventID: "Ev0DMDEL001", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: `message subtype "message_deleted"`}},
-		"url_verification.json":    {Event: slack.URLVerification{Challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P"}},
-		"app_uninstalled.json":     {EventID: "Ev0UNINST01", AppID: "A0FOUNDRY", Event: slack.Uninstalled{TeamID: "T0AAA1111", EventTime: eventTime}},
-		"tokens_revoked.json":      {EventID: "Ev0REVOKE01", AppID: "A0FOUNDRY", Event: slack.TokensRevoked{TeamID: "T0AAA1111", Bot: true, EventTime: eventTime}},
-		"tokens_revoked_user.json": {EventID: "Ev0REVOKE02", AppID: "A0FOUNDRY", Event: slack.TokensRevoked{TeamID: "T0AAA1111", EventTime: eventTime}},
+		"dm_bot_message.json":   {EventID: "Ev0BOTMSG01", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: `message subtype "bot_message"`}},
+		"dm_own_post.json":      {EventID: "Ev0OWNPOST1", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: "a bot's message"}},
+		"dm_edit.json":          {EventID: "Ev0DMEDIT01", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: `message subtype "message_changed"`}},
+		"dm_delete.json":        {EventID: "Ev0DMDEL001", AppID: "A0FOUNDRY", Event: slack.Ignored{Why: `message subtype "message_deleted"`}},
+		"url_verification.json": {Event: slack.URLVerification{Challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P"}},
+		"app_uninstalled.json":  {EventID: "Ev0UNINST01", AppID: "A0FOUNDRY", Event: slack.Uninstalled{TeamID: "T0AAA1111", EventTime: eventTime}},
+		"tokens_revoked.json":   {EventID: "Ev0REVOKE01", AppID: "A0FOUNDRY", Event: slack.TokensRevoked{TeamID: "T0AAA1111", Bot: true, EventTime: eventTime}},
+		"tokens_revoked_user.json": {EventID: "Ev0REVOKE02", AppID: "A0FOUNDRY", Event: slack.TokensRevoked{TeamID: "T0AAA1111",
+			Users: []string{"U0ADA0001"}, EventTime: eventTime}},
 		"agent_session_stopped.json": {EventID: "Ev0STOPPED1", AppID: "A0FOUNDRY", Event: slack.SessionStopped{
 			At: slack.Conversation{TeamID: "T0AAA1111", ChannelID: "D0DM00001", ThreadTS: "1782234671.392669"}, UserID: "U0ADA0001"}},
 	}
@@ -193,4 +194,13 @@ func ExampleParseEvent() {
 	fmt.Println(slack.EventKey(cb.EventID), dm.At.TeamID, dm.At.ChannelID, dm.At.ThreadTS, dm.UserID, dm.Text)
 	// Output:
 	// e:Ev1 T1 D1 1795000000.000100 U1 hi
+}
+
+// tokens_revoked lists each revoked user token's Slack user once, valid ids
+// only, beside whether the bot's token was revoked too.
+func TestTokensRevokedUsers(t *testing.T) {
+	got, err := slack.ParseEvent([]byte(`{"type":"event_callback","team_id":"T1","api_app_id":"A1","event_id":"Ev1","event_time":1795000000,
+		"event":{"type":"tokens_revoked","tokens":{"oauth":["UADA","UADA","<!channel>","UGRACE"],"bot":["UBOT"]}}}`))
+	require.NoError(t, err)
+	require.Equal(t, slack.TokensRevoked{TeamID: "T1", Bot: true, Users: []string{"UADA", "UGRACE"}, EventTime: time.Unix(1795000000, 0).UTC()}, got.Event)
 }

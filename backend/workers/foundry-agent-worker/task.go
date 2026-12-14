@@ -30,6 +30,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/server/endpoint"
 	"github.com/helixdb/helix-foundry/backend/server/tasks"
+	"github.com/helixdb/helix-foundry/backend/slack"
+	"github.com/helixdb/helix-foundry/backend/slackuser"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -61,6 +63,10 @@ type Deps struct {
 	// Databases says whose a database is, for an action on one; without
 	// it, such actions are refused.
 	Databases ports.Databases `optional:"true"`
+	// People says who is still a member of a workspace, which Founder's
+	// search of Slack as a person asks each time (foundry.slack.user_search);
+	// required while that is on.
+	People ports.People `optional:"true"`
 }
 
 type turnQueue interface {
@@ -130,10 +136,31 @@ func New(d Deps) (*Task, error) {
 	t.suggestions = &suggester{db: d.DB, ai: resolver, models: llm.NewFor, catalog: catalog, monthly: cfg.MonthlyMicros(),
 		workerID: t.workerID, now: time.Now, writers: suggestionWriters, retryWait: suggestionRetryWait}
 	t.titles = &agent.Titler{DB: d.DB, AI: resolver, Models: llm.NewFor, Catalog: catalog, Monthly: cfg.MonthlyMicros(), Now: time.Now}
-	t.runner = &agent.Runner{
+	runner := &agent.Runner{
 		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Keys: resolver.Keyring, Databases: d.Databases,
 		Cfg: cfg, WorkerID: t.workerID, Now: time.Now, ProposalTTL: d.Cfg.Foundry.Slack.Bot.ProposalTTL,
 	}
+	if slackCfg := d.Cfg.Foundry.Slack; slackCfg.Enabled && slackCfg.UserSearch != config.SlackUserSearchOff {
+		api, err := slack.ParseSearchAPI(string(slackCfg.UserSearch))
+		if err != nil {
+			return nil, fmt.Errorf("foundry-agent-worker: %w", err)
+		}
+		// Paced per person at Slack's whole per-person limit, whatever the
+		// worker's share (slack.Limiter.TakePerson).
+		limiter, err := slack.NewLimiter(slackCfg.APIShare)
+		if err != nil {
+			return nil, fmt.Errorf("foundry-agent-worker: %w", err)
+		}
+		client, err := slack.NewClient(slack.ClientOptions{Limiter: limiter})
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("foundry-agent-worker: %w", err)
+		case d.People == nil || resolver.Keyring == nil:
+			return nil, errors.New("foundry-agent-worker: foundry.slack.user_search needs the host's people and the connectors' keyring")
+		}
+		runner.SlackSearch = slackuser.Search{DB: d.DB, People: d.People, Keys: resolver.Keyring, Slack: client, API: api}
+	}
+	t.runner = runner
 	return t, nil
 }
 

@@ -140,6 +140,7 @@ import { reviewCardOf } from "./review-cards";
 import { reviewRoutes } from "./reviews";
 import type { WorkflowCall } from "./workflows";
 import { manages } from "./workspaces";
+import { searchSlackAs, slackSearchConnected } from "./slack";
 import { decisionTypes, holdsOne } from "../review-decisions";
 import { BLOCKING } from "../../src/web/areas/reviews/queue";
 
@@ -220,6 +221,10 @@ import { BLOCKING } from "../../src/web/areas/reviews/queue";
 //   "remove", "set it to X");
 // - "connect Slack" (helix_foundry_connect: a link to the kind's form, which
 //   the dock opens in the app);
+// - "search my Slack for …", or anything asked "in Slack", once the person
+//   connected their Slack for search (./slack.ts, `slackUserSearch`), on the
+//   site: helix_foundry_slack_search as them, whoever they are, its event
+//   keeping only how many, where and the permalinks (slackSearch);
 // - on a local install, "run new threads on my Claude subscription" (or
 //   "on Codex", once its owner confirmed it in Settings, or "on Foundry's
 //   model") and "revoke the helper" (set_assistant_runtime,
@@ -1474,6 +1479,9 @@ type Ask = {
   threadId: string;
   text: string;
   page: AgentPageContext | null;
+  // The turn offers helix_foundry_slack_search: search is on, the person
+  // connected their Slack, and it runs on the site.
+  searchSlack?: boolean;
 };
 
 /** A plan on an ontology's target. */
@@ -1826,6 +1834,9 @@ function reviewAdvice(a: Ask): Step[] | undefined {
 
 /** What the agent does with a person's message. */
 function messageScript(a: Ask, who: Who): Step[] {
+  // Asked about their Slack: searched as them, whoever they are (a
+  // grantee too), once they connected it.
+  if (a.searchSlack && SLACK_WORDS.test(a.text)) return slackSearch(a);
   if (who === "grantee") return granteeScript(a);
   const advice = reviewAdvice(a);
   if (advice) return advice;
@@ -5339,6 +5350,11 @@ export const agentRoutes: MockRoute[] = [
           threadId,
           text: said,
           page: pageContext,
+          // Founder's Slack search, on the site only here: the mock tells
+          // no Slack turn's direct message from a channel's.
+          searchSlack:
+            turn.surface !== "FOUNDRY_AGENT_SURFACE_SLACK" &&
+            slackSearchConnected(ws, p.userId),
         };
         return reply
           ? ending(answersScript(a, reply.asking, reply.answers))
@@ -5579,3 +5595,79 @@ export const agentRoutes: MockRoute[] = [
     },
   },
 ];
+
+// ---------------------------------------------------------------- Slack search
+
+/** helix_foundry_slack_search (backend agent.toolSlackSearch). */
+const SLACK_SEARCH = "helix_foundry_slack_search";
+/** A message that asks Founder to look in the person's Slack. */
+const SLACK_WORDS = /\b(?:search|in|on)\s+(?:my\s+|our\s+)?slack\b/i;
+
+/**
+ * A message about the person's Slack, in a turn that offers the search:
+ * one helix_foundry_slack_search as them (./slack.ts searchSlackAs), whose
+ * event keeps what the backend's does (agent.SlackSearchSummary: how many,
+ * the channels by name, direct messages by none, and the permalinks),
+ * never a message's text, and an answer that cites the permalinks. A
+ * refusal (their sign-in gone or revoked) is the tool's error, and the
+ * answer sends them to connect it again.
+ */
+function slackSearch(a: Ask): Step[] {
+  const query =
+    a.text
+      .replace(SLACK_WORDS, " ")
+      .replace(/[?!.]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500) || a.text.slice(0, 500);
+  let found: ReturnType<typeof searchSlackAs> = { messages: [] };
+  return [
+    started,
+    call("tu_slack", SLACK_SEARCH, { query }),
+    (c) => {
+      found = searchSlackAs(c.workspaceId, c.userId, query);
+      if ("refusal" in found)
+        return {
+          type: "tool_result",
+          tool_use_id: "tu_slack",
+          name: SLACK_SEARCH,
+          is_error: true,
+          error: found.refusal,
+        };
+      const channels = [
+        ...new Set(
+          found.messages.flatMap((m) =>
+            m.channelName && !m.channelId.startsWith("D")
+              ? [m.channelName]
+              : [],
+          ),
+        ),
+      ];
+      return {
+        type: "tool_result",
+        tool_use_id: "tu_slack",
+        name: SLACK_SEARCH,
+        is_error: false,
+        output: {
+          found: found.messages.length,
+          ...(channels.length && { channels }),
+          ...(found.messages.length && {
+            permalinks: found.messages.map((m) => m.permalink),
+          }),
+        },
+      };
+    },
+    said(() => {
+      if ("refusal" in found)
+        return "I couldn’t search your Slack: your Slack account isn’t connected to Foundry any more. Connect it again on /data/slack, then ask me again.";
+      if (!found.messages.length)
+        return `I searched your Slack for “${query}” and found nothing. Try other words, or a narrower question.`;
+      return `I found ${found.messages.length} message${found.messages.length === 1 ? "" : "s"} in your Slack about “${query}”. The newest are here: ${found.messages
+        .slice(0, 3)
+        .map((m) => m.permalink)
+        .join(
+          ", ",
+        )}. Open them in Slack for what they say: Foundry keeps none of their text.`;
+    }),
+  ];
+}
