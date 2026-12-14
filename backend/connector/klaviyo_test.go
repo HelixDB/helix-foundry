@@ -161,6 +161,12 @@ func (f *klaviyoFake) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"errors":[{"status":404,"code":"not_found","title":"Not found.","detail":"Not found."}]}`))
 		return
 	}
+	// Klaviyo refuses a flows date filter unless the sort names its field.
+	if filter := q.Get("filter"); r.URL.Path == "/api/flows" && strings.Contains(filter, "(updated,") && q.Get("sort") != "updated" {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errors":[{"status":400,"code":"invalid","title":"Invalid input.","detail":"If a date filter is provided, sort field must also match or be omitted.","source":{"pointer":"sort"}}]}`))
+		return
+	}
 	var matched []klaviyoResource
 	for _, res := range listing {
 		if klaviyoFakeMatch(q.Get("filter"), res) {

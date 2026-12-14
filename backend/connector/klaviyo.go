@@ -841,7 +841,11 @@ var klaviyoSendActions = []string{"send-email", "send-sms", "send-mobile-push", 
 func (r klaviyoRead) flows(ctx context.Context, filter string, changed bool) error {
 	query := url.Values{"include": {"flow-actions"}, "page[size]": {fmt.Sprint(min(50, klaviyoPageCap))}}
 	if filter != "" {
+		// Klaviyo refuses a date filter on flows unless the sort is by the
+		// same field ("sort field must also match or be omitted", though
+		// omitting it is refused too).
 		query.Set("filter", filter)
+		query.Set("sort", "updated")
 	}
 	type send struct{ action, flow string }
 	var sends []send
