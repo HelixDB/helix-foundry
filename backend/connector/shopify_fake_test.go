@@ -58,16 +58,16 @@ type shopifyStore struct {
 	// restore is the throttle status's restore rate (points a second).
 	restore float64
 
-	scopes         []string
-	notApproved    map[string]bool // "orders" or "customers": Shopify withholds them
+	scopes      []string
+	notApproved map[string]bool // "orders" or "customers": Shopify withholds them
 	// old are orders created more than 60 days ago, by id: without
 	// read_all_orders, Shopify leaves them and their children out of every
 	// bulk read of orders.
 	old map[string]bool
 	// bulkOff refuses the app bulk reads, as Shopify does until a Dev
 	// Dashboard app enables bulk queries; probes counts a test's probes.
-	bulkOff bool
-	probes  int
+	bulkOff        bool
+	probes         int
 	noPayments     bool
 	deniedPayments bool
 	customer       string // the probe's customer node, JSON; "" for none

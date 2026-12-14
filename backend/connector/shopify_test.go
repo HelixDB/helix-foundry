@@ -655,7 +655,7 @@ func TestShopifySync(t *testing.T) {
 			"line_item_id": "gid://shopify/LineItem/21", "quantity": -1, "total_amount": "-10.00", "action_type": "RETURN"})
 		check("returns", 0, map[string]any{"order_id": "gid://shopify/Order/1", "name": "#1001-R1", "total_quantity": 1})
 		check("return_lines", 0, map[string]any{"return_id": "gid://shopify/Return/81", "line_item_id": "gid://shopify/LineItem/21",
-			"return_reason": "SIZE_TOO_SMALL"})
+			"return_reason": "size-too-small", "return_reason_name": "Size too small"})
 		check("customers", 0, map[string]any{"legacy_id": "7", "email": "ada@example.com", "email_marketing_state": "SUBSCRIBED",
 			"number_of_orders": 3, "amount_spent": "90.00"})
 		check("product_variants", 0, map[string]any{"product_id": "gid://shopify/Product/100", "inventory_item_id": "gid://shopify/InventoryItem/200",

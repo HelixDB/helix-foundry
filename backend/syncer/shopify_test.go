@@ -363,8 +363,8 @@ func TestShopifyRecentOrdersSyncs(t *testing.T) {
 		delete(s.customers, 7)
 		s.mu.Unlock()
 		f.run(t, "sync-3")
-		if got := f.snapshotRows(t, "customers"); len(got) != 0 {
-			t.Fatalf("customers = %v", got)
+		if got := f.store.tables["customers"].RowCount; got != 0 {
+			t.Fatalf("customers = %d rows", got)
 		}
 		// With the scope again a full read is the store as it is.
 		s.mu.Lock()
