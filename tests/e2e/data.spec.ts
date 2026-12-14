@@ -613,7 +613,7 @@ test("connects Meta Ads with a system user token, its ad accounts and a history 
   await expect(
     page.getByRole("heading", { level: 1, name: "Meta Ads" }),
   ).toBeVisible();
-  await expect(header(page)).toContainText("…WXYZ");
+  // The accounts and start stand in the header where a key's hint would.
   await expect(header(page)).toContainText(
     "act_1234567890, act_2345678901 · from 2022-06-01",
   );
