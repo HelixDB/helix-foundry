@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -39,6 +41,10 @@ type shopifyFakeStore struct {
 	events                      []string // "PRODUCT 3"
 	filters                     []string
 	files                       []string // each bulk read's file, by its id's number
+	// recent takes read_all_orders from the app: Shopify then shows no
+	// order of old, those created more than 60 days ago.
+	recent bool
+	old    map[int]bool
 }
 
 // shopifySince is the time a read's filter starts at, zero for none.
@@ -83,11 +89,16 @@ func (s *shopifyFakeStore) file(t *testing.T, query string) string {
 		}
 	}
 	at := func(o shopifyObject) string { return o.at.UTC().Format(time.RFC3339) }
+	orders := s.orders
+	if s.recent {
+		orders = maps.Clone(s.orders)
+		maps.DeleteFunc(orders, func(n int, _ shopifyObject) bool { return s.old[n] })
+	}
 	switch {
 	case strings.HasPrefix(query, "{ orders") && strings.Contains(query, "agreements"):
-		each(s.orders, func(n int, _ shopifyObject) { line(`{"__typename":"Order","id":"gid://shopify/Order/%d"}`, n) })
+		each(orders, func(n int, _ shopifyObject) { line(`{"__typename":"Order","id":"gid://shopify/Order/%d"}`, n) })
 	case strings.HasPrefix(query, "{ orders"):
-		each(s.orders, func(n int, o shopifyObject) {
+		each(orders, func(n int, o shopifyObject) {
 			line(`{"__typename":"Order","id":"gid://shopify/Order/%d","name":%q,"updatedAt":%q,"transactions":[],"refunds":[],"fulfillments":[]}`, n, o.name, at(o))
 			line(`{"__typename":"LineItem","id":"gid://shopify/LineItem/%d","quantity":1,"__parentId":"gid://shopify/Order/%d"}`, n, n)
 		})
@@ -130,8 +141,12 @@ func (s *shopifyFakeStore) serve(t *testing.T) string {
 		var data string
 		switch {
 		case strings.HasPrefix(q, "query Identity"):
+			all := `{"handle":"read_all_orders"},`
+			if s.recent {
+				all = ""
+			}
 			data = `{"shop":{"id":"gid://shopify/Shop/1","name":"Acme","myshopifyDomain":"acme.myshopify.com"},"currentAppInstallation":` +
-				`{"accessScopes":[{"handle":"read_orders"},{"handle":"read_all_orders"},{"handle":"read_customers"},{"handle":"read_products"}]}}`
+				`{"accessScopes":[{"handle":"read_orders"},` + all + `{"handle":"read_customers"},{"handle":"read_products"}]}}`
 		case strings.HasPrefix(q, "query Probe { orders"):
 			data = `{"orders":{"edges":[]}}`
 		case strings.HasPrefix(q, "query Probe { customers"):
@@ -286,10 +301,122 @@ func TestShopifySyncs(t *testing.T) {
 	})
 }
 
+// TestShopifyRecentOrdersSyncs runs an app that loses and regains
+// read_all_orders through the syncer. While it lacks the scope, Shopify
+// shows only the last 60 days of orders: a full read keeps every stored
+// order row it doesn't see (an order read before stays once it passes 60
+// days; so does a recent one deleted meanwhile, until a read with the
+// scope), and updates the rest. The change read after the scope is granted
+// reads the order tables in full, every order with them.
+func TestShopifyRecentOrdersSyncs(t *testing.T) {
+	long, old := time.Now().Add(-48*time.Hour), time.Now().Add(-90*24*time.Hour)
+	store := func() *shopifyFakeStore {
+		return &shopifyFakeStore{
+			orders:    map[int]shopifyObject{1: {"#1001", long}, 2: {"#1002", long}, 9: {"#0901", old}},
+			old:       map[int]bool{9: true},
+			customers: map[int]shopifyObject{7: {"Ada", long}},
+			products:  map[int]shopifyObject{100: {"Mug", long}},
+		}
+	}
+	rows := func(t *testing.T, f fixture, table, column string) []string {
+		var out []string
+		for _, row := range f.snapshotRows(t, table) {
+			var r map[string]any
+			if err := json.Unmarshal([]byte(row), &r); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprint(r[column]))
+		}
+		slices.Sort(out)
+		return out
+	}
+	cursor := func(t *testing.T, f fixture) (c struct {
+		AllOrders bool `json:"all_orders"`
+	}) {
+		if err := json.Unmarshal(f.store.connectors["conn-1"].ChangeCursor, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	t.Run("full reads without the scope keep the orders they don't see", func(t *testing.T) {
+		s := store()
+		f := shopifyFixture(t, "free", s)
+		f.run(t, "sync-1")
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001", "#1002"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		s.mu.Lock()
+		s.recent = true
+		s.orders[1] = shopifyObject{"#1001 (edited)", time.Now()}
+		s.orders[3] = shopifyObject{"#1003", time.Now()}
+		delete(s.orders, 2)
+		s.mu.Unlock()
+		f.run(t, "sync-2")
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001 (edited)", "#1002", "#1003"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		if got := rows(t, f, "order_lines", "order_id"); len(got) != 4 || !slices.Contains(got, "gid://shopify/Order/9") {
+			t.Fatalf("order_lines = %v", got)
+		}
+		// Customers are read whole: none is kept.
+		s.mu.Lock()
+		delete(s.customers, 7)
+		s.mu.Unlock()
+		f.run(t, "sync-3")
+		if got := f.snapshotRows(t, "customers"); len(got) != 0 {
+			t.Fatalf("customers = %v", got)
+		}
+		// With the scope again a full read is the store as it is.
+		s.mu.Lock()
+		s.recent = false
+		s.mu.Unlock()
+		f.run(t, "sync-4")
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001 (edited)", "#1003"}) {
+			t.Fatalf("orders = %v", got)
+		}
+	})
+	t.Run("the change read after the scope is granted reads every order", func(t *testing.T) {
+		s := store()
+		s.recent = true
+		f := shopifyFixture(t, "pro", s)
+		if res := f.run(t, "sync-1"); res.Mode != model.ConnectorSyncFull || cursor(t, f).AllOrders {
+			t.Fatalf("mode = %s, cursor = %s", res.Mode, f.store.connectors["conn-1"].ChangeCursor)
+		}
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#1001", "#1002"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		// Without the scope a change read follows the orders as any other.
+		res := f.run(t, "sync-2")
+		if res.Mode != model.ConnectorSyncChanges || slices.Contains(res.Changed, "orders") || cursor(t, f).AllOrders {
+			t.Fatalf("mode = %s, changed = %v", res.Mode, res.Changed)
+		}
+		s.mu.Lock()
+		s.recent = false
+		s.mu.Unlock()
+		res = f.run(t, "sync-3")
+		if res.Mode != model.ConnectorSyncChanges || !cursor(t, f).AllOrders {
+			t.Fatalf("mode = %s, cursor = %s", res.Mode, f.store.connectors["conn-1"].ChangeCursor)
+		}
+		if got := rows(t, f, "orders", "name"); !slices.Equal(got, []string{"#0901", "#1001", "#1002"}) {
+			t.Fatalf("orders = %v", got)
+		}
+		if got := rows(t, f, "order_lines", "order_id"); len(got) != 3 {
+			t.Fatalf("order_lines = %v", got)
+		}
+		// The next change read reads only what changed.
+		before := len(s.filters)
+		f.run(t, "sync-4")
+		if got := s.filters[before:]; !slices.ContainsFunc(got, func(f string) bool { return strings.HasPrefix(f, `"updated_at:>='`) }) {
+			t.Fatalf("filters = %q", got)
+		}
+	})
+}
+
 // TestShopifyLiveSyncs runs the real store of FOUNDRY_LIVE_SHOPIFY
 // (connector's TestShopifyLive says its JSON) through the syncer on Pro: a
 // full read stores every table it can read, then a note the test writes on
-// seeded_details.customer_id (and restores) is followed by a change read.
+// seeded_details.customer_id (and restores) with the writer app is
+// followed by a change read.
 // connector's TestShopifyLive, which go test may run at once, tags a
 // product instead.
 func TestShopifyLiveSyncs(t *testing.T) {
@@ -298,11 +425,13 @@ func TestShopifyLiveSyncs(t *testing.T) {
 		t.Skip("FOUNDRY_LIVE_SHOPIFY is not set")
 	}
 	var account struct {
-		Shop     string         `json:"shop"`
-		ClientID string         `json:"client_id"`
-		Secret   string         `json:"secret"`
-		Seeded   map[string]int `json:"seeded"`
-		Details  struct {
+		Shop           string         `json:"shop"`
+		ClientID       string         `json:"client_id"`
+		Secret         string         `json:"secret"`
+		WriterClientID string         `json:"writer_client_id"`
+		WriterSecret   string         `json:"writer_secret"`
+		Seeded         map[string]int `json:"seeded"`
+		Details        struct {
 			CustomerID string `json:"customer_id"`
 		} `json:"seeded_details"`
 	}
@@ -323,12 +452,17 @@ func TestShopifyLiveSyncs(t *testing.T) {
 	}
 	base := "https://" + account.Shop
 	// api sends one GraphQL query to the store as the test, retrying a
-	// throttle, with the app's own token or one exchanged for its secret.
-	token := account.Secret
+	// throttle, with the writer app's (else the read app's) own token or
+	// one exchanged for its secret.
+	clientID, secret := account.ClientID, account.Secret
+	if account.WriterSecret != "" {
+		clientID, secret = account.WriterClientID, account.WriterSecret
+	}
+	token := secret
 	api := func(query string, variables map[string]any) []byte {
 		t.Helper()
-		if account.ClientID != "" && token == account.Secret {
-			form := url.Values{"grant_type": {"client_credentials"}, "client_id": {account.ClientID}, "client_secret": {account.Secret}}
+		if clientID != "" && token == secret {
+			form := url.Values{"grant_type": {"client_credentials"}, "client_id": {clientID}, "client_secret": {secret}}
 			res, err := http.PostForm(base+"/admin/oauth/access_token", form)
 			if err != nil {
 				t.Fatal(err)
@@ -410,5 +544,50 @@ func TestShopifyLiveSyncs(t *testing.T) {
 			t.Fatal("the customer's new note never came back")
 		}
 		time.Sleep(10 * time.Second)
+	}
+}
+
+// TestPassWriterKeepUnwritten: a full read's writer notes the keys it
+// writes once the kind keeps the stored rows it leaves out, and refuses
+// that for a keyless table or once rows were written without it.
+func TestPassWriterKeepUnwritten(t *testing.T) {
+	open := func(t *testing.T, key []string) *passWriter {
+		w, err := snapshot.NewWriter(t.TempDir(), 10, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Close() })
+		return &passWriter{Writer: w, key: key}
+	}
+	pw := open(t, []string{"id"})
+	if err := pw.KeepUnwritten(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pw.Write(map[string]any{"id": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pw.WriteJSON([]byte(`{"id":"b"}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		k, _ := snapshot.KeyHash([]string{"id"}, map[string]any{"id": id})
+		if _, ok := pw.written[k]; !ok {
+			t.Errorf("%s wasn't noted", id)
+		}
+	}
+	// Asking again changes nothing.
+	if err := pw.KeepUnwritten(); err != nil || len(pw.written) != 2 {
+		t.Fatalf("err = %v, written = %d", err, len(pw.written))
+	}
+	if err := pw.WriteJSON([]byte(`not json`)); err == nil || pw.err == nil {
+		t.Fatal("a malformed row was written")
+	}
+	if err := open(t, nil).KeepUnwritten(); err == nil {
+		t.Fatal("a keyless table keeps its unwritten rows")
+	}
+	late := open(t, []string{"id"})
+	_ = late.Write(map[string]any{"id": "a"})
+	if err := late.KeepUnwritten(); err == nil {
+		t.Fatal("a read kept its unwritten rows after writing one")
 	}
 }

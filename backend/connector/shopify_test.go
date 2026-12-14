@@ -318,8 +318,9 @@ func TestShopifyDiscover(t *testing.T) {
 			scopes      []string
 			unavailable map[string]string
 		}{
-			{name: "no read_all_orders", scopes: without("read_all_orders"), unavailable: map[string]string{
-				"orders": "without which Shopify gives only the last 60 days of orders", "return_lines": "read_all_orders"}},
+			// Without read_all_orders the order tables are read: Shopify gives
+			// the last 60 days of them, and the test warns (TestShopifyRecentOrders).
+			{name: "no read_all_orders", scopes: without("read_all_orders")},
 			{name: "no read_orders", scopes: without("read_orders", "read_all_orders"), unavailable: map[string]string{
 				"orders": shopifyLacks("read_orders"), "refunds": shopifyLacks("read_orders")}},
 			{name: "no read_returns", scopes: without("read_returns"), unavailable: map[string]string{
@@ -870,7 +871,7 @@ func TestShopifyChanges(t *testing.T) {
 	ctx := context.Background()
 	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	cursorOf := func(shop string, at time.Time, names ...string) json.RawMessage {
-		c := shopifyCursor{Shop: shop, Tables: map[string]time.Time{}}
+		c := shopifyCursor{Shop: shop, Tables: map[string]time.Time{}, AllOrders: true}
 		for _, name := range names {
 			c.Tables[name] = at
 		}
@@ -1044,6 +1045,239 @@ func TestShopifyChanges(t *testing.T) {
 			cursorOf("gid://shopify/Shop/1", at, "orders"), &shopifyChanges{})
 		if msg := refusedMessage(t, err); !strings.Contains(msg, "refused the app the bulk read of the store's orders") {
 			t.Fatalf("message = %q", msg)
+		}
+	})
+}
+
+// shopifyOldOrder adds an order created more than 60 days ago to s's
+// orders and adjustments, with a line, a shipping line, a transaction, a
+// refund to the line and a return: Shopify shows it only to an app with
+// read_all_orders.
+func shopifyOldOrder(s *shopifyStore) {
+	s.old["gid://shopify/Order/9"] = true
+	s.bulk["orders"] += shopifyLines(
+		`{"__typename":"Order","id":"gid://shopify/Order/9","name":"#0901","createdAt":"2025-01-01T00:00:00Z",`+
+			`"transactions":[{"id":"gid://shopify/OrderTransaction/91","kind":"SALE"}],"refunds":[],"fulfillments":[]}`,
+		`{"__typename":"LineItem","id":"gid://shopify/LineItem/92","__parentId":"gid://shopify/Order/9"}`,
+		`{"__typename":"ShippingLine","id":"gid://shopify/ShippingLine/93","taxLines":[],"__parentId":"gid://shopify/Order/9"}`)
+	s.bulk["adjustments"] += shopifyLines(
+		`{"__typename":"Order","id":"gid://shopify/Order/9"}`,
+		`{"__typename":"RefundAgreement","id":"gid://shopify/SalesAgreement/94","reason":"REFUND","refund":{"id":"gid://shopify/Refund/95"},`+
+			`"__parentId":"gid://shopify/Order/9"}`,
+		`{"__typename":"ProductSale","id":"gid://shopify/Sale/96","lineItem":{"id":"gid://shopify/LineItem/92"},"__parentId":"gid://shopify/SalesAgreement/94"}`,
+		`{"__typename":"Return","id":"gid://shopify/Return/97","__parentId":"gid://shopify/Order/9"}`,
+		`{"__typename":"ReturnLineItem","id":"gid://shopify/ReturnLineItem/98","__parentId":"gid://shopify/Return/97"}`)
+}
+
+// TestShopifyRecentOrders covers an app without read_all_orders, which
+// Shopify gives only the orders of the last 60 days: the order tables are
+// read, a test warns, a full read keeps the stored rows it leaves out, and
+// the change cursor says so until the scope is granted, when the next
+// change read reads the order tables in full.
+func TestShopifyRecentOrders(t *testing.T) {
+	ctx := context.Background()
+	recent := func(s *shopifyStore) *shopifyStore {
+		s.scopes = slices.DeleteFunc(slices.Clone(shopifyAllScopes), func(scope string) bool { return scope == "read_all_orders" })
+		return s
+	}
+	t.Run("a test reads the order tables and warns", func(t *testing.T) {
+		s := recent(shopifyFullStore(t))
+		d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Unavailable) != 0 || !slices.Contains(tableNames(d), "refund_lines") || !slices.Equal(d.Warnings, []string{shopifyRecentOrders}) {
+			t.Fatalf("tables = %v, unavailable = %v, warnings = %q", tableNames(d), d.Unavailable, d.Warnings)
+		}
+	})
+	t.Run("both warnings", func(t *testing.T) {
+		s := recent(shopifyFullStore(t)).clientCredentials()
+		s.customer = `{"id":"gid://shopify/Customer/7","numberOfOrders":"3"}`
+		d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Warnings) != 2 || d.Warnings[0] != shopifyRecentOrders || !strings.Contains(d.Warnings[1], "until it is approved") {
+			t.Fatalf("warnings = %q", d.Warnings)
+		}
+	})
+	t.Run("no warning when the orders can't be read anyway", func(t *testing.T) {
+		for name, set := range map[string]func(*shopifyStore){
+			"no read_orders": func(s *shopifyStore) {
+				s.scopes = slices.DeleteFunc(s.scopes, func(scope string) bool { return scope == "read_orders" })
+			},
+			"not approved": func(s *shopifyStore) { s.notApproved["orders"] = true },
+		} {
+			s := recent(shopifyFullStore(t))
+			set(s)
+			d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Warnings != nil {
+				t.Errorf("%s: warnings = %q", name, d.Warnings)
+			}
+		}
+	})
+	t.Run("a full read keeps what it leaves out, of the order tables only", func(t *testing.T) {
+		s := recent(shopifyFullStore(t))
+		shopifyOldOrder(s)
+		k := shopifyTestKind(t, s)
+		sinks := map[string]*rowSink{}
+		rows := map[string]RowWriter{}
+		for _, name := range shopifyAllTables() {
+			sinks[name] = &rowSink{}
+			rows[name] = sinks[name]
+		}
+		if _, err := k.SyncPass(ctx, shopifySource(s), shopifyTablesOf(shopifyAllTables()...), rows, noDocuments{}); err != nil {
+			t.Fatal(err)
+		}
+		for name, sink := range sinks {
+			if want := slices.Contains(shopifyOrderTables, name); sink.unwritten != want {
+				t.Errorf("%s keeps its unwritten rows: %v, want %v", name, sink.unwritten, want)
+			}
+			for _, row := range sink.rows {
+				if id := fmt.Sprint(row["id"]); slices.Contains([]string{"gid://shopify/Order/9", "gid://shopify/LineItem/92",
+					"gid://shopify/ShippingLine/93", "gid://shopify/OrderTransaction/91", "gid://shopify/Sale/96", "gid://shopify/Return/97",
+					"gid://shopify/ReturnLineItem/98"}, id) {
+					t.Errorf("%s holds %s, which Shopify shows only with read_all_orders", name, id)
+				}
+			}
+		}
+		if len(sinks["orders"].rows) != 2 || len(sinks["order_lines"].rows) != 1 || len(sinks["return_lines"].rows) != 1 {
+			t.Fatalf("orders = %v, lines = %v, return lines = %v", sinks["orders"].rows, sinks["order_lines"].rows, sinks["return_lines"].rows)
+		}
+	})
+	t.Run("with read_all_orders a full read holds every order and keeps nothing", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		shopifyOldOrder(s)
+		sink, lines, refunds := &rowSink{}, &rowSink{}, &rowSink{}
+		_, err := shopifyTestKind(t, s).SyncPass(ctx, shopifySource(s), shopifyTablesOf("orders", "order_lines", "refund_lines"),
+			map[string]RowWriter{"orders": sink, "order_lines": lines, "refund_lines": refunds}, noDocuments{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sink.unwritten || len(sink.rows) != 3 || len(lines.rows) != 2 || len(refunds.rows) != 2 {
+			t.Fatalf("kept = %v, orders = %d, lines = %d, refund lines = %d", sink.unwritten, len(sink.rows), len(lines.rows), len(refunds.rows))
+		}
+	})
+	t.Run("the cursor says whether the full read had the scope", func(t *testing.T) {
+		for _, all := range []bool{true, false} {
+			s := shopifyFullStore(t)
+			if !all {
+				recent(s)
+			}
+			start, err := shopifyTestKind(t, s).Start(ctx, shopifySource(s), shopifyTablesOf("orders"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var c shopifyCursor
+			if err := json.Unmarshal(start.Cursor, &c); err != nil || c.AllOrders != all {
+				t.Fatalf("read_all_orders %v: cursor = %s", all, start.Cursor)
+			}
+		}
+	})
+	t.Run("a change read once the scope is granted reads the order tables in full", func(t *testing.T) {
+		at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+		tables := []string{"orders", "order_lines", "refund_lines", "return_lines", "customers"}
+		cursor := func(all bool) json.RawMessage {
+			c := shopifyCursor{Shop: "gid://shopify/Shop/1", Tables: map[string]time.Time{}, AllOrders: all}
+			for _, name := range tables {
+				c.Tables[name] = at
+			}
+			raw, _ := json.Marshal(c)
+			return raw
+		}
+		for _, c := range []struct {
+			name             string
+			was, now, resets bool
+		}{
+			{name: "granted since", was: false, now: true, resets: true},
+			{name: "still missing", was: false, now: false},
+			{name: "held all along", was: true, now: true},
+			{name: "taken away", was: true, now: false},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				s := shopifyChangedStore(t)
+				if !c.now {
+					recent(s)
+				}
+				w := &shopifyChanges{}
+				next, err := shopifyTestKind(t, s).Changes(ctx, shopifySource(s), shopifyTablesOf(tables...), cursor(c.was), w)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var resets []string
+				for table, reason := range w.resets {
+					if reason != "the app now has read_all_orders: every order is read" {
+						t.Errorf("%s reset: %s", table, reason)
+					}
+					resets = append(resets, table)
+				}
+				slices.Sort(resets)
+				want := []string(nil)
+				if c.resets {
+					want = []string{"order_lines", "orders", "refund_lines", "return_lines"}
+				}
+				if !slices.Equal(resets, want) {
+					t.Fatalf("resets = %v, want %v", resets, want)
+				}
+				if upserted := slices.Contains(w.log, "upsert orders gid://shopify/Order/1"); upserted == c.resets {
+					t.Errorf("orders upserted: %v, log %q", upserted, w.log)
+				}
+				if !slices.Contains(w.log, "upsert customers gid://shopify/Customer/7") {
+					t.Errorf("customers weren't followed: %q", w.log)
+				}
+				var out shopifyCursor
+				if err := json.Unmarshal(next, &out); err != nil || out.AllOrders != c.now {
+					t.Fatalf("next cursor = %s", next)
+				}
+			})
+		}
+	})
+}
+
+// TestShopifyBulkOff covers an app Shopify refuses bulk reads, as a Dev
+// Dashboard app until it enables bulk queries: a test and a sync fail
+// saying so, a sync's discovery doesn't probe, and an app whose tables are
+// all paged reads is never refused.
+func TestShopifyBulkOff(t *testing.T) {
+	ctx := context.Background()
+	t.Run("a test probes once", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		if _, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s)); err != nil || s.probes != 1 {
+			t.Fatalf("err = %v, probes = %d", err, s.probes)
+		}
+	})
+	t.Run("a test fails", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.bulkOff = true
+		_, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		if msg := refusedMessage(t, err); msg != shopifyBulkOff {
+			t.Fatalf("message = %q", msg)
+		}
+	})
+	t.Run("a sync's discovery doesn't probe, and its read fails", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.bulkOff = true
+		src := shopifySource(s)
+		src.ForSync = true
+		k := shopifyTestKind(t, s)
+		if _, err := k.Discover(ctx, src); err != nil || s.probes != 0 {
+			t.Fatalf("err = %v, probes = %d", err, s.probes)
+		}
+		_, err := shopifySync(t, k, shopifySource(s), "orders", "locations")
+		if msg := refusedMessage(t, err); msg != shopifyBulkOff {
+			t.Fatalf("message = %q", msg)
+		}
+	})
+	t.Run("paged tables alone need no bulk reads", func(t *testing.T) {
+		s := shopifyFullStore(t)
+		s.bulkOff = true
+		s.scopes = []string{"read_locations", "read_discounts"}
+		d, err := shopifyTestKind(t, s).Discover(ctx, shopifySource(s))
+		if err != nil || s.probes != 0 || !slices.Equal(tableNames(d), []string{"shop", "locations", "discounts"}) {
+			t.Fatalf("err = %v, probes = %d, tables = %v", err, s.probes, tableNames(d))
 		}
 	})
 }

@@ -348,6 +348,63 @@ func TestKeep(t *testing.T) {
 	}
 }
 
+func TestKeepUnwritten(t *testing.T) {
+	prev := snapshotFile(t, `{"id": 1, "name": "old"}`, `{"id":2,"name":"gone from view"}`, `{"id":"3","name":"a string key"}`)
+	w, err := NewWriter(t.TempDir(), 100, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	key := []string{"id"}
+	written := map[[16]byte]struct{}{}
+	// The read wrote 1 as a map and 3 as JSON: whichever way a key was
+	// written, the stored row with that key isn't kept.
+	for _, row := range []map[string]any{{"id": json.Number("1"), "name": "new"}} {
+		k, err := KeyHash(key, row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		written[k] = struct{}{}
+		if err := w.Write(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := []byte(`{"id":"3","name":"read again"}`)
+	k, err := LineKey(line, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written[k] = struct{}{}
+	if err := w.WriteJSON(line); err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	if err := KeepUnwritten(prev, key, written, w, func(fields map[string]json.RawMessage) {
+		kept = append(kept, string(fields["id"]))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`{"id":"3","name":"read again"}`, `{"id":1,"name":"new"}`, `{"id":2,"name":"gone from view"}`}
+	if got := writerLines(t, w); !slices.Equal(got, want) || !slices.Equal(kept, []string{"2"}) {
+		t.Fatalf("rows = %v, kept = %v", got, kept)
+	}
+	if err := KeepUnwritten(prev, nil, written, w, func(map[string]json.RawMessage) {}); err == nil {
+		t.Fatal("a keyless table kept its unwritten rows")
+	}
+	if _, err := LineKey([]byte(`not json`), key); err == nil {
+		t.Fatal("a malformed row has a key")
+	}
+	// The kept rows count toward the writer's limits.
+	small, err := NewWriter(t.TempDir(), 1, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = small.Close() })
+	if err := KeepUnwritten(prev, key, nil, small, func(map[string]json.RawMessage) {}); !errors.Is(err, ErrRowLimit) {
+		t.Fatalf("err = %v, want the row limit", err)
+	}
+}
+
 func TestMergeDense(t *testing.T) {
 	key := []string{"id"}
 	// merge applies set to prev with these dense columns, and returns the

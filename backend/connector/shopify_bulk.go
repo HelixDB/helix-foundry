@@ -582,6 +582,9 @@ func (c *shopifyClient) startBulk(ctx context.Context, op shopifyOp, query strin
 		err := c.graphql(ctx, "mutation Run($query: String!, $group: Boolean!) { bulkOperationRunQuery(query: $query, "+
 			"groupObjects: $group) { bulkOperation { id status } userErrors { field message code } } }",
 			map[string]any{"query": query, "group": op.group}, &data)
+		if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.bulkOff() {
+			return "", refused(nil, "%s", shopifyBulkOff)
+		}
 		if err != nil {
 			return "", err
 		}

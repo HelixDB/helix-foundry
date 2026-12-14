@@ -343,7 +343,7 @@ var shopifyTables = []shopifyTable{
 			shopifyStr("kind", "kind"), shopifyStr("status", "status"), shopifyStr("gateway", "gateway"),
 			shopifyMoney("amount", "amountSet"), shopifyStr("currency_code", "amountSet.shopMoney.currencyCode"),
 			shopifyStr("processed_at", "processedAt"), shopifyStr("created_at", "createdAt"), shopifyStr("payment_id", "paymentId"),
-			shopifyStr("authorization_code", "authorizationCode"), shopifyStr("error_code", "errorCode"), shopifyBool("test", "test"),
+			shopifyStr("error_code", "errorCode"), shopifyBool("test", "test"),
 			{name: "fees", path: "fees", sel: "fees { amount { amount currencyCode } flatFee { amount } rate type taxAmount { amount } }"}}},
 	{name: "refunds", list: "refunds", parent: "order_id", fks: []ForeignKey{foreignKey("order_id", "orders", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyParent("order_id"), shopifyLegacyID, shopifyStr("created_at", "createdAt"),
@@ -378,7 +378,8 @@ var shopifyTables = []shopifyTable{
 		columns: []shopifyColumn{shopifyID, shopifyParent("return_id"),
 			{name: "line_item_id", typ: "string", path: "fulfillmentLineItem.lineItem.id",
 				sel: "... on ReturnLineItem { fulfillmentLineItem { lineItem { id } } }"},
-			shopifyNum("quantity", "quantity"), shopifyStr("return_reason", "returnReason"),
+			shopifyNum("quantity", "quantity"), shopifyStr("return_reason", "returnReasonDefinition.handle"),
+			shopifyStr("return_reason_name", "returnReasonDefinition.name"),
 			shopifyStr("return_reason_note", "returnReasonNote"), shopifyStr("customer_note", "customerNote")}},
 	{name: "customers", version: "updated_at",
 		columns: []shopifyColumn{shopifyID, shopifyLegacyID, shopifyStr("created_at", "createdAt"), shopifyStr("updated_at", "updatedAt"),
@@ -398,6 +399,8 @@ var shopifyTables = []shopifyTable{
 	{name: "product_variants", fks: []ForeignKey{foreignKey("product_id", "products", "id"),
 		foreignKey("inventory_item_id", "inventory_items", "id")},
 		columns: []shopifyColumn{shopifyID, shopifyParent("product_id"), shopifyStr("sku", "sku"), shopifyStr("title", "title"),
+			// barcode is deprecated for barcodes, a connection: a bulk read can't
+			// nest one under variants, which sit under products.
 			shopifyStr("barcode", "barcode"), shopifyStr("price", "price"), shopifyStr("compare_at_price", "compareAtPrice"),
 			shopifyStr("inventory_item_id", "inventoryItem.id"), shopifyStr("unit_cost", "inventoryItem.unitCost.amount"),
 			shopifyStr("created_at", "createdAt"), shopifyStr("updated_at", "updatedAt")}},

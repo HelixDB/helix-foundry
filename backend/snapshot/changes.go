@@ -395,6 +395,37 @@ type Where struct {
 	Value  any
 }
 
+// LineKey is the identity of an encoded row by its key, as Pair.Key.
+func LineKey(line []byte, key []string) ([16]byte, error) {
+	p, _, err := pairOf(line, key)
+	return p.Key, err
+}
+
+// KeepUnwritten copies into w each row of the snapshot in prevPath whose
+// key (a keyed table's) isn't in written, byte for byte, so its hash stays
+// as it was, and passes its fields to kept: rows a full read keeps because
+// its source showed only some of its rows this time.
+func KeepUnwritten(prevPath string, key []string, written map[[16]byte]struct{}, w *Writer,
+	kept func(fields map[string]json.RawMessage)) error {
+	if len(key) == 0 {
+		return errors.New("snapshot: only a keyed table keeps its unwritten rows")
+	}
+	return eachLine(prevPath, func(line []byte) error {
+		p, fields, err := pairOf(line, key)
+		if err != nil {
+			return err
+		}
+		if _, ok := written[p.Key]; ok {
+			return nil
+		}
+		if err := w.WriteJSON(line); err != nil {
+			return err
+		}
+		kept(fields)
+		return nil
+	})
+}
+
 // Keep copies into w each row of the snapshot in prevPath whose column
 // holds the value of one of where, byte for byte, so its hash stays as it
 // was, and passes its fields to kept: rows a full read keeps, of a part of

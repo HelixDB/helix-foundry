@@ -60,6 +60,14 @@ type shopifyStore struct {
 
 	scopes         []string
 	notApproved    map[string]bool // "orders" or "customers": Shopify withholds them
+	// old are orders created more than 60 days ago, by id: without
+	// read_all_orders, Shopify leaves them and their children out of every
+	// bulk read of orders.
+	old map[string]bool
+	// bulkOff refuses the app bulk reads, as Shopify does until a Dev
+	// Dashboard app enables bulk queries; probes counts a test's probes.
+	bulkOff bool
+	probes  int
 	noPayments     bool
 	deniedPayments bool
 	customer       string // the probe's customer node, JSON; "" for none
@@ -97,7 +105,7 @@ type shopifyStore struct {
 }
 
 func newShopifyStore(t *testing.T) *shopifyStore {
-	s := &shopifyStore{t: t, token: shopifyTestToken, scopes: shopifyAllScopes, notApproved: map[string]bool{}, restore: 1000,
+	s := &shopifyStore{t: t, token: shopifyTestToken, scopes: shopifyAllScopes, notApproved: map[string]bool{}, old: map[string]bool{}, restore: 1000,
 		bulk: map[string]string{}, changed: map[string]string{}, ends: map[string][]string{}, size: map[string]int64{},
 		roots: map[string]int64{}, objects: map[string]int64{}, noURL: map[string]bool{}, cut: map[string]bool{},
 		paged: map[string][]string{}, firstNode: map[string]bool{}}
@@ -228,6 +236,16 @@ func (s *shopifyStore) answer(q string, vars map[string]any) (string, string) {
 			nodes = append(nodes, fmt.Sprintf(`{"id":%q,"query":%q}`, op.id, op.query))
 		}
 		return `{"bulkOperations":{"nodes":[` + strings.Join(nodes, ",") + `]}}`, ""
+	case strings.HasPrefix(q, "mutation") && s.bulkOff:
+		return `{"bulkOperationRunQuery":null}`, `[{"message":"Access denied for bulkOperationRunQuery field. Required access: see ` +
+			`https://shopify.dev/docs/apps/build/apis/graphql-admin/bulk-operations/queries#enabling-access-to-bulk-operations.",` +
+			`"extensions":{"code":"ACCESS_DENIED"},"path":["bulkOperationRunQuery"]}]`
+	case strings.HasPrefix(q, "mutation Probe"):
+		if query, _ := vars["query"].(string); query != shopifyBulkProbe {
+			s.t.Errorf("probe of %s", query)
+		}
+		s.probes++
+		return `{"bulkOperationRunQuery":{"bulkOperation":{"id":"gid://shopify/BulkOperation/999"},"userErrors":[]}}`, ""
 	case strings.HasPrefix(q, "mutation Run"):
 		query, _ := vars["query"].(string)
 		name := shopifyFakeName(query)
@@ -345,12 +363,32 @@ func (s *shopifyStore) state(id string) string {
 		id, objects, roots, size, address)
 }
 
-// file is a bulk read's JSONL: its changed one for a filtered read.
+// file is a bulk read's JSONL: its changed one for a filtered read. An
+// app without read_all_orders doesn't see the old orders, nor anything
+// under them.
 func (s *shopifyStore) file(op *shopifyFakeOp) string {
+	body := s.bulk[op.name]
 	if op.filtered {
-		return s.changed[op.name]
+		body = s.changed[op.name]
 	}
-	return s.bulk[op.name]
+	if slices.Contains(s.scopes, "read_all_orders") || op.name != "orders" && op.name != "adjustments" {
+		return body
+	}
+	var kept strings.Builder
+	gone := map[string]bool{}
+	for line := range strings.Lines(body) {
+		var node struct {
+			ID     string `json:"id"`
+			Parent string `json:"__parentId"`
+		}
+		_ = json.Unmarshal([]byte(line), &node)
+		if s.old[node.ID] || gone[node.Parent] {
+			gone[node.ID] = true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	return kept.String()
 }
 
 // download serves a bulk file, cut off mid-line once when the test asks,
@@ -463,7 +501,7 @@ func shopifyFullStore(t *testing.T) *shopifyStore {
 		`{"__typename":"ProductSale","id":"gid://shopify/Sale/72","actionType":"RETURN","lineType":"PRODUCT","quantity":-1,`+
 			`"totalAmount":{"shopMoney":{"amount":"-10.00"}},"lineItem":{"id":"gid://shopify/LineItem/21"},"__parentId":"gid://shopify/SalesAgreement/62"}`,
 		`{"__typename":"Return","id":"gid://shopify/Return/81","name":"#1001-R1","status":"OPEN","totalQuantity":1,"__parentId":"gid://shopify/Order/1"}`,
-		`{"__typename":"ReturnLineItem","id":"gid://shopify/ReturnLineItem/91","quantity":1,"returnReason":"SIZE_TOO_SMALL",`+
+		`{"__typename":"ReturnLineItem","id":"gid://shopify/ReturnLineItem/91","quantity":1,"returnReasonDefinition":{"handle":"size-too-small","name":"Size too small"},`+
 			`"fulfillmentLineItem":{"lineItem":{"id":"gid://shopify/LineItem/21"}},"__parentId":"gid://shopify/Return/81"}`,
 		`{"__typename":"Order","id":"gid://shopify/Order/2"}`,
 	)

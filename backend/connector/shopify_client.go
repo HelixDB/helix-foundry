@@ -121,7 +121,7 @@ func (c *shopifyClient) tokenRefused(status int, body []byte) error {
 	switch {
 	case strings.Contains(text, "shop_not_permitted"):
 		return refused(nil, "the app must belong to the same Shopify organization as %s: create it in the Dev Dashboard "+
-			"opened from this store's admin (Settings › Apps › Develop apps)", c.s.Shop)
+			"(dev.shopify.com) of the organization that owns the store", c.s.Shop)
 	case strings.Contains(text, "app_not_installed"):
 		return refused(nil, "install the app on %s from the Dev Dashboard, then test again", c.s.Shop)
 	case strings.Contains(text, "invalid_client") || strings.Contains(text, "application_cannot_be_found") ||
@@ -180,7 +180,39 @@ func (e *shopifyQueryError) notApproved() bool { return e.has("", "not approved 
 // shopifyProtected is the reason tables Shopify withholds protected
 // customer data from are unavailable.
 const shopifyProtected = "the app isn't approved for protected customer data: in the Dev Dashboard, open the app's " +
-	"Settings › Access requests › Protected customer data access, and request access"
+	"Settings › Access requests › Protected customer data, click Manage, and request access"
+
+// shopifyBulkOff is why Shopify refuses the app a bulk read: a Dev
+// Dashboard app enables bulk queries, and Shopify turns them off again once
+// the app goes weeks without one.
+const shopifyBulkOff = "Shopify refused the app bulk queries, which Helix reads the store with: in the Dev Dashboard, " +
+	"open the app's Settings › Access requests and click Enable bulk queries (Shopify turns them off when the app " +
+	"goes weeks without one), then try again"
+
+// bulkOff says Shopify refused the app bulk operations: the mutation that
+// starts one is denied, as any field the app may not use.
+func (e *shopifyQueryError) bulkOff() bool {
+	return slices.ContainsFunc(e.Errors, func(item shopifyGraphQLError) bool {
+		return item.Extensions.Code == "ACCESS_DENIED" && strings.Contains(item.Message, "bulkOperationRunQuery")
+	})
+}
+
+// shopifyBulkProbe is the smallest bulk read: the store's locations' ids.
+// A test starts it to learn whether the app may run bulk reads at all.
+const shopifyBulkProbe = "{ locations { edges { node { id } } } }"
+
+// bulkAllowed starts shopifyBulkProbe, and refuses with shopifyBulkOff
+// when Shopify denies the app bulk reads. A probe refused for anything
+// else (an app already running five) passes: it isn't access. The read it
+// starts ends on its own in moments.
+func (c *shopifyClient) bulkAllowed(ctx context.Context) error {
+	err := c.graphql(ctx, "mutation Probe($query: String!) { bulkOperationRunQuery(query: $query) { bulkOperation { id } "+
+		"userErrors { message } } }", map[string]any{"query": shopifyBulkProbe}, nil)
+	if qe := (*shopifyQueryError)(nil); errors.As(err, &qe) && qe.bulkOff() {
+		return refused(nil, "%s", shopifyBulkOff)
+	}
+	return err
+}
 
 // graphql sends one query with its variables and decodes its data into
 // out. A throttled query (Shopify answers HTTP 200 THROTTLED, not 429)
@@ -364,13 +396,6 @@ func (c *shopifyClient) access(shop shopifyNode) map[string]string {
 		}
 	}
 	need("read_orders", shopifyOrderTables...)
-	if !c.granted("read_all_orders") {
-		for _, t := range shopifyOrderTables {
-			why[t] = shopifyFirst(why[t], "the app lacks the read_all_orders scope, without which Shopify gives only the "+
-				"last 60 days of orders: add it to the app's version in the Dev Dashboard (no review for an app of the "+
-				"store's own organization), release it, and approve it on the store")
-		}
-	}
 	need("read_returns", "returns", "return_lines")
 	need("read_customers", "customers")
 	need("read_products", "products", "product_variants")

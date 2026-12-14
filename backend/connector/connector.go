@@ -195,6 +195,29 @@ func keepWhere(w RowWriter, column string, value any) error {
 	return nil
 }
 
+// UnwrittenKeeper is the RowWriter of a keyed table read in full, which a
+// kind tells that the source shows only some of its rows this time while
+// the rest still stand (a Shopify app without read_all_orders sees the last
+// 60 days of orders): a row the read leaves out is otherwise a delete.
+type UnwrittenKeeper interface {
+	// KeepUnwritten keeps each row of the table's last snapshot whose key no
+	// row of the read holds, as stored, and the documents those rows carry,
+	// whatever KeepWhere asked for besides. A row the source deleted stays
+	// too, until a read that sees the whole source. A table with no
+	// snapshot keeps none.
+	KeepUnwritten() error
+}
+
+// keepUnwritten keeps w's stored rows the read doesn't write where w can
+// keep them (UnwrittenKeeper): a writer that discards the table keeps
+// nothing.
+func keepUnwritten(w RowWriter) error {
+	if k, ok := w.(UnwrittenKeeper); ok {
+		return k.KeepUnwritten()
+	}
+	return nil
+}
+
 // Discovery is what a source exposes to the credential.
 type Discovery struct {
 	Tables []Table
