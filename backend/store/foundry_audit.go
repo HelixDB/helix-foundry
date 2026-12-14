@@ -189,11 +189,8 @@ func planAuditRead(q audit.Query) auditRead {
 	default:
 		r.index = auditPrimary
 	}
-	if resource {
+	if resource { // a type alone: a resource id always picks its index
 		add(&res, &resArgs, "resource_type = ?", q.ResourceType.Key())
-		if q.ResourceID != "" {
-			add(&res, &resArgs, "resource_id = ?", q.ResourceID)
-		}
 	}
 	if actor {
 		add(&res, &resArgs, "actor_kind = ?", q.ActorKind.Key())
