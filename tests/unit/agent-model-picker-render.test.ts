@@ -134,6 +134,31 @@ describe("the model chip", () => {
     );
   });
 
+  it("shows a pick of a model beside the default by its own provider's mark", () => {
+    keep(JSON.stringify({ model: "gpt-6.1-sol" }));
+    const html = render({
+      ai: {
+        ...AI,
+        agentModels: [
+          ...AI.agentModels!.map((m) => ({
+            ...m,
+            kind: "FOUNDRY_AI_KIND_ANTHROPIC" as const,
+          })),
+          {
+            id: "gpt-6.1-sol",
+            efforts: [...EFFORTS],
+            kind: "FOUNDRY_AI_KIND_OPENAI",
+          },
+        ],
+      },
+    });
+    expect(chip(html)).toBe(
+      "Model: gpt-6.1-sol. Choose the model Founder runs on",
+    );
+    expect(html).toContain("wk-vendor-openai");
+    expect(html).not.toContain('src="/providers/claude.svg"');
+  });
+
   it("isn't shown to a grantee, nor while the setting offers nothing", () => {
     expect(chip(render({ grantee: true }))).toBeUndefined();
     expect(chip(render({ ai: { ...AI, agentModels: [] } }))).toBeUndefined();

@@ -588,6 +588,8 @@ function OwnerForm({
   // An install that offers no kind this site has a form for, and has no
   // default, leaves nothing to choose.
   const none = !ai.default && !offers.length;
+  // The providers beside the default that Founder may also run on.
+  const also = AI.founderAlso(ai);
 
   return (
     <Panel
@@ -617,9 +619,11 @@ function OwnerForm({
                 name="provider"
                 title={SELF_HOSTED ? AI.INSTALL_DEFAULT : AI.HOUSE.title}
                 description={
+                  // A found default's summary already names the keys beside
+                  // it that Founder offers.
                   SELF_HOSTED
-                    ? `${ai.detected?.summary || `${ai.default.label || "Its provider"}, ${LOCAL ? "from .env" : "set by the install"}.`} ${defaultDisclosure(ai)}`
-                    : AI.HOUSE.disclosure
+                    ? `${ai.detected?.summary || `${ai.default.label || "Its provider"}, ${LOCAL ? "from .env" : "set by the install"}.${also && ` ${also}`}`} ${defaultDisclosure(ai)}`
+                    : `${AI.HOUSE.disclosure}${also && ` ${also}`}`
                 }
                 icon={
                   SELF_HOSTED ? (

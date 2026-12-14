@@ -5,6 +5,7 @@ import type {
   FoundryAi,
 } from "@/shared/wfe";
 import {
+  founderAlso,
   founderChoices,
   modelVendor,
   type FounderChoices,
@@ -222,6 +223,135 @@ describe("founderChoices on Foundry's worker", () => {
         ["FOUNDRY_AGENT_EFFORT_LOW", "FOUNDRY_AGENT_EFFORT_HIGH"],
       ],
     ]);
+  });
+});
+
+describe("founderChoices beside the default", () => {
+  const CLAUDE = "FOUNDRY_AI_KIND_ANTHROPIC",
+    OPENAI = "FOUNDRY_AI_KIND_OPENAI";
+  // Helix's Claude with Helix's OpenAI beside it, as the backend's
+  // llm.Offers lists them: the default's models, then the extra's rows.
+  const ai: FoundryAi = {
+    default: {
+      kind: CLAUDE,
+      models: { ask: { name: "claude-sonnet-5-5" } },
+    },
+    agentModels: [
+      offer("claude-sonnet-5-5", { default: true, kind: CLAUDE }),
+      offer("claude-opus-5-5", { kind: CLAUDE }),
+      offer("gpt-6-astra", { kind: OPENAI }),
+      offer("gpt-6.1-sol", { kind: OPENAI }),
+      offer("gpt-6-luna", { kind: OPENAI, efforts: [] }),
+    ],
+  };
+
+  it("runs each model on its own provider: its mark, its effort with none picked, its row's price, under its provider's name", () => {
+    expect(founderChoices({ runtime: "api", ai })).toEqual({
+      default: "claude-sonnet-5-5",
+      models: [
+        {
+          id: "claude-sonnet-5-5",
+          label: "claude-sonnet-5-5",
+          vendor: "claude",
+          provider: "Claude",
+          efforts: [...ALL],
+          defaultEffort: "off",
+          price: 1,
+        },
+        {
+          id: "claude-opus-5-5",
+          label: "claude-opus-5-5",
+          vendor: "claude",
+          provider: "Claude",
+          efforts: [...ALL],
+          defaultEffort: "off",
+          price: 2,
+        },
+        {
+          id: "gpt-6-astra",
+          label: "gpt-6-astra",
+          vendor: "openai",
+          provider: "OpenAI",
+          efforts: [...ALL],
+          defaultEffort: "low",
+          // $10 + $50 over $2 + $10.
+          price: 5,
+        },
+        {
+          id: "gpt-6.1-sol",
+          label: "gpt-6.1-sol",
+          vendor: "openai",
+          provider: "OpenAI",
+          efforts: [...ALL],
+          defaultEffort: "low",
+          price: 1,
+        },
+        {
+          id: "gpt-6-luna",
+          label: "gpt-6-luna",
+          vendor: "openai",
+          provider: "OpenAI",
+          efforts: [],
+          defaultEffort: "low",
+          price: expect.closeTo(0.05),
+        },
+      ],
+    });
+  });
+
+  it("keeps each provider's models together, the default's first, whatever order they come in", () => {
+    const [first, ...rest] = ai.agentModels!;
+    const mixed = founderChoices({
+      runtime: "api",
+      ai: { ...ai, agentModels: [rest[2]!, first!, rest[1]!, rest[0]!] },
+    })!;
+    expect(mixed.models.map((m) => [m.provider, m.id])).toEqual([
+      ["Claude", "claude-sonnet-5-5"],
+      ["Claude", "claude-opus-5-5"],
+      ["OpenAI", "gpt-6.1-sol"],
+      ["OpenAI", "gpt-6-astra"],
+    ]);
+  });
+
+  it("names no provider where every model runs on the setting's, nor prices a model of a kind it doesn't know", () => {
+    const own = founderChoices({
+      runtime: "api",
+      ai: { ...ai, agentModels: ai.agentModels!.slice(0, 2) },
+    })!;
+    expect(own.models.every((m) => m.provider === undefined)).toBe(true);
+    const unknown = founderChoices({
+      runtime: "api",
+      ai: {
+        agentModels: [
+          offer("claude-sonnet-5-5", { default: true, kind: CLAUDE }),
+          offer("mystery", { kind: "FOUNDRY_AI_KIND_UNSPECIFIED" }),
+        ],
+      },
+    })!;
+    // A kind it doesn't know runs on the setting's, which is none here.
+    expect(unknown.models.map((m) => [m.id, m.provider, m.price])).toEqual([
+      ["claude-sonnet-5-5", "Claude", 1],
+      ["mystery", undefined, undefined],
+    ]);
+  });
+
+  it("says on the default's card which providers beside it Founder may also run on", () => {
+    expect(founderAlso(ai)).toBe("Founder can also run on OpenAI’s models.");
+    expect(
+      founderAlso({
+        ...ai,
+        agentModels: [
+          ...ai.agentModels!,
+          offer("command-a", { kind: "FOUNDRY_AI_KIND_COHERE" }),
+        ],
+      }),
+    ).toBe("Founder can also run on OpenAI’s and Cohere’s models.");
+    // None beside it, the workspace's own provider, or no default.
+    expect(
+      founderAlso({ ...ai, agentModels: ai.agentModels!.slice(0, 2) }),
+    ).toBe("");
+    expect(founderAlso({ ...ai, active: { id: "c", kind: OPENAI } })).toBe("");
+    expect(founderAlso({ agentModels: ai.agentModels })).toBe("");
   });
 });
 

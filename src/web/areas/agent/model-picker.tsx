@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Cpu, Settings } from "lucide-react";
 import { DropdownMenu, MenuItem, MenuLabel, MenuSeparator } from "../../kit";
 import { useWorkspace } from "../../ui";
@@ -15,7 +16,8 @@ import {
  * The composer's model chip: the model the next message runs on, by its
  * maker's mark and name, and its effort once one is picked. It opens a menu
  * of the models the thread's runtime offers (each with what a token costs
- * on it next to the default, where the price table knows), the efforts the
+ * on it next to the default, where the price table knows; under each
+ * provider's name where they run on several), the efforts the
  * chosen one takes, and, for owners and admins, Settings › AI models. A
  * pick changes no setting: it is the next message's (`onPick`), kept to
  * what `choices` offer.
@@ -53,27 +55,34 @@ export function ModelPicker({
         </>
       }
     >
-      <MenuLabel>Model</MenuLabel>
-      {choices.models.map((m) => (
-        <MenuItem
-          key={m.id}
-          checked={m.id === model?.id}
-          hint={
-            m.id === choices.default
-              ? "Default"
-              : m.price !== undefined
-                ? `${Number(m.price.toPrecision(2))}× cost`
-                : undefined
-          }
-          onSelect={() =>
-            onPick(offeredPick(choices, { model: m.id, effort: shown.effort }))
-          }
-        >
-          <span className="ag-model-option">
-            <VendorMark vendor={m.vendor} fallback={Cpu} decorative />
-            {m.label}
-          </span>
-        </MenuItem>
+      {!choices.models[0]?.provider && <MenuLabel>Model</MenuLabel>}
+      {choices.models.map((m, i) => (
+        <Fragment key={m.id}>
+          {/* Models on several providers come under each one's name. */}
+          {m.provider && m.provider !== choices.models[i - 1]?.provider && (
+            <MenuLabel>{m.provider}</MenuLabel>
+          )}
+          <MenuItem
+            checked={m.id === model?.id}
+            hint={
+              m.id === choices.default
+                ? "Default"
+                : m.price !== undefined
+                  ? `${Number(m.price.toPrecision(2))}× cost`
+                  : undefined
+            }
+            onSelect={() =>
+              onPick(
+                offeredPick(choices, { model: m.id, effort: shown.effort }),
+              )
+            }
+          >
+            <span className="ag-model-option">
+              <VendorMark vendor={m.vendor} fallback={Cpu} decorative />
+              {m.label}
+            </span>
+          </MenuItem>
+        </Fragment>
       ))}
       {model && model.efforts.length > 0 && (
         <>

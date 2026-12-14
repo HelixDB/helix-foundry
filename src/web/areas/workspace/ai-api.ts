@@ -133,6 +133,10 @@ export type FounderModel = {
   id: string;
   label: string;
   vendor?: Vendor;
+  // The provider it runs on, by its card's title, where the list spans
+  // more than one: the default's, then each beside it (Helix's OpenAI
+  // beside its Claude).
+  provider?: string;
   // The efforts it may be picked at, low to high; empty when it takes no
   // pick (the backend refuses one).
   efforts: FoundryAgentEffort[];
@@ -147,9 +151,11 @@ export type FounderModel = {
  * runs on (`default`; none where the helpers don't agree on one), exactly
  * as the backend checks a pick: on Foundry's worker the setting's
  * agentModels (missing while the setting can't run model work, or Founder
- * is off); on a helper's, the models every online helper running that
- * runtime lists, at the efforts every one of them takes, since any of them
- * may take the turn. Undefined where none is offered: no picker, and the
+ * is off), each on its own provider (its `kind`: on the default, the
+ * providers beside it too), which gives its mark, its price and how it runs
+ * with no effort picked, each provider's together; on a helper's, the
+ * models every online helper running that runtime lists, at the efforts
+ * every one of them takes, since any of them may take the turn. Undefined where none is offered: no picker, and the
  * backend refuses any pick.
  *
  * @example
@@ -190,9 +196,17 @@ export function founderChoices(
     };
   }
   const ai = from.ai,
-    kind = ai.active?.kind ?? ai.default?.kind,
-    setting = ai.active ? ai.active.models : ai.default?.models;
-  const vendor = (id: string): Vendor | undefined => {
+    setting = ai.active?.kind ?? ai.default?.kind,
+    prices = ai.active ? ai.active.models : ai.default?.models;
+  // An offer's own provider (its `kind`: the setting's, or one beside the
+  // default's), else the setting's.
+  const kindOf = (m: FoundryAgentModel) =>
+    PROVIDER_KINDS.find((k) => k === m.kind) ??
+    PROVIDER_KINDS.find((k) => k === setting);
+  const vendor = (
+    kind: FoundryAiProviderKind | undefined,
+    id: string,
+  ): Vendor | undefined => {
     switch (kind) {
       case "FOUNDRY_AI_KIND_ANTHROPIC":
         return "claude";
@@ -208,11 +222,18 @@ export function founderChoices(
         return undefined;
     }
   };
-  // Dollars per million tokens, in and out summed: the setting's price for
-  // its own models (rates, free, or a row it is priced as), else the row.
-  const cost = (id: string): number | undefined => {
-    if (!kind || kind === "FOUNDRY_AI_KIND_UNSPECIFIED") return undefined;
-    const own = Object.values(setting || {}).find((m) => m?.name === id);
+  // Dollars per million tokens, in and out summed: on the setting's own
+  // provider its price for its models (rates, free, or a row it is priced
+  // as), else the row; on a provider beside the default, its row.
+  const cost = (
+    kind: FoundryAiProviderKind | undefined,
+    id: string,
+  ): number | undefined => {
+    if (!kind) return undefined;
+    const own =
+      kind === setting
+        ? Object.values(prices || {}).find((m) => m?.name === id)
+        : undefined;
     if (own?.free) return 0;
     if (own?.rates)
       return (
@@ -222,20 +243,33 @@ export function founderChoices(
     const row = pricedRow(kind, own?.tableAs || id);
     return row && (row.input + row.output) / 1000;
   };
-  const base = chosen === undefined ? undefined : cost(chosen);
+  const byDefault = unique.find((m) => m.default),
+    base = byDefault && cost(kindOf(byDefault), byDefault.id);
+  // Each provider's models together, the default model's first: the list
+  // names its provider only where it has more than one.
+  const first = byDefault && kindOf(byDefault),
+    kinds = [...new Set(unique.map(kindOf))].sort(
+      (a, b) => Number(b === first) - Number(a === first),
+    ),
+    several = kinds.length > 1;
   return {
-    models: unique.map((m): FounderModel => {
-      const c = cost(m.id),
-        v = vendor(m.id);
-      return {
-        id: m.id,
-        label: m.label || m.id,
-        ...(v && { vendor: v }),
-        efforts: efforts(m),
-        defaultEffort: kind === "FOUNDRY_AI_KIND_ANTHROPIC" ? "off" : "low",
-        ...(!!base && c !== undefined && { price: c / base }),
-      };
-    }),
+    models: kinds.flatMap((k) =>
+      unique
+        .filter((m) => kindOf(m) === k)
+        .map((m): FounderModel => {
+          const c = cost(k, m.id),
+            v = vendor(k, m.id);
+          return {
+            id: m.id,
+            label: m.label || m.id,
+            ...(v && { vendor: v }),
+            ...(several && k && { provider: PROVIDERS[k].title }),
+            efforts: efforts(m),
+            defaultEffort: k === "FOUNDRY_AI_KIND_ANTHROPIC" ? "off" : "low",
+            ...(!!base && c !== undefined && { price: c / base }),
+          };
+        }),
+    ),
     ...(chosen && { default: chosen }),
   };
 }
@@ -268,6 +302,30 @@ function everyHelper(
       },
     ];
   });
+}
+
+/**
+ * What the default's card says of the providers beside it that Founder may
+ * also run on (Helix's OpenAI beside its Claude, or a local install's second
+ * key): the kinds of the setting's agentModels other than the default's,
+ * while the default is in force; "" for none, or on the workspace's own
+ * provider, which offers only its own models.
+ *
+ * @example
+ * founderAlso({ default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "claude-sonnet-5-5", kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, { id: "gpt-6.1-sol", kind: "FOUNDRY_AI_KIND_OPENAI" }] });
+ * // "Founder can also run on OpenAI’s models."
+ * founderAlso({ default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" } }); // ""
+ */
+export function founderAlso(ai: FoundryAi): string {
+  if (ai.active || !ai.default) return "";
+  const beside = PROVIDER_KINDS.filter(
+    (k) =>
+      k !== ai.default?.kind &&
+      (ai.agentModels || []).some((m) => m.kind === k),
+  );
+  return beside.length
+    ? `Founder can also run on ${new Intl.ListFormat("en").format(beside.map((k) => `${PROVIDERS[k].title}’s`))} models.`
+    : "";
 }
 
 /** What founderChoices answers. */
