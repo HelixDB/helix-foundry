@@ -60,7 +60,8 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex or events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, google_ads or
+  // events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -740,6 +741,34 @@ message ConvexConnectorConfig {
   repeated string tables = 3;
 }
 
+// GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads
+// API (REST, GAQL), signed in with the customer's own Google credential: a
+// service account's JSON key, or the authorized-user JSON of their own OAuth
+// client (client id, client secret and refresh token). The credential's
+// Google Cloud project needs the Google Ads API with Explorer access or
+// above; no developer token is needed. It reads the accounts, campaigns, ad
+// groups, ads, keywords and conversion actions, and their daily metrics,
+// search terms (Performance Max's too) and conversions from history_start:
+// Google serves daily data for 37 months, so older days are kept only from
+// earlier syncs. Plans that follow changes read the last 30 days again at
+// every sync, since conversions restate them.
+message GoogleAdsConnectorConfig {
+  // The service account's JSON key, or the authorized-user JSON
+  // (client_id, client_secret, refresh_token); write-only.
+  string credentials_json = 1;
+  // The manager account (MCC) the credential reaches the accounts through,
+  // as 10 digits (hyphens allowed), sent as login-customer-id; empty when
+  // the credential is a user of each account itself.
+  string login_customer_id = 2;
+  // The client accounts to read, 10 digits each (hyphens allowed), at most
+  // 50; empty takes every enabled client account the credential reaches
+  // when the connection is made, and stores them.
+  repeated string customer_ids = 3;
+  // The first day of daily data to keep, YYYY-MM-DD; empty is two years
+  // before the connection is made.
+  string history_start = 4;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -776,6 +805,7 @@ message ConnectorConfig {
     PowerBIConnectorConfig powerbi = 32;
     HubSpotConnectorConfig hubspot = 33;
     ConvexConnectorConfig convex = 34;
+    GoogleAdsConnectorConfig google_ads = 38;
   }
 }
 
