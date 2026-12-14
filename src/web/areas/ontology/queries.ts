@@ -370,21 +370,29 @@ export const createLoad = async (
       throw e;
     },
   );
-  jobStarted({ job: "load", sample }, r.load.id);
+  jobStarted(
+    { job: "load", sample, ...(body.staged ? { staged: true as const } : {}) },
+    r.load.id,
+  );
   watchJob(ws, { kind: "load", ontologyId: o, id: r.load.id });
   return r;
 };
 
 /**
  * Makes a ready or partial load the one reads go to; the documents it hasn't
- * read are read into it.
+ * read are read into it. A staged load (`staged`) becomes a person's load.
  */
-export const setCurrentLoad = async (ws: string, o: string, id: string) => {
+export const setCurrentLoad = async (
+  ws: string,
+  o: string,
+  id: string,
+  staged = false,
+) => {
   const r = await api<LoadResponse>(
     `${at(ws, o)}/loads/${enc(id)}:set-current`,
     {},
   );
-  trackEvent("load_made_current");
+  trackEvent(staged ? "load_promoted" : "load_made_current");
   return r;
 };
 
@@ -397,7 +405,7 @@ export const cancelLoad = async (ws: string, o: string, id: string) => {
     `${at(ws, o)}/loads/${enc(id)}:cancel`,
     {},
   );
-  trackEvent("load_cancelled");
+  trackEvent(r.load.origin === "staged" ? "load_discarded" : "load_cancelled");
   return r;
 };
 
@@ -416,8 +424,15 @@ export const stopLoadEnrichment = (ws: string, o: string, id: string) =>
  * Deletes a load that is neither current nor being written, with the edges
  * anyone added to its nodes; a delete_failed one is tried again.
  */
-export const deleteLoad = (ws: string, o: string, id: string) =>
-  api<LoadResponse>(`${at(ws, o)}/loads/${enc(id)}`, undefined, "DELETE");
+export const deleteLoad = async (ws: string, o: string, id: string) => {
+  const r = await api<LoadResponse>(
+    `${at(ws, o)}/loads/${enc(id)}`,
+    undefined,
+    "DELETE",
+  );
+  if (r.load.origin === "staged") trackEvent("load_discarded");
+  return r;
+};
 
 /** Poll the response with ontologyQueries.generation, as for agent drafts. */
 export const reviseOntologyVersion = async (

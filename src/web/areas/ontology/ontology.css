@@ -1281,6 +1281,20 @@ button.on-stepper-button:hover {
   color: var(--hf-text-2);
   line-height: 1.5;
 }
+/* Staging it: the current load keeps serving until this one is made current. */
+.on-load-stage {
+  margin: 16px 0 0;
+  font-size: var(--hf-text-sm);
+  align-items: flex-start;
+}
+.on-load-stage input {
+  margin-top: 2px;
+}
+/* A staged load's row: its badge and what it asks a person to review. */
+.on-load-staged {
+  font-size: var(--hf-text-xs);
+  white-space: nowrap;
+}
 
 /* Helix Cloud additions: an ontology's database in its overview's header, and
    the new-database fields of the create form. */

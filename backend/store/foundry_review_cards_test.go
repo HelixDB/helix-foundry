@@ -336,8 +336,8 @@ func TestFoundryReviewCardIndexingWhole(t *testing.T) {
 		require.NoError(t, err)
 		summaries, err := f.db.ListFoundryReviewSummaries(ctx, f.ontology.WorkspaceID)
 		require.NoError(t, err)
-		require.Len(t, summaries, 1)
-		require.Equal(t, v, summaries[0].Indexing, "the summary and the cards agree")
+		require.Len(t, summaries.Ontologies, 1)
+		require.Equal(t, v, summaries.Ontologies[0].Indexing, "the summary and the cards agree")
 		return v
 	}
 	started, err := f.db.AdvanceFoundryReviewPasses(ctx)
@@ -381,7 +381,7 @@ func TestFoundryReviewCardRecountKeepsALateMark(t *testing.T) {
 		t.Helper()
 		summaries, err := f.db.ListFoundryReviewSummaries(ctx, f.ontology.WorkspaceID)
 		require.NoError(t, err)
-		return summaries[0].Open
+		return summaries.Ontologies[0].Open
 	}
 	require.Equal(t, 8, open())
 	// Dirty already (a draw, say), then a settle's transaction marks it
@@ -425,8 +425,8 @@ func TestFoundryReviewCardPasses(t *testing.T) {
 	assert.True(t, indexing())
 	summaries, err := f.db.ListFoundryReviewSummaries(ctx, f.ontology.WorkspaceID)
 	require.NoError(t, err)
-	require.Len(t, summaries, 1)
-	assert.True(t, summaries[0].Indexing)
+	require.Len(t, summaries.Ontologies, 1)
+	assert.True(t, summaries.Ontologies[0].Indexing)
 
 	// Its pass starts at once, owes its extracted documents, and ends once
 	// they're indexed, at this builder's version.
@@ -438,7 +438,7 @@ func TestFoundryReviewCardPasses(t *testing.T) {
 	require.NoError(t, err)
 	// Per document: the name (its held claim on it), the held claim of its
 	// own, the value: 4 open a document in the decide lane.
-	assert.Equal(t, model.FoundryReviewSummary{OntologyID: f.ontology.ID, LoadID: f.load, Open: 8}, summaries[0])
+	assert.Equal(t, model.FoundryReviewSummary{OntologyID: f.ontology.ID, LoadID: f.load, Open: 8}, summaries.Ontologies[0])
 
 	// A request within the hour waits; one for an older builder doesn't.
 	_, err = testDB.Exec(`UPDATE foundry_review_loads SET full_owed_at=NOW(6)`)
@@ -525,7 +525,7 @@ func TestFoundryReviewCardOpen(t *testing.T) {
 	assert.Equal(t, 0, n)
 	summaries, err := f.db.ListFoundryReviewSummaries(ctx, f.ontology.WorkspaceID)
 	require.NoError(t, err)
-	assert.Equal(t, 3, summaries[0].Open)
+	assert.Equal(t, 3, summaries.Ontologies[0].Open)
 
 	// Pages one card at a time walk the same order as one page.
 	whole := f.list(t, model.FoundryReviewCardFilter{})

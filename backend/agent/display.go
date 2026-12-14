@@ -113,10 +113,18 @@ type SetCurrentVersionDisplay struct {
 	Removes  []ontologyagent.DefinitionItem `json:"removes,omitempty"`
 }
 
-// CreateLoadDisplay is create_load's: the version loaded.
+// CreateLoadDisplay is create_load's: the version loaded, and whether it is
+// staged beside the current load rather than made current by its end.
 type CreateLoadDisplay struct {
 	Ontology Ref        `json:"ontology"`
 	Version  VersionRef `json:"version"`
+	Staged   bool       `json:"staged,omitempty"`
+}
+
+// DeleteLoadDisplay is delete_load's: the load deleted.
+type DeleteLoadDisplay struct {
+	Ontology Ref     `json:"ontology"`
+	Load     LoadRef `json:"load"`
 }
 
 // SetCurrentLoadDisplay is set_current_load's: the load made current in
@@ -550,7 +558,13 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return CreateLoadDisplay{Ontology: ontology, Version: version(p.VersionID)}, nil
+		return CreateLoadDisplay{Ontology: ontology, Version: version(p.VersionID), Staged: p.Staged}, nil
+	case "delete_load":
+		var p integration.DeleteLoadPayload
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return DeleteLoadDisplay{Ontology: ontology, Load: load(p.LoadID)}, nil
 	case "set_current_load":
 		var p integration.SetCurrentLoadPayload
 		if err := decode(&p); err != nil {
