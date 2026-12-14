@@ -7,7 +7,7 @@ import (
 )
 
 // foundryAnswerSettings adds a workspace's answer settings.
-const foundryAnswerSettings = 20261231040100
+const foundryAnswerSettings = 20261231050100
 
 // The answer settings migration adds an empty table, whose defaults are how
 // answers always read, takes a row of every column's widest value (300

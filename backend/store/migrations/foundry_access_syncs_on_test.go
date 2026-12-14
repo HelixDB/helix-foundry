@@ -7,7 +7,7 @@ import (
 )
 
 // foundryAccessSyncsOn adds the Syncs permission's table.
-const foundryAccessSyncsOn = 20261231040000
+const foundryAccessSyncsOn = 20261231050000
 
 // The table stores a service credential's permission once, and refuses a
 // user's, a team's, an unknown kind and a credential without an id. Down
