@@ -3065,12 +3065,14 @@ export type FoundryQuestion = {
   // The engine's AskResult JSON (snake_case): set once answered or
   // cannot_answer, and for a failed question whose agent sent one.
   resultJson?: string;
-  // Why it failed, or on a queued one why it waits to be retried, for the
+  // Why it failed, or on a queued one why it waits: to be retried, or,
+  // starting "waiting: ", the workspace limit that holds it back. For the
   // user (lowercase, no period). Unset while an attempt claimed from the
   // queue runs.
   error?: string;
   // Attempts claimed so far: a queued question with attempts above 0 is
-  // waiting to be retried, and `error` says why; so is one with an `error`
+  // waiting to be retried, and `error` says why (unless it starts
+  // "waiting: ", a limit holding it back); so is one with an `error`
   // and attempts 0, whose attempt was given back: its worker stopped, or the
   // agent was too busy, before the agent began. Every other attempt is
   // counted, so each attempt that is charged is.

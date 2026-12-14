@@ -1392,7 +1392,7 @@ func TestToolsSayWhatAJobsPhaseAndErrorMean(t *testing.T) {
 			},
 		},
 		toolFoundryGetQuestion: {
-			description: []string{"A queued question with an error is waiting to be retried"},
+			description: []string{"A queued question with an error says why it waits"},
 			schema:      []string{"attempts can still be 0", "Absent while an attempt claimed from the queue runs."},
 		},
 		toolFoundryGetSync: {
