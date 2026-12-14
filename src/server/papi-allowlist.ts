@@ -91,6 +91,19 @@ export const papiRoutes = [
     method: "GET",
     path: "/v1/workspaces/{workspaceId}/foundry/usage",
   },
+  // The audit log (Settings › Audit log, owners and admins): who changed
+  // what, filtered and paged, and its export's pages, which the site writes
+  // into a CSV or JSONL download.
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/audit-events",
+  },
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/audit-events:export",
+  },
   // People enrichment: the setting and this month's credits, and the
   // owner's consent and monthly credit cap.
   {

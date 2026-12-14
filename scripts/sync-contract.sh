@@ -13,6 +13,9 @@
 #   run's assessment), its Turn result (a draft and the questions it asks)
 #   and its price table
 #   (catalog.json: the models it can price, per kind), from backend/;
+# - contract/audit-actions.json: the audit log's actions, each key with its
+#   area (the golden file of backend/audit, which pins the stored keys), so
+#   the site's labels are checked against every action, from backend/;
 # - contract/wfe.swagger.json: the hosted Helix WFE's, trimmed by
 #   scripts/trim-wfe-contract.mjs to the Helix routes the hosted site calls
 #   besides (whoami, workspaces, members, projects, tenants, billing), from
@@ -27,7 +30,8 @@ mkdir -p contract/ontology_agent
 for f in read_request.json read_result.json ask_request.json ask_event.json ask_result.json probe_result.json audit_result.json check_result.json assess_result.json turn_result.json catalog.json VERSION; do
   cp "$schemas/$f" "contract/ontology_agent/$f"
 done
-echo "contract/foundry.swagger.json, contract/directory.swagger.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
+cp backend/audit/testdata/actions.json contract/audit-actions.json
+echo "contract/foundry.swagger.json, contract/directory.swagger.json, contract/audit-actions.json and contract/ontology_agent ($(cat contract/ontology_agent/VERSION)) copied from backend/"
 if [ -z "${WFE_REPO:-}" ]; then
   echo "contract/wfe.swagger.json kept: WFE_REPO is not set"
   exit 0

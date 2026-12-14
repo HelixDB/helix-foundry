@@ -9,6 +9,7 @@ const COPIED: ReadonlyArray<readonly [site: string, backend: string]> = [
     "contract/foundry.swagger.json",
     "backend/pb/gen/openapiv2/helix/foundry/v1/foundry.swagger.json",
   ],
+  ["contract/audit-actions.json", "backend/audit/testdata/actions.json"],
   ...[
     "read_request.json",
     "read_result.json",
