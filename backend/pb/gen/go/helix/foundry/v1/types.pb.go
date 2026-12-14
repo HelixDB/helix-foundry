@@ -12753,7 +12753,8 @@ type FoundryQuestion struct {
 	// Attempts claimed so far. An attempt is given back only when its worker
 	// stopped, or the agent was too busy, before the agent began; every other
 	// attempt is counted, so each attempt that is charged is. A queued question
-	// with attempts above 0 is waiting to be retried, and error says why.
+	// with attempts above 0 is waiting to be retried, and error says why,
+	// unless a workspace limit holds it back (an error starting "waiting: ").
 	Attempts int32 `protobuf:"varint,16,opt,name=attempts,proto3" json:"attempts,omitempty"`
 	// What a running question holds back of the month's budget: its cap, until
 	// its attempt finds it runs on a model priced free, which holds back none.

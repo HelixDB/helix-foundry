@@ -13214,7 +13214,7 @@
         "attempts": {
           "type": "integer",
           "format": "int32",
-          "description": "Attempts claimed so far. An attempt is given back only when its worker\nstopped, or the agent was too busy, before the agent began; every other\nattempt is counted, so each attempt that is charged is. A queued question\nwith attempts above 0 is waiting to be retried, and error says why."
+          "description": "Attempts claimed so far. An attempt is given back only when its worker\nstopped, or the agent was too busy, before the agent began; every other\nattempt is counted, so each attempt that is charged is. A queued question\nwith attempts above 0 is waiting to be retried, and error says why,\nunless a workspace limit holds it back (an error starting \"waiting: \")."
         },
         "reservedMicros": {
           "type": "string",
