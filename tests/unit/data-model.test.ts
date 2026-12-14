@@ -7,6 +7,7 @@ import type {
   ListFoundryEventBatchesResponse,
 } from "@/shared/wfe";
 import {
+  AMAZON_MARKETPLACES,
   EVENT_CAPACITY_WARNING,
   EVENT_SET_DEFAULTS,
   KINDS,
@@ -62,6 +63,7 @@ import {
   setSpend,
   mongodbHost,
   mongodbSignIn,
+  amazonSummary,
   convexHost,
   parseCursorColumns,
   keyProject,
@@ -128,6 +130,7 @@ describe("kinds and roles", () => {
       "powerbi",
       "hubspot",
       "convex",
+      "amazon_seller",
       "events",
       "sharepoint_server",
     ]);
@@ -164,6 +167,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("hubspot")).toBe(false);
     expect(isKnownKind("convex")).toBe(true);
     expect(isDatabase("convex")).toBe(false);
+    expect(isKnownKind("amazon_seller")).toBe(true);
+    expect(isDatabase("amazon_seller")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -2153,6 +2158,81 @@ describe("credential forms", () => {
       sourceSummary(connector({ kind: "databricks", config: stored })),
     ).toBe("dbc-a1b2c3d4-e5f6.cloud.databricks.com · main");
     expect(configKind(stored)).toBe("databricks");
+  });
+
+  // Amazon's form sends its region, marketplaces, app and history start,
+  // and its secret pair trimmed; it comes back without the pair, and a
+  // region's marketplaces name its countries.
+  it("round-trips an Amazon seller form through its config", () => {
+    expect(emptyForm("amazon_seller")).toEqual({
+      kind: "amazon_seller",
+      region: "na",
+      marketplaces: [],
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+      historyStart: "",
+    });
+    const form = {
+      ...emptyForm("amazon_seller"),
+      region: "eu",
+      marketplaces: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+      clientId: " amzn1.application-oa2-client.abc ",
+      clientSecret: " amzn1.oa2-cs.v1.def ",
+      refreshToken: " Atzr|ghij\n",
+      historyStart: " 2022-06-01 ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      amazonSeller: {
+        region: "eu",
+        marketplaceIds: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+        clientId: "amzn1.application-oa2-client.abc",
+        clientSecret: "amzn1.oa2-cs.v1.def",
+        refreshToken: "Atzr|ghij",
+        historyStart: "2022-06-01",
+      },
+    });
+    const stored = {
+      amazonSeller: {
+        region: "eu",
+        marketplaceIds: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+        clientId: "amzn1.application-oa2-client.abc",
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "2022-06-01",
+      },
+    };
+    expect(formFromConfig("amazon_seller", stored)).toEqual({
+      ...emptyForm("amazon_seller"),
+      region: "eu",
+      marketplaces: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+      clientId: "amzn1.application-oa2-client.abc",
+      historyStart: "2022-06-01",
+    });
+    expect(
+      formFromConfig("amazon_seller", { amazonSeller: { region: "xx" } }),
+    ).toEqual(emptyForm("amazon_seller"));
+    expect(hasCredential(emptyForm("amazon_seller"))).toBe(false);
+    expect(hasCredential({ ...form, refreshToken: "" } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe(
+      "the client secret and the refresh token",
+    );
+    expect(suggestedName(form)).toBe("Amazon Seller Central (EU)");
+    expect(
+      sourceSummary(connector({ kind: "amazon_seller", config: stored })),
+    ).toBe("EU · Germany, France");
+    expect(amazonSummary({ region: "na" })).toBe("NA · every marketplace");
+    expect(
+      amazonSummary({
+        region: "eu",
+        marketplaceIds: AMAZON_MARKETPLACES.eu.slice(0, 4).map(([id]) => id),
+      }),
+    ).toBe("EU · 4 marketplaces");
+    expect(amazonSummary({ marketplaceIds: ["X1"] })).toBe("X1");
+    expect(configKind(stored)).toBe("amazon_seller");
   });
 
   // Convex's form sends its deployment URL and deploy key trimmed, with the

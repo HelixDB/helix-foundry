@@ -234,6 +234,7 @@ test("data: each connector's form", async ({ page }) => {
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
     "Power BI": "powerbi",
+    "Amazon Seller Central": "amazon_seller",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -338,6 +339,10 @@ test("data: each connector's form", async ({ page }) => {
       },
     ],
     ["Convex", { "Deployment URL": "https://happy-otter-123.convex.cloud" }],
+    [
+      "Amazon Seller Central",
+      { "LWA client identifier": "amzn1.application-oa2-client.DocsExample" },
+    ],
     [
       "Power BI",
       {
