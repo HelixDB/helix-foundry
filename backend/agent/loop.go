@@ -780,6 +780,15 @@ func (t *turnRun) loop(ctx context.Context) error {
 		// The turn's own spend: a dead attempt's reservation, which the month
 		// paid, isn't some of it.
 		spent := t.turn.Spend.USDMicros - t.turn.LostMicros + t.out.Spend.USDMicros
+		// A call may write what the turn can still pay for, up to its
+		// effort's room, so the cap holds every call whole: a high effort
+		// near the cap thinks less rather than not running. Below a default
+		// call's room the turn stops, as it always has.
+		room := t.maxOutput
+		if t.pricer.Output > 0 {
+			left := max(t.turn.MaxUSDMicros-spent-t.pricer.Micros(llm.Usage{In: int64(in)}), 0)
+			room = int(min(uint64(room), uint64(left)*1000/t.pricer.Output))
+		}
 		switch {
 		case in-t.fixedTokens > t.budget:
 			// The turn running is never left out, so it alone may pass the
@@ -789,10 +798,10 @@ func (t *turnRun) loop(ctx context.Context) error {
 			return t.finish(ctx, StopSteps)
 		case t.outOfTime():
 			return t.finish(ctx, StopWallTime)
-		case spent+t.pricer.Micros(llm.Usage{In: int64(in), Out: int64(t.maxOutput)}) > t.turn.MaxUSDMicros:
+		case room < min(t.maxOutput, llm.EffortDefault.MaxOutput()):
 			return t.finish(ctx, StopBudget)
 		}
-		answer, stop, dropped, streamed, err := t.call(ctx, messages)
+		answer, stop, dropped, streamed, err := t.call(ctx, messages, room)
 		if err != nil {
 			return err
 		}
@@ -835,8 +844,9 @@ func (t *turnRun) step() int { return t.turn.Steps + t.out.Steps }
 // that isn't JSON, or that a reply cut off at its output's limit was writing,
 // is left out of the answer, and returned as dropped: it never runs. The text
 // the model writes is shown as it comes, every liveTextEvery, as TextDelta
-// events of the call's step; streamed reports whether any were.
-func (t *turnRun) call(ctx context.Context, messages []llm.Message) (llm.Message, StopReason, []llm.ToolUse, bool, error) {
+// events of the call's step; streamed reports whether any were. It writes at
+// most room tokens.
+func (t *turnRun) call(ctx context.Context, messages []llm.Message, room int) (llm.Message, StopReason, []llm.ToolUse, bool, error) {
 	answer := llm.Message{Role: llm.Assistant}
 	stop := StopAnswered
 	var dropped []llm.ToolUse
@@ -844,7 +854,7 @@ func (t *turnRun) call(ctx context.Context, messages []llm.Message) (llm.Message
 	t.out.Steps++
 	var live strings.Builder
 	shown := t.r.Now()
-	for chunk, err := range t.model.Stream(ctx, llm.Request{System: t.system(), Messages: messages, Tools: t.tools, MaxOutput: t.maxOutput}) {
+	for chunk, err := range t.model.Stream(ctx, llm.Request{System: t.system(), Messages: messages, Tools: t.tools, MaxOutput: room}) {
 		if err != nil {
 			var refused *llm.Error
 			if errors.As(err, &refused) && !refused.Retryable() {

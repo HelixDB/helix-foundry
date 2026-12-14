@@ -1684,24 +1684,40 @@ func TestAModelsWindowBoundsTheTranscript(t *testing.T) {
 // names the model. A turn with no pick binds none, the ask model at its
 // default room.
 func TestATurnRunsOnItsPick(t *testing.T) {
+	// High's room, 65,536 tokens, costs more than the $0.50 cap at the
+	// model's output price: the call writes what the cap still pays for.
 	h := newHarness(t, say("Thought hard."))
 	turn := message("Think hard")
 	turn.Model, turn.Effort = "claude-opus-5-5", model.FoundryAgentEffortHigh
-	// High's room, 65,536 tokens at $10 a million, passes the $0.50 cap
-	// before a call: the cap must hold a call at its room.
 	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	assert.Equal(t, []llm.Pick{{Model: "claude-opus-5-5", Effort: llm.EffortHigh}}, h.picks)
+	require.Len(t, h.model.requests, 1)
+	assert.Less(t, h.model.requests[0].MaxOutput, 65536)
+	assert.GreaterOrEqual(t, h.model.requests[0].MaxOutput, 8192)
+	// A cap that holds High's room whole gives the call all of it.
+	h = newHarness(t, say("Thought hard."))
+	turn = message("Think hard")
+	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 10_000_000
+	a, err = h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	require.Len(t, h.model.requests, 1)
+	assert.Equal(t, 65536, h.model.requests[0].MaxOutput)
+	// One that can't pay for a default call's room stops the turn first.
+	h = newHarness(t, say("never"))
+	turn = message("Think hard")
+	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 20_000
+	a, err = h.runner.Run(context.Background(), turn)
 	require.NoError(t, err)
 	assert.Equal(t, StopBudget, a.Stop)
 	assert.Empty(t, h.model.requests)
 	h = newHarness(t, say("Thought hard."))
 	turn = message("Think hard")
-	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 1_000_000
-	a, err = h.runner.Run(context.Background(), turn)
+	turn.Model, turn.Effort, turn.MaxUSDMicros = "claude-opus-5-5", model.FoundryAgentEffortHigh, 10_000_000
+	_, err = h.runner.Run(context.Background(), turn)
 	require.NoError(t, err)
-	assert.Equal(t, StopAnswered, a.Stop)
-	assert.Equal(t, []llm.Pick{{Model: "claude-opus-5-5", Effort: llm.EffortHigh}}, h.picks)
-	require.Len(t, h.model.requests, 1)
-	assert.Equal(t, 65536, h.model.requests[0].MaxOutput)
 	var started Started
 	require.NoError(t, json.Unmarshal(h.db.events[0], &started))
 	assert.Equal(t, "claude-opus-5-5", started.Model)
