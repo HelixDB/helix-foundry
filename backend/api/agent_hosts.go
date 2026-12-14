@@ -196,6 +196,42 @@ func (s *Service) offlineWhy(ctx context.Context, runtime foundrymodel.FoundryAg
 	return "no helper running " + string(runtime) + " has been seen in the last 30 seconds: start it on your computer, then send again"
 }
 
+// agentHostPick refuses a pick on a helper's thread (INVALID_ARGUMENT) that
+// some online helper running runtime, any of which may claim the turn,
+// doesn't offer (foundryagent.HostAccount.Offers): a model its account
+// doesn't list, an effort that model doesn't take, or any pick at all on an
+// account that lists no models (a helper before 0.1.1). A helper that
+// stops offering it before it claims the turn runs it as its CLI does: the
+// CLI refuses a model it lacks, and the turn fails in its words.
+func (s *Service) agentHostPick(ctx context.Context, runtime foundrymodel.FoundryAgentRuntime, t *foundrymodel.FoundryAgentTurn) error {
+	if s.deps.AgentHosts == nil {
+		return status.Error(codes.InvalidArgument, "no helper runs this thread here: send without a model or effort")
+	}
+	hosts, err := s.deps.AgentHosts.ListAgentHosts(ctx)
+	if err != nil {
+		return status.Errorf(codes.Internal, "list the helpers: %v", err)
+	}
+	now := time.Now()
+	running := 0
+	for _, h := range hosts {
+		if !h.Online(now) || !slices.Contains(foundryagent.Runnable(h.Runtimes, h.Accounts), runtime) {
+			continue
+		}
+		running++
+		i := slices.IndexFunc(h.Accounts, func(a foundryagent.HostAccount) bool { return a.Runtime == runtime })
+		switch {
+		case i < 0 || len(h.Accounts[i].Models) == 0:
+			return status.Errorf(codes.InvalidArgument, "the helper on %s lists no models to pick (update it): send without a model or effort", h.Name)
+		case !h.Accounts[i].Offers(t.Model, t.Effort):
+			return status.Errorf(codes.InvalidArgument, "the helper on %s doesn't offer that model at that effort: pick one it lists", h.Name)
+		}
+	}
+	if running == 0 {
+		return status.Error(codes.InvalidArgument, "no helper running this thread lists models to pick: send without a model or effort")
+	}
+	return nil
+}
+
 func agentHostToProto(h foundryagent.Host, now time.Time) *foundryv1.FoundryAgentHost {
 	out := &foundryv1.FoundryAgentHost{Id: h.ID, Name: h.Name, Version: h.Version, Platform: h.Platform, Runtimes: []string{},
 		CreatedAt: timestamppb.New(h.CreatedAt), Online: h.Online(now)}
@@ -206,8 +242,20 @@ func agentHostToProto(h foundryagent.Host, now time.Time) *foundryv1.FoundryAgen
 		out.Runtimes = append(out.Runtimes, string(r))
 	}
 	for _, a := range h.Accounts {
-		out.Accounts = append(out.Accounts, &foundryv1.FoundryAgentHostAccount{Runtime: string(a.Runtime), State: string(a.State),
-			Subscription: a.Subscription, Version: a.Version, Outdated: a.Outdated()})
+		account := &foundryv1.FoundryAgentHostAccount{Runtime: string(a.Runtime), State: string(a.State),
+			Subscription: a.Subscription, Version: a.Version, Outdated: a.Outdated()}
+		for _, m := range a.Models {
+			listed := &foundryv1.FoundryAgentModel{Id: m.ID, Label: m.Label, Default: m.Default}
+			for _, e := range m.Efforts {
+				for proto, effort := range agentEfforts {
+					if effort == e {
+						listed.Efforts = append(listed.Efforts, proto)
+					}
+				}
+			}
+			account.Models = append(account.Models, listed)
+		}
+		out.Accounts = append(out.Accounts, account)
 	}
 	if h.RevokedAt != nil {
 		out.RevokedAt = timestamppb.New(*h.RevokedAt)

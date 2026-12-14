@@ -372,11 +372,7 @@ func (s *Service) agentPick(ctx context.Context, workspaceID string, runtime fou
 		return nil
 	}
 	if runtime.Subscription() {
-		// TODO(helpers): check the pick against the models of the online
-		// helper accounts that run runtime (FoundryAgentHostAccount.models),
-		// refusing a model none lists, an effort it doesn't take, and any
-		// pick on a helper that lists none.
-		return status.Error(codes.InvalidArgument, "this thread's helper offers no model to pick: send without a model or effort")
+		return s.agentHostPick(ctx, runtime, t)
 	}
 	resolved, err := (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}).Choice(ctx, workspaceID)
 	if err != nil {
