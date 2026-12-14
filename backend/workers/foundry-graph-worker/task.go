@@ -46,6 +46,10 @@ import (
 
 const Name = "foundry-graph-worker"
 
+// errAttemptTimedOut is the cause of an attempt's context ending at
+// GraphConfig.Timeout, told apart from the lease lost or the worker stopping.
+var errAttemptTimedOut = errors.New("the attempt reached foundry.graph.timeout")
+
 const (
 	// finishTimeout bounds recording an attempt's outcome, which runs after the
 	// attempt's own context may have ended.
@@ -279,7 +283,7 @@ func (t *Task) process(ctx context.Context, job *model.FoundryGraphJob) {
 		})
 		return
 	}
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.cfg.Timeout)
+	runCtx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), t.cfg.Timeout, errAttemptTimedOut)
 	defer cancel()
 	stopDrain := context.AfterFunc(ctx, func() {
 		timer := time.NewTimer(t.cfg.ShutdownDrain)
@@ -484,6 +488,18 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	var f *failure
 	if !errors.As(err, &f) {
 		f = &failure{Message: "the load failed; Helix will retry", Err: err}
+	}
+	if !f.Permanent && !f.Budget && errors.Is(context.Cause(ctx), errAttemptTimedOut) {
+		// The attempt's own deadline ended whatever call was running, which
+		// would otherwise read as that call's failure (an agent "unavailable").
+		limit := t.cfg.Timeout.String()
+		switch {
+		case t.cfg.Timeout%time.Hour == 0:
+			limit = fmt.Sprintf("%dh", t.cfg.Timeout/time.Hour)
+		case t.cfg.Timeout%time.Minute == 0:
+			limit = fmt.Sprintf("%dm", t.cfg.Timeout/time.Minute)
+		}
+		f = &failure{Message: fmt.Sprintf("the attempt reached its %s limit (foundry.graph.timeout); Helix will retry", limit), Err: err}
 	}
 	logger := log.From(ctx).With("job", job.ID, "ontology", job.OntologyID, "attempt", job.Attempts,
 		"permanent", f.Permanent, "budget", f.Budget, "stopping", stopping, "err", err)
