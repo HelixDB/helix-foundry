@@ -121,8 +121,9 @@ export function modelVendor(model: string): Vendor | undefined {
 
 /**
  * What a Founder turn runs at with no effort picked: Foundry's worker runs
- * Claude without thinking ("off") and the OpenAI wires at low ("low"); a
- * helper's CLI at its own default ("default").
+ * Claude without thinking ("off") and the OpenAI wires at low ("low"),
+ * exactly as a Low pick runs, its output room too; a helper's CLI at its
+ * own default ("default").
  */
 export type DefaultEffort = "off" | "low" | "default";
 

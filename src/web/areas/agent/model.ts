@@ -2870,7 +2870,8 @@ export type FounderPick = { model?: string; effort?: FoundryAgentEffort };
  * is never refused for being stale: a model they don't list drops the pick
  * (the default runs), an effort its model doesn't take is dropped, and the
  * default model, or the default effort where it is a level (low on the
- * OpenAI wires), is no pick.
+ * OpenAI wires, which the backend binds as a Low pick, room included), is
+ * no pick.
  *
  * @example
  * const choices = { default: "a", models: [
