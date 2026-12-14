@@ -109,6 +109,28 @@ func TestConnectorFollowUps(t *testing.T) {
 			store.ErrConflict, "a plain request is still refused")
 	})
 
+	// A worker recording a table holds its sync's row, then waits for the
+	// connector (withConnectorSyncLease, then shareLiveConnector): a request
+	// that held the connector while it waited for that row deadlocked it.
+	t.Run("never waits for a worker holding the running sync", func(t *testing.T) {
+		db, live := running(t)
+		worker, err := testDB.BeginTx(context.Background(), nil)
+		require.NoError(t, err)
+		defer func() { _ = worker.Rollback() }()
+		var locked string
+		require.NoError(t, worker.QueryRow(`SELECT id FROM connector_syncs WHERE id=? FOR UPDATE`, live.ID).Scan(&locked))
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		followUp, err := db.EnqueueConnectorFollowUp(ctx, &model.ConnectorSync{ID: id26("FU-HELD"), ConnectorID: connectorID, WorkspaceID: ws})
+		require.NoError(t, err, "answered without the running sync's row")
+		assert.Equal(t, id26("FU-HELD"), followUp.ID)
+		require.NoError(t, worker.QueryRow(`SELECT id FROM connectors WHERE id=? FOR SHARE`, connectorID).Scan(&locked))
+		require.NoError(t, worker.Commit(), "the worker records its table")
+		require.NoError(t, db.FinishConnectorSync(context.Background(), live.ID, syncWorker,
+			model.ConnectorSyncOutcome{Status: model.ConnectorSyncSucceeded, RowsSynced: ptr(int64(1))}))
+		assert.Equal(t, 1, *activeKey(t, followUp.ID), "promoted once it ends")
+	})
+
 	// A started sync given back, or queued for a retry, keeps what it read.
 	t.Run("a started sync queued again gets a follow-up", func(t *testing.T) {
 		for name, requeue := range map[string]func(store.Store, string) error{

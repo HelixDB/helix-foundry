@@ -48,6 +48,7 @@ INSERT INTO a_orders VALUES (1, 1); INSERT INTO b_lines VALUES (1, 1);`)
 
 	db := newTestStore(t)
 	ws, connectorID := id26("FUP-WS"), id26("FUP-CONN")
+	createWorkspace(t, ws)
 	keys, err := secretbox.NewKeyring("k1", map[string][]byte{"k1": bytes.Repeat([]byte{1}, 32)})
 	require.NoError(t, err)
 	sealed, keyID, err := keys.Seal([]byte("helix"), connector.SecretContext(connectorID))
@@ -123,7 +124,9 @@ INSERT INTO a_orders VALUES (1, 1); INSERT INTO b_lines VALUES (1, 1);`)
 		err := admin.QueryRow(ctx, `SELECT COUNT(*) FROM pg_stat_activity WHERE datname=$1 AND wait_event_type='Lock'`, database).Scan(&waiting)
 		return err == nil && waiting == 1
 	}, 30*time.Second, 50*time.Millisecond, "the sync waits on b_lines")
-	require.Nil(t, early, "the sync ended before it reached b_lines")
+	if early != nil {
+		t.Fatalf("the sync ended before it reached b_lines: %v", early.err)
+	}
 	_, err = publication.Exec(ctx, "INSERT INTO a_orders VALUES (2, 2); INSERT INTO b_lines VALUES (2, 2)")
 	require.NoError(t, err)
 	require.NoError(t, publication.Commit(ctx))
