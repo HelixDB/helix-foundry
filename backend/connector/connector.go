@@ -464,6 +464,8 @@ type Endpoints struct {
 	Klaviyo string
 	// Meta is the Graph API's root, which the Marketing API is part of.
 	Meta string
+	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
+	GoogleAds string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -487,6 +489,7 @@ func DefaultEndpoints() Endpoints {
 		Atlassian:   "https://{site}.atlassian.net",
 		Shopify:     "https://{shop}.myshopify.com",
 		BigQuery:    "https://bigquery.googleapis.com",
+		GoogleAds:   "https://googleads.googleapis.com",
 
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
@@ -561,6 +564,9 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		newShopifyKind(endpoints.Shopify, guard),
 		&klaviyoKind{base: endpoints.Klaviyo, http: saas},
 		&metaAdsKind{base: endpoints.Meta, http: saas},
+		// A search stream of a quarter's search terms may take minutes to send.
+		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

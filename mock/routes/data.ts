@@ -676,6 +676,7 @@ const secretFields: Partial<Record<string, string>> = {
   slack: "botToken",
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
+  google_ads: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
   atlassian: "apiToken",
@@ -749,6 +750,8 @@ function responseConfig(
         ...settings.klaviyo,
       },
     };
+  if ("googleAds" in settings)
+    return { googleAds: { credentialsJson: "", ...settings.googleAds } };
   if ("salesforce" in settings)
     return {
       salesforce: {

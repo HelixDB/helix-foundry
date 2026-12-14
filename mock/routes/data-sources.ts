@@ -24,6 +24,7 @@ import type {
   ConvexConnectorConfig,
   KlaviyoConnectorConfig,
   MetaAdsConnectorConfig,
+  GoogleAdsConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -108,6 +109,16 @@ import { layout, type Listed } from "./data-files";
 //   unavailable. A token containing "nousers" lacks Browse users and groups
 //   (users can't be read), and one containing "nojira" or "noconfluence"
 //   reaches no Jira or no Confluence on the site (both: the test fails).
+//   A Google Ads credential (google_ads.go) is a service account's JSON
+//   key or authorized-user JSON. It is a user of the manager account
+//   111-111-1111 and of the account 222-222-2222; the manager's clients
+//   are 333-333-3333 and 444-444-4444, and 555-555-5555, which is
+//   cancelled. A credential whose JSON contains "bad" is rejected, one
+//   containing "testaccess" is of a project with Test access only, one
+//   containing "apioff" of a project without the Google Ads API, one
+//   containing "noaccounts" is a user of no account, and one containing
+//   "sandbox" reads test accounts, which the test warns of. A first day of
+//   history before Google's 37 months is warned of too.
 //   A Power BI app (powerbi.go) is in the workspaces Finance and Sales:
 //   Finance holds the semantic models Revenue (Customers, Invoices) and
 //   Payroll, which has row-level security and is unavailable; Sales holds
@@ -250,6 +261,7 @@ export const kinds: MockKind[] = [
   { name: "shopify", displayName: "Shopify", requiresPro: false },
   { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
   { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
+  { name: "google_ads", displayName: "Google Ads", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -8456,6 +8468,362 @@ function discoverMetaAds(
   return warnings.length ? { ...d, warnings } : d;
 }
 
+// ---------------------------------------------------------------- Google Ads
+
+const GOOGLE_ADS_METRICS =
+  "impressions clicks interactions cost_micros conversions conversions_value all_conversions all_conversions_value view_through_conversions";
+
+// google_ads.go's tables: each keyed as the backend keys it, with
+// customer_id first and a daily table's date and month after it.
+const googleAdsTables: {
+  name: string;
+  key: string[];
+  columns: string[];
+  links: Record<string, string>;
+  daily?: true;
+  rows: number;
+}[] = (
+  [
+    [
+      "customers",
+      ["customer_id"],
+      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id",
+      {},
+      false,
+      3,
+    ],
+    [
+      "campaigns",
+      ["campaign_id"],
+      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros",
+      {},
+      false,
+      14,
+    ],
+    [
+      "ad_groups",
+      ["ad_group_id"],
+      "ad_group_id campaign_id name status type cpc_bid_micros",
+      { campaign_id: "campaigns" },
+      false,
+      41,
+    ],
+    [
+      "ads",
+      ["ad_group_id", "ad_id"],
+      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
+      { ad_group_id: "ad_groups" },
+      false,
+      96,
+    ],
+    [
+      "keywords",
+      ["ad_group_id", "criterion_id"],
+      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score",
+      { ad_group_id: "ad_groups" },
+      false,
+      318,
+    ],
+    [
+      "conversion_actions",
+      ["conversion_action_id"],
+      "conversion_action_id name category type status primary_for_goal counting_type click_through_lookback_window_days default_value",
+      {},
+      false,
+      6,
+    ],
+    [
+      "campaign_daily",
+      ["campaign_id", "date"],
+      `campaign_id ${GOOGLE_ADS_METRICS}`,
+      { campaign_id: "campaigns" },
+      true,
+      5110,
+    ],
+    [
+      "ad_group_daily",
+      ["ad_group_id", "date"],
+      `ad_group_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "ad_groups" },
+      true,
+      14965,
+    ],
+    [
+      "search_terms_daily",
+      [
+        "ad_group_id",
+        "keyword_criterion_id",
+        "search_term",
+        "match_type",
+        "date",
+      ],
+      "ad_group_id keyword_criterion_id search_term match_type campaign_id keyword_text status impressions clicks cost_micros conversions conversions_value",
+      { ad_group_id: "ad_groups" },
+      true,
+      48211,
+    ],
+    [
+      "pmax_search_terms_daily",
+      ["campaign_id", "search_term", "date"],
+      "campaign_id search_term impressions clicks cost_micros conversions conversions_value",
+      { campaign_id: "campaigns" },
+      true,
+      9022,
+    ],
+    [
+      "conversions_daily",
+      ["campaign_id", "conversion_action_id", "date"],
+      "campaign_id conversion_action_id conversions conversions_value all_conversions all_conversions_value conversions_by_conversion_date",
+      { campaign_id: "campaigns", conversion_action_id: "conversion_actions" },
+      true,
+      7402,
+    ],
+  ] as const
+).map(([name, key, columns, links, daily, rows]) => ({
+  name,
+  key: [...key],
+  columns: [
+    "customer_id",
+    ...(daily ? ["date", "month"] : []),
+    ...columns.split(" "),
+  ].filter((c, i, all) => all.indexOf(c) === i),
+  links: { customer_id: "customers", ...links },
+  ...(daily ? { daily: true as const } : {}),
+  rows,
+}));
+
+// The accounts a mock credential reaches (the header's words).
+const GOOGLE_ADS_MANAGER = "1111111111",
+  GOOGLE_ADS_DIRECT = "2222222222",
+  GOOGLE_ADS_CLIENTS: Record<string, boolean> = {
+    "3333333333": true,
+    "4444444444": true,
+    "5555555555": false,
+  };
+
+/** A customer ID as Google Ads shows it, as google_ads.go's googleAdsShown. */
+const googleAdsShown = (id: string) =>
+  id.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3");
+
+/** UTC day `months` and `days` from today, as Go's AddDate on the day. */
+const googleAdsDayFrom = (years: number, months: number, days: number) => {
+  const now = new Date();
+  return new Date(
+    Date.UTC(
+      now.getUTCFullYear() + years,
+      now.getUTCMonth() + months,
+      now.getUTCDate() + days,
+    ),
+  )
+    .toISOString()
+    .slice(0, 10);
+};
+
+/** The credential the secret holds: its type, or undefined when it is none. */
+function googleAdsAuth(
+  secret: string,
+):
+  | { type: "service_account" | "authorized_user"; clientId: string }
+  | undefined {
+  if (serviceAccount(secret)) return { type: "service_account", clientId: "" };
+  try {
+    const k = JSON.parse(secret) as Record<string, unknown>;
+    const part = (f: string) =>
+      typeof k[f] === "string" ? String(k[f]).trim() : "";
+    return k?.type === "authorized_user" &&
+      part("client_id") &&
+      part("client_secret") &&
+      part("refresh_token")
+      ? { type: "authorized_user", clientId: part("client_id") }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// google_ads.go's Prepare: the credential's shape, customer IDs without
+// their hyphens and spaces (10 digits, sorted, once each, at most 50), and
+// the first day of history (two years back when blank).
+function prepareGoogleAds(
+  raw: GoogleAdsConnectorConfig & Record<string, unknown>,
+  workspaceId: string,
+): Source | SourceError {
+  const secret = String(raw.credentialsJson || "").trim();
+  if (!googleAdsAuth(secret))
+    return invalid(
+      "paste a service account's JSON key, or the OAuth client ID, client secret and refresh token (authorized-user JSON)",
+    );
+  const known = new Set([
+    "credentialsJson",
+    "loginCustomerId",
+    "customerIds",
+    "historyStart",
+  ]);
+  if (Object.keys(raw).some((k) => !known.has(k)))
+    return invalid(
+      "this connector takes only its credential, its login customer ID, its account IDs and the first day of history to keep",
+    );
+  const id = (text: string, blank: boolean): string | SourceError => {
+    const typed = String(text).trim(),
+      digits = typed.replace(/[- ]/g, "");
+    if (!digits && blank) return "";
+    return /^\d{10}$/.test(digits)
+      ? digits
+      : invalid(
+          `a Google Ads customer ID is 10 digits, such as 123-456-7890: ${JSON.stringify(typed)} is not one`,
+        );
+  };
+  const login = id(raw.loginCustomerId || "", true);
+  if (typeof login !== "string") return login;
+  const ids: string[] = [];
+  for (const text of raw.customerIds || []) {
+    const one = id(text, false);
+    if (typeof one !== "string") return one;
+    ids.push(one);
+  }
+  const customerIds = [...new Set(ids)].sort();
+  if (customerIds.length > 50)
+    return invalid("choose at most 50 Google Ads accounts");
+  const today = googleAdsDayFrom(0, 0, 0),
+    typed = String(raw.historyStart || "").trim();
+  let historyStart = typed || googleAdsDayFrom(-2, 0, 0);
+  if (typed) {
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typed),
+      at = day && new Date(`${typed}T00:00:00Z`);
+    if (
+      !day ||
+      !at ||
+      Number.isNaN(at.getTime()) ||
+      at.toISOString().slice(0, 10) !== typed
+    )
+      return invalid("enter the first day of history as YYYY-MM-DD");
+    if (typed < "2000-01-01" || typed > today)
+      return invalid(
+        "the first day of history must be between 2000-01-01 and today",
+      );
+    historyStart = typed;
+  }
+  return {
+    kind: "google_ads",
+    settings: {
+      googleAds: {
+        ...(login ? { loginCustomerId: login } : {}),
+        ...(customerIds.length ? { customerIds } : {}),
+        historyStart,
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+// google_ads.go's Discover, in its words: the credential (the header's
+// trigger words), then the accounts read, stored when none were chosen,
+// then every table, with the warnings a test gives.
+function discoverGoogleAds(
+  s: GoogleAdsConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): { discovery: ConnectorDiscovery; settings: ConnectorConfig } | SourceError {
+  const project = "the Google Cloud project of this credential";
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        googleAdsAuth(secret)?.type === "authorized_user"
+          ? "Google rejected the refresh token: it was revoked, went unused for six months, came from an OAuth app still in Testing (those last 7 days), or ran past a Google Workspace admin's session length for Google Cloud services (1 to 24 hours, for a token with the cloud-platform scope); create a new refresh token, or use a service account key"
+          : "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+      ),
+      rejected: true,
+    };
+  if (secret.includes("apioff"))
+    return refused(
+      `enable the Google Ads API in ${project} (APIs & Services › Library › Google Ads API)`,
+    );
+  if (secret.includes("testaccess"))
+    return refused(
+      `${project} has Test access to the Google Ads API only; apply for Explorer access on its Google Ads API page in Cloud Console`,
+    );
+  if (secret.includes("noaccounts"))
+    return refused(
+      "this Google account or service account is a user of no Google Ads account; add it under Admin › Access and security in Google Ads",
+    );
+  const login = s.loginCustomerId || "",
+    chosen = s.customerIds || [];
+  if (login && login !== GOOGLE_ADS_MANAGER && login !== GOOGLE_ADS_DIRECT)
+    return refused(
+      `${googleAdsShown(login)} is not an account this credential is a user of; use the manager account it was added to`,
+    );
+  // Each account's enabled state, and whether it is a manager.
+  const known: Record<string, { enabled: boolean; manager: boolean }> =
+    login === GOOGLE_ADS_MANAGER
+      ? Object.fromEntries(
+          Object.entries(GOOGLE_ADS_CLIENTS).map(([id, enabled]) => [
+            id,
+            { enabled, manager: false },
+          ]),
+        )
+      : {
+          [GOOGLE_ADS_MANAGER]: { enabled: true, manager: true },
+          [GOOGLE_ADS_DIRECT]: { enabled: true, manager: false },
+        };
+  for (const id of chosen) {
+    const a = known[id];
+    if (!a && login)
+      return refused(
+        `the credential can't reach Google Ads account ${googleAdsShown(id)} through manager account ${googleAdsShown(login)}; check the account IDs and the login customer ID`,
+      );
+    if (!a)
+      return refused(
+        `the credential can't read Google Ads account ${googleAdsShown(id)}; set the manager account (login customer ID) it reaches ${googleAdsShown(id)} through, or add the credential to the account`,
+      );
+    if (a.manager)
+      return invalid(
+        `${googleAdsShown(id)} is a manager account: set it as the login customer ID and choose the client accounts under it`,
+      );
+    if (!a.enabled)
+      return refused(
+        `Google Ads account ${googleAdsShown(id)} is cancelled or not set up; remove it from the accounts`,
+      );
+  }
+  const customerIds = chosen.length
+    ? chosen
+    : Object.entries(known)
+        .filter(([, a]) => a.enabled && !a.manager)
+        .map(([id]) => id)
+        .sort();
+  const floor = googleAdsDayFrom(0, -37, 2),
+    warnings = forSync
+      ? []
+      : [
+          ...((s.historyStart || "") < floor
+            ? [
+                `Google Ads keeps daily data for 37 months: days before ${floor} can't be read, and are kept only from earlier syncs`,
+              ]
+            : []),
+          ...(secret.includes("sandbox")
+            ? [
+                "Google Ads test accounts serve no ads, so their reports have no metrics",
+              ]
+            : []),
+        ];
+  return {
+    discovery: {
+      tables: googleAdsTables.map((t) => ({
+        name: t.name,
+        columns: t.columns.map((name) => ({ name })),
+        primaryKey: t.key,
+        foreignKeys: Object.entries(t.links).map(([column, table]) => ({
+          column,
+          referencedTable: table,
+          referencedColumn: column,
+        })),
+      })),
+      ...(warnings.length ? { warnings } : {}),
+    },
+    settings: { googleAds: { ...s, customerIds } },
+  };
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -9198,6 +9566,8 @@ export function prepare(
       return prepareKlaviyo(raw, workspaceId);
     case "meta_ads":
       return prepareMetaAds(raw, workspaceId);
+    case "google_ads":
+      return prepareGoogleAds(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -9487,6 +9857,8 @@ export function discover(
     const d = discoverShopify(s.shopify, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("googleAds" in s)
+    return discoverGoogleAds(s.googleAds, src.secret, forSync);
   const db = databaseOf(s);
   if (db) {
     const kind = databaseKinds.find((k) => k in s)!,
@@ -9870,6 +10242,16 @@ export function hint(src: Source) {
       : keyHint(src.secret, 0);
   if (src.kind === "mongodb")
     return src.secret ? "password set" : "no password";
+  // A service account's email and its key id's last four characters, or
+  // the OAuth client's number's last four digits, as google_ads.go's Hint.
+  if (src.kind === "google_ads") {
+    const auth = googleAdsAuth(src.secret),
+      k = serviceAccount(src.secret);
+    if (k) return `${k.client_email}…${k.private_key_id.slice(-4)}`;
+    return auth
+      ? "OAuth client …" + auth.clientId.split("-")[0]!.slice(-4)
+      : "…";
+  }
   // What a deploy key says before its "|" (its type and deployment) and
   // its last four characters, as convex.go's Hint.
   if (src.kind === "convex") {
@@ -10039,6 +10421,9 @@ export function syncTables(
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
           shopify: shopifyTables(),
           meta_ads: metaAdsObjects,
+          google_ads: googleAdsTables.map((t) =>
+            object(t.name, t.key, t.columns, t.rows),
+          ),
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day

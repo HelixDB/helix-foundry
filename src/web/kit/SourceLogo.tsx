@@ -89,6 +89,7 @@ const labels: Record<string, string> = {
   shopify: "Shopify",
   klaviyo: "Klaviyo",
   meta_ads: "Meta Ads",
+  google_ads: "Google Ads",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -137,6 +138,9 @@ const generic: Record<string, LucideIcon> = {
   // Meta's marks need Meta's permission (public/connectors/README.md): a
   // megaphone stands for its ads.
   meta_ads: Megaphone,
+  // Google's brand terms license the Google Ads mark case by case
+  // (public/connectors/README.md): a megaphone stands for the ads.
+  google_ads: Megaphone,
   // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
   // and Microsoft's trademark terms license them case by case): a
   // generic icon each (public/connectors/README.md), RDS's a managed

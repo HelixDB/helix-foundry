@@ -1735,6 +1735,113 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "google_ads" && (
+          <>
+            <div className="span2">
+              <Segmented
+                label="Sign in with"
+                value={form.auth}
+                onChange={(v) => update("auth", v)}
+                options={[
+                  { value: "key", label: "Service account key" },
+                  { value: "oauth", label: "OAuth client" },
+                ]}
+              />
+            </div>
+            {form.auth === "key" ? (
+              <label className="span2">
+                JSON key
+                <textarea
+                  autoComplete="off"
+                  spellCheck={false}
+                  required={credentialRequired}
+                  placeholder={
+                    secretHint
+                      ? `Leave blank to keep ${secretHint}`
+                      : '{"type": "service_account", …}'
+                  }
+                  {...keyFocus}
+                  value={form.credentialsJson}
+                  onChange={(e) => update("credentialsJson", e.target.value)}
+                />
+              </label>
+            ) : (
+              <>
+                <label>
+                  Client ID
+                  <input
+                    required={credentialRequired}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      secretHint
+                        ? `Leave blank to keep ${secretHint}`
+                        : "…apps.googleusercontent.com"
+                    }
+                    value={form.clientId}
+                    onChange={(e) => update("clientId", e.target.value)}
+                  />
+                </label>
+                <label>
+                  Client secret
+                  <input
+                    {...keyFocus}
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={credentialRequired}
+                    value={form.clientSecret}
+                    onChange={(e) => update("clientSecret", e.target.value)}
+                  />
+                </label>
+                <label className="span2">
+                  Refresh token
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={credentialRequired}
+                    value={form.refreshToken}
+                    onChange={(e) => update("refreshToken", e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+            <label>
+              Manager account ID (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                inputMode="numeric"
+                placeholder="123-456-7890"
+                value={form.loginCustomerId}
+                onChange={(e) => update("loginCustomerId", e.target.value)}
+              />
+            </label>
+            <label>
+              First day of history (optional)
+              <input
+                type="date"
+                value={form.historyStart}
+                onChange={(e) => update("historyStart", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Account IDs (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every account it reaches, up to 50"
+                value={form.customerIds}
+                onChange={(e) => update("customerIds", e.target.value)}
+              />
+            </label>
+            <p className="span2 muted small">
+              Blank history starts two years back. Google Ads serves 37 months
+              of daily data: Foundry keeps older days only from earlier syncs.
+            </p>
+          </>
+        )}
         {form.kind === "databricks" && (
           <>
             <label className="span2">

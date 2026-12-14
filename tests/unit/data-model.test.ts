@@ -64,6 +64,7 @@ import {
   mongodbSignIn,
   convexHost,
   shopifyStore,
+  googleAdsCustomer,
   parseCursorColumns,
   keyProject,
   parseKeyColumns,
@@ -132,6 +133,7 @@ describe("kinds and roles", () => {
       "shopify",
       "klaviyo",
       "meta_ads",
+      "google_ads",
       "events",
       "sharepoint_server",
     ]);
@@ -174,6 +176,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("klaviyo")).toBe(false);
     expect(isKnownKind("meta_ads")).toBe(true);
     expect(isDatabase("meta_ads")).toBe(false);
+    expect(isKnownKind("google_ads")).toBe(true);
+    expect(isDatabase("google_ads")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -2454,6 +2458,112 @@ describe("credential forms", () => {
       sourceSummary(connector({ kind: "meta_ads", config: { metaAds: {} } })),
     ).toBe("Every ad account");
     expect(configKind(stored)).toBe("meta_ads");
+  });
+
+  // Google Ads' form sends a JSON key as pasted, or builds authorized-user
+  // JSON from an OAuth client's three parts; blank parts keep the stored
+  // credential. It comes back without the credential, its accounts shown
+  // as Google Ads shows them.
+  it("round-trips a Google Ads form through its config", () => {
+    expect(emptyForm("google_ads")).toEqual({
+      kind: "google_ads",
+      auth: "key",
+      credentialsJson: "",
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+      loginCustomerId: "",
+      customerIds: "",
+      historyStart: "",
+    });
+    expect(toConfig(emptyForm("google_ads"))).toEqual({ googleAds: {} });
+    const key = {
+      ...emptyForm("google_ads"),
+      credentialsJson: ' {"type": "service_account"}\n',
+      loginCustomerId: " 111-111-1111 ",
+      customerIds: "333-333-3333,\n444-444-4444",
+      historyStart: " 2025-01-01 ",
+    } as ConnectionForm;
+    expect(toConfig(key, ["ignored"])).toEqual({
+      googleAds: {
+        credentialsJson: '{"type": "service_account"}',
+        loginCustomerId: "111-111-1111",
+        customerIds: ["333-333-3333", "444-444-4444"],
+        historyStart: "2025-01-01",
+      },
+    });
+    const oauth = {
+      ...emptyForm("google_ads"),
+      auth: "oauth",
+      // Left over from the other mode: never sent.
+      credentialsJson: "{}",
+      clientId: " 48210-x.apps.googleusercontent.com ",
+      clientSecret: " client-part ",
+      refreshToken: " refresh-part ",
+    } as ConnectionForm;
+    expect(
+      JSON.parse(
+        (toConfig(oauth) as { googleAds: { credentialsJson: string } })
+          .googleAds.credentialsJson,
+      ),
+    ).toEqual({
+      type: "authorized_user",
+      client_id: "48210-x.apps.googleusercontent.com",
+      client_secret: "client-part",
+      refresh_token: "refresh-part",
+    });
+    const blank = {
+      ...oauth,
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+    };
+    expect(toConfig(blank)).toEqual({ googleAds: {} });
+    expect(hasCredential(emptyForm("google_ads"))).toBe(false);
+    expect(hasCredential(key)).toBe(true);
+    expect(hasCredential(oauth)).toBe(true);
+    expect(
+      hasCredential({ ...oauth, refreshToken: " " } as ConnectionForm),
+    ).toBe(false);
+    expect(credentialName(key)).toBe("the JSON key");
+    expect(credentialName(oauth)).toBe("the client secret and refresh token");
+    const stored = {
+      googleAds: {
+        credentialsJson: "",
+        loginCustomerId: "1111111111",
+        customerIds: ["3333333333", "4444444444", "5555555555"],
+        historyStart: "2024-12-14",
+      },
+    };
+    const back = formFromConfig("google_ads", stored);
+    expect(back).toEqual({
+      ...emptyForm("google_ads"),
+      loginCustomerId: "111-111-1111",
+      customerIds: "333-333-3333\n444-444-4444\n555-555-5555",
+      historyStart: "2024-12-14",
+    });
+    expect(formFromConfig("google_ads", { googleAds: {} })).toEqual(
+      emptyForm("google_ads"),
+    );
+    expect(suggestedName(back)).toBe("Google Ads");
+    expect(
+      suggestedName({ ...back, customerIds: "2222222222" } as ConnectionForm),
+    ).toBe("222-222-2222 (Google Ads)");
+    expect(
+      sourceSummary(connector({ kind: "google_ads", config: stored })),
+    ).toBe("3 accounts · through manager 111-111-1111");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "google_ads",
+          config: { googleAds: { customerIds: ["2222222222"] } },
+        }),
+      ),
+    ).toBe("222-222-2222");
+    expect(configKind(stored)).toBe("google_ads");
+    expect(configKey("google_ads")).toBe("googleAds");
+    expect(googleAdsCustomer("1234567890")).toBe("123-456-7890");
+    expect(googleAdsCustomer("12-34")).toBe("12-34");
   });
 
   // SAP HANA's form sends its endpoint, user and password, its schemas and

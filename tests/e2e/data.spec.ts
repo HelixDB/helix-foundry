@@ -2047,6 +2047,68 @@ test("connects a Shopify store with a Dev Dashboard app, and says what the app l
   for (const body of bodies) expect(body).not.toContain("e2eShopify");
 });
 
+test("connects Google Ads with an OAuth client, its manager account and its history", async ({
+  page,
+}) => {
+  // Built here, never written whole.
+  const secret = ["e2e", "AdsSecret"].join("");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=google_ads");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Google Ads" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("no developer token");
+  await expect(guide).toContainText("Explorer access");
+  await form.getByRole("radio", { name: "OAuth client" }).click();
+  await expect(guide).toContainText("https://www.googleapis.com/auth/adwords");
+  await form
+    .getByLabel("Client ID", { exact: true })
+    .fill("48210-e2e.apps.googleusercontent.com");
+  await form.getByLabel("Client secret", { exact: true }).fill(secret);
+  const refresh = form.getByLabel("Refresh token", { exact: true });
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await refresh.fill("bad-" + secret);
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Google rejected the refresh token",
+  );
+  await refresh.fill(secret);
+  const manager = form.getByLabel("Manager account ID (optional)");
+  await manager.fill("777-777-7777");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "777-777-7777 is not an account this credential is a user of; use the manager account it was added to",
+  );
+  await manager.fill("111-111-1111");
+  await form.getByLabel("First day of history (optional)").fill("2001-01-01");
+  await test();
+  await expect(
+    form
+      .getByRole("group", { name: "Google Ads objects this key can read" })
+      .getByRole("listitem"),
+  ).toHaveCount(11);
+  await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
+    "Google Ads keeps daily data for 37 months",
+  );
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Google Ads" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "333-333-3333, 444-444-4444 · through manager 111-111-1111",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("2001-01-01", { exact: true })).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain(secret);
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

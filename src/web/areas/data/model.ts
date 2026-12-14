@@ -8,6 +8,7 @@ import type {
   ConnectorSync,
   ConnectorTable,
   ConvexConnectorConfig,
+  GoogleAdsConnectorConfig,
   DatabaseConnectorConfig,
   DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
@@ -92,6 +93,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "shopify",
   "klaviyo",
   "meta_ads",
+  "google_ads",
   "events",
   "sharepoint_server",
 ];
@@ -1314,6 +1316,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     "applications",
   ],
   [
+    "google_ads",
+    "Google Ads",
+    "Campaigns, ads, keywords and their daily metrics and search terms",
+    "applications",
+  ],
+  [
     "events",
     "API source",
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
@@ -2116,6 +2124,25 @@ export type ConnectionForm =
       apiKey: string;
     }
   | {
+      kind: "google_ads";
+      // Both credentials stay in the form; `auth` says which is sent: a
+      // JSON key (a service account's, or authorized-user JSON) or the
+      // three parts of a person's grant to their own OAuth client.
+      auth: "key" | "oauth";
+      credentialsJson: string;
+      clientId: string;
+      clientSecret: string;
+      refreshToken: string;
+      // The manager account (MCC), 10 digits, hyphens allowed; blank when
+      // the credential is a user of each account.
+      loginCustomerId: string;
+      // One per line or comma-separated; blank takes every enabled
+      // account the credential reaches, which the WFE stores.
+      customerIds: string;
+      // YYYY-MM-DD; blank is two years before the connection is made.
+      historyStart: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -2305,6 +2332,18 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       return { kind, deploymentUrl: "", apiKey: "" };
     case "shopify":
       return { kind, shop: "", clientId: "", apiKey: "" };
+    case "google_ads":
+      return {
+        kind,
+        auth: "key",
+        credentialsJson: "",
+        clientId: "",
+        clientSecret: "",
+        refreshToken: "",
+        loginCustomerId: "",
+        customerIds: "",
+        historyStart: "",
+      };
     case "atlassian":
       return {
         kind,
@@ -2670,6 +2709,17 @@ export function formFromConfig(
       const s = (config as { shopify: ShopifyConnectorConfig }).shopify;
       return { ...form, shop: s.shop || "", clientId: s.clientId || "" };
     }
+    case "google_ads": {
+      const g = (config as { googleAds: GoogleAdsConnectorConfig }).googleAds;
+      return {
+        ...form,
+        loginCustomerId: g.loginCustomerId
+          ? googleAdsCustomer(g.loginCustomerId)
+          : "",
+        customerIds: (g.customerIds || []).map(googleAdsCustomer).join("\n"),
+        historyStart: g.historyStart || "",
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -2905,6 +2955,18 @@ export function mongodbHost(text: string): string {
   return first.startsWith("[")
     ? first.slice(0, first.indexOf("]") + 1)
     : first.replace(/:\d*$/, "").toLowerCase();
+}
+
+/**
+ * A Google Ads customer ID as Google Ads shows it, 123-456-7890; anything
+ * that isn't 10 digits stays as it was.
+ *
+ * @example
+ * googleAdsCustomer("1234567890"); // "123-456-7890"
+ * googleAdsCustomer("12-34"); // "12-34"
+ */
+export function googleAdsCustomer(id: string): string {
+  return id.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3");
 }
 
 /**
@@ -3294,6 +3356,34 @@ export function toConfig(
           ...(tables.length ? { tables } : {}),
         },
       };
+    case "google_ads": {
+      // Blank parts of the OAuth grant keep the stored credential.
+      const grant = [form.clientId, form.clientSecret, form.refreshToken].map(
+          (part) => part.trim(),
+        ),
+        credentialsJson =
+          form.auth === "key"
+            ? form.credentialsJson.trim()
+            : grant.some(Boolean)
+              ? JSON.stringify({
+                  type: "authorized_user",
+                  client_id: grant[0],
+                  client_secret: grant[1],
+                  refresh_token: grant[2],
+                })
+              : "",
+        loginCustomerId = form.loginCustomerId.trim(),
+        customerIds = form.customerIds.split(/[\s,]+/).filter(Boolean),
+        historyStart = form.historyStart.trim();
+      return {
+        googleAds: {
+          ...(credentialsJson ? { credentialsJson } : {}),
+          ...(loginCustomerId ? { loginCustomerId } : {}),
+          ...(customerIds.length ? { customerIds } : {}),
+          ...(historyStart ? { historyStart } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -3437,6 +3527,10 @@ export function credentialName(form: ConnectionForm): string {
       return "the deploy key";
     case "shopify":
       return form.clientId.trim() ? "the client secret" : "the access token";
+    case "google_ads":
+      return form.auth === "oauth"
+        ? "the client secret and refresh token"
+        : "the JSON key";
     default:
       return "the password";
   }
@@ -3465,6 +3559,12 @@ export function hasCredential(form: ConnectionForm) {
         : !!form.token.trim();
     case "bigquery":
       return !!form.serviceAccountKey.trim();
+    case "google_ads":
+      return form.auth === "oauth"
+        ? [form.clientId, form.clientSecret, form.refreshToken].every((part) =>
+            part.trim(),
+          )
+        : !!form.credentialsJson.trim();
     case "mongodb":
       // A password in the string is one too, and a server without sign-in
       // needs none.
@@ -3548,6 +3648,12 @@ export function suggestedName(
     }
     case "klaviyo":
       return "Klaviyo";
+    case "google_ads": {
+      const ids = form.customerIds.split(/[\s,]+/).filter(Boolean);
+      return ids.length === 1
+        ? `${googleAdsCustomer(ids[0]!)} (Google Ads)`
+        : "Google Ads";
+    }
     case "slack":
       return "Slack";
     case "notion":
@@ -3679,6 +3785,19 @@ export function sourceSummary(c: Connector): string {
   }
   if ("convex" in config) return convexHost(config.convex.deploymentUrl || "");
   if ("shopify" in config) return config.shopify.shop || "";
+  if ("googleAds" in config) {
+    const g = config.googleAds,
+      ids = g.customerIds || [];
+    return [
+      ids.length > 2
+        ? `${ids.length} accounts`
+        : ids.map(googleAdsCustomer).join(", "),
+      g.loginCustomerId &&
+        `through manager ${googleAdsCustomer(g.loginCustomerId)}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if ("databricks" in config) {
     const d = config.databricks;
     return [

@@ -66,6 +66,7 @@ describe("categories", () => {
       "shopify",
       "klaviyo",
       "meta_ads",
+      "google_ads",
       "events",
       "nope",
     ])
@@ -136,6 +137,7 @@ describe("the catalog", () => {
       "shopify",
       "klaviyo",
       "meta_ads",
+      "google_ads",
       "events",
     ]);
   });

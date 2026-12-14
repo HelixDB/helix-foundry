@@ -235,6 +235,7 @@ test("data: each connector's form", async ({ page }) => {
     "Microsoft 365": "microsoft365",
     "Power BI": "powerbi",
     "Meta Ads": "meta_ads",
+    "Google Ads": "google-ads",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -342,6 +343,13 @@ test("data: each connector's form", async ({ page }) => {
     ],
     ["Convex", { "Deployment URL": "https://happy-otter-123.convex.cloud" }],
     ["Klaviyo", { "Private API key": "pk_DocsExample" }],
+    [
+      "Google Ads",
+      {
+        "Manager account ID (optional)": "123-456-7890",
+        "Account IDs (optional)": "234-567-8901",
+      },
+    ],
     [
       "Power BI",
       {
