@@ -46,6 +46,23 @@ func onlyWorkspace(dir *directory.Store) func(context.Context) string {
 	}
 }
 
+// installWorkspaces lists the install's live workspaces, the owner's, up to
+// integration.MaxStyledWorkspaces: those whose answer settings the MCP's
+// instructions name when the owner has several. None when they can't be read.
+func installWorkspaces(dir *directory.Store) func(context.Context) []string {
+	return func(ctx context.Context) []string {
+		workspaces, err := dir.ListWorkspaces(ctx, "", integration.MaxStyledWorkspaces)
+		if err != nil {
+			return nil
+		}
+		ids := make([]string, 0, len(workspaces))
+		for _, w := range workspaces {
+			ids = append(ids, w.ID)
+		}
+		return ids
+	}
+}
+
 // IntegrationHandler serves local MCP and the HTTP API on the existing REST listener. siteOrigin is
 // where the browser reaches the Foundry site, which links into it start from.
 // Every call is authenticated before tools or ontology IDs are exposed, but the
@@ -71,7 +88,9 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 		}
 		return server
 	}
-	ownerServer := newServer(ownerIdentity(auth, only))
+	owner := ownerIdentity(auth, only)
+	owner.Workspaces = installWorkspaces(dir)
+	ownerServer := newServer(owner)
 	stream := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		identity := integrationIdentity(auth, r.Context(), only)
 		if !identity.ServiceKey {

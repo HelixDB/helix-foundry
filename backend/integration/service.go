@@ -46,6 +46,11 @@ type Identity struct {
 	// belong to, read when a call leaves workspace_id empty, so a Workspace made since the
 	// host last read their memberships counts; empty for a user of several. Nil names none.
 	OnlyWorkspace func(context.Context) string
+	// Workspaces lists, for a user of several, the Workspaces they belong to, whose answer
+	// settings the MCP's instructions name (instructions.go: at most MaxStyledWorkspaces are
+	// read). Nil names none: an agent is then told only the settings of the Workspace an empty
+	// workspace_id names.
+	Workspaces func(context.Context) []string
 	EventSource   *EventSourceIdentity
 	HasPermission func(Permission) bool
 	Allows        func(workspaceID, projectID string, grant Grant) bool

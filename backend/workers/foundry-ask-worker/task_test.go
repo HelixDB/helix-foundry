@@ -175,6 +175,22 @@ type memStore struct {
 	botScopes  map[string]model.SlackBotScope
 	botErr     error
 	onBotScope func()
+	// answerSettings are each workspace's answer settings (none: the
+	// defaults); answerErr fails reading them.
+	answerSettings map[string]model.FoundryAnswerSettings
+	answerErr      error
+}
+
+func (s *memStore) GetFoundryAnswerSettings(_ context.Context, workspaceID string) (model.FoundryAnswerSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answerErr != nil {
+		return model.FoundryAnswerSettings{}, s.answerErr
+	}
+	if settings, ok := s.answerSettings[workspaceID]; ok {
+		return settings, nil
+	}
+	return model.FoundryAnswerSettings{WorkspaceID: workspaceID}, nil
 }
 
 func (s *memStore) FoundrySlackBotScope(_ context.Context, _, credentialID string) (model.SlackBotScope, error) {
@@ -1579,6 +1595,92 @@ func TestModelKeys(t *testing.T) {
 		settled = h.run(t, question(1))
 		if len(settled) != 1 || settled[0].RetryAt == nil || !strings.Contains(settled[0].Error, "can't call this AI provider") || len(h.agent.calls()) != 0 {
 			t.Fatalf("settled %+v, %d calls", settled, len(h.agent.calls()))
+		}
+	})
+}
+
+// The workspace's answer style is read at each attempt and sent only when
+// it changes something: a workspace that never set one asks as before.
+func TestAnswerStyle(t *testing.T) {
+	style := func(t *testing.T, language string, length model.AnswerLength, instruction string) model.AnswerStyle {
+		t.Helper()
+		s, err := model.NewAnswerStyle(language, length, instruction)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	sentStyle := func(t *testing.T, request string) json.RawMessage {
+		t.Helper()
+		var req struct {
+			Style json.RawMessage `json:"style"`
+		}
+		if err := json.Unmarshal([]byte(request), &req); err != nil {
+			t.Fatal(err)
+		}
+		return req.Style
+	}
+
+	t.Run("sends none for a workspace without one, or whose row is the defaults", func(t *testing.T) {
+		for name, settings := range map[string]map[string]model.FoundryAnswerSettings{
+			"no row":                 nil,
+			"a row of defaults":      {"ws-1": {WorkspaceID: "ws-1", CompactWidgets: true, UpdatedByUserID: "user-ada"}},
+			"another workspace's":    {"ws-2": {WorkspaceID: "ws-2", Style: style(t, "fr", model.AnswerShort, "Bref.")}},
+		} {
+			h := newHarness(t)
+			h.store.answerSettings = settings
+			if settled := h.run(t, question(1)); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+				t.Fatalf("%s: settled %+v", name, settled)
+			}
+			calls := h.agent.calls()
+			if len(calls) != 1 || strings.Contains(calls[0], `"style"`) {
+				t.Fatalf("%s: sent %v", name, calls)
+			}
+		}
+	})
+
+	t.Run("sends the workspace's style, as it is at each attempt", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.answerSettings = map[string]model.FoundryAnswerSettings{"ws-1": {WorkspaceID: "ws-1",
+			Style: style(t, "pt-br", model.AnswerShort, "Lead with the figure.")}}
+		answer := h.agent.ask
+		h.agent.ask = func(req string, stream agentv1.Agent_AskServer) error {
+			// The first attempt stops; an admin changes the style before the next.
+			h.store.mu.Lock()
+			h.store.answerSettings["ws-1"] = model.FoundryAnswerSettings{WorkspaceID: "ws-1", Style: style(t, "", model.AnswerDetailed, "")}
+			h.store.mu.Unlock()
+			h.agent.mu.Lock()
+			h.agent.ask = answer
+			h.agent.mu.Unlock()
+			return status.Error(codes.Unavailable, "no")
+		}
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil {
+			t.Fatalf("settled %+v", settled)
+		}
+		h.run(t, question(2))
+		calls := h.agent.calls()
+		if len(calls) != 2 {
+			t.Fatalf("%d calls", len(calls))
+		}
+		if got := string(sentStyle(t, calls[0])); got != `{"language":"pt-BR","length":"short","instruction":"Lead with the figure."}` {
+			t.Errorf("first attempt's style %s", got)
+		}
+		if got := string(sentStyle(t, calls[1])); got != `{"length":"detailed"}` {
+			t.Errorf("second attempt's style %s", got)
+		}
+	})
+
+	t.Run("retries an attempt whose style it couldn't read, before calling the agent", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.answerErr = errors.New("connection reset")
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Spend.USDMicros != 0 ||
+			settled[0].Error != "could not read the workspace's answer settings; Helix will retry" {
+			t.Fatalf("settled %+v", settled)
+		}
+		if calls := h.agent.calls(); len(calls) != 0 {
+			t.Fatalf("the agent was called: %v", calls)
 		}
 	})
 }

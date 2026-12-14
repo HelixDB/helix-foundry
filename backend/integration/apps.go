@@ -54,18 +54,29 @@ func addFoundryApps(server *mcp.Server) {
 }
 
 // questionView is what the answer view reads beside a question: the outputs its visuals show,
-// which the agent's output leaves out (FoundryQuestion), and the question's thread in Foundry.
+// which the agent's output leaves out (FoundryQuestion), the question's thread in Foundry, and how
+// the workspace has its cards drawn.
 type questionView struct {
 	AskURL  string                     `json:"ask_url,omitempty"`
 	Outputs map[string]json.RawMessage `json:"outputs,omitempty"`
+	// Display is displayCompact when the workspace's owners or admins turned compact answer
+	// cards on (FoundryAnswerSettings.compact_widgets); absent, the card draws in full.
+	Display string `json:"display,omitempty"`
 }
+
+// displayCompact draws a card with the result, or the gap, first and the rest one click away.
+const displayCompact = "compact"
 
 func (o FoundryQuestionOutput) appView() any { return o.view }
 
 // questionView is q's view in the workspace's ontology: its thread's link on a stamp that names
-// the website.
-func (s *Service) questionView(workspaceID, ontologyID string, q *foundryv1.FoundryQuestion) questionView {
+// the website, and compact when the workspace draws its cards so (one read of its answer
+// settings, as identity may; one it can't read draws in full).
+func (s *Service) questionView(ctx context.Context, identity *Identity, workspaceID, ontologyID string, q *foundryv1.FoundryQuestion) questionView {
 	view := questionView{Outputs: ontologyagent.VisualOutputs(json.RawMessage(q.GetResultJson()))}
+	if s.answerSettings(ctx, identity, workspaceID).GetCompactWidgets() {
+		view.Display = displayCompact
+	}
 	if link := s.FoundryLink(workspaceID, "ask", ontologyID); link != "" {
 		view.AskURL = link + "&" + url.Values{"thread": {q.GetThreadId()}}.Encode()
 	}

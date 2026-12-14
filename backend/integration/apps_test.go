@@ -20,6 +20,16 @@ import (
 type questionBackend struct {
 	foundryv1.FoundryServiceClient
 	question *foundryv1.FoundryQuestion
+	// styles answers the workspaces' answer settings; nil, the defaults.
+	styles *styleBackend
+}
+
+func (b *questionBackend) GetFoundryAnswerSettings(ctx context.Context, req *foundryv1.GetFoundryAnswerSettingsRequest, _ ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	if b.styles == nil {
+		return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
+	}
+	return b.styles.GetFoundryAnswerSettings(ctx, req)
 }
 
 func (b *questionBackend) AskFoundryQuestion(context.Context, *foundryv1.AskFoundryQuestionRequest, ...grpc.CallOption) (*foundryv1.FoundryQuestionResponse, error) {
