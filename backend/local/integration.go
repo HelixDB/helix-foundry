@@ -35,9 +35,13 @@ const maxMCPRequestBytes = 8 << 20
 const mcpAudience = "http://localhost:8081/mcp"
 
 // onlyWorkspace is the install's one live workspace, which the owner may leave workspace_id empty
-// for; empty while it has none or several.
+// for; empty while it has none or several. A handler without a directory (one tested for what
+// stands in front of its tools) has none: the MCP asks for it whenever an agent connects.
 func onlyWorkspace(dir *directory.Store) func(context.Context) string {
 	return func(ctx context.Context) string {
+		if dir == nil {
+			return ""
+		}
 		workspaces, err := dir.ListWorkspaces(ctx, "", 2)
 		if err != nil || len(workspaces) != 1 {
 			return ""
@@ -48,9 +52,13 @@ func onlyWorkspace(dir *directory.Store) func(context.Context) string {
 
 // installWorkspaces lists the install's live workspaces, the owner's, up to
 // integration.MaxStyledWorkspaces: those whose answer settings the MCP's
-// instructions name when the owner has several. None when they can't be read.
+// instructions name when the owner has several. None when they can't be read, or without a
+// directory.
 func installWorkspaces(dir *directory.Store) func(context.Context) []string {
 	return func(ctx context.Context) []string {
+		if dir == nil {
+			return nil
+		}
 		workspaces, err := dir.ListWorkspaces(ctx, "", integration.MaxStyledWorkspaces)
 		if err != nil {
 			return nil
