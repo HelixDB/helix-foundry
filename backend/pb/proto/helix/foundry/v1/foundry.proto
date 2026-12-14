@@ -2753,6 +2753,17 @@ message SendFoundryAgentMessageRequest {
   // while approving from Slack is off. It only narrows the turn, so any
   // caller may set it.
   bool read_only = 8;
+  // The model the turn runs on (FoundryAgentModel.id), at most 128
+  // characters: one the thread's runtime offers, Foundry's worker on the
+  // workspace's setting (FoundryAI.agent_models) or a helper's account
+  // (FoundryAgentHostAccount.models); INVALID_ARGUMENT otherwise. Empty is
+  // the setting's ask model, or the helper's default. It changes no
+  // setting, so anyone who may send may pick. The same client_token must
+  // pick the same.
+  string model = 9;
+  // The effort, one the model offers (FoundryAgentModel.efforts);
+  // INVALID_ARGUMENT otherwise. UNSPECIFIED is the model's default.
+  FoundryAgentEffort effort = 10;
 }
 message FoundryAgentTurnResponse {
   FoundryAgentTurn turn = 1;
