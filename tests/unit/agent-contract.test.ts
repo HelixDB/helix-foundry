@@ -21,8 +21,23 @@ import { draftFromTables } from "../../mock/routes/ontology-agent";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
-  it("is 4.38.0, the engine whose aggregates take dates' least and greatest and group by calendar period", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.38.0 sha256:7b6d3c78d47f6abf");
+  it("is 4.39.0, the engine whose questions take the workspace's answer style", () => {
+    expect(AGENT_CONTRACT_VERSION).toBe("4.39.0 sha256:289196bcbf8cbcf4");
+  });
+
+  it("takes an answer style, every field optional, and refuses one out of its bounds", () => {
+    const style = (s: unknown) => contractErrors("ask_request#/$defs/AskStyle", s);
+    expect(style({})).toEqual([]);
+    expect(
+      style({ language: "pt-BR", length: "short", instruction: "Use British spelling." }),
+    ).toEqual([]);
+    expect(style({ language: null, instruction: null })).toEqual([]);
+    expect(style({ length: "brief" })).not.toEqual([]);
+    expect(style({ language: "french language" })).not.toEqual([]);
+    expect(style({ instruction: "x".repeat(301) })).not.toEqual([]);
+    expect(style({ instruction: "two\nlines" })).not.toEqual([]);
+    expect(style({ instruction: "   " })).not.toEqual([]);
+    expect(style({ tone: "warm" })).not.toEqual([]);
   });
 
   it("takes asked_at for as_of, and refuses as_of", () => {

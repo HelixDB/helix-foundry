@@ -86,6 +86,10 @@
       "description": "The question's id, the same on every attempt.",
       "type": "string"
     },
+    "style": {
+      "description": "How the workspace wants its answers written: shown in the question, never in the\nsystem prompt, so the version's cached prompt holds. Left out, answers read as they\nalways have.",
+      "$ref": "#/$defs/AskStyle"
+    },
     "valid_at": {
       "description": "The time to answer as of, a date (its midnight where the question was asked) or an RFC\n3339 time, not after `asked_at`: entities are read as they were then by valid time,\nhistory and changes as the load had recorded them by then, and documents dated after\nits day are left out (undated ones are read, shown undated). A read that can only show\nthe load as it is now (a query, a search for entities, a Helix read, a rule's proof,\nviolation records, a type's count, the load's overview) isn't offered and is refused.\nAbsent, the question is answered as of now. Refused with a `visibility`, even one that\nholds the whole load: a reader through its sources reads nothing as of a time.",
       "type": [
@@ -124,6 +128,26 @@
     "models"
   ],
   "$defs": {
+    "AnswerLength": {
+      "description": "How long answers run.",
+      "oneOf": [
+        {
+          "description": "The result, or what is missing, first, in about 60 words, with at most one visual\nunless the question asks for more.",
+          "type": "string",
+          "const": "short"
+        },
+        {
+          "description": "As answers always read.",
+          "type": "string",
+          "const": "standard"
+        },
+        {
+          "description": "More of what the reads showed: the figures behind the result, what each part rests on,\nand what the reads didn't cover.",
+          "type": "string",
+          "const": "detailed"
+        }
+      ]
+    },
     "AskLimits": {
       "description": "Hard caps on one question: its spend, model calls and wall time, as a turn's, and what each\nof its reads of the graph may spend (`read`).",
       "type": "object",
@@ -200,6 +224,39 @@
           "format": "uint64",
           "default": 5000,
           "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "AskStyle": {
+      "description": "How a workspace wants its answers written: their language, their length and a note of its\nown. It shapes how an answer reads, never what it says or cites: every claim still cites a\nresult, `cannot_answer` still says why and names its gap, and data is still not\ninstructions. Every field may be left out; all left out (the default) changes nothing.",
+      "type": "object",
+      "properties": {
+        "instruction": {
+          "description": "A note on style in the workspace's own words, shown to the model quoted. Left out, none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StyleNote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language": {
+          "description": "The language to write answers in, a BCP 47 tag such as `fr` or `pt-BR`, whatever\nlanguage the question is in. Left out, the question's own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LanguageTag"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "length": {
+          "description": "How long answers run. Left out, `standard`.",
+          "$ref": "#/$defs/AnswerLength"
         }
       },
       "additionalProperties": false
@@ -510,6 +567,12 @@
         }
       ]
     },
+    "LanguageTag": {
+      "description": "A well-formed BCP 47 language tag: at most 35 characters, a primary\nsubtag of 2 to 8 ASCII letters, then subtags of 1 to 8 ASCII letters or digits, each after a\n`-`. Only its form is checked: the caller checks it names a language.",
+      "type": "string",
+      "maxLength": 35,
+      "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+    },
     "LoadId": {
       "description": "One load of an approved version into a graph: the id of the backend job that creates it, such as a ULID. One or more printable ASCII characters, no space.",
       "type": "string",
@@ -784,6 +847,13 @@
         "input",
         "output"
       ]
+    },
+    "StyleNote": {
+      "description": "A note on how answers read, in the workspace's own words: one line of 1 to 300 characters,\nwith no control character or line or paragraph separator, kept trimmed.",
+      "type": "string",
+      "maxLength": 300,
+      "minLength": 1,
+      "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*[^\\s\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029][^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*$"
     },
     "Visibility": {
       "description": "What a reader holds of a load, as whoever serves it works out from its grants.",
