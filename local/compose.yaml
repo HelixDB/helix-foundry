@@ -130,11 +130,17 @@ services:
       # again as Settings › AI models opens: Claude on the ANTHROPIC_API_KEY,
       # else OpenAI on the OPENAI_API_KEY, of the shell that started it;
       # else an Ollama with a model that calls tools (the bundled one, then
-      # this computer's); else LM Studio on this computer. none is none at
-      # all: model work waits for an owner's choice. An empty
+      # this computer's); else LM Studio on this computer. With both keys,
+      # Claude is the default and OpenAI is Founder's extra: a Founder turn
+      # on the default may pick OpenAI's models too. none is none at all:
+      # model work waits for an owner's choice. An empty
       # FOUNDRY_AI_PROVIDER passes none of the other FOUNDRY_AI_* (foundry
       # refuses settings without a provider). An empty value is unset; each
       # task's model falls back to FOUNDRY_AI_MODEL.
+      # FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY and FOUNDRY_AI_EXTRA_OPENAI_API_KEY
+      # are a named default's extras: a key for the kind FOUNDRY_AI_PROVIDER
+      # isn't, used only by Founder's turns on the default (an empty one is
+      # none; one of the default's own kind is refused).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       HELIX_FOUNDRY__AI__DEFAULT__PROVIDER: ${FOUNDRY_AI_PROVIDER:-}
@@ -148,6 +154,8 @@ services:
       HELIX_FOUNDRY__AI__DEFAULT__MODELS__ASK: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_ASK_MODEL:-${FOUNDRY_AI_MODEL:-}}}
       HELIX_FOUNDRY__AI__DEFAULT__MODELS__EXTRACT: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_EXTRACT_MODEL:-${FOUNDRY_AI_MODEL:-}}}
       HELIX_FOUNDRY__AI__DEFAULT__MODELS__VERIFY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_VERIFY_MODEL:-${FOUNDRY_AI_MODEL:-}}}
+      HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY:-}}
+      HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_EXTRA_OPENAI_API_KEY:-}}
       # Review advice: the install's verify model suggests a choice for the
       # review cards the rules leave undecided, on its own monthly budget in
       # US dollars, spent on the install's model and key (never on Ollama,

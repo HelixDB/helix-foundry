@@ -355,4 +355,20 @@ func TestAIDefaultDetection(t *testing.T) {
 	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "foundry.ai.extra.anthropic") {
 		t.Fatalf("an extra of the default's kind: %v", err)
 	}
+	// An empty variable, as Compose passes one .env leaves unset, is no
+	// extra: not of the default's own kind, nor beside a default found.
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY", "")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Foundry.AI.Extra; len(got) != 1 || got["openai"].APIKey != "sk-extra" {
+		t.Fatalf("foundry.ai.extra with an empty one = %+v", got)
+	}
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY", "")
+	for _, k := range []string{"PROVIDER", "API_KEY", "MODELS__DRAFT", "MODELS__ASK", "MODELS__EXTRACT", "MODELS__VERIFY"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__"+k, "")
+	}
+	if cfg, err = load("foundry.yaml"); err != nil || cfg.detectedAI == nil || len(cfg.Foundry.AI.Extra) != 0 {
+		t.Fatalf("found, with empty extras: %+v, %v", cfg, err)
+	}
 }

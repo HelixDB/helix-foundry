@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/mail"
 	"net/url"
 	"strings"
@@ -263,6 +264,10 @@ func load(path string) (*Config, error) {
 	if cfg.Local.Team.Enabled {
 		cfg.Foundry.Slack.Enabled = false
 	}
+	// An extra with no key is none: Compose passes every extra's variable,
+	// empty unless .env names its key, and a blank one would read as an
+	// extra of that kind.
+	maps.DeleteFunc(cfg.Foundry.AI.Extra, func(_ string, e foundryconfig.AIExtra) bool { return e == foundryconfig.AIExtra{} })
 	// No provider is one found on this machine; "none" is none at all.
 	switch cfg.Foundry.AI.Default.Provider {
 	case "":
