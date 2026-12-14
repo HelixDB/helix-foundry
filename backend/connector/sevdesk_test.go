@@ -1,0 +1,724 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// sevdeskTestToken has a token's shape (32 hexadecimal characters) and is
+// built at runtime, so no fixture reads as a credential.
+var sevdeskTestToken = strings.Repeat("0a1b", 8)
+
+// sevdeskAccount is a sevdesk account a test reads and edits: each list's
+// rows as sevdesk writes them, and how its answers misbehave.
+type sevdeskAccount struct {
+	t       *testing.T
+	mu      sync.Mutex
+	version string
+	lists   map[string][]map[string]any
+	// status answers a path with that status instead.
+	status map[string]int
+	// inclusive filters keep rows on their bounds (createAfter, createBefore,
+	// updateAfter); exclusive ones leave them out.
+	inclusive bool
+	// ignoresCreate lists ignore createAfter and createBefore.
+	ignoresCreate bool
+	// uncounted paths answer no total.
+	uncounted map[string]bool
+	// limited and failing answer the next requests 429 and 500.
+	limited, failing int
+	// before runs before each list answer, under the lock: a test edits the
+	// account mid-read there.
+	before func(path string, query url.Values)
+	calls  []string
+}
+
+func newSevdeskAccount(t *testing.T) *sevdeskAccount {
+	return &sevdeskAccount{t: t, version: "2.0", lists: map[string][]map[string]any{}, status: map[string]int{},
+		uncounted: map[string]bool{}}
+}
+
+// sevdeskAt is a time sevdesk writes, in Berlin's winter offset.
+func sevdeskAt(unix int64) string {
+	return time.Unix(unix, 0).In(time.FixedZone("CET", 3600)).Format(time.RFC3339)
+}
+
+// sevdeskDoc is a row of objectName with id, created and updated at unix
+// seconds, in client 77, with fields.
+func sevdeskDoc(objectName string, id int, created, updated int64, fields map[string]any) map[string]any {
+	row := map[string]any{"id": strconv.Itoa(id), "objectName": objectName, "create": sevdeskAt(created), "update": sevdeskAt(updated),
+		"sevClient": map[string]any{"id": "77", "objectName": "SevClient"}}
+	for k, v := range fields {
+		row[k] = v
+	}
+	return row
+}
+
+func sevdeskRef(id, objectName string) map[string]any {
+	return map[string]any{"id": id, "objectName": objectName}
+}
+
+func (a *sevdeskAccount) put(path string, rows ...map[string]any) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.lists[path] = append(a.lists[path], rows...)
+}
+
+// requests is how many requests asked path.
+func (a *sevdeskAccount) requests(path string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, c := range a.calls {
+		if c == path || strings.HasPrefix(c, path+"?") {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *sevdeskAccount) serve() string {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		path, q := strings.TrimPrefix(r.URL.Path, "/api/v1"), r.URL.Query()
+		a.calls = append(a.calls, path+"?"+r.URL.RawQuery)
+		answer := func(status int, v any) {
+			b, _ := json.Marshal(v)
+			w.WriteHeader(status)
+			_, _ = w.Write(b)
+		}
+		switch {
+		case r.Header.Get("Authorization") != sevdeskTestToken:
+			answer(http.StatusUnauthorized, map[string]any{"status": 401, "message": "Authentication required"})
+			return
+		case r.Header.Get("User-Agent") != "Helix Foundry" || r.Header.Get("Accept") != "application/json":
+			a.t.Errorf("%s: User-Agent %q, Accept %q", path, r.Header.Get("User-Agent"), r.Header.Get("Accept"))
+		case a.limited > 0:
+			a.limited--
+			w.Header().Set("Retry-After", "1")
+			answer(http.StatusTooManyRequests, map[string]any{"error": map[string]any{"message": "Too many requests"}})
+			return
+		case a.failing > 0:
+			a.failing--
+			answer(http.StatusInternalServerError, map[string]any{"error": map[string]any{"message": "Internal error"}})
+			return
+		case a.status[path] != 0:
+			answer(a.status[path], map[string]any{"error": map[string]any{"message": "refused"}})
+			return
+		case path == "/Tools/bookkeepingSystemVersion":
+			answer(http.StatusOK, map[string]any{"objects": map[string]any{"version": a.version}})
+			return
+		}
+		if a.before != nil {
+			a.before(path, q)
+		}
+		rows, ok := a.lists[path]
+		if !ok {
+			a.t.Errorf("unexpected request %s", r.URL)
+			answer(http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found"}})
+			return
+		}
+		if path == "/ReceiptGuidance/forAllAccounts" {
+			answer(http.StatusOK, map[string]any{"objects": rows})
+			return
+		}
+		if q.Get("limit") == "" {
+			a.t.Errorf("%s asked without a limit", r.URL)
+		}
+		matched := slices.DeleteFunc(slices.Clone(rows), func(row map[string]any) bool { return !a.matches(row, q) })
+		// sevdesk sorts by date; ids descending stand in for it here.
+		sort.SliceStable(matched, func(i, j int) bool { return atoi(matched[i]["id"]) > atoi(matched[j]["id"]) })
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		page := append([]map[string]any{}, matched[min(offset, len(matched)):min(offset+limit, len(matched))]...)
+		body := map[string]any{"objects": page}
+		if q.Get("countAll") == "true" && !a.uncounted[path] {
+			body["total"] = strconv.Itoa(len(matched))
+		}
+		answer(http.StatusOK, body)
+	}))
+	a.t.Cleanup(server.Close)
+	return server.URL + "/api/v1"
+}
+
+func atoi(v any) int {
+	n, _ := strconv.Atoi(fmt.Sprint(v))
+	return n
+}
+
+// matches says row passes q's filters: times by creation and last update,
+// and a parent by [id].
+func (a *sevdeskAccount) matches(row map[string]any, q url.Values) bool {
+	at := func(field string) int64 {
+		ts, err := time.Parse(time.RFC3339, row[field].(string))
+		if err != nil {
+			a.t.Fatal(err)
+		}
+		return ts.Unix()
+	}
+	after := func(v int64, bound string) bool {
+		b, _ := strconv.ParseInt(bound, 10, 64)
+		return v > b || a.inclusive && v == b
+	}
+	before := func(v int64, bound string) bool {
+		b, _ := strconv.ParseInt(bound, 10, 64)
+		return v < b || a.inclusive && v == b
+	}
+	for name, values := range q {
+		v := values[0]
+		switch {
+		case name == "createAfter" && !a.ignoresCreate && !after(at("create"), v),
+			name == "createBefore" && !a.ignoresCreate && !before(at("create"), v),
+			name == "updateAfter" && !after(at("update"), v):
+			return false
+		case strings.HasSuffix(name, "[id]"):
+			ref, _ := row[strings.TrimSuffix(name, "[id]")].(map[string]any)
+			if ref == nil || ref["id"] != v {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// sevdeskTestKind is the sevdesk kind reading url, unpaced and without
+// retry waits.
+func sevdeskTestKind(t *testing.T, url string) *sevdeskKind {
+	t.Helper()
+	noBackoff(t)
+	every := sevdeskEvery
+	sevdeskEvery = 0
+	t.Cleanup(func() { sevdeskEvery = every })
+	k := kindOf(t, NewCatalog(Endpoints{Sevdesk: url}, Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "sevdesk")
+	return k.(*sevdeskKind)
+}
+
+// sevdeskSmallPages shrinks a page to n rows.
+func sevdeskSmallPages(t *testing.T, n int) {
+	t.Helper()
+	page := sevdeskPage
+	sevdeskPage = n
+	t.Cleanup(func() { sevdeskPage = page })
+}
+
+// sevdeskEveryList gives each list path the account's tables read one row.
+func sevdeskEveryList(a *sevdeskAccount) {
+	for _, t := range sevdeskTables {
+		if _, ok := a.lists[t.path]; ok {
+			continue
+		}
+		switch t.read {
+		case sevdeskOneAnswer:
+			a.put(t.path, map[string]any{"accountDatevId": json.Number("3400"), "accountNumber": "3400",
+				"accountName": "Wareneingang 19 % Vorsteuer", "allowedReceiptTypes": []any{"EXPENSE"}})
+		default:
+			a.put(t.path, sevdeskDoc(strings.TrimPrefix(t.path, "/"), 1, 1_700_000_000, 1_700_000_000, nil))
+		}
+	}
+}
+
+func sevdeskSyncTable(t *testing.T, k *sevdeskKind, table string) ([]map[string]any, error) {
+	t.Helper()
+	sink := &rowSink{}
+	_, err := k.Sync(context.Background(), Source{Secret: sevdeskTestToken}, Table{Name: table}, sink)
+	return sink.rows, err
+}
+
+func sevdeskIDs(rows []map[string]any) []string {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, fmt.Sprint(row["id"]))
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func TestSevdeskPrepare(t *testing.T) {
+	k := sevdeskTestKind(t, "http://unused")
+	settings, err := k.Prepare(Source{Secret: " " + sevdeskTestToken + "\n", Settings: json.RawMessage(`{}`)})
+	if err != nil || string(settings) != `{}` {
+		t.Fatalf("Prepare = %s, %v", settings, err)
+	}
+	if _, err := k.Prepare(Source{Secret: strings.ToUpper(sevdeskTestToken)}); err != nil {
+		t.Fatalf("an upper-case token: %v", err)
+	}
+	for _, secret := range []string{"", sevdeskTestToken[:31], sevdeskTestToken + "0", strings.Repeat("g", 32), "Token " + sevdeskTestToken} {
+		_, err := k.Prepare(Source{Secret: secret})
+		var invalidErr *InvalidError
+		if !errors.As(err, &invalidErr) ||
+			invalidErr.Message != "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API" {
+			t.Fatalf("Prepare(%q) = %v", secret, err)
+		}
+	}
+	if _, err := k.Prepare(Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"unreadable":{}}`)}); err == nil {
+		t.Fatal("Prepare took settings a person can't give")
+	}
+	if got := k.Hint(" " + sevdeskTestToken + " "); got != "…0a1b" {
+		t.Fatalf("Hint = %q", got)
+	}
+	if k.Name() != "sevdesk" || k.DisplayName() != "sevdesk" || k.MinInterval(Source{}) != time.Hour {
+		t.Fatalf("%s %s %s", k.Name(), k.DisplayName(), k.MinInterval(Source{}))
+	}
+}
+
+func TestSevdeskDiscover(t *testing.T) {
+	ctx := context.Background()
+	t.Run("a test lists every table with previews and records what it read", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		for i := 2; i <= 7; i++ {
+			a.put("/Invoice", sevdeskDoc("Invoice", i, 1_700_000_000, 1_700_000_000, map[string]any{"invoiceDate": "2024-04-08T00:00:00+02:00"}))
+		}
+		k := sevdeskTestKind(t, a.serve())
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for _, t := range sevdeskTables {
+			want = append(want, t.name)
+		}
+		if !slices.Equal(tableNames(d), want) || len(d.Unavailable) != 0 || len(d.Warnings) != 0 {
+			t.Fatalf("tables = %v, unavailable = %v, warnings = %v", tableNames(d), d.Unavailable, d.Warnings)
+		}
+		if string(d.Settings) != `{"unreadable":{}}` {
+			t.Fatalf("settings = %s", d.Settings)
+		}
+		invoices := findTable(t, d, "invoices")
+		if len(invoices.Preview) != 5 || !slices.Equal(invoices.PrimaryKey, []string{"id"}) ||
+			!slices.Contains(invoices.ForeignKeys, foreignKey("contact_id", "contacts", "id")) {
+			t.Fatalf("invoices = %+v", invoices)
+		}
+		if !strings.Contains(string(invoices.Preview[0]), `"invoice_date":"2024-04-08"`) {
+			t.Fatalf("preview = %s", invoices.Preview[0])
+		}
+		if accounts := findTable(t, d, "accounts"); !slices.Equal(accounts.PrimaryKey, []string{"account_datev_id"}) {
+			t.Fatalf("accounts = %+v", accounts)
+		}
+		positions := findTable(t, d, "voucher_positions")
+		if !slices.Contains(positions.ForeignKeys, foreignKey("account_datev_id", "accounts", "account_datev_id")) ||
+			!slices.Contains(positions.ForeignKeys, foreignKey("accounting_type_id", "accounting_types", "id")) {
+			t.Fatalf("voucher_positions = %+v", positions.ForeignKeys)
+		}
+		for _, call := range a.calls {
+			if strings.Contains(call, "Export") || strings.Contains(call, "Report") {
+				t.Fatalf("asked %s", call)
+			}
+		}
+	})
+	t.Run("lists the token can't read are unavailable, saying why, and recorded", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		a.status["/CheckAccountTransactionLog"] = http.StatusNotFound
+		a.status["/AccountingType"] = http.StatusBadRequest
+		a.status["/CheckAccountTransaction"] = http.StatusForbidden
+		k := sevdeskTestKind(t, a.serve())
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []Unavailable{
+			{"check_account_transactions", "the sevdesk user this token belongs to may not read check account transactions; use an administrator's API token"},
+			{"transaction_bookings", "sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API"},
+			{"accounting_types", "sevdesk no longer serves /AccountingType, which is not part of its published API"},
+		}
+		if !slices.Equal(d.Unavailable, want) {
+			t.Fatalf("unavailable = %v", d.Unavailable)
+		}
+		// A foreign key to a table it can't read is left out.
+		if fks := findTable(t, d, "voucher_positions").ForeignKeys; slices.Contains(fks, foreignKey("accounting_type_id", "accounting_types", "id")) {
+			t.Fatalf("voucher_positions = %v", fks)
+		}
+		var settings SevdeskSettings
+		if err := json.Unmarshal(d.Settings, &settings); err != nil || len(settings.Unreadable) != 3 ||
+			settings.Unreadable["transaction_bookings"] != want[1].Reason {
+			t.Fatalf("settings = %s", d.Settings)
+		}
+
+		// A sync of those settings asks only the version: no list, so none answers an error.
+		before := len(a.calls)
+		synced, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: d.Settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if calls := a.calls[before:]; len(calls) != 1 || !strings.HasPrefix(calls[0], "/Tools/bookkeepingSystemVersion") {
+			t.Fatalf("a sync asked %v", calls)
+		}
+		if !slices.Equal(synced.Unavailable, want) || synced.Settings != nil || synced.Tables[0].Preview != nil {
+			t.Fatalf("sync discovery = %+v", synced)
+		}
+	})
+	t.Run("a sync of settings no test recorded asks the lists itself", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		a.status["/AccountingType"] = http.StatusNotFound
+		k := sevdeskTestKind(t, a.serve())
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, ForSync: true, Settings: json.RawMessage(`{}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(unavailableNames(d), []string{"accounting_types"}) || d.Tables[0].Preview != nil || d.Settings == nil {
+			t.Fatalf("discovery = %+v", d)
+		}
+		if a.requests("/Invoice") != 1 || !strings.Contains(a.calls[slices.IndexFunc(a.calls, func(c string) bool {
+			return strings.HasPrefix(c, "/Invoice?")
+		})], "limit=1&") {
+			t.Fatalf("calls = %v", a.calls)
+		}
+	})
+	t.Run("bookkeeping system 1.0 has no accounts and says so", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		a.version = "1.0"
+		sevdeskEveryList(a)
+		k := sevdeskTestKind(t, a.serve())
+		d, err := k.Discover(ctx, Source{Secret: sevdeskTestToken})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(d.Unavailable, []Unavailable{{"accounts", sevdeskLegacyAccounts}}) ||
+			!slices.Equal(d.Warnings, []string{"this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types"}) {
+			t.Fatalf("unavailable = %v, warnings = %v", d.Unavailable, d.Warnings)
+		}
+		if a.requests("/ReceiptGuidance/forAllAccounts") != 0 || string(d.Settings) != `{"unreadable":{}}` {
+			t.Fatalf("asked for accounts, or recorded %s", d.Settings)
+		}
+		if fks := findTable(t, d, "voucher_positions").ForeignKeys; slices.Contains(fks, foreignKey("account_datev_id", "accounts", "account_datev_id")) {
+			t.Fatalf("voucher_positions = %v", fks)
+		}
+	})
+	t.Run("a wrong token, no API access or an outage fails", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		k := sevdeskTestKind(t, a.serve())
+		_, err := k.Discover(ctx, Source{Secret: strings.Repeat("f", 32)})
+		var authErr *AuthError
+		var refusedErr *RefusedError
+		if !errors.As(err, &authErr) || !errors.As(err, &refusedErr) ||
+			refusedErr.Message != "sevdesk rejected the API token; copy the current one from Erweiterungen › API" {
+			t.Fatalf("wrong token: %v", err)
+		}
+		a.status["/Tools/bookkeepingSystemVersion"] = http.StatusForbidden
+		if _, err := k.Discover(ctx, Source{Secret: sevdeskTestToken}); !errors.As(err, &refusedErr) ||
+			refusedErr.Message != "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher" {
+			t.Fatalf("no API access: %v", err)
+		}
+		a.status["/Tools/bookkeepingSystemVersion"] = http.StatusNotFound
+		if _, err := k.Discover(ctx, Source{Secret: sevdeskTestToken}); !errors.As(err, &refusedErr) ||
+			refusedErr.Message != "sevdesk answered HTTP 404 for /Tools/bookkeepingSystemVersion; try again" {
+			t.Fatalf("not found: %v", err)
+		}
+		if _, err := k.Discover(ctx, Source{Secret: sevdeskTestToken, Settings: json.RawMessage(`{"tables":1}`)}); err == nil {
+			t.Fatal("read settings it doesn't know")
+		}
+	})
+	t.Run("an official list answering an error fails the test", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		a.status["/Invoice"] = http.StatusNotFound
+		_, err := sevdeskTestKind(t, a.serve()).Discover(ctx, Source{Secret: sevdeskTestToken})
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "sevdesk answered HTTP 404 for /Invoice; try again" {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestSevdeskRow(t *testing.T) {
+	row := sevdeskRow(map[string]any{
+		"id": "9", "objectName": "Invoice", "sevClient": sevdeskRef("77", "SevClient"),
+		"create": "2024-04-08T10:11:12+02:00", "update": "2024-04-09T08:00:00+02:00",
+		"invoiceDate": "2024-04-08T00:00:00+02:00", "deliveryDateUntil": "2024-04-30T00:00:00+02:00",
+		"payDate": "2024-04-10T13:14:15+02:00", "sumGross": "119.00", "sumNetAccounting": "-100.5", "paidAmount": "0",
+		"quantity": "1.5", "taxRate": "19", "customerNumber": "00123", "sumNote": "n/a", "contact": sevdeskRef("5", "Contact"),
+		"origin": sevdeskRef("3", "Order"), "taxRule": sevdeskRef("1", "TaxRule"), "addressCountry": map[string]any{"code": "DE"},
+		"enshrined": nil, "showNet": true, "paymtPurpose": "RE-1000",
+	})
+	want := map[string]any{
+		"id": "9", "created_at": "2024-04-08T10:11:12+02:00", "updated_at": "2024-04-09T08:00:00+02:00",
+		"invoice_date": "2024-04-08", "delivery_date_until": "2024-04-30", "pay_date": "2024-04-10T13:14:15+02:00",
+		"sum_gross": json.Number("119.00"), "sum_net_accounting": json.Number("-100.5"), "paid_amount": json.Number("0"),
+		"quantity": json.Number("1.5"), "tax_rate": json.Number("19"), "customer_number": "00123", "sum_note": "n/a",
+		"contact_id": "5", "origin_id": "3", "origin_type": "Order", "tax_rule_id": "1",
+		"address_country": map[string]any{"code": "DE"}, "enshrined": nil, "show_net": true, "paymt_purpose": "RE-1000",
+	}
+	if fmt.Sprint(row) != fmt.Sprint(want) {
+		t.Fatalf("row =\n%v\nwant\n%v", row, want)
+	}
+}
+
+func TestSevdeskSync(t *testing.T) {
+	// invoices holds n invoices, one every 30 days from 2023.
+	invoices := func(a *sevdeskAccount, n int) {
+		for i := 1; i <= n; i++ {
+			at := int64(1_672_531_200 + i*30*86_400)
+			a.put("/Invoice", sevdeskDoc("Invoice", 100+i, at, at, map[string]any{"contact": sevdeskRef("5", "Contact"),
+				"invoiceDate": "2024-04-08T00:00:00+02:00", "sumGross": "119.00"}))
+		}
+	}
+	for _, inclusive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reads invoices by windows of creation time, filters inclusive %v", inclusive), func(t *testing.T) {
+			sevdeskSmallPages(t, 10)
+			a := newSevdeskAccount(t)
+			a.inclusive = inclusive
+			invoices(a, 37)
+			k := sevdeskTestKind(t, a.serve())
+			rows, err := sevdeskSyncTable(t, k, "invoices")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ids := sevdeskIDs(rows); len(ids) != 37 || len(slices.Compact(ids)) != 37 {
+				t.Fatalf("read %d rows: %v", len(rows), ids)
+			}
+			if rows[0]["contact_id"] != "5" || rows[0]["invoice_date"] != "2024-04-08" || rows[0]["sum_gross"] != 119.0 {
+				t.Fatalf("row = %v", rows[0])
+			}
+			for _, call := range a.calls {
+				q, _ := url.ParseQuery(strings.SplitN(call, "?", 2)[1])
+				if strings.HasPrefix(call, "/Invoice?") && (q.Get("showAll") != "true" || q.Get("offset") != "0") {
+					t.Fatalf("asked %s: a windowed read never pages by offset", call)
+				}
+			}
+		})
+	}
+	t.Run("pages one second that holds more than a page", func(t *testing.T) {
+		sevdeskSmallPages(t, 10)
+		a := newSevdeskAccount(t)
+		for i := 1; i <= 23; i++ {
+			a.put("/Voucher", sevdeskDoc("Voucher", i, 1_700_000_000, 1_700_000_000, nil))
+		}
+		a.put("/Voucher", sevdeskDoc("Voucher", 99, 1_700_000_500, 1_700_000_500, nil))
+		rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "vouchers")
+		if err != nil || len(rows) != 24 {
+			t.Fatalf("read %d rows: %v", len(rows), err)
+		}
+	})
+	t.Run("a list with rows before sevdesk existed, or ignoring the filter, fails before reading", func(t *testing.T) {
+		for name, edit := range map[string]func(*sevdeskAccount){
+			"before": func(a *sevdeskAccount) { a.put("/Order", sevdeskDoc("Order", 1, 1_000_000_000, 1_000_000_000, nil)) },
+			"ignored": func(a *sevdeskAccount) {
+				a.ignoresCreate = true
+				a.put("/Order", sevdeskDoc("Order", 1, 1_700_000_000, 1_700_000_000, nil))
+			},
+		} {
+			a := newSevdeskAccount(t)
+			edit(a)
+			rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "orders")
+			var refusedErr *RefusedError
+			if !errors.As(err, &refusedErr) || len(rows) != 0 ||
+				refusedErr.Message != "sevdesk listed orders created before sevdesk existed; Helix can't read orders by creation time" {
+				t.Fatalf("%s: %d rows, %v", name, len(rows), err)
+			}
+		}
+	})
+	t.Run("a window whose page holds fewer rows than its count fails", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("createAfter") != "" {
+				_, _ = w.Write([]byte(`{"objects":[{"id":"1","create":"2024-01-01T00:00:00+01:00"}],"total":"2"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"objects":[],"total":"0"}`))
+		}))
+		t.Cleanup(server.Close)
+		_, err := sevdeskSyncTable(t, sevdeskTestKind(t, server.URL), "invoices")
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "sevdesk returned invoices incompletely (1 of 2); Helix will read it again" {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	// positions is a list of 25 positions, ids 1 to 25, which sevdesk lists newest first.
+	positions := func(t *testing.T) *sevdeskAccount {
+		a := newSevdeskAccount(t)
+		for i := 1; i <= 25; i++ {
+			a.put("/InvoicePos", sevdeskDoc("InvoicePos", i, 1_700_000_000, 1_700_000_000,
+				map[string]any{"invoice": sevdeskRef("101", "Invoice"), "priceNet": "10.00"}))
+		}
+		return a
+	}
+	t.Run("pages a whole list, reading it again when a row added mid-read hid one", func(t *testing.T) {
+		sevdeskSmallPages(t, 10)
+		a := positions(t)
+		added := false
+		a.before = func(path string, q url.Values) {
+			// Once the first page is read, a new position comes first: every
+			// later row moves down one, and the second page repeats the first's last.
+			if q.Get("offset") == "10" && !added {
+				added = true
+				a.lists[path] = append(a.lists[path], sevdeskDoc("InvoicePos", 26, 1_700_000_100, 1_700_000_100, nil))
+			}
+		}
+		rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "invoice_positions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ids := sevdeskIDs(rows); len(ids) != 26 || len(slices.Compact(ids)) != 26 {
+			t.Fatalf("rows = %v", ids)
+		}
+		if rows[0]["invoice_id"] != "101" || rows[0]["price_net"] != 10.0 {
+			t.Fatalf("row = %v", rows[0])
+		}
+		// One read at 10 a page, then one at 9.
+		if got := a.requests("/InvoicePos"); got != 3+3 {
+			t.Fatalf("asked the list %d times", got)
+		}
+	})
+	// The limit the kind's comment names: a row deleted before the page a
+	// live row was on moves that row onto a page already read, and the
+	// count, down one too, can't tell. The next read finds it.
+	t.Run("a delete mid-read can hide a live row from that read", func(t *testing.T) {
+		sevdeskSmallPages(t, 10)
+		a := positions(t)
+		a.before = func(path string, q url.Values) {
+			if q.Get("offset") == "10" {
+				a.lists[path] = slices.DeleteFunc(a.lists[path], func(row map[string]any) bool { return row["id"] == "25" })
+			}
+		}
+		rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "invoice_positions")
+		if ids := sevdeskIDs(rows); err != nil || len(ids) != 24 || slices.Contains(ids, "15") {
+			t.Fatalf("rows = %v, %v", ids, err)
+		}
+	})
+	t.Run("a list whose count its pages never reach fails", func(t *testing.T) {
+		sevdeskSmallPages(t, 10)
+		// sevdesk counts 13 tags but lists 12.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			var objects []string
+			for i := offset; i < min(offset+limit, 12); i++ {
+				objects = append(objects, fmt.Sprintf(`{"id":"%d"}`, i+1))
+			}
+			_, _ = fmt.Fprintf(w, `{"objects":[%s],"total":"13"}`, strings.Join(objects, ","))
+		}))
+		t.Cleanup(server.Close)
+		rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, server.URL), "tags")
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "sevdesk returned tags incompletely (12 of 13); Helix will read it again" {
+			t.Fatalf("err = %v", err)
+		}
+		if len(rows) != 12 {
+			t.Fatalf("wrote %d rows", len(rows))
+		}
+	})
+	t.Run("an official list without a count fails; an unpublished one is read to its last page", func(t *testing.T) {
+		sevdeskSmallPages(t, 10)
+		a := newSevdeskAccount(t)
+		for i := 1; i <= 15; i++ {
+			a.put("/AccountingType", sevdeskDoc("AccountingType", i, 1_700_000_000, 1_700_000_000,
+				map[string]any{"skr03": "3400", "skr04": "5400", "parent": sevdeskRef("1", "AccountingType")}))
+			a.put("/Part", sevdeskDoc("Part", i, 1_700_000_000, 1_700_000_000, nil))
+		}
+		a.uncounted["/AccountingType"], a.uncounted["/Part"] = true, true
+		k := sevdeskTestKind(t, a.serve())
+		rows, err := sevdeskSyncTable(t, k, "accounting_types")
+		if err != nil || len(rows) != 15 || rows[0]["parent_id"] != "1" || rows[0]["skr03"] != "3400" {
+			t.Fatalf("accounting_types: %v, %v", rows, err)
+		}
+		if _, err := sevdeskSyncTable(t, k, "parts"); err == nil || !strings.Contains(err.Error(), "no count") {
+			t.Fatalf("parts: %v", err)
+		}
+	})
+	t.Run("reads accounts in one answer", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		rows, err := sevdeskSyncTable(t, sevdeskTestKind(t, a.serve()), "accounts")
+		if err != nil || len(rows) != 1 || rows[0]["account_datev_id"] != 3400.0 || rows[0]["account_number"] != "3400" {
+			t.Fatalf("accounts = %v, %v", rows, err)
+		}
+	})
+	t.Run("rate limits wait, server errors retry twice, and neither names the token", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		a.limited = 3
+		k := sevdeskTestKind(t, a.serve())
+		if rows, err := sevdeskSyncTable(t, k, "tags"); err != nil || len(rows) != 1 {
+			t.Fatalf("after a rate limit: %v, %v", rows, err)
+		}
+		a.limited = maxRetries + 1
+		_, err := sevdeskSyncTable(t, k, "tags")
+		var refusedErr *RefusedError
+		var limit *RateLimitError
+		if !errors.As(err, &refusedErr) || !errors.As(err, &limit) ||
+			refusedErr.Message != "sevdesk is limiting requests; Helix will try again when it allows more" {
+			t.Fatalf("a lasting rate limit: %v", err)
+		}
+		a.limited = 0
+		a.failing = 2
+		if _, err := sevdeskSyncTable(t, k, "tags"); err != nil {
+			t.Fatalf("after two server errors: %v", err)
+		}
+		before := len(a.calls)
+		a.failing = 3
+		_, err = sevdeskSyncTable(t, k, "tags")
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "sevdesk failed to answer; Helix will retry" || len(a.calls)-before != 3 {
+			t.Fatalf("three server errors: %v after %d requests", err, len(a.calls)-before)
+		}
+		if strings.Contains(err.Error(), sevdeskTestToken) {
+			t.Fatal("the error names the token")
+		}
+	})
+	t.Run("a list that becomes unreadable fails its sync saying why", func(t *testing.T) {
+		a := newSevdeskAccount(t)
+		sevdeskEveryList(a)
+		a.status["/CheckAccountTransactionLog"] = http.StatusNotFound
+		a.status["/Contact"] = http.StatusForbidden
+		k := sevdeskTestKind(t, a.serve())
+		_, err := sevdeskSyncTable(t, k, "transaction_bookings")
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) ||
+			refusedErr.Message != "sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API" {
+			t.Fatalf("transaction_bookings: %v", err)
+		}
+		if _, err := sevdeskSyncTable(t, k, "contacts"); !errors.As(err, &refusedErr) ||
+			refusedErr.Message != "the sevdesk user this token belongs to may not read contacts; use an administrator's API token" {
+			t.Fatalf("contacts: %v", err)
+		}
+		a.status["/Part"] = http.StatusBadRequest
+		if _, err := sevdeskSyncTable(t, k, "parts"); err == nil || errors.As(err, &refusedErr) {
+			t.Fatalf("a query sevdesk refuses is ours to fix: %v", err)
+		}
+		if _, err := sevdeskSyncTable(t, k, "nothing"); err == nil {
+			t.Fatal("read a table sevdesk has none of")
+		}
+	})
+	t.Run("an unreachable sevdesk is refused without its address", func(t *testing.T) {
+		server := httptest.NewServer(http.NotFoundHandler())
+		server.Close()
+		_, err := sevdeskSyncTable(t, sevdeskTestKind(t, server.URL), "tags")
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "could not reach sevdesk; try again" || strings.Contains(err.Error(), server.URL) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("a malformed answer or row fails", func(t *testing.T) {
+		for body, want := range map[string]string{
+			`{"total":"0"}`:                          "has no objects",
+			`{"objects":[1],"total":"1"}`:            "not an object",
+			`{"objects":[{"id":"x"}],"total":"1"}`:   "is not an id",
+			`{"objects":[],"total":"many"}`:          "not a count",
+			`not json`:                               "decode sevdesk",
+			`{"objects":[{"name":"a"}],"total":"1"}`: "is not an id",
+		} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			k := sevdeskTestKind(t, server.URL)
+			_, err := sevdeskSyncTable(t, k, "tags")
+			server.Close()
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: %v", body, err)
+			}
+		}
+	})
+}

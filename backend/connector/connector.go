@@ -395,6 +395,8 @@ type Endpoints struct {
 	// Convex replaces every Convex deployment's URL in tests; empty sends
 	// each connector's requests to its own deployment.
 	Convex string
+	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
+	Sevdesk string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -421,6 +423,7 @@ func DefaultEndpoints() Endpoints {
 		MicrosoftLogin: "https://login.microsoftonline.com",
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
 		Fabric:         "https://api.fabric.microsoft.com/v1",
+		Sevdesk:        "https://my.sevdesk.de/api/v1",
 	}
 }
 
@@ -484,6 +487,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// 64 MiB or more.
 		&convexKind{origin: endpoints.Convex,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 5 * time.Minute, CheckRedirect: noRedirects}},
+		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}
