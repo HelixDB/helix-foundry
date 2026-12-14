@@ -812,6 +812,12 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		c := k.Convex
 		name, secret = "convex", strings.TrimSpace(c.GetApiKey())
 		settings = connector.ConvexSettings{URL: c.GetDeploymentUrl(), Tables: c.GetTables()}
+	case *foundryv1.ConnectorConfig_AmazonSeller:
+		a := k.AmazonSeller
+		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
+		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
+		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
+			HistoryStart: a.GetHistoryStart()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1081,6 +1087,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{Convex: &foundryv1.ConvexConnectorConfig{
 			DeploymentUrl: c.URL, Tables: c.Tables,
+		}}}, nil
+	case "amazon_seller":
+		var a connector.AmazonSellerSettings
+		if err := json.Unmarshal(settings, &a); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
 		}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
