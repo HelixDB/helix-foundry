@@ -378,3 +378,73 @@ func TestResolve(t *testing.T) {
 		}
 	})
 }
+
+// Whether a workspace's questions cost anything is read from its pricing, as
+// Resolve picks the setting: a local default of a kind priced free, an
+// owner's setting whose ask model is priced free (whatever the other tasks
+// cost), never Helix's Claude or a setting that prices the ask model, and not
+// without a provider. It opens no key and reads no plan.
+func TestAskFree(t *testing.T) {
+	ctx := context.Background()
+	localDefault := func(t *testing.T, def config.AIDefault) *Deployment {
+		t.Helper()
+		cfg := config.Defaults()
+		cfg.Host.Local, cfg.Foundry.AI.AllowPrivateHosts = true, true
+		cfg.Foundry.AI.Kinds = []string{"anthropic", "ollama", "openai_compatible"}
+		cfg.Foundry.AI.Default = def
+		d, err := NewDeployment(&cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	hosted, err := NewDeployment(hostedConfig("sk-ant-house-0123456789"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := localDefault(t, config.AIDefault{})
+	ollama := localDefault(t, config.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434", Models: models("qwen3:32b")})
+	compat := localDefault(t, config.AIDefault{Provider: "openai_compatible", BaseURL: "http://host.docker.internal:1234/v1", Models: models("qwen3-32b")})
+	saved := func(ask Price) *model.FoundryAIConfig {
+		s := compatible("https://models.example.com/v1")
+		s.Models.Ask.Price = ask
+		return savedConfig(t, nil, "cfg-1", "ws-1", "", s)
+	}
+	unreadable := &model.FoundryAIConfig{ID: "cfg-2", WorkspaceID: "ws-1", Kind: "anthropic", Settings: []byte(`{"v":99}`)}
+	for name, tc := range map[string]struct {
+		deployment *Deployment
+		config     *model.FoundryAIConfig
+		want       bool
+		err        error
+	}{
+		"Helix's Claude":                    {deployment: hosted},
+		"a local install with no provider":  {deployment: none},
+		"a local Ollama default":            {deployment: ollama, want: true},
+		"a local OpenAI-compatible default": {deployment: compat, want: true},
+		"an owner's ask model priced free":  {deployment: hosted, config: saved(PriceFree{}), want: true},
+		"an owner's ask model at rates":     {deployment: ollama, config: saved(PriceRates{Input: 270, Output: 850})},
+		"an owner's setting it can't read":  {deployment: hosted, config: unreadable, err: ErrSettingsUnreadable},
+	} {
+		configs := activeConfigs{}
+		if tc.config != nil {
+			configs["ws-1"] = tc.config
+		}
+		// No keyring and no plans: neither is read.
+		r := &Resolver{DB: configs, Deployment: tc.deployment}
+		got, err := r.AskFree(ctx, "ws-1")
+		if got != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("%s: AskFree() = %v, %v; want %v, %v", name, got, err, tc.want, tc.err)
+		}
+	}
+	failing := &Resolver{DB: failingConfigs{}, Deployment: hosted}
+	if got, err := failing.AskFree(ctx, "ws-1"); got || err == nil || errors.Is(err, ErrSettingsUnreadable) {
+		t.Fatalf("a failed read: AskFree() = %v, %v", got, err)
+	}
+}
+
+// failingConfigs fails every read of a workspace's setting.
+type failingConfigs struct{}
+
+func (failingConfigs) GetActiveFoundryAIConfig(context.Context, string) (*model.FoundryAIConfig, error) {
+	return nil, errors.New("connection reset")
+}

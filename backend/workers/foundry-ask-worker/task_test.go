@@ -149,6 +149,10 @@ type memStore struct {
 	appendErr error
 	// acquireErr fails every boost.
 	acquireErr error
+	// releaseErr fails giving a question's reservation back; releases counts
+	// the reservations given back.
+	releaseErr error
+	releases   int
 	events     []json.RawMessage
 	settled    []model.FoundryQuestionOutcome
 	acquired   []model.FoundryLoadBoost
@@ -379,6 +383,20 @@ func (s *memStore) AppendFoundryQuestionEvents(_ context.Context, _, workerID st
 	if s.appends == s.cancelAfter {
 		s.cancelled = true
 	}
+	return nil
+}
+
+func (s *memStore) ReleaseFoundryQuestionReservation(_ context.Context, _, workerID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.cancelled || workerID != "w1":
+		return foundrystore.ErrNotFound
+	case s.releaseErr != nil:
+		return s.releaseErr
+	}
+	s.releases++
+	s.log = append(s.log, "release")
 	return nil
 }
 
@@ -1478,6 +1496,25 @@ func withOwnKey(t *testing.T, h *harness) {
 	h.store.aiConfig = c
 }
 
+// withFreeModel makes the workspace's setting its owner's OpenAI-compatible
+// server, its ask model priced free and its drafts at rates, as an owner on
+// their own hardware saves it, and has the agent call that kind.
+func withFreeModel(t *testing.T, h *harness) {
+	t.Helper()
+	settings, err := json.Marshal(ai.Settings{
+		Provider: ai.Compatible{BaseURL: "https://models.example.com/v1", API: ai.CompatChatCompletions, MaxCallsInFlight: ai.DefaultCallsInFlight},
+		Models: ai.Roles{
+			Draft: ai.Model{Name: "llama-4", Price: ai.PriceRates{Input: 270, Output: 850}}, Ask: ai.Model{Name: "qwen3-32b", Price: ai.PriceFree{}},
+			Extract: ai.Model{Name: "qwen3-32b", Price: ai.PriceFree{}}, Verify: ai.Model{Name: "qwen3-32b", Price: ai.PriceFree{}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.aiConfig = &model.FoundryAIConfig{ID: "cfg-free", WorkspaceID: "ws-1", Kind: string(ai.KindCompatible), Settings: settings}
+	h.agent.info.Providers = append(h.agent.info.Providers, string(ai.KindCompatible))
+}
+
 // runLogged runs an attempt of q with every log line of it captured.
 func (h *harness) runLogged(t *testing.T, q *model.FoundryQuestion) ([]model.FoundryQuestionOutcome, string) {
 	t.Helper()
@@ -1579,6 +1616,96 @@ func TestModelKeys(t *testing.T) {
 		settled = h.run(t, question(1))
 		if len(settled) != 1 || settled[0].RetryAt == nil || !strings.Contains(settled[0].Error, "can't call this AI provider") || len(h.agent.calls()) != 0 {
 			t.Fatalf("settled %+v, %d calls", settled, len(h.agent.calls()))
+		}
+	})
+}
+
+// A question on a model priced free spends nothing, so it is charged nothing:
+// its attempt gives the cap the claim reserved back as it starts (a lease it
+// loses, or a cancel, then charges nothing), an attempt that began and
+// stopped before its result is charged no cap, and a stop at its limits names
+// no dollars. A priced model keeps its reservation and its cap.
+func TestFreeModels(t *testing.T) {
+	failing := func(events int) func(string, agentv1.Agent_AskServer) error {
+		return func(_ string, stream agentv1.Agent_AskServer) error {
+			for _, e := range askEvents[:events] {
+				if err := stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_EventJson{EventJson: e}}); err != nil {
+					return err
+				}
+			}
+			return status.Error(codes.Unavailable, "no")
+		}
+	}
+
+	t.Run("gives the reservation back before asking", func(t *testing.T) {
+		h := newHarness(t)
+		withFreeModel(t, h)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered || h.store.releases != 1 {
+			t.Fatalf("settled %+v, %d releases", settled, h.store.releases)
+		}
+		if len(h.store.log) == 0 || h.store.log[0] != "release" {
+			t.Fatalf("log %v: the reservation goes back before anything else", h.store.log)
+		}
+		priced := newHarness(t)
+		if settled := priced.run(t, question(1)); len(settled) != 1 || priced.store.releases != 0 {
+			t.Fatalf("priced: settled %+v, %d releases", settled, priced.store.releases)
+		}
+	})
+
+	t.Run("charges a stopped attempt nothing", func(t *testing.T) {
+		h := newHarness(t)
+		withFreeModel(t, h)
+		h.agent.ask = failing(2)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 0 || len(h.store.events) != 2 {
+			t.Fatalf("settled %+v, %d events", settled, len(h.store.events))
+		}
+		// Its last attempt fails it, still charged nothing.
+		h = newHarness(t)
+		withFreeModel(t, h)
+		h.agent.ask = failing(2)
+		settled = h.run(t, question(2))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].Spend.USDMicros != 0 {
+			t.Fatalf("last attempt: settled %+v", settled)
+		}
+		// A priced model's stopped attempt is still charged its cap.
+		priced := newHarness(t)
+		priced.agent.ask = failing(2)
+		if settled := priced.run(t, question(1)); len(settled) != 1 || settled[0].Spend.USDMicros != 500_000 {
+			t.Fatalf("priced: settled %+v", settled)
+		}
+	})
+
+	t.Run("names no dollars at its limits", func(t *testing.T) {
+		const free = `{"status":"budget_exhausted","queries":[],"usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0}}`
+		h := newHarness(t)
+		withFreeModel(t, h)
+		h.agent.ask = answer(free)
+		settled := h.run(t, question(1))
+		const want = "the question reached its limit of 20 steps or 240 seconds, or the model's context window, before an answer; ask something narrower"
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].Error != want || settled[0].Spend.USDMicros != 0 {
+			t.Fatalf("settled %+v", settled)
+		}
+	})
+
+	// A lease lost before the reservation went back stops the attempt before
+	// the agent is asked; a release that fails otherwise is logged, and the
+	// settle gives the reservation back.
+	t.Run("stops when giving the reservation back finds the lease gone", func(t *testing.T) {
+		h := newHarness(t)
+		withFreeModel(t, h)
+		h.store.cancelled = true
+		if settled := h.run(t, question(1)); len(settled) != 0 || len(h.agent.calls()) != 0 {
+			t.Fatalf("settled %+v, asked %d times", settled, len(h.agent.calls()))
+		}
+		h = newHarness(t)
+		withFreeModel(t, h)
+		h.store.releaseErr = errors.New("connection reset")
+		settled, logged := h.runLogged(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered ||
+			!strings.Contains(logged, "release a free question's reservation failed") {
+			t.Fatalf("settled %+v, logged %s", settled, logged)
 		}
 	})
 }

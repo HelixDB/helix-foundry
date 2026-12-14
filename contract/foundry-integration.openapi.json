@@ -1259,7 +1259,6 @@
           "status",
           "done",
           "attempts",
-          "usd_micros",
           "created_at"
         ],
         "properties": {
@@ -1288,7 +1287,7 @@
           },
           "error": {
             "type": "string",
-            "description": "Why it failed, or, while it is queued again, why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back). Absent while an attempt claimed from the queue runs."
+            "description": "Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or the month's budget). Absent while an attempt claimed from the queue runs."
           },
           "content_trust": {
             "type": "string"
@@ -1315,12 +1314,12 @@
           "usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. An attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd."
+            "description": "What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. Absent when nothing was charged, as on a model counted at no cost."
           },
           "earlier_attempts_usd_micros": {
             "type": "integer",
             "format": "int64",
-            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. An attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."
+            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."
           },
           "result": {
             "type": "object",
@@ -1500,8 +1499,7 @@
           "version",
           "status",
           "current",
-          "created_at",
-          "usd_micros"
+          "created_at"
         ],
         "properties": {
           "id": {
@@ -1532,7 +1530,8 @@
           },
           "usd_micros": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What its jobs spent on models, in millionths of a US dollar; absent when nothing was charged, as on a model counted at no cost."
           }
         },
         "additionalProperties": true
@@ -1729,7 +1728,6 @@
           "id",
           "kind",
           "status",
-          "usd_micros",
           "created_at"
         ],
         "properties": {
@@ -1752,7 +1750,8 @@
           },
           "usd_micros": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What it spent on models, in millionths of a US dollar; absent when nothing was charged, as on a model counted at no cost."
           },
           "created_at": {
             "type": "string"
@@ -1937,7 +1936,7 @@
           "budget": {
             "type": "object",
             "additionalProperties": true,
-            "description": "The credential's questions budget this month."
+            "description": "The credential's question limits this month: questions an hour, running at once, the steps and seconds one question may take, and, on a priced model, the month's budget in millionths of a US dollar. unmetered: true says its model is counted at no cost, and the money fields are absent."
           }
         },
         "additionalProperties": true

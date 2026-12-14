@@ -1,6 +1,7 @@
 // Package foundryaskworker answers questions asked of Foundry ontologies'
 // loads. It claims queued questions, reserving each one's cap against its
-// workspace's monthly questions budget, registers the ontology's tenant on
+// workspace's monthly questions budget (given back as an attempt starts on a
+// model priced free, which is charged nothing), registers the ontology's tenant on
 // the pod's read-only loopback proxy for the question, lifts the database's
 // rate limit for the question, and runs the ontology agent sidecar's Ask on
 // the workspace's AI setting: its events are stored as they come, then its
@@ -194,7 +195,8 @@ func (t *Task) Start(ctx context.Context) error {
 
 // Stop stops claiming and cancels the questions in flight, which go back to
 // the queue: an attempt the agent hadn't begun is given back, uncounted and
-// charged nothing; one that began is charged its cap and counted, so a
+// charged nothing; one that began is charged its cap (nothing on a model
+// priced free) and counted, so a
 // question on its last attempt fails. Then it closes the read-only proxy and
 // the agent's connection. The wait is the task's own, not bounded by ctx.
 func (t *Task) Stop(ctx context.Context) error {
@@ -351,8 +353,9 @@ func (t *Task) renewLease(ctx context.Context, lost func(), id string) (stop fun
 // good, or a retry after RetryBackoff. An attempt is given back only when
 // its worker was stopping, or the agent was too busy, before the agent began
 // (attempt.began): it did nothing and is charged nothing. Every other attempt
-// is counted, one that began and stopped before its result at its cap, so
-// max_attempts bounds how often a question is charged a cap, and what an
+// is counted, one that began and stopped before its result at its cap on a
+// priced model (at nothing on one priced free), so max_attempts bounds how
+// often a question is charged a cap, and what an
 // earlier attempt's events showed a grantee stays with the question
 // (runner.request reads q.Attempts).
 // The agent's internal error is Helix's bug: it is logged as an error, for
