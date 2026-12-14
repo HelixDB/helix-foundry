@@ -227,7 +227,10 @@ function Notices({ ai }: { ai: FoundryAi }) {
     // Where a self-hosted install names its default: a local build's .env,
     // a team install's chart (ai.provider).
     named = LOCAL
-      ? { what: "The AI provider .env names", fix: "fix .env and restart Foundry" }
+      ? {
+          what: "The AI provider .env names",
+          fix: "fix .env and restart Foundry",
+        }
       : {
           what: "The AI provider the install names",
           fix: "fix the install’s AI settings and restart it",

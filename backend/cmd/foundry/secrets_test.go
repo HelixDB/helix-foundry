@@ -245,11 +245,13 @@ func writeSecrets(t *testing.T) string {
 	return dir
 }
 
-// The compose file passes only the secrets directory and a DSN without a
-// password: every secret comes from the directory, the password into the
-// DSN.
+// The compose file passes the secrets directory, the store without its
+// secret key and a DSN without a password: every secret comes from the
+// directory, the password into the DSN.
 func TestSecretsDir(t *testing.T) {
 	t.Setenv("HELIX_DB_DSN", "helix@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true")
+	t.Setenv("HELIX_LOCAL__S3__ENDPOINT", "http://localhost:8333")
+	t.Setenv("HELIX_LOCAL__S3__ACCESS_KEY_ID", "foundry")
 	t.Setenv("HELIX_LOCAL__SECRETS_DIR", writeSecrets(t))
 	cfg, err := load("foundry.yaml")
 	if err != nil {

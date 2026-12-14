@@ -548,7 +548,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     expect(services.helix.image).toBe("helix-foundry/helix:local");
   });
 
-  it("passes the secrets directory, the API keys, the AI default, review advice, the question caps and the limits, nothing else", () => {
+  it("passes the secrets directory, the store, the API keys, the AI default, review advice, the question caps and the limits, nothing else", () => {
     const { services } = composed(SECRETS);
     const foundry = services.foundry;
     const environment = foundry.environment as Record<string, string>;
@@ -589,6 +589,8 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
       "HELIX_FOUNDRY__SYNC__MAX_TABLE_BYTES",
       "HELIX_FOUNDRY__SYNC__TIMEOUT",
       "HELIX_LOCAL__MCP_PORT",
+      "HELIX_LOCAL__S3__ACCESS_KEY_ID",
+      "HELIX_LOCAL__S3__ENDPOINT",
       "HELIX_LOCAL__SECRETS_DIR",
       "HELIX_LOCAL__SITE_ORIGIN",
       "OPENAI_API_KEY",
