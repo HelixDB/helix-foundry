@@ -556,6 +556,76 @@ test("connects HubSpot with a service key and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Meta Ads with a system user token, its ad accounts and a history start", async ({
+  page,
+}) => {
+  // Letters and digits, 32 or more (built here, never written whole).
+  const token = (word: string) =>
+    "meta" + word + "0".repeat(32 - word.length) + "WXYZ";
+  const key = token("e2eMetaAds");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=meta_ads");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Meta Ads" }),
+  ).toBeVisible();
+  const form = addData(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Users › System users");
+  await expect(guide).toContainText("ads_read");
+  await expect(form).toContainText("Meta serves only the last 37 months");
+  const keyField = form.getByLabel("System user access token");
+  await expect(keyField).toHaveAttribute("placeholder", "EAA…");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("too-short");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "enter a Meta system user access token",
+  );
+  await keyField.fill(token("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+  );
+  await keyField.fill(token("noaccount"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+  );
+  // Named accounts, and a start older than Meta serves, which warns.
+  await keyField.fill(key);
+  await form
+    .getByRole("textbox", { name: /^Ad accounts/ })
+    .fill("act_1234567890\n2345678901");
+  await form.getByLabel(/^History start/).fill("2022-06-01");
+  await test();
+  await expect(
+    form
+      .getByRole("group", { name: "Meta Ads objects this key can read" })
+      .locator(".table-selection > [role=listitem]"),
+  ).toHaveCount(10);
+  await expect(form.getByRole("list", { name: "Warnings" })).toContainText(
+    "Meta serves insights only from",
+  );
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Meta Ads" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("…WXYZ");
+  await expect(header(page)).toContainText(
+    "act_1234567890, act_2345678901 · from 2022-06-01",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(10);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
   page,
 }) => {

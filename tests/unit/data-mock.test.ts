@@ -160,6 +160,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:true",
+      "meta_ads:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -194,6 +195,7 @@ describe("connector kinds", () => {
       "powerbi:true",
       "hubspot:true",
       "convex:false",
+      "meta_ads:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1266,6 +1268,153 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key());
+  });
+
+  it("checks a Meta Ads token, its ad accounts and history start, and syncs every table on Free", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A token of the right shape (built here, never written whole).
+    const token = (word = "") =>
+      "metaTest" + word + "0".repeat(28 - word.length) + "4f2a";
+    for (const apiKey of ["", "short", token().replace("0", "-")])
+      expect(test({ metaAds: { apiKey } })).toEqual({
+        status: 400,
+        message: "enter a Meta system user access token",
+      });
+    expect(
+      test({ metaAds: { apiKey: token(), adAccountIds: ["acme"] } }),
+    ).toEqual({
+      status: 400,
+      message:
+        'an ad account id is act_ and its digits, or the digits alone: "acme" is neither',
+    });
+    for (const [historyStart, message] of [
+      ["2022-6-1", "the history start is a date, YYYY-MM-DD"],
+      ["2022-02-30", "the history start is a date, YYYY-MM-DD"],
+      ["2009-12-31", "the history start is a day from 2010-01-01 to today"],
+      ["2026-10-19", "the history start is a day from 2010-01-01 to today"],
+    ])
+      expect(test({ metaAds: { apiKey: token(), historyStart } })).toEqual({
+        status: 400,
+        message,
+      });
+    expect(test({ metaAds: { apiKey: token("bad") } }).message).toBe(
+      "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+    );
+    expect(test({ metaAds: { apiKey: token("noperm") } }).message).toBe(
+      "this access token lacks the ads_read permission; generate a new system user token with ads_read",
+    );
+    expect(test({ metaAds: { apiKey: token("noaccount") } }).message).toBe(
+      "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+    );
+    expect(
+      test({ metaAds: { apiKey: token(), adAccountIds: ["act_999"] } }).message,
+    ).toBe(
+      "the system user can't read ad account act_999; assign it the account with View performance or Full control in Business settings › Accounts › Ad accounts",
+    );
+
+    // Two years back by default, inside what Meta serves: no warning.
+    const fresh = tested({
+      metaAds: { apiKey: ` ${token()}\n`, adAccountIds: [] },
+    });
+    expect(fresh.config).toEqual({
+      metaAds: { apiKey: "", adAccountIds: [], historyStart: "2024-10-18" },
+    });
+    expect(fresh.discovery.warnings).toEqual([]);
+    expect(keys(fresh)).toEqual({
+      ad_accounts: "account_id",
+      campaigns: "campaign_id",
+      ad_sets: "ad_set_id",
+      ads: "ad_id",
+      ad_creatives: "creative_id",
+      ad_insights_daily: "ad_id+date",
+      ad_insights_age_gender_daily: "ad_id+date+age+gender",
+      ad_insights_country_daily: "ad_id+date+country",
+      ad_insights_placement_daily:
+        "ad_id+date+publisher_platform+platform_position",
+      ad_actions_daily: "ad_id+date+action_type",
+    });
+    expect(links(fresh, "ads")).toEqual([
+      "ad_set_id>ad_sets.ad_set_id",
+      "campaign_id>campaigns.campaign_id",
+      "creative_id>ad_creatives.creative_id",
+      "account_id>ad_accounts.account_id",
+    ]);
+    expect(links(fresh, "ad_insights_country_daily")).toEqual([
+      "ad_id>ads.ad_id",
+      "ad_set_id>ad_sets.ad_set_id",
+      "campaign_id>campaigns.campaign_id",
+      "account_id>ad_accounts.account_id",
+    ]);
+    // An older start warns of what Meta serves (37 months, to the first
+    // whole month), and a development tier app of its rate limit.
+    const old = tested({
+      metaAds: {
+        apiKey: token("devtier"),
+        adAccountIds: ["2345678901", " act_1234567890", "1234567890"],
+        historyStart: "2022-06-01",
+      },
+    });
+    expect(old.config).toEqual({
+      metaAds: {
+        apiKey: "",
+        adAccountIds: ["1234567890", "2345678901"],
+        historyStart: "2022-06-01",
+      },
+    });
+    expect(old.discovery.warnings).toEqual([
+      "Meta serves insights only from 2023-10-01 on, so Foundry never reads the days before it; each day Foundry reads stays once Meta no longer serves it",
+      "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; ask for standard access in the app's Marketing API settings",
+    ]);
+
+    // On every plan: Globex, on Free, syncs it too.
+    const key = token();
+    const c = create(
+      {
+        metaAds: {
+          apiKey: key,
+          adAccountIds: ["act_1234567890"],
+          historyStart: "2023-01-01",
+        },
+      },
+      "Meta Ads",
+      GLOBEX,
+    );
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({
+      metaAds: {
+        apiKey: "",
+        adAccountIds: ["1234567890"],
+        historyStart: "2023-01-01",
+      },
+    });
+    syncOf(c.id, GLOBEX);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name).sort()).toEqual(
+      Object.keys(keys(fresh)).sort(),
+    );
+    expect(
+      read.tables!.find((t) => t.name === "ad_insights_daily"),
+    ).toMatchObject({ rowCount: "18420", primaryKey: ["ad_id", "date"] });
+    expect(
+      read
+        .tables!.find((t) => t.name === "ad_actions_daily")!
+        .columns!.map((col) => col.name)
+        .slice(-4),
+    ).toEqual([
+      "value_1d_click",
+      "value_7d_click",
+      "value_28d_click",
+      "value_1d_view",
+    ]);
+    expect(
+      JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
+    ).not.toContain(key);
   });
 
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {

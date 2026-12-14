@@ -128,6 +128,7 @@ describe("kinds and roles", () => {
       "powerbi",
       "hubspot",
       "convex",
+      "meta_ads",
       "events",
       "sharepoint_server",
     ]);
@@ -164,6 +165,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("hubspot")).toBe(false);
     expect(isKnownKind("convex")).toBe(true);
     expect(isDatabase("convex")).toBe(false);
+    expect(isKnownKind("meta_ads")).toBe(true);
+    expect(isDatabase("meta_ads")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -2220,6 +2223,77 @@ describe("credential forms", () => {
       "convex.example.com:8443",
     );
     expect(convexHost("  ")).toBe("");
+  });
+
+  // Meta Ads' form sends its token trimmed, its ad account ids split, and a
+  // history start only when one is typed; it comes back without the token,
+  // its accounts as digits under protojson's metaAds.
+  it("round-trips a Meta Ads form through its config", () => {
+    expect(emptyForm("meta_ads")).toEqual({
+      kind: "meta_ads",
+      apiKey: "",
+      adAccountIds: "",
+      historyStart: "",
+    });
+    const form = {
+      ...emptyForm("meta_ads"),
+      apiKey: " metaToken\n",
+      adAccountIds: "act_1234567890\n 2345678901, ",
+      historyStart: " 2022-06-01 ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      metaAds: {
+        apiKey: "metaToken",
+        adAccountIds: ["act_1234567890", "2345678901"],
+        historyStart: "2022-06-01",
+      },
+    });
+    expect(toConfig(emptyForm("meta_ads"))).toEqual({
+      metaAds: { apiKey: "", adAccountIds: [] },
+    });
+    const stored = {
+      metaAds: {
+        apiKey: "",
+        adAccountIds: ["1234567890", "2345678901"],
+        historyStart: "2022-06-01",
+      },
+    };
+    expect(formFromConfig("meta_ads", stored)).toEqual({
+      ...emptyForm("meta_ads"),
+      adAccountIds: "1234567890\n2345678901",
+      historyStart: "2022-06-01",
+    });
+    expect(formFromConfig("meta_ads", { metaAds: {} })).toEqual(
+      emptyForm("meta_ads"),
+    );
+    expect(hasCredential(emptyForm("meta_ads"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("meta_ads"))).toBe("Meta Ads");
+    expect(suggestedName(form)).toBe("Meta Ads");
+    expect(
+      suggestedName({
+        ...form,
+        adAccountIds: " 1234567890 ",
+      } as ConnectionForm),
+    ).toBe("Meta Ads act_1234567890");
+    expect(
+      suggestedName({ ...form, adAccountIds: "act_42" } as ConnectionForm),
+    ).toBe("Meta Ads act_42");
+    expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
+      "act_1234567890, act_2345678901 · from 2022-06-01",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "meta_ads",
+          config: { metaAds: { adAccountIds: ["1", "2", "3"] } },
+        }),
+      ),
+    ).toBe("3 ad accounts");
+    expect(
+      sourceSummary(connector({ kind: "meta_ads", config: { metaAds: {} } })),
+    ).toBe("Every ad account");
+    expect(configKind(stored)).toBe("meta_ads");
   });
 
   // SAP HANA's form sends its endpoint, user and password, its schemas and

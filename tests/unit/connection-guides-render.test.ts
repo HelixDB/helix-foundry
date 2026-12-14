@@ -265,6 +265,25 @@ describe("SaaS guides", () => {
     expect(text(markup)).toContain(".convex.site");
   });
 
+  it("Meta Ads makes a system user's ads_read token that never expires, and says what Meta serves", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("meta_ads"));
+    expect(hrefs(markup)).toEqual([
+      "https://developers.facebook.com/docs/marketing-api/system-users/overview",
+      "https://business.facebook.com/settings/system-users",
+    ]);
+    for (const words of [
+      "Users › System users",
+      "View performance",
+      "Generate new token",
+      "Never",
+      "ads_read",
+      "37 months",
+      "last 30 days",
+    ])
+      expect(text(markup)).toContain(words);
+  });
+
   it("Granola offers a workspace key first, linking both keys' pages", async () => {
     const t = await load();
     const markup = t.guide(t.form("granola"));

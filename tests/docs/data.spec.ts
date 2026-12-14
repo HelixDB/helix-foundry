@@ -234,6 +234,7 @@ test("data: each connector's form", async ({ page }) => {
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
     "Power BI": "powerbi",
+    "Meta Ads": "meta_ads",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -244,6 +245,7 @@ test("data: each connector's form", async ({ page }) => {
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
     ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
+    ["Meta Ads", { "System user access token": "DocsExampleMetaToken" }],
     [
       "Atlassian",
       {
