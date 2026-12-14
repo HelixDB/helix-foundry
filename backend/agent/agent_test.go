@@ -1540,6 +1540,36 @@ func TestTheEstimateCountsTheTools(t *testing.T) {
 	assert.Empty(t, h.model.requests)
 }
 
+// A model at an owner's rates that charge input only still stops at the
+// cap: the input the next call sends counts whatever output costs.
+func TestTheCapHoldsAtInputOnlyRates(t *testing.T) {
+	inputOnly := llm.Pricer{Input: 2000}
+	bind := func(h *harness) {
+		h.runner.Models = func(ai.Resolved, *ai.Catalog, llm.Pick) (llm.Binding, error) {
+			return llm.Binding{Model: h.model, Pricer: inputOnly, MaxOutput: llm.EffortDefault.MaxOutput()}, nil
+		}
+	}
+	h := newHarness(t, say("never"))
+	bind(h)
+	turn := message("Go")
+	// Enough for the system prompt and the message, not for the tools too.
+	turn.MaxUSDMicros = inputOnly.Micros(llm.Usage{In: int64(len(system(ws))/4 + 200)})
+	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopBudget, a.Stop)
+	assert.Empty(t, h.model.requests)
+	// A cap the input fits in runs the call in its whole room: output is free.
+	h = newHarness(t, say("ok"))
+	bind(h)
+	turn = message("Go")
+	turn.MaxUSDMicros = 10_000_000
+	a, err = h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	require.Len(t, h.model.requests, 1)
+	assert.Equal(t, llm.EffortDefault.MaxOutput(), h.model.requests[0].MaxOutput)
+}
+
 func TestTextShowsAsItStreams(t *testing.T) {
 	h := newHarness(t, []llm.Chunk{
 		llm.TextDelta{Text: "Hel"}, llm.TextDelta{Text: "lo "}, llm.TextDelta{Text: "the"}, llm.TextDelta{Text: "re."},

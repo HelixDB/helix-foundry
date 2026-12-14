@@ -792,11 +792,14 @@ func (t *turnRun) loop(ctx context.Context) error {
 		spent := t.turn.Spend.USDMicros - t.turn.LostMicros + t.out.Spend.USDMicros
 		// A call may write what the turn can still pay for, up to its
 		// effort's room, so the cap holds every call whole: a high effort
-		// near the cap thinks less rather than not running. Below a default
-		// call's room the turn stops, as it always has.
+		// near the cap thinks less rather than not running. A call whose
+		// input alone the turn can't pay for, or below a default call's
+		// room, stops the turn, as it always has; whatever the output's
+		// price, so a model at an owner's rates that charge input only
+		// still stops at the cap.
+		left := t.turn.MaxUSDMicros - spent - t.pricer.Micros(llm.Usage{In: int64(in)})
 		room := t.maxOutput
-		if t.pricer.Output > 0 {
-			left := max(t.turn.MaxUSDMicros-spent-t.pricer.Micros(llm.Usage{In: int64(in)}), 0)
+		if left >= 0 && t.pricer.Output > 0 {
 			room = int(min(uint64(room), uint64(left)*1000/t.pricer.Output))
 		}
 		switch {
@@ -808,7 +811,7 @@ func (t *turnRun) loop(ctx context.Context) error {
 			return t.finish(ctx, StopSteps)
 		case t.outOfTime():
 			return t.finish(ctx, StopWallTime)
-		case room < min(t.maxOutput, llm.EffortDefault.MaxOutput()):
+		case left < 0 || room < min(t.maxOutput, llm.EffortDefault.MaxOutput()):
 			return t.finish(ctx, StopBudget)
 		}
 		answer, stop, dropped, streamed, err := t.call(ctx, messages, room)
