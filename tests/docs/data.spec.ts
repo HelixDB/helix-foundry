@@ -379,11 +379,16 @@ test("data: each connector's form", async ({ page }) => {
     await openPicker(page);
     await pickKind(page, kind);
     for (const [label, value] of Object.entries(fill)) {
-      // The label's name, alone or before a note the label holds
+      // By its label, or by its name where the label holds a note after it
       // (ClickHouse's Host says what to paste).
       const name = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       await addData(page)
-        .getByLabel(new RegExp(`^${name}(?:\\s|$)`))
+        .getByLabel(label, { exact: true })
+        .or(
+          addData(page).getByRole("textbox", {
+            name: new RegExp(`^${name}\\s`),
+          }),
+        )
         .fill(value);
     }
     await shot(page, "data", `${slug[kind] ?? kind.toLowerCase()}-form`);
