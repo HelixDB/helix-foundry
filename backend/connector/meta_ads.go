@@ -189,7 +189,6 @@ var metaAdsWindows = []string{"1d_click", "7d_click", "28d_click", "1d_view"}
 type metaAdsReport struct {
 	name       string
 	breakdowns []string
-	fields     []string
 	actions    bool
 }
 
