@@ -444,5 +444,10 @@ func (c *SnapshotCache) Forget(sources []Source, source string) {
 		return
 	}
 	d.bytes -= f.size
+	// An earlier forgotten copy's holders still read the path: the last of
+	// them to let go removes it (release).
+	if d.held[name] > 0 {
+		return
+	}
 	_ = os.Remove(filepath.Join(d.path, name)) // best-effort: a process starting counts what is left
 }

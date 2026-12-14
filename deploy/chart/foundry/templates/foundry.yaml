@@ -132,7 +132,7 @@ spec:
             # What one load or draft unpacks into /work, and what the
             # snapshot caches keep there between them: persistence.work holds
             # the 7 attempts at once times agentWork.maxJobBytes, plus
-            # agentWork.keepBytes.
+            # agentWork.keepBytes for each of the two caches.
             - { name: HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
             - { name: HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES, value: {{ .Values.agentWork.maxJobBytes | int64 | quote }} }
             - { name: HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES, value: {{ .Values.agentWork.keepBytes | int64 | quote }} }

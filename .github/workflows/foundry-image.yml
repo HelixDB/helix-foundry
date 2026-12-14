@@ -142,6 +142,7 @@ jobs:
             -e 'HELIX_DB_DSN=helix@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true' \
             -e HELIX_LOCAL__SECRETS_DIR=/secrets \
             -e HELIX_LOCAL__S3__ENDPOINT=http://storage:8333 \
+            -e HELIX_LOCAL__S3__ACCESS_KEY_ID=foundry \
             "$CI_IMAGE"
           for _ in $(seq 60); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' foundry)" = healthy ] && break

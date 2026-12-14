@@ -280,7 +280,7 @@ type CancelFoundryQuestionInput struct {
 type GetFoundryGenerationInput struct {
 	OntologyInput
 	GenerationID string `json:"generation_id" jsonschema:"The generation's id, as helix_foundry_get_ontology or a generate_ontology or revise_version action returned it."`
-	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way. A draft runs for a long time: check once when asked, and don't keep calling it until it ends."`
+	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way. A draft runs for a long time: check once when asked, and don't keep calling it until it ends. A revision (revise_version) runs for a minute or two: follow it until it ends."`
 	// Compact is for an outside agent's checks with wait. Founder is never offered it (the agent
 	// package takes it out of the schema and the call): it reads a generation's sources here.
 	// Neither description names the API sources it also leaves out: a host without them

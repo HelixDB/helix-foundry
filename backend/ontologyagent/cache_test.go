@@ -378,6 +378,48 @@ func TestSnapshotCacheSharing(t *testing.T) {
 		}
 	})
 
+	// Forgetting a fresh copy no call pins leaves the path to an earlier
+	// forgotten copy's holders, as eviction does.
+	t.Run("forgetting a fresh copy keeps a forgotten file for its holders", func(t *testing.T) {
+		c, _, tables := newCacheFixture(t, 1, 1<<20)
+		held, endHeld := use(t, c, tables)
+		failed, endFailed := use(t, c, tables)
+		c.Forget(failed, failed[0].ID)
+		endFailed()
+		fresh, endFresh := use(t, c, tables)
+		endFresh()
+		d := cacheDir0(c)
+		name := filepath.Base(fresh[0].Path)
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			f := d.files[name]
+			unpinned := f != nil && f.pins == 0
+			d.mu.Unlock()
+			if unpinned {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the fresh copy is still pinned")
+			}
+		}
+		c.Forget(fresh, fresh[0].ID)
+		if body, err := os.ReadFile(filepath.Join(c.WorkDir, held[0].Path)); err != nil || string(body) != cacheRows {
+			t.Fatalf("the holder's file after forgetting the fresh copy: %q, %v", body, err)
+		}
+		endHeld()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			held, bytes := len(d.held), d.bytes
+			d.mu.Unlock()
+			if len(cached(t, c)) == 0 && held == 0 && bytes == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cache %v, %d held, %d bytes; the last holder removes the file", cached(t, c), held, bytes)
+			}
+		}
+	})
+
 	// A forgotten file let go of while a fresh copy downloads is removed
 	// when that download fails: nothing counts it, so nothing else would.
 	t.Run("a forgotten file goes when its fresh download fails", func(t *testing.T) {

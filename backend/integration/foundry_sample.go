@@ -165,8 +165,8 @@ func (o AddSampleDataOperation) Execute(ctx context.Context, s *Service, identit
 	}
 	out.Next = "Follow the sync with " + toolFoundryGetSync + " (connector_id, sync_id, wait) until it succeeds. Then prepare generate_ontology on this ontology with " +
 		`{"sample": "acme", "connector_ids": ["` + out.ConnectorID + `"], "document_set_ids": ["` + out.DocumentSetID + `"]}: the ready-made draft, in seconds. ` +
-		"Follow it with " + toolFoundryGetGeneration + ", make its result_version_id current with set_current_version, load it with create_load and follow " + toolFoundryGetLoad +
-		", then ask one of " + toolFoundryGetContext + "'s example questions with " + toolFoundryAsk + "."
+		"Follow it with " + toolFoundryGetGeneration + " and make its result_version_id current with set_current_version. Load it with create_load: a load runs for minutes, " +
+		"so give its url and stop; once the user asks and " + toolFoundryGetLoad + " says it is ready, ask one of " + toolFoundryGetContext + "'s example questions with " + toolFoundryAsk + "."
 	// A document whose bytes another set already held stays there, so the sample's draft, which
 	// reads only its own set, leaves it out: say which, without moving what someone put there.
 	if elsewhere := slices.DeleteFunc(slices.Clone(out.Documents), func(d FoundryDocumentOutput) bool { return d.SetID == out.DocumentSetID }); len(elsewhere) > 0 {
