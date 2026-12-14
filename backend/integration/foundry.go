@@ -1209,7 +1209,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
 		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish. "+
-			"A queued question with an error is waiting to be retried, and error says why. "+
+			"A queued question with an error says why it waits: to be retried after an attempt stopped, or, starting waiting:, a workspace limit (questions running at once, or the month's budget). "+
 			"With include_outputs, also the rows each of its answer's visuals showed, as recorded when it was answered (visual_outputs): "+
 			"reading a visual's query again with "+toolFoundryReadGraph+" reads the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed.")
 		getQuestion.Meta = answerApp
