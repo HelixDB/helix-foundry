@@ -1492,7 +1492,7 @@ func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
 		assert.NotContains(t, tool.Description, "$", tool.Name)
 		assert.NotContains(t, tool.Description, "spends no more of the workspace's question budget", tool.Name)
 		if tool.Name != toolFoundryListQuestions {
-			assert.Contains(t, tool.Description, "on a priced model", tool.Name)
+			assert.Contains(t, strings.ToLower(tool.Description), "on a priced model", tool.Name)
 		}
 	}
 	assert.Equal(t, 3, seen)

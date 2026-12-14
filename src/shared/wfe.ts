@@ -3094,8 +3094,11 @@ export type FoundryQuestion = {
  * from loads'), and the caps every question runs under. Ask is refused once
  * what the month spent plus a question's cap passes the budget; a queued
  * question waits while running questions' reservations leave too little.
+ * `unmetered`: its questions run on a model priced free, charged nothing, so
+ * the money says nothing of what a question costs and the page names none.
  */
 export type QuestionBudget = {
+  unmetered?: boolean;
   // int64 millionths of a dollar, this calendar month (UTC).
   monthlyUsdMicros?: string;
   spentUsdMicros?: string;

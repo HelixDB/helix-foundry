@@ -592,6 +592,16 @@ export function aiModel(ws: string, role: FoundryAiRole): string | undefined {
   return active(ws)?.models[role].name ?? deploymentDefault()?.models[role];
 }
 
+/**
+ * Whether the workspace's questions run on a model priced free, as the
+ * WFE's AskFree reads it: its own setting's ask model, else the default
+ * (Ollama's is free); false without a provider.
+ */
+export function aiAskFree(ws: string): boolean {
+  const c = active(ws);
+  return c ? !!c.models.ask.free : deploymentDefault()?.kind === "FOUNDRY_AI_KIND_OLLAMA";
+}
+
 /** The provider in force as failure copy names it: "Claude" for the house. */
 export function aiLabel(ws: string): string {
   const c = active(ws);

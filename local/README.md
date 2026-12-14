@@ -73,6 +73,8 @@ Foundry runs in Docker, so a server on this computer is `host.docker.internal`, 
 
 Each read of the graph a question makes may run 30 s and read 100,000 matches into memory, and each of its Helix requests ends at 30 s; the whole question has 299 s, the most the ontology agent allows. That answers reads over a month of one type's rows (50,000 orders of a 300,000-order load took 6 to 8 s a read), where the hosted caps, the agent's own 5 s and 20,000, stop them. Higher caps don't answer everything: a read's time grows with every row of its type, not only the month's, so a larger load reaches them again, and no read counts the entities linked more than once (how many customers ordered twice, say), whatever the caps. A `helix_query` read, which the agent writes in Helix's own query language, runs inside Helix and only the Helix timeout and the question's time bound it.
 
+On Ollama or an OpenAI-compatible server, whose models count no cost, a question costs nothing: none is charged, so the month's question budget never fills, and Ask and the MCP name no dollars (`list_questions` says `unmetered`). Questions are still bounded by their counts: 30 asked an hour and 2 running at once, a question over that waiting with an error that says which. A model priced in Settings › AI models (Claude, OpenAI and the other keyed kinds) is charged as hosted is, against the month's budget.
+
 A read stopped at a cap fails its step, which says which cap and its value, and the agent then reads narrower or answers that it can't:
 
 | The step says                                                                                                | Its setting                                                          |

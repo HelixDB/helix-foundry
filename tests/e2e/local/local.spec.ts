@@ -54,6 +54,7 @@ const configure = (config: {
   ontologyQuestions?: boolean;
   loadStepMs?: number;
   askStepMs?: number;
+  askOutcome?: "budget_exhausted";
   agentStepMs?: number;
   // false: Founder is off (foundry.agent.enabled).
   agentEnabled?: boolean;
@@ -1129,6 +1130,39 @@ test("asks again once a provider is chosen after a refusal, and the gate goes", 
     page.getByRole("article", { name: "Question: And what do they pay?" }),
   ).toBeVisible();
   await expect(gate).toHaveCount(0);
+});
+
+// On the install's Ollama a question costs nothing: a stop at its limits
+// names its steps and time, never dollars.
+test("names no dollars for a question on a model counted at no cost", async ({
+  page,
+}) => {
+  await configure({
+    aiDefaultKind: "ollama",
+    loadStepMs: 200,
+    askStepMs: 100,
+    askOutcome: "budget_exhausted",
+    agentEnabled: false,
+  });
+  await uploadAndLoadContract(page);
+  await page.goto("/ask/ont_acme_contracts");
+  const form = page.getByRole("form", { name: "Ask a question" });
+  await form
+    .getByRole("textbox", { name: /^Question/ })
+    .fill("Who signed the services agreement?");
+  await form.getByRole("button", { name: "Ask", exact: true }).click();
+  const stopped = page
+    .getByRole("alert")
+    .filter({ hasText: "Stopped at this question’s limit" });
+  await expect(stopped).toContainText(
+    "It used what a question may (20 steps or 4 minutes) before it could answer. Ask something narrower.",
+    { timeout: 15_000 },
+  );
+  await expect(
+    page.getByRole("article", {
+      name: "Question: Who signed the services agreement?",
+    }),
+  ).not.toContainText("$");
 });
 
 test("says so when the API refuses the site's token", async ({ page }) => {

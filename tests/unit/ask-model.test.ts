@@ -2160,6 +2160,49 @@ describe("questions and threads", () => {
       kind: "waiting",
     });
     expect(questionView(q({}), budget(0))).toEqual({ kind: "queued" });
+    // An unmetered budget is charged nothing, so its money never holds one.
+    expect(budgetFull({ ...budget(29_600_000), unmetered: true })).toBe(false);
+    expect(
+      questionView(q({}), { ...budget(29_600_000), unmetered: true }),
+    ).toEqual({ kind: "queued" });
+    // A limit that holds it back says which, in the backend's words without
+    // their prefix, whatever the budget reads.
+    for (const b of [
+      budget(0),
+      budget(29_600_000),
+      { ...budget(0), unmetered: true },
+    ])
+      expect(
+        questionView(
+          q({
+            error:
+              "waiting: 2 of the workspace's questions are running, the most at once",
+          }),
+          b,
+        ),
+      ).toEqual({
+        kind: "held",
+        error: "2 of the workspace's questions are running, the most at once.",
+      });
+    expect(
+      questionView(
+        q({
+          error:
+            "waiting: this month's question budget can't hold it until running questions settle",
+        }),
+      ),
+    ).toEqual({
+      kind: "held",
+      error:
+        "This month's question budget can't hold it until running questions settle.",
+    });
+    // An attempt given back before the agent began says why too.
+    expect(
+      questionView(q({ error: "the ontology agent is busy; Helix will retry" })),
+    ).toEqual({
+      kind: "held",
+      error: "The ontology agent is busy; Helix will retry.",
+    });
     // A queued question with attempts is waiting to be retried, and says why.
     expect(
       questionView(
