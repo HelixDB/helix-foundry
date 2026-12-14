@@ -936,6 +936,29 @@ export const papiRoutes = [
     method: "DELETE",
     path: "/v1/workspaces/{workspaceId}/foundry/slack/links/{slackUserId}",
   },
+  // Each member's own Slack sign-in for Founder's search (Founder in Slack,
+  // /slack/connected): read, started, finished once Slack returns to the
+  // site, and removed, every member for themselves.
+  {
+    area: "slack",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search",
+  },
+  {
+    area: "slack",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search:start",
+  },
+  {
+    area: "slack",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search:finish",
+  },
+  {
+    area: "slack",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/foundry/slack/user-search",
+  },
   // A local install's Slack, through Helix's relay: its owner links it to
   // Helix (start, then complete with what Helix handed back), turns
   // approving changes from Slack on or off, unlinks it, and allows Slack

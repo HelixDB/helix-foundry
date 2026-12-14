@@ -3,7 +3,8 @@
 # from this file; slack/manifest_test.go keeps its scopes and events equal to
 # what the bot needs with dev's flags (slack.Required with foundry.slack.feed
 # and foundry.slack.follow on): the channel history the data connector and
-# unmentioned follow-ups read.
+# unmentioned follow-ups read. foundry.slack.user_search is off, so it asks
+# for no user scopes.
 display_information:
   name: Founder (dev)
   description: Ask your Foundry ontologies and act on them from Slack.
@@ -31,6 +32,8 @@ oauth_config:
   redirect_urls:
     - https://dev.foundry.helix-db.com/slack/installed
     - https://local.foundry.helix-db.com:3000/slack/installed
+    - https://dev.foundry.helix-db.com/slack/connected
+    - https://local.foundry.helix-db.com:3000/slack/connected
   scopes:
     bot:
       - app_mentions:read

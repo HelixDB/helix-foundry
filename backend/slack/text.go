@@ -11,9 +11,9 @@ import (
 )
 
 // Mrkdwn is text safe to send Slack as mrkdwn: every &, < and > escaped but
-// in the links it makes, which go only to Foundry's site; every other URL,
-// and anything that reads as a domain, in inline code; every code span
-// closed. Site.Text makes it from any string; Bold, Italic, Join,
+// in the links it makes, which go only to Foundry's site and to Slack
+// message permalinks (ParsePermalink); every other URL, and anything that
+// reads as a domain, in inline code; every code span closed. Site.Text makes it from any string; Bold, Italic, Join,
 // UserMention and ChannelMention compose it. Its zero value is empty text.
 type Mrkdwn struct{ s string }
 
@@ -158,9 +158,11 @@ const maxLink = 1000
 // mrkdwn. It keeps the code spans it holds (a closed `span` on one line, a
 // closed ```block```) and escapes their insides; an unclosed backtick
 // becomes an apostrophe. Outside code, a word is escaped, unless it is a URL
-// on the site, which becomes a link, or another URL, or holds anything that
-// reads as a domain (an email address, "example.com/path") or holds "://",
-// which goes in inline code so Slack never links it.
+// on the site, or a Slack message's permalink exactly as ParsePermalink
+// writes one (Founder cites what it searched in Slack), which becomes a
+// link, or another URL, or holds anything that reads as a domain (an email
+// address, "example.com/path") or holds "://", which goes in inline code so
+// Slack never links it.
 func (s Site) Text(raw string) Mrkdwn {
 	var b strings.Builder
 	for _, seg := range segments(raw) {
@@ -200,6 +202,8 @@ func (s Site) word(b *strings.Builder, word string) {
 	case strings.Contains(core, "://"):
 		if u, err := url.Parse(core); err == nil && schemeRE.MatchString(core) && len(core) <= maxLink && s.owns(u) {
 			b.WriteString(s.Link(Link{u: u.String()}, core).s)
+		} else if permalink, ok := ParsePermalink(core); ok && permalink == core {
+			b.WriteString("<" + escape(core) + "|" + escape(core) + ">")
 		} else {
 			appendPiece(b, "`"+escape(core)+"`")
 		}

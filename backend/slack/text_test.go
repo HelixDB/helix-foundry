@@ -51,8 +51,8 @@ func TestSitePageAndLink(t *testing.T) {
 	}
 }
 
-// Text, word by word: escaped, the site's URLs linked, every other URL and
-// domain in code, code spans kept and closed.
+// Text, word by word: escaped, the site's URLs and Slack permalinks linked,
+// every other URL and domain in code, code spans kept and closed.
 func TestText(t *testing.T) {
 	s := site(t)
 	for in, want := range map[string]string{
@@ -91,6 +91,21 @@ func TestText(t *testing.T) {
 		"`a`b.com":                                       "`a` `b.com`",
 		"tabs\tand\nnewlines  kept":                      "tabs\tand\nnewlines  kept",
 		"*example.com*":                                  "*`example.com`*",
+		// A Slack message's permalink, exactly as ParsePermalink writes one,
+		// is a link; anything near it stays in code.
+		"see https://acme.slack.com/archives/C0SALES01/p1765000000000100.":       "see <https://acme.slack.com/archives/C0SALES01/p1765000000000100|https://acme.slack.com/archives/C0SALES01/p1765000000000100>.",
+		"https://acme.enterprise.slack.com/archives/D0ADA0001/p1":                "<https://acme.enterprise.slack.com/archives/D0ADA0001/p1|https://acme.enterprise.slack.com/archives/D0ADA0001/p1>",
+		"https://acme.slack.com/archives/C0SALES01/p1?thread_ts=1&cid=C0SALES01": "`https://acme.slack.com/archives/C0SALES01/p1?thread_ts=1&amp;cid=C0SALES01`",
+		"https://ACME.slack.com/archives/C0SALES01/p1":                           "`https://ACME.slack.com/archives/C0SALES01/p1`",
+		"http://acme.slack.com/archives/C0SALES01/p1":                            "`http://acme.slack.com/archives/C0SALES01/p1`",
+		"https://acme.slack.com.evil.com/archives/C0SALES01/p1":                  "`https://acme.slack.com.evil.com/archives/C0SALES01/p1`",
+		"https://evil.com@acme.slack.com/archives/C0SALES01/p1":                  "`https://evil.com@acme.slack.com/archives/C0SALES01/p1`",
+		"https://acme.slack.com:443/archives/C0SALES01/p1":                       "`https://acme.slack.com:443/archives/C0SALES01/p1`",
+		"https://acme.slack.com/archives/C0SALES01/p1/../../x":                   "`https://acme.slack.com/archives/C0SALES01/p1/../../x`",
+		"https://acme.slack.com/archives/C0SALES01/p1#x":                         "`https://acme.slack.com/archives/C0SALES01/p1#x`",
+		"https://a.b.slack.com/archives/C0SALES01/p1":                            "`https://a.b.slack.com/archives/C0SALES01/p1`",
+		"https://acme.slack.com/archives/X0SALES01/p1":                           "`https://acme.slack.com/archives/X0SALES01/p1`",
+		"https://acme.slack.com/archives/C0SALES01%2Fp1":                         "`https://acme.slack.com/archives/C0SALES01%2Fp1`",
 	} {
 		got := s.Text(in)
 		require.Equal(t, want, got.String(), "%q", in)
@@ -121,7 +136,7 @@ var (
 )
 
 // check fails unless out is safe mrkdwn, read the way Slack reads it: no
-// special mention, every link to the site, every entity one of the three,
+// special mention, every link to the site or a Slack permalink, every entity one of the three,
 // every code span closed (inline on one line), and nothing outside code
 // that reads as a URL or a domain.
 func check(t testing.TB, out string) {
@@ -158,7 +173,9 @@ func check(t testing.TB, out string) {
 			end := strings.IndexByte(rest, '>')
 			require.Greater(t, end, 0, out)
 			target, _, _ := strings.Cut(rest[1:end], "|")
-			if !strings.HasPrefix(target, "@") {
+			// A link goes to the site, or to a Slack message's permalink
+			// exactly as ParsePermalink writes it.
+			if permalink, ok := slack.ParsePermalink(target); !strings.HasPrefix(target, "@") && (!ok || permalink != target) {
 				u, err := url.Parse(strings.ReplaceAll(target, "&amp;", "&"))
 				require.NoError(t, err, out)
 				require.Equal(t, "https", u.Scheme, out)

@@ -94,6 +94,9 @@ func (t *turnRun) system() string {
 	if t.automation != nil {
 		out += "\n\n" + automationPrompt(t.automation)
 	}
+	if t.slackSearch != nil {
+		out += "\n\n" + slackSearchPrompt
+	}
 	return out
 }
 

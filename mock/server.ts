@@ -70,6 +70,8 @@ import { handleWorkos } from "./workos";
 // automationSuggestionsAi, slackAvailable, slackInstallAllowed,
 // slackTeamTaken, slackEmailMismatch, slackFeedOff, slackScopesOld,
 // slackInstallerMember, slackEventsLimited, slackBackfillMs, slackLossyDays,
+// slackUserSearch, slackSearchApi, slackSearchScopes, slackSearchRevoked,
+// slackConnectUser,
 // relayAvailable, relayLinked, relayOnline, relayLinkOutcome,
 // partnerAppsAvailable, partnerAppInstalled, companyResearchMs,
 // companyResearchOutcome }.

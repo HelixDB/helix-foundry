@@ -48,12 +48,15 @@ var slackScopes, _ = slack.Required(false, false)
 // slackStore keeps the Slack rows the API reads and writes.
 type slackStore struct {
 	foundrystore.Unimplemented
-	mu          sync.Mutex
-	installs    []*model.SlackInstall
-	tokens      map[string]model.SlackSealedToken
-	states      map[string]*slackState
-	linkTokens  map[string]*slackLinkToken
-	links       []*model.SlackLink
+	mu         sync.Mutex
+	installs   []*model.SlackInstall
+	tokens     map[string]model.SlackSealedToken
+	states     map[string]*slackState
+	linkTokens map[string]*slackLinkToken
+	links      []*model.SlackLink
+	// userTokens are members' sign-ins for search, by install and Slack
+	// user (slack_user_search_test.go).
+	userTokens  map[string]*model.SlackUserToken
 	intake      []*model.SlackIntake
 	uninstalls  []string
 	uninstalled model.SlackUninstallOutcome
@@ -79,6 +82,7 @@ type slackLinkToken struct {
 
 func newSlackStore() *slackStore {
 	return &slackStore{tokens: map[string]model.SlackSealedToken{}, states: map[string]*slackState{}, linkTokens: map[string]*slackLinkToken{},
+		userTokens:  map[string]*model.SlackUserToken{},
 		uninstalled: model.SlackUninstallDone, revoked: map[string]bool{}, conns: &connectorStore{rows: map[string]*model.Connector{}},
 		feed: newSlackFeedFake()}
 }
@@ -201,13 +205,13 @@ func (s *slackStore) UninstallFoundrySlackTeam(_ context.Context, team, intakeID
 
 func (s *slackStore) CreateFoundrySlackInstallState(_ context.Context, ws, userID, hash, returnPath string, ttl time.Duration) error {
 	s.states[hash] = &slackState{SlackInstallState: model.SlackInstallState{StateHash: hash, WorkspaceID: ws, UserID: userID,
-		ReturnPath: returnPath, ExpiresAt: time.Now().Add(ttl)}, ttl: ttl}
+		Purpose: model.SlackStateInstall, ReturnPath: returnPath, ExpiresAt: time.Now().Add(ttl)}, ttl: ttl}
 	return nil
 }
 
-func (s *slackStore) SpendFoundrySlackInstallState(_ context.Context, hash, userID string) (*model.SlackInstallState, error) {
+func (s *slackStore) SpendFoundrySlackInstallState(_ context.Context, hash, userID string, purpose model.SlackStatePurpose) (*model.SlackInstallState, error) {
 	st, ok := s.states[hash]
-	if !ok || st.used || st.UserID != userID || time.Now().After(st.ExpiresAt) {
+	if !ok || st.used || st.UserID != userID || st.Purpose != purpose || time.Now().After(st.ExpiresAt) {
 		return nil, foundrystore.ErrNotFound
 	}
 	st.used = true
@@ -270,6 +274,7 @@ func (s *slackStore) DeleteFoundrySlackLink(_ context.Context, installID, slackU
 	for i, l := range s.links {
 		if l.InstallID == installID && l.SlackUserID == slackUserID {
 			s.links = append(s.links[:i], s.links[i+1:]...)
+			delete(s.userTokens, installID+"/"+slackUserID)
 			return nil
 		}
 	}
@@ -604,7 +609,7 @@ func TestReceiveSlackEvents(t *testing.T) {
 	t.Run("takes nothing it doesn't act on", func(t *testing.T) {
 		f := newSlackFixture(t)
 		f.db.install(t, f.keys, model.SlackPerPerson{})
-		for _, name := range []string{"dm_bot_message.json", "dm_edit.json", "member_joined.json", "tokens_revoked_user.json"} {
+		for _, name := range []string{"dm_bot_message.json", "dm_edit.json", "member_joined.json"} {
 			resp := receive(t, f, fixture(t, "events/"+name))
 			assert.EqualValues(t, http.StatusOK, resp.GetHttpStatus(), name)
 		}

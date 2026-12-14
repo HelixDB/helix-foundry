@@ -7236,6 +7236,145 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/slack/user-search": {
+      "get": {
+        "summary": "A member's own Slack account for Founder's search\n(foundry.slack.user_search, hosted only): each member signs in to the\nworkspace's install with user scopes only, and Founder then searches\nSlack live as them, in their own threads, keeping no message text. Every\nmember calls these for themselves. Where foundry.slack.user_search is off\nStart and Finish are FAILED_PRECONDITION FOUNDRY_SLACK_USER_SEARCH_DISABLED;\nGet and Delete still answer, so a sign-in kept from before can be seen\nand removed.",
+        "description": "The caller's sign-in, and whether the workspace offers one.",
+        "operationId": "FoundryService_GetFoundrySlackUserSearch",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundrySlackUserSearchResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "delete": {
+        "summary": "Removes the caller's sign-in: Helix asks Slack to revoke its token, then\ndeletes it whatever Slack says, keeping the caller's link. NOT_FOUND\nwithout one.",
+        "operationId": "FoundryService_DeleteFoundrySlackUserSearch",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundrySlackUserSearchResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/slack/user-search:finish": {
+      "post": {
+        "summary": "Finishes the caller's sign-in with what Slack returned to the site: the\nstate must be the caller's, of this workspace, unexpired and unspent\n(FOUNDRY_SLACK_CONNECT_EXPIRED). Slack's error in place of a code spends\nthe state and is FOUNDRY_SLACK_CANCELLED. The sign-in proves who the\ncaller is in Slack: with no link it links that Slack user to them.\nFAILED_PRECONDITION, besides Start's: FOUNDRY_SLACK_REFUSED (Slack\nrefused the code), FOUNDRY_SLACK_CONNECT_TEAM (another Slack workspace\nthan the installed one), FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER (a guest, or\nsomeone of another organisation), FOUNDRY_SLACK_SCOPES (no kind of\nconversation granted), FOUNDRY_SLACK_USER_TAKEN (the Slack user is\nlinked to someone else), FOUNDRY_SLACK_LINKED_ELSEWHERE (the caller is\nlinked to another Slack user). A refused sign-in's token is revoked.",
+        "operationId": "FoundryService_FinishFoundrySlackUserSearch",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundrySlackUserSearchResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceFinishFoundrySlackUserSearchBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/slack/user-search:start": {
+      "post": {
+        "summary": "Starts the caller's sign-in: Slack's page asking for the user scopes\nsearch needs, in the installed Slack workspace, whose state is bound to\nthe caller and the workspace for ten minutes, once, and returns to the\nsite's /slack/connected. Signing in again replaces the earlier sign-in.\nFAILED_PRECONDITION: FOUNDRY_SLACK_USER_SEARCH_DISABLED,\nFOUNDRY_SLACK_APP_NOT_INSTALLED (the workspace has no install of its\nown), FOUNDRY_AGENT_DISABLED (Founder is off).",
+        "operationId": "FoundryService_StartFoundrySlackUserSearch",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1StartFoundrySlackUserSearchResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceStartFoundrySlackUserSearchBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/slack:disconnect": {
       "post": {
         "summary": "Disconnects the workspace's install, for an owner or admin: the app is\nremoved from the Slack workspace (Helix tries again shortly when Slack\ncan't be reached), and its links, and what Slack sent, are deleted.",
@@ -7890,6 +8029,20 @@
         }
       }
     },
+    "FoundryServiceFinishFoundrySlackUserSearchBody": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      }
+    },
     "FoundryServiceFinishFoundryWorkflowRunBody": {
       "type": "object",
       "properties": {
@@ -8154,6 +8307,13 @@
         "readOnly": {
           "type": "boolean",
           "description": "The turn only reads and asks, whatever its person may do: a standalone\ninstall's Slack users the owner allowed read-only, and the owner's own\nwhile approving from Slack is off. It only narrows the turn, so any\ncaller may set it."
+        },
+        "slackUserId": {
+          "type": "string",
+          "description": "Who in Slack wrote a Slack turn's message (surface SLACK only; a Slack\nuser id), and whether only they read the turn: a direct message with the\napp, never a channel thread. Founder searches Slack in such a turn only\nwith that Slack user's own token, and only while their full link names\nthe caller, so it reaches nothing but the caller's own and any caller may\nset it."
+        },
+        "slackPrivate": {
+          "type": "boolean"
         }
       },
       "description": "SendFoundryAgentMessageRequest queues a person's message in their thread,\nor in a new one when thread_id is empty, or their answers to the\nquestions their thread's newest turn asked them. The same client_token\nreturns the turn it queued. A message on Foundry's site (surface\nUNSPECIFIED) sent while the thread has a live turn, an action running or\nmessages waiting is held: it waits, editable (EditFoundryAgentTurn) and\ncancellable, and the oldest held turn is queued once the thread is free;\nat most 5 wait in a thread (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUEUE_FULL). Answers, and a Slack message, sent to such a\nthread are FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY). The\nuser's hourly messages and answers are RESOURCE_EXHAUSTED; the month's\nbudget FAILED_PRECONDITION, held messages included."
@@ -8289,6 +8449,9 @@
           "description": "The site path to return to once the install is finished:\n/settings/slack (empty), /data?add=slack or /data/connections/{id}."
         }
       }
+    },
+    "FoundryServiceStartFoundrySlackUserSearchBody": {
+      "type": "object"
     },
     "FoundryServiceStartFoundryWorkflowRunBody": {
       "type": "object",
@@ -14455,6 +14618,18 @@
       "default": "FOUNDRY_SLACK_BOT_SCOPE_UNSPECIFIED",
       "description": "FoundrySlackBotScope is what an install's shared bot reads. Either way it\nonly reads and asks, and proposes what owners and admins run.\n\n - FOUNDRY_SLACK_BOT_SCOPE_WORKSPACE: Everything in the workspace an unrestricted member reads: every\nontology, its current load and documents. A new bot's scope.\n - FOUNDRY_SLACK_BOT_SCOPE_SOURCES: Only the sources Settings › Access grants its credential."
     },
+    "v1FoundrySlackConversationType": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED",
+        "FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL",
+        "FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL",
+        "FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM",
+        "FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE"
+      ],
+      "default": "FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED",
+      "description": "FoundrySlackConversationType is a kind of Slack conversation a member's\nsign-in lets Founder search: with search.messages, all of them behind\nsearch:read; with Real-time Search, each behind the user scope named.\n\n - FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL: Public channels (search:read.public).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL: Private channels they are in (search:read.private).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM: Group direct messages they are in (search:read.mpim).\n - FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE: Their direct messages (search:read.im)."
+    },
     "v1FoundrySlackIdentityMode": {
       "type": "string",
       "enum": [
@@ -14592,6 +14767,54 @@
         "returnTo": {
           "type": "string",
           "description": "FinishFoundrySlackInstall's, for an install a linked standalone install\nstarted: its own Settings › Slack, an http://localhost or 127.0.0.1\norigin, which the site sends the browser to instead."
+        }
+      }
+    },
+    "v1FoundrySlackUserSearch": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean",
+          "description": "The workspace offers a sign-in now: foundry.slack.user_search is on,\nFounder is, and the workspace has an install of its own."
+        },
+        "connected": {
+          "type": "boolean",
+          "description": "The caller has signed in; the rest is unset while not."
+        },
+        "slackUserId": {
+          "type": "string",
+          "description": "The Slack user they signed in as, and their name in Slack (empty when\nSlack can't say just now)."
+        },
+        "slackName": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The user scopes Slack granted, which may be fewer than asked."
+        },
+        "conversationTypes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/v1FoundrySlackConversationType"
+          },
+          "description": "The kinds of conversation those scopes let Founder search with the\ndeployment's search method: none while search is off, or when they are\nanother method's (the member connects again)."
+        },
+        "connectedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When they last signed in."
+        }
+      },
+      "description": "FoundrySlackUserSearch is a member's own Slack sign-in, which Founder\nsearches Slack with as them, live, in their own threads (on the web, and\nin Slack only in direct messages and its agent view), keeping no message\ntext."
+    },
+    "v1FoundrySlackUserSearchResponse": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "$ref": "#/definitions/v1FoundrySlackUserSearch"
         }
       }
     },
@@ -17374,6 +17597,15 @@
         "authorizeUrl": {
           "type": "string",
           "description": "Slack's page that asks to add the app; it returns to the site's\n/slack/installed with a code and the state."
+        }
+      }
+    },
+    "v1StartFoundrySlackUserSearchResponse": {
+      "type": "object",
+      "properties": {
+        "authorizeUrl": {
+          "type": "string",
+          "description": "Slack's page that asks the caller to sign in; it returns to the site's\n/slack/connected with a code and the state."
         }
       }
     },

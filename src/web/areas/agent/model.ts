@@ -22,6 +22,7 @@ import type {
   AgentStopReason,
   AgentHelperRuntime,
   AgentRuntime,
+  AgentSlackSearchSummary,
   DefinitionItem,
   FoundryAgentHost,
   FoundryAgentRuntime,
@@ -32,6 +33,7 @@ import type {
 } from "../../../shared/wfe";
 import { AGENT_REFUSALS } from "../../../shared/wfe";
 import { isRecord } from "../../../shared/json";
+import { isSlackPermalink } from "../../../shared/slack-permalink";
 import { ApiError } from "../../api";
 import { connectorLabel } from "../../kit/SourceLogo";
 import { formatDate, plural } from "../../kit/util";
@@ -57,7 +59,7 @@ export type { AgentOperation };
 // what an action's card offers, what page the person is on, and which links
 // in the model's text open the app. Everything the WFE sends is parsed
 // without trust: the model's text and a tool's output are shown as plain
-// text, and only in-app paths become links.
+// text, and only in-app paths and Slack message permalinks become links.
 
 /** The thread the dock shows, per workspace. */
 export const threadKey = (workspaceId: string) =>
@@ -316,10 +318,14 @@ function urlContext(pathname: string, search: string): AgentPageContext | null {
 
 // ---------------------------------------------------------------- text
 
-/** A run of the model's text: plain, or an in-app link. */
+/**
+ * A run of the model's text: plain, an in-app link, or a Slack message's
+ * permalink (isSlackPermalink), which opens Slack.
+ */
 export type TextPart =
   | { kind: "text"; text: string }
-  | { kind: "link"; text: string; to: string };
+  | { kind: "link"; text: string; to: string }
+  | { kind: "slack"; text: string; href: string };
 
 // The pages a link may open, as their routes are, each id one segment
 // (SEG); nothing else is ever a link. /ontology/new and /ontology/sample,
@@ -376,9 +382,10 @@ export function inAppPath(url: URL): string | undefined {
 /**
  * The model's text with the links that open this app made links: an
  * address on `origin`, or a path, to a page inAppPath allows, with only
- * what it keeps of the query. Any other address stays text, never a link,
- * so text can't send the person elsewhere (or leak what it read through an
- * address).
+ * what it keeps of the query; and a Slack message's permalink, exactly as
+ * the backend writes one (Founder cites what it searched in Slack). Any
+ * other address stays text, never a link, so text can't send the person
+ * elsewhere (or leak what it read through an address).
  *
  * @example
  * textParts("See /ontology/ont_1/loads/l_2.", "https://foundry.example");
@@ -395,11 +402,16 @@ export function textParts(text: string, origin: string): TextPart[] {
     const raw = m[0].replace(TRAILING, ""),
       start = m.index,
       url = URL.parse(raw, origin),
-      to = url && url.origin === origin ? inAppPath(url) : undefined;
-    if (!to) continue;
+      to = url && url.origin === origin ? inAppPath(url) : undefined,
+      slack = isSlackPermalink(raw);
+    if (!to && !slack) continue;
     if (start > from)
       parts.push({ kind: "text", text: text.slice(from, start) });
-    parts.push({ kind: "link", text: raw, to });
+    parts.push(
+      to
+        ? { kind: "link", text: raw, to }
+        : { kind: "slack", text: raw, href: raw },
+    );
     from = start + raw.length;
   }
   if (from < text.length) parts.push({ kind: "text", text: text.slice(from) });
@@ -607,6 +619,10 @@ export const NOT_RUN_TEXT: Record<AgentNotRunReason, string> = {
   length: "The reply reached its length limit while writing it.",
   input: "The model wrote its input in a form Foundry can’t read.",
   asked: "It came after the turn’s questions, which end the turn.",
+  searches:
+    "One message searches Slack at most 5 times, and this was past them.",
+  searched:
+    "It came after a Slack search, and nothing may keep what Slack returned, so Founder prepares nothing and asks the Analyst nothing in that message.",
 };
 const NOT_RUN = Object.keys(NOT_RUN_TEXT) as AgentNotRunReason[];
 
@@ -892,6 +908,8 @@ export const STARTS_WORK: ReadonlySet<string> = new Set([
 
 /** The tool Founder asks its person with: shown as its questions, not a step. */
 export const ASK_PERSON = "helix_foundry_ask_person";
+/** Founder's live search of the person's Slack (backend agent.toolSlackSearch). */
+export const SLACK_SEARCH = "helix_foundry_slack_search";
 
 /**
  * A tool's step as the dock says it: while it runs, and once it ran. A tool
@@ -988,6 +1006,7 @@ export const TOOL_LABELS: Record<
     "Read a use case run",
   ],
   [ASK_PERSON]: ["Asking you", "Asked you"],
+  [SLACK_SEARCH]: ["Searching Slack", "Searched Slack"],
 };
 
 /** A tool's words while it runs and once it ran; its name for another. */
@@ -1054,9 +1073,75 @@ function stepDetail(step: AgentStep): string | undefined {
       return isRecord(i.tile) && typeof i.tile.title === "string"
         ? said(i.tile.title)
         : undefined;
+    case SLACK_SEARCH: {
+      const found =
+        step.result?.kind === "returned"
+          ? slackSearchSummary(step.result.output)
+          : undefined;
+      return found
+        ? slackSearchFound(found)
+        : typeof i.query === "string"
+          ? said(i.query)
+          : undefined;
+    }
     default:
       return undefined;
   }
+}
+
+/**
+ * A Slack search's output as the event keeps it (backend
+ * agent.SlackSearchSummary: how many it found, the channels by name, the
+ * permalinks), read without trust: a count that isn't a whole number
+ * reads as none, channels keep their non-empty names once each, and
+ * permalinks only those isSlackPermalink allows. Undefined for anything
+ * that isn't one.
+ *
+ * @example
+ * slackSearchSummary({ found: 2, channels: ["sales", ""], permalinks: ["https://acme.slack.com/archives/C0SALES01/p1", "https://evil.example/x"] });
+ * // { found: 2, channels: ["sales"], permalinks: ["https://acme.slack.com/archives/C0SALES01/p1"] }
+ * slackSearchSummary({ messages: [] }); // undefined
+ */
+export function slackSearchSummary(
+  output: unknown,
+): Required<AgentSlackSearchSummary> | undefined {
+  if (!isRecord(output) || !Number.isSafeInteger(output.found))
+    return undefined;
+  const strings = (v: unknown) =>
+    Array.isArray(v)
+      ? [
+          ...new Set(
+            v.flatMap((x) =>
+              typeof x === "string" && x.trim() ? [x.trim()] : [],
+            ),
+          ),
+        ]
+      : [];
+  return {
+    found: Math.max(0, output.found as number),
+    channels: strings(output.channels),
+    permalinks: strings(output.permalinks).filter(isSlackPermalink),
+  };
+}
+
+/**
+ * What a Slack search found, in a line: how many messages and the
+ * channels they are in (direct messages are none of them), the first
+ * three named.
+ *
+ * @example
+ * slackSearchFound({ found: 3, channels: ["sales", "#deals"], permalinks: [] }); // "3 messages in #sales, #deals"
+ * slackSearchFound({ found: 0, channels: [], permalinks: [] }); // "no messages"
+ */
+export function slackSearchFound(s: Required<AgentSlackSearchSummary>): string {
+  if (!s.found) return "no messages";
+  const names = s.channels.map((c) => (c.startsWith("#") ? c : `#${c}`));
+  return (
+    plural(s.found, "message") +
+    (names.length
+      ? ` in ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`
+      : "")
+  );
 }
 
 /**
