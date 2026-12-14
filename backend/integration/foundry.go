@@ -1286,9 +1286,12 @@ func foundryToolSpec[In, Out any](s *Service, t *mcp.Tool) {
 	t.Meta["ui"] = ui
 }
 
+// toolRequestKey carries a Foundry tool call's request to its handler (callFoundryTool).
+type toolRequestKey struct{}
+
 // callFoundryTool runs one call of a Foundry tool under runTool, as tools/call does and as a
-// task's tasks/get does again (tasks.go). The handler's ctx carries the call's request, whose
-// person's answer a handler may read (personSaid).
+// task's tasks/get does again (tasks.go). The handler's ctx carries the call's request
+// (toolRequestKey), whose progress token a wait reports to.
 func callFoundryTool[In, Out any](
 	ctx context.Context, s *Service, identity *Identity, name string, req *mcp.CallToolRequest, input In,
 	handle func(context.Context, *Identity, *Call, In) (Out, int, error),

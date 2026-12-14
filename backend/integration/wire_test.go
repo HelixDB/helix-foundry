@@ -35,7 +35,7 @@ func newWire(t *testing.T, s *Service, identity *Identity, caps map[string]any) 
 }
 
 // tasksClient and formClient are the capabilities of a client that takes tasks, and of one that
-// asks its person through forms.
+// can elicit through forms.
 var (
 	tasksClient = map[string]any{"extensions": map[string]any{TasksExtension: map[string]any{}}}
 	formClient  = map[string]any{"elicitation": map[string]any{"form": map[string]any{}}}

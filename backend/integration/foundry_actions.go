@@ -283,28 +283,11 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 		InputSchema: foundryOperationSchema(s, offered),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
 	}, s.PrepareFoundryOperation)
-	execute := &mcp.Tool{Name: toolExecuteFoundry,
-		Description: "Run the Foundry action " + toolPrepareFoundry + " prepared: the same operation, target and payload, with its confirmation. A confirmation runs once, and the action is never retried. " +
-			"A client that can ask the person asks them first, and runs it only on their yes.",
+	addFoundryTool(s, server, identity, &mcp.Tool{Name: toolExecuteFoundry,
+		Description: "Run the Foundry action " + toolPrepareFoundry + " prepared: the same operation, target and payload, with its confirmation. A confirmation runs once, and the action is never retried.",
 		InputSchema: executeOperationSchema(s, offered),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no},
-	}
-	foundryToolSpec[ExecuteFoundryInput, FoundryOperationOutput](s, execute)
-	mcp.AddTool(server, execute, func(ctx context.Context, req *mcp.CallToolRequest, input ExecuteFoundryInput) (*mcp.CallToolResult, FoundryOperationOutput, error) {
-		_ = decodeExact(req.Params.Arguments, &input)
-		// A client that can ask its person does first: the call answers with the ask, runs nothing
-		// and is no call of the action's; the client calls again with their answer, which runs it.
-		change := fmt.Sprintf("Run the Helix Foundry action %s on %s?", input.Operation, input.Target)
-		// What prepare told the agent to say, said to the person too: the payload alone
-		// doesn't show how far a resolve reaches.
-		if note := foundryOperationNote(input.Operation, input.Payload); note != "" {
-			change += "\n\n" + note
-		}
-		if ask, _ := PersonConfirms(req, ConfirmMessage(change, input.Payload)); ask != nil {
-			return ask, FoundryOperationOutput{}, nil
-		}
-		return callFoundryTool(ctx, s, identity, execute.Name, req, input, s.ExecuteFoundryOperation)
-	})
+	}, s.ExecuteFoundryOperation)
 	if member {
 		return
 	}
@@ -394,26 +377,6 @@ const resolveReachNote = "A resolve that chooses an entity reaches past this rev
 	"A first name or a short name often means different entities in different documents: say so to the person before you execute. " +
 	"remove_review_decision removes the decision for later loads, but the current load keeps a link it already wrote until a new load."
 
-// foundryOperationNote is what execute's ask tells the person beyond the payload, as prepare's
-// note does: Helix's own words, chosen by the payload's shape and never read from the data. It
-// makes no call. It reads the payload as validating does (the same JSON, whose field names match
-// whatever their case), but without refusing anything: the ask is shown before the payload is
-// checked, so a payload validation would refuse just gets no note.
-func foundryOperationNote(operation string, payload map[string]any) string {
-	if operation != "settle_review" {
-		return ""
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return ""
-	}
-	var settle SettleReviewPayload
-	if json.Unmarshal(raw, &settle) != nil {
-		return ""
-	}
-	return settle.reachNote()
-}
-
 // reachNote is resolveReachNote for a resolve that chooses an entity, else nothing.
 func (p SettleReviewPayload) reachNote() string {
 	if p.Decision.Resolve == nil || p.Decision.Resolve.EntityKey == "" {
@@ -451,11 +414,6 @@ func (s *Service) executeFoundry(
 	}
 	if input.ConfirmationID == "" || input.ConfirmationToken == "" {
 		return FoundryOperationOutput{}, 0, false, detailedToolError{code: errCodeInvalidArguments, message: "confirmation_id and confirmation_token are required"}
-	}
-	// A client that can ask its person asked them before this call ran (addExecuteTool); only
-	// their yes spends the confirmation.
-	if err := personAnswer(ctx); err != nil {
-		return FoundryOperationOutput{}, 0, false, err
 	}
 	err = s.Confirmations.Consume(ctx, ConfirmationBinding{
 		ID: input.ConfirmationID, Token: input.ConfirmationToken, Operation: foundryOperationPrefix + input.Operation,

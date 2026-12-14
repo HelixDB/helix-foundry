@@ -43,3 +43,26 @@ func TestGenerateOntologyTakesTheSampleAsTheBackendDoes(t *testing.T) {
 		assert.Contains(t, err.Error(), `with sample "acme" exactly one connector, one document set and no event_sources`, name)
 	}
 }
+
+// Execute never asks the person through their client: the client's own approval of the tool,
+// whatever its permission mode, is theirs. A client that elicits through forms runs it at once,
+// and the confirmation still runs only once.
+func TestExecuteRunsAtOnceForAClientThatElicits(t *testing.T) {
+	b := newJobsBackend()
+	w := newWire(t, jobsService(b), jobsIdentity(), formClient)
+	args := map[string]any{"operation": "sync_connector", "target": "connector:workspace-1/connector-1", "payload": map[string]any{}}
+	prepared := w.tool(toolPrepareFoundry, args, nil)["structuredContent"].(map[string]any)
+	require.NotEmpty(t, prepared["confirmation_id"])
+	args["confirmation_id"], args["confirmation_token"] = prepared["confirmation_id"], prepared["confirmation_token"]
+
+	ran := w.tool(toolExecuteFoundry, args, nil)
+	assert.NotEqual(t, true, ran["isError"], ran)
+	assert.NotContains(t, ran, "inputRequests")
+	assert.NotEqual(t, "input_required", ran["resultType"])
+	assert.Equal(t, "sync_connector", ran["structuredContent"].(map[string]any)["operation"])
+	assert.Equal(t, 1, b.synced)
+
+	again := w.tool(toolExecuteFoundry, args, nil)
+	assert.Equal(t, true, again["isError"], "a confirmation runs once")
+	assert.Equal(t, 1, b.synced)
+}
