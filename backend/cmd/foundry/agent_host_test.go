@@ -110,9 +110,9 @@ func TestFrontRunsAHelpersTurns(t *testing.T) {
 	require.Len(t, runtime.Runtime.Hosts, 1)
 	assert.Equal(t, "Ada's Mac", runtime.Runtime.Hosts[0]["name"])
 	assert.Equal(t, []any{map[string]any{"runtime": "claude_code", "state": "signed_in", "subscription": "max", "version": "", "outdated": false, "models": []any{
-		map[string]any{"id": "default", "label": "Default (recommended)", "default": true,
+		map[string]any{"id": "default", "label": "Default (recommended)", "default": true, "kind": "FOUNDRY_AI_KIND_UNSPECIFIED",
 			"efforts": []any{"FOUNDRY_AGENT_EFFORT_LOW", "FOUNDRY_AGENT_EFFORT_MEDIUM", "FOUNDRY_AGENT_EFFORT_HIGH"}},
-		map[string]any{"id": "haiku", "label": "Haiku", "default": false, "efforts": []any{}},
+		map[string]any{"id": "haiku", "label": "Haiku", "default": false, "kind": "FOUNDRY_AI_KIND_UNSPECIFIED", "efforts": []any{}},
 	}}}, runtime.Runtime.Hosts[0]["accounts"], "the owner sees what its CLI is signed in to, and the models it offers")
 
 	var sent struct {
