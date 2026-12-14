@@ -22,6 +22,7 @@ import type {
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
   ConvexConnectorConfig,
+  MetaAdsConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -77,6 +78,12 @@ import { layout, type Listed } from "./data-files";
 //   (`pat-na1-` then a UUID); one containing "noscope" lacks the tickets',
 //   emails' and custom schemas' scopes, so tickets, emails, custom objects
 //   and their associations can't be read, each saying which scope.
+//   A Meta Ads token is 32 to 512 letters and digits, and is assigned the
+//   ad accounts act_1234567890 and act_2345678901; a named account it
+//   lacks fails the test. One containing "bad" is rejected, "noperm" lacks
+//   ads_read, "noaccount" is assigned no ad account (when none is named),
+//   and "devtier" warns of the development access tier; a history start
+//   before the first whole month Meta still serves (37 months) warns.
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -218,6 +225,7 @@ export const kinds: MockKind[] = [
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "hubspot", displayName: "HubSpot", requiresPro: false },
   { name: "convex", displayName: "Convex", requiresPro: true },
+  { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -7330,6 +7338,351 @@ function discoverConvex(
   };
 }
 
+// ---------------------------------------------------------------- Meta Ads
+
+// Meta's Marketing API, as meta_ads.go reads it with a system user's
+// token: the ad accounts it is assigned (act_1234567890, Acme Shop, and
+// act_2345678901, Acme EU), their campaigns, ad sets, ads and creatives,
+// and each ad's daily insights, also by age and gender, country and
+// placement, and its actions by type.
+const META_ADS_ACCOUNTS = ["1234567890", "2345678901"];
+// Who and which day every insights row is, as meta_ads.go's
+// metaAdsIDColumns: account_month is the account and the day's month.
+const META_ADS_ID_COLUMNS = [
+  "account_id",
+  "account_month",
+  "date",
+  "ad_id",
+  "ad_set_id",
+  "campaign_id",
+];
+const metaAdsObjects = [
+  object(
+    "ad_accounts",
+    "account_id",
+    [
+      "account_id",
+      "name",
+      "currency",
+      "timezone_name",
+      "timezone_offset_hours_utc",
+      "account_status",
+      "disable_reason",
+      "business_id",
+      "business_name",
+      "amount_spent",
+      "spend_cap",
+      "created_time",
+    ],
+    2,
+  ),
+  object(
+    "campaigns",
+    "campaign_id",
+    [
+      "campaign_id",
+      "account_id",
+      "name",
+      "objective",
+      "status",
+      "configured_status",
+      "effective_status",
+      "buying_type",
+      "bid_strategy",
+      "daily_budget",
+      "lifetime_budget",
+      "budget_remaining",
+      "spend_cap",
+      "special_ad_categories",
+      "start_time",
+      "stop_time",
+      "created_time",
+      "updated_time",
+    ],
+    14,
+  ),
+  object(
+    "ad_sets",
+    "ad_set_id",
+    [
+      "ad_set_id",
+      "campaign_id",
+      "account_id",
+      "name",
+      "status",
+      "effective_status",
+      "optimization_goal",
+      "billing_event",
+      "bid_strategy",
+      "bid_amount",
+      "daily_budget",
+      "lifetime_budget",
+      "destination_type",
+      "attribution_spec",
+      "promoted_object",
+      "targeting",
+      "start_time",
+      "end_time",
+      "created_time",
+      "updated_time",
+    ],
+    38,
+  ),
+  object(
+    "ads",
+    "ad_id",
+    [
+      "ad_id",
+      "ad_set_id",
+      "campaign_id",
+      "account_id",
+      "creative_id",
+      "name",
+      "status",
+      "configured_status",
+      "effective_status",
+      "created_time",
+      "updated_time",
+    ],
+    112,
+  ),
+  object(
+    "ad_creatives",
+    "creative_id",
+    [
+      "creative_id",
+      "account_id",
+      "name",
+      "title",
+      "body",
+      "object_type",
+      "call_to_action_type",
+      "link_url",
+      "url_tags",
+      "image_url",
+      "thumbnail_url",
+      "video_id",
+      "effective_object_story_id",
+      "instagram_permalink_url",
+      "status",
+      "object_story_spec",
+      "asset_feed_spec",
+    ],
+    97,
+  ),
+  ...(
+    [
+      ["ad_insights_daily", [], 18_420],
+      ["ad_insights_age_gender_daily", ["age", "gender"], 141_380],
+      ["ad_insights_country_daily", ["country"], 52_310],
+      [
+        "ad_insights_placement_daily",
+        ["publisher_platform", "platform_position"],
+        96_840,
+      ],
+    ] as const
+  ).map(([name, breakdowns, rows]) =>
+    object(
+      name,
+      ["ad_id", "date", ...breakdowns],
+      [
+        ...META_ADS_ID_COLUMNS,
+        ...breakdowns,
+        // The names only the daily table carries, so a deleted ad, which
+        // no object table lists, still reads by name.
+        ...(breakdowns.length
+          ? []
+          : [
+              "ad_name",
+              "ad_set_name",
+              "campaign_name",
+              "objective",
+              "optimization_goal",
+              "attribution_setting",
+            ]),
+        "account_currency",
+        "impressions",
+        "clicks",
+        "inline_link_clicks",
+        "spend",
+        "cpm",
+        "cpc",
+        "ctr",
+        "purchases",
+        "purchase_value",
+        "add_to_cart",
+        "initiate_checkout",
+        "landing_page_views",
+        ...(breakdowns.length
+          ? []
+          : [
+              "reach",
+              "frequency",
+              "outbound_clicks",
+              "video_p25_watched",
+              "video_p50_watched",
+              "video_p75_watched",
+              "video_p100_watched",
+            ]),
+      ],
+      rows,
+    ),
+  ),
+  object(
+    "ad_actions_daily",
+    ["ad_id", "date", "action_type"],
+    [
+      ...META_ADS_ID_COLUMNS,
+      "action_type",
+      "count",
+      "value",
+      ...["count", "value"].flatMap((m) =>
+        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
+          (w) => `${m}_${w}`,
+        ),
+      ),
+    ],
+    88_060,
+  ),
+];
+const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  campaigns: [fk("account_id", "ad_accounts")],
+  ad_sets: [fk("campaign_id", "campaigns"), fk("account_id", "ad_accounts")],
+  ads: [
+    fk("ad_set_id", "ad_sets"),
+    fk("campaign_id", "campaigns"),
+    fk("creative_id", "ad_creatives"),
+    fk("account_id", "ad_accounts"),
+  ],
+  ad_creatives: [fk("account_id", "ad_accounts")],
+  ...Object.fromEntries(
+    metaAdsObjects
+      .slice(5)
+      .map((o) => [
+        o.name,
+        [
+          fk("ad_id", "ads"),
+          fk("ad_set_id", "ad_sets"),
+          fk("campaign_id", "campaigns"),
+          fk("account_id", "ad_accounts"),
+        ],
+      ]),
+  ),
+};
+
+/** A UTC day, YYYY-MM-DD. */
+const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+
+/**
+ * meta_ads.go's metaAdsServedFrom: the first of the first whole month Meta
+ * still serves on `today` (37 months back, less 3 days).
+ */
+function metaAdsServedFrom(today: Date): string {
+  const oldest = new Date(
+    Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth() - 37,
+      today.getUTCDate() + 3,
+    ),
+  );
+  const first = new Date(
+    Date.UTC(oldest.getUTCFullYear(), oldest.getUTCMonth(), 1),
+  );
+  if (first < oldest) first.setUTCMonth(first.getUTCMonth() + 1);
+  return utcDay(first);
+}
+
+// meta_ads.go's Prepare: a token of 32 to 512 letters and digits, ad
+// account ids as act_<digits> or <digits>, stored as digits, sorted and
+// once each, and a history start from 2010-01-01 to today, two years back
+// when left empty.
+function prepareMetaAds(
+  raw: MetaAdsConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const token = String(raw.apiKey || "").trim();
+  if (!/^[A-Za-z0-9]{32,512}$/.test(token))
+    return invalid("enter a Meta system user access token");
+  const ids: string[] = [];
+  for (const id of (raw.adAccountIds || []).map((id) => String(id).trim())) {
+    const digits = id.replace(/^act_/, "");
+    if (!/^[0-9]{1,20}$/.test(digits))
+      return invalid(
+        `an ad account id is act_ and its digits, or the digits alone: ${JSON.stringify(id)} is neither`,
+      );
+    if (!ids.includes(digits)) ids.push(digits);
+  }
+  ids.sort();
+  const now = new Date(),
+    today = utcDay(now),
+    historyStart =
+      String(raw.historyStart || "").trim() ||
+      utcDay(
+        new Date(
+          Date.UTC(
+            now.getUTCFullYear() - 2,
+            now.getUTCMonth(),
+            now.getUTCDate(),
+          ),
+        ),
+      );
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    utcDay(new Date(historyStart + "T00:00:00Z")) !== historyStart
+  )
+    return invalid("the history start is a date, YYYY-MM-DD");
+  if (historyStart < "2010-01-01" || historyStart > today)
+    return invalid("the history start is a day from 2010-01-01 to today");
+  return {
+    kind: "meta_ads",
+    settings: {
+      metaAds: { ...(ids.length ? { adAccountIds: ids } : {}), historyStart },
+    },
+    secret: token,
+    workspaceId,
+  };
+}
+
+// meta_ads.go's Discover, in its words: a token containing "noperm" lacks
+// ads_read, one containing "noaccount" is assigned no ad account (when
+// none is named), and a named account the mock lacks can't be read. A
+// history start before what Meta serves, and a token containing "devtier"
+// (an app on the development access tier), warn.
+function discoverMetaAds(
+  s: MetaAdsConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  if (secret.includes("noperm"))
+    return refused(
+      "this access token lacks the ads_read permission; generate a new system user token with ads_read",
+    );
+  const named = s.adAccountIds || [];
+  if (!named.length && secret.includes("noaccount"))
+    return refused(
+      "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+    );
+  const lost = named.find((id) => !META_ADS_ACCOUNTS.includes(id));
+  if (lost)
+    return refused(
+      `the system user can't read ad account act_${lost}; assign it the account with View performance or Full control in Business settings › Accounts › Ad accounts`,
+    );
+  const served = metaAdsServedFrom(new Date()),
+    warnings = [
+      ...((s.historyStart || "") < served
+        ? [
+            `Meta serves insights only from ${served} on, so Foundry never reads the days before it; each day Foundry reads stays once Meta no longer serves it`,
+          ]
+        : []),
+      ...(secret.includes("devtier")
+        ? [
+            "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; ask for standard access in the app's Marketing API settings",
+          ]
+        : []),
+    ];
+  const d = apiDiscovery(metaAdsObjects, metaAdsForeignKeys, () => true);
+  return warnings.length ? { ...d, warnings } : d;
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -8066,6 +8419,8 @@ export function prepare(
       return prepareMongoDB(raw, workspaceId);
     case "convex":
       return prepareConvex(raw, workspaceId);
+    case "meta_ads":
+      return prepareMetaAds(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -8382,6 +8737,8 @@ export function discover(
               "Databuddy rejected this key; check it and enter it again",
             attio: "Attio rejected this token; check it and enter it again",
             hubspot: "HubSpot rejected this token; check it and enter it again",
+            meta_ads:
+              "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -8670,6 +9027,10 @@ export function discover(
     const d = discoverPowerBI(s.powerbi, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("metaAds" in s) {
+    const d = discoverMetaAds(s.metaAds, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -8716,7 +9077,7 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
   // An Attio token has no prefix: only its last four characters.
-  if (src.kind === "attio" || src.kind === "hubspot")
+  if (src.kind === "attio" || src.kind === "hubspot" || src.kind === "meta_ads")
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
   if (src.kind === "databricks")
@@ -8889,6 +9250,7 @@ export function syncTables(
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),
           convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
+          meta_ads: metaAdsObjects,
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day
