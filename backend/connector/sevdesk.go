@@ -34,8 +34,8 @@ import (
 //
 // Lists page by offset over a sort sevdesk doesn't keep stable (ties on a
 // document date come back in another order on each request, and sorting by
-// id is refused), so contacts, invoices, orders and vouchers, whose
-// creation time is filterable and never changes, are read in windows of
+// id is refused), so contacts, invoices, credit notes, orders and vouchers,
+// whose creation time is filterable and never changes, are read in windows of
 // creation time each answered in one page: no row crosses a page boundary.
 // The other lists have no such filter: they are paged whole, deduplicated by
 // id, and read again at other page sizes until the ids seen reach sevdesk's
@@ -45,11 +45,12 @@ import (
 // it reads, about 25 bytes an id (50 MB for two million rows, the most a
 // table holds by default).
 //
-// Plans that follow changes read contacts, invoices, orders and vouchers
-// changed since the last sync (updateAfter), and each changed document's
-// positions again; credit notes, transactions and the rest have no
-// documented change filter and are read in full, so a connector syncs at
-// most hourly (MinInterval). Deletes (drafts, vouchers not yet enshrined,
+// Plans that follow changes read contacts, invoices, credit notes, orders
+// and vouchers changed since the last sync (updateAfter, which sevdesk
+// honours on credit notes without documenting it), and each changed
+// document's positions again; transactions (whose list ignores every time
+// filter) and the rest are read in full, so a connector syncs at most
+// hourly (MinInterval). Deletes (drafts, vouchers not yet enshrined,
 // imported transactions) show at the daily reconcile. The API has no BWA,
 // SuSa or EÜR, and the kind never calls the DATEV export, the API's only
 // route to account-level bookings (manual entries, depreciation): an
@@ -97,8 +98,7 @@ const maxSevdeskPages = 20_000
 var sevdeskEpoch = time.Date(2010, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 // sevdeskMinInterval is the least time between two scheduled syncs: every
-// sync reads transactions, credit notes and the lists without a change
-// filter in full, against a rate limit the customer's other sevdesk apps
+// sync reads transactions and the lists without a change filter in full, against a rate limit the customer's other sevdesk apps
 // share.
 const sevdeskMinInterval = time.Hour
 
@@ -134,7 +134,9 @@ var sevdeskTables = []sevdeskTable{
 	// showAll lists dunnings and recurring invoices too, which the list leaves out by default.
 	{name: "invoices", path: "/Invoice", query: url.Values{"showAll": {"true"}}, key: "id", read: sevdeskWindowed},
 	{name: "invoice_positions", path: "/InvoicePos", key: "id"},
-	{name: "credit_notes", path: "/CreditNote", key: "id"},
+	// Credit notes filter by creation and update time as invoices do, though
+	// sevdesk documents only their document date filter.
+	{name: "credit_notes", path: "/CreditNote", key: "id", read: sevdeskWindowed},
 	{name: "credit_note_positions", path: "/CreditNotePos", key: "id"},
 	{name: "orders", path: "/Order", key: "id", read: sevdeskWindowed},
 	{name: "order_positions", path: "/OrderPos", key: "id"},
@@ -718,9 +720,18 @@ func (r *sevdeskReader) window(ctx context.Context, query url.Values, lo, hi int
 var sevdeskPolymorphic = map[string]bool{"object": true, "origin": true}
 
 var (
-	sevdeskDecimalRE  = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
-	sevdeskMidnightRE = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00:00(Z|[+-][0-9]{2}:[0-9]{2})$`)
+	sevdeskDecimalRE = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+	sevdeskStampRE   = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$`)
 )
+
+// sevdeskDays are the fields that hold a day, which sevdesk sends as a time
+// where the account keeps its books: midnight when a person chose the day,
+// any other time when an API client sent one or sevdesk took the day from
+// the clock (a credit note made from an invoice), so one column holds both.
+var sevdeskDays = map[string]bool{
+	"invoiceDate": true, "deliveryDate": true, "deliveryDateUntil": true, "creditNoteDate": true, "orderDate": true,
+	"voucherDate": true, "payDate": true, "paymentDeadline": true, "valueDate": true, "entryDate": true, "bookingDate": true,
+}
 
 // sevdeskDecimal says a field holds an amount, a rate or a quantity, which
 // sevdesk sends as a decimal string.
@@ -735,9 +746,10 @@ func sevdeskDecimal(field string) bool {
 // sevdeskRow is a row as its table holds it: fields in snake_case, create
 // and update as created_at and updated_at, a reference as <name>_id (and
 // <name>_type when its type varies), the client and object name dropped,
-// amounts as exact numbers, and a document date sent as midnight where the
-// account keeps its books ("2024-04-08T00:00:00+02:00") as that day
-// (2024-04-08), never moved to UTC, which would put it on the day before.
+// amounts as exact numbers, and a day (sevdeskDays) sent as a time where
+// the account keeps its books ("2024-04-08T00:00:00+02:00") as that day
+// (2024-04-08), whatever the time, never moved to UTC, which would put it
+// on the day before. Other times stay as sevdesk sent them.
 func sevdeskRow(raw map[string]any) map[string]any {
 	row := make(map[string]any, len(raw))
 	for field, value := range raw {
@@ -760,7 +772,7 @@ func sevdeskRow(raw map[string]any) map[string]any {
 			continue
 		}
 		if s, ok := value.(string); ok {
-			if m := sevdeskMidnightRE.FindStringSubmatch(s); m != nil && strings.Contains(field, "Date") {
+			if m := sevdeskStampRE.FindStringSubmatch(s); m != nil && sevdeskDays[field] {
 				value = m[1]
 			} else if sevdeskDecimal(field) && sevdeskDecimalRE.MatchString(s) {
 				value = json.Number(s)

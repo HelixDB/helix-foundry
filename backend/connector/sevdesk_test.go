@@ -440,15 +440,19 @@ func TestSevdeskRow(t *testing.T) {
 		"id": "9", "objectName": "Invoice", "sevClient": sevdeskRef("77", "SevClient"),
 		"create": "2024-04-08T10:11:12+02:00", "update": "2024-04-09T08:00:00+02:00",
 		"invoiceDate": "2024-04-08T00:00:00+02:00", "deliveryDateUntil": "2024-04-30T00:00:00+02:00",
-		"payDate": "2024-04-10T13:14:15+02:00", "sumGross": "119.00", "sumNetAccounting": "-100.5", "paidAmount": "0",
+		"payDate": "2024-04-10T00:00:00+02:00", "creditNoteDate": "2024-04-08T13:45:00+02:00",
+		"valueDate": "2024-04-01T01:00:00+02:00", "sendDate": "2024-04-11T00:00:00+02:00",
+		"reminderDeadline": "2024-04-20T09:30:00+02:00", "sumGross": "119.00", "sumNetAccounting": "-100.5", "paidAmount": "0",
 		"quantity": "1.5", "taxRate": "19", "customerNumber": "00123", "sumNote": "n/a", "contact": sevdeskRef("5", "Contact"),
 		"origin": sevdeskRef("3", "Order"), "taxRule": sevdeskRef("1", "TaxRule"), "addressCountry": map[string]any{"code": "DE"},
 		"enshrined": nil, "showNet": true, "paymtPurpose": "RE-1000",
 	})
 	want := map[string]any{
 		"id": "9", "created_at": "2024-04-08T10:11:12+02:00", "updated_at": "2024-04-09T08:00:00+02:00",
-		"invoice_date": "2024-04-08", "delivery_date_until": "2024-04-30", "pay_date": "2024-04-10T13:14:15+02:00",
-		"sum_gross": json.Number("119.00"), "sum_net_accounting": json.Number("-100.5"), "paid_amount": json.Number("0"),
+		"invoice_date": "2024-04-08", "delivery_date_until": "2024-04-30", "pay_date": "2024-04-10",
+		// A day keeps its day whatever its time; any other time stays as sent.
+		"credit_note_date": "2024-04-08", "value_date": "2024-04-01", "send_date": "2024-04-11T00:00:00+02:00",
+		"reminder_deadline": "2024-04-20T09:30:00+02:00", "sum_gross": json.Number("119.00"), "sum_net_accounting": json.Number("-100.5"), "paid_amount": json.Number("0"),
 		"quantity": json.Number("1.5"), "tax_rate": json.Number("19"), "customer_number": "00123", "sum_note": "n/a",
 		"contact_id": "5", "origin_id": "3", "origin_type": "Order", "tax_rule_id": "1",
 		"address_country": map[string]any{"code": "DE"}, "enshrined": nil, "show_net": true, "paymt_purpose": "RE-1000",

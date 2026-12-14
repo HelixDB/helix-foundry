@@ -61,7 +61,8 @@ func TestSevdeskCapture(t *testing.T) {
 	for _, t2 := range sevdeskTables {
 		want := CaptureFull
 		switch t2.name {
-		case "contacts", "invoices", "invoice_positions", "orders", "order_positions", "vouchers", "voucher_positions":
+		case "contacts", "invoices", "invoice_positions", "credit_notes", "credit_note_positions", "orders", "order_positions",
+			"vouchers", "voucher_positions":
 			want = CaptureCursor
 		}
 		if got := k.Capture(Source{}, t2.name); got != want {
@@ -75,7 +76,8 @@ func TestSevdeskChanges(t *testing.T) {
 	src := Source{Secret: sevdeskTestToken}
 	long, since := int64(1_700_000_000), time.Now().Add(-time.Hour)
 	// account holds two invoices, one changed since, with two positions each,
-	// a contact changed since and an order that wasn't.
+	// a contact and a credit note (with its position) changed since and an
+	// order that wasn't.
 	account := func(t *testing.T) *sevdeskAccount {
 		a := newSevdeskAccount(t)
 		a.put("/Contact", sevdeskDoc("Contact", 5, long, time.Now().Unix(), nil))
@@ -84,11 +86,13 @@ func TestSevdeskChanges(t *testing.T) {
 		for i, parent := range []string{"101", "101", "102", "102"} {
 			a.put("/InvoicePos", sevdeskDoc("InvoicePos", 201+i, long, long, map[string]any{"invoice": sevdeskRef(parent, "Invoice")}))
 		}
+		a.put("/CreditNote", sevdeskDoc("CreditNote", 501, long, time.Now().Unix(), nil))
+		a.put("/CreditNotePos", sevdeskDoc("CreditNotePos", 601, long, long, map[string]any{"creditNote": sevdeskRef("501", "CreditNote")}))
 		a.put("/Order", sevdeskDoc("Order", 301, long, long, nil))
 		a.put("/OrderPos", sevdeskDoc("OrderPos", 401, long, long, map[string]any{"order": sevdeskRef("301", "Order")}))
 		return a
 	}
-	followed := []string{"contacts", "invoices", "invoice_positions", "orders", "order_positions"}
+	followed := []string{"contacts", "invoices", "invoice_positions", "credit_notes", "credit_note_positions", "orders", "order_positions"}
 
 	t.Run("Start takes the cursor in the account's client before the read", func(t *testing.T) {
 		a := account(t)
@@ -117,6 +121,9 @@ func TestSevdeskChanges(t *testing.T) {
 			"upsert invoices 102",
 			"delete invoice_positions where invoice_id = 102",
 			"upsert invoice_positions 204", "upsert invoice_positions 203",
+			"upsert credit_notes 501",
+			"delete credit_note_positions where credit_note_id = 501",
+			"upsert credit_note_positions 601",
 		}
 		if !slices.Equal(w.ops, want) || len(w.resets) != 0 {
 			t.Fatalf("ops = %q, resets = %v", w.ops, w.resets)
@@ -127,6 +134,9 @@ func TestSevdeskChanges(t *testing.T) {
 				t.Fatalf("asked %s", call)
 			}
 			if strings.HasPrefix(call, "/InvoicePos?") && (q.Get("invoice[id]") != "102" || q.Get("invoice[objectName]") != "Invoice") {
+				t.Fatalf("asked %s", call)
+			}
+			if strings.HasPrefix(call, "/CreditNotePos?") && (q.Get("creditNote[id]") != "501" || q.Get("creditNote[objectName]") != "CreditNote") {
 				t.Fatalf("asked %s", call)
 			}
 		}

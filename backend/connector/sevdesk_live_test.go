@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -120,6 +121,14 @@ func TestSevdeskLive(t *testing.T) {
 			if unique := len(slices.Compact(slices.Clone(ids))); unique != len(rows) || len(rows) < account.Seeded[table.Name] {
 				t.Errorf("%s: %d rows, %d ids, seeded %d", table.Name, len(rows), unique, account.Seeded[table.Name])
 			}
+			// Every day reads as its day, whatever time sevdesk sent with it.
+			for _, row := range rows {
+				for field := range sevdeskDays {
+					if day, ok := row[snakeCase(field)].(string); ok && !sevdeskLiveDayRE.MatchString(day) {
+						t.Errorf("%s %v: %s = %q is not a day", table.Name, row[table.PrimaryKey[0]], snakeCase(field), day)
+					}
+				}
+			}
 			if table.Name == "invoices" {
 				for _, id := range []string{account.Details.DunningInvoice, account.Details.RecurringInvoice} {
 					if id != "" && !slices.Contains(ids, id) {
@@ -131,13 +140,20 @@ func TestSevdeskLive(t *testing.T) {
 	})
 
 	t.Run("small windows and pages read the same rows", func(t *testing.T) {
+		// The contacts live tests make and delete come and go between reads
+		// (the syncer's live test may run at once): they aren't compared.
+		settled := func(rows []map[string]any) []map[string]any {
+			return slices.DeleteFunc(rows, func(row map[string]any) bool {
+				return strings.Contains(fmt.Sprint(row["name"]), " live test ")
+			})
+		}
 		full := map[string][]string{}
-		for _, name := range []string{"invoices", "contacts", "invoice_positions"} {
+		for _, name := range []string{"invoices", "credit_notes", "contacts", "invoice_positions"} {
 			rows, err := read(name)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			full[name] = sevdeskLiveKeys(rows, "id")
+			full[name] = sevdeskLiveKeys(settled(rows), "id")
 		}
 		sevdeskSmallPages(t, 2)
 		split := sevdeskSplit
@@ -148,7 +164,7 @@ func TestSevdeskLive(t *testing.T) {
 				continue // too many requests at two rows a page
 			}
 			rows, err := read(name)
-			if got := sevdeskLiveKeys(rows, "id"); err != nil || !slices.Equal(got, want) {
+			if got := sevdeskLiveKeys(settled(rows), "id"); err != nil || !slices.Equal(got, want) {
 				t.Errorf("%s at two a page: %v, %v; want %v", name, got, err, want)
 			}
 		}
@@ -178,6 +194,8 @@ func TestSevdeskLive(t *testing.T) {
 		}
 	})
 }
+
+var sevdeskLiveDayRE = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 // sevdeskLiveKeys are rows' key values, sorted.
 func sevdeskLiveKeys(rows []map[string]any, key string) []string {
