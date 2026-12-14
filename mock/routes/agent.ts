@@ -909,6 +909,7 @@ function loadOutput(ontologyId: string, loadId: string) {
         version: `foundry-v${versionNumber(ontologyId, l.versionId)}`,
         status: l.status,
         current: currentLoadId(ontologyId) === l.id,
+        origin: l.origin,
         created_at: l.createdAt,
         ...(l.finishedAt && { finished_at: l.finishedAt }),
         usd_micros: 0,
@@ -1298,6 +1299,7 @@ const VERBS: Record<AgentOperation, string> = {
   set_current_version: "make a version current",
   create_load: "load an ontology",
   set_current_load: "make a load current",
+  delete_load: "delete a load",
   revise_version: "revise a version",
   sync_connector: "sync a connection",
   add_sample_data: "add the sample data",
@@ -1680,8 +1682,10 @@ const loadPlan = (
 /** Who sends a message: what Founder may prepare for them. */
 type Who = "manager" | "member" | "grantee";
 // No words ask for update_workflow: a workflow's edits are its page's.
+// The mock's agent never proposes deleting a load (delete_load): the
+// backend's does, for a staged load a person asks to discard.
 type Intent =
-  | Exclude<AgentOperation, "update_workflow">
+  | Exclude<AgentOperation, "update_workflow" | "delete_load">
   | "connect"
   | "relay_questions";
 
@@ -2032,6 +2036,7 @@ function operationOf(
         | "create_ontology"
         | "set_assistant_runtime"
         | "revoke_assistant_helper"
+        | "delete_load"
         | `${string}_dashboard`
         | `${string}_workflow`
       >
@@ -4308,6 +4313,14 @@ function continuationScript(a: StoredAction, ask: Ask): Step[] {
         }),
       ];
     }
+    case "delete_load":
+      return [
+        started,
+        said(
+          () =>
+            `The ${a.display.load.version.number ? `v${a.display.load.version.number} ` : ""}load of ${o?.name || "the ontology"} is being deleted. The current load is not touched.`,
+        ),
+      ];
     case "sync_connector": {
       const c = a.display.connector;
       return [
@@ -4522,9 +4535,12 @@ function run(a: StoredAction, userId: string): MockReply {
       return wfe(userId, "POST", `${at}/loads`, {
         versionId: p.version_id,
         clientToken: a.id,
+        ...(p.staged && { staged: true }),
       });
     case "set_current_load":
       return wfe(userId, "POST", `${at}/loads/${p.load_id}:set-current`, {});
+    case "delete_load":
+      return wfe(userId, "DELETE", `${at}/loads/${p.load_id}`);
     case "revise_version":
       return wfe(userId, "POST", `${at}/versions/${p.version_id}:revise`, {
         edits: (p.edits as { remove: { item_id: string } }[]).map((e) => ({
@@ -4681,6 +4697,7 @@ function output(a: StoredAction, body: any) {
   switch (a.operation) {
     case "create_load":
     case "set_current_load":
+    case "delete_load":
       return loadOutput(a.ontologyId, body.load.id);
     case "move_document":
       return snake(body);

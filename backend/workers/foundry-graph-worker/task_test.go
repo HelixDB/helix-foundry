@@ -2313,6 +2313,70 @@ func TestLoadOutcomes(t *testing.T) {
 		}
 	})
 
+	// The attempt's own deadline ends the agent's call with DeadlineExceeded,
+	// which must read as the limit reached, not as an agent unavailable.
+	t.Run("says an attempt that ran out its time reached its limit", func(t *testing.T) {
+		h := newHarness(t)
+		h.task.cfg.Timeout = 300 * time.Millisecond
+		h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+			<-stream.Context().Done()
+			return stream.Context().Err()
+		}
+		outcome, logged, _ := h.runLogged(t, loadJob())
+		if outcome.RetryAt == nil || outcome.Uncounted || outcome.Status != "" ||
+			outcome.Error != "the attempt reached its 300ms limit (foundry.graph.timeout); Helix will retry" ||
+			!strings.Contains(logged, `"err":"the attempt reached its 300ms limit (foundry.graph.timeout); Helix will retry: rpc error: code = DeadlineExceeded`) ||
+			strings.Contains(logged, "unavailable") {
+			t.Fatalf("outcome = %+v, logged %s", outcome, logged)
+		}
+
+		timedOut := func() context.Context {
+			ctx, cancel := context.WithTimeoutCause(context.Background(), 0, errAttemptTimedOut)
+			t.Cleanup(cancel)
+			return ctx
+		}
+		deadline := status.Error(codes.DeadlineExceeded, "context deadline exceeded")
+		for limit, says := range map[time.Duration]string{
+			2 * time.Hour:                "the attempt reached its 2h limit (foundry.graph.timeout); Helix will retry",
+			90 * time.Minute:             "the attempt reached its 90m limit (foundry.graph.timeout); Helix will retry",
+			90*time.Minute + time.Second: "the attempt reached its 1h30m1s limit (foundry.graph.timeout); Helix will retry",
+		} {
+			h.task.cfg.Timeout = limit
+			job := loadJob()
+			if outcome := h.task.outcome(timedOut(), job, &attempt{}, callFailure("load the tables", deadline, true), false); outcome.RetryAt == nil ||
+				outcome.Error != says {
+				t.Fatalf("%s: outcome = %+v, want %q", limit, outcome, says)
+			}
+			// The last attempt gives up, naming the limit.
+			job.Attempts = h.task.cfg.MaxAttempts
+			if outcome := h.task.outcome(timedOut(), job, &attempt{}, callFailure("load the tables", deadline, true), false); outcome.RetryAt != nil ||
+				outcome.Status != model.FoundryGraphJobFailed || outcome.Error != fmt.Sprintf("%s (gave up after %d attempts)", says, job.Attempts) {
+				t.Fatalf("%s, last attempt: outcome = %+v", limit, outcome)
+			}
+		}
+
+		// A failure that settles the job keeps its own words, timed out or not.
+		h.task.cfg.Timeout = 2 * time.Hour
+		refused := callFailure("load the tables", status.Error(codes.InvalidArgument, "bad"), false)
+		if outcome := h.task.outcome(timedOut(), loadJob(), &attempt{}, refused, false); outcome.Status != model.FoundryGraphJobFailed ||
+			outcome.Error != "the ontology agent refused the request to load the tables" {
+			t.Fatalf("outcome = %+v, want the refusal", outcome)
+		}
+		spent := &failure{Budget: true, Message: "this load reached its $20 cap"}
+		if outcome := h.task.outcome(timedOut(), loadJob(), &attempt{}, spent, false); outcome.Status != model.FoundryGraphJobBudgetExhausted ||
+			outcome.Error != spent.Message {
+			t.Fatalf("outcome = %+v, want the budget", outcome)
+		}
+		// A deadline that isn't the attempt's (a lease lost, a worker
+		// stopping) is the call's failure, as before.
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		if outcome := h.task.outcome(cancelled, loadJob(), &attempt{}, callFailure("load the tables", deadline, true), false); outcome.Error !=
+			"the ontology agent is unavailable; Helix will retry" {
+			t.Fatalf("outcome = %+v, want the call's failure", outcome)
+		}
+	})
+
 	// An ended job may queue what follows it: the worker names the jobs,
 	// bounds an extract by this month's budget and says how many loads stay.
 	t.Run("hands an ended job's next jobs their ids, the month's budget and the loads kept", func(t *testing.T) {

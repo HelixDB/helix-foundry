@@ -191,9 +191,12 @@ test("opens a new install in its workspace's onboarding, never the workspace pic
   await expect(
     page.getByRole("heading", { name: "Create your first workspace" }),
   ).toHaveCount(0);
-  // The same two cards as hosted: Set up here, and its agent on the local
-  // MCP.
+  // The same two cards as hosted: Set up here first, then its agent on the
+  // local MCP.
   await expect(page.getByRole("button", { name: "Set up here" })).toBeVisible();
+  await expect(page.locator(".on-start-card").first()).toContainText(
+    "Set up here",
+  );
   await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   expect(prompt).toContain("http://localhost:8081/mcp");

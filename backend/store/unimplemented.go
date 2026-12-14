@@ -2476,9 +2476,9 @@ func (u Unimplemented) ListFoundryClaimDecisions(context.Context, string, []stri
 	u.unimplemented("ListFoundryClaimDecisions")
 	return nil, nil
 }
-func (u Unimplemented) ListFoundryReviewSummaries(context.Context, string) ([]model.FoundryReviewSummary, error) {
+func (u Unimplemented) ListFoundryReviewSummaries(context.Context, string) (model.FoundryReviewSummaries, error) {
 	u.unimplemented("ListFoundryReviewSummaries")
-	return nil, nil
+	return model.FoundryReviewSummaries{}, nil
 }
 func (u Unimplemented) FoundryReviewIndexing(context.Context, string) (bool, error) {
 	u.unimplemented("FoundryReviewIndexing")

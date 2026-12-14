@@ -37,7 +37,7 @@ test("copies the setup prompt where there is no ontology yet", async ({
   await copy.click();
   await expect.poll(clipboard).toContain("- No ontology yet.");
 
-  // The card beside it, Set up here, continues into the wizard, which has
+  // The card before it, Set up here, continues into the wizard, which has
   // no prompt.
   await page.getByRole("button", { name: "Set up here" }).click();
   await expect(copy).toHaveCount(0);

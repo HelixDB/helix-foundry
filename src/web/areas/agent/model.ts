@@ -1609,7 +1609,18 @@ const DISPLAYS: {
   create_load: (d) => {
     const ontology = ref(d.ontology),
       version = versionRef(d.version);
-    return ontology && version ? { ontology, version } : undefined;
+    return ontology && version
+      ? {
+          ontology,
+          version,
+          ...opt("staged", d.staged === true ? (true as const) : undefined),
+        }
+      : undefined;
+  },
+  delete_load: (d) => {
+    const ontology = ref(d.ontology),
+      load = loadRef(d.load);
+    return ontology && load ? { ontology, load } : undefined;
   },
   set_current_load: (d) => {
     const ontology = ref(d.ontology),
@@ -2068,14 +2079,26 @@ const VIEWS: {
     };
   },
   create_load: (d) => ({
-    title: `Load ${vN(d.version)} of ${quoted(d.ontology)}`,
+    title: `${d.staged ? "Stage" : "Load"} ${vN(d.version)} of ${quoted(d.ontology)}`,
     facts: [
       { label: "Ontology", value: nameOf(d.ontology) },
       { label: "Version", value: vN(d.version) },
     ],
-    does: "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
+    does: d.staged
+      ? "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The current load keeps serving until this one is made current."
+      : "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
     cost: LOAD_CAPS,
-    run: "Load",
+    run: d.staged ? "Stage" : "Load",
+    target: nameOf(d.ontology),
+  }),
+  delete_load: (d) => ({
+    title: `Delete ${d.load.version.number ? `the v${d.load.version.number} load` : "a load"} of ${quoted(d.ontology)}`,
+    facts: [
+      { label: "Ontology", value: nameOf(d.ontology) },
+      { label: "Load", value: loadText(d.load) },
+    ],
+    does: "Removes what this load wrote from the ontology’s database. The current load is not touched.",
+    run: "Delete",
     target: nameOf(d.ontology),
   }),
   set_current_load: (d) => ({
@@ -2612,6 +2635,8 @@ export function resultLink(
     case "create_load":
     case "set_current_load":
       return on(o && made && ontologyPaths.load(o, made), "Open the load");
+    case "delete_load":
+      return on(o && ontologyPaths.loads(o), "Open the loads");
     case "add_sample_data":
       return on(o && ontologyPaths.ontology(o), "Open the ontology");
     case "sync_connector":

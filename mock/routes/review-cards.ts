@@ -43,8 +43,10 @@ import { tenantGraph } from "./databases";
 import {
   appliedOf,
   currentLoadId,
-  currentLoadVersionId,
+  loadVersionId,
+  ontologyLoad,
   servableLoad,
+  stagedLoad,
 } from "./loads";
 import {
   isScope,
@@ -126,7 +128,7 @@ function indexOf(o: StoredOntology, load: string): Index {
   const g = tenantGraph(o.tenantId);
   const definition = ontologyVersion(
     o.id,
-    currentLoadVersionId(o.id) || "",
+    loadVersionId(load) || "",
   )?.definition;
   const byDoc = new Map<string, Review[]>(),
     quotes = new Map<string, Quote[]>(),
@@ -280,8 +282,8 @@ export function reviewCardOf(
  */
 export function openReviews(
   o: StoredOntology,
+  load = servableLoad(o.id)?.loadId,
 ): Omit<FoundryReviewSummary, "ontologyId"> | null {
-  const load = servableLoad(o.id)?.loadId;
   if (!load) return null;
   const saved = decisions.get(o.id) || [];
   const open = indexOf(o, load).cards.filter(
@@ -303,16 +305,28 @@ const walkOrder = (a: Card, b: Card) =>
   a.shuffle - b.shuffle ||
   (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-/** The ontology's current load, servable, or the backend's refusal. */
-function reviewLoad(o: StoredOntology): string | MockReply {
-  const load = servableLoad(o.id)?.loadId;
-  if (load) return load;
-  return currentLoadId(o.id)
-    ? fail("FAILED_PRECONDITION", "the load is not ready")
-    : fail(
-        "FAILED_PRECONDITION",
-        "load the ontology before reading its reviews",
-      );
+/**
+ * The load whose reviews are read, servable, or the backend's refusal
+ * (api/review_cards.go reviewLoad): `loadId` empty for the current load,
+ * else the current load or a staged one.
+ */
+function reviewLoad(o: StoredOntology, loadId = ""): string | MockReply {
+  const current = currentLoadId(o.id);
+  if (!current)
+    return fail(
+      "FAILED_PRECONDITION",
+      "load the ontology before reading its reviews",
+    );
+  const l = ontologyLoad(o.id, loadId || current);
+  if (!l) return fail("NOT_FOUND", "load not found");
+  if (l.id !== current && l.origin !== "staged")
+    return fail(
+      "FAILED_PRECONDITION",
+      "only the current load's reviews, or a staged load's, can be read",
+    );
+  if (l.status !== "ready" && l.status !== "partial")
+    return fail("FAILED_PRECONDITION", "the load is not ready");
+  return l.id;
 }
 
 const withApplied = (o: string, d: FoundryReviewDecision) => {
@@ -636,7 +650,21 @@ export const reviewCardRoutes: MockRoute[] = [
           return summary ? [{ ontologyId: o.id, ...summary }] : [];
         },
       );
-      return ok({ ontologies } satisfies GetFoundryReviewSummaryResponse);
+      // Each staged load writing, ready or partial: one being written is
+      // indexing, with nothing counted yet.
+      const staged = workspaceOntologies(m.workspaceId).flatMap(
+        (o): FoundryReviewSummary[] => {
+          const l = stagedLoad(o.id);
+          if (!l) return [];
+          return l.status === "writing"
+            ? [{ ontologyId: o.id, loadId: l.id, open: 0, indexing: true }]
+            : [{ ontologyId: o.id, ...openReviews(o, l.id)! }];
+        },
+      );
+      return ok({
+        ontologies,
+        staged,
+      } satisfies GetFoundryReviewSummaryResponse);
     },
   },
   {
@@ -672,7 +700,7 @@ export const reviewCardRoutes: MockRoute[] = [
             "page_token is not one this list returned",
           );
       }
-      const load = reviewLoad(s.o);
+      const load = reviewLoad(s.o, req.query.get("loadId") ?? "");
       if (typeof load !== "string") return load;
       if (tokenLoad && tokenLoad !== load)
         return fail(

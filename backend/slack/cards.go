@@ -291,6 +291,12 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 		return out
 	}),
 	"create_load": view(func(d agent.CreateLoadDisplay) cardView {
+		if d.Staged {
+			return cardView{title: "Stage " + vN(d.Version) + " of " + quoted(d.Ontology), run: "Stage",
+				facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Version", vN(d.Version)}},
+				does:  "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The current load keeps serving until this one is made current.",
+				cost:  "Reading its documents spends the workspace’s load budget."}
+		}
 		return cardView{title: "Load " + vN(d.Version) + " of " + quoted(d.Ontology), run: "Load",
 			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Version", vN(d.Version)}},
 			does:  "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
@@ -307,6 +313,15 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 		return cardView{title: "Make " + load + " current for " + quoted(d.Ontology), run: "Make current",
 			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Load", loadText(d.Load)}, {"Current now", current}},
 			does:  "The Explorer, Records and Founder read this load from then on. Nothing is written or deleted."}
+	}),
+	"delete_load": view(func(d agent.DeleteLoadDisplay) cardView {
+		load := "a load"
+		if d.Load.Version.Number > 0 {
+			load = "the v" + strconv.Itoa(d.Load.Version.Number) + " load"
+		}
+		return cardView{title: "Delete " + load + " of " + quoted(d.Ontology), run: "Delete",
+			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Load", loadText(d.Load)}},
+			does:  "Removes what this load wrote from the ontology’s database. The current load is not touched."}
 	}),
 	"revise_version": view(func(d agent.ReviseDisplay) cardView {
 		edits := listOf(d.Edits, func(e agent.EditDisplay) string {
@@ -802,6 +817,7 @@ var proposalTitles = map[string]string{
 	"set_current_version": "Make a version current",
 	"create_load":         "Load a version",
 	"set_current_load":    "Make a load current",
+	"delete_load":         "Delete a load",
 	"revise_version":      "Edit a version",
 	"sync_connector":      "Sync a connection",
 	"add_sample_data":     "Add the sample company’s data",

@@ -2032,6 +2032,12 @@ message CreateFoundryLoadRequest {
   string ontology_id = 2;
   string version_id = 3;
   string client_token = 4;
+  // Written beside the current load, never made current by its end. Promote
+  // it with loads/{id}:set-current; discard it with DELETE, or :cancel while
+  // it is written. FAILED_PRECONDITION without a current load, or while
+  // another staged load is writing, ready or partial. The same client_token
+  // with staged set differently is INVALID_ARGUMENT while the load shows it.
+  bool staged = 5;
 }
 message FoundryLoadResponse {
   FoundryLoad load = 1;
@@ -2284,12 +2290,17 @@ message ListFoundryReviewsRequest {
   // Only these reviews, at most 50, each listed once if the current load
   // holds it; never with page_token.
   repeated string review_keys = 3;
-  // The next_page_token of a previous page, of the load still current:
+  // The next_page_token of a previous page, of the same load:
   // FAILED_PRECONDITION once another load became current.
   string page_token = 4;
+  // The load to read: empty for the current load, else the current load or
+  // a staged load that is ready or partial (FAILED_PRECONDITION otherwise).
+  // A staged load's reviews are read only: settling acts on the current
+  // load.
+  string load_id = 5;
 }
 message ListFoundryReviewsResponse {
-  // The current load the reviews are of.
+  // The load the reviews are of.
   string load_id = 1;
   repeated FoundryReview reviews = 2;
   // Set while more reviews follow, up to the 10,000th.
@@ -2378,11 +2389,15 @@ message GetFoundryReviewSummaryRequest {
 message GetFoundryReviewSummaryResponse {
   // One per live ontology with a current load.
   repeated FoundryReviewSummary ontologies = 1;
+  // One per live ontology's staged load that is writing, ready or partial:
+  // its load_id is the staged load's, and one being written is indexing.
+  repeated FoundryReviewSummary staged = 2;
 }
 
-// ListFoundryReviewCardsRequest lists a page of the current load's open
-// cards. FAILED_PRECONDITION without a current load, or for a page_token of
-// a load no longer current.
+// ListFoundryReviewCardsRequest lists a page of a load's open cards, the
+// current load's unless load_id names a staged load. FAILED_PRECONDITION
+// without a current load, or for a page_token of another load than the one
+// read.
 message ListFoundryReviewCardsRequest {
   string workspace_id = 1;
   string ontology_id = 2;
@@ -2395,6 +2410,10 @@ message ListFoundryReviewCardsRequest {
   string type = 5;
   string document_id = 6;
   string page_token = 7;
+  // The load to read: empty for the current load, else the current load or
+  // a staged load that is ready or partial (FAILED_PRECONDITION otherwise).
+  // A staged load's cards are read only: settling acts on the current load.
+  string load_id = 8;
 }
 message ListFoundryReviewCardsResponse {
   string load_id = 1;

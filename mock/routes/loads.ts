@@ -31,6 +31,7 @@ import type {
   JobStatus,
   ListLoadsResponse,
   LoadResponse,
+  LoadOrigin,
   LoadStatus,
   ReadFoundryGraphRequest,
   ReadFoundryGraphResponse,
@@ -276,6 +277,9 @@ type StoredLoad = {
   tenantId: string;
   versionId: string;
   clientToken: string;
+  // user, or staged: written beside the current load and never made current
+  // by its end; :set-current makes it user. The mock queues no refreshes.
+  origin: Exclude<LoadOrigin, "refresh">;
   status: LoadStatus | "deleted";
   createdAt: string;
   finishedAt: string | null;
@@ -440,6 +444,20 @@ const jobsOf = (ontologyId: string) =>
   state.jobs.filter((j) => j.ontologyId === ontologyId);
 const loadById = (loadId: string) =>
   state.loads.find((l) => l.id === loadId && l.status !== "deleted");
+/** The version a load of any status but deleted writes. */
+export const loadVersionId = (loadId: string) => loadById(loadId)?.versionId;
+/** A staged load still waiting to be made current or discarded. */
+const pendingStaged = (l: StoredLoad) =>
+  l.origin === "staged" &&
+  (l.status === "writing" || l.status === "ready" || l.status === "partial");
+/**
+ * The ontology's staged load that is writing, ready or partial, if any: the
+ * review summary's and the review pages' (./review-cards.ts).
+ */
+export const stagedLoad = (ontologyId: string) => {
+  advanceLoads(ontologyId);
+  return loadsOf(ontologyId).find(pendingStaged);
+};
 const versionName = (j: { ontologyId: string; versionId: string }) =>
   `foundry-v${ontologyVersion(j.ontologyId, j.versionId)?.version ?? 0}`;
 /**
@@ -1741,6 +1759,7 @@ function purge(ontologyId: string, at: number) {
     ...current,
     id: id("load"),
     clientToken: id("purge"),
+    origin: "user",
     status: "writing",
     createdAt: iso(at),
     finishedAt: null,
@@ -1934,8 +1953,13 @@ function retain(ontologyId: string, replaced?: string) {
     ["ready", "partial", "failed"].includes(l.status),
   );
   const clean = !current || !purgedProfiles(current);
+  // A staged load waiting to be made current is kept outside the count,
+  // and is never the rollback (the store's retainFoundryLoads).
+  const staged = (l: StoredLoad) =>
+    l.origin === "staged" && (l.status === "ready" || l.status === "partial");
   const selectable = (l: StoredLoad) =>
     l !== current &&
+    !staged(l) &&
     (l.status === "ready" || l.status === "partial") &&
     !purgedProfiles(l);
   // Mirrors the store's keep >= 2 (RETAIN_LOADS is 5).
@@ -1945,7 +1969,9 @@ function retain(ontologyId: string, replaced?: string) {
       finished.find(selectable);
     if (rollback) kept.add(rollback.id);
   }
-  for (const l of finished) if (kept.size < RETAIN_LOADS) kept.add(l.id);
+  for (const l of finished)
+    if (!staged(l) && kept.size < RETAIN_LOADS) kept.add(l.id);
+  for (const l of finished) if (staged(l)) kept.add(l.id);
   const targeted = new Set(
     jobsOf(ontologyId)
       .filter(live)
@@ -2041,7 +2067,17 @@ function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
   }
   const wasCurrent = loadById(currentLoadId(j.ontologyId) || "")?.id;
   const l = loadById(j.loadId);
-  if (l && j.kind === "load") {
+  if (l && j.kind === "load" && l.origin === "staged") {
+    // A staged load's end never makes it current: the current load keeps
+    // serving until a person makes this one current.
+    l.finishedAt = iso(at);
+    l.status =
+      status === "succeeded"
+        ? "ready"
+        : status === "budget_exhausted"
+          ? "partial"
+          : "failed";
+  } else if (l && j.kind === "load") {
     l.finishedAt = iso(at);
     if (status === "succeeded") {
       l.status = "ready";
@@ -2494,6 +2530,7 @@ const toLoad = (l: StoredLoad): FoundryLoad => {
     version: versionName(l),
     status: l.status as LoadStatus,
     current: currentLoadId(l.ontologyId) === l.id,
+    origin: l.origin,
     createdAt: l.createdAt,
     finishedAt: l.finishedAt,
     jobs: jobs.slice(0, LISTED_JOBS).map(toJob),
@@ -2557,17 +2594,38 @@ const BASE =
  * load; a version that is missing or can't be loaded, a live load or
  * extract, or a spent month is refused. A person's work. The new ontology
  * worker's first draft (loadWhenReady) queues its load this way too.
+ * `staged` writes it beside the current load, never made current by its
+ * end: refused without a current load, or while another staged load is
+ * writing, ready or partial; the same token for another version, or staged
+ * differently while the load shows it, is refused. The backend's order: the
+ * replay, the version, the month's budget, the staged checks, then a live
+ * job.
  */
 export function queueLoad(
   o: StoredOntology,
   versionId: string,
   clientToken: string,
+  staged = false,
 ): StoredLoad | MockReply {
   advanceLoads(o.id);
   const again = state.loads.find(
     (l) => l.ontologyId === o.id && l.clientToken === clientToken,
   );
-  if (again) return again;
+  if (again)
+    return again.versionId !== versionId
+      ? fail(
+          "INVALID_ARGUMENT",
+          "client_token was already used for another version",
+        )
+      : (again.origin === "staged" && !staged) ||
+          (again.origin === "user" &&
+            staged &&
+            (again.status === "writing" || again.status === "failed"))
+        ? fail(
+            "INVALID_ARGUMENT",
+            "client_token was already used for a load staged differently",
+          )
+        : again;
   const v = ontologyVersion(o.id, versionId);
   if (!v) return fail("NOT_FOUND", "ontology version not found");
   const def = v.definition as { format?: string; status?: string };
@@ -2583,16 +2641,26 @@ export function queueLoad(
     );
   const evaluation = ruleEvaluationRefusal(v.definition);
   if (evaluation) return fail("FAILED_PRECONDITION", evaluation);
+  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
+    return fail(
+      "FAILED_PRECONDITION",
+      `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
+    );
+  if (staged && !currentLoadId(o.id))
+    return fail(
+      "FAILED_PRECONDITION",
+      "a staged load keeps the current load serving; load the ontology first",
+    );
+  if (staged && loadsOf(o.id).some(pendingStaged))
+    return fail(
+      "FAILED_PRECONDITION",
+      "a staged load is already waiting; make it current or discard it first",
+    );
   const running = jobsOf(o.id).find(live);
   if (running && running.kind !== "delete")
     return fail(
       "FAILED_PRECONDITION",
       "a load or extract of this ontology is already queued or running",
-    );
-  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
-    return fail(
-      "FAILED_PRECONDITION",
-      `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
     );
   // A new load stops a delete; the load stays deleting and its delete
   // runs again once the new load ends.
@@ -2609,6 +2677,7 @@ export function queueLoad(
     tenantId: o.tenantId,
     versionId: v.id,
     clientToken,
+    origin: staged ? "staged" : "user",
     status: "writing",
     createdAt: now(),
     finishedAt: null,
@@ -2733,7 +2802,12 @@ export const loadRoutes: MockRoute[] = [
           "INVALID_ARGUMENT",
           "clientToken must be 1 to 128 characters",
         );
-      const l = queueLoad(s.o, body.versionId || "", clientToken);
+      const l = queueLoad(
+        s.o,
+        body.versionId || "",
+        clientToken,
+        body.staged === true,
+      );
       return "clientToken" in l
         ? ok({ load: toLoad(l) } satisfies LoadResponse)
         : l;
@@ -2794,6 +2868,8 @@ export const loadRoutes: MockRoute[] = [
           "this load holds People enrichment profiles the workspace no longer allows; load the version again",
         );
       state.current.set(s.o.id, l.id);
+      // A staged load made current is the person's load from now on.
+      l.origin = "user";
       // The documents its scope holds that it misses are read into it: now,
       // or after the live job.
       joinScope(l);

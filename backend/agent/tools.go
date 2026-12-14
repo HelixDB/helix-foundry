@@ -181,6 +181,7 @@ var Operations = map[string]bool{
 	"set_current_version": true,
 	"create_load":         true,
 	"set_current_load":    true,
+	"delete_load":         true,
 	"revise_version":      true,
 	"sync_connector":      true,
 	"add_sample_data":     true,
