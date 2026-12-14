@@ -9017,7 +9017,7 @@ function amazonLacks(roles: string[]) {
     : `the app has none of the roles ${roles.slice(0, -1).join(", ")} or ${roles.at(-1)}${fix.replace("add it", "add one")}`;
 }
 
-const utcDay = (d: Date) =>
+const utcMidnight = (d: Date) =>
   new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const yearsBack = (d: Date, years: number) => {
@@ -9061,7 +9061,7 @@ function prepareAmazonSeller(
     ids.push(id);
   }
   const marketplaceIds = [...new Set(ids)].sort();
-  const today = utcDay(new Date());
+  const today = utcMidnight(new Date());
   let historyStart = String(raw.historyStart || "").trim();
   if (!historyStart) historyStart = isoDay(yearsBack(today, 2));
   else {
@@ -9176,7 +9176,7 @@ function discoverAmazonSeller(
     start = new Date((s.historyStart || "") + "T00:00:00Z"),
     warnings: string[] = [];
   if (
-    start < yearsBack(utcDay(now), 2) &&
+    start < yearsBack(utcMidnight(now), 2) &&
     (ok.has("sales_traffic_daily") || ok.has("settlement_lines"))
   )
     warnings.push(
