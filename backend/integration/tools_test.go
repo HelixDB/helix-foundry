@@ -1229,8 +1229,9 @@ func mustJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
-// An empty workspace_id is the caller's only workspace, a user's as a key's, read only when a call
-// leaves it empty; a user of several is told to name one.
+// An empty workspace_id is the caller's only workspace, a user's as a key's, read once as the
+// caller connects (for its answer style) and then only when a call leaves it empty; a user of
+// several is told to name one.
 func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 	for name, only := range map[string]string{"one workspace": "workspace-1", "several": ""} {
 		t.Run(name, func(t *testing.T) {
