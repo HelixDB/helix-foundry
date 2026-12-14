@@ -14,8 +14,9 @@ import {
   uploadCard,
 } from "./support/mock";
 
-// Onboarding on the user's own data: Get started's two cards (Set up with
-// your agent, Set up here) and the sample company's link under them; the one
+// Onboarding on the user's own data: Get started's two cards (Set up here
+// first, then Set up with your agent) and the sample company's link under
+// them; the one
 // new-ontology wizard's Your company step (the domain from the user's email,
 // Research, its questions with guesses and chips, what it says when the site
 // can't be read or the research fails, Skip); the goal drafted from the
@@ -32,7 +33,7 @@ const researched = async () =>
     /^POST \/v1\/workspaces\/\w+\/foundry\/company-research \d+$/.test(r),
   );
 
-test("offers two ways to set up, side by side, with the sample a link under them", async ({
+test("offers two ways to set up, side by side with the user's own data first, and the sample a link under them", async ({
   page,
 }) => {
   await signInToNewWorkspace(page);
@@ -49,11 +50,13 @@ test("offers two ways to set up, side by side, with the sample a link under them
   await expect(
     page.getByRole("link", { name: "Or look around a sample company first" }),
   ).toHaveAttribute("href", "/ontology/sample");
-  // Two equal cards side by side; one column on a phone.
+  // Two equal cards side by side, Set up here first; one column on a
+  // phone, Set up here on top.
   const boxes = async () =>
-    Promise.all([agent.boundingBox(), here.boundingBox()]);
+    Promise.all([here.boundingBox(), agent.boundingBox()]);
   let [a, b] = await boxes();
   expect(Math.round(a!.y)).toBe(Math.round(b!.y));
+  expect(b!.x).toBeGreaterThan(a!.x + a!.width - 1);
   expect(Math.abs(a!.width - b!.width)).toBeLessThan(2);
   await page.setViewportSize({ width: 375, height: 800 });
   [a, b] = await boxes();

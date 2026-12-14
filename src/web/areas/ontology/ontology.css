@@ -1424,9 +1424,9 @@ button.on-stepper-button:hover {
 .on-tour-sources small {
   color: var(--hf-text-2);
 }
-/* Onboarding's start: two cards side by side, the user's agent and this
-   page's wizard, each its title, a line and its button at the foot (one
-   column on a phone); the sample a quiet link under them. */
+/* Onboarding's start: two cards side by side, this page's wizard first and
+   then the user's agent, each its title, a line and its button at the foot
+   (one column on a phone); the sample a quiet link under them. */
 .on-start-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
