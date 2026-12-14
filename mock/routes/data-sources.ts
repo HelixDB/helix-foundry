@@ -10997,7 +10997,12 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
   // An Attio token has no prefix: only its last four characters.
-  if (src.kind === "attio" || src.kind === "hubspot" || src.kind === "meta_ads" || src.kind === "sevdesk")
+  if (
+    src.kind === "attio" ||
+    src.kind === "hubspot" ||
+    src.kind === "meta_ads" ||
+    src.kind === "sevdesk"
+  )
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
   if (src.kind === "databricks")
