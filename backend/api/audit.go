@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -122,6 +123,41 @@ func (s *Service) audit(ctx context.Context, req any, info *grpc.UnaryServerInfo
 	}
 	s.appendAfter(ctx, ev)
 	return resp, nil
+}
+
+// auditInProcess records a change made in-process by the code behind
+// method, which the hook never sees, exactly as the hook records that
+// method's calls: req and resp are what its RPC would have taken and
+// answered. It is for a change one call makes on behalf of another method
+// (a Founder card's click approving the automation it saved, which is
+// ApproveFoundryAutomation's approval), so its entry must be written after
+// success from its request and response alone: such a change stages
+// nothing, and reads no name before it.
+func (s *Service) auditInProcess(ctx context.Context, method string, req, resp proto.Message) {
+	e, ok := auditCatalog[method].(auditEntry)
+	if !ok || e.durability != afterSuccess || e.name.kind == pathBefore || e.only != nil {
+		panic(fmt.Sprintf("api: %s isn't recorded after success from its request and response alone", method))
+	}
+	workspaceID := actor(ctx).WorkspaceID
+	if r, ok := req.(interface{ GetWorkspaceId() string }); ok && r.GetWorkspaceId() != "" {
+		workspaceID = r.GetWorkspaceId()
+	}
+	a, ok := s.auditActor(ctx, workspaceID)
+	if !ok {
+		auditUnattributed.WithLabelValues(method).Inc()
+		return
+	}
+	p := audit.NewPending(e.event(a, req.ProtoReflect()), e.fill)
+	if err := p.Update(func(ev *audit.Event) { e.apply(ev, response, resp.ProtoReflect()) }); err != nil {
+		s.auditRefused(ctx, method, p.Event(), err)
+		return
+	}
+	ev := p.Event()
+	if err := ev.Validate(); err != nil {
+		s.auditRefused(ctx, method, ev, err)
+		return
+	}
+	s.appendAfter(ctx, ev)
 }
 
 // auditRefused counts and logs a successful call's event that can't be

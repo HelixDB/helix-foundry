@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/config"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
@@ -38,9 +39,11 @@ type automationStore struct {
 	// approvedNext is the first time the last approval or resume was given.
 	approvedNext *time.Time
 	refuse       error
-	nowRun       *foundrymodel.FoundryAutomationRun
-	triggerNode  string
-	lastUpdate   foundrymodel.FoundryAutomationUpdate
+	// audited are the audit events written.
+	audited     []audit.Event
+	nowRun      *foundrymodel.FoundryAutomationRun
+	triggerNode string
+	lastUpdate  foundrymodel.FoundryAutomationUpdate
 	// stats is what FoundryAutomationRunStats answers, and statsSince what it was asked.
 	stats      *foundrymodel.FoundryAutomationRunStats
 	statsSince time.Time
@@ -198,8 +201,16 @@ func (s *automationStore) ApproveFoundryAutomation(_ context.Context, ws, id, ow
 		return nil, s.refuse
 	}
 	a := s.automations[id]
-	a.Status, s.approvedNext, a.NextFireAt = foundrymodel.FoundryAutomationActive, next, next
+	a.Status, s.approvedNext, a.NextFireAt, a.ApprovedSpecRevision = foundrymodel.FoundryAutomationActive, next, next, &a.SpecRevision
 	return s.GetFoundryAutomation(context.Background(), ws, id)
+}
+
+func (s *automationStore) AppendFoundryAuditEvent(_ context.Context, ev audit.Event) error {
+	if err := ev.Validate(); err != nil {
+		return err
+	}
+	s.audited = append(s.audited, ev)
+	return nil
 }
 
 func (s *automationStore) PauseFoundryAutomation(_ context.Context, ws, id string, by foundrymodel.FoundryAutomationActor) (*foundrymodel.FoundryAutomation, error) {
@@ -800,4 +811,32 @@ func TestRunningAnAutomationCardApprovesIt(t *testing.T) {
 	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationChanged, Detail: "it changed"}
 	end = s.approveOnClick(context.Background(), "ws-1", "user-ada", shown, ran)
 	require.Contains(t, end.Error, "not approved (it changed)")
+}
+
+// A card's click that approves the automation it saved is recorded as
+// ApproveFoundryAutomation's approval is, by the person who clicked, with
+// the spec revision approved; a click that approves nothing records none.
+func TestAutomationCardApprovalIsAudited(t *testing.T) {
+	s, store := automationService(t)
+	a := createAutomation(t, s, site("user-ada"), weeklyAutomation)
+	ran := foundrymodel.FoundryAgentActionEnd{Status: foundrymodel.FoundryAgentActionSucceeded,
+		Result: json.RawMessage(fmt.Sprintf(`{"result":{"id":%q,"revision":1}}`, a.GetId()))}
+	shown := json.RawMessage(`{"name":"Weekly","spec":` + weeklyAutomation + `}`)
+	ctx := site("user-ada")
+
+	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationChanged, Detail: "it changed"}
+	require.Contains(t, s.approveOnClick(ctx, "ws-1", "user-ada", shown, ran).Error, "not approved")
+	store.refuse = nil
+	require.Empty(t, s.approveOnClick(ctx, "ws-1", "user-ada", json.RawMessage(`{"name":"Renamed"}`), ran).Error)
+	require.Empty(t, store.audited, "no approval, no event")
+
+	require.Empty(t, s.approveOnClick(ctx, "ws-1", "user-ada", shown, ran).Error)
+	require.Len(t, store.audited, 1)
+	ev := store.audited[0]
+	require.Equal(t, audit.ActionAutomationApproved, ev.Action)
+	require.Equal(t, "ws-1", ev.WorkspaceID)
+	require.Equal(t, audit.User{ID: "user-ada", Source: audit.UserApp}, ev.Actor)
+	require.Equal(t, audit.Resource{Type: audit.ResourceTypeAutomation, ID: a.GetId(), Name: a.GetName()}, ev.Resource)
+	require.Equal(t, map[string]string{"automation.approved_spec_revision": fmt.Sprint(a.GetSpecRevision())}, ev.Details.Fields)
+	require.NotEmpty(t, ev.ID)
 }

@@ -10,7 +10,6 @@ import (
 // none: their tests serve calls through the hook (served), which records
 // every successful change. The audit log's own tests use auditStore.
 func (*agentStore) AppendFoundryAuditEvent(context.Context, audit.Event) error     { return nil }
-func (automationStore) AppendFoundryAuditEvent(context.Context, audit.Event) error { return nil }
 func (aiStore) AppendFoundryAuditEvent(context.Context, audit.Event) error         { return nil }
 func (suggestionStore) AppendFoundryAuditEvent(context.Context, audit.Event) error { return nil }
 func (*researchStore) AppendFoundryAuditEvent(context.Context, audit.Event) error  { return nil }
