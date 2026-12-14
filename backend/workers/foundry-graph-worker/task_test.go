@@ -2325,7 +2325,8 @@ func TestLoadOutcomes(t *testing.T) {
 		outcome, logged, _ := h.runLogged(t, loadJob())
 		if outcome.RetryAt == nil || outcome.Uncounted || outcome.Status != "" ||
 			outcome.Error != "the attempt reached its 300ms limit (foundry.graph.timeout); Helix will retry" ||
-			!strings.Contains(logged, "DeadlineExceeded") {
+			!strings.Contains(logged, `"err":"the attempt reached its 300ms limit (foundry.graph.timeout); Helix will retry: rpc error: code = DeadlineExceeded`) ||
+			strings.Contains(logged, "unavailable") {
 			t.Fatalf("outcome = %+v, logged %s", outcome, logged)
 		}
 

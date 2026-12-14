@@ -499,7 +499,13 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		case t.cfg.Timeout%time.Minute == 0:
 			limit = fmt.Sprintf("%dm", t.cfg.Timeout/time.Minute)
 		}
-		f = &failure{Message: fmt.Sprintf("the attempt reached its %s limit (foundry.graph.timeout); Helix will retry", limit), Err: err}
+		// The log says the limit too, over the call's own error.
+		cause := f.Err
+		if cause == nil {
+			cause = err
+		}
+		f = &failure{Message: fmt.Sprintf("the attempt reached its %s limit (foundry.graph.timeout); Helix will retry", limit), Err: cause}
+		err = f
 	}
 	logger := log.From(ctx).With("job", job.ID, "ontology", job.OntologyID, "attempt", job.Attempts,
 		"permanent", f.Permanent, "budget", f.Budget, "stopping", stopping, "err", err)
