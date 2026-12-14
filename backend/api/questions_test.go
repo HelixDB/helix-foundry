@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/helixdb/helix-foundry/backend/access"
 	"reflect"
 	"strings"
@@ -200,6 +201,31 @@ func TestAskFoundryQuestion(t *testing.T) {
 		}
 		if _, err := ask(s, "c1", "Something else?"); status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("token reused for another question: %v", err)
+		}
+	})
+
+	// Where a question was asked is the kind of caller that asked it: a person
+	// on the site, an agent on the MCP, a grantee; a caller of no known kind
+	// is unknown. Founder's worker marks its own afterwards.
+	t.Run("stores where it was asked", func(t *testing.T) {
+		s, store := questionService(t)
+		for i, c := range []struct {
+			actor ports.Actor
+			want  foundrymodel.FoundryQuestionOrigin
+		}{
+			{person, foundrymodel.FoundryQuestionOriginWeb},
+			{ports.Actor{Source: ports.SourceMCP, UserID: "user-1"}, foundrymodel.FoundryQuestionOriginMCP},
+			{ports.Actor{Source: ports.SourceEventSource}, foundrymodel.FoundryQuestionOriginUnknown},
+			{ports.Actor{}, foundrymodel.FoundryQuestionOriginUnknown},
+		} {
+			resp, err := s.AskFoundryQuestion(ports.WithActor(context.Background(), c.actor), &foundryv1.AskFoundryQuestionRequest{
+				WorkspaceId: "ws-1", OntologyId: "ont-1", Question: "Who?", ClientToken: fmt.Sprintf("o%d", i)})
+			if err != nil {
+				t.Fatalf("%+v: %v", c.actor, err)
+			}
+			if got := store.questions[i]; got.ID != resp.GetQuestion().GetId() || got.Origin != c.want {
+				t.Fatalf("%+v: stored %s, want %s", c.actor, got.Origin, c.want)
+			}
 		}
 	})
 
