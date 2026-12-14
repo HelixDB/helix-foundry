@@ -995,9 +995,12 @@ describe("install", () => {
     assert.match(plist, /<string>\/Users\/a&amp;b\/claude<\/string>/);
     assert.match(plist, /<key>KeepAlive<\/key>\s*<true\/>/);
     const unit = systemdUnit(s);
-    assert.match(
-      unit,
-      /^ExecStart="\/usr\/local\/bin\/npx" "-y" "@helixdb\/foundry-agent-host@0\.1\.0" "run" "--claude" "\/Users\/ada\/\.local\/bin\/claude"$/m,
+    assert.ok(
+      unit
+        .split("\n")
+        .includes(
+          `ExecStart="/usr/local/bin/npx" "-y" "@helixdb/foundry-agent-host@${VERSION}" "run" "--claude" "/Users/ada/.local/bin/claude"`,
+        ),
     );
     assert.match(unit, /^Restart=always$/m);
     assert.match(
