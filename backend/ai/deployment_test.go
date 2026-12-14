@@ -72,6 +72,24 @@ func TestNewDeployment(t *testing.T) {
 		"a Cohere default":            {local(config.AIDefault{Provider: "cohere", APIKey: "co-k", Models: models("command-a-03-2025")}, true), "cohere can't be a default"},
 		"http without private hosts":  {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1", Models: models("m")}, false), "provider.base_url"},
 		"an unknown API for a server": {local(config.AIDefault{Provider: "openai_compatible", BaseURL: "https://llm.example.com/v1", API: "messages", Models: models("m")}, true), "provider.api"},
+		"an extra of an unknown kind": {func(c *config.Config) { c.Foundry.AI.Extra = map[string]config.AIExtra{"gemini": {APIKey: "k"}} }, "foundry.ai.extra.gemini"},
+		"an extra of the default's kind": {func(c *config.Config) { c.Foundry.AI.Extra = map[string]config.AIExtra{"anthropic": {APIKey: "k"}} },
+			"foundry.ai.extra.anthropic is the default's own kind"},
+		"an extra with an endpoint of its own": {func(c *config.Config) { c.Foundry.AI.Extra = map[string]config.AIExtra{"azure_openai": {APIKey: "k"}} },
+			"an extra is anthropic or openai"},
+		"a Cohere extra":  {func(c *config.Config) { c.Foundry.AI.Extra = map[string]config.AIExtra{"cohere": {APIKey: "k"}} }, "an extra is anthropic or openai"},
+		"an Ollama extra": {func(c *config.Config) { c.Foundry.AI.Extra = map[string]config.AIExtra{"ollama": {}} }, "an extra is anthropic or openai"},
+		"an over-long extra": {func(c *config.Config) {
+			c.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {APIKey: strings.Repeat("k", MaxKeyBytes+1)}}
+		}, "longer than"},
+		"a keyless extra locally": {func(c *config.Config) {
+			local(c.Foundry.AI.Default, true)(c)
+			c.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {}}
+		}, "foundry.ai.extra.openai.api_key is required"},
+		"an extra with no default": {func(c *config.Config) {
+			local(config.AIDefault{}, true)(c)
+			c.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {APIKey: "k"}}
+		}, "names no provider"},
 	} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			cfg := hostedConfig(sentinel)
@@ -85,6 +103,36 @@ func TestNewDeployment(t *testing.T) {
 			}
 		})
 	}
+
+	// Helix's OpenAI key beside its Claude: an extra, which hosted needs no
+	// key for where no model calls are made.
+	t.Run("reads extras beside the default", func(t *testing.T) {
+		cfg := hostedConfig(sentinel)
+		cfg.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {APIKey: "sk-helix"}}
+		d, err := NewDeployment(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := d.Default.Extras; len(got) != 1 || got[0].Provider != (OpenAI{}) || got[0].Key.Reveal() != "sk-helix" {
+			t.Fatalf("extras = %+v", got)
+		}
+		if d.Offers(KindOpenAI) {
+			t.Fatal("an extra is offered to owners")
+		}
+		cfg.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {}}
+		if d, err = NewDeployment(cfg); err != nil || len(d.Default.Extras) != 1 || !d.Default.Extras[0].Key.IsZero() {
+			t.Fatalf("keyless hosted extra: %+v, %v", d, err)
+		}
+		// An OpenAI default takes Claude beside it, in kind order.
+		local(config.AIDefault{Provider: "openai", APIKey: "sk-local", Models: models("gpt-6.1-sol")}, true)(cfg)
+		cfg.Foundry.AI.Extra = map[string]config.AIExtra{"anthropic": {APIKey: "sk-ant-local"}}
+		if d, err = NewDeployment(cfg); err != nil || len(d.Default.Extras) != 1 || d.Default.Extras[0].Provider != (Anthropic{}) {
+			t.Fatalf("Claude beside OpenAI: %+v, %v", d, err)
+		}
+		if printed := fmtAll(d.Default.Extras); strings.Contains(printed, "sk-ant-local") {
+			t.Fatalf("an extra prints its key: %s", printed)
+		}
+	})
 
 	// A local install may have no provider, or run on a server on the same
 	// machine, priced free.
@@ -161,7 +209,7 @@ func TestDetectedDefault(t *testing.T) {
 		cur.Settings.Models.Ask != (Model{Name: "llama3.2:1b", Price: PriceFree{}}) || !cur.Key.IsZero() {
 		t.Fatalf("found Ollama: %+v", cur)
 	}
-	if err := d.CheckDefault(found.Load().Default); err != nil {
+	if err := d.CheckDefault(found.Load().Default, nil); err != nil {
 		t.Fatal(err)
 	}
 	found.Store(config.DetectedAIDefault{Default: config.AIDefault{Provider: "anthropic", APIKey: sentinel, Models: models("claude-sonnet-5-5")}})
@@ -170,13 +218,28 @@ func TestDetectedDefault(t *testing.T) {
 	}
 	// A workspace without a setting of its own runs on it.
 	r := &Resolver{DB: activeConfigs{}, Deployment: d}
-	if got, err := r.Resolve(context.Background(), "ws-1"); err != nil || got.Source != SourceDefault || got.Key.Reveal() != sentinel {
+	if got, err := r.Resolve(context.Background(), "ws-1"); err != nil || got.Source != SourceDefault || got.Key.Reveal() != sentinel || got.Extras != nil {
 		t.Fatalf("Resolve() = %+v, %v", got, err)
+	}
+	// The OpenAI key found beside it is an extra, which a resolve carries.
+	extra := map[string]config.AIExtra{"openai": {APIKey: "sk-found"}}
+	found.Store(config.DetectedAIDefault{Default: found.Load().Default, Extra: extra})
+	if got, err := r.Resolve(context.Background(), "ws-1"); err != nil || len(got.Extras) != 1 || got.Extras[0].Provider != (OpenAI{}) ||
+		got.Extras[0].Key.Reveal() != "sk-found" {
+		t.Fatalf("Resolve() with an extra = %+v, %v", got, err)
+	}
+	if err := d.CheckDefault(found.Load().Default, extra); err != nil {
+		t.Fatal(err)
+	}
+	// An extra that doesn't check makes the whole find none.
+	found.Store(config.DetectedAIDefault{Default: found.Load().Default, Extra: map[string]config.AIExtra{"anthropic": {APIKey: "k"}}})
+	if d.Current() != nil {
+		t.Fatal("used a found default whose extra doesn't check")
 	}
 	// One that doesn't check is none, as is none found.
 	bad := config.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: models("m")}
 	found.Store(config.DetectedAIDefault{Default: bad})
-	if d.Current() != nil || d.CheckDefault(bad) == nil {
+	if d.Current() != nil || d.CheckDefault(bad, nil) == nil {
 		t.Fatal("used a default that doesn't check")
 	}
 	found.Store(config.DetectedAIDefault{Summary: "none"})

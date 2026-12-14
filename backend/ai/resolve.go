@@ -54,6 +54,9 @@ type Resolved struct {
 	ConfigID string
 	// Report is what the config's probe found; empty for the default.
 	Report ProbeReport
+	// Extras are the default's (Default.Extras), whose catalog models a
+	// Founder turn may run on too; none on a workspace's own provider.
+	Extras []Extra
 	// CallTimeout bounds each JSON or text call's attempt (foundry.ai.call_timeout).
 	CallTimeout time.Duration
 	// Rules are the deployment's for the provider's endpoint: a call dials
@@ -216,7 +219,9 @@ func (r *Resolver) choice(ctx context.Context, workspaceID string) (Resolved, *m
 		if def == nil {
 			return Resolved{}, nil, ErrNotConfigured
 		}
-		return Resolved{Source: SourceDefault, Settings: def.Settings, Key: def.Key, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}, nil, nil
+		return Resolved{
+			Source: SourceDefault, Settings: def.Settings, Key: def.Key, Extras: def.Extras, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules,
+		}, nil, nil
 	case err != nil:
 		return Resolved{}, nil, fmt.Errorf("read the workspace's AI setting: %w", err)
 	}

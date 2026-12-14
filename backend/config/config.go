@@ -14,6 +14,7 @@ package config
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/netip"
@@ -68,6 +69,9 @@ type DetectedAIDefault struct {
 	// Default is the provider found, read as foundry.ai.default is; its
 	// Provider is "" when none was.
 	Default AIDefault
+	// Extra are the other providers found with a key, read as
+	// foundry.ai.extra is: Founder's turns on Default may also run on them.
+	Extra map[string]AIExtra
 	// Summary says, for the owner, what is used and why, or what was looked
 	// for and how to set a provider up. It never holds a key.
 	Summary string
@@ -1461,6 +1465,15 @@ type AIConfig struct {
 	// required; locally it is the install's own, and none while Provider is
 	// empty, so model work is refused until an owner chooses one.
 	Default AIDefault `koanf:"default"`
+	// Extra are providers beside Default, keyed by kind (anthropic or
+	// openai, never Default's own), each with the deployment's key for it:
+	// a Founder turn of a workspace on Default may run on any of their
+	// catalog models too, on that provider and key, priced by the catalog.
+	// Every other model call, and a workspace on its own provider, keeps
+	// to its one provider. Hosted, Helix's OpenAI key beside its Claude is
+	// foundry.ai.extra.openai.api_key, HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY
+	// in the environment. None is none.
+	Extra map[string]AIExtra `koanf:"extra"`
 	// Kinds are the provider kinds owners may choose: the rollout gate. A kind
 	// is added once the ontology-agent image implements it.
 	Kinds []string `koanf:"kinds"`
@@ -1486,6 +1499,12 @@ type AIDefault struct {
 	API           string   `koanf:"api"`
 	ContextTokens uint32   `koanf:"context_tokens"`
 	Models        AIModels `koanf:"models"`
+}
+
+// AIExtra is a provider beside the default (AIConfig.Extra): its kind is
+// its key in the map, and APIKey the key its calls send.
+type AIExtra struct {
+	APIKey string `koanf:"api_key"`
 }
 
 // AIModels names a model per task: drafting ontologies, answering
@@ -1526,8 +1545,9 @@ type AIProbe struct {
 // validate checks foundry.ai for a process that serves or makes model calls.
 // Hosted Foundry runs on Helix's Claude: an anthropic default naming every model,
 // public https endpoints only and no Ollama (a hosted Ollama would be a
-// public server with no key); the key is required where model calls are
-// made. Locally an empty provider is none. The kinds, endpoints and models
+// public server with no key); the key, and each extra's, is required where
+// model calls are made. Extras sit beside a default only. Locally an empty
+// provider is none. The kinds, endpoints and models
 // themselves are the ai package's to check when the process starts.
 func (a AIConfig) validate(local, modelCalls bool) error {
 	p := a.Probe
@@ -1547,6 +1567,8 @@ func (a AIConfig) validate(local, modelCalls bool) error {
 		return fmt.Errorf("foundry.ai.default has settings but no provider")
 	case d.Provider != "" && (models.Draft == "" || models.Ask == "" || models.Extract == "" || models.Verify == ""):
 		return fmt.Errorf("foundry.ai.default.models must name draft, ask, extract and verify")
+	case d.Provider == "" && len(a.Extra) > 0:
+		return fmt.Errorf("foundry.ai.extra sits beside foundry.ai.default, which names no provider (an install that finds its default finds its extras too)")
 	}
 	if local {
 		return nil
@@ -1560,6 +1582,11 @@ func (a AIConfig) validate(local, modelCalls bool) error {
 		return fmt.Errorf("foundry.ai.default.provider is %q; in cloud it must be anthropic, Helix's Claude", d.Provider)
 	case modelCalls && d.APIKey == "":
 		return fmt.Errorf("foundry.ai.default.api_key must be set where Foundry's workers or foundry-read run")
+	}
+	for _, kind := range slices.Sorted(maps.Keys(a.Extra)) {
+		if modelCalls && a.Extra[kind].APIKey == "" {
+			return fmt.Errorf("foundry.ai.extra.%s.api_key must be set where Foundry's workers or foundry-read run", kind)
+		}
 	}
 	return nil
 }

@@ -579,6 +579,24 @@ func TestValidateFoundryAI(t *testing.T) {
 		wantErr(t, local(func(a *AIConfig) { a.Default.APIKey = "sk-test" }), "no provider")
 		wantErr(t, local(func(a *AIConfig) { a.Default.ContextTokens = 65536 }), "no provider")
 	})
+	// Helix's OpenAI key beside its Claude: the key is required where model
+	// calls are made, as the default's is, and an extra needs a default.
+	t.Run("checks extras like the default", func(t *testing.T) {
+		extra := map[string]AIExtra{"openai": {APIKey: "sk-helix"}}
+		if err := cloud(func(a *AIConfig) { a.Extra = extra }); err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, cloud(func(a *AIConfig) { a.Extra = map[string]AIExtra{"openai": {}} }), "foundry.ai.extra.openai.api_key")
+		a := Defaults().Foundry.AI
+		a.Default, a.Extra = helixClaude(), map[string]AIExtra{"openai": {}}
+		if err := a.validate(false, false); err != nil {
+			t.Fatalf("the backend alone needs no extra's key: %v", err)
+		}
+		wantErr(t, local(func(a *AIConfig) { a.Extra = extra }), "foundry.ai.extra sits beside foundry.ai.default")
+		if err := local(func(a *AIConfig) { a.Default, a.Extra = helixClaude(), extra }); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // A custom OpenAI-compatible server may be offered hosted, but is never

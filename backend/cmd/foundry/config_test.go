@@ -308,17 +308,18 @@ func TestAIDefaultDetection(t *testing.T) {
 	}
 	// What it finds is checked as the configured default would be.
 	if err := d.Check(foundryconfig.AIDefault{Provider: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Models: foundryconfig.AIModels{
-		Draft: "m", Ask: "m", Extract: "m", Verify: "m"}}); err == nil {
+		Draft: "m", Ask: "m", Extract: "m", Verify: "m"}}, nil); err == nil {
 		t.Fatal("checked an Ollama default at /v1")
 	}
 
 	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "none")
 	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__DRAFT", "ignored")
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY", "sk-ignored")
 	cfg, err = load("foundry.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.detectedAI != nil || cfg.Foundry.AI.Default != (foundryconfig.AIDefault{}) {
+	if cfg.detectedAI != nil || cfg.Foundry.AI.Default != (foundryconfig.AIDefault{}) || cfg.Foundry.AI.Extra != nil {
 		t.Fatalf("none: detected %v, default %+v", cfg.detectedAI, cfg.Foundry.AI.Default)
 	}
 	if d, err := newDetector(cfg.foundry(), slog.Default(), os.Getenv); err != nil || d != nil {
@@ -330,7 +331,28 @@ func TestAIDefaultDetection(t *testing.T) {
 	for _, role := range []string{"DRAFT", "ASK", "EXTRACT", "VERIFY"} {
 		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, "gpt-6.1-sol")
 	}
+	_ = os.Unsetenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY")
 	if cfg, err = load("foundry.yaml"); err != nil || cfg.detectedAI != nil || cfg.Foundry.AI.Default.Provider != "openai" {
 		t.Fatalf("configured: %+v, %v", cfg, err)
+	}
+
+	// An extra is read from the environment by its kind, as hosted Helix
+	// sets Helix's OpenAI key beside its Claude.
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "anthropic")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__API_KEY", "sk-ant-configured")
+	for role, model := range map[string]string{"DRAFT": "claude-opus-5-5", "ASK": "claude-sonnet-5-5", "EXTRACT": "claude-haiku-5-5", "VERIFY": "claude-sonnet-5-5"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, model)
+	}
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY", "sk-extra")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Foundry.AI.Extra; len(got) != 1 || got["openai"].APIKey != "sk-extra" {
+		t.Fatalf("foundry.ai.extra = %+v", got)
+	}
+	// One of the default's own kind is refused as the install starts.
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY", "sk-ant-extra")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "foundry.ai.extra.anthropic") {
+		t.Fatalf("an extra of the default's kind: %v", err)
 	}
 }
