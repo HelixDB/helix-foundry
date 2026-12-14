@@ -241,6 +241,7 @@ type ReadStore interface {
 	// Foundry source grants and what current loads hold
 	ListFoundryAccessGrants(ctx context.Context, workspaceID string, principals []access.Principal) ([]model.FoundryAccessGrant, error)
 	ListFoundryAccessWorkflowsOff(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
+	ListFoundryAccessSyncsOn(ctx context.Context, workspaceID string, principals []access.Principal) ([]access.Principal, error)
 	ListFoundryCurrentLoadInputs(ctx context.Context, workspaceID string, ontologyIDs []string) (map[string]model.FoundryLoadInputs, error)
 	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FoundryLoadHoldings(ctx context.Context, workspaceID, loadID string) (access.Holdings, error)
@@ -422,6 +423,7 @@ type Store interface {
 	ConnectConnectorSignIn(ctx context.Context, c model.ConnectorSignInConnect) error
 	DeleteEndedConnectorSignIns(ctx context.Context, after time.Duration, limit int) (int, error)
 	EnqueueConnectorSync(ctx context.Context, sync *model.ConnectorSync) error
+	EnqueueConnectorFollowUp(ctx context.Context, sync *model.ConnectorSync) (*model.ConnectorSync, error)
 	ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error)
 	RenewConnectorSyncLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error
@@ -558,6 +560,7 @@ type Store interface {
 	SetFoundryAccessGrants(ctx context.Context, workspaceID string, principal access.Principal, targets []access.Target, byUserID *string) error
 	DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID string, principal access.Principal) error
 	SetFoundryAccessWorkflows(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
+	SetFoundryAccessSyncs(ctx context.Context, workspaceID string, principal access.Principal, on bool, byUserID *string) error
 	SetFoundryMemberRestricted(ctx context.Context, workspaceID, userID string, restricted bool, byUserID *string) error
 	CreateFoundryTeam(ctx context.Context, team *model.FoundryTeam) error
 	UpdateFoundryTeam(ctx context.Context, workspaceID, teamID, name string, memberUserIDs []string) error

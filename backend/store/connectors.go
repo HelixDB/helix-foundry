@@ -175,7 +175,8 @@ WHERE set_id IN (`+idPlaceholders(len(sets))+`) AND status='deleted' AND source_
 // DeleteWorkspaceConnectors deletes every live connector of a workspace
 // being deleted, with what its syncs wrote, as DeleteConnector does but
 // owing no refresh: the workspace's ontologies go with it. ErrConflict means
-// a sync of one of the workspace's connectors is still live; the caller
+// a sync of one of the workspace's connectors is still live, or waits to
+// follow one (EnqueueConnectorFollowUp); the caller
 // retries once it ends. None starts reading again: a sync of a workspace
 // being deleted fails at its start (syncer.Run).
 func (s *mysqlDB) DeleteWorkspaceConnectors(ctx context.Context, workspaceID string) error {
@@ -183,7 +184,7 @@ func (s *mysqlDB) DeleteWorkspaceConnectors(ctx context.Context, workspaceID str
 		tx := txDB.(*mysqlDB)
 		var live bool
 		if err := tx.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM connectors c
-  JOIN connector_syncs s ON s.connector_id = c.id AND s.active_key = 1 WHERE c.workspace_id=?)`, workspaceID).Scan(&live); err != nil {
+  JOIN connector_syncs s ON s.connector_id = c.id AND s.active_key IS NOT NULL WHERE c.workspace_id=?)`, workspaceID).Scan(&live); err != nil {
 			return fmt.Errorf("find live syncs: %w", err)
 		}
 		if live {

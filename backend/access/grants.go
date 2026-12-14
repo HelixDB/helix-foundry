@@ -237,6 +237,18 @@ func (g Grants) CoversTable(t TableRef) bool {
 	return g.givesTable(t) && !g.sharing.audienced(t.ConnectorID)
 }
 
+// CoversConnector reports whether the grants cover connector connectorID
+// whole: every table and set it has, now and later, through its own grant or
+// the workspace's while it is live, and its source doesn't report its
+// permissions. Grants of some of its tables don't. What a key may sync
+// (Syncs): a sync reads all of it.
+//
+//	g := access.NewGrants([]access.Target{access.TableTarget("stripe", "customers")})
+//	g.CoversConnector("stripe") // false: one table isn't the connector
+func (g Grants) CoversConnector(connectorID string) bool {
+	return (g.workspace && g.sharing.isLive(connectorID) || g.connectors[connectorID]) && !g.sharing.audienced(connectorID)
+}
+
 // givesTable reports whether a grant gives table t, whatever its source
 // shares: its own, its connector's, or the workspace's while its connector is
 // live. A deleted connector's grants go with it, and so does what its source

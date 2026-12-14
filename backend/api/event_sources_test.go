@@ -2105,6 +2105,12 @@ func TestEventSourceConnectorRPCs(t *testing.T) {
 		if _, err := h.send(h.source, "", `o-1={}`); err != nil {
 			t.Fatal(err)
 		}
+		// It syncs when pieces arrive, so a publisher's follow-up is no way
+		// to sync it.
+		_, err = h.s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: h.source, FollowUp: true, Full: true})
+		if status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != "an API source syncs when pieces arrive; it takes no follow-up sync" {
+			t.Fatalf("follow-up = %v", err)
+		}
 		resp, err := h.s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: h.source})
 		if err != nil || resp.GetSync().GetOrigin() != "events" {
 			t.Fatalf("sync = %+v, %v", resp, err)

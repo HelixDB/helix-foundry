@@ -1381,6 +1381,16 @@ message SyncConnectorRequest {
   string id = 2;
   // Read every table in full, even where changes could be read.
   bool full = 3;
+  // Never ALREADY_EXISTS: answer the one sync that reads the source no
+  // earlier than this request. That is a new sync when none is live; the
+  // live sync while it is queued and has never started reading; else the
+  // connector's follow-up, made by the first such request, which every later
+  // one shares, and which is queued once the live sync ends, however it
+  // ends. full makes the sync answered read in full. For a publisher's last
+  // step: one call once its write committed, then poll the sync answered
+  // (GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it
+  // syncs when pieces arrive.
+  bool follow_up = 4;
 }
 message ConnectorSyncResponse {
   ConnectorSync sync = 1;
@@ -2401,6 +2411,9 @@ message ListFoundryAccessResponse {
   // has it on. A member is refused it while they or any of their teams has it
   // off.
   repeated FoundryPrincipal workflows_off = 5;
+  // The service credentials whose Syncs permission is on, in the order it
+  // was turned on; it is off for every other principal.
+  repeated FoundryPrincipal syncs_on = 6;
 }
 
 // SetFoundryAccessGrantsRequest replaces a principal's grants with targets,
@@ -2415,12 +2428,22 @@ message SetFoundryAccessGrantsRequest {
   // ontology whose current load it holds all of, else only the runs it
   // started. Absent leaves it as it is (on, unless turned off).
   optional bool workflows = 4;
+  // The principal's Syncs permission, for a service credential only
+  // (INVALID_ARGUMENT turning it on for anyone else): on, it may start a
+  // sync (SyncConnector) of a connector its grants hold in full (a connector
+  // or workspace grant, and a source that narrows none of it to its
+  // readers), and read that connector's syncs (GetConnectorSync). A sync of
+  // any other connector is NOT_FOUND. Absent leaves it as it is (off, unless
+  // turned on).
+  optional bool syncs = 5;
 }
 message SetFoundryAccessGrantsResponse {
   // The principal's grants now.
   repeated FoundryAccessGrant grants = 1;
   // The principal's Workflows permission now.
   bool workflows = 2;
+  // The principal's Syncs permission now.
+  bool syncs = 3;
 }
 
 // PreviewFoundryAccessChangeRequest asks what a change would take away.

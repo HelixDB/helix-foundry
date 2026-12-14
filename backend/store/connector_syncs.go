@@ -35,6 +35,140 @@ VALUES (?, ?, ?, 'queued', 1, ?, ?, ?)`, sync.ID, sync.ConnectorID, sync.Workspa
 	return err
 }
 
+// EnqueueConnectorFollowUp answers the one sync of sync.ConnectorID that
+// reads the source no earlier than this call, and never ErrConflict:
+//   - none live: sync, queued as EnqueueConnectorSync queues it;
+//   - the live sync (active_key 1), while it is queued and has never started
+//     (started_at NULL): it will take its snapshot after this call;
+//   - else, once it has started reading (running, or queued again for a
+//     retry or by a stopping worker, which keeps what its earlier attempts
+//     wrote), the connector's follow-up: a queued row with active_key 2,
+//     sync made one if there is none. The unique (connector_id, active_key)
+//     key holds one follow-up at most, so every caller shares it. No worker
+//     claims it (ClaimConnectorSync) until the live sync ends and
+//     FinishConnectorSync makes it the live one.
+//
+// A row answered and not made here is read in full from now on when sync
+// asks for full (Mode); its origin and requester stay. ErrNotFound is no live
+// connector of that id in the workspace.
+//
+// One transaction locks the connector, which queues concurrent requests for
+// it behind each other (and the scheduler and a claim, which skip a locked
+// connector, behind them), then the follow-up row FOR UPDATE. It reads the
+// live row without locking it: a worker holds its running sync's row while
+// it records a table or finishes, and then waits for the connector, so
+// waiting for that row here would deadlock. The read, the transaction's
+// first consistent one, comes after the connector lock, so it sees every
+// claim that committed before; a claim after it starts reading after this
+// call, as asked. Read in full, an unstarted live sync is changed only while
+// it is still unstarted (a claim may have started it since the read), else
+// the request runs again and gets a follow-up. FinishConnectorSync locks
+// the connector before it touches the follow-up, so both take the connector
+// first. A deadlock or a duplicate key (another inserter that doesn't lock
+// the connector) runs it again from the start.
+//
+// Invariant: a follow-up exists only beside a live sync, queued, never
+// started. A follow-up is only ever made beside a live sync, and every write
+// that ends a live sync ends its follow-up too or promotes it: FinishConnectorSync
+// promotes it, and breakAccounts fails every queued sync of a connector.
+func (s *mysqlDB) EnqueueConnectorFollowUp(ctx context.Context, sync *model.ConnectorSync) (*model.ConnectorSync, error) {
+	mode := sync.Mode
+	if mode == "" {
+		mode = model.ConnectorSyncChanges
+	}
+	origin := sync.Origin
+	if origin == "" {
+		origin = model.ConnectorSyncManual
+	}
+	var answered *model.ConnectorSync
+	attempt := func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		var locked string
+		err := tx.db.QueryRowContext(ctx, `SELECT id FROM connectors WHERE id=? AND workspace_id=? AND deleted_at IS NULL FOR UPDATE`,
+			sync.ConnectorID, sync.WorkspaceID).Scan(&locked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock connector %s: %w", sync.ConnectorID, err)
+		}
+		read := func(key int, locking string) (*model.ConnectorSync, error) {
+			row, err := scanConnectorSync(tx.db.QueryRowContext(ctx, "SELECT "+connectorSyncColumns+`
+FROM connector_syncs WHERE connector_id=? AND active_key=? AND workspace_id=?`+locking, sync.ConnectorID, key, sync.WorkspaceID))
+			if errors.Is(err, ErrNotFound) {
+				return nil, nil
+			}
+			return row, err
+		}
+		live, err := read(1, "")
+		if err != nil {
+			return fmt.Errorf("read the live sync of connector %s: %w", sync.ConnectorID, err)
+		}
+		followUp, err := read(2, " FOR UPDATE")
+		if err != nil {
+			return fmt.Errorf("lock the follow-up of connector %s: %w", sync.ConnectorID, err)
+		}
+		switch {
+		case live == nil && followUp != nil:
+			return fmt.Errorf("connector %s has follow-up sync %s and no live sync", sync.ConnectorID, followUp.ID)
+		case live != nil && live.StartedAt == nil:
+			answered = live
+		case followUp != nil:
+			answered = followUp
+		default:
+			key := 1
+			if live != nil {
+				key = 2
+			}
+			if _, err := tx.db.ExecContext(ctx, `
+INSERT INTO connector_syncs (id, connector_id, workspace_id, status, active_key, requested_by_user_id, origin, mode)
+VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)`, sync.ID, sync.ConnectorID, sync.WorkspaceID, key, sync.RequestedByUserID,
+				string(origin), string(mode)); err != nil {
+				return err
+			}
+			answered, err = tx.GetConnectorSync(ctx, sync.WorkspaceID, sync.ID)
+			return err
+		}
+		if mode != model.ConnectorSyncFull || answered.Mode == model.ConnectorSyncFull {
+			return nil
+		}
+		// The live sync only while no claim has started it since the read.
+		res, err := tx.db.ExecContext(ctx, `UPDATE connector_syncs SET mode='full'
+WHERE id=? AND (active_key=2 OR started_at IS NULL)`, answered.ID)
+		if err != nil {
+			return fmt.Errorf("read sync %s in full: %w", answered.ID, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read sync %s in full: %w", answered.ID, err)
+		}
+		if n == 0 {
+			return errSyncStarted
+		}
+		answered.Mode = model.ConnectorSyncFull
+		return nil
+	}
+	// Another caller's insert, or the scheduler's, can come first, and a claim
+	// can start the live sync; the next try reads it.
+	var err error
+	for range 3 {
+		if err = s.WithTx(ctx, attempt); !isDuplicateKey(err) && !isDeadlock(err) && !errors.Is(err, errSyncStarted) {
+			break
+		}
+	}
+	if errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("request a sync of connector %s: %w", sync.ConnectorID, err)
+	}
+	return answered, nil
+}
+
+// errSyncStarted is a live sync a claim started under EnqueueConnectorFollowUp,
+// which then runs again.
+var errSyncStarted = errors.New("the live sync started reading")
+
 func (s *mysqlDB) GetActiveConnectorSync(ctx context.Context, workspaceID, connectorID string) (*model.ConnectorSync, error) {
 	return scanConnectorSync(s.db.QueryRowContext(ctx, "SELECT "+connectorSyncColumns+`
 FROM connector_syncs WHERE connector_id=? AND workspace_id=? AND active_key=1`, connectorID, workspaceID))
@@ -61,8 +195,10 @@ FROM connector_syncs WHERE connector_id=? AND workspace_id=? ORDER BY created_at
 // syncs of its class running under a live lease are fewer than the
 // statement's next argument. The classes are event sources' syncs (origin
 // events) and the rest: an event source's sync takes seconds, and must not
-// wait hours behind a database's, nor hold one back.
+// wait hours behind a database's, nor hold one back. A follow-up (active_key
+// 2) is never due.
 const connectorSyncDue = `((c.status='queued' AND c.next_attempt_at <= NOW(6)) OR (c.status='running' AND c.lease_until < NOW(6)))
+  AND c.active_key = 1
   AND (SELECT COUNT(*) FROM connector_syncs r
     WHERE r.workspace_id=c.workspace_id AND r.status='running' AND r.lease_until >= NOW(6) AND r.id<>c.id
       AND (r.origin='events') = (c.origin='events')) < ?`
@@ -82,6 +218,9 @@ const connectorSyncDue = `((c.status='queued' AND c.next_attempt_at <= NOW(6)) O
 // sync while any workspace has one due. A workspace that is gone has no row
 // to lock: its syncs, which end at once (the syncer fails them), are claimed
 // without taking turns.
+//
+// A follow-up (active_key 2, EnqueueConnectorFollowUp) is never due: it waits
+// for the live sync to end.
 func (s *mysqlDB) ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error) {
 	var tried []any
 	for {
@@ -178,7 +317,10 @@ WHERE id=? AND status='running' AND lease_owner=?`, id, workerID)
 
 // FinishConnectorSync ends workerID's attempt: requeued for RetryAt, or terminal
 // and no longer live, writing the connector's next schedule with it. ErrNotFound
-// means the lease was lost.
+// means the lease was lost. A terminal outcome, failed as well as succeeded,
+// makes the connector's follow-up (EnqueueConnectorFollowUp), if it has one,
+// its live sync, due at once: it was asked for after this sync began reading,
+// whatever this one read. A retry leaves it waiting.
 //
 // A pushed schedule writes no interval and is not guarded by one: an event
 // source has none. It sets the pause, and the next sync as its PushedNext
@@ -243,6 +385,21 @@ SET status=?, error=NULLIF(?, ''), rows_synced=?, active_key=NULL, lease_owner=N
     finished_at=NOW(6), mode=COALESCE(NULLIF(?, ''), mode)
 WHERE id=?`, string(outcome.Status), outcome.Error, outcome.RowsSynced, string(outcome.Mode), id); err != nil {
 			return fmt.Errorf("finish connector sync %s: %w", id, err)
+		}
+		var connectorID string
+		if err := tx.QueryRowContext(ctx, `SELECT connector_id FROM connector_syncs WHERE id=?`, id).Scan(&connectorID); err != nil {
+			return fmt.Errorf("read connector sync %s: %w", id, err)
+		}
+		// The connector before the follow-up, as EnqueueConnectorFollowUp
+		// takes them; a connector already deleted has no row to lock.
+		var locked string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM connectors WHERE id=? FOR UPDATE`, connectorID).Scan(&locked); err != nil &&
+			!errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("lock connector %s: %w", connectorID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE connector_syncs SET active_key=1, next_attempt_at=NOW(6)
+WHERE connector_id=? AND active_key=2`, connectorID); err != nil {
+			return fmt.Errorf("queue the follow-up of connector sync %s: %w", id, err)
 		}
 		if schedule == "" {
 			return nil

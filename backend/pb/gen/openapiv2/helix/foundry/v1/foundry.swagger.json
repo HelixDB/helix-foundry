@@ -8194,6 +8194,10 @@
         "workflows": {
           "type": "boolean",
           "description": "The principal's Workflows permission: on, it lists the workflows of the\nontologies it reads and records its own runs, and reads every run of an\nontology whose current load it holds all of, else only the runs it\nstarted. Absent leaves it as it is (on, unless turned off)."
+        },
+        "syncs": {
+          "type": "boolean",
+          "description": "The principal's Syncs permission, for a service credential only\n(INVALID_ARGUMENT turning it on for anyone else): on, it may start a\nsync (SyncConnector) of a connector its grants hold in full (a connector\nor workspace grant, and a source that narrows none of it to its\nreaders), and read that connector's syncs (GetConnectorSync). A sync of\nany other connector is NOT_FOUND. Absent leaves it as it is (off, unless\nturned on)."
         }
       },
       "description": "SetFoundryAccessGrantsRequest replaces a principal's grants with targets,\nnone to take them all away. Every connector or set a target names must be\nlive in the workspace (NOT_FOUND otherwise)."
@@ -8313,6 +8317,10 @@
         "full": {
           "type": "boolean",
           "description": "Read every table in full, even where changes could be read."
+        },
+        "followUp": {
+          "type": "boolean",
+          "description": "Never ALREADY_EXISTS: answer the one sync that reads the source no\nearlier than this request. That is a new sync when none is live; the\nlive sync while it is queued and has never started reading; else the\nconnector's follow-up, made by the first such request, which every later\none shares, and which is queued once the live sync ends, however it\nends. full makes the sync answered read in full. For a publisher's last\nstep: one call once its write committed, then poll the sync answered\n(GetConnectorSync). An API source refuses it (FAILED_PRECONDITION): it\nsyncs when pieces arrive."
         }
       }
     },
@@ -15694,6 +15702,14 @@
             "$ref": "#/definitions/v1FoundryPrincipal"
           },
           "description": "The principals whose Workflows permission is off; every other principal\nhas it on. A member is refused it while they or any of their teams has it\noff."
+        },
+        "syncsOn": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryPrincipal"
+          },
+          "description": "The service credentials whose Syncs permission is on, in the order it\nwas turned on; it is off for every other principal."
         }
       }
     },
@@ -17191,6 +17207,10 @@
         "workflows": {
           "type": "boolean",
           "description": "The principal's Workflows permission now."
+        },
+        "syncs": {
+          "type": "boolean",
+          "description": "The principal's Syncs permission now."
         }
       }
     },

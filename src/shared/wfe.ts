@@ -1620,6 +1620,18 @@ export type UpdateConnectorRequest = {
   config?: ConnectorConfig;
 };
 
+/**
+ * v1WfeServiceSyncConnectorBody: POST .../foundry/connectors/{id}:sync.
+ * `full` reads every table in full. Without `followUp` a connector with a
+ * live sync is ALREADY_EXISTS. With it, never: it answers the one sync that
+ * reads the source no earlier than the request (a new sync when none is
+ * live, the live sync while it is queued and has never started reading,
+ * else the connector's follow-up, shared by every later request and queued
+ * once the live sync ends). An API source refuses `followUp`
+ * (FAILED_PRECONDITION).
+ */
+export type SyncConnectorRequest = { full?: boolean; followUp?: boolean };
+
 /** helixwfev1ConnectorSyncResponse: POST ...:sync and GET .../connector-syncs/{id} */
 export type ConnectorSyncResponse = { sync: ConnectorSync };
 /** helixwfev1ListConnectorSyncsResponse: newest first; `limit` 1 to 100, 0 means 20. */
@@ -6706,6 +6718,9 @@ export type ListFoundryAccessResponse = {
   // The principals whose Usage permission is off; every other one has it
   // on. A member is refused it while they or any of their teams has it off.
   workflowsOff?: FoundryPrincipal[];
+  // The service credentials whose Syncs permission is on; off for every
+  // other principal.
+  syncsOn?: FoundryPrincipal[];
 };
 
 /**
@@ -6720,11 +6735,17 @@ export type SetFoundryAccessGrantsRequest = {
   principal: FoundryPrincipal;
   targets: FoundryAccessTarget[];
   workflows?: boolean;
+  // Its Syncs permission, a service credential's only (INVALID_ARGUMENT
+  // turning it on for anyone else): it may sync a connector its grants hold
+  // in full and read that connector's syncs. Left out, it stays (off unless
+  // turned on).
+  syncs?: boolean;
 };
 /** v1SetFoundryAccessGrantsResponse */
 export type SetFoundryAccessGrantsResponse = {
   grants?: FoundryAccessGrant[];
   workflows?: boolean;
+  syncs?: boolean;
 };
 
 /**

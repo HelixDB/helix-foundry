@@ -1048,9 +1048,11 @@ func TestConnectorSignIns(t *testing.T) {
 		c := f.store.rows[done.GetConnectorId()]
 		broken := ports.AccountMemberLeft
 		c.Account.Broken = &broken
-		_, err := f.s.SyncConnector(as("user-2"), &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: c.ID})
-		if reasonOf(err) != "ACCOUNT_NEEDS_SIGN_IN" || !strings.Contains(status.Convert(err).Message(), "the member who connected it left") {
-			t.Fatalf("SyncConnector = %v", err)
+		for _, followUp := range []bool{false, true} {
+			_, err := f.s.SyncConnector(as("user-2"), &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: c.ID, FollowUp: followUp})
+			if reasonOf(err) != "ACCOUNT_NEEDS_SIGN_IN" || !strings.Contains(status.Convert(err).Message(), "the member who connected it left") {
+				t.Fatalf("SyncConnector (follow-up %v) = %v", followUp, err)
+			}
 		}
 		resp, err := f.s.ListConnectors(as("user-2"), &foundryv1.ListConnectorsRequest{WorkspaceId: "ws-1", NeedsSignIn: true})
 		if err != nil {
