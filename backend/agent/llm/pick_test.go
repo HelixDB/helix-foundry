@@ -2,6 +2,7 @@ package llm
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -86,6 +87,34 @@ func TestOffers(t *testing.T) {
 		assert.Empty(t, ai.BedrockProfile(o.Model.Name), "a region's setting stays in its region: %s", o.Model.Name)
 	}
 
+	// Helix's Claude with Helix's OpenAI beside it: OpenAI's rows follow,
+	// each on OpenAI, at its row's efforts whatever the default's probe
+	// found.
+	key := ontologyagent.NewModelKey("sk-helix")
+	extra := claude
+	extra.Extras = []ai.Extra{{Provider: ai.OpenAI{}, Key: key}}
+	withExtra := Offers(extra, catalog)
+	require.Len(t, withExtra, 9)
+	assert.Equal(t, offered(Offers(claude, catalog)), offered(withExtra[:5]), "the default's own first, as without an extra")
+	assert.Equal(t, []string{"gpt-6-astra " + all + " false", "gpt-6.1-sol " + all + " false", "gpt-6-luna " + all + " false", "gpt-5.6-terra " + all + " false"},
+		offered(withExtra[5:]))
+	for _, o := range withExtra {
+		want := ai.KindAnthropic
+		if strings.HasPrefix(o.Model.Name, "gpt-") {
+			want = ai.KindOpenAI
+		}
+		assert.Equal(t, want, o.Kind, o.Model.Name)
+	}
+	refusedExtra := refused
+	refusedExtra.Extras = extra.Extras
+	for _, o := range Offers(refusedExtra, catalog) {
+		if o.Kind == ai.KindOpenAI {
+			assert.Equal(t, efforts, o.Efforts, "the default's probe isn't the extra's: %s", o.Model.Name)
+		} else {
+			assert.Empty(t, o.Efforts, o.Model.Name)
+		}
+	}
+
 	for _, settings := range []ai.Settings{
 		{Provider: ai.Compatible{BaseURL: "https://llm.example.com/v1", API: ai.CompatResponses, MaxCallsInFlight: 4}, Models: every(ai.Model{Name: "m", Price: ai.PriceFree{}})},
 		{Provider: ai.Ollama{BaseURL: "http://127.0.0.1:11434", ContextTokens: 65536}, Models: every(ai.Model{Name: "qwen3", Price: ai.PriceFree{}})},
@@ -120,6 +149,15 @@ func TestOffered(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotOffered, "a model with no row that reasons takes no effort")
 	_, err = New(r, catalog, Pick{Model: "claude-unknown"})
 	assert.ErrorIs(t, err, ErrNotOffered, "New refuses as Offered does")
+
+	// With OpenAI beside the default, its models are offered on it.
+	r.Extras = []ai.Extra{{Provider: ai.OpenAI{}}}
+	o, err = Offered(r, catalog, Pick{Model: "gpt-6.1-sol", Effort: EffortMedium})
+	require.NoError(t, err)
+	assert.Equal(t, Offer{Model: ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}}, Kind: ai.KindOpenAI, Efforts: efforts}, o)
+	o, err = Offered(r, catalog, Pick{})
+	require.NoError(t, err)
+	assert.Equal(t, ai.KindAnthropic, o.Kind, "no pick stays on the default")
 }
 
 // A pick reaches the wire: Claude thinks adaptively at the effort picked,
@@ -223,4 +261,49 @@ func TestNewSendsThePick(t *testing.T) {
 
 	// Claude keeps no pick as thinking off, in the default room.
 	assert.Equal(t, EffortDefault.MaxOutput(), plain.MaxOutput)
+}
+
+// A pick of an extra's model runs on the extra's provider, priced by its
+// row, at its wire's default without a pick: OpenAI at Low, Claude without
+// thinking. The default's ask model still runs on the default.
+func TestNewOnAnExtra(t *testing.T) {
+	catalog, err := ai.VendoredCatalog()
+	require.NoError(t, err)
+	claude := ai.Resolved{Settings: ai.Settings{Provider: ai.Anthropic{}, Models: every(ai.Model{Name: "claude-sonnet-5-5", Price: ai.PriceTable{}})},
+		Key: ontologyagent.NewModelKey("sk-ant"), Extras: []ai.Extra{{Provider: ai.OpenAI{}, Key: ontologyagent.NewModelKey("sk-openai")}}}
+	b, err := New(claude, catalog, Pick{Model: "gpt-6-luna"})
+	require.NoError(t, err)
+	rm := b.Model.(*responsesModel)
+	assert.Equal(t, responsesOpenAI, rm.host)
+	assert.Equal(t, "gpt-6-luna", rm.model)
+	assert.Equal(t, shared.ReasoningEffortLow, rm.effort, "no pick on OpenAI's wire is Low")
+	assert.Equal(t, EffortLow.MaxOutput(), b.MaxOutput)
+	want, err := NewPricer(catalog, ai.KindOpenAI, ai.Model{Name: "gpt-6-luna", Price: ai.PriceTable{}})
+	require.NoError(t, err)
+	assert.Equal(t, want, b.Pricer, "priced by OpenAI's row")
+	b, err = New(claude, catalog, Pick{Model: "gpt-6-astra", Effort: EffortHigh})
+	require.NoError(t, err)
+	assert.Equal(t, shared.ReasoningEffortHigh, b.Model.(*responsesModel).effort)
+	b, err = New(claude, catalog, Pick{})
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", b.Model.(*anthropicModel).model, "no pick runs the default's ask model")
+
+	// Claude beside an OpenAI default: no pick is thinking off.
+	openai := ai.Resolved{Settings: ai.Settings{Provider: ai.OpenAI{}, Models: every(ai.Model{Name: "gpt-6.1-sol", Price: ai.PriceTable{}})},
+		Extras: []ai.Extra{{Provider: ai.Anthropic{}, Key: ontologyagent.NewModelKey("sk-ant")}}}
+	b, err = New(openai, catalog, Pick{Model: "claude-opus-5-5"})
+	require.NoError(t, err)
+	am := b.Model.(*anthropicModel)
+	assert.Equal(t, "claude-opus-5-5", am.model)
+	assert.Empty(t, am.effort, "Claude thinks only at an effort picked")
+	assert.Equal(t, EffortDefault.MaxOutput(), b.MaxOutput)
+	b, err = New(openai, catalog, Pick{Model: "claude-opus-5-5", Effort: EffortMedium})
+	require.NoError(t, err)
+	assert.Equal(t, anthropic.OutputConfigEffortMedium, b.Model.(*anthropicModel).effort)
+
+	// A workspace's own provider has no extras: another kind's model is refused.
+	own := claude
+	own.Source, own.Extras = ai.SourceWorkspace, nil
+	_, err = New(own, catalog, Pick{Model: "gpt-6-luna"})
+	assert.ErrorIs(t, err, ErrNotOffered)
 }

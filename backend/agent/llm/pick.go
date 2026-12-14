@@ -69,10 +69,13 @@ type Pick struct {
 var ErrNotOffered = errors.New("llm: the AI setting doesn't offer that model or effort")
 
 // Offer is a model Founder's own worker may run a turn on: priced as the
-// setting prices it, or by its catalog row, with the efforts it may be
-// picked at (none where it takes no pick).
+// setting prices it, or by its catalog row, on the provider of Kind, with
+// the efforts it may be picked at (none where it takes no pick).
 type Offer struct {
-	Model   ai.Model
+	Model ai.Model
+	// Kind is the provider it runs on: the setting's, or one of the
+	// default's extras (ai.Resolved.Extras), each a kind of its own.
+	Kind    ai.Kind
 	Efforts []Effort
 	// Default is the setting's ask model, which a turn with no pick runs on.
 	Default bool
@@ -85,12 +88,14 @@ type Offer struct {
 // (global., eu., ... or none), so a pick never moves a turn's data out of
 // where the owner chose to run it. Azure OpenAI's deployments, an
 // OpenAI-compatible server's, Ollama's and Cohere's models are the owner's
-// to name, so only the setting's are offered.
+// to name, so only the setting's are offered. Last come the catalog rows of
+// each of the default's extras, run on that provider (Kind).
 //
 // A model offers an effort where its catalog row (its own, or the one it is
 // priced as) reasons, its kind's wire here takes one (Claude, the OpenAI
 // wires: not Bedrock's Converse, Ollama or Cohere), and the setting's probe
-// didn't find the ask model refuses the knob.
+// didn't find the ask model refuses the knob. The probe is the setting's:
+// an extra's model offers efforts by its row alone.
 func Offers(r ai.Resolved, catalog *ai.Catalog) []Offer {
 	kind := r.Settings.Provider.Kind()
 	models := []ai.Model{r.Settings.Models.Ask}
@@ -110,16 +115,27 @@ func Offers(r ai.Resolved, catalog *ai.Catalog) []Offer {
 	case ai.KindAnthropic, ai.KindOpenAI, ai.KindAzureOpenAI, ai.KindCompatible:
 		picks = reasons(r)
 	}
+	// Each model once, the first time it comes: the ask model is first, so
+	// it is the default.
 	var out []Offer
-	for i, m := range models {
+	add := func(m ai.Model, kind ai.Kind, picks bool) {
 		if slices.ContainsFunc(out, func(o Offer) bool { return o.Model.Name == m.Name }) {
-			continue
+			return
 		}
-		offer := Offer{Model: m, Default: i == 0}
+		offer := Offer{Model: m, Kind: kind, Default: len(out) == 0}
 		if row, ok := rowOf(catalog, kind, m); picks && ok && row.Reasoning {
 			offer.Efforts = slices.Clone(efforts)
 		}
 		out = append(out, offer)
+	}
+	for _, m := range models {
+		add(m, kind, picks)
+	}
+	for _, e := range r.Extras {
+		extra := e.Provider.Kind()
+		for _, row := range catalog.Rows(extra) {
+			add(ai.Model{Name: row.Model, Price: ai.PriceTable{}}, extra, extra.Reasons())
+		}
 	}
 	return out
 }

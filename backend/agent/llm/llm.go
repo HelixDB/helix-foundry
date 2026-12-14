@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"iter"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -200,7 +201,8 @@ type Binding struct {
 
 // New is the model a Founder turn runs on: pick's, as Offered checks it
 // (ErrNotOffered for one the setting doesn't offer), or with no pick r's
-// ask model. Its reasoning knob is sent where the model offers efforts, or
+// ask model, on its offer's provider: the setting's, or an extra's with the
+// extra's key. Its reasoning knob is sent where the model offers efforts, or
 // to the ask model unless the setting's probe found it refuses the knob, so
 // a picked model whose row doesn't reason (one at the owner's rates, say)
 // is sent none: at the picked effort, or with none picked at the wire's
@@ -211,9 +213,15 @@ func New(r ai.Resolved, catalog *ai.Catalog, pick Pick) (Binding, error) {
 		return Binding{}, err
 	}
 	reasoning := len(offer.Efforts) > 0 || (offer.Default && reasons(r))
+	on := r
+	if offer.Kind != r.Settings.Provider.Kind() {
+		// Offers names another kind only for one of r's extras.
+		e := r.Extras[slices.IndexFunc(r.Extras, func(e ai.Extra) bool { return e.Provider.Kind() == offer.Kind })]
+		on = ai.Resolved{Source: r.Source, Settings: ai.Settings{Provider: e.Provider}, Key: e.Key, CallTimeout: r.CallTimeout, Rules: r.Rules}
+	}
 	// Ollama's window is the owner's for every model, or what its probe
 	// read when the setting runs one model, which is then the offer's.
-	return bind(r, catalog, offer.Model, reasoning, pick.Effort, int(r.Ask().Ask.ContextTokens))
+	return bind(on, catalog, offer.Model, reasoning, pick.Effort, int(r.Ask().Ask.ContextTokens))
 }
 
 // NewFor is r's model for role, bound to r's provider: the ask model is sent
