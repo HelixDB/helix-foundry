@@ -39,10 +39,10 @@ type googleAdsLiveAccount struct {
 	Customers   []string       `json:"customer_ids"`
 	Seeded      map[string]int `json:"seeded"`
 	Details     struct {
-		CampaignIDs   []string `json:"campaign_ids"`
-		Unreachable   string   `json:"unreachable_customer_id"`
-		TestAccounts  bool     `json:"test_accounts"`
-		EditableID    string   `json:"editable_campaign_id"`
+		CampaignIDs  []string `json:"campaign_ids"`
+		Unreachable  string   `json:"unreachable_customer_id"`
+		TestAccounts bool     `json:"test_accounts"`
+		EditableID   string   `json:"editable_campaign_id"`
 	} `json:"seeded_details"`
 }
 

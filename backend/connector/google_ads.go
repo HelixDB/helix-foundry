@@ -839,7 +839,9 @@ func googleAdsFailureOf(status int, body []byte) *GoogleAdsError {
 // Google Ads failure and no delay. A read of several days splits them.
 type googleAdsTooLarge struct{ err *GoogleAdsError }
 
-func (e *googleAdsTooLarge) Error() string { return "google ads: the answer is over Google's 64 MB limit" }
+func (e *googleAdsTooLarge) Error() string {
+	return "google ads: the answer is over Google's 64 MB limit"
+}
 func (e *googleAdsTooLarge) Unwrap() error { return e.err }
 
 const msgGoogleAdsNoAccounts = "this Google account or service account is a user of no Google Ads account; " +
