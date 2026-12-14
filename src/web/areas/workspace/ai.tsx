@@ -215,7 +215,8 @@ function Status({ ai }: { ai: FoundryAi }) {
 
 /**
  * For owners, above their choice: no provider yet (and why the .env's
- * can't be used), a pause, a save under test (and why it may be waiting),
+ * can't be used), an extra beside the .env's default it runs without, a
+ * pause, a save under test (and why it may be waiting),
  * the last save's failed test with what its provider said, and Founder's
  * failed tool check of the setting in force.
  */
@@ -253,6 +254,14 @@ function Notices({ ai }: { ai: FoundryAi }) {
           // A local install that looked for one says what it looked for.
           <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
         ))}
+      {current.source === "default" && ai.defaultProblem && (
+        // An extra beside the .env's default can't be used: it runs
+        // without it.
+        <p role="alert" className="hf-form-error">
+          {named.what} runs, but Founder doesn’t offer the models beside it:{" "}
+          {ai.defaultProblem}. To offer them, {named.fix}.
+        </p>
+      )}
       {untested && (
         <div role="alert" className="hf-form-error wk-failed">
           <p>

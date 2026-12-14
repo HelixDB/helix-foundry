@@ -311,6 +311,10 @@ func (s *Service) foundryAIResponse(ctx context.Context, workspaceID string, hin
 		out.Default = &foundryv1.FoundryAIDefault{
 			Kind: kindToProto[def.Settings.Provider.Kind()], Models: modelsToProto(def.Settings.Models), Label: ai.Label(def.Settings.Provider),
 		}
+		// The extras beside it a local install runs it without, and why.
+		if dropped := def.DroppedText(); dropped != "" {
+			out.DefaultProblem = dropped
+		}
 		// Its failed test at start, said as a saved setting's is.
 		if f := def.Failed; f != nil {
 			out.Default.ProbeRole, out.Default.ProbeFailure, out.Default.ProbeDetail, out.Default.ProbeMessage =

@@ -46,7 +46,9 @@ type Deployment struct {
 	// naming the local/.env variables that set it (FOUNDRY_AI_ENDPOINT, not
 	// foundry.ai.default.endpoint): it then has none (Default nil), and
 	// model work waits for an owner's choice. "" when it can; hosted, such a
-	// default stops the process.
+	// default stops the process. An extra that can't be used beside a
+	// default that can is no Problem: the default runs without it, and
+	// Default.Dropped says why.
 	Problem string
 	// Tested is set only in a local install that configures a default: what
 	// testing it at start found (TestDefault), which Current gives its runs.
@@ -85,10 +87,14 @@ func (d *Deployment) Current() *Default {
 
 // CheckDefault checks a default and its extras as NewDeployment checks the
 // configured ones, under d's rules: the detector's, before it stores what it
-// found.
-func (d *Deployment) CheckDefault(c config.AIDefault, extra map[string]config.AIExtra) error {
-	_, err := d.defaultOf(c, extra)
-	return err
+// found. err is a default that can't be used; dropped are the extras, by
+// name, that a local install runs it without, with why.
+func (d *Deployment) CheckDefault(c config.AIDefault, extra map[string]config.AIExtra) (dropped map[string]error, err error) {
+	def, err := d.defaultOf(c, extra)
+	if err != nil {
+		return nil, err
+	}
+	return def.Dropped, nil
 }
 
 // Default is the deployment's provider: Helix's Claude when hosted.
@@ -111,6 +117,25 @@ type Default struct {
 	// on the default may run on their catalog models too. Nothing else
 	// calls them.
 	Extras []Extra
+	// Dropped are the extras configured beside it that a local install
+	// runs it without, by name (foundry.ai.extra.<name>), with why: a key
+	// missing or too long, say. One bad extra never takes a local install's
+	// default away; hosted, it stops the process.
+	Dropped map[string]error
+}
+
+// DroppedText is why the extras d runs without can't be used, as a local
+// install's owner reads it: by the local/.env variables that set them
+// (FOUNDRY_AI_EXTRA_OPENAI_API_KEY), in name order. "" when none was.
+//
+//	(&Default{Dropped: map[string]error{"openai": errors.New("foundry.ai.extra.openai.api_key is required")}}).DroppedText()
+//	// "FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required"
+func (d *Default) DroppedText() string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(d.Dropped)) {
+		out = append(out, envWords.Replace(d.Dropped[name].Error()))
+	}
+	return strings.Join(out, "; ")
 }
 
 // Extra is a provider beside the default: Claude or OpenAI, whose every
@@ -271,44 +296,61 @@ func (d *Deployment) defaultOf(c config.AIDefault, extra map[string]config.AIExt
 	case len(key.Reveal()) > MaxKeyBytes:
 		return nil, fmt.Errorf("foundry.ai.default.api_key is longer than %d bytes", MaxKeyBytes)
 	}
-	extras, err := d.extrasOf(settings.Provider.Kind(), extra)
+	extras, dropped, err := d.extrasOf(settings.Provider.Kind(), extra)
 	if err != nil {
 		return nil, err
 	}
-	return &Default{Settings: settings, Key: key, Extras: extras}, nil
+	return &Default{Settings: settings, Key: key, Extras: extras, Dropped: dropped}, nil
 }
 
 // extrasOf is extra as the extras of a default of kind own, in kind order:
 // each Claude or OpenAI, not own, with a key in a local install, as a
-// default's is.
-func (d *Deployment) extrasOf(own Kind, extra map[string]config.AIExtra) ([]Extra, error) {
-	var out []Extra
+// default's is. One that doesn't check stops a hosted process (err); a
+// local install leaves it out, and dropped says why, by name.
+func (d *Deployment) extrasOf(own Kind, extra map[string]config.AIExtra) (out []Extra, dropped map[string]error, err error) {
 	for _, name := range slices.Sorted(maps.Keys(extra)) {
-		kind, err := ParseKind(name)
-		if err != nil {
-			return nil, fmt.Errorf("foundry.ai.extra.%s: %w", name, err)
-		}
-		var p Provider
-		switch kind {
-		case KindAnthropic:
-			p = Anthropic{}
-		case KindOpenAI:
-			p = OpenAI{}
-		default:
-			return nil, fmt.Errorf("foundry.ai.extra.%s: an extra is anthropic or openai, whose every model Helix's price table prices at a fixed endpoint", name)
-		}
-		key := ontologyagent.NewModelKey(extra[name].APIKey)
+		e, why := d.extraOf(own, name, extra[name])
 		switch {
-		case kind == own:
-			return nil, fmt.Errorf("foundry.ai.extra.%s is the default's own kind", name)
-		case key.IsZero() && d.Local:
-			return nil, fmt.Errorf("foundry.ai.extra.%s.api_key is required", name)
-		case len(key.Reveal()) > MaxKeyBytes:
-			return nil, fmt.Errorf("foundry.ai.extra.%s.api_key is longer than %d bytes", name, MaxKeyBytes)
+		case why == nil:
+			out = append(out, e)
+		case !d.Local:
+			return nil, nil, why
+		default:
+			if dropped == nil {
+				dropped = map[string]error{}
+			}
+			dropped[name] = why
 		}
-		out = append(out, Extra{Provider: p, Key: key})
 	}
-	return out, nil
+	return out, dropped, nil
+}
+
+// extraOf is the extra name configures beside a default of kind own, or
+// why it can't be one.
+func (d *Deployment) extraOf(own Kind, name string, c config.AIExtra) (Extra, error) {
+	kind, err := ParseKind(name)
+	if err != nil {
+		return Extra{}, fmt.Errorf("foundry.ai.extra.%s: %w", name, err)
+	}
+	var p Provider
+	switch kind {
+	case KindAnthropic:
+		p = Anthropic{}
+	case KindOpenAI:
+		p = OpenAI{}
+	default:
+		return Extra{}, fmt.Errorf("foundry.ai.extra.%s: an extra is anthropic or openai, whose every model Helix's price table prices at a fixed endpoint", name)
+	}
+	key := ontologyagent.NewModelKey(c.APIKey)
+	switch {
+	case kind == own:
+		return Extra{}, fmt.Errorf("foundry.ai.extra.%s is the default's own kind", name)
+	case key.IsZero() && d.Local:
+		return Extra{}, fmt.Errorf("foundry.ai.extra.%s.api_key is required", name)
+	case len(key.Reveal()) > MaxKeyBytes:
+		return Extra{}, fmt.Errorf("foundry.ai.extra.%s.api_key is longer than %d bytes", name, MaxKeyBytes)
+	}
+	return Extra{Provider: p, Key: key}, nil
 }
 
 // defaultSettings reads the default as settings: the kind's own fields and

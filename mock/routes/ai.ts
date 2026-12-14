@@ -128,6 +128,9 @@ import { isFoundryPro, proRequired } from "./billing";
 // FOUNDRY_AI_PROVIDER: no `detected`, and DetectFoundryAIDefault refused),
 // `aiDefaultProblem: "<why>"` (a local API whose .env names a default it
 // can't use: none, as `aiDefaultNamed`, and `defaultProblem` says why),
+// `aiExtraProblem: "<why>"` (a local API whose .env names an extra beside
+// its default it can't use: the default runs without it, and
+// `defaultProblem` says why),
 // `aiDefaultTestFailure: {probeRole, probeFailure, probeDetail?,
 // probeMessage?}` (a local API whose .env's default failed its test as it
 // started: the default says why, and still runs),
@@ -159,6 +162,7 @@ type Knobs = {
   aiDefaultKind?: "ollama";
   aiDefaultNamed?: boolean;
   aiDefaultProblem?: string;
+  aiExtraProblem?: string;
   aiDefaultTestFailure?: {
     probeRole: string;
     probeFailure: string;
@@ -224,6 +228,7 @@ onReset(() => {
   delete knobs.aiDefaultKind;
   delete knobs.aiDefaultNamed;
   delete knobs.aiDefaultProblem;
+  delete knobs.aiExtraProblem;
   delete knobs.aiDefaultTestFailure;
   delete knobs.aiDetect;
   delete knobs.aiDefaultExtra;
@@ -694,6 +699,11 @@ function view(ws: string, owner = true): FoundryAi {
     ...(found && { detected: found }),
     agentModels: agentModels(ws),
     ...(problem() && { defaultProblem: problem() }),
+    // An extra the .env's default runs without, as the backend says it.
+    ...(!problem() &&
+      LOCAL_TOKEN &&
+      knobs.aiExtraProblem &&
+      deploymentDefault() && { defaultProblem: knobs.aiExtraProblem }),
   };
 }
 

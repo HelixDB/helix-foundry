@@ -445,7 +445,9 @@ func TestDetectLMStudio(t *testing.T) {
 func TestDetectChecked(t *testing.T) {
 	o := fakeOllama(t, "0.40.10", llama1b)
 	d := detector(t, []string{o.URL}, nowhere(t), nil)
-	d.Check = func(config.AIDefault, map[string]config.AIExtra) error { return errors.New("refused") }
+	d.Check = func(config.AIDefault, map[string]config.AIExtra) (map[string]error, error) {
+		return nil, errors.New("refused")
+	}
 	if got := d.Detect(context.Background()); got.Default.Provider != "" || got.Summary != "No AI provider is set up: the one found couldn't be used. Choose one below." {
 		t.Fatalf("found %+v", got)
 	}
@@ -471,6 +473,18 @@ func TestDetectChecked(t *testing.T) {
 		t.Fatalf("found %+v", got)
 	}
 	if cur := dep.Current(); cur == nil || cur.Settings.Provider != (ai.Anthropic{}) || len(cur.Extras) != 1 || cur.Extras[0].Provider != (ai.OpenAI{}) {
+		t.Fatalf("current = %+v", cur)
+	}
+	// An OpenAI key the deployment can't take beside it (one too long) is
+	// left out, saying so: Claude still runs.
+	// (OpenAI can't be asked about it, so it isn't refused there.)
+	d.OpenAIKey, d.OpenAIAPI = strings.Repeat("k", ai.MaxKeyBytes+1), nowhere(t)
+	got := d.Detect(context.Background())
+	if got.Default.Provider != "anthropic" || got.Extra != nil ||
+		got.Summary != "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder doesn't offer OpenAI's models: the OPENAI_API_KEY can't be used." {
+		t.Fatalf("found %+v", got)
+	}
+	if cur := dep.Current(); cur == nil || cur.Settings.Provider != (ai.Anthropic{}) || len(cur.Extras) != 0 {
 		t.Fatalf("current = %+v", cur)
 	}
 }

@@ -529,3 +529,36 @@ func TestUnusableAIDefaultStarts(t *testing.T) {
 		t.Fatalf("logged %s", logged.String())
 	}
 }
+
+// An extra beside a usable AI default that can't be used never takes the
+// default away: it runs without the extra, which the log and Settings › AI
+// models name by its .env variable.
+func TestUnusableAIExtraKeepsTheDefault(t *testing.T) {
+	secrets(t)
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "anthropic")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__API_KEY", "sk-ant-configured")
+	for _, role := range []string{"DRAFT", "ASK", "EXTRACT", "VERIFY"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, "claude-sonnet-5-5")
+	}
+	t.Setenv("HELIX_FOUNDRY__AI__EXTRA__ANTHROPIC__API_KEY", "sk-ant-extra")
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := ai.NewDeployment(cfg.foundry())
+	if err != nil || d.Problem != "" {
+		t.Fatalf("deployment = %+v, %v", d, err)
+	}
+	cur := d.Current()
+	if cur == nil || cur.Settings.Provider != (ai.Anthropic{}) || len(cur.Extras) != 0 ||
+		cur.DroppedText() != "FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY is the default's own kind" {
+		t.Fatalf("current = %+v", cur)
+	}
+	var logged bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	testAIDefault(ctx, cfg.foundry(), slog.New(slog.NewTextHandler(&logged, nil)))
+	if !strings.Contains(logged.String(), "FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY is the default's own kind") || strings.Contains(logged.String(), "sk-ant-") {
+		t.Fatalf("logged %s", logged.String())
+	}
+}

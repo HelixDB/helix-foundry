@@ -9908,7 +9908,7 @@
         },
         "defaultProblem": {
           "type": "string",
-          "description": "Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)\ncan't be used, so default is unset: model work waits for an owner's\nchoice. Empty when it can, and hosted."
+          "description": "Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)\ncan't be used, so default is unset: model work waits for an owner's\nchoice. With default set, why the extras beside it can't be (its\nFOUNDRY_AI_EXTRA_*_API_KEY), which it runs without. Empty when all can,\nand hosted."
         },
         "agentModels": {
           "type": "array",

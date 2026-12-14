@@ -46,6 +46,9 @@ const configure = (config: {
   aiDefaultNamed?: boolean;
   // Its .env names a default it can't use: none, and why.
   aiDefaultProblem?: string;
+  // Its .env names an extra beside the default it can't use: the default
+  // runs without it, and why.
+  aiExtraProblem?: string;
   // Its .env's default failed its test as the install started.
   aiDefaultTestFailure?: {
     probeRole: string;
@@ -951,6 +954,24 @@ test("says why the default its .env names can't be used, and runs on a card", as
     page.getByText("AI models now run on Azure OpenAI."),
   ).toBeVisible();
   await expect(page.getByText(/can’t be used/)).toHaveCount(0);
+});
+
+test("says why an extra its .env names beside the default is left out, and the default still runs", async ({
+  page,
+}) => {
+  await configure({
+    aiDefaultNamed: true,
+    aiExtraProblem: "FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required",
+  });
+  await page.goto("/settings/ai");
+  await expect(
+    page.getByText(
+      "The AI provider .env names runs, but Founder doesn’t offer the models beside it: FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required. To offer them, fix .env and restart Foundry.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("radio", { name: "Install default", exact: true }),
+  ).toBeChecked();
 });
 
 test("says why the default its .env names failed its test at start, which still runs", async ({

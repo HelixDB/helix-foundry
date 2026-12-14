@@ -88,8 +88,9 @@ type Detector struct {
 	AnthropicAPI, OpenAIAPI string
 	HTTP                    *http.Client
 	// Check checks a default and its extras as the deployment would read
-	// them (ai.Deployment.CheckDefault); one it refuses is none.
-	Check  func(config.AIDefault, map[string]config.AIExtra) error
+	// them (ai.Deployment.CheckDefault): a default it refuses is none, and
+	// an extra it drops is left out, the default found still used.
+	Check  func(config.AIDefault, map[string]config.AIExtra) (map[string]error, error)
 	Live   *config.LiveAIDefault
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -134,9 +135,21 @@ func (d *Detector) Detect(ctx context.Context) config.DetectedAIDefault {
 		defer cancel()
 		found := d.detect(ctx)
 		if found.Default.Provider != "" && d.Check != nil {
-			if err := d.Check(found.Default, found.Extra); err != nil {
+			dropped, err := d.Check(found.Default, found.Extra)
+			if err != nil {
 				d.logger().Error("ai default: found one the deployment refuses; none is used", "provider", found.Default.Provider, "err", err)
 				found = config.DetectedAIDefault{Summary: "No AI provider is set up: the one found couldn't be used. Choose one below.", At: found.At}
+			}
+			for _, name := range slices.Sorted(maps.Keys(dropped)) {
+				d.logger().Error("ai default: a key found beside it can't be used, so Founder doesn't offer its models; the default still runs",
+					"extra", name, "err", dropped[name])
+				delete(found.Extra, name)
+				k := keyNames[name]
+				found.Summary = strings.Replace(found.Summary, alsoOffers(k.name, k.variable),
+					fmt.Sprintf("Founder doesn't offer %s's models: the %s can't be used.", k.name, k.variable), 1)
+			}
+			if len(found.Extra) == 0 {
+				found.Extra = nil
 			}
 		}
 		d.Live.Store(found)
@@ -156,6 +169,19 @@ func (d *Detector) Detect(ctx context.Context) config.DetectedAIDefault {
 	return v.(config.DetectedAIDefault)
 }
 
+// keyNames are the kinds a key where foundry was started names, by kind:
+// what the summary calls the provider, and the variable.
+var keyNames = map[string]struct{ name, variable string }{
+	string(ai.KindAnthropic): {"Claude", "ANTHROPIC_API_KEY"},
+	string(ai.KindOpenAI):    {"OpenAI", "OPENAI_API_KEY"},
+}
+
+// alsoOffers is the summary's sentence for an extra found beside the
+// default: the provider name's models, from the key in variable.
+func alsoOffers(name, variable string) string {
+	return fmt.Sprintf("Founder also offers %s's models: Foundry was started with an %s.", name, variable)
+}
+
 // detect is the first provider found, in the package's order, and the
 // other keys' providers as its extras.
 func (d *Detector) detect(ctx context.Context) config.DetectedAIDefault {
@@ -166,8 +192,8 @@ func (d *Detector) detect(ctx context.Context) config.DetectedAIDefault {
 		key, name, api    string
 		variable, refused string
 	}{
-		{ai.KindAnthropic, d.AnthropicKey, "Claude", or(d.AnthropicAPI, AnthropicAPI), "ANTHROPIC_API_KEY", "Anthropic"},
-		{ai.KindOpenAI, d.OpenAIKey, "OpenAI", or(d.OpenAIAPI, OpenAIAPI), "OPENAI_API_KEY", "OpenAI"},
+		{ai.KindAnthropic, d.AnthropicKey, keyNames[string(ai.KindAnthropic)].name, or(d.AnthropicAPI, AnthropicAPI), keyNames[string(ai.KindAnthropic)].variable, "Anthropic"},
+		{ai.KindOpenAI, d.OpenAIKey, keyNames[string(ai.KindOpenAI)].name, or(d.OpenAIAPI, OpenAIAPI), keyNames[string(ai.KindOpenAI)].variable, "OpenAI"},
 	} {
 		key := strings.TrimSpace(k.key)
 		if key == "" {
@@ -182,7 +208,7 @@ func (d *Detector) detect(ctx context.Context) config.DetectedAIDefault {
 				continue
 			}
 			keyed.Extra = map[string]config.AIExtra{string(k.kind): {APIKey: key}}
-			keyed.Summary += fmt.Sprintf(" Founder also offers %s's models: Foundry was started with an %s.", k.name, k.variable)
+			keyed.Summary += " " + alsoOffers(k.name, k.variable)
 			continue
 		}
 		summary := fmt.Sprintf("Using %s: Foundry was started with an %s.", k.name, k.variable)

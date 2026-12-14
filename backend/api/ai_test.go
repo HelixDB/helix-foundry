@@ -506,6 +506,21 @@ func TestGetFoundryAI(t *testing.T) {
 		}
 	})
 
+	// An extra beside a local install's default that can't be used is left
+	// out, and the default runs: the problem names the extra's variable.
+	t.Run("says why an extra beside a local install's default is left out", func(t *testing.T) {
+		cfg := aiConfig(modeLocal, false)
+		cfg.Foundry.AI.Extra = map[string]config.AIExtra{"openai": {}}
+		s, _ := aiService(t, cfg, "")
+		out, err := s.GetFoundryAI(ctx, &foundryv1.GetFoundryAIRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.GetAi().GetDefault() == nil || out.GetAi().GetDefaultProblem() != "FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required" {
+			t.Fatalf("FoundryAI = %v", out.GetAi())
+		}
+	})
+
 	// A local install's default that failed its test at start says why, as
 	// a saved setting's failed test does, and still runs.
 	t.Run("says why a local install's default failed its test", func(t *testing.T) {

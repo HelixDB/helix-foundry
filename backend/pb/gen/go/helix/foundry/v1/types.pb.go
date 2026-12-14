@@ -17470,7 +17470,9 @@ type FoundryAI struct {
 	Detected *FoundryAIDetected `protobuf:"bytes,8,opt,name=detected,proto3" json:"detected,omitempty"`
 	// Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
 	// can't be used, so default is unset: model work waits for an owner's
-	// choice. Empty when it can, and hosted.
+	// choice. With default set, why the extras beside it can't be (its
+	// FOUNDRY_AI_EXTRA_*_API_KEY), which it runs without. Empty when all can,
+	// and hosted.
 	DefaultProblem string `protobuf:"bytes,9,opt,name=default_problem,json=defaultProblem,proto3" json:"default_problem,omitempty"`
 	// The models Founder's own worker may run a message on, on the setting in
 	// force (active, else default), the ask model first and default: the

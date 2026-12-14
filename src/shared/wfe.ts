@@ -1656,8 +1656,7 @@ export type AuthorizeConnectorSignInResponse = { url: string };
  * stands.
  */
 export type FinishConnectorSignInRequest =
-  | { connectCode: string }
-  | { error: string };
+  { connectCode: string } | { error: string };
 
 // ---------------------------------------------------------------- Ontology: versions and generations
 
@@ -2201,12 +2200,7 @@ export type AgentEvidenceCard = {
   // budget.
   // Counts are never a full-data estimate.
   unmeasured?:
-    | "rows"
-    | "documents"
-    | "rows, documents"
-    | "load"
-    | "entities"
-    | null;
+    "rows" | "documents" | "rows, documents" | "load" | "entities" | null;
 };
 
 /** One item of the agent's draft, its snippet as canonical TOML. */
@@ -2405,10 +2399,7 @@ export type DocumentStatus = "pending_upload" | "uploaded" | "deleted";
  * with its sections and nothing was read from it.
  */
 export type ExtractionStatus =
-  | "extracted"
-  | "duplicate"
-  | "failed"
-  | "out_of_scope";
+  "extracted" | "duplicate" | "failed" | "out_of_scope";
 
 /**
  * v1FoundryExtractionError: why reading a document failed. `unsupported` or
@@ -2669,8 +2660,7 @@ export type DocumentReadsResponse = {
  * otherwise). An id the workspace has no document for is left out.
  */
 export type ListDocumentsQuery =
-  | { setId?: string; pageToken?: string }
-  | { ids: readonly string[] };
+  { setId?: string; pageToken?: string } | { ids: readonly string[] };
 
 /** helixwfev1ListFoundryDocumentsResponse: newest first, 50 a page. */
 export type ListDocumentsResponse = {
@@ -2721,12 +2711,7 @@ export type DocumentBytesResponse = { mediaType?: string; data?: string };
  * (extracted, with reviews), duplicate, failed or out_of_scope.
  */
 export type OntologyDocumentStatus =
-  | "waiting"
-  | "extracted"
-  | "review"
-  | "duplicate"
-  | "failed"
-  | "out_of_scope";
+  "waiting" | "extracted" | "review" | "duplicate" | "failed" | "out_of_scope";
 
 // ---------------------------------------------------------------- Data: document sets
 // Routes under /v1/workspaces/{workspaceId}/foundry/document-sets...: the
@@ -2911,12 +2896,7 @@ export type DraftGoalResponse = { goal?: string; name?: string };
 
 /** v1FoundryLoad.status */
 export type LoadStatus =
-  | "writing"
-  | "ready"
-  | "partial"
-  | "failed"
-  | "deleting"
-  | "delete_failed";
+  "writing" | "ready" | "partial" | "failed" | "deleting" | "delete_failed";
 
 /**
  * v1FoundryGraphJob.status. Cancelled: a delete a new load went before (it
@@ -2932,11 +2912,7 @@ export type JobStatus =
 
 /** v1FoundryGraphJob.phase; a delete job only ever deletes. */
 export type JobPhase =
-  | "provisioning"
-  | "ingest"
-  | "documents"
-  | "finishing"
-  | "deleting";
+  "provisioning" | "ingest" | "documents" | "finishing" | "deleting";
 
 /**
  * v1FoundryGraphJob.kind: a load job writes a version's tables, then reads
@@ -3121,12 +3097,7 @@ export type ReadFoundryGraphResponse = { resultJson?: string };
 
 /** v1FoundryQuestion.status: the backend's lifecycle, not the engine's result status. */
 export type QuestionStatus =
-  | "queued"
-  | "running"
-  | "answered"
-  | "cannot_answer"
-  | "failed"
-  | "cancelled";
+  "queued" | "running" | "answered" | "cannot_answer" | "failed" | "cancelled";
 
 /** v1FoundryQuestion */
 export type FoundryQuestion = {
@@ -3314,8 +3285,7 @@ export type QueryBucket = "day" | "week" | "month" | "quarter" | "year";
  * or a number computed from two (`expr`); never both.
  */
 export type QueryMeasure =
-  | { prop: string; expr?: never }
-  | { expr: QueryExpr; prop?: never };
+  { prop: string; expr?: never } | { expr: QueryExpr; prop?: never };
 
 /**
  * A typed ontology query (extraction::query::typed): the `query` tool's
@@ -3344,9 +3314,7 @@ export type OntologyQuery = {
   }[];
   // `at` is a position: 0 the start, n the n-th step's end.
   filters?: ({ at: number } & (
-    | { holds: string }
-    | { not_holds: string }
-    | { violates: string }
+    { holds: string } | { not_holds: string } | { violates: string }
   ))[];
   return:
     | {
@@ -3613,12 +3581,7 @@ export type AskResultStatus = AskResult["status"];
  * removed (:cancel); at most 5 wait in a thread (FOUNDRY_AGENT_QUEUE_FULL).
  */
 export type FoundryAgentTurnStatus =
-  | "held"
-  | "queued"
-  | "running"
-  | "done"
-  | "failed"
-  | "cancelled";
+  "held" | "queued" | "running" | "done" | "failed" | "cancelled";
 
 /** v1FoundryAgentAction.status, as read: a prepared action past its expiry reads expired, one executing for over 2 minutes unknown. */
 export type AgentActionStatus =
@@ -3661,8 +3624,7 @@ export type AgentRuntime = "api" | "claude_code" | "codex";
  * last activity.
  */
 export type FoundryAgentSurface =
-  | "FOUNDRY_AGENT_SURFACE_UNSPECIFIED"
-  | "FOUNDRY_AGENT_SURFACE_SLACK";
+  "FOUNDRY_AGENT_SURFACE_UNSPECIFIED" | "FOUNDRY_AGENT_SURFACE_SLACK";
 
 /** v1FoundryAgentThread */
 export type FoundryAgentThread = {
@@ -3850,11 +3812,7 @@ export type AgentLoadRef = {
 };
 /** How settle_review settles a review (the MCP's `settle`). */
 export type AgentReviewSettle =
-  | "resolve"
-  | "prop"
-  | "release"
-  | "stale"
-  | "none";
+  "resolve" | "prop" | "release" | "stale" | "none";
 /**
  * A review the current load holds, as helix_foundry_list_reviews gives it
  * (integration.FoundryReviewOutput): its quote, values and statement are a
@@ -3916,8 +3874,7 @@ export type AgentReviewRow = {
  * stored name: untrusted.
  */
 export type AgentReviewEntity = { type: string; name?: string } & (
-  | { entity_key: string }
-  | { norm_name: string }
+  { entity_key: string } | { norm_name: string }
 );
 /** A value settle_review sets: exactly one arm. */
 export type AgentDecisionValue =
@@ -4293,12 +4250,7 @@ export type AgentStopReason =
  * input isn't JSON, or one after the turn asked its person.
  */
 export type AgentNotRunReason =
-  | "calls"
-  | "asks"
-  | "time"
-  | "length"
-  | "input"
-  | "asked";
+  "calls" | "asks" | "time" | "length" | "input" | "asked";
 /**
  * A turn's events (FoundryAgentEvent.eventJson), each with its `type`: a
  * closed set the page parses without trust. Text is the model's, shown as
@@ -4449,8 +4401,7 @@ export type DashboardRefusal = (typeof DASHBOARD_REFUSALS)[number];
 
 /** A tile's load: whichever is current when it is read, or one pinned. */
 export type DashboardTileLoad =
-  | { kind: "current" }
-  | { kind: "pinned"; load_id: string };
+  { kind: "current" } | { kind: "pinned"; load_id: string };
 
 /**
  * One tile of a spec (backend/dashboard): a typed query of one ontology's
@@ -4792,22 +4743,11 @@ export type AutomationSpec = {
 
 export type AutomationStatus = "needs_approval" | "active" | "paused";
 export type AutomationPausedReason =
-  | "person"
-  | "failures"
-  | "owner_lost_access";
+  "person" | "failures" | "owner_lost_access";
 export type AutomationRunStatus =
-  | "queued"
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
-  | "skipped";
+  "queued" | "running" | "succeeded" | "failed" | "cancelled" | "skipped";
 export type AutomationNodeStatus =
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "skipped"
-  | "blocked";
+  "running" | "succeeded" | "failed" | "skipped" | "blocked";
 
 /** What a step gave (outputJson): untrusted text from the workspace. */
 export type AutomationNodeOutput = {
@@ -5434,11 +5374,7 @@ export type BatchSettleReviewsRequest = {
  * (NOT_FOUND: read the cards again).
  */
 export type ReviewSettleRefusalReason =
-  | "STALE"
-  | "DECIDED"
-  | "FULL"
-  | "INVALID"
-  | "NOT_FOUND";
+  "STALE" | "DECIDED" | "FULL" | "INVALID" | "NOT_FOUND";
 export type FoundryReviewSettleRefusal = {
   reason?: `FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_${ReviewSettleRefusalReason | "UNSPECIFIED"}`;
   // A sentence for people; never parsed.
@@ -6402,7 +6338,9 @@ export type FoundryAi = {
   // it found none. Unset hosted, and where the install's .env names one.
   detected?: FoundryAiDetected;
   // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
-  // can't be used, so `default` is unset. Empty when it can, and hosted.
+  // can't be used, so `default` is unset. With `default` set, why the
+  // extras beside it (FOUNDRY_AI_EXTRA_*_API_KEY) can't be, which it runs
+  // without. Empty when all can, and hosted.
   defaultProblem?: string;
   // The models Founder's own worker may run a message on, on the setting in
   // force, the ask model first and default: the setting's models, and on
@@ -6528,10 +6466,7 @@ export type AgentProviderKind =
 
 /** v1FoundryPrincipalKind */
 export type FoundryPrincipalKind =
-  | "KIND_UNSPECIFIED"
-  | "KIND_USER"
-  | "KIND_SERVICE_CREDENTIAL"
-  | "KIND_TEAM";
+  "KIND_UNSPECIFIED" | "KIND_USER" | "KIND_SERVICE_CREDENTIAL" | "KIND_TEAM";
 
 /** v1FoundryPrincipal: who a grant is for. `id` is a user's, a key's or a team's. */
 export type FoundryPrincipal = { kind?: FoundryPrincipalKind; id?: string };
@@ -7005,8 +6940,7 @@ export type StartFoundrySlackInstallResponse = { authorizeUrl?: string };
  * workspace again is a reinstall, which keeps its links.
  */
 export type FinishFoundrySlackInstallRequest =
-  | { code: string; state: string }
-  | { error: string; state: string };
+  { code: string; state: string } | { error: string; state: string };
 
 /**
  * FoundryServiceUpdateFoundrySlackBody: PATCH .../foundry/slack, owners and

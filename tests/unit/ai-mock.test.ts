@@ -1713,6 +1713,20 @@ describe("a local API's own default", () => {
       "FOUNDRY_AI_KIND_ANTHROPIC",
     );
   });
+
+  it("says why an extra beside a named default is left out, which still runs, locally only", async () => {
+    const WHY = "FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required";
+    const { read, config, ai } = await load(true);
+    config({ aiDefaultNamed: true, aiExtraProblem: WHY });
+    const running = await read();
+    expect(running.default?.kind).toBe("FOUNDRY_AI_KIND_ANTHROPIC");
+    expect(running.defaultProblem).toBe(WHY);
+    expect(ai.aiSource("ws_acme")).toBe("default");
+
+    const hosted = await load();
+    hosted.config({ aiExtraProblem: WHY });
+    expect(await hosted.read()).not.toHaveProperty("defaultProblem");
+  });
 });
 
 describe("an Ollama server's models", () => {
