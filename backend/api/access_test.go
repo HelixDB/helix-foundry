@@ -629,6 +629,10 @@ func TestGranteeAnswers(t *testing.T) {
 		if stored.Grantee == nil || *stored.Grantee != agentKey || stored.LoadID != "load-1" || stored.AskedByUserID != nil {
 			t.Fatalf("stored %+v", stored)
 		}
+		if host := store.questions[len(store.questions)-2]; stored.Origin != foundrymodel.FoundryQuestionOriginGrantee ||
+			host.Origin != foundrymodel.FoundryQuestionOriginWeb {
+			t.Fatalf("origins: the grantee's %s, the host's caller's %s", stored.Origin, host.Origin)
+		}
 		for name, req := range map[string]*foundryv1.AskFoundryQuestionRequest{
 			"another load":      {LoadId: "load-0", ClientToken: "agent-2"},
 			"another's thread":  {ThreadId: hostAsked.GetQuestion().GetId(), ClientToken: "agent-3"},
