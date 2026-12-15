@@ -36,6 +36,7 @@ import {
   onboardingNav,
   primaryNav,
   secondaryNav,
+  sectionSidebars,
   sidebarBlocks,
   type NavItem,
 } from "./nav";
@@ -444,7 +445,16 @@ export function Sidebar({
           ) || paths.settings("appearance"),
     shown = navSection(activeSection(pathname)),
     chat = newChat(pathname, search),
-    blocks = onboarding || rail ? [] : sidebarBlocks(pathname),
+    // Ask's threads only where the role has Ask, a section's own only
+    // where it has the section.
+    blocks =
+      onboarding || rail
+        ? []
+        : sidebarBlocks(pathname).filter((b) =>
+            b === sectionSidebars.ask
+              ? shows("ask")
+              : levels(areaOfPath(pathname)) !== "hidden",
+          ),
     hovers = useMedia("(hover: hover) and (pointer: fine)"),
     [previewsOn] = usePreviewsSetting(),
     previews = usePagePreviews(previewsOn && hovers && !onClose && !onboarding);
