@@ -93,6 +93,72 @@ test("says what Foundry is beside every sign-in", async ({ page }) => {
   }
 });
 
+test("shows what Foundry is and every way in on a phone's first screen", async ({
+  page,
+}) => {
+  // X's built-in browser on an iPhone leaves about 390 × 664 of page.
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto("/login?return_to=%2Fontology%2Fnew");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Ask your company anything." }),
+  ).toBeVisible();
+  const demo = page.getByRole("figure", { name: /^Example: Postgres, Stripe/ });
+  await expect(demo).toBeVisible();
+  for (const name of ["Google", "GitHub", "Microsoft"]) {
+    const box = (await page
+      .getByRole("button", { name: `Continue with ${name}`, exact: true })
+      .boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(664);
+  }
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 664 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
+  // A failed sign-in's reason takes the demo's place, above the providers.
+  await page.goto("/login?error=code_exchange_failed");
+  await expect(demo).toBeHidden();
+  const alert = (await pageAlert(page).boundingBox())!;
+  const google = (await page
+    .getByRole("button", { name: "Continue with Google" })
+    .boundingBox())!;
+  expect(alert.y).toBeLessThan(google.y);
+  // Back to sign-in, from the foot of the page.
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Back to sign-in" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Sign in to Helix Foundry" }),
+  ).toBeFocused();
+});
+
+test("stops and plays the demo", async ({ page }) => {
+  await page.goto("/login");
+  const demo = page.getByRole("figure", { name: /^Example:/ });
+  await demo.getByRole("button", { name: "Stop the demo" }).click();
+  await demo.getByRole("button", { name: "Play the demo" }).click();
+  await expect(
+    demo.getByRole("button", { name: "Stop the demo" }),
+  ).toBeVisible();
+});
+
+test("keeps the demo still for a reader who asks for less motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/login");
+  const demo = page.getByRole("figure", { name: /^Example:/ });
+  await expect(demo).toBeVisible();
+  await expect(demo.getByRole("button")).toHaveCount(0);
+  expect(
+    await demo.evaluate(
+      (figure) => figure.getAnimations({ subtree: true }).length,
+    ),
+  ).toBe(0);
+});
+
 test("explains a sign-in that did not finish", async ({ page }) => {
   // A browser that lost the sign-in's cookie: an app's built-in browser, often.
   await page.goto("/login/callback?code=nope&state=unknown");
