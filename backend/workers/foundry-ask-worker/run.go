@@ -645,7 +645,7 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 	case ontologyagent.AskCannotAnswer:
 		a.outcome.Status = model.FoundryQuestionCannotAnswer
 	case ontologyagent.AskBudgetExhausted:
-		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, q.MaxUSDMicros, cfg, free)
+		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, budgetMessage(result.Limit, q.MaxUSDMicros, r.cfg.Foundry.Ask, free)
 	default:
 		a.outcome.Status, a.outcome.Error = model.FoundryQuestionFailed, failureMessage(ctx, resolved, result.Failure)
 	}
