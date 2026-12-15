@@ -21,8 +21,8 @@ import { draftFromTables } from "../../mock/routes/ontology-agent";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
-  it("is 4.46.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question and groups by hour of day, day of week and time zone", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.46.0 sha256:a281433ac43a79fc");
+  it("is 4.47.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style, names the cap that stopped a question, groups by hour of day, day of week and time zone and declares subgraphs", () => {
+    expect(AGENT_CONTRACT_VERSION).toBe("4.47.0 sha256:0c2df24c3d2908eb");
   });
 
   it("takes an answer style, every field optional, and refuses one out of its bounds", () => {

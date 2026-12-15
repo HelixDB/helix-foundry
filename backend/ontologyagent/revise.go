@@ -48,7 +48,7 @@ type ReviseEval struct {
 }
 
 // ReviseRequest is Revise's unary request: edits of the definition, or a
-// partition of it into subgraphs (contract 4.40.0, a oneOf of the two). The
+// partition of it into subgraphs (contract 4.47.0, a oneOf of the two). The
 // agent owns edit policy (including identifiers-only type edits), the
 // partition's checks, compilation and evaluation. Its JSON is
 // {definition, edits, eval?, columns?} or {definition, partition}: a
@@ -275,7 +275,7 @@ const (
 )
 
 // ReviseBoundary is the boundary between subgraphs a finding breaks
-// (contract 4.40.0, schema/revise_result.json $defs/Boundary): the stable
+// (contract 4.47.0, schema/revise_result.json $defs/Boundary): the stable
 // code a reader acts on, where the finding's message is for a person.
 // Structural codes are about the declaration itself, crossings about an item
 // that reaches past its subgraph, and the plan's codes about a partition's
@@ -408,7 +408,7 @@ type ReviseKind int
 const (
 	// ReviseEdits is a request of edits (contract revise_request's first arm).
 	ReviseEdits ReviseKind = iota + 1
-	// RevisePartition is a request of a partition into subgraphs (4.40.0).
+	// RevisePartition is a request of a partition into subgraphs (4.47.0).
 	RevisePartition
 )
 
