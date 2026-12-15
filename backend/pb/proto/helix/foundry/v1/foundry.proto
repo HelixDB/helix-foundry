@@ -786,6 +786,19 @@ service FoundryService {
     };
   }
 
+  // What the workspace's admins and members may do in each area
+  // (FoundryRolePermissions, Settings › Roles): any member reads it, so the
+  // site hides what is hidden to them; only an owner sets it.
+  rpc GetFoundryRolePermissions(GetFoundryRolePermissionsRequest) returns (FoundryRolePermissionsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/roles"};
+  }
+  rpc SetFoundryRolePermissions(SetFoundryRolePermissionsRequest) returns (FoundryRolePermissionsResponse) {
+    option (google.api.http) = {
+      put: "/v1/workspaces/{workspace_id}/foundry/roles"
+      body: "*"
+    };
+  }
+
   // Automations (package automation): a person's graph of steps, WHEN its
   // trigger fires (a schedule, or a sync, load, upload or draft that ended)
   // THEN Assistant steps, approved actions, conditions and emails, run as
@@ -1528,6 +1541,7 @@ enum FoundryAuditAction {
   FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT = 117;
   FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED = 118;
   FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED = 119;
+  FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET = 120;
 }
 
 // FoundryAuditArea is the part of Foundry an action belongs to; each action
@@ -3638,6 +3652,23 @@ message UpdateFoundryAnswerSettingsRequest {
 }
 message FoundryAnswerSettingsResponse {
   FoundryAnswerSettings settings = 1;
+}
+
+message GetFoundryRolePermissionsRequest {
+  string workspace_id = 1;
+}
+// SetFoundryRolePermissionsRequest replaces what the workspace's admins and
+// members may do: owners only (PERMISSION_DENIED for anyone else). Each
+// permission sets its role's level in its area; one left out is at its
+// default, so none resets them all. A level above its default (a member's
+// edit of connectors, say), an unknown role, area or level, or a cell named
+// twice is INVALID_ARGUMENT.
+message SetFoundryRolePermissionsRequest {
+  string workspace_id = 1;
+  repeated FoundryRolePermission permissions = 2;
+}
+message FoundryRolePermissionsResponse {
+  FoundryRolePermissions permissions = 1;
 }
 
 // ListFoundryAutomationsRequest lists the workspace's automations, most

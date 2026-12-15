@@ -193,6 +193,11 @@ var methods = map[string]check{
 	foundry("SetFoundryAccessGrants"):     checkWorkspace,
 	foundry("PreviewFoundryAccessChange"): checkWorkspace,
 	foundry("ListFoundrySourceAudiences"): checkWorkspace,
+	// What a team install's admins and members may do in each area: every
+	// member reads it, its owners set it (a standalone install's one owner
+	// has no one to set it for).
+	foundry("GetFoundryRolePermissions"): checkWorkspace,
+	foundry("SetFoundryRolePermissions"): checkWorkspace,
 
 	// Dashboards: each handler reads the workspace's own. An install
 	// publishes no public link (no door serves one).

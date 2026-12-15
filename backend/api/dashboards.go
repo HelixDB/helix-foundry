@@ -80,6 +80,9 @@ type dashboardCaller struct {
 	// grantee is a caller source grants admitted: it sees the pinned
 	// dashboards only, and the access rules deny it every change.
 	grantee bool
+	// view is a role whose level in dashboards is View (Settings › Roles):
+	// it changes none.
+	view bool
 }
 
 // dashboardCallerOf is the person calling for workspaceID: a user signed in
@@ -94,13 +97,13 @@ func (s *Service) dashboardCallerOf(ctx context.Context, workspaceID string) (da
 		if g.Principal.Kind != access.PrincipalUser {
 			return dashboardCaller{}, status.Error(codes.PermissionDenied, "dashboards are people's: sign in to Foundry")
 		}
-		return dashboardCaller{userID: g.Principal.ID, grantee: true}, nil
+		return dashboardCaller{userID: g.Principal.ID, grantee: true, view: !areaEditable(ctx, access.AreaDashboards)}, nil
 	}
 	a := actor(ctx)
 	if (a.Source != ports.SourceUser && a.Source != ports.SourceMCP) || a.UserID == "" || a.ServiceCredentialID != "" {
 		return dashboardCaller{}, status.Error(codes.PermissionDenied, "dashboards are people's: sign in to Foundry")
 	}
-	c := dashboardCaller{userID: a.UserID}
+	c := dashboardCaller{userID: a.UserID, view: !areaEditable(ctx, access.AreaDashboards)}
 	if s.deps.People != nil {
 		m, err := s.deps.People.Member(ctx, workspaceID, a.UserID)
 		if err != nil {
@@ -119,7 +122,7 @@ func (c dashboardCaller) editor() foundrymodel.FoundryDashboardEditor {
 // mayEdit reports whether c may change d's name, description and tiles, as
 // the store decides at the write.
 func (c dashboardCaller) mayEdit(d *foundrymodel.FoundryDashboard) bool {
-	return !c.grantee && (c.manager || d.CreatedByUserID == c.userID && d.PinnedAt == nil)
+	return !c.grantee && !c.view && (c.manager || d.CreatedByUserID == c.userID && d.PinnedAt == nil)
 }
 
 // mayDelete reports whether c may delete d, as the store decides at the
@@ -275,7 +278,7 @@ func (s *Service) ListFoundryDashboards(ctx context.Context, req *foundryv1.List
 		return nil, err
 	}
 	now := time.Now()
-	out := &foundryv1.ListFoundryDashboardsResponse{CanCreate: !c.grantee, Dashboards: make([]*foundryv1.FoundryDashboard, 0, len(list))}
+	out := &foundryv1.ListFoundryDashboardsResponse{CanCreate: !c.grantee && !c.view, Dashboards: make([]*foundryv1.FoundryDashboard, 0, len(list))}
 	for _, d := range list {
 		out.Dashboards = append(out.Dashboards, s.dashboardToProto(d, c, settings, now))
 	}
@@ -938,8 +941,8 @@ func (s *Service) dashboardToProto(d *foundrymodel.FoundryDashboard, c dashboard
 	out := &foundryv1.FoundryDashboard{
 		Id: d.ID, Name: d.Name, Description: d.Description, SpecJson: string(d.Spec), Revision: d.Revision, CreatedByUserId: d.CreatedByUserID,
 		UpdatedByUserId: d.UpdatedByUserID, Pinned: d.PinnedAt != nil, CreatedAt: timestamppb.New(d.CreatedAt), UpdatedAt: timestamppb.New(d.UpdatedAt),
-		CanEdit: c.mayEdit(d), CanPin: !c.grantee && c.manager, CanPublish: block == foundryv1.FoundryDashboardPublishBlock_FOUNDRY_DASHBOARD_PUBLISH_BLOCK_UNSPECIFIED,
-		CanDelete: c.mayDelete(d), CanUnpublish: !c.grantee && c.manager && d.Share != nil, PublishBlock: block,
+		CanEdit: c.mayEdit(d), CanPin: !c.grantee && !c.view && c.manager, CanPublish: !c.view && block == foundryv1.FoundryDashboardPublishBlock_FOUNDRY_DASHBOARD_PUBLISH_BLOCK_UNSPECIFIED,
+		CanDelete: c.mayDelete(d), CanUnpublish: !c.grantee && !c.view && c.manager && d.Share != nil, PublishBlock: block,
 	}
 	if d.PinnedAt != nil && d.PinnedByUserID != nil {
 		out.PinnedAt, out.PinnedByUserId = timestamppb.New(*d.PinnedAt), *d.PinnedByUserID

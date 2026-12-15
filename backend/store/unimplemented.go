@@ -1645,6 +1645,16 @@ func (u Unimplemented) SetFoundryAnswerSettings(context.Context, model.FoundryAn
 	return nil
 }
 
+func (u Unimplemented) GetFoundryRolePermissions(context.Context, string) (model.FoundryRolePermissions, error) {
+	u.unimplemented("GetFoundryRolePermissions")
+	return model.FoundryRolePermissions{}, nil
+}
+
+func (u Unimplemented) SetFoundryRolePermissions(context.Context, string, access.RolePermissions, string) error {
+	u.unimplemented("SetFoundryRolePermissions")
+	return nil
+}
+
 func (u Unimplemented) SetFoundryDashboardSettings(context.Context, string, string, bool) error {
 	u.unimplemented("SetFoundryDashboardSettings")
 	return nil

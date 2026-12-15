@@ -136,6 +136,9 @@ const (
 	ActionSlackUninstalled
 	ActionAgentHostPaired
 
+	// FoundryService again: actions added since, appended.
+	ActionRolePermissionsSet
+
 	actionCount
 )
 
@@ -268,6 +271,7 @@ var actionSpecs = [...]actionSpec{
 	ActionAutomationsPausedOwnerLeft:  {"automations_paused_owner_left", AreaAutomations, true, "Paused automations whose owner left"},
 	ActionSlackUninstalled:            {"slack_uninstalled", AreaSlack, true, "Slack was uninstalled"},
 	ActionAgentHostPaired:             {"agent_host_paired", AreaFounder, true, "Paired a Founder helper"},
+	ActionRolePermissionsSet:          {"role_permissions_set", AreaAccess, false, "Changed what roles can do"},
 }
 
 // Every action has a spec: the table is as long as the set.

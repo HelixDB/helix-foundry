@@ -4326,6 +4326,74 @@ message FoundryAnswerSettings {
   google.protobuf.Timestamp updated_at = 7;
 }
 
+// FoundryRole is a workspace role whose levels its owners set in Settings ›
+// Roles. Owners are none: they may do everything, always.
+enum FoundryRole {
+  FOUNDRY_ROLE_UNSPECIFIED = 0;
+  FOUNDRY_ROLE_ADMIN = 1;
+  FOUNDRY_ROLE_MEMBER = 2;
+}
+
+// FoundryArea is a part of Foundry whose reads and writes a role's level
+// governs, each the methods of its pages.
+enum FoundryArea {
+  FOUNDRY_AREA_UNSPECIFIED = 0;
+  // Analyst questions.
+  FOUNDRY_AREA_ANALYST = 1;
+  // Founder threads.
+  FOUNDRY_AREA_FOUNDER = 2;
+  FOUNDRY_AREA_DASHBOARDS = 3;
+  // Agents: automations.
+  FOUNDRY_AREA_AGENTS = 4;
+  // Ontologies, with their versions, generations, loads, reviews and the
+  // Explorer.
+  FOUNDRY_AREA_ONTOLOGIES = 5;
+  // Connectors, with documents and Slack.
+  FOUNDRY_AREA_CONNECTORS = 6;
+  // Usage and observability: use cases, spend and activity.
+  FOUNDRY_AREA_USAGE = 7;
+  // The workspace's Settings pages.
+  FOUNDRY_AREA_SETTINGS = 8;
+}
+
+// FoundryAreaLevel is what a role may do in an area.
+enum FoundryAreaLevel {
+  FOUNDRY_AREA_LEVEL_UNSPECIFIED = 0;
+  // Gone for the role: its pages are hidden, and the API refuses its reads
+  // and writes.
+  FOUNDRY_AREA_LEVEL_HIDDEN = 1;
+  // Read only: the API refuses the area's writes.
+  FOUNDRY_AREA_LEVEL_VIEW = 2;
+  // What the role does there without Roles.
+  FOUNDRY_AREA_LEVEL_EDIT = 3;
+}
+
+// FoundryRolePermission is one role's level in one area.
+message FoundryRolePermission {
+  FoundryRole role = 1;
+  FoundryArea area = 2;
+  FoundryAreaLevel level = 3;
+  // What the role does in the area without Roles, and the most it may be
+  // given: an admin edits every area; a member edits the Analyst, Founder,
+  // dashboards and agents, and views the rest. Answered only; a set ignores
+  // it.
+  FoundryAreaLevel default_level = 4;
+}
+
+// FoundryRolePermissions are what a workspace's admins and members may do
+// in each area, as its owners set it.
+message FoundryRolePermissions {
+  // Every role and area, in the Roles page's order: admins' areas, then
+  // members'.
+  repeated FoundryRolePermission permissions = 1;
+  // Whether the caller may change them: owners.
+  bool can_change = 2;
+  // Who last set a level away from its default, and when; unset while every
+  // level is at its default.
+  string updated_by_user_id = 3;
+  google.protobuf.Timestamp updated_at = 4;
+}
+
 // FoundryDashboardShare is a dashboard's public snapshot.
 message FoundryDashboardShare {
   // The link's token, for owners and admins only: the site's page for it is
