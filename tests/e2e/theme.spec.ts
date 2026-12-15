@@ -18,6 +18,16 @@ const backgroundToken = (page: Page) =>
       .trim(),
   );
 
+// The palette offers the themes not in use, on any page (the explorer's too).
+async function chooseFromPalette(page: Page, name: "dark" | "system") {
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Search your workspace" });
+  await palette.getByRole("combobox").fill("theme");
+  await palette
+    .getByRole("option", { name: new RegExp(`Use the ${name} theme`) })
+    .click();
+}
+
 const themeChoice = (page: Page, name: "System" | "Light" | "Dark") =>
   page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name });
 
@@ -185,10 +195,10 @@ test("redraws the explorer's canvas when the theme changes", async ({
       return w.frames === before;
     });
   await expect.poll(idle, { timeout: 30_000 }).toBe(true);
-  await themeChoice(page, "Dark").click();
+  await chooseFromPalette(page, "dark");
   await expect.poll(corner).toBe("rgb(23, 20, 16)");
   // System follows the OS while the page is open.
-  await themeChoice(page, "System").click();
+  await chooseFromPalette(page, "system");
   await expect.poll(corner).toBe("rgb(253, 252, 249)");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect.poll(corner).toBe("rgb(23, 20, 16)");

@@ -749,7 +749,9 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   const handle = page.getByRole("separator", {
       name: "Resize Threads",
     }),
-    threads = page.getByRole("region", { name: "Threads" }),
+    // The blocks under the sections (the threads, and a section's own above
+    // them) share one scrolling area, which keeps SECTION_MIN_HEIGHT.
+    threads = page.locator(".hf-sidebar-section"),
     nav = page.getByRole("navigation", { name: "Main navigation" }),
     at = (value: number) =>
       expect(handle).toHaveAttribute("aria-valuenow", String(value)),

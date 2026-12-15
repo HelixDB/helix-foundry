@@ -247,7 +247,11 @@ test("moves threads into groups and out, from a row's menu, and renames and dele
     menuOf(page).getByRole("menuitem", { name: "No group" }),
   ).toHaveCount(0);
   await menuOf(page).getByRole("menuitemradio", { name: "Pricing" }).click();
-  await expect(pricing.getByRole("link")).toHaveText([FIRST, SECOND]);
+  // Newest first, and the mock stamps each reply's end when a read sees it,
+  // so the two may come in either order.
+  await expect(pricing.getByRole("link")).toHaveCount(2);
+  await expect(pricing.getByRole("link", { name: FIRST })).toBeVisible();
+  await expect(pricing.getByRole("link", { name: SECOND })).toBeVisible();
   await expect(
     threads.getByRole("list", { name: "Other threads" }),
   ).toHaveCount(0);
