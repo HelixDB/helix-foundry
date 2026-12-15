@@ -64,7 +64,13 @@ async function load(page: Page, shotDialog = false) {
 test("loads: upload a document, load a version and explore it", async ({
   page,
 }) => {
-  await mock.configure({ loadStepMs: 400, documentOutcome: "fail" });
+  // The first load stores the contract without reading it (a load the
+  // model read no document of fails), so the second adds what it says.
+  await mock.configure({
+    loadStepMs: 400,
+    askStepMs: 250,
+    documentOutcome: "store_fail",
+  });
   await signIn(page);
   await uploadInData(page, [CONTRACT]);
   await makeVersion3Current(page);
@@ -165,7 +171,7 @@ test("loads: upload a document, load a version and explore it", async ({
     page
       .getByRole("article", { name: `Question: ${suggested}` })
       .getByRole("region", { name: "Answer" }),
-  ).toBeVisible({ timeout: 20_000 });
+  ).toBeVisible({ timeout: 45_000 });
   await page.goto(O);
   await expect(
     page.getByRole("heading", { level: 2, name: "Version 3" }),
