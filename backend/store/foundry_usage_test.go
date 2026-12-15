@@ -126,6 +126,37 @@ VALUES (?, ?, ?, ?, ?, ?, 'who?', ?, 500000, ?, ?, ?, ?, ?)`,
 		assert.Equal(t, model.FoundryQuestionSpend{SpentMicros: 1_100_000, ReservedMicros: 500_000}, questions)
 	})
 
+	// ListFoundryUsageDays splits the same rows by UTC day: loads by their
+	// jobs' creation, questions by their charge, reservations, last month,
+	// a queued question and another workspace left out, a day of no spend
+	// (the delete's) too.
+	t.Run("splits this month's loads and questions by UTC day", func(t *testing.T) {
+		days, err := f.db.ListFoundryUsageDays(ctx, ws, start)
+		require.NoError(t, err)
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		want := []model.FoundryUsageDay{
+			{Day: start, Task: model.FoundryUsageDayLoads, USDMicros: 2_000_000},
+			{Day: today, Task: model.FoundryUsageDayLoads, USDMicros: 750_000},
+			{Day: today, Task: model.FoundryUsageDayQuestions, USDMicros: 1_100_000},
+		}
+		if today.Equal(start) {
+			want = []model.FoundryUsageDay{
+				{Day: start, Task: model.FoundryUsageDayLoads, USDMicros: 2_750_000},
+				{Day: start, Task: model.FoundryUsageDayQuestions, USDMicros: 1_100_000},
+			}
+		}
+		assert.Equal(t, want, days, "the month's days add up to its sums")
+		none, err := f.db.ListFoundryUsageDays(ctx, empty, start)
+		require.NoError(t, err)
+		assert.Empty(t, none)
+		elsewhere, err := f.db.ListFoundryUsageDays(ctx, other.WorkspaceID, start)
+		require.NoError(t, err)
+		assert.Equal(t, []model.FoundryUsageDay{
+			{Day: today, Task: model.FoundryUsageDayLoads, USDMicros: 9_000_000},
+			{Day: today, Task: model.FoundryUsageDayQuestions, USDMicros: 700_000},
+		}, elsewhere)
+	})
+
 	t.Run("reads a workspace with no spend as zero", func(t *testing.T) {
 		loads, err := f.db.SumFoundryGraphJobSpend(ctx, empty, start)
 		require.NoError(t, err)

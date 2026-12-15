@@ -533,8 +533,9 @@ type FoundryServiceClient interface {
 	//
 	// The UTC calendar month's spend of loads, of API sources' extraction no
 	// person started, and of questions, each with its cap: the sums the caps
-	// check. Spend on the workspace's own model key counts, as Helix's monthly
-	// caps count it. Any member may read it.
+	// check, with loads' and questions' by day. Spend on the workspace's own
+	// model key counts, as Helix's monthly caps count it. With it, the fixed
+	// limits every workspace has. Any member may read it.
 	GetFoundryUsage(ctx context.Context, in *GetFoundryUsageRequest, opts ...grpc.CallOption) (*FoundryUsageResponse, error)
 	// Helix Foundry audit log: who changed what in the workspace, newest first
 	//
@@ -3005,8 +3006,9 @@ type FoundryServiceServer interface {
 	//
 	// The UTC calendar month's spend of loads, of API sources' extraction no
 	// person started, and of questions, each with its cap: the sums the caps
-	// check. Spend on the workspace's own model key counts, as Helix's monthly
-	// caps count it. Any member may read it.
+	// check, with loads' and questions' by day. Spend on the workspace's own
+	// model key counts, as Helix's monthly caps count it. With it, the fixed
+	// limits every workspace has. Any member may read it.
 	GetFoundryUsage(context.Context, *GetFoundryUsageRequest) (*FoundryUsageResponse, error)
 	// Helix Foundry audit log: who changed what in the workspace, newest first
 	//

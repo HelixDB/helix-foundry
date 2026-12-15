@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"math"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/config"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -22,7 +24,9 @@ import (
 // this month). Own-key spend is in each sum, priced as the workspace's AI
 // setting prices it: the caps count it too. Drafts record tokens, not
 // dollars, and titles no spend at all, so neither has an entry. Authz has
-// checked the caller may read the workspace.
+// checked the caller may read the workspace. Loads' and questions' spend
+// also comes by UTC day (ListFoundryUsageDays), and the response carries
+// the fixed limits every workspace has (foundryLimits).
 func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundryUsageRequest) (*foundryv1.FoundryUsageResponse, error) {
 	ws := req.GetWorkspaceId()
 	if ws == "" {
@@ -52,6 +56,18 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum review advice spend: %v", err)
 	}
+	spentDays, err := s.deps.DB.ListFoundryUsageDays(ctx, ws, month.Since)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list usage days: %v", err)
+	}
+	days := make([]*foundryv1.FoundryUsageDay, 0, len(spentDays))
+	for _, d := range spentDays {
+		task, ok := usageDayTasks[d.Task]
+		if !ok {
+			return nil, status.Errorf(codes.Internal, "usage day of unknown task %q", d.Task)
+		}
+		days = append(days, &foundryv1.FoundryUsageDay{Day: timestamppb.New(d.Day), Task: task, SpentUsdMicros: d.USDMicros})
+	}
 	assessCap := cfg.Workflows.Assess.MonthlyMicros()
 	adviceCap := cfg.Reviews.Advise.MonthlyMicros()
 	sourcesCap := cfg.SetAllowances()[foundrymodel.ConnectorKindEvents].WorkspaceMicros
@@ -71,5 +87,40 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS, SpentUsdMicros: assessments, CapUsdMicros: &assessCap},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_REVIEW_ADVICE, SpentUsdMicros: advice, CapUsdMicros: &adviceCap},
 		},
-	}}, nil
+		Days: days,
+	}, Limits: foundryLimits(&s.deps.Cfg.Foundry)}, nil
+}
+
+// usageDayTasks are the tasks whose spend splits by day.
+var usageDayTasks = map[foundrymodel.FoundryUsageDayTask]foundryv1.FoundryUsageTask{
+	foundrymodel.FoundryUsageDayLoads:     foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_LOADS,
+	foundrymodel.FoundryUsageDayQuestions: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_QUESTIONS,
+}
+
+// foundryLimits are the fixed limits cfg holds every workspace to, each
+// read where the check that enforces it reads it.
+func foundryLimits(cfg *config.Foundry) *foundryv1.FoundryLimits {
+	return &foundryv1.FoundryLimits{
+		LoadMaxUsdMicros:                 int64(math.Round(cfg.Graph.MaxJobUSD * 1e6)),
+		QuestionMaxUsdMicros:             cfg.Ask.MaxMicros(),
+		GranteeQuestionsMonthlyUsdMicros: cfg.Ask.GranteeMonthlyMicros(),
+		TextDocumentMaxBytes:             cfg.Documents.MaxBytes,
+		TableDocumentMaxBytes:            cfg.Documents.MaxTableBytes,
+		PdfDocumentMaxBytes:              cfg.Documents.MaxPDFBytes,
+		PdfMaxPages:                      int32(cfg.Documents.Worker.MaxPages),
+		UploadedDocuments:                int32(cfg.Documents.MaxPerWorkspace),
+		DocumentSets:                     maxDocumentSets,
+		ConnectorSetDocuments:            int32(cfg.Documents.MaxPerStream),
+		SyncedTableMaxRows:               cfg.Sync.MaxRowsPerTable,
+		SyncedTableMaxBytes:              cfg.Sync.MaxTableBytes,
+		SyncsRunning:                     int32(cfg.Sync.MaxRunningPerWorkspace),
+		ApiSources:                       int32(cfg.Events.MaxSourcesPerWorkspace),
+		ApiSourceTokens:                  int32(cfg.Events.MaxTokensPerSource),
+		GenerationTables:                 int32(max(0, cfg.Ontology.MaxTables)),
+		GenerationsPerHour:               int32(cfg.Ontology.PerHour),
+		LoadsKept:                        int32(cfg.Graph.RetainLoads),
+		QuestionsPerHour:                 int32(cfg.Ask.PerHour),
+		QuestionsRunning:                 int32(cfg.Ask.MaxRunning),
+		GranteeQuestionsPerHour:          int32(cfg.Ask.GranteePerHour),
+	}
 }
