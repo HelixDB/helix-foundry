@@ -52,8 +52,8 @@ func TestActionsGolden(t *testing.T) {
 }
 
 // Every action has a unique snake_case key that parses back to it, an area,
-// and a label; the system actions are the ten the changes workers make on
-// their own, after the directory's; actions added since follow them.
+// and a label; the system actions are the last ten, the changes workers make
+// on their own.
 func TestActionSpecs(t *testing.T) {
 	seen := map[string]bool{}
 	for _, a := range Actions() {
@@ -80,6 +80,10 @@ func TestActionSpecs(t *testing.T) {
 		ActionSlackUninstalled, ActionAgentHostPaired}; !slices.Equal(system, want) {
 		t.Fatalf("system actions are %v, want %v", system, want)
 	}
+	host := slices.DeleteFunc(Actions(), func(a Action) bool { return !a.Host() })
+	if want := []Action{ActionAgentKeyUpdated}; !slices.Equal(host, want) {
+		t.Fatalf("host actions are %v, want %v", host, want)
+	}
 	if got := Actions(); len(got) != int(actionCount)-1 || got[0] != ActionPlanCheckoutStarted || got[len(got)-1] != ActionRolePermissionsSet {
 		t.Fatalf("Actions() = %d actions from %d to %d", len(got), got[0], got[len(got)-1])
 	}
@@ -94,7 +98,7 @@ func TestActionOutsideTheSet(t *testing.T) {
 		}
 	}
 	for _, a := range []Action{ActionUnspecified, actionCount, actionCount + 7} {
-		if a.Valid() || a.Key() != "" || a.Area() != AreaUnspecified || a.Label() != "" || a.System() {
+		if a.Valid() || a.Key() != "" || a.Area() != AreaUnspecified || a.Label() != "" || a.System() || a.Host() {
 			t.Errorf("%d reads as an action", a)
 		}
 	}

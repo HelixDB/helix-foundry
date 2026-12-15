@@ -92,8 +92,21 @@ describe("mock audit log", () => {
     expect(first.nextPageToken).toBeTruthy();
     expect(first.historyStartsAt).toBeUndefined();
     const events = await all();
-    // Hosted, the directory's 8 (DIRECTORY_ONLY) are Helix's, not Foundry's.
-    expect(events).toHaveLength(88);
+    // Hosted, the project and database a local directory made are Helix's
+    // (LOCAL_ONLY), and the WFE alone updates a key (HOSTED_ONLY).
+    expect(events).toHaveLength(95);
+    const actions = new Set(events.map((e) => e.action));
+    for (const a of [
+      "FOUNDRY_AUDIT_ACTION_MEMBER_INVITED",
+      "FOUNDRY_AUDIT_ACTION_MEMBER_REMOVED",
+      "FOUNDRY_AUDIT_ACTION_MEMBER_ROLE_CHANGED",
+      "FOUNDRY_AUDIT_ACTION_AGENT_KEY_CREATED",
+      "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
+      "FOUNDRY_AUDIT_ACTION_AGENT_KEY_REVOKED",
+    ] as const)
+      expect(actions).toContain(a);
+    expect(actions).not.toContain("FOUNDRY_AUDIT_ACTION_PROJECT_CREATED");
+    expect(actions).not.toContain("FOUNDRY_AUDIT_ACTION_DATABASE_CREATED");
     const ids = events.map((e) => e.id);
     expect(ids).toEqual([...ids].sort().reverse());
     expect(new Set(ids).size).toBe(ids.length);
@@ -443,6 +456,65 @@ describe("mock audit log", () => {
       resource: { id: set.body.set.id, name: "Board" },
     });
   });
+
+  it("records the members, invitations and agent keys the WFE changes", async () => {
+    const newest = async () => ((await list()).body as Page).events![0]!;
+    const WS = "/v1/workspaces/ws_acme";
+    expect(
+      (
+        await call("POST", `${WS}/members:invite`, {
+          email: " Lin@Example.com ",
+          role: "WORKSPACE_ROLE_ADMIN",
+        })
+      ).status,
+    ).toBe(200);
+    const invited = await newest();
+    expect(invited).toMatchObject({
+      action: "FOUNDRY_AUDIT_ACTION_MEMBER_INVITED",
+      actor: { id: "usr_ada", source: "FOUNDRY_AUDIT_SOURCE_APP" },
+      resource: {
+        type: "FOUNDRY_AUDIT_RESOURCE_TYPE_INVITATION",
+        name: "lin@example.com",
+      },
+      fields: { role: "WORKSPACE_ROLE_ADMIN" },
+    });
+    expect(invited.resource!.id).toMatch(/^inv/);
+    const key = await call("POST", `${WS}/service-credentials`, {
+      name: "Importer",
+      grants: [],
+    });
+    expect(key.status).toBe(200);
+    expect(await newest()).toMatchObject({
+      action: "FOUNDRY_AUDIT_ACTION_AGENT_KEY_CREATED",
+      resource: { id: key.body.credential.id, name: "Importer" },
+    });
+    // A revoked key keeps the name it had.
+    expect(
+      (
+        await call(
+          "DELETE",
+          `${WS}/service-credentials/${key.body.credential.id}`,
+        )
+      ).status,
+    ).toBe(200);
+    expect(await newest()).toMatchObject({
+      action: "FOUNDRY_AUDIT_ACTION_AGENT_KEY_REVOKED",
+      resource: { id: key.body.credential.id, name: "Importer" },
+    });
+    // A refused change records nothing.
+    const before = (await newest()).id;
+    expect(
+      (
+        await call(
+          "POST",
+          `${WS}/members:invite`,
+          { email: "kim@example.com", role: "WORKSPACE_ROLE_MEMBER" },
+          "usr_alan",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await newest()).id).toBe(before);
+  });
 });
 
 describe("a local install's mock audit log", () => {
@@ -488,6 +560,10 @@ describe("a local install's mock audit log", () => {
         "FOUNDRY_AUDIT_ACTION_MEMBER_REMOVED",
         "FOUNDRY_AUDIT_ACTION_MEMBER_ROLE_CHANGED",
       ]),
+    );
+    // A key's update is the hosted WFE's alone.
+    expect(events.map((e) => e.action)).not.toContain(
+      "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED",
     );
     expect(events.some((e) => e.resource?.name === "alan@example.com")).toBe(
       true,

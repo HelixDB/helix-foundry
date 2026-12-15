@@ -648,6 +648,10 @@ export const ACTION_LABELS: Record<
     label: "Paired a Founder helper",
     area: "FOUNDRY_AUDIT_AREA_FOUNDER",
   },
+  FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED: {
+    label: "Updated an agent key",
+    area: "FOUNDRY_AUDIT_AREA_ACCESS",
+  },
   FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET: {
     label: "Changed what roles can do",
     area: "FOUNDRY_AUDIT_AREA_ACCESS",

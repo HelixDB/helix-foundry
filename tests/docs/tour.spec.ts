@@ -7,11 +7,18 @@ import {
   test,
   uploadCard,
 } from "../e2e/support/mock";
-import { caption, click, poster, saveVideo, type, videoPage } from "./support";
+import {
+  answered,
+  caption,
+  click,
+  poster,
+  saveVideo,
+  type,
+  videoPage,
+} from "./support";
 
 // docs: foundry/start-here/quickstart, the whole path in one video: synced
-// data, a generated draft, made current, loaded, explored, then asked (the
-// Analyst's page, which New chat opens where the WFE has Founder off).
+// data, a generated draft, made current, loaded, explored, then asked.
 
 const O = "/ontology/ont_acme_contracts";
 const CONTRACT = file(
@@ -24,21 +31,20 @@ test("tour: video", async ({ browser }) => {
     ontologyStepMs: 900,
     loadStepMs: 500,
     askStepMs: 300,
-    agentEnabled: false,
+    agentStepMs: 200,
+    agentDeltaMs: 20,
   });
   const page = await videoPage(browser, "Helix Foundry in two minutes");
   await page.goto("/");
   await expect(
-    page
-      .getByRole("heading", {
-        level: 1,
-        name: /^(Questions|What do you want to know about )/,
-      })
-      .first(),
+    page.getByRole("heading", {
+      level: 1,
+      name: "What do you want to know about Customer contracts?",
+    }),
   ).toBeVisible();
   await caption(
     page,
-    "Foundry opens on the Analyst: questions about your data",
+    "Foundry opens on Founder: ask about your data, or ask it to do something",
     2500,
   );
 
@@ -113,17 +119,9 @@ test("tour: video", async ({ browser }) => {
     .getByRole("button")
     .first();
   const question = (await suggestion.textContent())!;
+  // One click asks it: Founder asks the Analyst, whose answer shows inline.
   await click(suggestion);
-  await click(
-    page
-      .getByRole("form", { name: "Ask a question" })
-      .getByRole("button", { name: "Ask", exact: true }),
-  );
-  await expect(
-    page
-      .getByRole("article", { name: `Question: ${question}` })
-      .getByRole("region", { name: "Answer" }),
-  ).toBeVisible({ timeout: 20_000 });
+  await answered(page, question);
   await page.waitForTimeout(3000);
   await saveVideo(page, "start-here", "tour");
 });

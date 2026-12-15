@@ -61,6 +61,10 @@ test("workspace: sign in, choose a workspace, find your way", async ({
   await send(page, "Who signed the services agreement?");
   await send(page, "Which customers renew this quarter?");
   await page.getByRole("link", { name: "New chat" }).click();
+  // The new chat's empty log, before counting its replies.
+  await expect(
+    page.getByRole("heading", { level: 1, name: /^What do you want to know/ }),
+  ).toBeVisible();
   await send(page, "How much did Globex pay us last month?");
   await page.getByRole("link", { name: "New chat" }).click();
   await expect(
