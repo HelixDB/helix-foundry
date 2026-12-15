@@ -1,23 +1,12 @@
 import {
   Braces,
-  ChartColumnBig,
-  Cloud,
-  CloudCog,
   Database,
-  DatabaseZap,
   FileUp,
   Globe2,
-  Megaphone,
-  MessagesSquare,
-  Orbit,
-  ShoppingBag,
   ShoppingCart,
-  ReceiptText,
   Workflow,
   type LucideIcon,
   Waypoints,
-  ServerCog,
-  Warehouse,
 } from "lucide-react";
 import type { Theme } from "../../shared/theme";
 import { useCurrentTheme } from "../shell/theme";
@@ -54,6 +43,20 @@ const logoFiles: Record<string, string> = {
   atlassian: "atlassian",
   microsoft365: "microsoft365",
   sharepoint_server: "sharepoint",
+  shopify: "shopify",
+  sap_hana: "sap",
+  sevdesk: "sevdesk",
+  convex: "convex",
+  rds: "rds",
+  redshift: "redshift",
+  oracle: "oracle",
+  google_ads: "google-ads",
+  powerbi: "powerbi",
+  azure: "azure",
+  meta_ads: "meta",
+  klaviyo: "klaviyo",
+  cloudsql: "cloudsql",
+  teams: "teams",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -117,47 +120,9 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
-  teams: MessagesSquare,
-  // Microsoft's Power BI mark isn't vendored (public/connectors/README.md):
-  // a column chart stands for the reports' models.
-  powerbi: ChartColumnBig,
-  // Oracle licenses its logos to its partners only (public/connectors/README.md),
-  // so a database stands for it.
-  oracle: Database,
-  // Amazon's Redshift mark isn't vendored either (public/connectors/README.md):
-  // a warehouse stands for it.
-  redshift: Warehouse,
-  // SAP licenses its logo to partners only (public/connectors/README.md),
-  // so an in-memory database stands for SAP HANA.
-  sap_hana: DatabaseZap,
-  // Convex's mark isn't vendored (public/connectors/README.md): an orbit
-  // stands for its reactive database.
-  convex: Orbit,
-  // Shopify's mark isn't vendored (public/connectors/README.md): a
-  // shopping bag stands for the store.
-  shopify: ShoppingBag,
-  // Klaviyo's mark isn't vendored (public/connectors/README.md): a
-  // megaphone stands for its marketing.
-  klaviyo: Megaphone,
-  // Meta's marks need Meta's permission (public/connectors/README.md): a
-  // megaphone stands for its ads.
-  meta_ads: Megaphone,
-  // Google's brand terms license the Google Ads mark case by case
-  // (public/connectors/README.md): a megaphone stands for the ads.
-  google_ads: Megaphone,
   // Amazon licenses its marks case by case (public/connectors/README.md):
   // a cart stands for Seller Central.
   amazon_seller: ShoppingCart,
-  // sevdesk's mark isn't vendored (public/connectors/README.md): a receipt
-  // stands for its bookkeeping.
-  sevdesk: ReceiptText,
-  // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
-  // and Microsoft's trademark terms license them case by case): a
-  // generic icon each (public/connectors/README.md), RDS's a managed
-  // server, so it isn't SAP HANA's.
-  rds: ServerCog,
-  cloudsql: CloudCog,
-  azure: Cloud,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -194,6 +159,7 @@ const darkLogos = new Set([
   "attio",
   "atlassian",
   "clickhouse",
+  "klaviyo",
 ]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>
