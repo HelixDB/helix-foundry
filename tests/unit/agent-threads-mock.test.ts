@@ -81,6 +81,9 @@ describe("a thread's pin, group and settle mark", () => {
 
   it("pins and unpins, keeping the first pin's time, and never touches updatedAt", async () => {
     const id = await thread();
+    // The reply ends (its thread's last activity) before the pin, which
+    // then moves nothing.
+    vi.setSystemTime(new Date("2026-12-15T12:30:00Z"));
     const before = (await list()).threads[0].updatedAt;
     vi.setSystemTime(new Date("2026-12-15T13:00:00Z"));
     const pinned = await patch(id, { pinned: true });
