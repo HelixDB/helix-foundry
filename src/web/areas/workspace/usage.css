@@ -1,75 +1,136 @@
-/* Settings › Usage (usage-page.tsx): the month's total in the panel's head,
-   then a row per task, its name and what it is beside its spend and cap,
-   and under them a thin meter of the cap. */
+/* Settings › Usage (usage-page.tsx, usage-charts.tsx): the month's total in
+   the panel's head, the daily chart under its legend, and the caps' chart,
+   its rows labelled with their values. Series are --hf-chart-1 (loads)
+   and --hf-chart-2 (questions); a cap's bar is --hf-chart-1, warning from
+   80% and danger once full, always said in its label too. */
 .wk-usage-total {
   color: var(--hf-text);
   font-size: 22px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.wk-usage {
-  display: grid;
-  gap: var(--hf-space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-/* Flex, not grid: WebKit keeps an auto track at the placeholder's width when
-   only an item's text changes, so the number that replaces it overflows. */
-.wk-usage-row {
+.wk-usage-legend {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 12px;
-  font-size: var(--hf-text-base);
+  gap: 4px 16px;
+  margin: 0 0 var(--hf-space-1);
+  padding: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  list-style: none;
 }
-.wk-usage-name {
-  display: grid;
-  flex: 1 1 0;
-  gap: 2px;
+.wk-usage-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wk-usage-swatch {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.wk-usage-swatch.is-series-1 {
+  background: var(--hf-chart-1);
+}
+.wk-usage-swatch.is-series-2 {
+  background: var(--hf-chart-2);
+}
+.wk-usage-chart {
+  position: relative;
+  width: 100%;
   min-width: 0;
-  color: var(--hf-text);
+}
+.wk-usage-chart .recharts-cartesian-grid line {
+  stroke: var(--hf-border);
+}
+.wk-usage-chart .recharts-cartesian-axis-line {
+  stroke: var(--hf-border-strong);
+}
+.wk-usage-chart .recharts-cartesian-axis-tick-value {
+  fill: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.wk-usage-chart .recharts-tooltip-cursor,
+.wk-usage-chart .wk-usage-cursor {
+  fill: var(--hf-hover);
+}
+.wk-usage-chart .recharts-surface:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+.wk-usage-chart .recharts-surface:focus:not(:focus-visible) {
+  outline: none;
+}
+/* Stacked segments keep a 1px edge of the panel's surface between them. */
+.wk-usage-bar-series .recharts-rectangle {
+  stroke: var(--hf-raised);
+  stroke-width: 1px;
+}
+.wk-usage-bar-series.is-series-1 .recharts-rectangle {
+  fill: var(--hf-chart-1);
+}
+.wk-usage-bar-series.is-series-2 .recharts-rectangle {
+  fill: var(--hf-chart-2);
+}
+/* A cap's row: its name, then its value and how much is used. */
+.wk-usage-cap-name {
+  fill: var(--hf-text);
+  font-size: var(--hf-text-sm);
   font-weight: 500;
 }
-.wk-usage-name small {
-  color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
-  font-weight: 400;
-}
-/* Part of the row above's spend: API sources' within loads'. */
-.wk-usage-row.is-within {
-  padding-left: var(--hf-space-2);
-}
-.wk-usage-row.is-within .wk-usage-name {
-  color: var(--hf-text-2);
-}
-.wk-usage-amount {
-  color: var(--hf-text);
+.wk-usage-cap-value {
+  fill: var(--hf-muted);
+  font-size: var(--hf-text-xs);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
-.wk-usage-amount small {
-  color: var(--hf-muted);
-  font-size: inherit;
+.wk-usage-track {
+  fill: var(--hf-sunken);
 }
-.wk-usage-bar {
-  flex: 0 0 100%;
-  height: 6px;
+.wk-usage-cap-bar .recharts-rectangle.is-room,
+.wk-usage-cap-bar .is-room .recharts-rectangle {
+  fill: var(--hf-chart-1);
+}
+.wk-usage-cap-bar .recharts-rectangle.is-warn,
+.wk-usage-cap-bar .is-warn .recharts-rectangle {
+  fill: var(--hf-warning);
+}
+.wk-usage-cap-bar .recharts-rectangle.is-full,
+.wk-usage-cap-bar .is-full .recharts-rectangle {
+  fill: var(--hf-danger);
+}
+/* What running questions hold: the bar's colour, paler. */
+.wk-usage-cap-bar.is-held .recharts-rectangle {
+  fill-opacity: 0.4;
+}
+/* The tooltip: its title, then a row per value. */
+.wk-usage-tip {
+  display: grid;
+  gap: 2px;
+  min-width: 160px;
+  padding: 6px 9px;
   border-radius: var(--hf-radius-sm);
-  background: var(--hf-sunken);
-  overflow: hidden;
+  background: var(--hf-tooltip);
+  box-shadow: var(--hf-shadow-2);
+  color: var(--hf-on-tooltip-2);
+  font-size: var(--hf-text-sm);
+  line-height: 1.4;
 }
-.wk-usage-bar span {
-  display: block;
-  height: 100%;
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-accent);
-  transition: width var(--hf-duration) var(--hf-ease);
+.wk-usage-tip-title {
+  color: var(--hf-on-tooltip);
+  font-weight: 600;
 }
-.wk-usage-bar.is-warn span {
-  background: var(--hf-warning);
+.wk-usage-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.wk-usage-bar.is-full span {
-  background: var(--hf-danger);
+.wk-usage-tip-row strong {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--hf-on-tooltip);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }

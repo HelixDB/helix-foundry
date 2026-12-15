@@ -91,7 +91,7 @@ export const papiRoutes = [
     method: "GET",
     path: "/v1/workspaces/{workspaceId}/foundry/usage",
   },
-  // The audit log (Settings › Audit log, owners and admins): who changed
+  // The audit log (Settings › Security's audit log, owners and admins): who changed
   // what, filtered and paged, and its export's pages, which the site writes
   // into a CSV or JSONL download.
   {
@@ -140,7 +140,7 @@ export const papiRoutes = [
     method: "GET",
     path: "/v1/workspaces/{workspaceId}/foundry/ai/ollama-models",
   },
-  // Answers (Settings › Answers): how the workspace's answers read. Every
+  // Answers (Settings › Threads' Answers): how the workspace's answers read. Every
   // member reads it; owners and admins change it.
   {
     area: "workspace",

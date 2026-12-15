@@ -240,6 +240,24 @@ export function spend(workspaceId: string, grantee?: string) {
   };
 }
 
+/**
+ * The workspace's spend() by the UTC day (YYYY-MM-DD) each question was
+ * asked on; what the month spent before (`askSpentUsdMicros`) falls on its
+ * first day.
+ */
+export function spendDays(workspaceId: string) {
+  const days = new Map<string, number>(),
+    first = `${month()}-01`;
+  if (knobs.askSpentUsdMicros) days.set(first, knobs.askSpentUsdMicros);
+  for (const q of ofWorkspace(workspaceId))
+    if (q.createdAt.startsWith(month()))
+      days.set(
+        q.createdAt.slice(0, 10),
+        (days.get(q.createdAt.slice(0, 10)) || 0) + q.usdMicros,
+      );
+  return days;
+}
+
 /** What the list says of the budget: a grantee's own, or the workspace's. */
 function budget(workspaceId: string, grantee?: string): QuestionBudget {
   const { spent, reserved } = spend(workspaceId, grantee);

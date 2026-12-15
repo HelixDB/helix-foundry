@@ -331,8 +331,9 @@ test("every main page in both themes", async ({ page }, info) => {
   await visit("appearance", "/settings/appearance");
   await visit("threads-settings", "/settings/threads");
   await visit("usage", "/settings/usage");
+  await visit("limits", "/settings/limits");
   await visit("members", "/settings/members");
-  await visit("audit", "/settings/audit");
+  await visit("security", "/settings/security");
   await page
     .getByRole("grid", { name: "Audit log" })
     .locator('[role=row][aria-rowindex="2"]')

@@ -29,7 +29,7 @@ import {
 import { formatNumber } from "../../kit/util";
 import { useWorkspace } from "../../ui";
 
-// Settings › Answers: how the workspace's answers read, in every build. The
+// Settings › Threads' Answers: how the workspace's answers read, in every build. The
 // ontology agent writes every answer (the Analyst's, Founder's and agents'
 // through the Helix MCP) in its language, length and style note; agents'
 // answer cards draw compactly when owners or admins turn that on, and agents

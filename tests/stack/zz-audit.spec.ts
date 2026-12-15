@@ -12,7 +12,7 @@ const rows = (page: Page) =>
   grid(page).locator('[role=row][aria-rowindex]:not([aria-rowindex="1"])');
 
 test("records the suite's changes, the directory's too", async ({ page }) => {
-  await page.goto("/settings/audit");
+  await page.goto("/settings/security");
   await expect(grid(page)).not.toHaveAttribute("aria-busy", "true");
   // A local install has no plan's gate and nothing kept in the Helix
   // dashboard.

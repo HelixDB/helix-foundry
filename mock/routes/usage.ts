@@ -1,9 +1,13 @@
-import type { FoundryUsageResponse } from "../../src/shared/wfe";
+import type {
+  FoundryLimits,
+  FoundryUsageDay,
+  FoundryUsageResponse,
+} from "../../src/shared/wfe";
 import { ok, type MockRoute } from "../http";
-import { isReply, membership } from "../state";
+import { config, isReply, membership, onReset } from "../state";
 import { systemSpend } from "./documents";
-import { MONTH_CAP_MICROS, monthSpend } from "./loads";
-import { ASK_LIMITS, spend } from "./questions";
+import { MONTH_CAP_MICROS, monthSpend, monthSpendDays } from "./loads";
+import { ASK_LIMITS, spend, spendDays } from "./questions";
 import { ASSESSMENTS_CAP_MICROS, assessmentSpend } from "./workflows";
 
 // The workspace's AI spend this UTC month by task, as the backend's
@@ -13,11 +17,61 @@ import { ASSESSMENTS_CAP_MICROS, assessmentSpend } from "./workflows";
 // part of loads' spend, so the total counts it once), and questions'
 // settled spend and reservations (./questions.ts, $30, or prod's $15), and
 // review advice's (none: ../review-advice.ts is deterministic). Any member reads it.
+// Loads' and questions' spend also comes by UTC day (loads by their jobs'
+// creation, questions by when they were asked, what the month spent before
+// on its first day), and the response carries the backend's default fixed
+// limits (LIMITS).
+//
+// `POST /__mock/config {"usageHistory": true}` (on under pnpm dev:mock, which
+// sets MOCK_DOCUMENT_FIXTURES) gives the month's days before today some
+// spend of loads and questions too, the same every day of a month: this
+// route's alone, so the questions budget doesn't count it.
 
 /** foundry.events.max_system_usd_per_workspace_month: $20. */
 const API_SOURCES_CAP_MICROS = 20_000_000;
 /** foundry.reviews.advise.monthly_usd: $10. The mock's advice spends nothing. */
 const REVIEW_ADVICE_CAP_MICROS = 10_000_000;
+
+/** The backend's defaults (config.Defaults), with the mock's ask caps. */
+export const LIMITS = {
+  loadMaxUsdMicros: "20000000",
+  questionMaxUsdMicros: String(ASK_LIMITS.questionUsdMicros),
+  granteeQuestionsMonthlyUsdMicros: "10000000",
+  textDocumentMaxBytes: String(1 << 20),
+  tableDocumentMaxBytes: String(3 << 20),
+  pdfDocumentMaxBytes: String(3 << 20),
+  pdfMaxPages: 150,
+  uploadedDocuments: 200,
+  documentSets: 20,
+  connectorSetDocuments: 1000,
+  syncedTableMaxRows: "2000000",
+  syncedTableMaxBytes: String(2 * 1024 ** 3),
+  syncsRunning: 1,
+  apiSources: 20,
+  apiSourceTokens: 10,
+  generationTables: 200,
+  generationsPerHour: 10,
+  loadsKept: 5,
+  questionsPerHour: ASK_LIMITS.hourly,
+  questionsRunning: ASK_LIMITS.concurrent,
+  granteeQuestionsPerHour: 10,
+} as const satisfies FoundryLimits;
+
+type Knobs = { usageHistory?: boolean };
+const knobs = config as typeof config & Knobs;
+onReset(() => {
+  if (process.env.MOCK_DOCUMENT_FIXTURES) knobs.usageHistory = true;
+  else delete knobs.usageHistory;
+});
+
+/**
+ * `usageHistory`'s spend on day `n` (1 to 31) of a month: loads two days in
+ * three, questions every day, in micros.
+ */
+const history = (n: number) => ({
+  loads: n % 3 === 0 ? 0 : (((n * 37) % 9) + 1) * 450_000,
+  questions: (((n * 13) % 5) + 1) * 130_000,
+});
 
 export const usageRoutes: MockRoute[] = [
   {
@@ -31,14 +85,54 @@ export const usageRoutes: MockRoute[] = [
         resets = new Date(
           Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1),
         ),
-        loads = monthSpend(m.workspaceId),
+        loadDays = monthSpendDays(m.workspaceId),
+        questionDays = spendDays(m.workspaceId);
+      // usageHistory's spend, before today.
+      const past = { loads: 0, questions: 0 };
+      if (knobs.usageHistory)
+        for (let n = 1; n < at.getUTCDate(); n++) {
+          const day = new Date(
+              Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), n),
+            )
+              .toISOString()
+              .slice(0, 10),
+            h = history(n);
+          loadDays.set(day, (loadDays.get(day) || 0) + h.loads);
+          questionDays.set(day, (questionDays.get(day) || 0) + h.questions);
+          past.loads += h.loads;
+          past.questions += h.questions;
+        }
+      const loads = monthSpend(m.workspaceId) + past.loads,
         questions = spend(m.workspaceId),
+        questionsSpent = questions.spent + past.questions,
         assessed = assessmentSpend(m.workspaceId);
+      const days: FoundryUsageDay[] = [
+        ...[...loadDays].map(([day, micros]) => ({
+          day,
+          task: "FOUNDRY_USAGE_TASK_LOADS" as const,
+          micros,
+        })),
+        ...[...questionDays].map(([day, micros]) => ({
+          day,
+          task: "FOUNDRY_USAGE_TASK_QUESTIONS" as const,
+          micros,
+        })),
+      ]
+        .filter((d) => d.micros > 0)
+        // Oldest first, loads before questions on a day.
+        .sort(
+          (a, b) => a.day.localeCompare(b.day) || a.task.localeCompare(b.task),
+        )
+        .map((d) => ({
+          day: `${d.day}T00:00:00Z`,
+          task: d.task,
+          spentUsdMicros: String(d.micros),
+        }));
       return ok({
         usage: {
           monthStart: start.toISOString(),
           resetsAt: resets.toISOString(),
-          totalUsdMicros: String(loads + questions.spent + assessed),
+          totalUsdMicros: String(loads + questionsSpent + assessed),
           tasks: [
             {
               task: "FOUNDRY_USAGE_TASK_LOADS",
@@ -54,7 +148,7 @@ export const usageRoutes: MockRoute[] = [
             },
             {
               task: "FOUNDRY_USAGE_TASK_QUESTIONS",
-              spentUsdMicros: String(questions.spent),
+              spentUsdMicros: String(questionsSpent),
               reservedUsdMicros: String(questions.reserved),
               capUsdMicros: String(ASK_LIMITS.monthlyUsdMicros),
             },
@@ -71,7 +165,9 @@ export const usageRoutes: MockRoute[] = [
               capUsdMicros: String(REVIEW_ADVICE_CAP_MICROS),
             },
           ],
+          days,
         },
+        limits: LIMITS,
       } satisfies FoundryUsageResponse);
     },
   },

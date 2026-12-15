@@ -10,7 +10,7 @@ import {
   test,
 } from "./support/mock";
 
-// Settings › Audit log (src/web/areas/workspace/audit.tsx) against the
+// Settings › Security's audit log (src/web/areas/workspace/audit.tsx) against the
 // mock's log (mock/routes/audit.ts): Acme, on Pro, starts with 88 events
 // over 60 days (hosted, the directory's projects, databases, agent keys and
 // members are Helix's, not Foundry's). An owner pages, filters, searches (a narrow search stops at
@@ -51,7 +51,7 @@ const day = (days: number) => {
 };
 
 async function openLog(page: Page) {
-  await page.goto("/settings/audit");
+  await page.goto("/settings/security");
   await expect(grid(page)).not.toHaveAttribute("aria-busy", "true");
 }
 
@@ -184,7 +184,7 @@ test("a narrow search keeps searching window by window", async ({ page }) => {
   await signIn(page);
   // 20 index entries a window: the ontology is the 84th newest of 88.
   await mock.configure({ auditScanWindow: 20 });
-  await page.goto("/settings/audit?q=Customer+contracts");
+  await page.goto("/settings/security?q=Customer+contracts");
   await expect(grid(page)).toContainText(/Nothing found back to /);
   const more = page.getByRole("button", { name: "Keep searching" }),
     searched = page.getByText(/^Searched back to /);
@@ -278,7 +278,7 @@ test("a member sees no log until made an admin", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Audit log" })).toHaveCount(0);
-  await page.goto("/settings/audit");
+  await page.goto("/settings/security");
   await expect(
     page.getByText("Only owners and admins can see the audit log."),
   ).toBeVisible();

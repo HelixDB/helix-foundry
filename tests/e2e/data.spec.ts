@@ -2632,7 +2632,7 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
     details: [expect.objectContaining({ reason: "FOUNDRY_PRO_REQUIRED" })],
   });
 
-  // The gate leads to Plan & billing; after checkout, Data offers databases.
+  // The gate leads to Settings › Plan; after checkout, Data offers databases.
   await gate.getByRole("link", { name: "Upgrade to Pro" }).click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
   await page.getByRole("button", { name: "Upgrade", exact: true }).click();

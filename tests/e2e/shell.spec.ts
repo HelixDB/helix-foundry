@@ -361,7 +361,7 @@ test("offers a new workspace only its account menu until it has an ontology", as
   await expect(
     page
       .getByRole("navigation", { name: "Settings pages" })
-      .getByRole("link", { name: "Plan & billing" }),
+      .getByRole("link", { name: "Plan", exact: true }),
   ).toBeVisible();
 
   // Its first ontology brings New chat, the sections, the palette and

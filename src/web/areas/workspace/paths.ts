@@ -8,15 +8,13 @@ export type SettingsTab =
   | "appearance"
   | "threads"
   | "ai"
-  | "answers"
-  | "audit"
   | "members"
   | "access"
+  | "security"
   | "apps"
   | "billing"
-  | "enrichment"
-  | "sharing"
   | "usage"
+  | "limits"
   | "observability";
 
 export const workspacePaths = {

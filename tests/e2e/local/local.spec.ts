@@ -384,19 +384,21 @@ test("keeps the workspaces and settings in the account menu", async ({
     "Appearance",
     "Threads",
     "General",
-    "Audit log",
+    "Security",
     "AI models",
-    "Answers",
     "Observability",
   ]);
-  // A local build's agents connect through its own MCP, not Helix's.
-  await panel.getByRole("link", { name: "Answers" }).click();
+  // A local build's agents connect through its own MCP, not Helix's: Threads
+  // holds the workspace's Answers.
+  await panel.getByRole("link", { name: "Threads" }).click();
   await expect(page.getByText(/agents’ through the MCP\./)).toBeVisible();
   await expect(page.getByText(/Helix MCP/)).toHaveCount(0);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
   for (const path of [
     "/settings/members",
     "/settings/billing",
+    "/settings/usage",
+    "/settings/limits",
     "/settings/apps",
     "/oauth/authorize",
   ]) {

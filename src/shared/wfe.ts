@@ -511,7 +511,9 @@ export const FOUNDRY_PRO_REQUIRED = "FOUNDRY_PRO_REQUIRED";
 // ---------------------------------------------------------------- Usage
 // GET /v1/workspaces/{workspaceId}/foundry/usage: the workspace's AI spend
 // this UTC calendar month by task, with each task's cap, as the caps count
-// it (spend on the workspace's own model key included). Any member reads it.
+// it (spend on the workspace's own model key included), loads' and
+// questions' by day, and the fixed limits every workspace has. Any member
+// reads it.
 // Amounts are millionths of a US dollar.
 
 /**
@@ -547,14 +549,59 @@ export type FoundryUsage = {
   totalUsdMicros?: string;
   // In FoundryUsageTask's order.
   tasks?: FoundryUsageEntry[];
+  // Each UTC day a task spent on, oldest first: LOADS (by its job's
+  // creation) and QUESTIONS (by its charge) only; the other tasks keep a
+  // month's sum alone.
+  days?: FoundryUsageDay[];
+};
+
+/** v1FoundryUsageDay: what one task spent on one UTC day. */
+export type FoundryUsageDay = {
+  // The day's first instant, 00:00 UTC.
+  day?: string;
+  task?: FoundryUsageTask;
+  spentUsdMicros?: string;
+};
+
+/**
+ * v1FoundryLimits: the fixed limits the deployment holds every workspace
+ * to (the monthly caps are FoundryUsageEntry's). Micros and bytes and rows
+ * are int64 strings; counts are numbers. A zero `generationTables` is no
+ * limit.
+ */
+export type FoundryLimits = {
+  loadMaxUsdMicros?: string;
+  questionMaxUsdMicros?: string;
+  granteeQuestionsMonthlyUsdMicros?: string;
+  textDocumentMaxBytes?: string;
+  tableDocumentMaxBytes?: string;
+  pdfDocumentMaxBytes?: string;
+  pdfMaxPages?: number;
+  uploadedDocuments?: number;
+  documentSets?: number;
+  connectorSetDocuments?: number;
+  syncedTableMaxRows?: string;
+  syncedTableMaxBytes?: string;
+  syncsRunning?: number;
+  apiSources?: number;
+  apiSourceTokens?: number;
+  generationTables?: number;
+  generationsPerHour?: number;
+  loadsKept?: number;
+  questionsPerHour?: number;
+  questionsRunning?: number;
+  granteeQuestionsPerHour?: number;
 };
 
 /** helixwfev1FoundryUsageResponse */
-export type FoundryUsageResponse = { usage?: FoundryUsage };
+export type FoundryUsageResponse = {
+  usage?: FoundryUsage;
+  limits?: FoundryLimits;
+};
 
 // ---------------------------------------------------------------- Workspace: audit log
-// GET /v1/workspaces/{workspaceId}/foundry/audit-events (Settings › Audit
-// log) and .../audit-events:export, owners and admins only: who changed what
+// GET /v1/workspaces/{workspaceId}/foundry/audit-events (Settings ›
+// Security) and .../audit-events:export, owners and admins only: who changed what
 // in the workspace, newest first. One event per change made through
 // Foundry's API (or a local install's directory), and per change a worker
 // made on its own. Both take ListFoundryAuditEventsQuery and answer

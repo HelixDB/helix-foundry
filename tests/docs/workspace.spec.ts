@@ -79,9 +79,14 @@ test("workspace: sign in, choose a workspace, find your way", async ({
   // This month's usage, in Settings: prod's caps, and what the load and the
   // questions spent.
   await page.goto("/settings/usage");
-  const usage = page.getByRole("list", { name: "Spend by task" });
-  await expect(usage).toContainText("of $50.00");
+  await expect(page.locator(".wk-usage-cap-value").first()).toContainText(
+    "of $50.00",
+  );
   await shot(page, "workspace", "usage", page.locator(".wk-settings"));
+  // The monthly caps and the fixed limits beside them.
+  await page.goto("/settings/limits");
+  await expect(page.locator(".wk-settings")).toContainText("$50.00");
+  await shot(page, "workspace", "limits", page.locator(".wk-settings"));
   await page.goto("/");
   await page.keyboard.press("ControlOrMeta+k");
   await page
@@ -217,7 +222,7 @@ test("workspace: video", async ({ browser }) => {
     page,
     "Every plan has every connector; paid plans sync more often",
   );
-  await click(settings.getByRole("link", { name: "Plan & billing" }));
+  await click(settings.getByRole("link", { name: "Plan", exact: true }));
   await page.waitForTimeout(1800);
   await click(page.getByRole("button", { name: "Upgrade", exact: true }));
   await caption(

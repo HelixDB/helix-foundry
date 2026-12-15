@@ -40,7 +40,7 @@ export const PLAN_PRICE: Record<Tier, string> = {
 };
 
 /**
- * What each plan includes, as Plan & billing and the site's agent pages
+ * What each plan includes, as Settings › Plan and the site's agent pages
  * (src/server/agent-context.ts) list it. Every plan has every connector;
  * paid plans sync more often (the WFE's plan rules: Free daily, Pro hourly
  * reading only what changed, Max every 15 minutes).

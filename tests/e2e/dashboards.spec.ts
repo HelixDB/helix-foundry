@@ -998,7 +998,7 @@ test("an owner turns public links off for the workspace: every link shows nothin
     await postToWfe(page, `${D}/${id}:publish`, { expectedRevision: "1" })
   ).dashboard.share.token as string;
 
-  await page.goto("/settings/sharing");
+  await page.goto("/settings/security");
   const allow = page.getByRole("switch", {
     name: "Allow public dashboard links",
   });
@@ -1035,7 +1035,7 @@ test("an owner turns public links off for the workspace: every link shows nothin
   await page.keyboard.press("Escape");
 
   // On again, the link not ended meanwhile shows again.
-  await page.goto("/settings/sharing");
+  await page.goto("/settings/security");
   await page
     .getByRole("switch", { name: "Allow public dashboard links" })
     .click();

@@ -546,7 +546,7 @@ export type AnalyticsEvents = {
   // which names the feature, never data), or a page that crashed.
   pro_gate_shown: { feature: string };
 
-  // Settings › Audit log (areas/workspace/audit.tsx): an export downloaded,
+  // Settings › Security's audit log (areas/workspace/audit.tsx): an export downloaded,
   // by its format. Never its filters.
   audit_log_exported: { format: "csv" | "jsonl" };
   page_crashed: { cause: "stale_build" | "error" };

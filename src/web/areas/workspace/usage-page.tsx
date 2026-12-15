@@ -1,19 +1,53 @@
 import "./usage.css";
+import { Suspense, lazy } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Panel, cx } from "../../kit";
+import { Button, ButtonLink, Panel } from "../../kit";
+import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
-import { usageQuery, usageView } from "./usage";
+import { formatUsd } from "../documents/model";
+import {
+  DAILY_HEIGHT,
+  DAY_TASKS,
+  TASKS,
+  capBars,
+  capChartHeight,
+  daysNote,
+  usageDays,
+  usageQuery,
+  usageView,
+} from "./usage";
+
+// The charts, with recharts, load with the page's first chart.
+const DailySpendChart = lazy(() =>
+  import("./usage-charts").then((m) => ({ default: m.DailySpendChart })),
+);
+const CapChart = lazy(() =>
+  import("./usage-charts").then((m) => ({ default: m.CapChart })),
+);
 
 /**
- * Settings › Usage (hosted): this month's AI spend, its total, then a row
- * per task, its spend beside its cap and a meter of the cap, warning from
- * 80% (usage.ts). Until it is read the rows show dashes, so nothing moves
- * when it arrives; when it can't be read, it says so with Retry.
+ * Settings › Usage (hosted): this month's AI spend, its total, then two
+ * charts (usage-charts.tsx), each with a table for screen readers: what
+ * each UTC day spent, stacked by the tasks the backend splits by day
+ * (loads and questions; the others say their month's sum in words), and
+ * each capped task's spend against its cap (usage.ts). Until the month is
+ * read each chart holds its place empty; when it can't be read, the page
+ * says so with Retry.
  */
 export function UsagePage() {
   const { id } = useWorkspace(),
     usage = useQuery(usageQuery(id)),
-    view = usageView(usage.data);
+    month = usage.data?.usage,
+    view = usageView(month),
+    days = usageDays(month),
+    bars = capBars(month);
+  const placeholder = (height: number) => (
+    <div
+      className="wk-usage-chart"
+      style={{ height }}
+      aria-busy={usage.isPending}
+    />
+  );
   return (
     <>
       {!usage.data && usage.isError && (
@@ -32,8 +66,8 @@ export function UsagePage() {
         title="This month"
         subtitle={
           view.resets
-            ? `AI spend by task. Caps start again on ${view.resets}.`
-            : "AI spend by task."
+            ? `AI spend by UTC day. Caps start again on ${view.resets}.`
+            : "AI spend by UTC day."
         }
         actions={
           <strong className="wk-usage-total" aria-busy={usage.isPending}>
@@ -41,38 +75,93 @@ export function UsagePage() {
           </strong>
         }
       >
-        <ul className="wk-usage" aria-label="Spend by task">
-          {view.rows.map((r) => (
-            <li
-              key={r.task}
-              className={cx("wk-usage-row", r.within && "is-within")}
-            >
-              <span className="wk-usage-name">
-                {r.label}
-                <small>
-                  {r.hint}
-                  {r.held && `. ${r.held} held for questions running`}
-                </small>
-              </span>
-              <span className="wk-usage-amount">
-                {r.spent}
-                {r.cap?.of && <small> {r.cap.of}</small>}
-              </span>
-              {r.cap && (
-                <span
-                  className={cx("wk-usage-bar", `is-${r.cap.level}`)}
-                  role="meter"
-                  aria-label={`${r.label} of its cap`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(r.cap.fill * 100)}
-                >
-                  <span style={{ width: `${r.cap.fill * 100}%` }} />
-                </span>
-              )}
+        <ul className="wk-usage-legend" aria-label="Series">
+          {DAY_TASKS.map((t, i) => (
+            <li key={t.key}>
+              <i className={`wk-usage-swatch is-series-${i + 1}`} aria-hidden />
+              {t.label}
             </li>
           ))}
         </ul>
+        {days.length ? (
+          <Suspense fallback={placeholder(DAILY_HEIGHT)}>
+            <div aria-hidden>
+              <DailySpendChart days={days} />
+            </div>
+          </Suspense>
+        ) : (
+          placeholder(DAILY_HEIGHT)
+        )}
+        <table className="hf-sr-only">
+          <caption>AI spend by UTC day this month</caption>
+          <thead>
+            <tr>
+              <th scope="col">Day</th>
+              {DAY_TASKS.map((t) => (
+                <th key={t.key} scope="col">
+                  {t.label}
+                </th>
+              ))}
+              <th scope="col">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.day}>
+                <th scope="row">{d.label}</th>
+                {DAY_TASKS.map((t) => (
+                  <td key={t.key}>{formatUsd(d[t.key])}</td>
+                ))}
+                <td>{formatUsd(d.total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="wk-note">{daysNote(month)}</p>
+      </Panel>
+      <Panel
+        title="Monthly caps"
+        subtitle="How much of each cap this month has used, counting what running questions hold."
+        actions={
+          <ButtonLink size="sm" variant="ghost" to={paths.settings("limits")}>
+            All limits
+          </ButtonLink>
+        }
+      >
+        {bars.length ? (
+          <Suspense fallback={placeholder(capChartHeight(bars.length))}>
+            <div aria-hidden>
+              <CapChart bars={bars} />
+            </div>
+          </Suspense>
+        ) : (
+          placeholder(capChartHeight(TASKS.length))
+        )}
+        <table className="hf-sr-only">
+          <caption>Spend against each monthly cap</caption>
+          <thead>
+            <tr>
+              <th scope="col">Task</th>
+              <th scope="col">Spent</th>
+              <th scope="col">Held for questions running</th>
+              <th scope="col">Monthly cap</th>
+              <th scope="col">Used</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bars.map((b) => (
+              <tr key={b.task}>
+                <th scope="row">
+                  {b.within ? `${b.label}, part of Loads` : b.label}
+                </th>
+                <td>{formatUsd(b.spent)}</td>
+                <td>{formatUsd(b.held)}</td>
+                <td>{formatUsd(b.cap)}</td>
+                <td>{b.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </Panel>
       <p className="wk-note">
         Spend on your own model key counts too. Drafting an ontology records

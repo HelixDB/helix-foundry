@@ -256,14 +256,21 @@ test("shows nothing of Helix's", async ({ page }) => {
     "Threads",
     "General",
     "Members",
-    "Audit log",
+    "Security",
     "AI models",
-    "Answers",
     "Observability",
   ]);
   await expect(page.getByText(/Helix dashboard/)).toHaveCount(0);
-  await page.goto("/settings/billing");
-  await expect(page.getByText("Plan & billing")).toHaveCount(0);
+  for (const path of [
+    "/settings/billing",
+    "/settings/usage",
+    "/settings/limits",
+  ]) {
+    await page.goto(path);
+    await expect(
+      page.getByRole("heading", { name: "Page not found" }),
+    ).toBeVisible();
+  }
 
   // Its one workspace: nothing to create.
   await page

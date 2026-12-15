@@ -2,7 +2,7 @@ import type { FoundryAnswerLength } from "./wfe";
 
 // A workspace's answer style (wfe.ts "Answers"), checked as the backend
 // checks it (backend/store/model: NewAnswerStyle), in its words: by
-// Settings › Answers before it saves, and by the mock as the backend refuses.
+// Settings › Threads' Answers before it saves, and by the mock as the backend refuses.
 
 /** The longest language tag a style holds, in characters. */
 export const MAX_LANGUAGE = 35;
