@@ -17,23 +17,22 @@ mode: local
 images:
   foundry:
     repository: ghcr.io/helixdb/foundry
-    tag: "0.1.9"
-    digest: sha256:9d916ccc8bc1bfb4ec5cc8db4d8052c9374592e124b9161db400baec569e5e3f
+    tag: "0.1.10"
+    digest: sha256:7b753b1c3272cf49abecce253a37203959804507de7df76db59ae8bc61cb31ea
   # The local build of the site (NEXT_PUBLIC_FOUNDRY_MODE=local).
   site:
     repository: ghcr.io/helixdb/foundry-site
-    tag: "0.1.10"
-    digest: sha256:a8867f5963d608fcfb54fdba9cf9ffe1437fe2923d08863d0dd8bf069aca3dea
-  # The team build of the site (NEXT_PUBLIC_FOUNDRY_MODE=team). Empty until
-  # its first release: team mode refuses to render without it.
+    tag: "0.1.11"
+    digest: sha256:ab3d066231b3152fbbbf2670f847751fc69eeaf917cb0e6e06a578105d092327
+  # The team build of the site (NEXT_PUBLIC_FOUNDRY_MODE=team).
   siteTeam:
     repository: ghcr.io/helixdb/foundry-site-team
-    tag: ""
-    digest: ""
+    tag: "0.1.11"
+    digest: sha256:9aaf57286f1fe435c0cc2702ab20981cd86f071e920e8a2d032d2e3b1e154250
   ontologyAgent:
     repository: ghcr.io/helixdb/ontology-agent
-    tag: "0.1.6"
-    digest: sha256:0265de731813903324ef805bb0c3d12c09d90b640af08cbef6025e094577191b
+    tag: "0.1.7"
+    digest: sha256:c8abf7cc1db7e56d7ada17cca02826e742ec15a85cd4d76898efbb620de2c5f7
   helix:
     repository: ghcr.io/helixdb/helixdb
     tag: v0.0.22
