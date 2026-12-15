@@ -471,7 +471,7 @@ test("a grantee asks Founder about what's shared, and gets no cards", async ({
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts$/);
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Ontologies"]);
+  ).toHaveText(["Dashboards", "Ontologies"]);
   await expect(
     as.getByRole("heading", {
       level: 1,
@@ -579,7 +579,7 @@ test("a member who can't query reads only what their sources cover", async ({
   // ontology he reads, and offers no other.
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Ontologies"]);
+  ).toHaveText(["Dashboards", "Ontologies"]);
   await as.goto("/ask");
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts/);
   await as.getByRole("combobox", { name: "Ontology" }).click();
@@ -1129,6 +1129,8 @@ test("the Analyst's threads say why they can't be read, with a retry", async ({
   );
   await page.goto("/ask/ont_acme_contracts");
   const threads = page.getByRole("navigation", { name: "Threads" });
+  // The earlier questions are under Settled, which shows while they fail.
+  await threads.getByRole("button", { name: /^Settled/ }).click();
   await expect(threads.getByRole("alert")).toContainText(
     "Couldn’t read the earlier questions: the questions couldn't be read",
     { timeout: 15_000 },
@@ -1216,7 +1218,7 @@ test("giving a member sources restricts them, and taking them away widens nothin
   await signIn(as, "alan@example.com");
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Ontologies"]);
+  ).toHaveText(["Dashboards", "Ontologies"]);
 
   // His last source taken away, he reads nothing, not everything.
   const again = await openSources(page, "people", "Alan Turing");

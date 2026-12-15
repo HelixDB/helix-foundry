@@ -3153,6 +3153,7 @@ test("lists connections by category, with the kinds to add under them", async ({
     "Amazon RDS and Aurora",
     "Google Cloud SQL",
     "Azure Database",
+    "PlanetScale",
     "Amazon S3",
   ]);
   // A connection's page marks its category.

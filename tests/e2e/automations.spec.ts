@@ -1096,7 +1096,8 @@ test("old /automations and /workflows links open the agent, keeping their query"
     "true",
   );
   await page.goto("/automations");
-  await expect(page).toHaveURL(/\/agents$/);
+  // /agents opens the new-agent page.
+  await expect(page).toHaveURL(/\/agents\/new$/);
   await page.goto(`/workflows/${id}?tab=runs#x`);
   await expect(page).toHaveURL(new RegExp(`/agents/${id}\\?tab=runs#x$`));
   await page.goto("/workflows/new");
