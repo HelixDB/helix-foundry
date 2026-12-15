@@ -8,15 +8,13 @@ export type SettingsTab =
   | "appearance"
   | "threads"
   | "ai"
-  | "answers"
-  | "audit"
   | "members"
   | "access"
+  | "security"
   | "apps"
   | "billing"
-  | "enrichment"
-  | "sharing"
   | "usage"
+  | "limits"
   | "observability";
 
 export const workspacePaths = {
@@ -26,6 +24,9 @@ export const workspacePaths = {
   keySources: (credentialId: string) =>
     "/settings/access?principal=service_credential:" +
     encodeURIComponent(credentialId),
+  // General's People enrichment setting (hosted), which GeneralTab scrolls
+  // to.
+  peopleEnrichment: () => "/settings#people-enrichment",
   // Choose or create a workspace.
   workspaces: () => "/workspaces",
 };

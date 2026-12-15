@@ -864,6 +864,10 @@ func (u Unimplemented) SumFoundryGranteeQuestionSpend(context.Context, string, a
 	return model.FoundryQuestionSpend{}, nil
 }
 
+func (u Unimplemented) ListFoundryUsageDays(context.Context, string, time.Time) ([]model.FoundryUsageDay, error) {
+	u.unimplemented("ListFoundryUsageDays")
+	return nil, nil
+}
 func (u Unimplemented) SumFoundryQuestionSpend(context.Context, string, time.Time) (model.FoundryQuestionSpend, error) {
 	u.unimplemented("SumFoundryQuestionSpend")
 	return model.FoundryQuestionSpend{}, nil

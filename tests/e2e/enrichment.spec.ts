@@ -24,7 +24,7 @@ const O = "/ontology/ont_acme_sales",
   X = "/explore/ont_acme_sales";
 const FAST = { loadStepMs: 150, enrichmentStepMs: 150 } as const;
 
-/** The owner's choice through /papi, as Settings › People enrichment saves it. */
+/** The owner's choice through /papi, as Settings › General's People enrichment saves it. */
 async function consent(page: Page, enabled: boolean, cap = 50_000) {
   const res = await page.request.patch(
     "/papi/v1/workspaces/ws_acme/foundry/enrichment",
@@ -113,11 +113,27 @@ const detailValue = (page: Page, label: string) =>
     .filter({ has: page.getByRole("term").filter({ hasText: label }) })
     .getByRole("definition");
 
+test("a link to the setting opens General scrolled to People enrichment", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await signIn(page);
+  await page.goto("/settings#people-enrichment");
+  await expect(
+    page.getByRole("switch", { name: "Allow People enrichment" }),
+  ).toBeInViewport();
+  await expect(
+    page
+      .locator(".wk-settings")
+      .getByRole("heading", { name: "Workspace", exact: true }),
+  ).not.toBeInViewport();
+});
+
 test("the owner allows People enrichment with a cap; members read it; Free needs Pro", async ({
   page,
 }) => {
   await signIn(page);
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   const allow = page.getByRole("switch", { name: "Allow People enrichment" });
   await expect(allow).not.toBeChecked();
   await allow.check();
@@ -164,7 +180,7 @@ test("the owner allows People enrichment with a cap; members read it; Free needs
   // A member reads the setting.
   await signOut(page);
   await signIn(page, "alan@example.com");
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   await expect(
     page.getByText("On · cap 30,000 · 0 used. Only owners can change this."),
   ).toBeVisible();
@@ -173,7 +189,7 @@ test("the owner allows People enrichment with a cap; members read it; Free needs
   // A workspace on Free needs Pro to allow it.
   await signOut(page);
   await signInToNewWorkspace(page);
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   await expect(
     page.getByText("People enrichment needs Foundry Pro"),
   ).toBeVisible();
@@ -645,10 +661,11 @@ for (const [knob, text, why] of [
     ).toBeVisible();
     await expect(step(page)).toContainText(text);
     await expect(outcome(page)).toContainText(why);
-    // The cap's callout links the setting.
-    await expect(
-      outcome(page).getByRole("link", { name: "Credit cap" }),
-    ).toHaveCount(knob === "cap" ? 1 : 0);
+    // The cap's callout links the setting, on General.
+    const cap = outcome(page).getByRole("link", { name: "Credit cap" });
+    await expect(cap).toHaveCount(knob === "cap" ? 1 : 0);
+    if (knob === "cap")
+      await expect(cap).toHaveAttribute("href", "/settings#people-enrichment");
   });
 
 test("stops the lookups, and the load goes on with what was found", async ({
@@ -738,7 +755,7 @@ test("while Helix pauses lookups, the owner can only turn it off, and a load loo
   await signIn(page);
   await consent(page, true);
   await mock.configure({ enrichmentFlag: false });
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   await expect(
     page.getByText(
       "Helix has paused lookups for now. Loads still apply profiles found before.",
@@ -782,7 +799,7 @@ test("while Helix pauses lookups, the owner can only turn it off, and a load loo
   ).toBeVisible();
 
   // Turning it off still works.
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   await allow.click();
   await page
     .getByRole("dialog", { name: "Turn off People enrichment?" })
@@ -797,7 +814,7 @@ test("a save the WFE refuses says why, and leaves the setting as it was", async 
   page,
 }) => {
   await signIn(page);
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   const allow = page.getByRole("switch", { name: "Allow People enrichment" }),
     lawful = page.getByRole("checkbox", {
       name: "I confirm we have a lawful basis to do this.",
@@ -871,7 +888,7 @@ test("a new cap from a page that still shows it on doesn't turn it back on", asy
 }) => {
   await signIn(page);
   await consent(page, true);
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   const allow = page.getByRole("switch", { name: "Allow People enrichment" }),
     cap = page.getByLabel("Monthly credit cap");
   await expect(allow).toBeChecked();
@@ -919,7 +936,7 @@ test("says when the setting can't be read, and saves no cap without reading it",
       });
     });
   await unreadable();
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   await expect(
     page
       .getByRole("alert")
@@ -932,7 +949,7 @@ test("says when the setting can't be read, and saves no cap without reading it",
   );
   await dialog.getByRole("button", { name: "Cancel" }).click();
   // Retry reads it again.
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   const retry = page.getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible();
   await page.unroute(settings);
@@ -971,7 +988,7 @@ test("turning consent off removes the enriched values as the ontology reloads", 
 
   // The clean load runs slowly enough to watch.
   await mock.configure({ loadStepMs: 1500 });
-  await page.goto("/settings/enrichment");
+  await page.goto("/settings");
   // The switch stays on until the owner confirms.
   await page.getByRole("switch", { name: "Allow People enrichment" }).click();
   const confirm = page.getByRole("dialog", {

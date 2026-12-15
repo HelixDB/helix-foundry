@@ -1,15 +1,20 @@
 import { expect, signIn, test } from "./support/mock";
 
-// Settings › Answers (src/web/areas/workspace/answers.tsx): how the
+// Settings › Threads' Answers (src/web/areas/workspace/answers.tsx): how the
 // workspace's answers read. Owners and admins save its language, length,
 // style note and compact agents' cards; everyone else reads them.
 
 test("an owner saves how answers read, and it is kept", async ({ page }) => {
   await signIn(page);
-  await page.goto("/settings/answers");
+  await page.goto("/settings/threads");
+  // Threads holds Founder's auto-settle, then the workspace's Answers.
   await expect(
-    page.getByRole("heading", { level: 1, name: "Answers" }),
+    page.getByRole("heading", { level: 1, name: "Threads" }),
   ).toBeVisible();
+  await expect(page.locator(".wk-settings h3, .wk-settings h2")).toContainText([
+    "Auto-settle",
+    "Answers",
+  ]);
   await expect(page.getByText(/agents’ through the Helix MCP\./)).toBeVisible();
   const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeDisabled();
@@ -89,7 +94,7 @@ test("a member reads how answers read, and can't change it", async ({
   page,
 }) => {
   await signIn(page);
-  await page.goto("/settings/answers");
+  await page.goto("/settings/threads");
   await page.getByRole("combobox", { name: "Language" }).click();
   await page.getByRole("option", { name: "Japanese" }).click();
   await page.getByRole("radio", { name: "Detailed" }).click();
@@ -98,7 +103,7 @@ test("a member reads how answers read, and can't change it", async ({
 
   await page.context().clearCookies();
   await signIn(page, "alan@example.com");
-  await page.goto("/settings/answers");
+  await page.goto("/settings/threads");
   const panel = page.locator(".wk-settings");
   await expect(panel.getByText("Japanese (ja)")).toBeVisible();
   await expect(panel.getByText("Detailed", { exact: true })).toBeVisible();

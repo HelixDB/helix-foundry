@@ -32,7 +32,7 @@ import { membersQuery } from "./members";
 import { PLAN_PRICE } from "./plan";
 import { ProGate } from "./pro-gate";
 
-// Settings › People enrichment: the owner allows
+// Settings › General's People enrichment (hosted): the owner allows
 // Helix to look up the public work profiles of the people in the
 // workspace's tables on context.dev, under a monthly credit cap, after
 // reading what is sent and stored. Admins and members see the setting.

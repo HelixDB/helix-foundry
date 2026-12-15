@@ -10,7 +10,7 @@ import {
   test,
 } from "./support/mock";
 
-// Settings › Audit log (src/web/areas/workspace/audit.tsx) against the
+// Settings › Security's audit log (src/web/areas/workspace/audit.tsx) against the
 // mock's log (mock/routes/audit.ts): Acme, on Pro, starts with 88 events
 // over 60 days (hosted, the directory's projects, databases, agent keys and
 // members are Helix's, not Foundry's). An owner pages, filters, searches (a narrow search stops at
@@ -50,16 +50,19 @@ const day = (days: number) => {
   ].join("-");
 };
 
+const settingsPages = (page: Page) =>
+  page.getByRole("navigation", { name: "Settings pages" });
+
 async function openLog(page: Page) {
-  await page.goto("/settings/audit");
+  await page.goto("/settings/security");
   await expect(grid(page)).not.toHaveAttribute("aria-busy", "true");
 }
 
 test("an owner pages, filters and searches the log", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings");
-  await page.getByRole("tab", { name: "Audit log" }).click();
-  await expect(page).toHaveURL(/\/settings\/audit$/);
+  await settingsPages(page).getByRole("link", { name: "Security" }).click();
+  await expect(page).toHaveURL(/\/settings\/security$/);
   await expect(grid(page)).not.toHaveAttribute("aria-busy", "true");
   // Pro: the whole history, no 30-day note, and Export.
   await expect(page.getByText("Free shows the last 30 days")).toHaveCount(0);
@@ -101,7 +104,7 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
     expect.stringMatching(/^Finance/),
   ]);
   await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(page).toHaveURL(/\/settings\/audit$/);
+  await expect(page).toHaveURL(/\/settings\/security$/);
   // The unfiltered log again, as it was read: both pages.
   await expect.poll(() => loaded(page)).toBe(SEEDED);
 
@@ -123,7 +126,7 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
   );
   await expect(grid(page)).toContainText("No changes match these filters.");
   await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(page).toHaveURL(/\/settings\/audit$/);
+  await expect(page).toHaveURL(/\/settings\/security$/);
 
   // Dates: the days around eight days ago hold Founder's runtime change,
   // not the export (5 days) or the first connection (59.5 days).
@@ -136,7 +139,7 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
   expect(actions).not.toContain("Created a connection");
   expect(await loaded(page)).toBeLessThan(10);
   await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(page).toHaveURL(/\/settings\/audit$/);
+  await expect(page).toHaveURL(/\/settings\/security$/);
 
   // Search: a resource's name.
   await page
@@ -184,7 +187,7 @@ test("a narrow search keeps searching window by window", async ({ page }) => {
   await signIn(page);
   // 20 index entries a window: the ontology is the 84th newest of 88.
   await mock.configure({ auditScanWindow: 20 });
-  await page.goto("/settings/audit?q=Customer+contracts");
+  await page.goto("/settings/security?q=Customer+contracts");
   await expect(grid(page)).toContainText(/Nothing found back to /);
   const more = page.getByRole("button", { name: "Keep searching" }),
     searched = page.getByText(/^Searched back to /);
@@ -276,17 +279,15 @@ test("Free shows 30 days and no Export", async ({ page }) => {
 test("a member sees no log until made an admin", async ({ page }) => {
   await signIn(page, "alan@example.com");
   await page.goto("/settings");
-  await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Audit log" })).toHaveCount(0);
-  await page.goto("/settings/audit");
+  // Security is his for its public links, but the log on it isn't.
+  await settingsPages(page).getByRole("link", { name: "Security" }).click();
   await expect(
     page.getByText("Only owners and admins can see the audit log."),
   ).toBeVisible();
   await expect(grid(page)).toHaveCount(0);
 
   await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
-  await page.goto("/settings");
-  await page.getByRole("tab", { name: "Audit log" }).click();
+  await page.reload();
   await expect(grid(page)).not.toHaveAttribute("aria-busy", "true");
   expect(await loaded(page)).toBe(50);
 });

@@ -881,8 +881,9 @@ service FoundryService {
   //
   // The UTC calendar month's spend of loads, of API sources' extraction no
   // person started, and of questions, each with its cap: the sums the caps
-  // check. Spend on the workspace's own model key counts, as Helix's monthly
-  // caps count it. Any member may read it.
+  // check, with loads' and questions' by day. Spend on the workspace's own
+  // model key counts, as Helix's monthly caps count it. With it, the fixed
+  // limits every workspace has. Any member may read it.
   rpc GetFoundryUsage(GetFoundryUsageRequest) returns (FoundryUsageResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/usage"};
   }
@@ -1280,6 +1281,8 @@ message GetFoundryUsageRequest {
 }
 message FoundryUsageResponse {
   FoundryUsage usage = 1;
+  // The fixed limits every workspace here has.
+  FoundryLimits limits = 2;
 }
 
 // ListFoundryAuditEventsRequest filters a workspace's audit log; every

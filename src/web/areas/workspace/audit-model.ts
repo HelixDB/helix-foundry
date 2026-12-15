@@ -1,4 +1,4 @@
-// Settings › Audit log's rules, pure (in test:coverage): the filters and
+// Settings › Security's audit log's rules, pure (in test:coverage): the filters and
 // their URL, the request they make, every action's, area's, source's and
 // resource type's words, who an event names, where its resource opens, and
 // the CSV and JSONL an export writes. The page is ./audit.tsx; its calls

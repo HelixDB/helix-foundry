@@ -8,7 +8,7 @@ import { formatNumber } from "../../kit/util";
 import { CREDITS_PER_PROFILE } from "../ontology/enrichment-fields";
 import { shortDate, utcDay } from "../ontology/model";
 
-// Settings › People enrichment's WFE calls and words: the owner's consent and monthly credit cap, this month's credits,
+// People enrichment's WFE calls (its setting is in Settings › General) and words: the owner's consent and monthly credit cap, this month's credits,
 // and what a load's dialog says the load will do with them.
 
 const path = (ws: string) =>

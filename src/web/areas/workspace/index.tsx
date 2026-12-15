@@ -1,8 +1,9 @@
 // Workspace area: route components lazy-loaded by main.tsx.
 import "./workspace.css";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { SELF_HOSTED } from "../../../shared/deployment";
+import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import type { Workspace } from "../../../shared/wfe";
 import { api } from "../../api";
 import {
@@ -10,12 +11,14 @@ import {
   Page,
   PageHeader,
   Panel,
+  Section,
   SkeletonText,
   formatDate,
 } from "../../kit";
 import { paths } from "../../paths";
 import { NotFound } from "../../shell/ErrorBoundary";
 import { useWorkspace } from "../../ui";
+import { publicLinks } from "../dashboards/public-links";
 import { AccessTab } from "./access";
 import { AiTab } from "./ai";
 import { AnswersTab } from "./answers";
@@ -24,6 +27,7 @@ import { AuditTab } from "./audit";
 import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { ThreadSettings } from "../ontology/thread-settings";
+import { LimitsPage } from "./limits-page";
 import { SharingTab } from "./sharing";
 import { SlackConnectedPage } from "./slack-connected";
 import { SlackInstalledPage } from "./slack-installed";
@@ -38,15 +42,24 @@ import { roleLabel } from "./people";
 import { SETTINGS_GROUPS } from "./settings-pages";
 import { UsagePage } from "./usage-page";
 
-// /settings: the workspace itself, read-only. Renaming and deleting stay in
-// the Helix dashboard.
+// /settings: the workspace itself, read-only (renaming and deleting stay in
+// the Helix dashboard), and hosted, People enrichment's setting, which
+// paths.peopleEnrichment() opens: scrolled to once the workspace above it
+// has its height.
 function GeneralTab() {
-  const { id, role } = useWorkspace();
+  const { id, role } = useWorkspace(),
+    { hash } = useLocation();
   const workspace = useQuery({
     queryKey: [id, "workspace"],
     queryFn: () => api<Workspace>(`/v1/workspaces/${encodeURIComponent(id)}`),
   });
   const w = workspace.data;
+  useEffect(() => {
+    if (hash === "#people-enrichment" && !workspace.isPending)
+      document
+        .getElementById("people-enrichment")
+        ?.scrollIntoView({ block: "start" });
+  }, [hash, workspace.isPending]);
   return (
     <>
       <Panel title="Workspace">
@@ -85,6 +98,46 @@ function GeneralTab() {
           .
         </p>
       )}
+      {!SELF_HOSTED && (
+        <div id="people-enrichment" className="wk-anchor">
+          <EnrichmentTab />
+        </div>
+      )}
+    </>
+  );
+}
+
+// /settings/threads: how your Founder threads settle (a grantee's too),
+// then how the workspace's answers read, which a grantee doesn't see.
+// Without Founder a grantee, who has no Answers, is told there are no
+// threads to settle.
+function ThreadsTab() {
+  const { grantee } = useWorkspace();
+  return (
+    <>
+      {(FOUNDER || grantee) && <ThreadSettings />}
+      {!grantee && (
+        <Section
+          id="answers"
+          title="Answers"
+          description="The workspace’s, for everyone in it: owners and admins change them."
+        >
+          <AnswersTab />
+        </Section>
+      )}
+    </>
+  );
+}
+
+// /settings/security: whether dashboards may be published at public links,
+// where the build has them, and the audit log, which tells a member it is
+// owners' and admins' only (where the build has no public links the page is
+// theirs alone).
+function SecurityTab() {
+  return (
+    <>
+      {publicLinks && <SharingTab />}
+      <AuditTab />
     </>
   );
 }
@@ -108,29 +161,25 @@ function SettingsPage({
         ) : tab === "appearance" ? (
           <AppearanceTab />
         ) : tab === "threads" ? (
-          <ThreadSettings />
+          <ThreadsTab />
         ) : tab === "ai" ? (
           <AiTab />
-        ) : tab === "answers" ? (
-          <AnswersTab />
         ) : tab === "members" ? (
           <MembersTab />
         ) : tab === "access" ? (
           <AccessTab />
-        ) : tab === "audit" ? (
-          <AuditTab />
+        ) : tab === "security" ? (
+          <SecurityTab />
         ) : tab === "apps" ? (
           <PartnerAppsTab />
         ) : tab === "billing" ? (
           <BillingTab />
         ) : tab === "usage" ? (
           <UsagePage />
-        ) : tab === "observability" ? (
-          <ObservabilityPage />
-        ) : tab === "sharing" ? (
-          <SharingTab />
+        ) : tab === "limits" ? (
+          <LimitsPage />
         ) : (
-          <EnrichmentTab />
+          <ObservabilityPage />
         )}
       </div>
     </Page>

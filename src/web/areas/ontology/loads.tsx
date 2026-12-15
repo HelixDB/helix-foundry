@@ -1700,7 +1700,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             text={outcome.text}
             action={
               outcome.cap && (
-                <ButtonLink size="sm" to={paths.settings("enrichment")}>
+                <ButtonLink size="sm" to={paths.peopleEnrichment()}>
                   Credit cap
                 </ButtonLink>
               )

@@ -60,7 +60,7 @@ export function ObservabilityPage() {
     dashboards = useQuery(dashboardQueries.list(ws)).data?.dashboards,
     threads = useQuery({ ...agentQueries.threads(ws), enabled: FOUNDER }).data,
     usage = useQuery({ ...usageQuery(ws), enabled: !SELF_HOSTED });
-  const view = usageView(usage.data),
+  const view = usageView(usage.data?.usage),
     loaded = ontologies?.filter((o) => o.currentLoad).length,
     pinned = dashboards?.filter((d) => d.pinned).length,
     published = dashboards?.filter(

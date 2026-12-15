@@ -7,6 +7,11 @@
   gap: var(--hf-space-2);
   max-width: 890px;
 }
+
+/* A section a link opens by its hash, clear of the banner. */
+.wk-anchor {
+  scroll-margin-top: calc(var(--hf-shell-top) + var(--hf-space-2));
+}
 /* The Settings panel beside the sidebar (settings-panel.tsx): its groups,
    each under a small label, and their pages, as the Connectors panel's
    rows (data.css dp-link). */

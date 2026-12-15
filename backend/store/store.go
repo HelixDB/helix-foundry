@@ -220,6 +220,8 @@ type ReadStore interface {
 	ListFoundryQuestionHistory(ctx context.Context, q *model.FoundryQuestion, limit int) ([]*model.FoundryQuestion, error)
 	ListFoundryQuestionEvents(ctx context.Context, questionID string, afterSeq, limit int) ([]model.FoundryQuestionEvent, error)
 	SumFoundryQuestionSpend(ctx context.Context, workspaceID string, since time.Time) (model.FoundryQuestionSpend, error)
+	// What loads and questions spent on each UTC day from since on (Settings › Usage's days).
+	ListFoundryUsageDays(ctx context.Context, workspaceID string, since time.Time) ([]model.FoundryUsageDay, error)
 	SumFoundryGranteeQuestionSpend(ctx context.Context, workspaceID string, grantee access.Principal, since time.Time) (model.FoundryQuestionSpend, error)
 	// The caller's own ratings of answers, by question ID, of those that have one.
 	ListFoundryQuestionRatings(ctx context.Context, userID string, questionIDs []string) (map[string]model.FoundryQuestionRating, error)

@@ -31,18 +31,18 @@ function checkoutTiers(page: Page) {
   return tiers;
 }
 
-test("Settings › Usage fits once its numbers replace the dashes", async ({
+test("Settings › Usage draws its charts once the month replaces the dashes, and fits", async ({
   page,
 }) => {
-  // WebKit kept a grid track at the dash's width when only the text changed;
-  // Chromium, which CI runs this in, never did.
   let answer = () => {};
   const answered = new Promise<void>((resolve) => (answer = resolve));
   await page.route("**/papi/v1/workspaces/*/foundry/usage", async (route) => {
     await answered;
+    const month = new Date().toISOString().slice(0, 7);
     await route.fulfill({
       json: {
         usage: {
+          monthStart: `${month}-01T00:00:00Z`,
           totalUsdMicros: "170000",
           tasks: [
             {
@@ -50,8 +50,20 @@ test("Settings › Usage fits once its numbers replace the dashes", async ({
               spentUsdMicros: "130000",
               capUsdMicros: "100000000",
             },
-            // No cap: its amount is one text node, as the total's is.
+            // No cap: no bar, and no row of the caps' table.
             {
+              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
+              spentUsdMicros: "40000",
+            },
+          ],
+          days: [
+            {
+              day: `${month}-01T00:00:00Z`,
+              task: "FOUNDRY_USAGE_TASK_LOADS",
+              spentUsdMicros: "130000",
+            },
+            {
+              day: `${month}-01T00:00:00Z`,
               task: "FOUNDRY_USAGE_TASK_QUESTIONS",
               spentUsdMicros: "40000",
             },
@@ -66,14 +78,87 @@ test("Settings › Usage fits once its numbers replace the dashes", async ({
   await expect(usage.locator(".wk-usage-total")).toHaveText("—");
   answer();
   await expect(usage.locator(".wk-usage-total")).toHaveText("$0.17");
-  await expect(usage.locator(".wk-usage-amount")).toHaveText([
-    "$0.13 of $100.00",
-    "$0.04",
+  // The first day's bar stacks both tasks; a table says it for screen
+  // readers.
+  const days = page.getByRole("table", {
+    name: "AI spend by UTC day this month",
+  });
+  await expect(days.getByRole("row").nth(1)).toHaveText(
+    /\$0\.13\$0\.04\$0\.17$/,
+  );
+  await expect(
+    usage.locator(".wk-usage-bar-series .recharts-rectangle"),
+  ).toHaveCount(2);
+  // Loads' cap, labelled with its value and what is used.
+  await expect(usage.locator(".wk-usage-cap-value")).toHaveText([
+    "$0.13 of $100.00 · 0% used",
   ]);
   await expect(
-    usage.getByRole("meter", { name: "Loads of its cap" }),
-  ).toHaveAttribute("aria-valuenow", "0");
+    page
+      .getByRole("table", { name: "Spend against each monthly cap" })
+      .getByRole("row"),
+  ).toHaveCount(2);
   expect(await usage.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  // A bar's tooltip has its exact values.
+  await usage
+    .locator(".wk-usage-bar-series .recharts-rectangle")
+    .first()
+    .hover();
+  await expect(usage.locator(".wk-usage-tip")).toContainText("Total$0.17");
+  // Each chart is named and in the accessibility tree, so the keyboard's
+  // focus never lands on something hidden from screen readers.
+  for (const name of [
+    "AI spend by UTC day: arrow keys move between days",
+    "Spend against each monthly cap: arrow keys move between caps",
+  ]) {
+    const chart = page.getByRole("application", { name });
+    await chart.focus();
+    await expect(chart).toBeFocused();
+  }
+  await expect(usage.locator("[aria-hidden] .recharts-surface")).toHaveCount(0);
+});
+
+test("Settings › Usage says when the month came without its days", async ({
+  page,
+}) => {
+  await page.route("**/papi/v1/workspaces/*/foundry/usage", (route) =>
+    route.fulfill({
+      json: {
+        usage: {
+          monthStart: `${new Date().toISOString().slice(0, 7)}-01T00:00:00Z`,
+          totalUsdMicros: "17200000",
+          tasks: [
+            {
+              task: "FOUNDRY_USAGE_TASK_LOADS",
+              spentUsdMicros: "12400000",
+              capUsdMicros: "100000000",
+            },
+            {
+              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
+              spentUsdMicros: "4800000",
+              capUsdMicros: "30000000",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await signIn(page);
+  await page.goto("/settings/usage");
+  const usage = page.locator(".wk-settings");
+  await expect(usage.locator(".wk-usage-total")).toHaveText("$17.20");
+  await expect(usage.getByRole("status")).toHaveText(
+    "Helix doesn’t report spend by day here yet: the total above and the caps below are this month’s.",
+  );
+  // No chart or table of zero days; the caps still show.
+  await expect(usage.locator(".wk-usage-legend")).toHaveCount(0);
+  await expect(
+    page.getByRole("table", { name: "AI spend by UTC day this month" }),
+  ).toHaveCount(0);
+  await expect(usage.locator(".wk-usage-cap-value")).toHaveText([
+    "$12.40 of $100.00 · 12% used",
+    "$4.80 of $30.00 · 16% used",
+  ]);
 });
 
 test("opens Settings from the account menu, its pages from the Settings panel", async ({
@@ -105,8 +190,21 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
   await expect(panel.getByRole("heading")).toHaveText([
     "Personal",
     "Workspace",
-    "AI",
     "Billing & usage",
+  ]);
+  await expect(panel.getByRole("link")).toHaveText([
+    "Appearance",
+    "Threads",
+    "General",
+    "Members",
+    "Access",
+    "Security",
+    "Connected apps",
+    "AI models",
+    "Observability",
+    "Plan",
+    "Usage",
+    "Limits",
   ]);
   await expect(panel.getByRole("link", { name: "General" })).toHaveAttribute(
     "aria-current",
@@ -119,34 +217,84 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
   await expect(facts).toContainText("us-east-2");
   await expect(facts).toContainText("Owner");
 
-  // Each is a page: the URL follows, and reloading keeps it.
-  await panel.getByRole("link", { name: "Plan & billing" }).click();
+  // General holds People enrichment's setting.
+  await expect(
+    facts.getByRole("heading", { name: "People enrichment" }),
+  ).toBeVisible();
+
+  // Each is a page: the URL follows, and reloading keeps it. Plan is
+  // /settings/billing, where Stripe Checkout returns.
+  await panel.getByRole("link", { name: "Plan", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
   await page.reload();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Plan & billing" }),
+    page.getByRole("heading", { level: 1, name: "Plan" }),
   ).toBeVisible();
   await expect(
-    panel.getByRole("link", { name: "Plan & billing" }),
+    panel.getByRole("link", { name: "Plan", exact: true }),
   ).toHaveAttribute("aria-current", "page");
 
-  // Usage: this month's AI spend by task, each against its cap.
+  // Usage: this month's AI spend by day, then each task against its cap.
   await panel.getByRole("link", { name: "Usage" }).click();
   await expect(page).toHaveURL(/\/settings\/usage$/);
-  await expect(page.locator(".wk-usage-name")).toHaveText([
-    /^Loads/,
-    /^API sources/,
-    /^Questions/,
-    /^Run assessments/,
-    /^Review suggestions/,
+  await expect(page.locator(".wk-usage-legend li")).toHaveText([
+    "Loads",
+    "Questions",
   ]);
-  await expect(page.locator(".wk-usage-amount")).toHaveText([
-    /^<?\$[\d.]+ of \$100\.00$/,
-    /^<?\$[\d.]+ of \$20\.00$/,
-    /^<?\$[\d.]+ of \$30\.00$/,
-    /^<?\$[\d.]+ of \$20\.00$/,
-    /^<?\$[\d.]+ of \$10\.00$/,
+  await expect(page.locator(".wk-usage-cap-name")).toHaveText([
+    "Loads",
+    "API sources",
+    "Questions",
+    "Run assessments",
+    "Review suggestions",
   ]);
+  await expect(page.locator(".wk-usage-cap-value")).toHaveText([
+    /^<?\$[\d.]+ of \$100\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$30\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$20\.00 · \d+% used$/,
+    /^<?\$[\d.]+ of \$10\.00 · \d+% used$/,
+  ]);
+  // One row a day from the month's first through today.
+  await expect(
+    page
+      .getByRole("table", { name: "AI spend by UTC day this month" })
+      .getByRole("row"),
+  ).toHaveCount(new Date().getUTCDate() + 1);
+
+  // Limits: the monthly caps and the fixed limits, read-only.
+  await page.getByRole("link", { name: "All limits" }).click();
+  await expect(page).toHaveURL(/\/settings\/limits$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Limits" }),
+  ).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Limits" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  const limits = page.locator(".wk-settings");
+  await expect(limits.locator(".hf-panel-head h3")).toHaveText([
+    "Spending",
+    "Documents",
+    "Data",
+    "Ontologies",
+    "Analyst",
+  ]);
+  for (const [label, value] of [
+    ["Loads each month", "$100.00"],
+    ["One load", "$20.00"],
+    ["Uploaded documents", "200"],
+    ["Document sets", "20"],
+    ["A text document", "1 MB"],
+    ["Questions asked an hour", "30"],
+  ])
+    await expect(
+      limits
+        .locator(".hf-kv-row")
+        .filter({ hasText: label })
+        .first()
+        .locator("dd"),
+    ).toContainText(value);
 
   // Observability: the workspace at a glance.
   await panel.getByRole("link", { name: "Observability" }).click();
@@ -257,7 +405,7 @@ test("a member sees members and the plan read-only", async ({ page }) => {
   await expect(page.getByText("Pending invitations")).toHaveCount(0);
   await page
     .getByRole("navigation", { name: "Settings pages" })
-    .getByRole("link", { name: "Plan & billing" })
+    .getByRole("link", { name: "Plan", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: /Foundry Pro/ }),

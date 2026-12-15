@@ -6,7 +6,7 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { settingsGroups } from "./settings-pages";
 
-// Settings' pages in their groups (Personal, Workspace, AI, Billing &
+// Settings' pages in their groups (Personal, Workspace, Billing &
 // usage), the role's only, and Personal alone for a grantee
 // (settings-pages.ts); the page open is marked
 // (aria-current="page"). It reads the URL, so it sits outside the page's

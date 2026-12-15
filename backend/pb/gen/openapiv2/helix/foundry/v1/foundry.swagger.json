@@ -8384,7 +8384,7 @@
     "/v1/workspaces/{workspaceId}/foundry/usage": {
       "get": {
         "summary": "Helix Foundry usage: the workspace's AI spend this month, by task",
-        "description": "The UTC calendar month's spend of loads, of API sources' extraction no\nperson started, and of questions, each with its cap: the sums the caps\ncheck. Spend on the workspace's own model key counts, as Helix's monthly\ncaps count it. Any member may read it.",
+        "description": "The UTC calendar month's spend of loads, of API sources' extraction no\nperson started, and of questions, each with its cap: the sums the caps\ncheck, with loads' and questions' by day. Spend on the workspace's own\nmodel key counts, as Helix's monthly caps count it. With it, the fixed\nlimits every workspace has. Any member may read it.",
         "operationId": "FoundryService_GetFoundryUsage",
         "responses": {
           "200": {
@@ -14342,6 +14342,111 @@
       },
       "description": "An accepted fact's quote in the current load: its document, its section\nand byte range there, and its fact's key."
     },
+    "v1FoundryLimits": {
+      "type": "object",
+      "properties": {
+        "loadMaxUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "Spending. One load's or extract's model spend\n(foundry.graph.max_job_usd)."
+        },
+        "questionMaxUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "One question's (foundry.ask.max_usd)."
+        },
+        "granteeQuestionsMonthlyUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "What one grantee's questions may spend in a month, within the\nworkspace's (foundry.ask.grantee_monthly_usd)."
+        },
+        "textDocumentMaxBytes": {
+          "type": "string",
+          "format": "int64",
+          "description": "Documents. One text document (Markdown, MDX, plain text), one table\nfile and one PDF (foundry.documents.max_bytes, max_table_bytes,\nmax_pdf_bytes)."
+        },
+        "tableDocumentMaxBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pdfDocumentMaxBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pdfMaxPages": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The most pages a PDF that is read may have\n(foundry.documents.worker.max_pages)."
+        },
+        "uploadedDocuments": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Uploaded documents a workspace holds (foundry.documents.max_per_workspace);\na connector's documents take no place in it."
+        },
+        "documentSets": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Document sets a workspace creates, and a generation reads at most."
+        },
+        "connectorSetDocuments": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Documents a connector keeps of one stream: the newest at the source\n(foundry.documents.max_per_stream)."
+        },
+        "syncedTableMaxRows": {
+          "type": "string",
+          "format": "int64",
+          "description": "Data. One synced table's rows and bytes (foundry.sync.max_rows_per_table,\nmax_table_bytes)."
+        },
+        "syncedTableMaxBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "syncsRunning": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Syncs of the workspace that run at once, in each of two classes: API\nsources', and the rest (foundry.sync.max_running_per_workspace)."
+        },
+        "apiSources": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Live API sources a workspace has, and live send tokens a source has\n(foundry.events.max_sources_per_workspace, max_tokens_per_source)."
+        },
+        "apiSourceTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "generationTables": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Ontologies. Tables, synced and table files, one generation reads\n(foundry.ontology.max_tables); 0 when there is no limit."
+        },
+        "generationsPerHour": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Generations a workspace starts in an hour (foundry.ontology.per_hour)."
+        },
+        "loadsKept": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Loads an ontology keeps, the current one included\n(foundry.graph.retain_loads)."
+        },
+        "questionsPerHour": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Questions. Asked in an hour and running at once in a workspace\n(foundry.ask.per_hour, max_running), and asked in an hour by one grantee\n(foundry.ask.grantee_per_hour)."
+        },
+        "questionsRunning": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "granteeQuestionsPerHour": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "description": "FoundryLimits are the fixed limits this deployment holds every workspace\nto, read from its configuration and the backend's own constants: what\nrefuses or stops work past them. The monthly caps are FoundryUsageEntry's\ncap_usd_micros. Amounts are millionths of a US dollar; sizes are bytes."
+    },
     "v1FoundryLoad": {
       "type": "object",
       "properties": {
@@ -16604,9 +16709,36 @@
             "$ref": "#/definitions/v1FoundryUsageEntry"
           },
           "description": "One entry per task, in FoundryUsageTask's order."
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryUsageDay"
+          },
+          "description": "What each UTC day of the month spent, by task, for the tasks whose\nspend is kept with its time: LOADS, by the day its job was created (as\nthe cap counts it), and QUESTIONS, by the day it was charged. Only days\na task spent on, oldest first, LOADS before QUESTIONS on a day.\nAPI_SOURCES, WORKFLOW_ASSESSMENTS and REVIEW_ADVICE keep a month's sum\nalone, so they have no days."
         }
       },
       "description": "FoundryUsage is a workspace's AI spend this calendar month (UTC), by task,\nwith each task's cap: the same sums the caps check. Spend on the\nworkspace's own model key counts as Helix's does, priced as its AI setting\nprices it (nothing for a model on its own hardware): Helix's monthly caps\ncount it too, as no ledger of own-key spend exists apart from them."
+    },
+    "v1FoundryUsageDay": {
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The day's first instant, 00:00 UTC."
+        },
+        "task": {
+          "$ref": "#/definitions/v1FoundryUsageTask"
+        },
+        "spentUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "In millionths of a US dollar, a running job's spend so far included."
+        }
+      },
+      "description": "FoundryUsageDay is what one task spent on one UTC day."
     },
     "v1FoundryUsageEntry": {
       "type": "object",
@@ -16637,6 +16769,10 @@
       "properties": {
         "usage": {
           "$ref": "#/definitions/v1FoundryUsage"
+        },
+        "limits": {
+          "$ref": "#/definitions/v1FoundryLimits",
+          "description": "The fixed limits every workspace here has."
         }
       }
     },

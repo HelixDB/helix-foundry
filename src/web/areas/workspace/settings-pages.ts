@@ -5,13 +5,11 @@ import {
   CreditCard,
   Gauge,
   KeyRound,
-  MessageSquareText,
   MessagesSquare,
   Palette,
-  ScrollText,
-  Share2,
+  Ruler,
+  ShieldCheck,
   Sparkles,
-  UserSearch,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -23,13 +21,15 @@ import type { SettingsTab } from "./paths";
 
 // Settings' pages, in the Settings panel's groups (settings-panel.tsx), the
 // one list the panel, the page's title and the command palette read. What a
-// build has is decided here, once: Appearance, General, AI models, Answers
-// and Observability are every build's; Threads is a Founder build's; a team
-// build adds Members; hosted adds Access, Connected apps (where the build
-// offers them), People enrichment, Plan & billing and Usage, and Sharing
-// where public dashboard links exist. Access and Connected apps are owners'
-// and admins' (`manage`); every other page is every role's. A grantee (a
-// member restricted to what source grants give) has Personal alone.
+// build has is decided here, once: Appearance, Threads, General, Security,
+// AI models and Observability are every build's; a team build adds
+// Members; hosted adds Access and Connected apps (where the build offers
+// them) and Billing & usage (Plan, Usage, Limits). Access and Connected
+// apps are owners' and admins' (`manage`), as is Security where the build
+// has no public dashboard links (it is then the audit log alone); every
+// other page is every role's. A grantee (a member restricted to what source
+// grants give) has Personal alone, and Threads only where it holds
+// Founder's auto-settle (its Answers section is the workspace's).
 
 /** One page of Settings: `tab` undefined is General, /settings itself. */
 export type SettingsPage = {
@@ -40,6 +40,8 @@ export type SettingsPage = {
   terms: string;
   // Owners' and admins' only.
   manage?: true;
+  // Left out for a grantee, in a group a grantee sees.
+  grantee?: false;
 };
 export type SettingsGroup = {
   label: string;
@@ -62,16 +64,17 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: Palette,
         terms: "theme dark light font",
       },
-      ...(FOUNDER
-        ? [
-            {
-              tab: "threads" as const,
-              label: "Threads",
-              icon: MessagesSquare,
-              terms: "chats settle auto-settle",
-            },
-          ]
-        : []),
+      // Founder's auto-settle (a grantee's too), then the workspace's
+      // Answers.
+      {
+        tab: "threads",
+        label: "Threads",
+        icon: MessagesSquare,
+        terms: FOUNDER
+          ? "chats settle auto-settle answers tone style language"
+          : "answers tone style language",
+        ...(FOUNDER ? {} : { grantee: false as const }),
+      },
     ],
   },
   {
@@ -81,7 +84,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         tab: undefined,
         label: "General",
         icon: Building2,
-        terms: "workspace name region",
+        terms: HOSTED
+          ? "workspace name region people enrichment profiles credits"
+          : "workspace name region",
       },
       ...(LOCAL
         ? []
@@ -104,24 +109,17 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
             },
           ]
         : []),
-      // Who changed what: every build's, owners' and admins'.
+      // Public dashboard links where the build has them, and the audit log
+      // (owners' and admins'): the audit log alone is theirs only.
       {
-        tab: "audit",
-        label: "Audit log",
-        icon: ScrollText,
-        terms: "history events who changed export",
-        manage: true,
+        tab: "security",
+        label: "Security",
+        icon: ShieldCheck,
+        terms: publicLinks
+          ? "public links dashboards sharing audit log history events who changed export"
+          : "audit log history events who changed export",
+        ...(publicLinks ? {} : { manage: true as const }),
       },
-      ...(publicLinks
-        ? [
-            {
-              tab: "sharing" as const,
-              label: "Sharing",
-              icon: Share2,
-              terms: "public links dashboards",
-            },
-          ]
-        : []),
       ...(partnerApps
         ? [
             {
@@ -133,54 +131,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
             },
           ]
         : []),
-    ],
-  },
-  {
-    label: "AI",
-    pages: [
       {
         tab: "ai",
         label: "AI models",
         icon: Sparkles,
         terms: "provider key claude openai model",
       },
-      {
-        tab: "answers",
-        label: "Answers",
-        icon: MessageSquareText,
-        terms: "tone style",
-      },
-      ...(HOSTED
-        ? [
-            {
-              tab: "enrichment" as const,
-              label: "People enrichment",
-              icon: UserSearch,
-              terms: "profiles credits",
-            },
-          ]
-        : []),
-    ],
-  },
-  {
-    label: "Billing & usage",
-    pages: [
-      ...(HOSTED
-        ? [
-            {
-              tab: "billing" as const,
-              label: "Plan & billing",
-              icon: CreditCard,
-              terms: "pro max upgrade plan subscription",
-            },
-            {
-              tab: "usage" as const,
-              label: "Usage",
-              icon: Gauge,
-              terms: "spend cost caps this month",
-            },
-          ]
-        : []),
       {
         tab: "observability",
         label: "Observability",
@@ -189,12 +145,38 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
     ],
   },
+  {
+    label: "Billing & usage",
+    pages: HOSTED
+      ? [
+          // /settings/billing: where Stripe Checkout returns.
+          {
+            tab: "billing",
+            label: "Plan",
+            icon: CreditCard,
+            terms: "pro max upgrade plan subscription billing",
+          },
+          {
+            tab: "usage",
+            label: "Usage",
+            icon: Gauge,
+            terms: "spend cost daily this month",
+          },
+          {
+            tab: "limits",
+            label: "Limits",
+            icon: Ruler,
+            terms: "caps monthly budget documents sets tables questions",
+          },
+        ]
+      : [],
+  },
 ];
 
 /**
- * The groups `role` sees: Access and Connected apps are left out for a
- * member, every group but Personal for a grantee, and a group with no page
- * left too.
+ * The groups `role` sees: owners' and admins' pages (`manage`) are left
+ * out for a member, every group but Personal for a grantee (and its pages
+ * marked `grantee: false`), and a group with no page left too.
  *
  * @example
  * settingsGroups("member", false).find((g) => g.label === "Workspace")?.pages
@@ -207,6 +189,9 @@ export const settingsGroups = (
   SETTINGS_GROUPS.filter((g) => !grantee || g.grantee)
     .map((g) => ({
       ...g,
-      pages: g.pages.filter((p) => !p.manage || canManage(role)),
+      pages: g.pages.filter(
+        (p) =>
+          (!p.manage || canManage(role)) && (!grantee || p.grantee !== false),
+      ),
     }))
     .filter((g) => g.pages.length);
