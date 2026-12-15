@@ -72,10 +72,12 @@ export type SectionPanel = (
 };
 
 // What a section shows in the sidebar itself, under the sections, while it
-// is open (Ask's threads): `component`, rendered outside the page's routes
-// as a "component" panel is, in a region named by `label` that fills the
-// rest of the sidebar and scrolls on its own. `shows`, given, keeps it to
-// the paths it accepts (Automations' list, only on an automation's pages).
+// is open and has no panel showing (Agents' list), above Ask's threads,
+// which show on every such section (sidebarBlocks in nav.ts): `component`,
+// rendered outside the page's routes as a "component" panel is, in a block
+// named by `label`, the blocks one region that fills the rest of the
+// sidebar and scrolls on its own. `shows`, given, keeps it to the paths it
+// accepts.
 export type SidebarSection = {
   label: string;
   component: PanelComponent;

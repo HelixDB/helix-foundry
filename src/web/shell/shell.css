@@ -377,10 +377,12 @@ html {
   flex: 1;
   min-height: 16px;
 }
-/* What the open section shows under the sections (Ask's threads): the rest
-   of the sidebar, edge to edge, scrolling on its own. The split's top padding
-   is how far its line sits under the sections, and its least height what the
-   content keeps (SectionSplit in Sidebar.tsx). */
+/* What the sidebar shows under the sections (sidebarBlocks in nav.ts: the
+   open section's own content, then the threads): the rest of the sidebar,
+   edge to edge, one region scrolling on its own, each block at its own
+   height with a line between them. The split's top padding is how far its
+   line sits under the sections, and its least height what the content
+   keeps (SectionSplit in Sidebar.tsx). */
 .hf-nav.has-section {
   flex: none;
 }
@@ -395,6 +397,17 @@ html {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--hf-border);
+  scrollbar-width: thin;
+}
+.hf-sidebar-block {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+.hf-sidebar-block + .hf-sidebar-block {
   border-top: 1px solid var(--hf-border);
 }
 /* The section's top border is the line this drags: it takes no height of its
@@ -432,7 +445,7 @@ html {
     margin: -10px 0;
   }
 }
-/* A row: a section's link, search, Feedback, Founder's dock, settings. */
+/* A row: New chat, a section's link, Feedback, Founder's dock, settings. */
 .hf-nav-link {
   display: grid;
   flex: none;
@@ -491,6 +504,15 @@ html {
   font-weight: 600;
 }
 .hf-nav-link.is-active > svg {
+  color: var(--hf-accent-text);
+}
+/* New chat, under the workspace: Ask's page, the app's main one, so it
+   reads first, its icon in the accent. */
+.hf-nav-link.hf-new-chat {
+  color: var(--hf-text);
+}
+.hf-nav-link.hf-new-chat > svg,
+.hf-nav-link.hf-new-chat:hover > svg {
   color: var(--hf-accent-text);
 }
 .hf-subnav {
@@ -643,20 +665,15 @@ html {
   margin: 7px 8px;
 }
 
-/* The foot, held to the bottom: Founder's dock, the foot's sections
-   (Connectors: footNav in nav.ts), Feedback and settings as rows, then the
-   account under a line. The dock's row comes and goes with Founder's page
-   (it has none), fading in as the sidebar moves. */
+/* The foot, held to the bottom: Founder's dock, Feedback and settings as
+   rows, then the account under a line. The dock's row comes and goes with
+   Founder's page (it has none), fading in as the sidebar moves. */
 .hf-sidebar-foot {
   display: flex;
   flex: none;
   flex-direction: column;
   gap: 2px;
   margin-top: 6px;
-}
-.hf-foot-nav {
-  display: grid;
-  gap: 2px;
 }
 .hf-shell.is-resizing .hf-dock-toggle {
   transition: opacity var(--hf-sidebar-motion) var(--hf-ease);

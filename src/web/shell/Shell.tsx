@@ -257,7 +257,13 @@ export function Shell({
   // (useShell().togglePanel) hides and shows it for the visit, so another
   // section, or a reload, has it back.
   const section = activeSection(pathname),
-    given = onboarding ? undefined : section && sectionPanels[section],
+    // While onboarding only Settings keeps its panel: the account menu's
+    // Settings is the way in, and its pages (AI models, the plan) are
+    // reached from the panel.
+    given =
+      onboarding && section !== "settings"
+        ? undefined
+        : section && sectionPanels[section],
     panel =
       given && (!given.shows || given.shows(pathname)) ? given : undefined;
   const [hiddenIn, setHiddenIn] = useState<SectionId | null>(null),
