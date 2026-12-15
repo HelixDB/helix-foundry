@@ -121,9 +121,9 @@ export function Remind({ inApp }: { inApp: InApp | "none" }) {
       aria-labelledby={`${id}-title`}
       data-replay-block
     >
-      <h2 className="hf-remind-title" id={`${id}-title`}>
+      <h3 className="hf-remind-title" id={`${id}-title`}>
         Try it on your computer
-      </h2>
+      </h3>
       {state.kind !== "sent" && (
         <>
           {/* What every platform's autofill reads: the type, name and

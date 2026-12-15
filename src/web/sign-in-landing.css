@@ -2,9 +2,26 @@
    A phone, the page most of its visitors see, is one column: the line, the
    demo and the ways to sign in fill its first screen, what Foundry does
    follows. From 1024px the sign-in sits left of the demo and the rest. */
-.hf-signin {
+/* A faint warmth across the top of the page, from the brand's orange. */
+.hf-signin-page {
   position: relative;
   isolation: isolate;
+  overflow-x: clip;
+}
+.hf-signin-page::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 420px;
+  background: radial-gradient(
+    50% 100% at 50% 0%,
+    color-mix(in srgb, var(--hf-accent) 10%, transparent),
+    transparent
+  );
+  pointer-events: none;
+}
+.hf-signin {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   width: 100%;
@@ -12,21 +29,6 @@
   margin: 0 auto;
   padding: 12px var(--hf-space-2) var(--hf-space-5);
 }
-/* A faint warmth behind the line, from the brand's orange. */
-.hf-signin::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: -1;
-  height: 360px;
-  background: radial-gradient(
-    60% 100% at 50% 0%,
-    color-mix(in srgb, var(--hf-accent) 9%, transparent),
-    transparent
-  );
-  pointer-events: none;
-}
-
 /* The line */
 .hf-signin-top {
   display: flex;
@@ -419,13 +421,8 @@
     column-gap: clamp(56px, 6vw, 96px);
     padding: 56px 40px 72px;
   }
-  .hf-signin::before {
-    height: 520px;
-    background: radial-gradient(
-      50% 100% at 70% 0%,
-      color-mix(in srgb, var(--hf-accent) 8%, transparent),
-      transparent
-    );
+  .hf-signin-page::before {
+    height: 600px;
   }
   .hf-signin-hero {
     grid-area: hero;
@@ -464,12 +461,15 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
+  .hf-signin-back {
+    display: none;
+  }
+}
+/* One row of twelve once the column holds it, scrollbar or not. */
+@media (min-width: 1100px) {
   .hf-signin-sources ul {
     grid-template-columns: repeat(12, max-content);
     justify-content: start;
-  }
-  .hf-signin-back {
-    display: none;
   }
 }
 

@@ -128,7 +128,7 @@ test("shows what Foundry is and every way in on a phone's first screen", async (
   expect(alert.y).toBeLessThan(google.y);
   // Back to sign-in, from the foot of the page.
   await page.goto("/login");
-  await page.getByRole("link", { name: "Back to sign-in" }).click();
+  await page.getByRole("link", { name: "Back to sign in" }).click();
   await expect(
     page.getByRole("heading", { name: "Sign in to Helix Foundry" }),
   ).toBeFocused();

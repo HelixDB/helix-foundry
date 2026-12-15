@@ -1,6 +1,7 @@
 import "./sign-in-landing.css";
 import type { ReactNode } from "react";
 import { ArrowRight, ArrowUp, Check } from "lucide-react";
+import { PLAN_PRICE } from "./areas/workspace/plan";
 import { SourceLogo, useTitle } from "./kit";
 import { SignInDemo } from "./sign-in-demo";
 
@@ -60,7 +61,7 @@ export function SignInLanding({
 }) {
   useTitle("Sign in to Helix Foundry");
   return (
-    <div className="hf-app">
+    <div className="hf-app hf-signin-page">
       <main className={"hf-signin" + (alert ? " has-error" : "")}>
         <header className="hf-signin-hero">
           <div className="hf-signin-top">
@@ -129,7 +130,7 @@ export function SignInLanding({
               ))}
             </ul>
             <p className="hf-signin-note">
-              And 24 more, plus PDF, Markdown, CSV and Parquet files.
+              And 25 more, plus PDF, Markdown, CSV and Parquet files.
             </p>
           </section>
           <ul className="hf-signin-facts">
@@ -149,7 +150,7 @@ export function SignInLanding({
             <li>
               <Check size={14} aria-hidden />
               <span>
-                When a match is unsure, a person decides. Nothing is guessed.
+                A match it isn’t sure of waits for a person to review.
               </span>
             </li>
             <li>
@@ -163,7 +164,9 @@ export function SignInLanding({
               </span>
             </li>
           </ul>
-          <p className="hf-signin-note">Free to start. Pro is $100 a month.</p>
+          <p className="hf-signin-note">
+            Free to start. Pro is {PLAN_PRICE.pro} a month.
+          </p>
           <a
             className="hf-signin-back"
             href="#sign-in"
@@ -178,7 +181,7 @@ export function SignInLanding({
             }}
           >
             <ArrowUp size={14} aria-hidden />
-            Back to sign-in
+            Back to sign in
           </a>
         </div>
       </main>
