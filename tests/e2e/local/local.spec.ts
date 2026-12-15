@@ -72,6 +72,7 @@ const configure = (config: {
   loadStepMs?: number;
   askStepMs?: number;
   askOutcome?: "budget_exhausted";
+  askBudgetLimit?: null;
   agentStepMs?: number;
   // false: Founder is off (foundry.agent.enabled).
   agentEnabled?: boolean;
@@ -1304,6 +1305,9 @@ test("names no dollars for a question on a model counted at no cost", async ({
     loadStepMs: 200,
     askStepMs: 100,
     askOutcome: "budget_exhausted",
+    // A result from before the engine named its cap lists every cap that
+    // applies: on a free model, none in dollars.
+    askBudgetLimit: null,
     agentEnabled: false,
   });
   await uploadAndLoadContract(page);
@@ -1315,7 +1319,7 @@ test("names no dollars for a question on a model counted at no cost", async ({
   await form.getByRole("button", { name: "Ask", exact: true }).click();
   const stopped = page
     .getByRole("alert")
-    .filter({ hasText: "Stopped at this question’s limit" });
+    .filter({ hasText: "Stopped at its limit" });
   await expect(stopped).toContainText(
     "It used what a question may (20 steps or 4 minutes, or the model’s context window) before it could answer. Ask something narrower.",
     { timeout: 15_000 },
