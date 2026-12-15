@@ -1775,7 +1775,7 @@ describe("results", () => {
       expect(contractErrors("ask_result", ended)).toEqual([]);
       expect(parseAskResult(JSON.stringify(ended))).toEqual(parsed(ended));
     }
-    // Every cap a budget stop names (contract 4.39.0) reads as itself; a
+    // Every cap a budget stop names (contract 4.41.0) reads as itself; a
     // result stored before then, or one naming a cap the site doesn't know,
     // reads as a budget stop naming none.
     for (const limit of ["spend", "steps", "wall_time", "context"]) {

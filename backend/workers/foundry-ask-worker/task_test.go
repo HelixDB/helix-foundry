@@ -577,7 +577,7 @@ const (
 )
 
 // budgetResultOf is a question the cap limit ended; an empty limit leaves it
-// out, as a result of a contract before 4.39.0 did.
+// out, as a result of a contract before 4.41.0 did.
 func budgetResultOf(limit ontologyagent.AskLimit) string {
 	if limit == ontologyagent.AskLimitUnnamed {
 		return `{"status":"budget_exhausted","queries":[],"usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0.5}}`

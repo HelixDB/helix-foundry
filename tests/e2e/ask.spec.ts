@@ -630,7 +630,7 @@ test("says which cap stopped a question, and every cap when its result names non
     question.getByRole("status").filter({ hasText: /^Worked for/ }),
   ).toHaveText(/^Worked for \d+s · Stopped at its time limit$/);
 
-  // A result stored before contract 4.39.0 names no cap.
+  // A result stored before contract 4.41.0 names no cap.
   await mock.configure({ askBudgetLimit: null });
   const old = await ask(page, "Which contracts renew next quarter?");
   await expect(

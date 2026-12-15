@@ -159,7 +159,7 @@ export const mock = {
     // With cannot_answer: the decline lacks a property, not a link.
     askGap?: "undeclared_property";
     // With budget_exhausted: the cap it names (steps unless set); null names
-    // none, as a result stored before contract 4.39.0.
+    // none, as a result stored before contract 4.41.0.
     askBudgetLimit?: "spend" | "steps" | "wall_time" | "context" | null;
     askMarkup?: boolean;
     // false: answers as a 3.10.0 engine did, without outputs or visuals.

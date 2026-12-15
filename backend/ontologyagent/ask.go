@@ -383,13 +383,13 @@ const (
 )
 
 // AskLimit is the cap that ended a budget_exhausted question (contract
-// 4.39.0). Of caps reached at once the agent names the wall time, then the
+// 4.41.0). Of caps reached at once the agent names the wall time, then the
 // spend, then the steps.
 type AskLimit string
 
 const (
 	// AskLimitUnnamed is a budget_exhausted result stored before contract
-	// 4.39.0, which names no cap: any of them may have ended it.
+	// 4.41.0, which names no cap: any of them may have ended it.
 	AskLimitUnnamed AskLimit = ""
 	// AskLimitSpend is the spend cap, max_usd: what was left wouldn't pay
 	// for another model call.
@@ -478,7 +478,7 @@ type AskResult struct {
 	// Failure is why a failed question failed.
 	Failure AskFailure
 	// Limit is the cap that ended a budget_exhausted question;
-	// AskLimitUnnamed for one stored before contract 4.39.0, and for every
+	// AskLimitUnnamed for one stored before contract 4.41.0, and for every
 	// other status.
 	Limit AskLimit
 	// Queries are the typed queries the agent ran, by their results' evidence.
@@ -645,7 +645,7 @@ type AskQuery struct {
 // name, a missing status, usage or queries, and what a status lacks: an
 // answer with its blocks and citations, a cannot_answer's reason and gap, a
 // failure's known reason, a budget stop's limit when it names one (a result
-// stored before contract 4.39.0 names none). It refuses an answer or a limit
+// stored before contract 4.41.0 names none). It refuses an answer or a limit
 // on another status, a limit this contract doesn't name, a block
 // that is not exactly a paragraph or a list, a citation without its marker,
 // evidence or exactly one whole target (a row with a key, but a People

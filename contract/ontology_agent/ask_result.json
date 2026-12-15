@@ -82,7 +82,7 @@
       "type": "object",
       "properties": {
         "limit": {
-          "description": "Which cap, from contract 4.39.0.",
+          "description": "Which cap, from contract 4.41.0.",
           "$ref": "#/$defs/Limit"
         },
         "status": {

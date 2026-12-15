@@ -88,7 +88,7 @@ func (s Site) Answer(q Question) []Message {
 }
 
 // budgetStops say which cap ended a budget_exhausted question; a result
-// stored before contract 4.39.0 names none (AskLimitUnnamed).
+// stored before contract 4.41.0 names none (AskLimitUnnamed).
 var budgetStops = map[ontologyagent.AskLimit]string{
 	ontologyagent.AskLimitUnnamed:  "The Analyst stopped at one of its limits before it could answer. Ask something narrower.",
 	ontologyagent.AskLimitSpend:    "The Analyst stopped at its spending limit before it could answer. Ask something narrower.",

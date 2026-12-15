@@ -62,7 +62,7 @@ func TestAnswer(t *testing.T) {
 			`{"status":"cannot_answer","reason":"No renewal dates.","gap":"Contracts need a renewal date.","queries":[],`+askUsage+`}`))),
 		"cannot answer without a gap": s.Answer(asked(model.FoundryQuestionCannotAnswer, json.RawMessage(
 			`{"status":"cannot_answer","reason":"No renewal dates.","gap":" ","queries":[],`+askUsage+`}`))),
-		// A result stored before contract 4.39.0 names no limit.
+		// A result stored before contract 4.41.0 names no limit.
 		"budget exhausted":              s.Answer(asked(model.FoundryQuestionFailed, json.RawMessage(`{"status":"budget_exhausted","queries":[],`+askUsage+`}`))),
 		"budget exhausted by spend":     s.Answer(asked(model.FoundryQuestionFailed, budgetResult("spend"))),
 		"budget exhausted by steps":     s.Answer(asked(model.FoundryQuestionFailed, budgetResult("steps"))),
@@ -84,7 +84,7 @@ func TestAnswer(t *testing.T) {
 	require.Len(t, s.Answer(asked(model.FoundryQuestionAnswered, long)), 2)
 }
 
-// budgetResult is a question the cap limit ended (contract 4.39.0).
+// budgetResult is a question the cap limit ended (contract 4.41.0).
 func budgetResult(limit string) json.RawMessage {
 	return json.RawMessage(`{"status":"budget_exhausted","limit":"` + limit + `","queries":[],` + askUsage + `}`)
 }

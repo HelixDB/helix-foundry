@@ -231,7 +231,7 @@ describe("the answer view's model", () => {
       kind: "budget_exhausted",
       result: { limit: "wall_time" },
     });
-    // A result stored before contract 4.39.0 names none.
+    // A result stored before contract 4.41.0 names none.
     const old = stopped();
     expect(old.kind).toBe("budget_exhausted");
     expect(old.kind === "budget_exhausted" && old.result.limit).toBe(undefined);

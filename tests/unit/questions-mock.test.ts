@@ -923,7 +923,7 @@ describe("mock questions", () => {
     const stopped = await end("budget_exhausted");
     await fitsContract(stopped.id);
     expect(stopped).toMatchObject({ status: "failed", usdMicros: "500000" });
-    // It names the cap that ended it (contract 4.39.0): steps unless set.
+    // It names the cap that ended it (contract 4.41.0): steps unless set.
     expect(parseAskResult(stopped.resultJson)).toMatchObject({
       status: "budget_exhausted",
       limit: "steps",
@@ -977,7 +977,7 @@ describe("mock questions", () => {
       });
       expect(stopped.error).toBe(error);
     }
-    // A result stored before 4.39.0 names none, which the contract now
+    // A result stored before 4.41.0 names none, which the contract now
     // refuses: the worker words every cap.
     const old = await stop(null);
     expect(JSON.parse(old.resultJson)).not.toHaveProperty("limit");

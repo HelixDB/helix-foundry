@@ -353,7 +353,7 @@ func TestDecodeAskResult(t *testing.T) {
 	})
 
 	// A cap that ended the question first leaves only what it spent, and
-	// names which cap it was (contract 4.39.0).
+	// names which cap it was (contract 4.41.0).
 	t.Run("reads budget_exhausted with its limit", func(t *testing.T) {
 		schema := contracttest.Schema(t, "ask_result.json")
 		for _, limit := range AskLimitsNamed {
@@ -368,7 +368,7 @@ func TestDecodeAskResult(t *testing.T) {
 		}
 	})
 
-	// A result stored before contract 4.39.0, which the contract now refuses,
+	// A result stored before contract 4.41.0, which the contract now refuses,
 	// still reads: it names no limit, as one whose limit is null.
 	t.Run("reads a stored budget_exhausted without its limit", func(t *testing.T) {
 		for _, raw := range []string{

@@ -832,7 +832,7 @@ export const FAILURE_TEXT: Record<AskFailure, string> = {
 
 /**
  * What a question stopped at one of its caps says: the cap its result names
- * (contract 4.39.0), with that cap's value from the questions budget (the
+ * (contract 4.41.0), with that cap's value from the questions budget (the
  * WFE's defaults until it is read), and what to do; a result stored before
  * then names none, so it lists every cap. `brief` says the same without the
  * cap's value, for a view that has no budget (the MCP answer card).

@@ -107,7 +107,7 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // "undeclared_property" it lacks a property instead: Contract's
 // notice_period_days),
 // "budget_exhausted" (stops at this question's cap, the one
-// `askBudgetLimit` names: "steps" unless set, as contract 4.39.0 names it,
+// `askBudgetLimit` names: "steps" unless set, as contract 4.41.0 names it,
 // or null for a result stored before then, which names none) or "failed"
 // (the model failed); `askMarkup` puts links, an image and HTML in the answer, as a
 // misbehaving model might; `askVisuals: false` answers as a 3.10.0 engine
@@ -1027,7 +1027,7 @@ function answer(
       `query: ${signedOutput.rows.length} of ${signedOutput.total} rows`,
     ),
   ];
-  // null leaves it out, as a result stored before contract 4.39.0 did.
+  // null leaves it out, as a result stored before contract 4.41.0 did.
   const limit =
     knobs.askBudgetLimit === undefined
       ? "steps"
