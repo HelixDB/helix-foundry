@@ -85,7 +85,9 @@
     "FoundryService_AskFoundryQuestion": {
       "need": "edit",
       "areas": [
-        "analyst"
+        "analyst",
+        "founder",
+        "agents"
       ]
     },
     "FoundryService_AssessFoundryWorkflowRun": {
@@ -588,7 +590,8 @@
       "areas": [
         "analyst",
         "founder",
-        "dashboards"
+        "dashboards",
+        "agents"
       ]
     },
     "FoundryService_GetFoundryRelay": {
@@ -807,14 +810,16 @@
       "need": "view",
       "areas": [
         "analyst",
-        "founder"
+        "founder",
+        "agents"
       ]
     },
     "FoundryService_ListFoundryQuestions": {
       "need": "view",
       "areas": [
         "analyst",
-        "founder"
+        "founder",
+        "agents"
       ]
     },
     "FoundryService_ListFoundryRelayLinks": {
@@ -955,7 +960,8 @@
     "FoundryService_RateFoundryQuestion": {
       "need": "edit",
       "areas": [
-        "analyst"
+        "analyst",
+        "founder"
       ]
     },
     "FoundryService_ReadFoundryGraph": {
@@ -964,7 +970,8 @@
         "ontologies",
         "analyst",
         "founder",
-        "dashboards"
+        "dashboards",
+        "agents"
       ]
     },
     "FoundryService_RefreshFoundryAgentAction": {

@@ -69,8 +69,9 @@ func roleOf(r ports.Role) (access.Role, bool) {
 // the request's workspace don't admit, PERMISSION_DENIED with reason
 // FOUNDRY_ROLE_REFUSED; it returns ctx carrying the roleScope it admitted
 // the call as. It reads the workspace's levels first and stops when its
-// owners set none, so a workspace without Roles reads no role. A role that
-// can't be read refuses the call (Unavailable): set levels fail closed.
+// owners set none, so a workspace without Roles reads no role. Levels or a
+// role that can't be read refuse the call (Unavailable): set levels fail
+// closed.
 func (s *Service) checkRole(ctx context.Context, method string, req any) (context.Context, error) {
 	a := actor(ctx)
 	if a.UserID == "" || a.ServiceCredentialID != "" {
@@ -85,7 +86,7 @@ func (s *Service) checkRole(ctx context.Context, method string, req any) (contex
 	}
 	perms, err := s.deps.DB.GetFoundryRolePermissions(ctx, workspaceID)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read the workspace's roles: %v", err)
+		return nil, status.Errorf(codes.Unavailable, "read the workspace's roles: %v", err)
 	}
 	if len(perms.Levels) == 0 {
 		return ctx, nil

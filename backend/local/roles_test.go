@@ -30,7 +30,9 @@ func TestRoleDefaultsAreToday(t *testing.T) {
 				t.Errorf("%s: %ss may call it today, and their defaults refuse it", method, role.Key())
 			}
 			if use.Edits() {
-				edits[access.RoleArea{Role: role, Area: use.Areas()[0]}] = true
+				for _, area := range use.Areas() {
+					edits[access.RoleArea{Role: role, Area: area}] = true
+				}
 			}
 		}
 	}

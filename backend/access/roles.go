@@ -74,8 +74,10 @@ func ParseArea(s string) (Area, error) {
 type Level uint8
 
 const (
-	// LevelHidden: the area is gone for the role, its reads and writes
-	// refused.
+	// LevelHidden: the area is gone for the role: its own reads and its
+	// writes are refused. A read other areas' pages share (ViewOf several,
+	// such as a document's text, which an ontology's pages show) stays
+	// while the role has View of one of them.
 	LevelHidden Level = iota + 1
 	// LevelView: the role reads the area and changes nothing in it.
 	LevelView
@@ -208,8 +210,8 @@ const (
 )
 
 // Use is what a method needs of the caller's role: nothing (Free), View of
-// any of some areas (ViewOf), or Edit of one (EditOf). The zero Use is
-// Free.
+// any of some areas (ViewOf), or Edit of any of some areas (EditOf). The
+// zero Use is Free.
 type Use struct {
 	need  need
 	areas []Area
@@ -226,8 +228,14 @@ func ViewOf(areas ...Area) Use {
 	return Use{need: needView, areas: areas}
 }
 
-// EditOf needs Edit of area.
-func EditOf(area Area) Use { return Use{need: needEdit, areas: []Area{area}} }
+// EditOf needs Edit of one of areas: mostly one, or several for a change
+// their pages share (Founder and agents ask the Analyst's questions).
+func EditOf(areas ...Area) Use {
+	if len(areas) == 0 {
+		panic("access: EditOf needs an area")
+	}
+	return Use{need: needEdit, areas: areas}
+}
 
 // Areas are the areas the use needs, none for Free.
 func (u Use) Areas() []Area { return slices.Clone(u.areas) }
@@ -243,7 +251,7 @@ func (p RolePermissions) Admits(role Role, u Use) bool {
 	case needView:
 		return slices.ContainsFunc(u.areas, func(a Area) bool { return p.Level(role, a) >= LevelView })
 	case needEdit:
-		return p.Level(role, u.areas[0]) == LevelEdit
+		return slices.ContainsFunc(u.areas, func(a Area) bool { return p.Level(role, a) == LevelEdit })
 	default:
 		return true
 	}
@@ -348,14 +356,17 @@ var uses = map[string]Use{
 
 	// Reading a load: the Explorer's derived facts and rule breaks,
 	// dashboards' tiles, and Founder's and the Analyst's citations.
-	foundryv1.FoundryService_ReadFoundryGraph_FullMethodName: ViewOf(AreaOntologies, AreaAnalyst, AreaFounder, AreaDashboards),
-	// Analyst questions: Founder asks them too.
-	foundryv1.FoundryService_AskFoundryQuestion_FullMethodName:        EditOf(AreaAnalyst),
-	foundryv1.FoundryService_GetFoundryQuestion_FullMethodName:        ViewOf(AreaAnalyst, AreaFounder, AreaDashboards),
-	foundryv1.FoundryService_ListFoundryQuestions_FullMethodName:      ViewOf(AreaAnalyst, AreaFounder),
-	foundryv1.FoundryService_ListFoundryQuestionEvents_FullMethodName: ViewOf(AreaAnalyst, AreaFounder),
+	// Agents' runs read it as Founder does.
+	foundryv1.FoundryService_ReadFoundryGraph_FullMethodName: ViewOf(AreaOntologies, AreaAnalyst, AreaFounder, AreaDashboards, AreaAgents),
+	// Analyst questions: Founder (helix_foundry_ask) and agents' runs ask
+	// and read them too, through the same calls, and Founder's dock rates
+	// the answers it shows.
+	foundryv1.FoundryService_AskFoundryQuestion_FullMethodName:        EditOf(AreaAnalyst, AreaFounder, AreaAgents),
+	foundryv1.FoundryService_GetFoundryQuestion_FullMethodName:        ViewOf(AreaAnalyst, AreaFounder, AreaDashboards, AreaAgents),
+	foundryv1.FoundryService_ListFoundryQuestions_FullMethodName:      ViewOf(AreaAnalyst, AreaFounder, AreaAgents),
+	foundryv1.FoundryService_ListFoundryQuestionEvents_FullMethodName: ViewOf(AreaAnalyst, AreaFounder, AreaAgents),
 	foundryv1.FoundryService_CancelFoundryQuestion_FullMethodName:     EditOf(AreaAnalyst),
-	foundryv1.FoundryService_RateFoundryQuestion_FullMethodName:       EditOf(AreaAnalyst),
+	foundryv1.FoundryService_RateFoundryQuestion_FullMethodName:       EditOf(AreaAnalyst, AreaFounder),
 
 	// Reviews: an ontology's. Drawing spot checks picks the same ones for
 	// everyone, once, so it reads.

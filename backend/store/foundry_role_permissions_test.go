@@ -85,7 +85,7 @@ func TestFoundryRolePermissions(t *testing.T) {
 			store.ErrNotFound)
 	})
 
-	t.Run("refuses a stored role, area or level it doesn't know", func(t *testing.T) {
+	t.Run("leaves out a stored role or area it doesn't know, and reads a level it doesn't know as Hidden", func(t *testing.T) {
 		// The table's checks hold for these: stop enforcing them to store
 		// what a later release might.
 		checks := []string{"foundry_role_perm_role_chk", "foundry_role_perm_area_chk", "foundry_role_perm_level_chk"}
@@ -100,13 +100,21 @@ func TestFoundryRolePermissions(t *testing.T) {
 				require.NoError(t, err)
 			}
 		})
-		for _, row := range [][3]string{{"owner", "dashboards", "view"}, {"member", "billing", "view"}, {"member", "dashboards", "all"}} {
+		for _, c := range []struct {
+			row  [3]string
+			want access.RolePermissions
+		}{
+			{[3]string{"owner", "dashboards", "view"}, access.RolePermissions{}},
+			{[3]string{"member", "billing", "view"}, access.RolePermissions{}},
+			{[3]string{"member", "dashboards", "all"}, access.RolePermissions{memberDashboards: access.LevelHidden}},
+		} {
 			db := newTestStore(t)
 			_, err := testDB.Exec(`INSERT INTO foundry_role_permissions (workspace_id, role, area, level, updated_by_user_id) VALUES (?, ?, ?, ?, 'u1')`,
-				workspaceID, row[0], row[1], row[2])
+				workspaceID, c.row[0], c.row[1], c.row[2])
 			require.NoError(t, err)
-			_, err = db.GetFoundryRolePermissions(ctx, workspaceID)
-			assert.Error(t, err, "%v", row)
+			got, err := db.GetFoundryRolePermissions(ctx, workspaceID)
+			require.NoError(t, err, "%v", c.row)
+			assert.Equal(t, c.want, got.Levels, "%v", c.row)
 		}
 	})
 }

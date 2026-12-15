@@ -63,9 +63,6 @@ func TestWritesNeedEdit(t *testing.T) {
 		case !writesName && u.Edits():
 			t.Errorf("%s reads, yet needs Edit", m)
 		}
-		if u.Edits() && len(u.Areas()) != 1 {
-			t.Errorf("%s needs Edit of %d areas", m, len(u.Areas()))
-		}
 	}
 }
 
@@ -211,4 +208,49 @@ func TestViewOfNeedsAnArea(t *testing.T) {
 		}
 	}()
 	access.ViewOf()
+}
+
+func TestEditOfNeedsAnArea(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("EditOf() didn't panic")
+		}
+	}()
+	access.EditOf()
+}
+
+// Founder (its helix_foundry_ask tool) and agents' runs ask the Analyst's
+// questions through the same calls, so a role that keeps either at Edit
+// asks, reads its questions and their graph reads with the Analyst Hidden;
+// one with all three Hidden asks nothing.
+func TestFounderAndAgentsAskWithoutTheAnalyst(t *testing.T) {
+	ask := access.UseOf(foundryv1.FoundryService_AskFoundryQuestion_FullMethodName)
+	reads := []access.Use{
+		access.UseOf(foundryv1.FoundryService_GetFoundryQuestion_FullMethodName),
+		access.UseOf(foundryv1.FoundryService_ListFoundryQuestionEvents_FullMethodName),
+		access.UseOf(foundryv1.FoundryService_ReadFoundryGraph_FullMethodName),
+	}
+	cell := func(a access.Area) access.RoleArea { return access.RoleArea{Role: access.RoleMember, Area: a} }
+	for _, keep := range []access.Area{access.AreaFounder, access.AreaAgents} {
+		p := access.RolePermissions{cell(access.AreaAnalyst): access.LevelHidden, cell(access.AreaFounder): access.LevelHidden,
+			cell(access.AreaAgents): access.LevelHidden, cell(access.AreaOntologies): access.LevelHidden,
+			cell(access.AreaDashboards): access.LevelHidden}
+		p[cell(keep)] = access.LevelEdit
+		if !p.Admits(access.RoleMember, ask) {
+			t.Errorf("%s at Edit can't ask", keep.Key())
+		}
+		for _, r := range reads {
+			if !p.Admits(access.RoleMember, r) {
+				t.Errorf("%s at Edit can't read %v", keep.Key(), r.Areas())
+			}
+		}
+		p[cell(keep)] = access.LevelView
+		if p.Admits(access.RoleMember, ask) {
+			t.Errorf("%s at View asks", keep.Key())
+		}
+	}
+	if (access.RolePermissions{cell(access.AreaAnalyst): access.LevelView}).Admits(access.RoleMember,
+		access.UseOf(foundryv1.FoundryService_CancelFoundryQuestion_FullMethodName)) {
+		t.Fatal("the Analyst at View cancels a question")
+	}
 }

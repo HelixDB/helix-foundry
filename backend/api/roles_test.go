@@ -93,10 +93,27 @@ func TestRoleLevelsHoldCalls(t *testing.T) {
 
 		store.roles["ws-1"] = access.RolePermissions{
 			{Role: access.RoleMember, Area: access.AreaAnalyst}: access.LevelHidden,
-			// Founder reads questions too.
+			// Founder and agents' runs read questions too.
 			{Role: access.RoleMember, Area: access.AreaFounder}: access.LevelHidden,
+			{Role: access.RoleMember, Area: access.AreaAgents}:  access.LevelHidden,
 		}
 		err = listQuestions(asMember)
+		require.True(t, refusedByRole(err), "%v", err)
+		assert.Contains(t, status.Convert(err).Message(), "can't see the Analyst")
+	})
+
+	t.Run("Founder asks with the Analyst hidden", func(t *testing.T) {
+		ask := func(a ports.Actor) error {
+			_, err := client.AskFoundryQuestion(as(a), &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1",
+				Question: "How many customers?", ClientToken: "tok-1"})
+			return err
+		}
+		store.roles = map[string]access.RolePermissions{"ws-1": {{Role: access.RoleMember, Area: access.AreaAnalyst}: access.LevelHidden}}
+		assert.False(t, refusedByRole(ask(asMember)), "Founder's helix_foundry_ask, at Edit, asks")
+		store.roles["ws-1"][access.RoleArea{Role: access.RoleMember, Area: access.AreaFounder}] = access.LevelView
+		assert.False(t, refusedByRole(ask(asMember)), "an agent's run, at Edit, asks")
+		store.roles["ws-1"][access.RoleArea{Role: access.RoleMember, Area: access.AreaAgents}] = access.LevelView
+		err := ask(asMember)
 		require.True(t, refusedByRole(err), "%v", err)
 		assert.Contains(t, status.Convert(err).Message(), "can't see the Analyst")
 	})
@@ -152,7 +169,7 @@ func TestRoleLevelsHoldCalls(t *testing.T) {
 		assert.Equal(t, codes.Unavailable, status.Code(listQuestions(asMember)))
 		s.deps.People = people
 		store.rolesErr = errors.New("db down")
-		assert.Equal(t, codes.Internal, status.Code(listQuestions(asMember)))
+		assert.Equal(t, codes.Unavailable, status.Code(listQuestions(asMember)))
 		store.rolesErr = nil
 	})
 }
