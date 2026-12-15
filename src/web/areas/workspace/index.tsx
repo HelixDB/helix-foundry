@@ -16,7 +16,7 @@ import {
 } from "../../kit";
 import { paths } from "../../paths";
 import { NotFound } from "../../shell/ErrorBoundary";
-import { canManage, useWorkspace } from "../../ui";
+import { useWorkspace } from "../../ui";
 import { publicLinks } from "../dashboards/public-links";
 import { AccessTab } from "./access";
 import { AiTab } from "./ai";
@@ -117,15 +117,14 @@ function ThreadsTab() {
 }
 
 // /settings/security: whether dashboards may be published at public links,
-// where the build has them, and the audit log, owners' and admins' only
-// (where the build has no public links the page is theirs alone, and a
-// member who opens it is told the log is theirs).
+// where the build has them, and the audit log, which tells a member it is
+// owners' and admins' only (where the build has no public links the page is
+// theirs alone).
 function SecurityTab() {
-  const { role } = useWorkspace();
   return (
     <>
       {publicLinks && <SharingTab />}
-      {(!publicLinks || canManage(role)) && <AuditTab />}
+      <AuditTab />
     </>
   );
 }
