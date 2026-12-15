@@ -13,7 +13,7 @@ import { readAgentBundle } from "@/web/areas/ontology/model";
 import * as subgraphs from "@/web/areas/ontology/subgraphs";
 import type { BoundaryCode, OntologyPartition } from "@/shared/wfe";
 
-// The site's port of the engine's subgraph grammar (contract 4.40.0),
+// The site's port of the engine's subgraph grammar (contract 4.47.0),
 // against cases written by hand from the contract: the worked ontology (the
 // sample company's draft, split in three), one file per structural error
 // with the engine's exact sentence, and how a partition places what it
@@ -2503,8 +2503,8 @@ const asCaseLayout = (layout: subgraphs.Layout): CaseLayout | null => {
 };
 
 describe("the engine's case table", () => {
-  it("is contract 4.40.0's, as the vendored schemas are", () => {
-    expect(CASES.contract).toBe("4.40.0");
+  it("is contract 4.47.0's, as the vendored schemas are", () => {
+    expect(CASES.contract).toBe("4.47.0");
     expect(AGENT_CONTRACT_VERSION.split(" ")[0]).toBe(CASES.contract);
   });
 

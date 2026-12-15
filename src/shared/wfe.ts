@@ -2892,7 +2892,7 @@ export type OntologyEdit =
   | { remove: { itemId: string }; put?: never };
 /**
  * v1OntologyPartition: a version's subgraphs and the home of every type, as
- * the engine's Revise `partition` (contract 4.40.0, revise_request.json's
+ * the engine's Revise `partition` (contract 4.47.0, revise_request.json's
  * `Plan`). `homes.types` names every type; a relation, rule or constraint
  * left out keeps its home or is placed with what must share it.
  */
@@ -2919,7 +2919,7 @@ export type ReviseOntologyVersionRequest = (
   | { partition: OntologyPartition; edits?: never }
 ) & { dryRun?: boolean };
 /**
- * revise_result.json's `Boundary` (contract 4.40.0): which rule of an
+ * revise_result.json's `Boundary` (contract 4.47.0): which rule of an
  * ontology's subgraphs a finding is about. The site matches on it, never on
  * a finding's words.
  */

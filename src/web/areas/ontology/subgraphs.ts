@@ -8,7 +8,7 @@ import type {
 import type { AgentBundle } from "./model";
 
 // An ontology's subgraphs, as the ontology agent reads them (engine contract
-// 4.40.0): ontology.toml may declare `[subgraphs.<name>]` tables, and then
+// 4.47.0): ontology.toml may declare `[subgraphs.<name>]` tables, and then
 // every type, relation, rule and constraint names its own with `subgraph`.
 // Everything else is derived from the two files and never written: a link's
 // home, a mapping's, a route's and an enrichment's, and which links are
