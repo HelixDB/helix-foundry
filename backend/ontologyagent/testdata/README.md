@@ -17,3 +17,6 @@ written):
   a refusal with one `budget` finding and no cards;
 - revise-refused.json: an edit of an item Revise may not edit:
   EditNotAllowed.
+
+revise-refused-split.json is contract 4.40.0's refused partition (the L2
+contract's section 3.4): six `Validation` findings, each with its `boundary`.

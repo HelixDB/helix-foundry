@@ -169,7 +169,7 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	if len(raw) > 3<<20 {
 		return out, permanent("the revision result exceeds 3 MiB", nil)
 	}
-	result, err := ontologyagent.DecodeReviseResult(raw)
+	result, err := ontologyagent.DecodeReviseResult(raw, ontologyagent.ReviseEdits)
 	if err != nil {
 		return out, permanent("the ontology agent returned an invalid revision", err)
 	}

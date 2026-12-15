@@ -154,19 +154,77 @@ const (
 	ReviseBudget            ReviseFindingCode = "budget"
 )
 
-// ReviseFinding names an edited item, or nil for a whole-definition finding.
-type ReviseFinding struct {
-	Code    ReviseFindingCode `json:"code"`
-	ItemID  *string           `json:"item_id"`
-	Message string            `json:"message"`
+// ReviseBoundary is the boundary between subgraphs a finding breaks
+// (contract 4.40.0, schema/revise_result.json $defs/Boundary): the stable
+// code a reader acts on, where the finding's message is for a person.
+// Structural codes are about the declaration itself, crossings about an item
+// that reaches past its subgraph, and the plan's codes about a partition's
+// homes; BoundaryMore ends a list cut at 100.
+type ReviseBoundary string
+
+const (
+	BoundarySubgraphName               ReviseBoundary = "subgraph_name"
+	BoundaryTooManySubgraphs           ReviseBoundary = "too_many_subgraphs"
+	BoundarySubgraphDescriptionEmpty   ReviseBoundary = "subgraph_description_empty"
+	BoundarySubgraphDescriptionTooLong ReviseBoundary = "subgraph_description_too_long"
+	BoundaryUnknownUse                 ReviseBoundary = "unknown_use"
+	BoundaryUsesItself                 ReviseBoundary = "uses_itself"
+	BoundaryUsesCycle                  ReviseBoundary = "uses_cycle"
+	BoundaryExportNotType              ReviseBoundary = "export_not_type"
+	BoundaryExportElsewhere            ReviseBoundary = "export_elsewhere"
+	BoundaryUnknownSubgraph            ReviseBoundary = "unknown_subgraph"
+	BoundarySubgraphWithoutSubgraphs   ReviseBoundary = "subgraph_without_subgraphs"
+	BoundaryNoSubgraph                 ReviseBoundary = "no_subgraph"
+	BoundaryLinkUnbridged              ReviseBoundary = "link_unbridged"
+	BoundaryEndNotExported             ReviseBoundary = "end_not_exported"
+	BoundaryImpliesAcross              ReviseBoundary = "implies_across"
+	BoundaryRelationAcross             ReviseBoundary = "relation_across"
+	BoundaryChainStepHidden            ReviseBoundary = "chain_step_hidden"
+	BoundaryRuleReadsHidden            ReviseBoundary = "rule_reads_hidden"
+	BoundaryRuleReadsPrivate           ReviseBoundary = "rule_reads_private"
+	BoundaryRuleSharesPredicate        ReviseBoundary = "rule_shares_predicate"
+	BoundaryRuleForeignHead            ReviseBoundary = "rule_foreign_head"
+	BoundaryMappingSpansSubgraphs      ReviseBoundary = "mapping_spans_subgraphs"
+	BoundaryMappingCreatesForeign      ReviseBoundary = "mapping_creates_foreign"
+	BoundaryMappingResolvesHidden      ReviseBoundary = "mapping_resolves_hidden"
+	BoundaryRouteSpansSubgraphs        ReviseBoundary = "route_spans_subgraphs"
+	BoundaryRouteResolvesHidden        ReviseBoundary = "route_resolves_hidden"
+	BoundaryEnrichmentSpansSubgraphs   ReviseBoundary = "enrichment_spans_subgraphs"
+	BoundaryPlanUnknownItem            ReviseBoundary = "plan_unknown_item"
+	BoundaryPlanUnplaced               ReviseBoundary = "plan_unplaced"
+	BoundaryMore                       ReviseBoundary = "more"
+)
+
+// reviseBoundaries are the contract's boundary codes, in its order.
+var reviseBoundaries = []ReviseBoundary{
+	BoundarySubgraphName, BoundaryTooManySubgraphs, BoundarySubgraphDescriptionEmpty, BoundarySubgraphDescriptionTooLong,
+	BoundaryUnknownUse, BoundaryUsesItself, BoundaryUsesCycle, BoundaryExportNotType, BoundaryExportElsewhere,
+	BoundaryUnknownSubgraph, BoundarySubgraphWithoutSubgraphs, BoundaryNoSubgraph, BoundaryLinkUnbridged,
+	BoundaryEndNotExported, BoundaryImpliesAcross, BoundaryRelationAcross, BoundaryChainStepHidden,
+	BoundaryRuleReadsHidden, BoundaryRuleReadsPrivate, BoundaryRuleSharesPredicate, BoundaryRuleForeignHead,
+	BoundaryMappingSpansSubgraphs, BoundaryMappingCreatesForeign, BoundaryMappingResolvesHidden,
+	BoundaryRouteSpansSubgraphs, BoundaryRouteResolvesHidden, BoundaryEnrichmentSpansSubgraphs,
+	BoundaryPlanUnknownItem, BoundaryPlanUnplaced, BoundaryMore,
 }
 
-// UnmarshalJSON requires the schema's fields, including an explicit nullable item_id.
+// ReviseFinding names an edited item, or nil for a whole-definition finding.
+// Boundary is the subgraph boundary it breaks, nil for any other finding; it
+// is kept through a decode and an encode, so a stored report carries it.
+type ReviseFinding struct {
+	Code     ReviseFindingCode `json:"code"`
+	Boundary *ReviseBoundary   `json:"boundary,omitempty"`
+	ItemID   *string           `json:"item_id"`
+	Message  string            `json:"message"`
+}
+
+// UnmarshalJSON requires the schema's fields, including an explicit nullable
+// item_id, and refuses a boundary the contract doesn't list (null is none).
 func (f *ReviseFinding) UnmarshalJSON(raw []byte) error {
 	var fields struct {
-		Code    ReviseFindingCode `json:"code"`
-		ItemID  json.RawMessage   `json:"item_id"`
-		Message *string           `json:"message"`
+		Code     ReviseFindingCode `json:"code"`
+		Boundary *ReviseBoundary   `json:"boundary"`
+		ItemID   json.RawMessage   `json:"item_id"`
+		Message  *string           `json:"message"`
 	}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
@@ -180,11 +238,14 @@ func (f *ReviseFinding) UnmarshalJSON(raw []byte) error {
 	if fields.Message == nil || fields.ItemID == nil {
 		return fmt.Errorf("revise finding requires message and item_id")
 	}
+	if fields.Boundary != nil && !slices.Contains(reviseBoundaries, *fields.Boundary) {
+		return fmt.Errorf("unknown revise boundary %q", *fields.Boundary)
+	}
 	var id *string
 	if err := json.Unmarshal(fields.ItemID, &id); err != nil {
 		return err
 	}
-	*f = ReviseFinding{Code: fields.Code, ItemID: id, Message: *fields.Message}
+	*f = ReviseFinding{Code: fields.Code, Boundary: fields.Boundary, ItemID: id, Message: *fields.Message}
 	return nil
 }
 
@@ -219,18 +280,35 @@ type ReviseResult struct {
 	Rules      *RuleCounts       `json:"rules,omitempty"`
 }
 
-// DecodeReviseResult reads a Revise result (schema/revise_result.json),
-// refusing one the schema's union doesn't allow: exactly a revised result
-// carries a complete definition (its four fields, with draft_json an object
-// and questions_json an array) and rule counts with every rule and
-// constraint evaluated; a refused one carries neither key, not even as null.
+// ReviseKind is what a Revise request asked for, which decides what its
+// revised result must hold: edits are measured on every rule and constraint,
+// while a partition measures nothing and carries its parent's counts.
+type ReviseKind int
+
+const (
+	// ReviseEdits is a request of edits (contract revise_request's first arm).
+	ReviseEdits ReviseKind = iota + 1
+	// RevisePartition is a request of a partition into subgraphs (4.40.0).
+	RevisePartition
+)
+
+// DecodeReviseResult reads a Revise result (schema/revise_result.json) of a
+// request of kind, refusing one the schema's union doesn't allow: exactly a
+// revised result carries a complete definition (its four fields, with
+// draft_json an object and questions_json an array) and rule counts, with
+// every rule and constraint evaluated for edits and no more evaluated than
+// there are for a partition, whose counts are its parent's; a refused one
+// carries neither key, not even as null.
 // Findings and cards are always arrays; every finding has its code, its
 // nullable item_id and its message; every card its item, a known verdict and
 // an evidence object; a budget finding is a refusal's only finding, with no
 // cards. Unknown fields and trailing JSON are refused. Card evidence is kept
-// as the engine wrote it.
-func DecodeReviseResult(raw []byte) (ReviseResult, error) {
+// as the engine wrote it; a finding's boundary is one the contract lists.
+func DecodeReviseResult(raw []byte, kind ReviseKind) (ReviseResult, error) {
 	var result ReviseResult
+	if kind != ReviseEdits && kind != RevisePartition {
+		return result, fmt.Errorf("unknown revise kind %d", kind)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&result); err != nil {
@@ -266,7 +344,8 @@ func DecodeReviseResult(raw []byte) (ReviseResult, error) {
 			return result, fmt.Errorf("refused revision carries a definition or rules")
 		}
 	case ReviseRevised:
-		if result.Rules == nil || result.Rules.Evaluated != result.Rules.Count {
+		if result.Rules == nil || result.Rules.Evaluated > result.Rules.Count ||
+			(kind == ReviseEdits && result.Rules.Evaluated != result.Rules.Count) {
 			return result, fmt.Errorf("revised result requires valid rule counts")
 		}
 		var counts struct {

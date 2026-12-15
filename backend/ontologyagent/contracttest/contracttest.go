@@ -70,3 +70,37 @@ func Validate(t testing.TB, schema *jsonschema.Resolved, data []byte) error {
 	}
 	return schema.Validate(instance)
 }
+
+// Consts are the values a closed string definition of a vendored schema
+// allows, in its order: $defs/def of name, written as a oneOf of consts or
+// an enum.
+func Consts(t testing.TB, name, def string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(Dir(t), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Defs map[string]struct {
+			Enum  []string `json:"enum"`
+			OneOf []struct {
+				Const string `json:"const"`
+			} `json:"oneOf"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	d, ok := file.Defs[def]
+	if !ok {
+		t.Fatalf("%s has no $defs/%s", name, def)
+	}
+	values := d.Enum
+	for _, c := range d.OneOf {
+		values = append(values, c.Const)
+	}
+	if len(values) == 0 {
+		t.Fatalf("%s's $defs/%s lists no values", name, def)
+	}
+	return values
+}
