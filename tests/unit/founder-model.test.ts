@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { threadGroups } from "@/web/areas/ontology/ask-model";
 import {
   THREADS_POLL_MS,
   founderParams,
@@ -187,25 +186,6 @@ describe("Founder's threads in the sidebar", () => {
         slack: false,
       },
       { id: "t2", title: "Untitled", last: "", live: false, slack: false },
-    ]);
-  });
-
-  it("groups by recency as the Analyst's threads are, undated ones last", () => {
-    const now = new Date(2026, 10, 16, 15);
-    const threads = founderThreads([
-      { id: "a", updatedAt: new Date(2026, 10, 16, 9).toISOString() },
-      { id: "b", updatedAt: new Date(2026, 10, 10, 9).toISOString() },
-      { id: "c", updatedAt: new Date(2026, 9, 1, 9).toISOString() },
-      { id: "d" },
-    ]);
-    const groups = threadGroups(threads, now).map((g) => [
-      g.label,
-      g.threads.map((t) => t.id),
-    ]);
-    expect(groups).toEqual([
-      ["Today", ["a"]],
-      ["Previous 7 days", ["b"]],
-      ["Older", ["c", "d"]],
     ]);
   });
 });

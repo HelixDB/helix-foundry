@@ -1,5 +1,5 @@
 import "./ask.css";
-import { useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   Link,
   useLocation,
@@ -8,19 +8,32 @@ import {
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowRight,
+  ChevronRight,
   Columns2,
   ExternalLink,
+  Folder,
+  FolderMinus,
+  FolderPlus,
   Link as LinkIcon,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
   SquarePen,
   Trash2,
 } from "lucide-react";
+import type { FoundryAgentThreadGroup } from "../../../shared/wfe";
 import { FOUNDER } from "../../../shared/deployment";
 import {
-  ButtonLink,
   ConfirmDialog,
   ContextMenu,
+  DropdownMenu,
   MenuItem,
+  MenuLabel,
   MenuSeparator,
   SkeletonText,
   SourceLogo,
@@ -30,6 +43,7 @@ import {
   readStorage,
   useMedia,
   useNow,
+  useStoredState,
   writeStorage,
   type ContextMenuAt,
 } from "../../kit";
@@ -37,10 +51,15 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { WorkMark } from "../agent/dock";
 import { threadKey } from "../agent/model";
-import { agentQueries, deleteAgentThread } from "../agent/queries";
+import {
+  agentQueries,
+  changeThreads,
+  createThreadGroup,
+  deleteAgentThread,
+} from "../agent/queries";
 import { readAccess } from "../workspace/access-model";
 import { AskThreads } from "./ask-threads";
-import { askOntologyId, threadGroups, threadsOf } from "./ask-model";
+import { askOntologyId, threadsOf } from "./ask-model";
 import {
   SIDE_BY_SIDE,
   founderParams,
@@ -50,23 +69,42 @@ import {
   shortAgo,
   threadsPollMs,
   type FounderOpen,
+  type FounderThread,
 } from "./founder-model";
 import { withLoad } from "./model";
 import { ontologyQueries, questionQueries } from "./queries";
+import {
+  GROUPS_MAX,
+  GROUP_NAME_MAX,
+  groupNameProblem,
+  isSettled,
+  moveTo,
+  organizeThreads,
+  placeOf,
+  type ThreadChange,
+  type ThreadPlace,
+} from "./thread-organize";
 
 // Ask's threads in the shell's sidebar, under the sections (on a phone, in
-// its drawer). Where the build has Founder: New chat, Founder's threads by
-// recency (the dock's list: one list wherever Founder is asked; a grantee's
-// only those it made whose grants it still holds), one line each: its
-// title, a Slack mark for one started in Slack, and when it last changed,
-// or the Working mark while a turn of it is queued or running (the list is
-// read every 2s while one is, else every 15s). The thread in the page's
+// its drawer). Where the build has Founder: a "Threads" head whose + offers
+// New thread and New group, then Founder's threads (the dock's list: one
+// list wherever Founder is asked; a grantee's only those it made whose
+// grants it still holds) as the person keeps them (thread-organize.ts):
+// Pinned, each of their groups as a folder (closed ones remembered per
+// browser), the rest by recency, and Settled, closed until opened, which
+// also holds the open ontology's Analyst threads from before Founder (a
+// grantee’s own questions) under Earlier questions, each opened read only.
+// A row is one line: its title, a Slack mark for one started in Slack, and
+// when it last changed, or the Working mark while a turn of it is queued or
+// running (the list is read every 2s while one is, else every 15s, and
+// what has settled is worked out again every 30s). The thread in the page's
 // main pane is current, the one open to the side marked lighter. A row's
 // context menu (right-click, the ContextMenu key or Shift+F10) opens it,
-// opens it to the side (from 1100px), in a new browser tab, copies its link
-// or deletes it. Then the open ontology's Analyst threads from before
-// Founder (a grantee’s own questions), under Earlier questions, each opened
-// read only. Else, and where the WFE has Founder off, the Analyst's threads
+// opens it to the side (from 1100px), in a new browser tab, copies its
+// link, pins it, settles it, moves it to a group, or deletes it; a row
+// dragged onto Pinned, a group, the ungrouped or Settled goes there. Pins,
+// groups and settling show at once and are put back when the WFE refuses
+// them. Else, and where the WFE has Founder off, the Analyst's threads
 // (ask-threads.tsx). Rendered outside the ontology's scope: it reads the
 // ontology from the path, and its links keep the page's `?load=`.
 
@@ -81,6 +119,10 @@ export function AskSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
 /** A thread's row, as its context menu and delete confirmation name it. */
 type Row = { id: string; title: string };
+/** The group name being typed: a new group (to move a thread into), or a rename. */
+type Naming = { kind: "new"; move?: string } | { kind: "rename"; id: string };
+/** What a dragged row carries. */
+const DRAG_TYPE = "application/x-foundry-thread";
 
 export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws, notify } = useWorkspace(),
@@ -96,13 +138,59 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
     refetchInterval: (q) =>
       q.state.data === "off" ? false : threadsPollMs(q.state.data?.threads),
   });
+  const earlier = useEarlierQuestions(o);
   const [menu, setMenu] = useState<(Row & { at: ContextMenuAt }) | null>(null);
   const [deleting, setDeleting] = useState<Row | null>(null);
-  if (threads.data === "off") return <AskThreads onNavigate={onNavigate} />;
-  const list = threads.data?.threads;
+  const [naming, setNaming] = useState<Naming | null>(null);
+  // The row being dragged, and the place it is over.
+  const [dragging, setDragging] = useState<string | null>(null),
+    [over, setOver] = useState<string | null>(null);
+  // Closed groups (by id), and whether Settled is open, per browser.
+  const [closedRaw, setClosed] = useStoredState(
+      `foundry.founder.groups.closed:${ws}`,
+      "",
+    ),
+    [settledOpen, setSettledOpen] = useStoredState(
+      `foundry.founder.settled.open:${ws}`,
+      "",
+    );
+  const closed = new Set(closedRaw.split(" ").filter(Boolean));
+  const data = threads.data === "off" ? undefined : threads.data,
+    list = data?.threads,
+    groups = data?.groups || [],
+    autoSettle = data?.autoSettle;
   const view = founderView(params),
     open = view.kind === "chat" ? view.id : "",
     side = wide ? founderSide(params) : undefined;
+  // The folder holding the page's thread opens, once each time the URL
+  // changes (and once the list is read).
+  const openThread = list?.find((t) => t.id === open),
+    openPlace = openThread && placeOf(openThread, groups, autoSettle, now);
+  const holder =
+    view.kind === "analyst" || openPlace?.kind === "settled"
+      ? "settled"
+      : openPlace?.kind === "group"
+        ? openPlace.id
+        : "";
+  // Only when the URL or the list's arrival changes, not as it is kept.
+  useEffect(() => {
+    if (holder === "settled") setSettledOpen("open");
+    else if (holder)
+      setClosed((c) =>
+        c
+          .split(" ")
+          .filter((x) => x && x !== holder)
+          .join(" "),
+      );
+  }, [open, view.kind, !!list]);
+  if (threads.data === "off") return <AskThreads onNavigate={onNavigate} />;
+  const toggle = (key: string) =>
+    setClosed(
+      [...closed]
+        .filter((x) => x !== key)
+        .concat(closed.has(key) ? [] : [key])
+        .join(" "),
+    );
   // Off an ontology's page, /ask opens the last one opened and keeps the
   // query.
   const at = (q: URLSearchParams) =>
@@ -138,18 +226,117 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
     qc.removeQueries({ queryKey: [ws, "agent", "thread", id] });
     await qc.invalidateQueries({ queryKey: [ws, "agent", "threads"] });
   };
+  const change = (c: ThreadChange) =>
+    void changeThreads(qc, ws, c).catch((e: unknown) =>
+      notify((e as Error).message, true),
+    );
+  const patch = (id: string, p: Parameters<typeof moveTo>[1]) => {
+    const t = list?.find((x) => x.id === id);
+    const req = t && moveTo(t, p, groups, autoSettle, now);
+    if (req) change({ kind: "thread", id, patch: req });
+  };
+  // A new group's name, or a group's new one: checked as the WFE checks it,
+  // a thread waiting to go in moved once the group is made.
+  const name = async (n: Naming, value: string | null) => {
+    setNaming(null);
+    const current = n.kind === "rename" && groups.find((g) => g.id === n.id);
+    if (value === null || (current && current.name === value.trim())) return;
+    const problem = groupNameProblem(
+      value,
+      groups,
+      n.kind === "rename" ? n.id : undefined,
+    );
+    if (problem) return notify(problem, true);
+    if (n.kind === "rename")
+      return change({ kind: "renameGroup", id: n.id, name: value.trim() });
+    try {
+      const g = await createThreadGroup(qc, ws, value.trim());
+      if (n.move) patch(n.move, { kind: "group", id: g.id });
+    } catch (e) {
+      notify((e as Error).message, true);
+    }
+  };
+  const newGroup = (move?: string) =>
+    groups.length >= GROUPS_MAX
+      ? notify(
+          `You have ${GROUPS_MAX} groups, the most there can be: delete one first.`,
+          true,
+        )
+      : setNaming({ kind: "new", move });
+  // Where a row can be dropped: a place, said by its key while one is over.
+  const drop = (key: string, to: ThreadPlace, className?: string) => ({
+    className: cx(className, over === key && "is-over"),
+    onDragOver: (e: DragEvent) => {
+      if (!dragging) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      setOver(key);
+    },
+    onDragLeave: (e: DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+        setOver((x) => (x === key ? null : x));
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      const id = e.dataTransfer.getData(DRAG_TYPE) || dragging;
+      setDragging(null);
+      setOver(null);
+      if (id) patch(id, to);
+    },
+  });
+  const laid = list && organizeThreads(list, groups, autoSettle, now);
+  // While a row is dragged, the places it isn't in show even when empty,
+  // to drop it on.
+  const dragged = dragging && list?.find((t) => t.id === dragging),
+    from = dragged && placeOf(dragged, groups, autoSettle, now).kind;
+  const row = (t: FounderThread) => (
+    <ThreadRow
+      key={t.id}
+      t={t}
+      to={link({ chat: t.id })}
+      now={now}
+      open={t.id === open}
+      side={t.id === side}
+      onNavigate={onNavigate}
+      onMenu={(at) => setMenu({ id: t.id, title: t.title, at })}
+      onDrag={(e) => {
+        if (!e) return void (setDragging(null), setOver(null));
+        e.dataTransfer.setData(DRAG_TYPE, t.id);
+        e.dataTransfer.effectAllowed = "move";
+        // After the drag has started: changing the list as it starts (the
+        // empty places it may go) would end it.
+        setTimeout(() => setDragging(t.id));
+      }}
+    />
+  );
+  const menuThread = menu && list?.find((t) => t.id === menu.id);
+  const menuPlace = menuThread && placeOf(menuThread, groups, autoSettle, now);
+  const settledCount = (laid?.settled.length || 0) + earlier.threads.length;
   return (
     <div className="ak-panel">
-      <div className="ak-panel-head">
-        <ButtonLink
-          to={link({ new: true })}
-          icon={SquarePen}
-          className="ak-new"
-          aria-current={view.kind === "new" ? "page" : undefined}
-          onClick={onNavigate}
+      <div className="ak-threads-head">
+        <h2>Threads</h2>
+        <DropdownMenu
+          label="New…"
+          align="end"
+          triggerClassName="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+          trigger={
+            <span className="ak-threads-new" title="New thread or group">
+              <Plus size={15} aria-hidden />
+            </span>
+          }
         >
-          New chat
-        </ButtonLink>
+          <MenuItem
+            icon={SquarePen}
+            to={link({ new: true })}
+            onSelect={onNavigate}
+          >
+            New thread
+          </MenuItem>
+          <MenuItem icon={FolderPlus} onSelect={() => newGroup()}>
+            New group
+          </MenuItem>
+        </DropdownMenu>
       </div>
       <nav className="ak-threads" aria-label="Threads">
         {threads.isPending ? (
@@ -167,64 +354,114 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
               Retry
             </button>
           </p>
-        ) : !list?.length ? (
-          <p className="ak-threads-note">
-            Nothing asked yet. Your chats with Founder stay here.
-          </p>
         ) : (
-          threadGroups(founderThreads(list), new Date(now)).map((g) => (
-            <section key={g.label} className="ak-group">
-              <h2>{g.label}</h2>
-              <ul aria-label={g.label}>
-                {g.threads.map((t) => (
-                  <li key={t.id}>
-                    <Link
-                      to={link({ chat: t.id })}
-                      onClick={onNavigate}
-                      className={cx(
-                        "ak-thread",
-                        "ak-thread--line",
-                        t.id === open && "is-active",
-                        t.id === side && "is-side",
-                      )}
-                      aria-current={t.id === open ? "page" : undefined}
-                      title={t.title}
-                      {...contextMenuTrigger((at) =>
-                        setMenu({ id: t.id, title: t.title, at }),
-                      )}
-                    >
-                      <span className="ak-thread-title">{t.title}</span>
-                      {t.id === side && (
-                        <span className="hf-sr-only">, open to the side</span>
-                      )}
-                      {/* Started in Slack, through Helix Foundry's app. */}
-                      {t.slack && <SourceLogo source="slack" size={14} />}
-                      {t.live ? (
-                        <WorkMark label="Working" />
-                      ) : (
-                        <time
-                          className="ak-thread-when"
-                          dateTime={t.last}
-                          title={t.last ? formatDate(t.last) : undefined}
-                        >
-                          {shortAgo(t.last, now)}
-                        </time>
-                      )}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))
+          laid && (
+            <>
+              {!list?.length && !groups.length && naming?.kind !== "new" && (
+                <p className="ak-threads-note">
+                  Nothing asked yet. Your chats with Founder stay here.
+                </p>
+              )}
+              {(laid.pinned.length > 0 || (from && from !== "pinned")) && (
+                <section {...drop("pinned", { kind: "pinned" }, "ak-group")}>
+                  <h2>Pinned</h2>
+                  <ul aria-label="Pinned">
+                    {founderThreads(laid.pinned).map(row)}
+                  </ul>
+                  {!laid.pinned.length && (
+                    <p className="ak-threads-note">Drop here to pin.</p>
+                  )}
+                </section>
+              )}
+              {naming?.kind === "new" && (
+                <div className="ak-folder-head">
+                  <Folder size={14} aria-hidden className="ak-folder-icon" />
+                  <GroupName
+                    value=""
+                    label="New group"
+                    onDone={(v) => void name(naming, v)}
+                  />
+                </div>
+              )}
+              {laid.groups.map(({ group: g, threads: ts }) => (
+                <section
+                  key={g.id}
+                  {...drop(g.id, { kind: "group", id: g.id }, "ak-folder")}
+                >
+                  <GroupHead
+                    group={g}
+                    count={ts.length}
+                    open={!closed.has(g.id)}
+                    renaming={naming?.kind === "rename" && naming.id === g.id}
+                    onToggle={() => toggle(g.id)}
+                    onRename={() => setNaming({ kind: "rename", id: g.id })}
+                    onRenamed={(v) =>
+                      void name({ kind: "rename", id: g.id }, v)
+                    }
+                    onDelete={() => change({ kind: "deleteGroup", id: g.id })}
+                  />
+                  {!closed.has(g.id) && (
+                    <ul className="ak-folder-list" aria-label={g.name}>
+                      {founderThreads(ts).map(row)}
+                    </ul>
+                  )}
+                </section>
+              ))}
+              {(laid.ungrouped.length > 0 ||
+                (from && from !== "ungrouped")) && (
+                <section
+                  {...drop("ungrouped", { kind: "ungrouped" }, "ak-group")}
+                >
+                  <ul
+                    aria-label={
+                      laid.pinned.length || groups.length
+                        ? "Other threads"
+                        : "Threads"
+                    }
+                  >
+                    {founderThreads(laid.ungrouped).map(row)}
+                  </ul>
+                  {!laid.ungrouped.length && (
+                    <p className="ak-threads-note">
+                      Drop here to take it out of its group.
+                    </p>
+                  )}
+                </section>
+              )}
+            </>
+          )
         )}
-        {o && (
-          <AnalystThreads
-            key={o}
-            ontologyId={o}
-            open={view.kind === "analyst" ? view.id : ""}
-            now={now}
-            onNavigate={onNavigate}
-          />
+        {(settledCount > 0 ||
+          earlier.error ||
+          (from && from !== "settled" && !dragged.live)) && (
+          <section {...drop("settled", { kind: "settled" }, "ak-folder")}>
+            <div className="ak-folder-head">
+              <button
+                type="button"
+                className="ak-folder-toggle"
+                aria-expanded={settledOpen === "open"}
+                onClick={() => setSettledOpen(settledOpen ? "" : "open")}
+              >
+                <ChevronRight size={14} aria-hidden className="ak-chevron" />
+                <span className="ak-folder-name">Settled</span>
+                <span className="ak-folder-count">{settledCount}</span>
+              </button>
+            </div>
+            {settledOpen === "open" && laid && (
+              <ul className="ak-folder-list" aria-label="Settled threads">
+                {founderThreads(laid.settled).map(row)}
+              </ul>
+            )}
+            {settledOpen === "open" && o && (
+              <EarlierQuestions
+                ontologyId={o}
+                earlier={earlier}
+                open={view.kind === "analyst" ? view.id : ""}
+                now={now}
+                onNavigate={onNavigate}
+              />
+            )}
+          </section>
         )}
       </nav>
       {menu && (
@@ -256,6 +493,77 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
           <MenuItem icon={LinkIcon} onSelect={() => copy(menu.id)}>
             Copy link
           </MenuItem>
+          {menuThread && menuPlace && (
+            <>
+              <MenuSeparator />
+              {menuPlace.kind === "pinned" ? (
+                <MenuItem
+                  icon={PinOff}
+                  onSelect={() =>
+                    change({
+                      kind: "thread",
+                      id: menu.id,
+                      patch: { pinned: false },
+                    })
+                  }
+                >
+                  Unpin
+                </MenuItem>
+              ) : (
+                <MenuItem
+                  icon={Pin}
+                  onSelect={() => patch(menu.id, { kind: "pinned" })}
+                >
+                  Pin
+                </MenuItem>
+              )}
+              {isSettled(menuThread, autoSettle, now) ? (
+                <MenuItem
+                  icon={ArchiveRestore}
+                  onSelect={() =>
+                    change({
+                      kind: "thread",
+                      id: menu.id,
+                      patch: { settle: "FOUNDRY_THREAD_SETTLE_KEPT" },
+                    })
+                  }
+                >
+                  Unsettle
+                </MenuItem>
+              ) : (
+                <MenuItem
+                  icon={Archive}
+                  disabled={!!menuThread.live}
+                  onSelect={() => patch(menu.id, { kind: "settled" })}
+                >
+                  Settle
+                </MenuItem>
+              )}
+              <MenuSeparator />
+              <MenuLabel>Move to group</MenuLabel>
+              {groups.map((g) => (
+                <MenuItem
+                  key={g.id}
+                  checked={menuThread.groupId === g.id}
+                  onSelect={() => patch(menu.id, { kind: "group", id: g.id })}
+                >
+                  {g.name}
+                </MenuItem>
+              ))}
+              {menuThread.groupId &&
+                groups.some((g) => g.id === menuThread.groupId) && (
+                  <MenuItem
+                    icon={FolderMinus}
+                    onSelect={() => patch(menu.id, { kind: "ungrouped" })}
+                  >
+                    No group
+                  </MenuItem>
+                )}
+              <MenuItem icon={FolderPlus} onSelect={() => newGroup(menu.id)}>
+                New group…
+              </MenuItem>
+            </>
+          )}
           <MenuSeparator />
           <MenuItem
             icon={Trash2}
@@ -280,50 +588,247 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+/** One of Founder's threads in the sidebar: a link, dragged to move it. */
+function ThreadRow({
+  t,
+  to,
+  now,
+  open,
+  side,
+  onNavigate,
+  onMenu,
+  onDrag,
+}: {
+  t: FounderThread;
+  to: string;
+  now: number;
+  open: boolean;
+  side: boolean;
+  onNavigate?: () => void;
+  onMenu: (at: ContextMenuAt) => void;
+  // A drag starting (its event), or ending (null).
+  onDrag: (e: DragEvent | null) => void;
+}) {
+  return (
+    <li>
+      <Link
+        to={to}
+        onClick={onNavigate}
+        className={cx(
+          "ak-thread",
+          "ak-thread--line",
+          open && "is-active",
+          side && "is-side",
+        )}
+        aria-current={open ? "page" : undefined}
+        title={t.title}
+        draggable
+        onDragStart={onDrag}
+        onDragEnd={() => onDrag(null)}
+        {...contextMenuTrigger(onMenu)}
+      >
+        <span className="ak-thread-title">{t.title}</span>
+        {side && <span className="hf-sr-only">, open to the side</span>}
+        {/* Started in Slack, through Helix Foundry's app. */}
+        {t.slack && <SourceLogo source="slack" size={14} />}
+        {t.live ? (
+          <WorkMark label="Working" />
+        ) : (
+          <time
+            className="ak-thread-when"
+            dateTime={t.last}
+            title={t.last ? formatDate(t.last) : undefined}
+          >
+            {shortAgo(t.last, now)}
+          </time>
+        )}
+      </Link>
+    </li>
+  );
+}
+
+/** A group's folder row: open or close it, and its menu (Rename, Delete group). */
+function GroupHead({
+  group: g,
+  count,
+  open,
+  renaming,
+  onToggle,
+  onRename,
+  onRenamed,
+  onDelete,
+}: {
+  group: FoundryAgentThreadGroup;
+  count: number;
+  open: boolean;
+  renaming: boolean;
+  onToggle: () => void;
+  onRename: () => void;
+  onRenamed: (name: string | null) => void;
+  onDelete: () => void;
+}) {
+  const [menu, setMenu] = useState<ContextMenuAt | null>(null);
+  // Enter or Escape in the name gives the focus back to the row; leaving
+  // the field for elsewhere leaves it there.
+  const toggle = useRef<HTMLButtonElement>(null),
+    wasRenaming = useRef(renaming);
+  useEffect(() => {
+    if (
+      wasRenaming.current &&
+      !renaming &&
+      document.activeElement === document.body
+    )
+      toggle.current?.focus();
+    wasRenaming.current = renaming;
+  }, [renaming]);
+  if (renaming)
+    return (
+      <div className="ak-folder-head">
+        <Folder size={14} aria-hidden className="ak-folder-icon" />
+        <GroupName value={g.name} label={g.name} onDone={onRenamed} />
+      </div>
+    );
+  const items = (
+    <>
+      <MenuItem icon={Pencil} onSelect={onRename}>
+        Rename
+      </MenuItem>
+      <MenuItem icon={Trash2} danger onSelect={onDelete}>
+        Delete group
+      </MenuItem>
+    </>
+  );
+  return (
+    <div className="ak-folder-head">
+      <button
+        ref={toggle}
+        type="button"
+        className="ak-folder-toggle"
+        aria-expanded={open}
+        title={g.name}
+        onClick={onToggle}
+        {...contextMenuTrigger(setMenu)}
+      >
+        <ChevronRight size={14} aria-hidden className="ak-chevron" />
+        <span className="ak-folder-name">{g.name}</span>
+        <span className="ak-folder-count">{count}</span>
+      </button>
+      <DropdownMenu
+        label={`More actions for ${g.name}`}
+        align="end"
+        className="ak-folder-more"
+        triggerClassName="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+        trigger={<MoreHorizontal size={14} aria-hidden />}
+      >
+        {items}
+      </DropdownMenu>
+      {menu && (
+        <ContextMenu
+          label={`Group: ${g.name}`}
+          at={menu}
+          onClose={() => setMenu(null)}
+        >
+          {items}
+        </ContextMenu>
+      )}
+    </div>
+  );
+}
+
 /**
- * The ontology's Analyst threads from before Founder, read only: nothing
- * while they're read or when there are none, as they are history.
+ * A group's name being typed: Enter or leaving the field saves it (an empty
+ * one saves nothing), Escape cancels; null is cancelled.
  */
-function AnalystThreads({
+function GroupName({
+  value,
+  label,
+  onDone,
+}: {
+  value: string;
+  label: string;
+  onDone: (name: string | null) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  // Enter's or Escape's blur must not finish a second time.
+  const done = useRef(false);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(v?.trim() ? v : null);
+  };
+  return (
+    <input
+      className="ak-folder-input"
+      value={draft}
+      maxLength={GROUP_NAME_MAX}
+      autoFocus
+      aria-label={`Name for ${label}`}
+      placeholder="Group name"
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => finish(draft)}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        finish(e.key === "Enter" ? draft : null);
+      }}
+    />
+  );
+}
+
+/**
+ * The open ontology's Analyst threads from before Founder, read only:
+ * nothing while they're read or when there are none, as they are history.
+ */
+function useEarlierQuestions(o: string) {
+  const me = useWorkspace(),
+    { id: ws } = me;
+  const ontology = useQuery({
+    ...ontologyQueries.ontology(ws, o),
+    enabled: !!o,
+  }).data?.ontology;
+  const unread = !!ontology && readAccess(me, ontology) === "none";
+  const list = useQuery({
+    ...questionQueries.list(ws, o),
+    enabled: !!o && !!ontology && !unread,
+  });
+  return {
+    threads: o ? threadsOf(list.data?.questions || []) : [],
+    error: o && list.isError ? list.error : null,
+    refetch: () => void list.refetch(),
+  };
+}
+
+function EarlierQuestions({
   ontologyId: o,
+  earlier,
   open,
   now,
   onNavigate,
 }: {
   ontologyId: string;
+  earlier: ReturnType<typeof useEarlierQuestions>;
   open: string;
   now: number;
   onNavigate?: () => void;
 }) {
-  const me = useWorkspace(),
-    { id: ws } = me,
-    [params] = useSearchParams();
-  const ontology = useQuery(ontologyQueries.ontology(ws, o)).data?.ontology;
-  const unread = !!ontology && readAccess(me, ontology) === "none";
-  const list = useQuery({
-    ...questionQueries.list(ws, o),
-    enabled: !!ontology && !unread,
-  });
-  const threads = threadsOf(list.data?.questions || []);
-  if (list.isError)
+  const [params] = useSearchParams();
+  if (earlier.error)
     return (
       <p className="ak-threads-note" role="alert">
-        Couldn’t read the earlier questions: {list.error.message}{" "}
-        <button
-          type="button"
-          className="ak-retry"
-          onClick={() => void list.refetch()}
-        >
+        Couldn’t read the earlier questions: {earlier.error.message}{" "}
+        <button type="button" className="ak-retry" onClick={earlier.refetch}>
           Retry
         </button>
       </p>
     );
-  if (!threads.length) return null;
+  if (!earlier.threads.length) return null;
   return (
-    <section className="ak-group">
+    <div className="ak-group ak-folder-list">
       <h2>Earlier questions</h2>
       <ul aria-label="Earlier questions">
-        {threads.map((t) => {
+        {earlier.threads.map((t) => {
           const first = t.questions[0]!;
           return (
             <li key={t.id}>
@@ -358,6 +863,6 @@ function AnalystThreads({
           );
         })}
       </ul>
-    </section>
+    </div>
   );
 }

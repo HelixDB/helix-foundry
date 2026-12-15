@@ -5,22 +5,37 @@
    a slim bar, the conversation (the only part that scrolls) in one centred
    column, and the composer pinned under it. */
 
-/* Threads: New thread and the threads by recency. Only the threads scroll. */
+/* Threads: a "Threads" head with its +, then the threads (Founder's kept in
+   Pinned, groups and Settled). Only the threads scroll. */
 .ak-panel {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
 }
-.ak-panel-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+.ak-threads-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 14px 12px 8px;
+  padding: 10px 12px 2px 22px;
 }
-.ak-new {
-  justify-content: flex-start;
+.ak-threads-head h2 {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  line-height: 1.4;
+  font-family: var(--hf-font-mono);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+/* The + fills its button, so its tooltip shows anywhere on it. */
+.ak-threads-new {
+  display: grid;
+  place-items: center;
   width: 100%;
+  height: 100%;
 }
 .ak-threads {
   display: grid;
@@ -136,6 +151,113 @@
   background: var(--hf-info);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--hf-info) 20%, transparent);
   animation: hf-pulse 1.6s ease-in-out infinite;
+}
+/* A group (and Settled) as a folder: its row opens and closes it, with its
+   name and count, and its menu while hovered or focused; its threads sit
+   under it, indented. */
+.ak-folder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  min-width: 0;
+  border-radius: var(--hf-radius);
+}
+.ak-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  border-radius: var(--hf-radius);
+}
+.ak-folder-head:hover {
+  background: var(--hf-hover);
+}
+.ak-folder-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--hf-radius);
+  background: none;
+  color: var(--hf-text-2);
+  font: inherit;
+  font-size: var(--hf-text-base);
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+.ak-chevron {
+  flex: none;
+  color: var(--hf-muted);
+  transition: transform var(--hf-duration) var(--hf-ease);
+}
+.ak-folder-toggle[aria-expanded="true"] .ak-chevron {
+  transform: rotate(90deg);
+}
+.ak-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ak-folder-count {
+  flex: none;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ak-folder-more {
+  flex: none;
+  opacity: 0;
+}
+.ak-folder-head:hover .ak-folder-more,
+.ak-folder-head:focus-within .ak-folder-more,
+.ak-folder-more:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+.ak-folder-icon {
+  flex: none;
+  margin-left: 8px;
+  color: var(--hf-muted);
+}
+.ak-folder-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  margin: 3px 4px 3px 0;
+  padding: 0 6px;
+  border: 1px solid var(--hf-faint);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-raised);
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-base);
+}
+.ak-folder-input:focus,
+.ak-folder-input:focus-visible {
+  border-color: var(--hf-muted);
+  outline: 3px solid color-mix(in srgb, var(--hf-focus) 20%, transparent);
+  outline-offset: 0;
+}
+.ak-folder-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  margin: 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+/* Where a dragged thread would go. */
+.ak-group.is-over,
+.ak-folder.is-over {
+  background: var(--hf-accent-soft);
+  outline: 1px dashed var(--hf-accent-border);
+  outline-offset: 1px;
 }
 .ak-threads-note {
   margin: 0;

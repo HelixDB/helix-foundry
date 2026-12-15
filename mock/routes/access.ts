@@ -1181,6 +1181,13 @@ const RULES: Record<string, Rule> = {
   [`DELETE ${W}/agent/threads/{id}`]: "workspace",
   [`GET ${W}/agent/turns/{id}/events`]: "workspace",
   [`POST ${W}/agent/turns/{id}:cancel`]: "workspace",
+  // How it keeps its own threads: pins, groups, settle marks and the
+  // auto-settle setting are each person's, a grantee's too.
+  [`PATCH ${W}/agent/threads/{id}`]: "workspace",
+  [`POST ${W}/agent/thread-groups`]: "workspace",
+  [`PATCH ${W}/agent/thread-groups/{id}`]: "workspace",
+  [`DELETE ${W}/agent/thread-groups/{id}`]: "workspace",
+  [`PUT ${W}/agent/thread-settings`]: "workspace",
   // Slack: a grantee sees the install and links (and unlinks) its own Slack
   // account; its Slack turns are then read-only Founder, as here.
   // How the workspace's answers read: a grantee reads them, and its

@@ -3833,6 +3833,46 @@ export type FoundryAgentThread = {
   live?: boolean;
   // Where it was started: its first turn's surface.
   surface?: FoundryAgentSurface;
+  // Its person pinned it (when): pinned threads list first, newest pin
+  // first, and never settle.
+  pinnedAt?: string | null;
+  // The person's group it is in (FoundryAgentThreadGroup.id); unset: none.
+  groupId?: string;
+  // How its person last marked it: SETTLED, or KEPT once taken back out of
+  // Settled (unset: never marked). Whether it reads settled is the site's
+  // to work out from this, updatedAt and the auto-settle setting.
+  settleMark?: "FOUNDRY_THREAD_SETTLE_SETTLED" | "FOUNDRY_THREAD_SETTLE_KEPT";
+  settleMarkedAt?: string | null;
+};
+
+/**
+ * v1FoundryThreadSettle: a settle mark to set. SETTLED: settled until the
+ * thread changes after it; KEPT: out of Settled, its idle clock starting
+ * again; UNSPECIFIED clears the mark.
+ */
+export type FoundryThreadSettle =
+  | "FOUNDRY_THREAD_SETTLE_UNSPECIFIED"
+  | "FOUNDRY_THREAD_SETTLE_SETTLED"
+  | "FOUNDRY_THREAD_SETTLE_KEPT";
+
+/**
+ * v1FoundryThreadAutoSettle: how long a thread that isn't working stays
+ * unchanged before it reads settled, per user and workspace. UNSPECIFIED
+ * (never set) is a day.
+ */
+export type FoundryThreadAutoSettle =
+  | "FOUNDRY_THREAD_AUTO_SETTLE_UNSPECIFIED"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_OFF"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_HOUR"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_DAY"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_THREE_DAYS"
+  | "FOUNDRY_THREAD_AUTO_SETTLE_WEEK";
+
+/** v1FoundryAgentThreadGroup: a person's named group of their threads. */
+export type FoundryAgentThreadGroup = {
+  id: string;
+  name: string;
+  createdAt?: string | null;
 };
 
 /** v1FoundryAgentTurn */
@@ -4360,11 +4400,44 @@ export type AgentTurnResponse = {
   turn: FoundryAgentTurn;
   thread: FoundryAgentThread;
 };
-/** GET .../agent/threads: the caller's, newest first, 50 a page. */
+/**
+ * GET .../agent/threads: the caller's, newest first, 50 a page, with their
+ * groups (in the order made) and auto-settle setting.
+ */
 export type ListAgentThreadsResponse = {
   threads?: FoundryAgentThread[];
   nextPageToken?: string;
+  groups?: FoundryAgentThreadGroup[];
+  autoSettle?: FoundryThreadAutoSettle;
 };
+/**
+ * PATCH .../agent/threads/{id}: what a field names changes, what is left out
+ * stays. Pinning clears a SETTLED mark; groupId "" takes it out of its
+ * group, and any other must be one of the caller's (else
+ * INVALID_ARGUMENT). It isn't activity: updatedAt stays.
+ */
+export type UpdateAgentThreadRequest = {
+  pinned?: boolean;
+  groupId?: string;
+  settle?: FoundryThreadSettle;
+};
+/** PATCH .../agent/threads/{id} */
+export type AgentThreadUpdateResponse = { thread: FoundryAgentThread };
+/**
+ * POST .../agent/thread-groups (the same clientToken, the same group) and
+ * PATCH .../agent/thread-groups/{id} ({name}): a name is trimmed, 1 to 80
+ * characters and unique among the caller's groups whatever its case
+ * (ALREADY_EXISTS); at most 50 groups (FAILED_PRECONDITION). DELETE
+ * .../agent/thread-groups/{id} leaves its threads in no group.
+ */
+export type CreateAgentThreadGroupRequest = {
+  name: string;
+  clientToken: string;
+};
+export type UpdateAgentThreadGroupRequest = { name: string };
+export type AgentThreadGroupResponse = { group: FoundryAgentThreadGroup };
+/** PUT .../agent/thread-settings, and its answer. */
+export type AgentThreadSettings = { autoSettle: FoundryThreadAutoSettle };
 /** GET .../agent/threads/{id}: its newest 100 turns, oldest first, and every action prepared in it. */
 export type AgentThreadResponse = {
   thread: FoundryAgentThread;

@@ -516,6 +516,33 @@ export const papiRoutes = [
     method: "DELETE",
     path: "/v1/workspaces/{workspaceId}/foundry/agent/threads/{id}",
   },
+  // How a person keeps their threads: pinned, in their groups, settled,
+  // and when an idle one settles on its own.
+  {
+    area: "agent",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/threads/{id}",
+  },
+  {
+    area: "agent",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/thread-groups",
+  },
+  {
+    area: "agent",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/thread-groups/{id}",
+  },
+  {
+    area: "agent",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/thread-groups/{id}",
+  },
+  {
+    area: "agent",
+    method: "PUT",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/thread-settings",
+  },
   {
     area: "agent",
     method: "GET",

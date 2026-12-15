@@ -1,28 +1,21 @@
 import "./ask.css";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { SquarePen } from "lucide-react";
-import {
-  ButtonLink,
-  SkeletonText,
-  cx,
-  formatRelative,
-  useMedia,
-  useNow,
-} from "../../kit";
+import { Plus } from "lucide-react";
+import { SkeletonText, cx, formatRelative, useMedia, useNow } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
-import { askOntologyId, askView, threadGroups, threadsOf } from "./ask-model";
+import { askOntologyId, askView, threadsOf } from "./ask-model";
 import { withLoad } from "./model";
 import { readAccess } from "../workspace/access-model";
 import { ontologyQueries, questionQueries } from "./queries";
 
 // Ask's threads, in the shell's sidebar under the sections (and, on a narrow
-// screen, as the Ask page itself until a thread is chosen): New thread and
-// the threads grouped by recency as chat apps list them. The shell renders it
-// outside the ontology's scope, so it reads the ontology from the path and
-// the threads from the questions list the page shares; its links keep the
-// page's `?load=`.
+// screen, as the Ask page itself until a thread is chosen): a "Threads" head
+// whose + is New thread, and the threads by recency, newest first. The
+// shell renders it outside the ontology's scope, so it reads the ontology
+// from the path and the threads from the questions list the page shares;
+// its links keep the page's `?load=`.
 
 export function AskThreads({ onNavigate }: { onNavigate?: () => void }) {
   const o = askOntologyId(useLocation().pathname);
@@ -69,16 +62,18 @@ function Threads({
     withLoad(paths.ask(o, to), params.get("load"));
   return (
     <div className="ak-panel">
-      <div className="ak-panel-head">
-        <ButtonLink
+      <div className="ak-threads-head">
+        <h2>Threads</h2>
+        <Link
           to={link({ new: true })}
-          icon={SquarePen}
-          className="ak-new"
+          className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+          aria-label="New thread"
+          title="New thread"
           aria-current={fresh ? "page" : undefined}
           onClick={onNavigate}
         >
-          New thread
-        </ButtonLink>
+          <Plus size={15} aria-hidden />
+        </Link>
       </div>
       <nav className="ak-threads" aria-label="Threads">
         {unread ? (
@@ -114,43 +109,38 @@ function Threads({
             Nothing asked yet. Questions and their answers stay here.
           </p>
         ) : (
-          threadGroups(threads, new Date(now)).map((g) => (
-            <section key={g.label} className="ak-group">
-              <h2>{g.label}</h2>
-              <ul aria-label={g.label}>
-                {g.threads.map((t) => {
-                  const first = t.questions[0]!,
-                    n = t.questions.length;
-                  return (
-                    <li key={t.id}>
-                      <Link
-                        to={link({ thread: t.id })}
-                        onClick={onNavigate}
-                        className={cx(
-                          "ak-thread",
-                          t.id === thread && "is-active",
+          <section className="ak-group">
+            <ul aria-label="Threads">
+              {threads.map((t) => {
+                const first = t.questions[0]!,
+                  n = t.questions.length;
+                return (
+                  <li key={t.id}>
+                    <Link
+                      to={link({ thread: t.id })}
+                      onClick={onNavigate}
+                      className={cx(
+                        "ak-thread",
+                        t.id === thread && "is-active",
+                      )}
+                      aria-current={t.id === thread ? "page" : undefined}
+                      title={first.question}
+                    >
+                      <span className="ak-thread-title">{first.question}</span>
+                      <small>
+                        {t.live && (
+                          <span className="ak-thread-dot" aria-hidden />
                         )}
-                        aria-current={t.id === thread ? "page" : undefined}
-                        title={first.question}
-                      >
-                        <span className="ak-thread-title">
-                          {first.question}
-                        </span>
-                        <small>
-                          {t.live && (
-                            <span className="ak-thread-dot" aria-hidden />
-                          )}
-                          {t.live
-                            ? "Answering…"
-                            : `${n > 1 ? `${n} questions · ` : ""}${formatRelative(t.last, now)}`}
-                        </small>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))
+                        {t.live
+                          ? "Answering…"
+                          : `${n > 1 ? `${n} questions · ` : ""}${formatRelative(t.last, now)}`}
+                      </small>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         )}
       </nav>
     </div>
