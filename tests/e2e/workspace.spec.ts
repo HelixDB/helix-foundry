@@ -218,7 +218,7 @@ test("lists members and invites people by email", async ({ page }) => {
   await dialog.getByLabel("Email").fill("grace@example.com");
   await dialog.getByRole("button", { name: "Send invitation" }).click();
   await expect(dialog.getByRole("alert")).toContainText(
-    "a pending invitation already exists",
+    "A pending invitation already exists for grace@example.com.",
   );
   await dialog.getByLabel("Email").fill("alan@example.com");
   await dialog.getByRole("button", { name: "Send invitation" }).click();
