@@ -1,98 +1,134 @@
-// Getting into production: the two steps from a workspace trying Foundry to
-// its own app or agent querying an ontology, which the Analyst's card shows
-// (./production.tsx). This browser remembers them per workspace.
+// Getting started: the two steps from a workspace trying Foundry on the
+// sample to asking about its own data, which the Analyst's card shows
+// (./production.tsx) above its next steps. Both are read from the workspace;
+// this browser remembers only whether the card was minimised.
 
-export const PRODUCTION_STEPS = [
-  { id: "ontology", title: "Create an ontology" },
-  { id: "query", title: "Query it through the Helix MCP" },
+export const GETTING_STARTED_STEPS = [
+  { id: "load", title: "Load your own data" },
+  { id: "ask", title: "Ask it a question" },
 ] as const;
 
-export type ProductionStepId = (typeof PRODUCTION_STEPS)[number]["id"];
+export type GettingStartedStepId = (typeof GETTING_STARTED_STEPS)[number]["id"];
 
-/** What this browser remembers of a workspace's steps. */
-export type ProductionState = {
-  // The prompt was copied: the query step is done.
-  copied: boolean;
-  // The card was minimised.
+/** What this browser remembers of a workspace's card. */
+export type GettingStartedState = {
   minimised: boolean;
 };
 
-export const productionKey = (workspace: string) =>
-  `foundry.production.v1:${workspace}`;
+export const gettingStartedKey = (workspace: string) =>
+  `foundry.getting-started.v1:${workspace}`;
 
 /**
- * What localStorage holds, as state: anything but `true` in a field, or
- * anything but JSON, reads as not set.
+ * What localStorage holds, as state: anything but `true`, or anything but
+ * JSON, reads as not set.
  *
  * @example
- * parseProductionState('{"copied":true}').copied; // true
- * parseProductionState("not json").copied; // false
+ * parseGettingStartedState('{"minimised":true}').minimised; // true
+ * parseGettingStartedState("not json").minimised; // false
  */
-export function parseProductionState(raw: string): ProductionState {
+export function parseGettingStartedState(raw: string): GettingStartedState {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
     // Nothing kept.
   }
-  const kept = (value ?? {}) as Partial<Record<keyof ProductionState, unknown>>;
-  return {
-    copied: kept.copied === true,
-    minimised: kept.minimised === true,
-  };
+  const kept = (value ?? {}) as { minimised?: unknown };
+  return { minimised: kept.minimised === true };
 }
 
+/** What the steps read of an ontology list's row. */
+type Ontology = {
+  id: string;
+  currentLoad?: { id: string } | null;
+  lastLoad?: { status?: string } | null;
+};
+
 /**
- * Whether the workspace has an ontology other than the sample, `sample` being
+ * The workspace's ontologies other than the sample, `sample` being
  * useSampleOntology's: undefined until that can be told, while the list or
  * the sample is being read.
  *
  * @example
- * hasOwnOntology([{ id: "o1" }], { id: "o1" }); // false
- * hasOwnOntology([{ id: "o1" }], null); // true
- * hasOwnOntology([{ id: "o1" }], undefined); // undefined
+ * ownOntologies([{ id: "o1" }], { id: "o1" }); // []
+ * ownOntologies([{ id: "o1" }], null); // [{ id: "o1" }]
+ * ownOntologies([{ id: "o1" }], undefined); // undefined
  */
-export const hasOwnOntology = (
-  ontologies: readonly { id: string }[] | undefined,
+export const ownOntologies = <T extends { id: string }>(
+  ontologies: readonly T[] | undefined,
   sample: { id: string } | null | undefined,
-): boolean | undefined =>
+): readonly T[] | undefined =>
   ontologies && sample !== undefined
-    ? ontologies.some((o) => o.id !== sample?.id)
+    ? ontologies.filter((o) => o.id !== sample?.id)
     : undefined;
 
-export type ProductionStepState = "done" | "current" | "upcoming";
+export type GettingStartedStepState = "done" | "current" | "upcoming";
 
-export type ProductionProgress = {
+export type GettingStarted = {
   steps: readonly {
-    id: ProductionStepId;
+    id: GettingStartedStepId;
     title: string;
-    state: ProductionStepState;
+    state: GettingStartedStepState;
   }[];
   done: number;
   // The first step not done; null once both are.
-  current: ProductionStepId | null;
+  current: GettingStartedStepId | null;
+  // The first step's action while it isn't done: the new-ontology wizard
+  // with no own ontology, else Load data on one (the open one when it is
+  // the workspace's own), or its page while its first load runs.
+  load:
+    | { kind: "create" }
+    | { kind: "load" | "loading"; ontologyId: string }
+    | null;
+  // The ontology the second step asks: the open one when it is own and
+  // loaded, else the first own one loaded; null while none is.
+  ask: string | null;
 };
 
 /**
- * Where the steps are, in order: the query waits for an ontology, so a prompt
- * copied with none yet doesn't count.
+ * Where the steps are, in order. Loading is done once an own ontology has a
+ * current load (one finished writing); asking waits for that, so a question
+ * asked before (`asked`: of an own ontology, or a Founder thread) doesn't
+ * count until then.
+ *
+ * @example
+ * gettingStarted([], "s", false).load; // { kind: "create" }
+ * gettingStarted([{ id: "o" }], "s", false).load; // { kind: "load", ontologyId: "o" }
+ * gettingStarted([{ id: "o", lastLoad: { status: "running" } }], "s", false).load; // { kind: "loading", ontologyId: "o" }
+ * gettingStarted([{ id: "o", currentLoad: { id: "l" } }], "s", false).ask; // "o"
  */
-export function productionProgress(
-  ownOntology: boolean,
-  copied: boolean,
-): ProductionProgress {
-  const done: Record<ProductionStepId, boolean> = {
-    ontology: ownOntology,
-    query: ownOntology && copied,
+export function gettingStarted(
+  own: readonly Ontology[],
+  open: string,
+  asked: boolean,
+): GettingStarted {
+  const loaded = own.filter((o) => o.currentLoad?.id),
+    target = own.find((o) => o.id === open) ?? own[0];
+  const done: Record<GettingStartedStepId, boolean> = {
+    load: loaded.length > 0,
+    ask: loaded.length > 0 && asked,
   };
-  const current = PRODUCTION_STEPS.find((s) => !done[s.id])?.id ?? null;
+  const current = GETTING_STARTED_STEPS.find((s) => !done[s.id])?.id ?? null;
   return {
-    steps: PRODUCTION_STEPS.map((s) => ({
+    steps: GETTING_STARTED_STEPS.map((s) => ({
       ...s,
       state: done[s.id] ? "done" : s.id === current ? "current" : "upcoming",
     })),
-    done: PRODUCTION_STEPS.filter((s) => done[s.id]).length,
+    done: GETTING_STARTED_STEPS.filter((s) => done[s.id]).length,
     current,
+    load: done.load
+      ? null
+      : target
+        ? {
+            kind:
+              target.lastLoad?.status === "queued" ||
+              target.lastLoad?.status === "running"
+                ? "loading"
+                : "load",
+            ontologyId: target.id,
+          }
+        : { kind: "create" },
+    ask: (loaded.find((o) => o.id === open) ?? loaded[0])?.id ?? null,
   };
 }
 

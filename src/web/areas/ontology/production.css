@@ -1,4 +1,4 @@
-/* Getting into production's card on the Analyst (./production.tsx). */
+/* Getting started's card on the Analyst (./production.tsx). */
 
 /* The card's room, between the Analyst's bar and its conversation: the
    page's width to measure, over the conversation for what floats. */
@@ -53,11 +53,16 @@
 .pd-card.is-minimised .pd-card-chevron {
   transform: rotate(-90deg);
 }
+.pd-body {
+  display: grid;
+  gap: var(--hf-space-15);
+  padding: var(--hf-space-05) var(--hf-space-3) var(--hf-space-15);
+}
 .pd-steps {
   display: grid;
   gap: var(--hf-space-15);
   margin: 0;
-  padding: var(--hf-space-05) var(--hf-space-3) var(--hf-space-15);
+  padding: 0;
   list-style: none;
 }
 .pd-step {
@@ -109,6 +114,22 @@
   font-size: var(--hf-text-sm);
   line-height: 1.4;
 }
+.pd-next {
+  display: grid;
+  gap: 6px;
+  padding-top: var(--hf-space-15);
+  border-top: 1px solid var(--hf-border);
+}
+.pd-next-title {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-weight: 500;
+}
+.pd-next-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-1);
+}
 .pd-card-icon {
   flex: none;
   color: var(--hf-muted);
@@ -130,7 +151,7 @@
     box-shadow: var(--hf-shadow-2);
   }
   .pd-card-head,
-  .pd-steps {
+  .pd-body {
     padding-right: var(--hf-space-15);
     padding-left: var(--hf-space-15);
   }
@@ -162,7 +183,7 @@
 
 @media (max-width: 800px) {
   .pd-card-head,
-  .pd-steps {
+  .pd-body {
     padding-right: var(--hf-space-2);
     padding-left: var(--hf-space-2);
   }

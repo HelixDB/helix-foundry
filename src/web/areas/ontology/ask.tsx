@@ -381,7 +381,7 @@ function AsOfPicker({
  * The conversation's slim bar: on a narrow screen, where the threads are a
  * page of their own, the way back; the thread's title, and a tag after it
  * (Founder's page marks an Analyst thread so); and the Ontology and Load
- * pickers. Getting into production's card hangs under it (a local install
+ * pickers. Getting started's card hangs under it (a local install
  * has no Helix MCP, so no card). Founder's page has it too.
  */
 export function ChatBar({
