@@ -31,7 +31,8 @@ import (
 const maxConnectorNameLength = 120
 
 // ListConnectorKinds lists the kinds a workspace can connect, each with the
-// lowest plan that includes it, whether the caller can connect it by
+// lowest plan that includes it (a kind no plan of this deployment includes
+// is left out: no upgrade would unlock it), whether the caller can connect it by
 // signing in (ProviderAccounts.Kinds; never where there is no broker), and
 // what a customer sets up for it: an S3 role's trust, or, where signed-in
 // GitHub connectors read through Helix Foundry's GitHub App, its install
@@ -50,11 +51,12 @@ func (s *Service) ListConnectorKinds(ctx context.Context, req *foundryv1.ListCon
 	install := s.connectorsConfig().GitHubAppInstallURL
 	resp := &foundryv1.ListConnectorKindsResponse{}
 	for _, k := range catalog.Kinds() {
-		kind := &foundryv1.ConnectorKind{Kind: k.Name(), DisplayName: k.DisplayName(), Available: plan.Includes(k.Name()),
-			SignIn: slices.Contains(signIn, k.Name())}
-		if lowest := plans.LowestWith(k.Name()); lowest != nil {
-			kind.PlanCode, kind.RequiresPro = lowest.Code, lowest != plans.Free()
+		lowest := plans.LowestWith(k.Name())
+		if lowest == nil {
+			continue
 		}
+		kind := &foundryv1.ConnectorKind{Kind: k.Name(), DisplayName: k.DisplayName(), Available: plan.Includes(k.Name()),
+			SignIn: slices.Contains(signIn, k.Name()), PlanCode: lowest.Code, RequiresPro: lowest != plans.Free()}
 		if rs, ok := k.(connector.RoleSetup); ok {
 			if principal, externalID, on := rs.Setup(req.GetWorkspaceId()); on {
 				kind.Setup = &foundryv1.ConnectorKind_S3{S3: &foundryv1.S3ConnectorSetup{PrincipalArn: principal, ExternalId: externalID}}

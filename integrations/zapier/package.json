@@ -1,6 +1,6 @@
 {
   "name": "helix-foundry-zapier",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Helix Foundry's Zapier integration: ask an ontology questions, send data to API sources, and start Zaps from answers, documents and loads.",
   "license": "Apache-2.0",
   "private": true,

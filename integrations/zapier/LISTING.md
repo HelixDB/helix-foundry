@@ -30,7 +30,7 @@ With Zapier you can:
 
 Connecting: a workspace owner or admin signs in to Helix, picks the workspace, approves the permissions and chooses which sources Zapier may read and write (everything by default). They can disconnect Zapier in Foundry under Settings › Connected apps.
 
-Before sending data, make an API source in Foundry: Data › Add data › From your agent.
+Before sending data, make an API source in Foundry: Connectors › New connector › API source.
 
 ## Reviewer test account
 

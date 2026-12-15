@@ -42,7 +42,7 @@ pnpm validate   # zapier validate --without-style: the app definition, offline
 1. Helix registers the partner app with every scope and Zapier's redirect URI:
    `helixadm partner-app create --name Zapier --redirect-uri https://zapier.com/dashboard/auth/oauth/return/App<ID>CLIAPI/ --scope foundry.read --scope foundry.ask --scope foundry.write` (the `<ID>` is the Zapier app's, from step 2; `zapier describe` prints the exact redirect URI).
 2. From this directory, signed in to Zapier with a helix-db.com account: `zapier login`, then `zapier register "Helix Foundry"` (writes `.zapierapprc`; commit it).
-3. `zapier env:set 1.0.0 CLIENT_ID=… CLIENT_SECRET=… FOUNDRY_API_URL=…` (`FOUNDRY_API_URL` only for dev).
+3. `zapier env:set <version> CLIENT_ID=… CLIENT_SECRET=… FOUNDRY_API_URL=…` (`FOUNDRY_API_URL` only for dev).
 4. `zapier push` (builds with pnpm), then test each trigger, action and search in the Zap editor.
 5. Bump `version` in `package.json` for each release; `zapier promote <version>` once it is reviewed.
 
