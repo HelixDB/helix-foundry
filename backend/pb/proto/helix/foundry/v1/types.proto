@@ -3919,6 +3919,49 @@ message FoundryAgentThread {
   FoundryAgentSurface surface = 6;
   // A turn of it is queued or running; held turns don't count.
   bool live = 7;
+  // When its person pinned it; unset: not pinned. Pinned threads never
+  // read settled.
+  google.protobuf.Timestamp pinned_at = 8;
+  // The person's group it is in (FoundryAgentThreadGroup.id); empty: none.
+  string group_id = 9;
+  // How its person last marked it: SETTLED, or KEPT once taken back out of
+  // Settled; UNSPECIFIED: never marked, or the mark taken off.
+  FoundryThreadSettle settle_mark = 10;
+  // When settle_mark was set; unset without one.
+  google.protobuf.Timestamp settle_marked_at = 11;
+}
+
+// FoundryThreadSettle is a settle mark a person sets on their thread.
+enum FoundryThreadSettle {
+  // No mark: as a value to set, it takes the mark off.
+  FOUNDRY_THREAD_SETTLE_UNSPECIFIED = 0;
+  // Settled by hand, until the thread changes after it.
+  FOUNDRY_THREAD_SETTLE_SETTLED = 1;
+  // Taken back out of Settled by hand: its idle clock starts again.
+  FOUNDRY_THREAD_SETTLE_KEPT = 2;
+}
+
+// FoundryThreadAutoSettle is how long a person's thread that isn't working
+// stays unchanged before it reads settled, per person and workspace.
+enum FoundryThreadAutoSettle {
+  // Never chosen: a day. Never stored.
+  FOUNDRY_THREAD_AUTO_SETTLE_UNSPECIFIED = 0;
+  // Threads settle only by hand.
+  FOUNDRY_THREAD_AUTO_SETTLE_OFF = 1;
+  FOUNDRY_THREAD_AUTO_SETTLE_HOUR = 2;
+  FOUNDRY_THREAD_AUTO_SETTLE_DAY = 3;
+  FOUNDRY_THREAD_AUTO_SETTLE_THREE_DAYS = 4;
+  FOUNDRY_THREAD_AUTO_SETTLE_WEEK = 5;
+}
+
+// FoundryAgentThreadGroup is a person's named group of their threads in a
+// workspace.
+message FoundryAgentThreadGroup {
+  string id = 1;
+  // Trimmed, 1 to 80 characters, unique among the person's groups whatever
+  // its case.
+  string name = 2;
+  google.protobuf.Timestamp created_at = 3;
 }
 
 // FoundryAgentRuntime is where a local install's Assistant runs a

@@ -2056,6 +2056,36 @@ func (u Unimplemented) MarkFoundryAgentThreadSlackSearched(context.Context, stri
 	return nil
 }
 
+func (u Unimplemented) GetFoundryAgentThreadKeeping(context.Context, string, string) (model.FoundryAgentThreadKeeping, error) {
+	u.unimplemented("GetFoundryAgentThreadKeeping")
+	return model.FoundryAgentThreadKeeping{}, nil
+}
+
+func (u Unimplemented) UpdateFoundryAgentThread(context.Context, string, string, string, model.FoundryAgentThreadChange) (*model.FoundryAgentThread, error) {
+	u.unimplemented("UpdateFoundryAgentThread")
+	return nil, nil
+}
+
+func (u Unimplemented) CreateFoundryAgentThreadGroup(context.Context, *model.FoundryAgentThreadGroup, int) (*model.FoundryAgentThreadGroup, error) {
+	u.unimplemented("CreateFoundryAgentThreadGroup")
+	return nil, nil
+}
+
+func (u Unimplemented) RenameFoundryAgentThreadGroup(context.Context, string, string, string, string) (*model.FoundryAgentThreadGroup, error) {
+	u.unimplemented("RenameFoundryAgentThreadGroup")
+	return nil, nil
+}
+
+func (u Unimplemented) DeleteFoundryAgentThreadGroup(context.Context, string, string, string) error {
+	u.unimplemented("DeleteFoundryAgentThreadGroup")
+	return nil
+}
+
+func (u Unimplemented) SetFoundryAgentThreadAutoSettle(context.Context, string, string, model.FoundryThreadAutoSettle) error {
+	u.unimplemented("SetFoundryAgentThreadAutoSettle")
+	return nil
+}
+
 func (u Unimplemented) CreateFoundrySlackLinkToken(context.Context, string, string, string, time.Duration) error {
 	u.unimplemented("CreateFoundrySlackLinkToken")
 	return nil

@@ -312,6 +312,8 @@ type ReadStore interface {
 	GetFoundryAgentAction(ctx context.Context, workspaceID, id string) (*model.FoundryAgentAction, error)
 	GetFoundryAgentActionByPayload(ctx context.Context, turnID, payloadHash string) (*model.FoundryAgentAction, error)
 	ListFoundryAgentActions(ctx context.Context, threadID string) ([]*model.FoundryAgentAction, error)
+	// How a person keeps their threads: groups and auto-settle (foundry_agent_organize.go)
+	GetFoundryAgentThreadKeeping(ctx context.Context, workspaceID, userID string) (model.FoundryAgentThreadKeeping, error)
 
 	// Helix Foundry for Slack: installs, links, threads and replies (foundry_slack.go)
 	GetFoundrySlackInstall(ctx context.Context, workspaceID string) (*model.SlackInstall, error)
@@ -662,6 +664,13 @@ type Store interface {
 	DeleteFoundryAgentThread(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) error
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
 	MarkFoundryAgentThreadSlackSearched(ctx context.Context, workspaceID, id string) error
+	// How a person keeps their threads: pins, groups, settle marks and
+	// auto-settle (foundry_agent_organize.go)
+	UpdateFoundryAgentThread(ctx context.Context, workspaceID, userID, id string, change model.FoundryAgentThreadChange) (*model.FoundryAgentThread, error)
+	CreateFoundryAgentThreadGroup(ctx context.Context, g *model.FoundryAgentThreadGroup, limit int) (*model.FoundryAgentThreadGroup, error)
+	RenameFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id, name string) (*model.FoundryAgentThreadGroup, error)
+	DeleteFoundryAgentThreadGroup(ctx context.Context, workspaceID, userID, id string) error
+	SetFoundryAgentThreadAutoSettle(ctx context.Context, workspaceID, userID string, setting model.FoundryThreadAutoSettle) error
 	CancelFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) (*model.FoundryAgentTurn, error)
 	EditFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id, text string) (*model.FoundryAgentTurn, error)
 	// TitleFoundryAgentThread retitles a thread whose title is still from.

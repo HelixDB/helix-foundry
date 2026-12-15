@@ -605,6 +605,38 @@ service FoundryService {
   rpc DeleteFoundryAgentThread(DeleteFoundryAgentThreadRequest) returns (google.protobuf.Empty) {
     option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/agent/threads/{id}"};
   }
+  // How a person keeps their threads: pinned, in groups of their own and
+  // settled, per person and workspace, wherever they may list their
+  // threads. None of it is a thread's activity. Whether a thread reads
+  // settled is the site's to work out from its mark, its updated_at and the
+  // person's auto-settle setting: the server only stores marks.
+  rpc UpdateFoundryAgentThread(UpdateFoundryAgentThreadRequest) returns (FoundryAgentThreadResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/agent/threads/{id}"
+      body: "*"
+    };
+  }
+  rpc CreateFoundryAgentThreadGroup(CreateFoundryAgentThreadGroupRequest) returns (FoundryAgentThreadGroupResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/agent/thread-groups"
+      body: "*"
+    };
+  }
+  rpc UpdateFoundryAgentThreadGroup(UpdateFoundryAgentThreadGroupRequest) returns (FoundryAgentThreadGroupResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/agent/thread-groups/{id}"
+      body: "*"
+    };
+  }
+  rpc DeleteFoundryAgentThreadGroup(DeleteFoundryAgentThreadGroupRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/foundry/agent/thread-groups/{id}"};
+  }
+  rpc SetFoundryAgentThreadSettings(SetFoundryAgentThreadSettingsRequest) returns (FoundryAgentThreadSettingsResponse) {
+    option (google.api.http) = {
+      put: "/v1/workspaces/{workspace_id}/foundry/agent/thread-settings"
+      body: "*"
+    };
+  }
   rpc ListFoundryAgentTurnEvents(ListFoundryAgentTurnEventsRequest) returns (ListFoundryAgentTurnEventsResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/agent/turns/{id}/events"};
   }
@@ -2911,8 +2943,9 @@ message FoundryAgentTurnResponse {
   FoundryAgentTurn turn = 1;
   FoundryAgentThread thread = 2;
 }
-// ListFoundryAgentThreadsRequest lists the caller's threads, most recently
-// active first, 50 a page.
+// ListFoundryAgentThreadsRequest lists the caller's threads, 50 a page: the
+// pinned ones first, last pinned first, then the rest, most recently active
+// first, paged across both in that one order.
 message ListFoundryAgentThreadsRequest {
   string workspace_id = 1;
   string page_token = 2;
@@ -2920,6 +2953,12 @@ message ListFoundryAgentThreadsRequest {
 message ListFoundryAgentThreadsResponse {
   repeated FoundryAgentThread threads = 1;
   string next_page_token = 2;
+  // The caller's groups of their threads in the workspace, in the order
+  // made, on every page. A Slack install's bot has none.
+  repeated FoundryAgentThreadGroup groups = 3;
+  // The caller's auto-settle setting: UNSPECIFIED while they never chose
+  // one, which reads as a day.
+  FoundryThreadAutoSettle auto_settle = 4;
 }
 message GetFoundryAgentThreadRequest {
   string workspace_id = 1;
@@ -2937,6 +2976,62 @@ message FoundryAgentThreadResponse {
 message DeleteFoundryAgentThreadRequest {
   string workspace_id = 1;
   string id = 2;
+}
+// UpdateFoundryAgentThreadRequest changes how the caller keeps their chat:
+// what is left out stays, and none of it is activity (updated_at stays).
+// The settle mark is set first, then the pin. Another's thread, an
+// automation's, or one a restricted member no longer reads is NOT_FOUND, as
+// GetFoundryAgentThread answers it; a Slack install's bot keeps no threads
+// (PERMISSION_DENIED).
+message UpdateFoundryAgentThreadRequest {
+  string workspace_id = 1;
+  string id = 2;
+  // Pins it (a pinned thread keeps its first pin's time) or unpins it.
+  // Pinning takes off a SETTLED mark: a pinned thread never reads settled.
+  optional bool pinned = 3;
+  // One of the caller's groups in the workspace (INVALID_ARGUMENT
+  // otherwise), or "" for none.
+  optional string group_id = 4;
+  // The mark to set, stamping settle_marked_at now; UNSPECIFIED takes the
+  // mark off.
+  optional FoundryThreadSettle settle = 5;
+}
+// CreateFoundryAgentThreadGroupRequest makes one of the caller's groups of
+// their threads in the workspace. The same client_token returns the same
+// group, whatever its name now. A name is trimmed, 1 to 80 characters with
+// no control character (INVALID_ARGUMENT otherwise), and unique among the
+// caller's groups whatever its case (ALREADY_EXISTS); a caller has at most
+// 50 groups (FAILED_PRECONDITION).
+message CreateFoundryAgentThreadGroupRequest {
+  string workspace_id = 1;
+  string name = 2;
+  // 1 to 64 characters.
+  string client_token = 3;
+}
+// UpdateFoundryAgentThreadGroupRequest renames one of the caller's groups,
+// checking the name as a create does.
+message UpdateFoundryAgentThreadGroupRequest {
+  string workspace_id = 1;
+  string id = 2;
+  string name = 3;
+}
+// DeleteFoundryAgentThreadGroupRequest deletes one of the caller's groups;
+// its threads stay, in no group.
+message DeleteFoundryAgentThreadGroupRequest {
+  string workspace_id = 1;
+  string id = 2;
+}
+message FoundryAgentThreadGroupResponse {
+  FoundryAgentThreadGroup group = 1;
+}
+// SetFoundryAgentThreadSettingsRequest stores the caller's auto-settle
+// setting in the workspace; UNSPECIFIED is INVALID_ARGUMENT.
+message SetFoundryAgentThreadSettingsRequest {
+  string workspace_id = 1;
+  FoundryThreadAutoSettle auto_settle = 2;
+}
+message FoundryAgentThreadSettingsResponse {
+  FoundryThreadAutoSettle auto_settle = 1;
 }
 // ListFoundryAgentTurnEventsRequest returns up to 200 events after after_seq.
 message ListFoundryAgentTurnEventsRequest {

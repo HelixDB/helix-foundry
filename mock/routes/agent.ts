@@ -5494,9 +5494,16 @@ export const agentRoutes: MockRoute[] = [
       );
       // As the worker has them now: live, titled, active.
       for (const t of mine) advanceThread(t.id);
-      mine.sort(
-        (a, b) =>
-          b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
+      // Pinned first, newest pin first, then the rest by activity, as the
+      // backend pages them, so a pin long idle is on the first page.
+      mine.sort((a, b) =>
+        a.pinnedAt || b.pinnedAt
+          ? !a.pinnedAt
+            ? 1
+            : !b.pinnedAt
+              ? -1
+              : b.pinnedAt.localeCompare(a.pinnedAt) || b.id.localeCompare(a.id)
+          : b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
       );
       // The tokens it returns: a later page's offset.
       const token = req.query.get("pageToken") || "",

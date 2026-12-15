@@ -49,16 +49,23 @@ var rules = map[string]Rule{
 	// Founder: a grantee talks to Founder in its own threads, from its
 	// restriction on; Founder only reads and asks for it (the turn's Reach),
 	// so a grantee's threads hold no cards to run, refresh or dismiss.
-	foundryv1.FoundryService_SendFoundryAgentMessage_FullMethodName:    Workspace,
-	foundryv1.FoundryService_ListFoundryAgentThreads_FullMethodName:    Workspace,
-	foundryv1.FoundryService_GetFoundryAgentThread_FullMethodName:      Workspace,
-	foundryv1.FoundryService_DeleteFoundryAgentThread_FullMethodName:   Workspace,
-	foundryv1.FoundryService_ListFoundryAgentTurnEvents_FullMethodName: Workspace,
-	foundryv1.FoundryService_CancelFoundryAgentTurn_FullMethodName:     Workspace,
-	foundryv1.FoundryService_EditFoundryAgentTurn_FullMethodName:       Workspace,
-	foundryv1.FoundryService_ExecuteFoundryAgentAction_FullMethodName:  Deny,
-	foundryv1.FoundryService_RefreshFoundryAgentAction_FullMethodName:  Deny,
-	foundryv1.FoundryService_DismissFoundryAgentAction_FullMethodName:  Deny,
+	foundryv1.FoundryService_SendFoundryAgentMessage_FullMethodName:  Workspace,
+	foundryv1.FoundryService_ListFoundryAgentThreads_FullMethodName:  Workspace,
+	foundryv1.FoundryService_GetFoundryAgentThread_FullMethodName:    Workspace,
+	foundryv1.FoundryService_DeleteFoundryAgentThread_FullMethodName: Workspace,
+	// How a person keeps their own threads: their pins, groups, marks and
+	// setting, which reach nothing of the workspace's.
+	foundryv1.FoundryService_UpdateFoundryAgentThread_FullMethodName:      Workspace,
+	foundryv1.FoundryService_CreateFoundryAgentThreadGroup_FullMethodName: Workspace,
+	foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName: Workspace,
+	foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName: Workspace,
+	foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName: Workspace,
+	foundryv1.FoundryService_ListFoundryAgentTurnEvents_FullMethodName:    Workspace,
+	foundryv1.FoundryService_CancelFoundryAgentTurn_FullMethodName:        Workspace,
+	foundryv1.FoundryService_EditFoundryAgentTurn_FullMethodName:          Workspace,
+	foundryv1.FoundryService_ExecuteFoundryAgentAction_FullMethodName:     Deny,
+	foundryv1.FoundryService_RefreshFoundryAgentAction_FullMethodName:     Deny,
+	foundryv1.FoundryService_DismissFoundryAgentAction_FullMethodName:     Deny,
 	// Where a local install's Assistant runs: its owner's.
 	foundryv1.FoundryService_GetFoundryAgentRuntime_FullMethodName:        Deny,
 	foundryv1.FoundryService_UpdateFoundryAgentRuntime_FullMethodName:     Deny,
