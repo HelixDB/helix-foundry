@@ -1,7 +1,7 @@
 -- +goose Up
 -- An ontology version may declare subgraphs: `[subgraphs.<name>]` tables in
 -- its ontology.toml, and a `subgraph` key on each type, relation, rule and
--- constraint (engine contract 4.40.0). A version that only gives a version's
+-- constraint (engine contract 4.47.0). A version that only gives a version's
 -- items their subgraphs (a split) differs from it in membership alone, so the
 -- current load is read at it without being written again.
 --

@@ -492,7 +492,7 @@ type OntologyChange interface{ ontologyChange() }
 func (OntologyEdits) ontologyChange()     {}
 func (OntologyPartition) ontologyChange() {}
 
-// OntologyPartition splits a version into subgraphs (contract 4.40.0
+// OntologyPartition splits a version into subgraphs (contract 4.47.0
 // revise_request.json $defs/Plan): each subgraph's description, uses and
 // exports by name, and the home of every type, and of any relation, rule or
 // constraint the caller places itself. Its JSON is the REST body's, the MCP
