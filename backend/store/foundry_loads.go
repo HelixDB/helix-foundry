@@ -961,7 +961,7 @@ WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.
 		if err := appendSystemAudit(ctx, s.db, audit.Event{
 			WorkspaceID: o.WorkspaceID, Action: audit.ActionLoadRetentionDeleted, Actor: audit.System{Worker: audit.WorkerGraph},
 			Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: l.id}, OntologyID: o.ID,
-			Details: audit.Details{Fields: map[string]string{"version": (&model.FoundryLoad{Version: l.version}).OntologyVersion(), "reason": retentionKeep}},
+			Details: audit.Details{Fields: map[string]string{"version": (&model.FoundryLoad{Version: l.version}).VersionLabel(), "reason": retentionKeep}},
 		}); err != nil {
 			return err
 		}

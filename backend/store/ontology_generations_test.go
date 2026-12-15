@@ -95,7 +95,7 @@ func TestOntologyGenerationQueue(t *testing.T) {
 			revision.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L1").ID
 			revision.Input.BaseVersionID = ""
 			revision.Input.Revise = &model.OntologyRevision{ParentVersionID: id26("GEN-PARENT"), DryRun: true,
-				Edits: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
+				Change: model.OntologyEdits{model.OntologyRemove{ItemID: "rule.old"}}}
 			require.NoError(t, db.EnqueueOntologyGeneration(ctx, revision, perHour))
 			draft := newGeneration("L2")
 			draft.OntologyID = sampleOntology(t, db, workspaceID, "GEN-ONT-L2").ID

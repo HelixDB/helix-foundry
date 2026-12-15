@@ -156,7 +156,7 @@ func TestOntologyVersions(t *testing.T) {
 		// A generation's finish stores them as any other writer does.
 		genID := id26("ONT-SG-GEN")
 		require.NoError(t, db.EnqueueOntologyGeneration(ctx, &model.OntologyGeneration{ID: genID, WorkspaceID: workspaceID, OntologyID: ontologyID}, 10))
-		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute)
+		claimed, err := db.ClaimOntologyGeneration(ctx, "worker-1", time.Minute, model.OntologyAnyLane)
 		require.NoError(t, err)
 		require.Equal(t, genID, claimed.ID)
 		drafted := agent("SG6", bundle(string(split)))
