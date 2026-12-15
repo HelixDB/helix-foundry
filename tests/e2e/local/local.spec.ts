@@ -357,35 +357,34 @@ test("asks for an AI provider before adding the sample company, then goes back t
   });
 });
 
-test("keeps only settings and the theme in the account menu", async ({
-  page,
-}) => {
+test("keeps only settings in the account menu", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Account" }).click();
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
-  await expect(menu.getByRole("menuitemradio", { name: "Dark" })).toBeVisible();
-  for (const name of ["Members", "Plan & billing", "Sign out"])
-    await expect(menu.getByRole("menuitem", { name })).toHaveCount(0);
+  // No sign-out: a local build has no sign-in.
+  await expect(menu.getByRole("menuitem")).toHaveText(["Settings"]);
   // No usage: a local install bills nothing, and its API serves none.
   await expect(menu).not.toContainText("Usage");
 
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Appearance" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Answers" })).toBeVisible();
+  // Slack is Connectors' (tests/e2e/local/slack.spec.ts), and a local
+  // install has no members, access, plan, usage or connected apps (no Helix
+  // to register them with).
+  const panel = page.getByRole("navigation", { name: "Settings pages" });
+  await expect(panel.getByRole("link")).toHaveText([
+    "Appearance",
+    "Threads",
+    "General",
+    "AI models",
+    "Answers",
+    "Observability",
+  ]);
   // A local build's agents connect through its own MCP, not Helix's.
-  await page.getByRole("tab", { name: "Answers" }).click();
+  await panel.getByRole("link", { name: "Answers" }).click();
   await expect(page.getByText(/agents’ through the MCP\./)).toBeVisible();
   await expect(page.getByText(/Helix MCP/)).toHaveCount(0);
-  // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
-  await expect(page.getByRole("tab")).toHaveCount(4);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
-  // No connected apps: a local install has no Helix to register them with.
-  await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveCount(
-    0,
-  );
   for (const path of [
     "/settings/members",
     "/settings/billing",

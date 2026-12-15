@@ -163,7 +163,7 @@ export function AutomationPage() {
               }
               text={query.error?.message}
               action={
-                <ButtonLink to={paths.automations()}>All agents</ButtonLink>
+                <ButtonLink to={paths.newAutomation()}>New agent</ButtonLink>
               }
             />
           )}
@@ -240,7 +240,7 @@ export function Frame({
   );
 }
 
-/** The way back to the overview, and the name (a heading, or what renames it). */
+/** The way to the agents' page (a new one's), and the name (a heading, or what renames it). */
 export function Crumbs({
   name,
   children,

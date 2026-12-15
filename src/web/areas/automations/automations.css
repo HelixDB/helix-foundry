@@ -1,37 +1,42 @@
-/* Automations (prefix au-): the section's list in the sidebar, laid out as
-   the dashboards' is; the overview (its runs' figures and chart, then the
-   automations); a new one's conversation, its composer over the canvas's
+/* Automations (prefix au-): the section's list in the sidebar (its agents,
+   each opening its runs under it); the runs' figures and chart (Settings ›
+   Observability); a new one's conversation, its composer over the canvas's
    dots; an automation on its full-page canvas (the slim bar, the canvas,
    @xyflow/react restyled with the kit's tokens, its floating toolbar, the
    inspector beside it, the runs list, Settings, the outline); and the steps
    as they run unattended (the review, the approval, Founder's card). */
 
-/* The sidebar's list. */
+/* The sidebar's list: its head (a small label and New agent), then the
+   agents, at their own height so the threads follow under them. */
 .au-panel {
   display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
   min-height: 0;
 }
 .au-panel-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 14px 12px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-1);
+  min-height: 34px;
+  padding: 8px 12px 0 22px;
 }
-.au-new {
-  justify-content: flex-start;
-  width: 100%;
+.au-panel-title {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  line-height: 1.4;
+  font-family: var(--hf-font-mono);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 .au-list {
   display: grid;
-  flex: 1;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  min-height: 0;
-  padding: 6px 12px 12px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  padding: 2px 12px 8px;
 }
 .au-list ul {
   display: grid;
@@ -41,17 +46,14 @@
   padding: 0;
   list-style: none;
 }
+/* An agent's row: its chevron, then its link over the rest. */
 .au-item {
-  position: relative;
   display: grid;
-  gap: 1px;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: start;
   min-width: 0;
-  padding: 6px 10px;
   border-radius: var(--hf-radius);
   color: var(--hf-muted);
-  font-size: var(--hf-text-base);
-  line-height: 1.4;
-  text-decoration: none;
 }
 .au-item:hover {
   background: var(--hf-hover);
@@ -60,6 +62,37 @@
 .au-item.is-active {
   background: var(--hf-selected);
   color: var(--hf-text);
+}
+.au-item-toggle {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 30px;
+  padding: 0 0 0 4px;
+  border: 0;
+  border-radius: var(--hf-radius);
+  background: none;
+  color: var(--hf-muted);
+  cursor: pointer;
+}
+.au-item-toggle:hover {
+  color: var(--hf-text);
+}
+.au-item-toggle svg {
+  transition: transform 120ms ease;
+}
+.au-item-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.au-item-link {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 10px 6px 4px;
+  color: inherit;
+  font-size: var(--hf-text-base);
+  line-height: 1.4;
+  text-decoration: none;
 }
 .au-item-title {
   display: flex;
@@ -72,16 +105,70 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.au-item.is-active .au-item-title {
+.au-item.is-active .au-item-title,
+.au-item-link[aria-current] .au-item-title {
   font-weight: 550;
 }
-.au-item small {
-  padding-left: 15px;
+.au-item-link small {
+  padding-left: 14px;
   overflow: hidden;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* Its runs, under it, in line with its name. */
+.au-item-runs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  padding: 1px 0 4px 22px;
+}
+.au-item-runs ul {
+  width: 100%;
+}
+.au-run-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px 10px 4px 4px;
+  border-radius: var(--hf-radius);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.4;
+  text-decoration: none;
+}
+.au-run-item:hover {
+  background: var(--hf-hover);
+  color: var(--hf-text);
+}
+.au-run-item.is-active {
+  background: var(--hf-selected);
+  color: var(--hf-text);
+  font-weight: 550;
+}
+.au-run-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-run-item small {
+  margin-left: auto;
+  flex: none;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-weight: 400;
+}
+.au-runs-more {
+  margin: 2px 0 0;
+}
+.au-runs-note {
+  margin: 0;
+  padding: 2px 10px 6px 26px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  line-height: 1.45;
 }
 .au-note {
   margin: 0;
@@ -102,39 +189,12 @@
   text-underline-offset: 2px;
   cursor: pointer;
 }
-
-/* The list page. */
-.au-grid {
-  margin-top: var(--hf-space-2);
-}
-.au-list-name {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.au-list-link {
-  overflow: hidden;
-  color: var(--hf-text);
-  font-weight: 550;
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.au-list-link:hover {
-  text-decoration: underline;
-}
 .au-muted {
   overflow: hidden;
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.au-list-run {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
 }
 .au-templates-section {
   margin-top: var(--hf-space-4);
@@ -896,7 +956,7 @@
   border: 0;
 }
 
-/* The overview. */
+/* The runs' figures and chart (runs-overview.tsx). */
 .au-overview {
   display: grid;
   gap: var(--hf-space-15);

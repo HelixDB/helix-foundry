@@ -1,12 +1,12 @@
 import { lazy } from "react";
 import { Zap } from "lucide-react";
 import type { AreaShell } from "../../shell/types";
-import { automationPaths as paths, openAutomation } from "./paths";
+import { automationPaths as paths } from "./paths";
 import { automationQueries } from "./queries";
 
-// The Automations section's list in the sidebar, under the sections, while
-// an automation (or one of its runs) is open: the way between them. The
-// overview and the new page have their own; the command palette's group.
+// The Agents section's list in the sidebar, under the sections, on every
+// /agents page: the agents and their runs, the way between them (the
+// shell puts the threads under it); and the command palette's group.
 
 const AutomationList = lazy(() =>
   import("./sidebar").then((m) => ({ default: m.AutomationList })),
@@ -23,7 +23,6 @@ export const automationsShell: AreaShell = {
     automations: {
       label: "Agents",
       component: AutomationList,
-      shows: (pathname) => !!openAutomation(pathname),
     },
   },
   palette: [
