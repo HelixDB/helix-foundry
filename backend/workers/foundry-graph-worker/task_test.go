@@ -2965,6 +2965,26 @@ func TestShutdown(t *testing.T) {
 		}
 	}
 
+	// An attempt that reaches foundry.graph.timeout says so: the agent's
+	// stream ends with DEADLINE_EXCEEDED, which alone reads as the agent
+	// being unavailable, and sends an operator after a healthy agent.
+	t.Run("names the attempt's time limit when it is reached", func(t *testing.T) {
+		h := newHarness(t)
+		h.task.cfg.Timeout = 50 * time.Millisecond
+		h.agent.ingest = hangIngest(make(chan struct{}))
+		job := loadJob()
+		job.Attempts = 1
+		h.task.process(context.Background(), job)
+		if len(h.store.finished) != 1 {
+			t.Fatalf("finished = %+v, want one retry", h.store.finished)
+		}
+		outcome := h.store.finished[0]
+		if want := "the attempt reached its 50ms limit (foundry.graph.timeout); Helix will retry"; outcome.RetryAt == nil ||
+			outcome.Uncounted || outcome.Error != want {
+			t.Fatalf("outcome = %+v, want a counted retry saying %q", outcome, want)
+		}
+	})
+
 	// A deploy stops an attempt that did nothing wrong: it is retried after
 	// the backoff's floor and given back, even on the job's last attempt, so
 	// deploys never use a job's attempts up.
@@ -4487,4 +4507,21 @@ func sampleDocument(t *testing.T) (string, []byte) {
 		t.Fatal("no extraction is shipped for the sample's document")
 	}
 	return hex.EncodeToString(sum[:]), shipped
+}
+
+// A time limit reads as it is set in foundry.graph.timeout, not as Go's
+// "2h0m0s".
+func TestShortDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		2 * time.Hour:             "2h",
+		90 * time.Minute:          "1h30m",
+		45 * time.Minute:          "45m",
+		90 * time.Second:          "1m30s",
+		time.Hour + 5*time.Second: "1h0m5s",
+		50 * time.Millisecond:     "50ms",
+	} {
+		if got := shortDuration(d); got != want {
+			t.Errorf("shortDuration(%v) = %q, want %q", d, got, want)
+		}
+	}
 }

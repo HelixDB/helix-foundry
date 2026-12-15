@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -465,6 +466,14 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 	if !errors.As(err, &f) {
 		f = &failure{Message: "the load failed; Helix will retry", Err: err}
 	}
+	if !f.Permanent && !f.Budget && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// The attempt ran out of foundry.graph.timeout: whatever call it was in
+		// ended with DEADLINE_EXCEEDED, which alone reads as the agent being
+		// unavailable while it was healthy all along.
+		timedOut := *f
+		timedOut.Message = "the attempt reached its " + shortDuration(t.cfg.Timeout) + " limit (foundry.graph.timeout); Helix will retry"
+		f = &timedOut
+	}
 	logger := log.From(ctx).With("job", job.ID, "ontology", job.OntologyID, "attempt", job.Attempts,
 		"permanent", f.Permanent, "budget", f.Budget, "stopping", stopping, "err", err)
 	maxAttempts := t.cfg.MaxAttempts
@@ -514,4 +523,16 @@ func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attem
 		outcome.Status, outcome.Error = model.FoundryGraphJobFailed, fmt.Sprintf("%s (gave up after %d attempts)", f.Message, job.Attempts)
 	}
 	return outcome
+}
+
+// shortDuration writes d as a person sets it: 2h, 1h30m, 45m, 50ms.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
