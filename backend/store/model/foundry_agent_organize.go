@@ -6,7 +6,7 @@ import (
 )
 
 // How a person keeps their Founder threads
-// (migrations/20261231060000_foundry_agent_thread_organize.sql): pinned, in
+// (migrations/20261231070000_foundry_agent_thread_organize.sql): pinned, in
 // groups of their own, and settled. Whether a thread reads settled is the
 // site's to work out from its mark, its UpdatedAt and the person's
 // FoundryThreadAutoSettle: the store keeps only the marks.

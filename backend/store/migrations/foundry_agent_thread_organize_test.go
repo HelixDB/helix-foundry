@@ -8,7 +8,7 @@ import (
 )
 
 // foundryAgentThreadOrganize adds how a person keeps their Founder threads.
-const foundryAgentThreadOrganize = 20261231060000
+const foundryAgentThreadOrganize = 20261231070000
 
 // The migration leaves a thread from before unpinned, in no group and
 // unmarked, takes only the marks and settings Foundry knows, takes a group

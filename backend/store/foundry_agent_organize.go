@@ -13,7 +13,7 @@ import (
 
 // How a person keeps their Founder threads: pins, groups, settle marks and
 // the auto-settle setting
-// (migrations/20261231060000_foundry_agent_thread_organize.sql). Every row
+// (migrations/20261231070000_foundry_agent_thread_organize.sql). Every row
 // is a person's own in one workspace; none of it is a thread's activity, so
 // nothing here moves a thread's updated_at.
 
