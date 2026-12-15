@@ -159,6 +159,9 @@ const darkLogos = new Set([
   "klaviyo",
   "amazon",
 ]);
+// Logos that are a square tile of their own (AWS's service icons): they fill
+// their box, which then draws no border or padding around them.
+const tileLogos = new Set(["redshift", "rds", "s3"]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>
   `/connectors/${file}${theme === "dark" && darkLogos.has(file) ? "-dark" : ""}.svg`;
@@ -191,6 +194,7 @@ export function sourceMark(source: string, theme: Theme) {
     key,
     url: file ? logoUrl(file, theme) : undefined,
     wordmark: key === "mysql",
+    tile: tileLogos.has(key),
     Icon: generic[key] || Database,
   };
 }
@@ -207,13 +211,17 @@ export function SourceLogo({
   showLabel?: boolean;
   className?: string;
 }) {
-  const { key, url, wordmark, Icon } = sourceMark(source, useCurrentTheme()),
+  const { key, url, wordmark, tile, Icon } = sourceMark(
+      source,
+      useCurrentTheme(),
+    ),
     label = connectorLabel(key);
   const logo = (
     <span
       className={cx(
         "hf-logo",
         wordmark && "is-wordmark",
+        tile && "is-tile",
         !url && "is-generic",
         !showLabel && className,
       )}

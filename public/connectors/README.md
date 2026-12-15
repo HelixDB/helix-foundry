@@ -2,10 +2,9 @@ PostgreSQL mark from Devicon v2.17.0 (MIT).
 Source: https://github.com/devicons/devicon/tree/v2.17.0
 Original file: icons/postgresql/postgresql-original.svg. See LICENSE.
 
-Amazon S3 SVG supplied by the user, from Terence Eden / SuperTiny.
-Source: https://icon-icons.com/icon/amazon/130997
-License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
-Pasted markup was normalized to valid XML and the white background rectangle was removed.
+Amazon S3 service icon from AWS's official Architecture Icons (release 07302021, Arch_Storage/64/Arch_Amazon-Simple-Storage-Service_64.svg, as the npm package aws-svg-icons 3.0.0-2021-07-30 vendors it): the white bucket on the Storage category's green gradient, the tile the AWS console shows for S3. The tile is part of the icon and fills the logo's box (`tileLogos` in `src/web/kit/SourceLogo.tsx`), and it reads on both themes, so there is no dark variant. Only the XML declaration, Sketch comment and description, the px width and height and the unused xlink namespace were removed and the title set to "Amazon S3"; the tile and glyph are unmodified.
+Source: https://cdn.jsdelivr.net/npm/aws-svg-icons@3.0.0-2021-07-30/lib/Architecture-Service-Icons_07302021/Arch_Storage/64/Arch_Amazon-Simple-Storage-Service_64.svg
+Used to name the integration (nominative use); the mark belongs to its owner.
 
 MySQL wordmark supplied by the user as MySQL-Logo.wine.svg.
 Source: https://www.logo.wine/logo/MySQL
