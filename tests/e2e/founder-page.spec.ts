@@ -754,8 +754,9 @@ test("an answer on Founder's page: the question as its heading in a bubble, Work
 
 test("marks a live thread Working in place of its time", async ({ page }) => {
   await listThreads(page, [
+    // Newest first: the live one a second after the other.
     { ...chat("thr_live", "Who signed?", new Date()), live: true },
-    chat("thr_idle", "What did Globex sign?", new Date()),
+    chat("thr_idle", "What did Globex sign?", new Date(Date.now() - 1000)),
   ]);
   await signIn(page);
   await page.goto("/ask/ont_acme_contracts");
