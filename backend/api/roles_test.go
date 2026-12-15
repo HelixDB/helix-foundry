@@ -28,13 +28,6 @@ func (s *roleStore) AppendFoundryAuditEvent(_ context.Context, ev audit.Event) e
 	return nil
 }
 
-// failingPeople can't read anyone's role.
-type failingPeople struct{ accessPeople }
-
-func (failingPeople) Member(context.Context, string, string) (ports.Member, error) {
-	return ports.Member{}, errors.New("directory down")
-}
-
 // The people of ws-1 by role, signed in to the site.
 var (
 	asOwner  = ports.Actor{Source: ports.SourceUser, UserID: "user-owner", WorkspaceID: "ws-1"}
@@ -84,7 +77,7 @@ func TestRoleLevelsHoldCalls(t *testing.T) {
 		people := s.deps.People
 		s.deps.People = failingPeople{}
 		defer func() { s.deps.People = people }()
-		for _, a := range []ports.Actor{asAdmin, roleMember} {
+		for _, a := range []ports.Actor{asAdmin, asMember} {
 			assert.False(t, refusedByRole(cancelQuestion(a)))
 			assert.NotEqual(t, codes.Unavailable, status.Code(listQuestions(a)), "no role was read")
 		}
@@ -200,11 +193,11 @@ func TestRolePermissionsRoutes(t *testing.T) {
 	)
 
 	t.Run("every member reads every cell at its default", func(t *testing.T) {
-		for _, a := range []ports.Actor{asMember, asAdmin, roleOwner} {
+		for _, a := range []ports.Actor{asMember, asAdmin, asOwner} {
 			p, err := get(a)
 			require.NoError(t, err)
 			require.Len(t, p.GetPermissions(), 16)
-			assert.Equal(t, a == asOwner, p.GetCanChange())
+			assert.Equal(t, a.UserID == asOwner.UserID, p.GetCanChange())
 			assert.Nil(t, p.GetUpdatedAt())
 			c := levelOf(p, pMember, pConnectors)
 			assert.Equal(t, pView, c.GetLevel())

@@ -1741,7 +1741,8 @@
               "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
               "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -2065,7 +2066,8 @@
               "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
               "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+              "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -7742,6 +7744,73 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/roles": {
+      "get": {
+        "summary": "What the workspace's admins and members may do in each area\n(FoundryRolePermissions, Settings › Roles): any member reads it, so the\nsite hides what is hidden to them; only an owner sets it.",
+        "operationId": "FoundryService_GetFoundryRolePermissions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryRolePermissionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "put": {
+        "operationId": "FoundryService_SetFoundryRolePermissions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryRolePermissionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceSetFoundryRolePermissionsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/sign-ins": {
       "post": {
         "summary": "Connecting a connector by signing in at its provider: started by a user\nor their agent, authorized and finished in that user's browser. Only\nkinds whose ConnectorKind.sign_in is true.",
@@ -9332,6 +9401,19 @@
         }
       },
       "description": "SetFoundryMemberRestrictedRequest restricts user_id, or lifts it."
+    },
+    "FoundryServiceSetFoundryRolePermissionsBody": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryRolePermission"
+          }
+        }
+      },
+      "description": "SetFoundryRolePermissionsRequest replaces what the workspace's admins and\nmembers may do: owners only (PERMISSION_DENIED for anyone else). Each\npermission sets its role's level in its area; one left out is at its\ndefault, so none resets them all. A level above its default (a member's\nedit of connectors, say), an unknown role, area or level, or a cell named\ntwice is INVALID_ARGUMENT."
     },
     "FoundryServiceSetFoundrySlackAccessBody": {
       "type": "object",
@@ -12192,6 +12274,33 @@
         }
       }
     },
+    "v1FoundryArea": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AREA_UNSPECIFIED",
+        "FOUNDRY_AREA_ANALYST",
+        "FOUNDRY_AREA_FOUNDER",
+        "FOUNDRY_AREA_DASHBOARDS",
+        "FOUNDRY_AREA_AGENTS",
+        "FOUNDRY_AREA_ONTOLOGIES",
+        "FOUNDRY_AREA_CONNECTORS",
+        "FOUNDRY_AREA_USAGE",
+        "FOUNDRY_AREA_SETTINGS"
+      ],
+      "default": "FOUNDRY_AREA_UNSPECIFIED",
+      "description": "FoundryArea is a part of Foundry whose reads and writes a role's level\ngoverns, each the methods of its pages.\n\n - FOUNDRY_AREA_ANALYST: Analyst questions.\n - FOUNDRY_AREA_FOUNDER: Founder threads.\n - FOUNDRY_AREA_AGENTS: Agents: automations.\n - FOUNDRY_AREA_ONTOLOGIES: Ontologies, with their versions, generations, loads, reviews and the\nExplorer.\n - FOUNDRY_AREA_CONNECTORS: Connectors, with documents and Slack.\n - FOUNDRY_AREA_USAGE: Usage and observability: use cases, spend and activity.\n - FOUNDRY_AREA_SETTINGS: The workspace's Settings pages."
+    },
+    "v1FoundryAreaLevel": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AREA_LEVEL_UNSPECIFIED",
+        "FOUNDRY_AREA_LEVEL_HIDDEN",
+        "FOUNDRY_AREA_LEVEL_VIEW",
+        "FOUNDRY_AREA_LEVEL_EDIT"
+      ],
+      "default": "FOUNDRY_AREA_LEVEL_UNSPECIFIED",
+      "description": "FoundryAreaLevel is what a role may do in an area.\n\n - FOUNDRY_AREA_LEVEL_HIDDEN: Gone for the role: its pages are hidden, and the API refuses its reads\nand writes.\n - FOUNDRY_AREA_LEVEL_VIEW: Read only: the API refuses the area's writes.\n - FOUNDRY_AREA_LEVEL_EDIT: What the role does there without Roles."
+    },
     "v1FoundryAuditAction": {
       "type": "string",
       "enum": [
@@ -12314,7 +12423,8 @@
         "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
         "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
         "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+        "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
@@ -16089,6 +16199,69 @@
         }
       },
       "description": "A value documents state differently."
+    },
+    "v1FoundryRole": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_ROLE_UNSPECIFIED",
+        "FOUNDRY_ROLE_ADMIN",
+        "FOUNDRY_ROLE_MEMBER"
+      ],
+      "default": "FOUNDRY_ROLE_UNSPECIFIED",
+      "description": "FoundryRole is a workspace role whose levels its owners set in Settings ›\nRoles. Owners are none: they may do everything, always."
+    },
+    "v1FoundryRolePermission": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/definitions/v1FoundryRole"
+        },
+        "area": {
+          "$ref": "#/definitions/v1FoundryArea"
+        },
+        "level": {
+          "$ref": "#/definitions/v1FoundryAreaLevel"
+        },
+        "defaultLevel": {
+          "$ref": "#/definitions/v1FoundryAreaLevel",
+          "description": "What the role does in the area without Roles, and the most it may be\ngiven: an admin edits every area; a member edits the Analyst, Founder,\ndashboards and agents, and views the rest. Answered only; a set ignores\nit."
+        }
+      },
+      "description": "FoundryRolePermission is one role's level in one area."
+    },
+    "v1FoundryRolePermissions": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryRolePermission"
+          },
+          "description": "Every role and area, in the Roles page's order: admins' areas, then\nmembers'."
+        },
+        "canChange": {
+          "type": "boolean",
+          "description": "Whether the caller may change them: owners."
+        },
+        "updatedByUserId": {
+          "type": "string",
+          "description": "Who last set a level away from its default, and when; unset while every\nlevel is at its default."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryRolePermissions are what a workspace's admins and members may do\nin each area, as its owners set it."
+    },
+    "v1FoundryRolePermissionsResponse": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "$ref": "#/definitions/v1FoundryRolePermissions"
+        }
+      }
     },
     "v1FoundrySlack": {
       "type": "object",

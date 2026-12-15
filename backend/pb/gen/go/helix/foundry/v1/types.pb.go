@@ -2129,6 +2129,191 @@ func (FoundryAnswerLength) EnumDescriptor() ([]byte, []int) {
 	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{34}
 }
 
+// FoundryRole is a workspace role whose levels its owners set in Settings ›
+// Roles. Owners are none: they may do everything, always.
+type FoundryRole int32
+
+const (
+	FoundryRole_FOUNDRY_ROLE_UNSPECIFIED FoundryRole = 0
+	FoundryRole_FOUNDRY_ROLE_ADMIN       FoundryRole = 1
+	FoundryRole_FOUNDRY_ROLE_MEMBER      FoundryRole = 2
+)
+
+// Enum value maps for FoundryRole.
+var (
+	FoundryRole_name = map[int32]string{
+		0: "FOUNDRY_ROLE_UNSPECIFIED",
+		1: "FOUNDRY_ROLE_ADMIN",
+		2: "FOUNDRY_ROLE_MEMBER",
+	}
+	FoundryRole_value = map[string]int32{
+		"FOUNDRY_ROLE_UNSPECIFIED": 0,
+		"FOUNDRY_ROLE_ADMIN":       1,
+		"FOUNDRY_ROLE_MEMBER":      2,
+	}
+)
+
+func (x FoundryRole) Enum() *FoundryRole {
+	p := new(FoundryRole)
+	*p = x
+	return p
+}
+
+func (x FoundryRole) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FoundryRole) Descriptor() protoreflect.EnumDescriptor {
+	return file_helix_foundry_v1_types_proto_enumTypes[35].Descriptor()
+}
+
+func (FoundryRole) Type() protoreflect.EnumType {
+	return &file_helix_foundry_v1_types_proto_enumTypes[35]
+}
+
+func (x FoundryRole) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FoundryRole.Descriptor instead.
+func (FoundryRole) EnumDescriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{35}
+}
+
+// FoundryArea is a part of Foundry whose reads and writes a role's level
+// governs, each the methods of its pages.
+type FoundryArea int32
+
+const (
+	FoundryArea_FOUNDRY_AREA_UNSPECIFIED FoundryArea = 0
+	// Analyst questions.
+	FoundryArea_FOUNDRY_AREA_ANALYST FoundryArea = 1
+	// Founder threads.
+	FoundryArea_FOUNDRY_AREA_FOUNDER    FoundryArea = 2
+	FoundryArea_FOUNDRY_AREA_DASHBOARDS FoundryArea = 3
+	// Agents: automations.
+	FoundryArea_FOUNDRY_AREA_AGENTS FoundryArea = 4
+	// Ontologies, with their versions, generations, loads, reviews and the
+	// Explorer.
+	FoundryArea_FOUNDRY_AREA_ONTOLOGIES FoundryArea = 5
+	// Connectors, with documents and Slack.
+	FoundryArea_FOUNDRY_AREA_CONNECTORS FoundryArea = 6
+	// Usage and observability: use cases, spend and activity.
+	FoundryArea_FOUNDRY_AREA_USAGE FoundryArea = 7
+	// The workspace's Settings pages.
+	FoundryArea_FOUNDRY_AREA_SETTINGS FoundryArea = 8
+)
+
+// Enum value maps for FoundryArea.
+var (
+	FoundryArea_name = map[int32]string{
+		0: "FOUNDRY_AREA_UNSPECIFIED",
+		1: "FOUNDRY_AREA_ANALYST",
+		2: "FOUNDRY_AREA_FOUNDER",
+		3: "FOUNDRY_AREA_DASHBOARDS",
+		4: "FOUNDRY_AREA_AGENTS",
+		5: "FOUNDRY_AREA_ONTOLOGIES",
+		6: "FOUNDRY_AREA_CONNECTORS",
+		7: "FOUNDRY_AREA_USAGE",
+		8: "FOUNDRY_AREA_SETTINGS",
+	}
+	FoundryArea_value = map[string]int32{
+		"FOUNDRY_AREA_UNSPECIFIED": 0,
+		"FOUNDRY_AREA_ANALYST":     1,
+		"FOUNDRY_AREA_FOUNDER":     2,
+		"FOUNDRY_AREA_DASHBOARDS":  3,
+		"FOUNDRY_AREA_AGENTS":      4,
+		"FOUNDRY_AREA_ONTOLOGIES":  5,
+		"FOUNDRY_AREA_CONNECTORS":  6,
+		"FOUNDRY_AREA_USAGE":       7,
+		"FOUNDRY_AREA_SETTINGS":    8,
+	}
+)
+
+func (x FoundryArea) Enum() *FoundryArea {
+	p := new(FoundryArea)
+	*p = x
+	return p
+}
+
+func (x FoundryArea) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FoundryArea) Descriptor() protoreflect.EnumDescriptor {
+	return file_helix_foundry_v1_types_proto_enumTypes[36].Descriptor()
+}
+
+func (FoundryArea) Type() protoreflect.EnumType {
+	return &file_helix_foundry_v1_types_proto_enumTypes[36]
+}
+
+func (x FoundryArea) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FoundryArea.Descriptor instead.
+func (FoundryArea) EnumDescriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{36}
+}
+
+// FoundryAreaLevel is what a role may do in an area.
+type FoundryAreaLevel int32
+
+const (
+	FoundryAreaLevel_FOUNDRY_AREA_LEVEL_UNSPECIFIED FoundryAreaLevel = 0
+	// Gone for the role: its pages are hidden, and the API refuses its reads
+	// and writes.
+	FoundryAreaLevel_FOUNDRY_AREA_LEVEL_HIDDEN FoundryAreaLevel = 1
+	// Read only: the API refuses the area's writes.
+	FoundryAreaLevel_FOUNDRY_AREA_LEVEL_VIEW FoundryAreaLevel = 2
+	// What the role does there without Roles.
+	FoundryAreaLevel_FOUNDRY_AREA_LEVEL_EDIT FoundryAreaLevel = 3
+)
+
+// Enum value maps for FoundryAreaLevel.
+var (
+	FoundryAreaLevel_name = map[int32]string{
+		0: "FOUNDRY_AREA_LEVEL_UNSPECIFIED",
+		1: "FOUNDRY_AREA_LEVEL_HIDDEN",
+		2: "FOUNDRY_AREA_LEVEL_VIEW",
+		3: "FOUNDRY_AREA_LEVEL_EDIT",
+	}
+	FoundryAreaLevel_value = map[string]int32{
+		"FOUNDRY_AREA_LEVEL_UNSPECIFIED": 0,
+		"FOUNDRY_AREA_LEVEL_HIDDEN":      1,
+		"FOUNDRY_AREA_LEVEL_VIEW":        2,
+		"FOUNDRY_AREA_LEVEL_EDIT":        3,
+	}
+)
+
+func (x FoundryAreaLevel) Enum() *FoundryAreaLevel {
+	p := new(FoundryAreaLevel)
+	*p = x
+	return p
+}
+
+func (x FoundryAreaLevel) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FoundryAreaLevel) Descriptor() protoreflect.EnumDescriptor {
+	return file_helix_foundry_v1_types_proto_enumTypes[37].Descriptor()
+}
+
+func (FoundryAreaLevel) Type() protoreflect.EnumType {
+	return &file_helix_foundry_v1_types_proto_enumTypes[37]
+}
+
+func (x FoundryAreaLevel) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FoundryAreaLevel.Descriptor instead.
+func (FoundryAreaLevel) EnumDescriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{37}
+}
+
 // FoundryAutomationSuggestionKind is what a suggestion asks Founder for.
 type FoundryAutomationSuggestionKind int32
 
@@ -2174,11 +2359,11 @@ func (x FoundryAutomationSuggestionKind) String() string {
 }
 
 func (FoundryAutomationSuggestionKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[35].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[38].Descriptor()
 }
 
 func (FoundryAutomationSuggestionKind) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[35]
+	return &file_helix_foundry_v1_types_proto_enumTypes[38]
 }
 
 func (x FoundryAutomationSuggestionKind) Number() protoreflect.EnumNumber {
@@ -2187,7 +2372,7 @@ func (x FoundryAutomationSuggestionKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundryAutomationSuggestionKind.Descriptor instead.
 func (FoundryAutomationSuggestionKind) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{35}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{38}
 }
 
 // FoundryAutomationSuggestionIcon is the kind of thing a suggestion does,
@@ -2243,11 +2428,11 @@ func (x FoundryAutomationSuggestionIcon) String() string {
 }
 
 func (FoundryAutomationSuggestionIcon) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[36].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[39].Descriptor()
 }
 
 func (FoundryAutomationSuggestionIcon) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[36]
+	return &file_helix_foundry_v1_types_proto_enumTypes[39]
 }
 
 func (x FoundryAutomationSuggestionIcon) Number() protoreflect.EnumNumber {
@@ -2256,7 +2441,7 @@ func (x FoundryAutomationSuggestionIcon) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundryAutomationSuggestionIcon.Descriptor instead.
 func (FoundryAutomationSuggestionIcon) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{36}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{39}
 }
 
 // FoundryAutomationSuggestionSource is where suggestions came from.
@@ -2305,11 +2490,11 @@ func (x FoundryAutomationSuggestionSource) String() string {
 }
 
 func (FoundryAutomationSuggestionSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[37].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[40].Descriptor()
 }
 
 func (FoundryAutomationSuggestionSource) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[37]
+	return &file_helix_foundry_v1_types_proto_enumTypes[40]
 }
 
 func (x FoundryAutomationSuggestionSource) Number() protoreflect.EnumNumber {
@@ -2318,7 +2503,7 @@ func (x FoundryAutomationSuggestionSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundryAutomationSuggestionSource.Descriptor instead.
 func (FoundryAutomationSuggestionSource) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{37}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{40}
 }
 
 // FoundrySlackIdentityMode is whom an install's bot acts as.
@@ -2359,11 +2544,11 @@ func (x FoundrySlackIdentityMode) String() string {
 }
 
 func (FoundrySlackIdentityMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[38].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[41].Descriptor()
 }
 
 func (FoundrySlackIdentityMode) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[38]
+	return &file_helix_foundry_v1_types_proto_enumTypes[41]
 }
 
 func (x FoundrySlackIdentityMode) Number() protoreflect.EnumNumber {
@@ -2372,7 +2557,7 @@ func (x FoundrySlackIdentityMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundrySlackIdentityMode.Descriptor instead.
 func (FoundrySlackIdentityMode) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{38}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{41}
 }
 
 // FoundrySlackBotScope is what an install's shared bot reads. Either way it
@@ -2413,11 +2598,11 @@ func (x FoundrySlackBotScope) String() string {
 }
 
 func (FoundrySlackBotScope) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[39].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[42].Descriptor()
 }
 
 func (FoundrySlackBotScope) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[39]
+	return &file_helix_foundry_v1_types_proto_enumTypes[42]
 }
 
 func (x FoundrySlackBotScope) Number() protoreflect.EnumNumber {
@@ -2426,7 +2611,7 @@ func (x FoundrySlackBotScope) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundrySlackBotScope.Descriptor instead.
 func (FoundrySlackBotScope) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{39}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{42}
 }
 
 // FoundrySlackLinkAccess is what a linked Slack user may do.
@@ -2469,11 +2654,11 @@ func (x FoundrySlackLinkAccess) String() string {
 }
 
 func (FoundrySlackLinkAccess) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[40].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[43].Descriptor()
 }
 
 func (FoundrySlackLinkAccess) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[40]
+	return &file_helix_foundry_v1_types_proto_enumTypes[43]
 }
 
 func (x FoundrySlackLinkAccess) Number() protoreflect.EnumNumber {
@@ -2482,7 +2667,7 @@ func (x FoundrySlackLinkAccess) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundrySlackLinkAccess.Descriptor instead.
 func (FoundrySlackLinkAccess) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{40}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{43}
 }
 
 // FoundrySlackConversationType is a kind of Slack conversation a member's
@@ -2531,11 +2716,11 @@ func (x FoundrySlackConversationType) String() string {
 }
 
 func (FoundrySlackConversationType) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[41].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[44].Descriptor()
 }
 
 func (FoundrySlackConversationType) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[41]
+	return &file_helix_foundry_v1_types_proto_enumTypes[44]
 }
 
 func (x FoundrySlackConversationType) Number() protoreflect.EnumNumber {
@@ -2544,7 +2729,7 @@ func (x FoundrySlackConversationType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundrySlackConversationType.Descriptor instead.
 func (FoundrySlackConversationType) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{41}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{44}
 }
 
 // FoundrySlackLinkRefusal is why a Slack user can't be linked to the caller.
@@ -2590,11 +2775,11 @@ func (x FoundrySlackLinkRefusal) String() string {
 }
 
 func (FoundrySlackLinkRefusal) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[42].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[45].Descriptor()
 }
 
 func (FoundrySlackLinkRefusal) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[42]
+	return &file_helix_foundry_v1_types_proto_enumTypes[45]
 }
 
 func (x FoundrySlackLinkRefusal) Number() protoreflect.EnumNumber {
@@ -2603,7 +2788,7 @@ func (x FoundrySlackLinkRefusal) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundrySlackLinkRefusal.Descriptor instead.
 func (FoundrySlackLinkRefusal) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{42}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{45}
 }
 
 type FoundryPrincipal_Kind int32
@@ -2645,11 +2830,11 @@ func (x FoundryPrincipal_Kind) String() string {
 }
 
 func (FoundryPrincipal_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[43].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[46].Descriptor()
 }
 
 func (FoundryPrincipal_Kind) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[43]
+	return &file_helix_foundry_v1_types_proto_enumTypes[46]
 }
 
 func (x FoundryPrincipal_Kind) Number() protoreflect.EnumNumber {
@@ -2711,11 +2896,11 @@ func (x FoundryAccessTarget_Kind) String() string {
 }
 
 func (FoundryAccessTarget_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_helix_foundry_v1_types_proto_enumTypes[44].Descriptor()
+	return file_helix_foundry_v1_types_proto_enumTypes[47].Descriptor()
 }
 
 func (FoundryAccessTarget_Kind) Type() protoreflect.EnumType {
-	return &file_helix_foundry_v1_types_proto_enumTypes[44]
+	return &file_helix_foundry_v1_types_proto_enumTypes[47]
 }
 
 func (x FoundryAccessTarget_Kind) Number() protoreflect.EnumNumber {
@@ -23529,6 +23714,156 @@ func (x *FoundryAnswerSettings) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// FoundryRolePermission is one role's level in one area.
+type FoundryRolePermission struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Role  FoundryRole      `protobuf:"varint,1,opt,name=role,proto3,enum=helix.foundry.v1.FoundryRole" json:"role,omitempty"`
+	Area  FoundryArea      `protobuf:"varint,2,opt,name=area,proto3,enum=helix.foundry.v1.FoundryArea" json:"area,omitempty"`
+	Level FoundryAreaLevel `protobuf:"varint,3,opt,name=level,proto3,enum=helix.foundry.v1.FoundryAreaLevel" json:"level,omitempty"`
+	// What the role does in the area without Roles, and the most it may be
+	// given: an admin edits every area; a member edits the Analyst, Founder,
+	// dashboards and agents, and views the rest. Answered only; a set ignores
+	// it.
+	DefaultLevel FoundryAreaLevel `protobuf:"varint,4,opt,name=default_level,json=defaultLevel,proto3,enum=helix.foundry.v1.FoundryAreaLevel" json:"default_level,omitempty"`
+}
+
+func (x *FoundryRolePermission) Reset() {
+	*x = FoundryRolePermission{}
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[218]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FoundryRolePermission) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FoundryRolePermission) ProtoMessage() {}
+
+func (x *FoundryRolePermission) ProtoReflect() protoreflect.Message {
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[218]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FoundryRolePermission.ProtoReflect.Descriptor instead.
+func (*FoundryRolePermission) Descriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{218}
+}
+
+func (x *FoundryRolePermission) GetRole() FoundryRole {
+	if x != nil {
+		return x.Role
+	}
+	return FoundryRole_FOUNDRY_ROLE_UNSPECIFIED
+}
+
+func (x *FoundryRolePermission) GetArea() FoundryArea {
+	if x != nil {
+		return x.Area
+	}
+	return FoundryArea_FOUNDRY_AREA_UNSPECIFIED
+}
+
+func (x *FoundryRolePermission) GetLevel() FoundryAreaLevel {
+	if x != nil {
+		return x.Level
+	}
+	return FoundryAreaLevel_FOUNDRY_AREA_LEVEL_UNSPECIFIED
+}
+
+func (x *FoundryRolePermission) GetDefaultLevel() FoundryAreaLevel {
+	if x != nil {
+		return x.DefaultLevel
+	}
+	return FoundryAreaLevel_FOUNDRY_AREA_LEVEL_UNSPECIFIED
+}
+
+// FoundryRolePermissions are what a workspace's admins and members may do
+// in each area, as its owners set it.
+type FoundryRolePermissions struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// Every role and area, in the Roles page's order: admins' areas, then
+	// members'.
+	Permissions []*FoundryRolePermission `protobuf:"bytes,1,rep,name=permissions,proto3" json:"permissions,omitempty"`
+	// Whether the caller may change them: owners.
+	CanChange bool `protobuf:"varint,2,opt,name=can_change,json=canChange,proto3" json:"can_change,omitempty"`
+	// Who last set a level away from its default, and when; unset while every
+	// level is at its default.
+	UpdatedByUserId string                 `protobuf:"bytes,3,opt,name=updated_by_user_id,json=updatedByUserId,proto3" json:"updated_by_user_id,omitempty"`
+	UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+}
+
+func (x *FoundryRolePermissions) Reset() {
+	*x = FoundryRolePermissions{}
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[219]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FoundryRolePermissions) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FoundryRolePermissions) ProtoMessage() {}
+
+func (x *FoundryRolePermissions) ProtoReflect() protoreflect.Message {
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[219]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FoundryRolePermissions.ProtoReflect.Descriptor instead.
+func (*FoundryRolePermissions) Descriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{219}
+}
+
+func (x *FoundryRolePermissions) GetPermissions() []*FoundryRolePermission {
+	if x != nil {
+		return x.Permissions
+	}
+	return nil
+}
+
+func (x *FoundryRolePermissions) GetCanChange() bool {
+	if x != nil {
+		return x.CanChange
+	}
+	return false
+}
+
+func (x *FoundryRolePermissions) GetUpdatedByUserId() string {
+	if x != nil {
+		return x.UpdatedByUserId
+	}
+	return ""
+}
+
+func (x *FoundryRolePermissions) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
 // FoundryDashboardShare is a dashboard's public snapshot.
 type FoundryDashboardShare struct {
 	state         protoimpl.MessageState
@@ -23552,7 +23887,7 @@ type FoundryDashboardShare struct {
 
 func (x *FoundryDashboardShare) Reset() {
 	*x = FoundryDashboardShare{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[218]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[220]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23564,7 +23899,7 @@ func (x *FoundryDashboardShare) String() string {
 func (*FoundryDashboardShare) ProtoMessage() {}
 
 func (x *FoundryDashboardShare) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[218]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[220]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23577,7 +23912,7 @@ func (x *FoundryDashboardShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDashboardShare.ProtoReflect.Descriptor instead.
 func (*FoundryDashboardShare) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{218}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{220}
 }
 
 func (x *FoundryDashboardShare) GetToken() string {
@@ -23657,7 +23992,7 @@ type FoundryAutomationSuggestion struct {
 
 func (x *FoundryAutomationSuggestion) Reset() {
 	*x = FoundryAutomationSuggestion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[219]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[221]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23669,7 +24004,7 @@ func (x *FoundryAutomationSuggestion) String() string {
 func (*FoundryAutomationSuggestion) ProtoMessage() {}
 
 func (x *FoundryAutomationSuggestion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[219]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[221]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23682,7 +24017,7 @@ func (x *FoundryAutomationSuggestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationSuggestion.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationSuggestion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{219}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{221}
 }
 
 func (x *FoundryAutomationSuggestion) GetTitle() string {
@@ -23798,7 +24133,7 @@ type FoundryAutomation struct {
 
 func (x *FoundryAutomation) Reset() {
 	*x = FoundryAutomation{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[220]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[222]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23810,7 +24145,7 @@ func (x *FoundryAutomation) String() string {
 func (*FoundryAutomation) ProtoMessage() {}
 
 func (x *FoundryAutomation) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[220]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[222]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23823,7 +24158,7 @@ func (x *FoundryAutomation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomation.ProtoReflect.Descriptor instead.
 func (*FoundryAutomation) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{220}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{222}
 }
 
 func (x *FoundryAutomation) GetId() string {
@@ -24072,7 +24407,7 @@ type FoundryAutomationOntology struct {
 
 func (x *FoundryAutomationOntology) Reset() {
 	*x = FoundryAutomationOntology{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[221]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[223]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24084,7 +24419,7 @@ func (x *FoundryAutomationOntology) String() string {
 func (*FoundryAutomationOntology) ProtoMessage() {}
 
 func (x *FoundryAutomationOntology) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[221]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[223]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24097,7 +24432,7 @@ func (x *FoundryAutomationOntology) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationOntology.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationOntology) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{221}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{223}
 }
 
 func (x *FoundryAutomationOntology) GetOntologyId() string {
@@ -24196,7 +24531,7 @@ type FoundryAutomationRunCounts struct {
 
 func (x *FoundryAutomationRunCounts) Reset() {
 	*x = FoundryAutomationRunCounts{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[222]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[224]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24208,7 +24543,7 @@ func (x *FoundryAutomationRunCounts) String() string {
 func (*FoundryAutomationRunCounts) ProtoMessage() {}
 
 func (x *FoundryAutomationRunCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[222]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[224]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24221,7 +24556,7 @@ func (x *FoundryAutomationRunCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunCounts.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunCounts) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{222}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{224}
 }
 
 func (x *FoundryAutomationRunCounts) GetRuns() int32 {
@@ -24274,7 +24609,7 @@ type FoundryAutomationRunDay struct {
 
 func (x *FoundryAutomationRunDay) Reset() {
 	*x = FoundryAutomationRunDay{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[223]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[225]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24286,7 +24621,7 @@ func (x *FoundryAutomationRunDay) String() string {
 func (*FoundryAutomationRunDay) ProtoMessage() {}
 
 func (x *FoundryAutomationRunDay) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[223]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[225]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24299,7 +24634,7 @@ func (x *FoundryAutomationRunDay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunDay.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunDay) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{223}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{225}
 }
 
 func (x *FoundryAutomationRunDay) GetDate() string {
@@ -24344,7 +24679,7 @@ type FoundryAutomationRunSummary struct {
 
 func (x *FoundryAutomationRunSummary) Reset() {
 	*x = FoundryAutomationRunSummary{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[224]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[226]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24356,7 +24691,7 @@ func (x *FoundryAutomationRunSummary) String() string {
 func (*FoundryAutomationRunSummary) ProtoMessage() {}
 
 func (x *FoundryAutomationRunSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[224]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[226]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24369,7 +24704,7 @@ func (x *FoundryAutomationRunSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunSummary.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunSummary) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{224}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{226}
 }
 
 func (x *FoundryAutomationRunSummary) GetDays() int32 {
@@ -24440,7 +24775,7 @@ type FoundryAutomationRun struct {
 
 func (x *FoundryAutomationRun) Reset() {
 	*x = FoundryAutomationRun{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[225]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[227]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24452,7 +24787,7 @@ func (x *FoundryAutomationRun) String() string {
 func (*FoundryAutomationRun) ProtoMessage() {}
 
 func (x *FoundryAutomationRun) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[225]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[227]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24465,7 +24800,7 @@ func (x *FoundryAutomationRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRun.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRun) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{225}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{227}
 }
 
 func (x *FoundryAutomationRun) GetId() string {
@@ -24606,7 +24941,7 @@ type FoundryAutomationRunOntology struct {
 
 func (x *FoundryAutomationRunOntology) Reset() {
 	*x = FoundryAutomationRunOntology{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[226]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[228]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24618,7 +24953,7 @@ func (x *FoundryAutomationRunOntology) String() string {
 func (*FoundryAutomationRunOntology) ProtoMessage() {}
 
 func (x *FoundryAutomationRunOntology) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[226]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[228]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24631,7 +24966,7 @@ func (x *FoundryAutomationRunOntology) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunOntology.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunOntology) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{226}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{228}
 }
 
 func (x *FoundryAutomationRunOntology) GetOntologyId() string {
@@ -24726,7 +25061,7 @@ type FoundryAutomationRunNode struct {
 
 func (x *FoundryAutomationRunNode) Reset() {
 	*x = FoundryAutomationRunNode{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[227]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[229]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24738,7 +25073,7 @@ func (x *FoundryAutomationRunNode) String() string {
 func (*FoundryAutomationRunNode) ProtoMessage() {}
 
 func (x *FoundryAutomationRunNode) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[227]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[229]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24751,7 +25086,7 @@ func (x *FoundryAutomationRunNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunNode.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunNode) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{227}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{229}
 }
 
 func (x *FoundryAutomationRunNode) GetNodeId() string {
@@ -24862,7 +25197,7 @@ type FoundrySlack struct {
 
 func (x *FoundrySlack) Reset() {
 	*x = FoundrySlack{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[228]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[230]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24874,7 +25209,7 @@ func (x *FoundrySlack) String() string {
 func (*FoundrySlack) ProtoMessage() {}
 
 func (x *FoundrySlack) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[228]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[230]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24887,7 +25222,7 @@ func (x *FoundrySlack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlack.ProtoReflect.Descriptor instead.
 func (*FoundrySlack) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{228}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{230}
 }
 
 func (x *FoundrySlack) GetWorkspaceId() string {
@@ -24961,7 +25296,7 @@ type FoundrySlackInstall struct {
 
 func (x *FoundrySlackInstall) Reset() {
 	*x = FoundrySlackInstall{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[229]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[231]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24973,7 +25308,7 @@ func (x *FoundrySlackInstall) String() string {
 func (*FoundrySlackInstall) ProtoMessage() {}
 
 func (x *FoundrySlackInstall) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[229]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[231]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24986,7 +25321,7 @@ func (x *FoundrySlackInstall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackInstall.ProtoReflect.Descriptor instead.
 func (*FoundrySlackInstall) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{229}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{231}
 }
 
 func (x *FoundrySlackInstall) GetTeamId() string {
@@ -25102,7 +25437,7 @@ type FoundrySlackBot struct {
 
 func (x *FoundrySlackBot) Reset() {
 	*x = FoundrySlackBot{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[230]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[232]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25114,7 +25449,7 @@ func (x *FoundrySlackBot) String() string {
 func (*FoundrySlackBot) ProtoMessage() {}
 
 func (x *FoundrySlackBot) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[230]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[232]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25127,7 +25462,7 @@ func (x *FoundrySlackBot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackBot.ProtoReflect.Descriptor instead.
 func (*FoundrySlackBot) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{230}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{232}
 }
 
 func (x *FoundrySlackBot) GetCredentialId() string {
@@ -25177,7 +25512,7 @@ type FoundrySlackLink struct {
 
 func (x *FoundrySlackLink) Reset() {
 	*x = FoundrySlackLink{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[231]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[233]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25189,7 +25524,7 @@ func (x *FoundrySlackLink) String() string {
 func (*FoundrySlackLink) ProtoMessage() {}
 
 func (x *FoundrySlackLink) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[231]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[233]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25202,7 +25537,7 @@ func (x *FoundrySlackLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackLink.ProtoReflect.Descriptor instead.
 func (*FoundrySlackLink) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{231}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{233}
 }
 
 func (x *FoundrySlackLink) GetSlackUserId() string {
@@ -25270,7 +25605,7 @@ type FoundrySlackUserSearch struct {
 
 func (x *FoundrySlackUserSearch) Reset() {
 	*x = FoundrySlackUserSearch{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[232]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[234]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25282,7 +25617,7 @@ func (x *FoundrySlackUserSearch) String() string {
 func (*FoundrySlackUserSearch) ProtoMessage() {}
 
 func (x *FoundrySlackUserSearch) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[232]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[234]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25295,7 +25630,7 @@ func (x *FoundrySlackUserSearch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackUserSearch.ProtoReflect.Descriptor instead.
 func (*FoundrySlackUserSearch) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{232}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{234}
 }
 
 func (x *FoundrySlackUserSearch) GetAvailable() bool {
@@ -25362,7 +25697,7 @@ type FoundrySlackAccessRequest struct {
 
 func (x *FoundrySlackAccessRequest) Reset() {
 	*x = FoundrySlackAccessRequest{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[233]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[235]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25374,7 +25709,7 @@ func (x *FoundrySlackAccessRequest) String() string {
 func (*FoundrySlackAccessRequest) ProtoMessage() {}
 
 func (x *FoundrySlackAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[233]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[235]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25387,7 +25722,7 @@ func (x *FoundrySlackAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackAccessRequest.ProtoReflect.Descriptor instead.
 func (*FoundrySlackAccessRequest) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{233}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{235}
 }
 
 func (x *FoundrySlackAccessRequest) GetSlackUserId() string {
@@ -25433,7 +25768,7 @@ type FoundryRelay struct {
 
 func (x *FoundryRelay) Reset() {
 	*x = FoundryRelay{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[234]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[236]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25445,7 +25780,7 @@ func (x *FoundryRelay) String() string {
 func (*FoundryRelay) ProtoMessage() {}
 
 func (x *FoundryRelay) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[234]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[236]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25458,7 +25793,7 @@ func (x *FoundryRelay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryRelay.ProtoReflect.Descriptor instead.
 func (*FoundryRelay) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{234}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{236}
 }
 
 func (x *FoundryRelay) GetLinked() bool {
@@ -25530,7 +25865,7 @@ type FoundryRelayLink struct {
 
 func (x *FoundryRelayLink) Reset() {
 	*x = FoundryRelayLink{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[235]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[237]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25542,7 +25877,7 @@ func (x *FoundryRelayLink) String() string {
 func (*FoundryRelayLink) ProtoMessage() {}
 
 func (x *FoundryRelayLink) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[235]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[237]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25555,7 +25890,7 @@ func (x *FoundryRelayLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryRelayLink.ProtoReflect.Descriptor instead.
 func (*FoundryRelayLink) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{235}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{237}
 }
 
 func (x *FoundryRelayLink) GetId() string {
@@ -25648,7 +25983,7 @@ type FoundryRelayLinkInstall struct {
 
 func (x *FoundryRelayLinkInstall) Reset() {
 	*x = FoundryRelayLinkInstall{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[236]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[238]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25660,7 +25995,7 @@ func (x *FoundryRelayLinkInstall) String() string {
 func (*FoundryRelayLinkInstall) ProtoMessage() {}
 
 func (x *FoundryRelayLinkInstall) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[236]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[238]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25673,7 +26008,7 @@ func (x *FoundryRelayLinkInstall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryRelayLinkInstall.ProtoReflect.Descriptor instead.
 func (*FoundryRelayLinkInstall) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{236}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{238}
 }
 
 func (x *FoundryRelayLinkInstall) GetTeamId() string {
@@ -25709,7 +26044,7 @@ type FoundryReviewPrecision_Band struct {
 
 func (x *FoundryReviewPrecision_Band) Reset() {
 	*x = FoundryReviewPrecision_Band{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[248]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[250]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25721,7 +26056,7 @@ func (x *FoundryReviewPrecision_Band) String() string {
 func (*FoundryReviewPrecision_Band) ProtoMessage() {}
 
 func (x *FoundryReviewPrecision_Band) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[248]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[250]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25769,7 +26104,7 @@ type FoundryLoadAccessInputs_Table struct {
 
 func (x *FoundryLoadAccessInputs_Table) Reset() {
 	*x = FoundryLoadAccessInputs_Table{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[249]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[251]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25781,7 +26116,7 @@ func (x *FoundryLoadAccessInputs_Table) String() string {
 func (*FoundryLoadAccessInputs_Table) ProtoMessage() {}
 
 func (x *FoundryLoadAccessInputs_Table) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[249]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[251]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25825,7 +26160,7 @@ type FoundryLoadAccessInputs_DocumentSet struct {
 
 func (x *FoundryLoadAccessInputs_DocumentSet) Reset() {
 	*x = FoundryLoadAccessInputs_DocumentSet{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[250]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[252]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25837,7 +26172,7 @@ func (x *FoundryLoadAccessInputs_DocumentSet) String() string {
 func (*FoundryLoadAccessInputs_DocumentSet) ProtoMessage() {}
 
 func (x *FoundryLoadAccessInputs_DocumentSet) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[250]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[252]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29457,6 +29792,37 @@ var file_helix_foundry_v1_types_proto_rawDesc = []byte{
 	0x0a, 0x75, 0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5f, 0x61, 0x74, 0x18, 0x07, 0x20, 0x01, 0x28,
 	0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f,
 	0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x52, 0x09, 0x75,
+	0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x41, 0x74, 0x22, 0x80, 0x02, 0x0a, 0x15, 0x46, 0x6f, 0x75,
+	0x6e, 0x64, 0x72, 0x79, 0x52, 0x6f, 0x6c, 0x65, 0x50, 0x65, 0x72, 0x6d, 0x69, 0x73, 0x73, 0x69,
+	0x6f, 0x6e, 0x12, 0x31, 0x0a, 0x04, 0x72, 0x6f, 0x6c, 0x65, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0e,
+	0x32, 0x1d, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79,
+	0x2e, 0x76, 0x31, 0x2e, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x52, 0x6f, 0x6c, 0x65, 0x52,
+	0x04, 0x72, 0x6f, 0x6c, 0x65, 0x12, 0x31, 0x0a, 0x04, 0x61, 0x72, 0x65, 0x61, 0x18, 0x02, 0x20,
+	0x01, 0x28, 0x0e, 0x32, 0x1d, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e,
+	0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x41, 0x72,
+	0x65, 0x61, 0x52, 0x04, 0x61, 0x72, 0x65, 0x61, 0x12, 0x38, 0x0a, 0x05, 0x6c, 0x65, 0x76, 0x65,
+	0x6c, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x22, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e,
+	0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x46, 0x6f, 0x75, 0x6e, 0x64,
+	0x72, 0x79, 0x41, 0x72, 0x65, 0x61, 0x4c, 0x65, 0x76, 0x65, 0x6c, 0x52, 0x05, 0x6c, 0x65, 0x76,
+	0x65, 0x6c, 0x12, 0x47, 0x0a, 0x0d, 0x64, 0x65, 0x66, 0x61, 0x75, 0x6c, 0x74, 0x5f, 0x6c, 0x65,
+	0x76, 0x65, 0x6c, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x22, 0x2e, 0x68, 0x65, 0x6c, 0x69,
+	0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x46, 0x6f, 0x75,
+	0x6e, 0x64, 0x72, 0x79, 0x41, 0x72, 0x65, 0x61, 0x4c, 0x65, 0x76, 0x65, 0x6c, 0x52, 0x0c, 0x64,
+	0x65, 0x66, 0x61, 0x75, 0x6c, 0x74, 0x4c, 0x65, 0x76, 0x65, 0x6c, 0x22, 0xea, 0x01, 0x0a, 0x16,
+	0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x52, 0x6f, 0x6c, 0x65, 0x50, 0x65, 0x72, 0x6d, 0x69,
+	0x73, 0x73, 0x69, 0x6f, 0x6e, 0x73, 0x12, 0x49, 0x0a, 0x0b, 0x70, 0x65, 0x72, 0x6d, 0x69, 0x73,
+	0x73, 0x69, 0x6f, 0x6e, 0x73, 0x18, 0x01, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65,
+	0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x46,
+	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x52, 0x6f, 0x6c, 0x65, 0x50, 0x65, 0x72, 0x6d, 0x69, 0x73,
+	0x73, 0x69, 0x6f, 0x6e, 0x52, 0x0b, 0x70, 0x65, 0x72, 0x6d, 0x69, 0x73, 0x73, 0x69, 0x6f, 0x6e,
+	0x73, 0x12, 0x1d, 0x0a, 0x0a, 0x63, 0x61, 0x6e, 0x5f, 0x63, 0x68, 0x61, 0x6e, 0x67, 0x65, 0x18,
+	0x02, 0x20, 0x01, 0x28, 0x08, 0x52, 0x09, 0x63, 0x61, 0x6e, 0x43, 0x68, 0x61, 0x6e, 0x67, 0x65,
+	0x12, 0x2b, 0x0a, 0x12, 0x75, 0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5f, 0x62, 0x79, 0x5f, 0x75,
+	0x73, 0x65, 0x72, 0x5f, 0x69, 0x64, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0f, 0x75, 0x70,
+	0x64, 0x61, 0x74, 0x65, 0x64, 0x42, 0x79, 0x55, 0x73, 0x65, 0x72, 0x49, 0x64, 0x12, 0x39, 0x0a,
+	0x0a, 0x75, 0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5f, 0x61, 0x74, 0x18, 0x04, 0x20, 0x01, 0x28,
+	0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f,
+	0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x52, 0x09, 0x75,
 	0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x41, 0x74, 0x22, 0x8e, 0x03, 0x0a, 0x15, 0x46, 0x6f, 0x75,
 	0x6e, 0x64, 0x72, 0x79, 0x44, 0x61, 0x73, 0x68, 0x62, 0x6f, 0x61, 0x72, 0x64, 0x53, 0x68, 0x61,
 	0x72, 0x65, 0x12, 0x14, 0x0a, 0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x18, 0x01, 0x20, 0x01, 0x28,
@@ -30362,140 +30728,172 @@ var file_helix_foundry_v1_types_proto_rawDesc = []byte{
 	0x47, 0x54, 0x48, 0x5f, 0x53, 0x54, 0x41, 0x4e, 0x44, 0x41, 0x52, 0x44, 0x10, 0x02, 0x12, 0x22,
 	0x0a, 0x1e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x4e, 0x53, 0x57, 0x45, 0x52,
 	0x5f, 0x4c, 0x45, 0x4e, 0x47, 0x54, 0x48, 0x5f, 0x44, 0x45, 0x54, 0x41, 0x49, 0x4c, 0x45, 0x44,
-	0x10, 0x03, 0x2a, 0x9a, 0x02, 0x0a, 0x1f, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x41, 0x75,
-	0x74, 0x6f, 0x6d, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x75, 0x67, 0x67, 0x65, 0x73, 0x74, 0x69,
-	0x6f, 0x6e, 0x4b, 0x69, 0x6e, 0x64, 0x12, 0x32, 0x0a, 0x2e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52,
-	0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47,
-	0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x4b, 0x49, 0x4e, 0x44, 0x5f, 0x55, 0x4e, 0x53,
-	0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x2f, 0x0a, 0x2b, 0x46, 0x4f,
-	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e,
-	0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x4b, 0x49, 0x4e, 0x44,
-	0x5f, 0x51, 0x55, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x10, 0x01, 0x12, 0x30, 0x0a, 0x2c, 0x46,
+	0x10, 0x03, 0x2a, 0x5c, 0x0a, 0x0b, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x52, 0x6f, 0x6c,
+	0x65, 0x12, 0x1c, 0x0a, 0x18, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x52, 0x4f, 0x4c,
+	0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12,
+	0x16, 0x0a, 0x12, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x52, 0x4f, 0x4c, 0x45, 0x5f,
+	0x41, 0x44, 0x4d, 0x49, 0x4e, 0x10, 0x01, 0x12, 0x17, 0x0a, 0x13, 0x46, 0x4f, 0x55, 0x4e, 0x44,
+	0x52, 0x59, 0x5f, 0x52, 0x4f, 0x4c, 0x45, 0x5f, 0x4d, 0x45, 0x4d, 0x42, 0x45, 0x52, 0x10, 0x02,
+	0x2a, 0x82, 0x02, 0x0a, 0x0b, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x41, 0x72, 0x65, 0x61,
+	0x12, 0x1c, 0x0a, 0x18, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41,
+	0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x18,
+	0x0a, 0x14, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x41,
+	0x4e, 0x41, 0x4c, 0x59, 0x53, 0x54, 0x10, 0x01, 0x12, 0x18, 0x0a, 0x14, 0x46, 0x4f, 0x55, 0x4e,
+	0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x45, 0x52,
+	0x10, 0x02, 0x12, 0x1b, 0x0a, 0x17, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52,
+	0x45, 0x41, 0x5f, 0x44, 0x41, 0x53, 0x48, 0x42, 0x4f, 0x41, 0x52, 0x44, 0x53, 0x10, 0x03, 0x12,
+	0x17, 0x0a, 0x13, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f,
+	0x41, 0x47, 0x45, 0x4e, 0x54, 0x53, 0x10, 0x04, 0x12, 0x1b, 0x0a, 0x17, 0x46, 0x4f, 0x55, 0x4e,
+	0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x4f, 0x4e, 0x54, 0x4f, 0x4c, 0x4f, 0x47,
+	0x49, 0x45, 0x53, 0x10, 0x05, 0x12, 0x1b, 0x0a, 0x17, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
+	0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x43, 0x4f, 0x4e, 0x4e, 0x45, 0x43, 0x54, 0x4f, 0x52, 0x53,
+	0x10, 0x06, 0x12, 0x16, 0x0a, 0x12, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52,
+	0x45, 0x41, 0x5f, 0x55, 0x53, 0x41, 0x47, 0x45, 0x10, 0x07, 0x12, 0x19, 0x0a, 0x15, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x53, 0x45, 0x54, 0x54, 0x49,
+	0x4e, 0x47, 0x53, 0x10, 0x08, 0x2a, 0x8f, 0x01, 0x0a, 0x10, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72,
+	0x79, 0x41, 0x72, 0x65, 0x61, 0x4c, 0x65, 0x76, 0x65, 0x6c, 0x12, 0x22, 0x0a, 0x1e, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x4c, 0x45, 0x56, 0x45, 0x4c,
+	0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x1d,
+	0x0a, 0x19, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x4c,
+	0x45, 0x56, 0x45, 0x4c, 0x5f, 0x48, 0x49, 0x44, 0x44, 0x45, 0x4e, 0x10, 0x01, 0x12, 0x1b, 0x0a,
+	0x17, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x4c, 0x45,
+	0x56, 0x45, 0x4c, 0x5f, 0x56, 0x49, 0x45, 0x57, 0x10, 0x02, 0x12, 0x1b, 0x0a, 0x17, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x52, 0x45, 0x41, 0x5f, 0x4c, 0x45, 0x56, 0x45, 0x4c,
+	0x5f, 0x45, 0x44, 0x49, 0x54, 0x10, 0x03, 0x2a, 0x9a, 0x02, 0x0a, 0x1f, 0x46, 0x6f, 0x75, 0x6e,
+	0x64, 0x72, 0x79, 0x41, 0x75, 0x74, 0x6f, 0x6d, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x75, 0x67,
+	0x67, 0x65, 0x73, 0x74, 0x69, 0x6f, 0x6e, 0x4b, 0x69, 0x6e, 0x64, 0x12, 0x32, 0x0a, 0x2e, 0x46,
 	0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f,
 	0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x4b, 0x49, 0x4e,
-	0x44, 0x5f, 0x44, 0x41, 0x53, 0x48, 0x42, 0x4f, 0x41, 0x52, 0x44, 0x10, 0x02, 0x12, 0x2f, 0x0a,
-	0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54,
-	0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x4b,
-	0x49, 0x4e, 0x44, 0x5f, 0x4f, 0x4e, 0x54, 0x4f, 0x4c, 0x4f, 0x47, 0x59, 0x10, 0x03, 0x12, 0x2f,
-	0x0a, 0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41,
-	0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f,
-	0x4b, 0x49, 0x4e, 0x44, 0x5f, 0x57, 0x4f, 0x52, 0x4b, 0x46, 0x4c, 0x4f, 0x57, 0x10, 0x04, 0x2a,
-	0xef, 0x02, 0x0a, 0x1f, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x41, 0x75, 0x74, 0x6f, 0x6d,
-	0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x75, 0x67, 0x67, 0x65, 0x73, 0x74, 0x69, 0x6f, 0x6e, 0x49,
-	0x63, 0x6f, 0x6e, 0x12, 0x32, 0x0a, 0x2e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41,
+	0x44, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12,
+	0x2f, 0x0a, 0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d,
+	0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e,
+	0x5f, 0x4b, 0x49, 0x4e, 0x44, 0x5f, 0x51, 0x55, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x10, 0x01,
+	0x12, 0x30, 0x0a, 0x2c, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f,
+	0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f,
+	0x4e, 0x5f, 0x4b, 0x49, 0x4e, 0x44, 0x5f, 0x44, 0x41, 0x53, 0x48, 0x42, 0x4f, 0x41, 0x52, 0x44,
+	0x10, 0x02, 0x12, 0x2f, 0x0a, 0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55,
+	0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54,
+	0x49, 0x4f, 0x4e, 0x5f, 0x4b, 0x49, 0x4e, 0x44, 0x5f, 0x4f, 0x4e, 0x54, 0x4f, 0x4c, 0x4f, 0x47,
+	0x59, 0x10, 0x03, 0x12, 0x2f, 0x0a, 0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41,
 	0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53,
-	0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43,
-	0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x2f, 0x0a, 0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44,
-	0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55,
-	0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x42, 0x52,
-	0x49, 0x45, 0x46, 0x49, 0x4e, 0x47, 0x10, 0x01, 0x12, 0x2c, 0x0a, 0x28, 0x46, 0x4f, 0x55, 0x4e,
+	0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x4b, 0x49, 0x4e, 0x44, 0x5f, 0x57, 0x4f, 0x52, 0x4b, 0x46, 0x4c,
+	0x4f, 0x57, 0x10, 0x04, 0x2a, 0xef, 0x02, 0x0a, 0x1f, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79,
+	0x41, 0x75, 0x74, 0x6f, 0x6d, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x75, 0x67, 0x67, 0x65, 0x73,
+	0x74, 0x69, 0x6f, 0x6e, 0x49, 0x63, 0x6f, 0x6e, 0x12, 0x32, 0x0a, 0x2e, 0x46, 0x4f, 0x55, 0x4e,
 	0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53,
-	0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x57,
-	0x41, 0x54, 0x43, 0x48, 0x10, 0x02, 0x12, 0x2c, 0x0a, 0x28, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52,
-	0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47,
-	0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x43, 0x48, 0x45,
-	0x43, 0x4b, 0x10, 0x03, 0x12, 0x2c, 0x0a, 0x28, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f,
-	0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45,
-	0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x41, 0x4c, 0x45, 0x52, 0x54,
-	0x10, 0x04, 0x12, 0x2e, 0x0a, 0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55,
-	0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54,
-	0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x52, 0x45, 0x46, 0x52, 0x45, 0x53, 0x48,
-	0x10, 0x05, 0x12, 0x2d, 0x0a, 0x29, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55,
-	0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54,
-	0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x52, 0x45, 0x50, 0x4f, 0x52, 0x54, 0x10,
-	0x06, 0x2a, 0x9d, 0x02, 0x0a, 0x21, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x41, 0x75, 0x74,
-	0x6f, 0x6d, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x75, 0x67, 0x67, 0x65, 0x73, 0x74, 0x69, 0x6f,
-	0x6e, 0x53, 0x6f, 0x75, 0x72, 0x63, 0x65, 0x12, 0x34, 0x0a, 0x30, 0x46, 0x4f, 0x55, 0x4e, 0x44,
+	0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x55,
+	0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x2f, 0x0a, 0x2b,
+	0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49,
+	0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43,
+	0x4f, 0x4e, 0x5f, 0x42, 0x52, 0x49, 0x45, 0x46, 0x49, 0x4e, 0x47, 0x10, 0x01, 0x12, 0x2c, 0x0a,
+	0x28, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54,
+	0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49,
+	0x43, 0x4f, 0x4e, 0x5f, 0x57, 0x41, 0x54, 0x43, 0x48, 0x10, 0x02, 0x12, 0x2c, 0x0a, 0x28, 0x46,
+	0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f,
+	0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f,
+	0x4e, 0x5f, 0x43, 0x48, 0x45, 0x43, 0x4b, 0x10, 0x03, 0x12, 0x2c, 0x0a, 0x28, 0x46, 0x4f, 0x55,
+	0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f,
+	0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f,
+	0x41, 0x4c, 0x45, 0x52, 0x54, 0x10, 0x04, 0x12, 0x2e, 0x0a, 0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44,
 	0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55,
-	0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f,
-	0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x2e, 0x0a,
-	0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54,
-	0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53,
-	0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x4d, 0x4f, 0x44, 0x45, 0x4c, 0x10, 0x01, 0x12, 0x32, 0x0a,
-	0x2e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54,
-	0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53,
-	0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x51, 0x55, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x53, 0x10,
-	0x02, 0x12, 0x2e, 0x0a, 0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54,
-	0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49,
-	0x4f, 0x4e, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x53, 0x45, 0x54, 0x55, 0x50, 0x10,
-	0x03, 0x12, 0x2e, 0x0a, 0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54,
-	0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49,
-	0x4f, 0x4e, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x46, 0x49, 0x58, 0x45, 0x44, 0x10,
-	0x04, 0x2a, 0x98, 0x01, 0x0a, 0x18, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61,
-	0x63, 0x6b, 0x49, 0x64, 0x65, 0x6e, 0x74, 0x69, 0x74, 0x79, 0x4d, 0x6f, 0x64, 0x65, 0x12, 0x2b,
-	0x0a, 0x27, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f,
-	0x49, 0x44, 0x45, 0x4e, 0x54, 0x49, 0x54, 0x59, 0x5f, 0x4d, 0x4f, 0x44, 0x45, 0x5f, 0x55, 0x4e,
-	0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x2a, 0x0a, 0x26, 0x46,
-	0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x49, 0x44, 0x45,
-	0x4e, 0x54, 0x49, 0x54, 0x59, 0x5f, 0x4d, 0x4f, 0x44, 0x45, 0x5f, 0x50, 0x45, 0x52, 0x5f, 0x50,
-	0x45, 0x52, 0x53, 0x4f, 0x4e, 0x10, 0x01, 0x12, 0x23, 0x0a, 0x1f, 0x46, 0x4f, 0x55, 0x4e, 0x44,
-	0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x49, 0x44, 0x45, 0x4e, 0x54, 0x49, 0x54,
-	0x59, 0x5f, 0x4d, 0x4f, 0x44, 0x45, 0x5f, 0x42, 0x4f, 0x54, 0x10, 0x02, 0x2a, 0x8b, 0x01, 0x0a,
-	0x14, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61, 0x63, 0x6b, 0x42, 0x6f, 0x74,
-	0x53, 0x63, 0x6f, 0x70, 0x65, 0x12, 0x27, 0x0a, 0x23, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
-	0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x42, 0x4f, 0x54, 0x5f, 0x53, 0x43, 0x4f, 0x50, 0x45,
-	0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x25,
-	0x0a, 0x21, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f,
-	0x42, 0x4f, 0x54, 0x5f, 0x53, 0x43, 0x4f, 0x50, 0x45, 0x5f, 0x57, 0x4f, 0x52, 0x4b, 0x53, 0x50,
-	0x41, 0x43, 0x45, 0x10, 0x01, 0x12, 0x23, 0x0a, 0x1f, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
-	0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x42, 0x4f, 0x54, 0x5f, 0x53, 0x43, 0x4f, 0x50, 0x45,
-	0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x53, 0x10, 0x02, 0x2a, 0xaf, 0x01, 0x0a, 0x16, 0x46,
-	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61, 0x63, 0x6b, 0x4c, 0x69, 0x6e, 0x6b, 0x41,
-	0x63, 0x63, 0x65, 0x73, 0x73, 0x12, 0x29, 0x0a, 0x25, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
+	0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x52, 0x45,
+	0x46, 0x52, 0x45, 0x53, 0x48, 0x10, 0x05, 0x12, 0x2d, 0x0a, 0x29, 0x46, 0x4f, 0x55, 0x4e, 0x44,
+	0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55,
+	0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x49, 0x43, 0x4f, 0x4e, 0x5f, 0x52, 0x45,
+	0x50, 0x4f, 0x52, 0x54, 0x10, 0x06, 0x2a, 0x9d, 0x02, 0x0a, 0x21, 0x46, 0x6f, 0x75, 0x6e, 0x64,
+	0x72, 0x79, 0x41, 0x75, 0x74, 0x6f, 0x6d, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x75, 0x67, 0x67,
+	0x65, 0x73, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x6f, 0x75, 0x72, 0x63, 0x65, 0x12, 0x34, 0x0a, 0x30,
+	0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49,
+	0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x4f,
+	0x55, 0x52, 0x43, 0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44,
+	0x10, 0x00, 0x12, 0x2e, 0x0a, 0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55,
+	0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54,
+	0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x4d, 0x4f, 0x44, 0x45, 0x4c,
+	0x10, 0x01, 0x12, 0x32, 0x0a, 0x2e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x41, 0x55,
+	0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47, 0x47, 0x45, 0x53, 0x54,
+	0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x51, 0x55, 0x45, 0x53, 0x54,
+	0x49, 0x4f, 0x4e, 0x53, 0x10, 0x02, 0x12, 0x2e, 0x0a, 0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52,
+	0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47,
+	0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x53,
+	0x45, 0x54, 0x55, 0x50, 0x10, 0x03, 0x12, 0x2e, 0x0a, 0x2a, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52,
+	0x59, 0x5f, 0x41, 0x55, 0x54, 0x4f, 0x4d, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x55, 0x47,
+	0x47, 0x45, 0x53, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x5f, 0x46,
+	0x49, 0x58, 0x45, 0x44, 0x10, 0x04, 0x2a, 0x98, 0x01, 0x0a, 0x18, 0x46, 0x6f, 0x75, 0x6e, 0x64,
+	0x72, 0x79, 0x53, 0x6c, 0x61, 0x63, 0x6b, 0x49, 0x64, 0x65, 0x6e, 0x74, 0x69, 0x74, 0x79, 0x4d,
+	0x6f, 0x64, 0x65, 0x12, 0x2b, 0x0a, 0x27, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53,
+	0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x49, 0x44, 0x45, 0x4e, 0x54, 0x49, 0x54, 0x59, 0x5f, 0x4d, 0x4f,
+	0x44, 0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00,
+	0x12, 0x2a, 0x0a, 0x26, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43,
+	0x4b, 0x5f, 0x49, 0x44, 0x45, 0x4e, 0x54, 0x49, 0x54, 0x59, 0x5f, 0x4d, 0x4f, 0x44, 0x45, 0x5f,
+	0x50, 0x45, 0x52, 0x5f, 0x50, 0x45, 0x52, 0x53, 0x4f, 0x4e, 0x10, 0x01, 0x12, 0x23, 0x0a, 0x1f,
+	0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x49, 0x44,
+	0x45, 0x4e, 0x54, 0x49, 0x54, 0x59, 0x5f, 0x4d, 0x4f, 0x44, 0x45, 0x5f, 0x42, 0x4f, 0x54, 0x10,
+	0x02, 0x2a, 0x8b, 0x01, 0x0a, 0x14, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61,
+	0x63, 0x6b, 0x42, 0x6f, 0x74, 0x53, 0x63, 0x6f, 0x70, 0x65, 0x12, 0x27, 0x0a, 0x23, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x42, 0x4f, 0x54, 0x5f,
+	0x53, 0x43, 0x4f, 0x50, 0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45,
+	0x44, 0x10, 0x00, 0x12, 0x25, 0x0a, 0x21, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53,
+	0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x42, 0x4f, 0x54, 0x5f, 0x53, 0x43, 0x4f, 0x50, 0x45, 0x5f, 0x57,
+	0x4f, 0x52, 0x4b, 0x53, 0x50, 0x41, 0x43, 0x45, 0x10, 0x01, 0x12, 0x23, 0x0a, 0x1f, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x42, 0x4f, 0x54, 0x5f,
+	0x53, 0x43, 0x4f, 0x50, 0x45, 0x5f, 0x53, 0x4f, 0x55, 0x52, 0x43, 0x45, 0x53, 0x10, 0x02, 0x2a,
+	0xaf, 0x01, 0x0a, 0x16, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61, 0x63, 0x6b,
+	0x4c, 0x69, 0x6e, 0x6b, 0x41, 0x63, 0x63, 0x65, 0x73, 0x73, 0x12, 0x29, 0x0a, 0x25, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b,
+	0x5f, 0x41, 0x43, 0x43, 0x45, 0x53, 0x53, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46,
+	0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x22, 0x0a, 0x1e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
 	0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x41, 0x43, 0x43, 0x45,
-	0x53, 0x53, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00,
-	0x12, 0x22, 0x0a, 0x1e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43,
-	0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x41, 0x43, 0x43, 0x45, 0x53, 0x53, 0x5f, 0x46, 0x55,
-	0x4c, 0x4c, 0x10, 0x01, 0x12, 0x22, 0x0a, 0x1e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f,
-	0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x41, 0x43, 0x43, 0x45, 0x53,
-	0x53, 0x5f, 0x52, 0x45, 0x41, 0x44, 0x10, 0x02, 0x12, 0x22, 0x0a, 0x1e, 0x46, 0x4f, 0x55, 0x4e,
-	0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x41,
-	0x43, 0x43, 0x45, 0x53, 0x53, 0x5f, 0x4e, 0x4f, 0x4e, 0x45, 0x10, 0x03, 0x2a, 0x9a, 0x02, 0x0a,
-	0x1c, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61, 0x63, 0x6b, 0x43, 0x6f, 0x6e,
-	0x76, 0x65, 0x72, 0x73, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x54, 0x79, 0x70, 0x65, 0x12, 0x2f, 0x0a,
-	0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x43,
-	0x4f, 0x4e, 0x56, 0x45, 0x52, 0x53, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x54, 0x59, 0x50, 0x45,
-	0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x32,
-	0x0a, 0x2e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f,
-	0x43, 0x4f, 0x4e, 0x56, 0x45, 0x52, 0x53, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x54, 0x59, 0x50,
-	0x45, 0x5f, 0x50, 0x55, 0x42, 0x4c, 0x49, 0x43, 0x5f, 0x43, 0x48, 0x41, 0x4e, 0x4e, 0x45, 0x4c,
-	0x10, 0x01, 0x12, 0x33, 0x0a, 0x2f, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c,
+	0x53, 0x53, 0x5f, 0x46, 0x55, 0x4c, 0x4c, 0x10, 0x01, 0x12, 0x22, 0x0a, 0x1e, 0x46, 0x4f, 0x55,
+	0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f,
+	0x41, 0x43, 0x43, 0x45, 0x53, 0x53, 0x5f, 0x52, 0x45, 0x41, 0x44, 0x10, 0x02, 0x12, 0x22, 0x0a,
+	0x1e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c,
+	0x49, 0x4e, 0x4b, 0x5f, 0x41, 0x43, 0x43, 0x45, 0x53, 0x53, 0x5f, 0x4e, 0x4f, 0x4e, 0x45, 0x10,
+	0x03, 0x2a, 0x9a, 0x02, 0x0a, 0x1c, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61,
+	0x63, 0x6b, 0x43, 0x6f, 0x6e, 0x76, 0x65, 0x72, 0x73, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x54, 0x79,
+	0x70, 0x65, 0x12, 0x2f, 0x0a, 0x2b, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c,
 	0x41, 0x43, 0x4b, 0x5f, 0x43, 0x4f, 0x4e, 0x56, 0x45, 0x52, 0x53, 0x41, 0x54, 0x49, 0x4f, 0x4e,
-	0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x50, 0x52, 0x49, 0x56, 0x41, 0x54, 0x45, 0x5f, 0x43, 0x48,
-	0x41, 0x4e, 0x4e, 0x45, 0x4c, 0x10, 0x02, 0x12, 0x2c, 0x0a, 0x28, 0x46, 0x4f, 0x55, 0x4e, 0x44,
+	0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45,
+	0x44, 0x10, 0x00, 0x12, 0x32, 0x0a, 0x2e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53,
+	0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x43, 0x4f, 0x4e, 0x56, 0x45, 0x52, 0x53, 0x41, 0x54, 0x49, 0x4f,
+	0x4e, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x50, 0x55, 0x42, 0x4c, 0x49, 0x43, 0x5f, 0x43, 0x48,
+	0x41, 0x4e, 0x4e, 0x45, 0x4c, 0x10, 0x01, 0x12, 0x33, 0x0a, 0x2f, 0x46, 0x4f, 0x55, 0x4e, 0x44,
 	0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x43, 0x4f, 0x4e, 0x56, 0x45, 0x52, 0x53,
-	0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x47, 0x52, 0x4f, 0x55, 0x50,
-	0x5f, 0x44, 0x4d, 0x10, 0x03, 0x12, 0x32, 0x0a, 0x2e, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
-	0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x43, 0x4f, 0x4e, 0x56, 0x45, 0x52, 0x53, 0x41, 0x54,
-	0x49, 0x4f, 0x4e, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x44, 0x49, 0x52, 0x45, 0x43, 0x54, 0x5f,
-	0x4d, 0x45, 0x53, 0x53, 0x41, 0x47, 0x45, 0x10, 0x04, 0x2a, 0xd3, 0x01, 0x0a, 0x17, 0x46, 0x6f,
-	0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61, 0x63, 0x6b, 0x4c, 0x69, 0x6e, 0x6b, 0x52, 0x65,
-	0x66, 0x75, 0x73, 0x61, 0x6c, 0x12, 0x2a, 0x0a, 0x26, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
+	0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x50, 0x52, 0x49, 0x56, 0x41,
+	0x54, 0x45, 0x5f, 0x43, 0x48, 0x41, 0x4e, 0x4e, 0x45, 0x4c, 0x10, 0x02, 0x12, 0x2c, 0x0a, 0x28,
+	0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x43, 0x4f,
+	0x4e, 0x56, 0x45, 0x52, 0x53, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f,
+	0x47, 0x52, 0x4f, 0x55, 0x50, 0x5f, 0x44, 0x4d, 0x10, 0x03, 0x12, 0x32, 0x0a, 0x2e, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x43, 0x4f, 0x4e, 0x56,
+	0x45, 0x52, 0x53, 0x41, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x44, 0x49,
+	0x52, 0x45, 0x43, 0x54, 0x5f, 0x4d, 0x45, 0x53, 0x53, 0x41, 0x47, 0x45, 0x10, 0x04, 0x2a, 0xd3,
+	0x01, 0x0a, 0x17, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x53, 0x6c, 0x61, 0x63, 0x6b, 0x4c,
+	0x69, 0x6e, 0x6b, 0x52, 0x65, 0x66, 0x75, 0x73, 0x61, 0x6c, 0x12, 0x2a, 0x0a, 0x26, 0x46, 0x4f,
+	0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b,
+	0x5f, 0x52, 0x45, 0x46, 0x55, 0x53, 0x41, 0x4c, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49,
+	0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x2d, 0x0a, 0x29, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52,
+	0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x52, 0x45, 0x46,
+	0x55, 0x53, 0x41, 0x4c, 0x5f, 0x45, 0x4d, 0x41, 0x49, 0x4c, 0x5f, 0x4d, 0x49, 0x53, 0x4d, 0x41,
+	0x54, 0x43, 0x48, 0x10, 0x01, 0x12, 0x30, 0x0a, 0x2c, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59,
 	0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x52, 0x45, 0x46, 0x55,
-	0x53, 0x41, 0x4c, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10,
-	0x00, 0x12, 0x2d, 0x0a, 0x29, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41,
-	0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x52, 0x45, 0x46, 0x55, 0x53, 0x41, 0x4c, 0x5f,
-	0x45, 0x4d, 0x41, 0x49, 0x4c, 0x5f, 0x4d, 0x49, 0x53, 0x4d, 0x41, 0x54, 0x43, 0x48, 0x10, 0x01,
-	0x12, 0x30, 0x0a, 0x2c, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43,
-	0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x52, 0x45, 0x46, 0x55, 0x53, 0x41, 0x4c, 0x5f, 0x45,
-	0x4d, 0x41, 0x49, 0x4c, 0x5f, 0x55, 0x4e, 0x43, 0x4f, 0x4e, 0x46, 0x49, 0x52, 0x4d, 0x45, 0x44,
-	0x10, 0x02, 0x12, 0x2b, 0x0a, 0x27, 0x46, 0x4f, 0x55, 0x4e, 0x44, 0x52, 0x59, 0x5f, 0x53, 0x4c,
-	0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x52, 0x45, 0x46, 0x55, 0x53, 0x41, 0x4c,
-	0x5f, 0x4e, 0x4f, 0x54, 0x5f, 0x41, 0x5f, 0x4d, 0x45, 0x4d, 0x42, 0x45, 0x52, 0x10, 0x03, 0x42,
-	0xd3, 0x01, 0x0a, 0x14, 0x63, 0x6f, 0x6d, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f,
-	0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x42, 0x0a, 0x54, 0x79, 0x70, 0x65, 0x73, 0x50,
-	0x72, 0x6f, 0x74, 0x6f, 0x50, 0x01, 0x5a, 0x4d, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63,
-	0x6f, 0x6d, 0x2f, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x64, 0x62, 0x2f, 0x68, 0x65, 0x6c, 0x69, 0x78,
-	0x2d, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2f, 0x62, 0x61, 0x63, 0x6b, 0x65, 0x6e, 0x64,
-	0x2f, 0x70, 0x62, 0x2f, 0x67, 0x65, 0x6e, 0x2f, 0x67, 0x6f, 0x2f, 0x68, 0x65, 0x6c, 0x69, 0x78,
-	0x2f, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2f, 0x76, 0x31, 0x3b, 0x66, 0x6f, 0x75, 0x6e,
-	0x64, 0x72, 0x79, 0x76, 0x31, 0xa2, 0x02, 0x03, 0x48, 0x46, 0x58, 0xaa, 0x02, 0x10, 0x48, 0x65,
-	0x6c, 0x69, 0x78, 0x2e, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x56, 0x31, 0xca, 0x02,
-	0x10, 0x48, 0x65, 0x6c, 0x69, 0x78, 0x5c, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x5c, 0x56,
-	0x31, 0xe2, 0x02, 0x1c, 0x48, 0x65, 0x6c, 0x69, 0x78, 0x5c, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72,
-	0x79, 0x5c, 0x56, 0x31, 0x5c, 0x47, 0x50, 0x42, 0x4d, 0x65, 0x74, 0x61, 0x64, 0x61, 0x74, 0x61,
-	0xea, 0x02, 0x12, 0x48, 0x65, 0x6c, 0x69, 0x78, 0x3a, 0x3a, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72,
-	0x79, 0x3a, 0x3a, 0x56, 0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x53, 0x41, 0x4c, 0x5f, 0x45, 0x4d, 0x41, 0x49, 0x4c, 0x5f, 0x55, 0x4e, 0x43, 0x4f, 0x4e, 0x46,
+	0x49, 0x52, 0x4d, 0x45, 0x44, 0x10, 0x02, 0x12, 0x2b, 0x0a, 0x27, 0x46, 0x4f, 0x55, 0x4e, 0x44,
+	0x52, 0x59, 0x5f, 0x53, 0x4c, 0x41, 0x43, 0x4b, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x5f, 0x52, 0x45,
+	0x46, 0x55, 0x53, 0x41, 0x4c, 0x5f, 0x4e, 0x4f, 0x54, 0x5f, 0x41, 0x5f, 0x4d, 0x45, 0x4d, 0x42,
+	0x45, 0x52, 0x10, 0x03, 0x42, 0xd3, 0x01, 0x0a, 0x14, 0x63, 0x6f, 0x6d, 0x2e, 0x68, 0x65, 0x6c,
+	0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x42, 0x0a, 0x54,
+	0x79, 0x70, 0x65, 0x73, 0x50, 0x72, 0x6f, 0x74, 0x6f, 0x50, 0x01, 0x5a, 0x4d, 0x67, 0x69, 0x74,
+	0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x64, 0x62, 0x2f,
+	0x68, 0x65, 0x6c, 0x69, 0x78, 0x2d, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2f, 0x62, 0x61,
+	0x63, 0x6b, 0x65, 0x6e, 0x64, 0x2f, 0x70, 0x62, 0x2f, 0x67, 0x65, 0x6e, 0x2f, 0x67, 0x6f, 0x2f,
+	0x68, 0x65, 0x6c, 0x69, 0x78, 0x2f, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2f, 0x76, 0x31,
+	0x3b, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x76, 0x31, 0xa2, 0x02, 0x03, 0x48, 0x46, 0x58,
+	0xaa, 0x02, 0x10, 0x48, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x46, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79,
+	0x2e, 0x56, 0x31, 0xca, 0x02, 0x10, 0x48, 0x65, 0x6c, 0x69, 0x78, 0x5c, 0x46, 0x6f, 0x75, 0x6e,
+	0x64, 0x72, 0x79, 0x5c, 0x56, 0x31, 0xe2, 0x02, 0x1c, 0x48, 0x65, 0x6c, 0x69, 0x78, 0x5c, 0x46,
+	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x5c, 0x56, 0x31, 0x5c, 0x47, 0x50, 0x42, 0x4d, 0x65, 0x74,
+	0x61, 0x64, 0x61, 0x74, 0x61, 0xea, 0x02, 0x12, 0x48, 0x65, 0x6c, 0x69, 0x78, 0x3a, 0x3a, 0x46,
+	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x3a, 0x3a, 0x56, 0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74,
+	0x6f, 0x33,
 }
 
 var (
@@ -30510,8 +30908,8 @@ func file_helix_foundry_v1_types_proto_rawDescGZIP() []byte {
 	return file_helix_foundry_v1_types_proto_rawDescData
 }
 
-var file_helix_foundry_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 45)
-var file_helix_foundry_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 251)
+var file_helix_foundry_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 48)
+var file_helix_foundry_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 253)
 var file_helix_foundry_v1_types_proto_goTypes = []any{
 	(FoundryTier)(0),                            // 0: helix.foundry.v1.FoundryTier
 	(SlackFeedState)(0),                         // 1: helix.foundry.v1.SlackFeedState
@@ -30548,692 +30946,703 @@ var file_helix_foundry_v1_types_proto_goTypes = []any{
 	(FoundryDashboardShareStatus)(0),            // 32: helix.foundry.v1.FoundryDashboardShareStatus
 	(FoundryDashboardLinkExpiry)(0),             // 33: helix.foundry.v1.FoundryDashboardLinkExpiry
 	(FoundryAnswerLength)(0),                    // 34: helix.foundry.v1.FoundryAnswerLength
-	(FoundryAutomationSuggestionKind)(0),        // 35: helix.foundry.v1.FoundryAutomationSuggestionKind
-	(FoundryAutomationSuggestionIcon)(0),        // 36: helix.foundry.v1.FoundryAutomationSuggestionIcon
-	(FoundryAutomationSuggestionSource)(0),      // 37: helix.foundry.v1.FoundryAutomationSuggestionSource
-	(FoundrySlackIdentityMode)(0),               // 38: helix.foundry.v1.FoundrySlackIdentityMode
-	(FoundrySlackBotScope)(0),                   // 39: helix.foundry.v1.FoundrySlackBotScope
-	(FoundrySlackLinkAccess)(0),                 // 40: helix.foundry.v1.FoundrySlackLinkAccess
-	(FoundrySlackConversationType)(0),           // 41: helix.foundry.v1.FoundrySlackConversationType
-	(FoundrySlackLinkRefusal)(0),                // 42: helix.foundry.v1.FoundrySlackLinkRefusal
-	(FoundryPrincipal_Kind)(0),                  // 43: helix.foundry.v1.FoundryPrincipal.Kind
-	(FoundryAccessTarget_Kind)(0),               // 44: helix.foundry.v1.FoundryAccessTarget.Kind
-	(*FoundryPlan)(nil),                         // 45: helix.foundry.v1.FoundryPlan
-	(*FoundrySyncRules)(nil),                    // 46: helix.foundry.v1.FoundrySyncRules
-	(*FoundryCatalogPlan)(nil),                  // 47: helix.foundry.v1.FoundryCatalogPlan
-	(*ConnectorKind)(nil),                       // 48: helix.foundry.v1.ConnectorKind
-	(*S3ConnectorSetup)(nil),                    // 49: helix.foundry.v1.S3ConnectorSetup
-	(*SlackConnectorSetup)(nil),                 // 50: helix.foundry.v1.SlackConnectorSetup
-	(*GitHubConnectorSetup)(nil),                // 51: helix.foundry.v1.GitHubConnectorSetup
-	(*S3ConnectorConfig)(nil),                   // 52: helix.foundry.v1.S3ConnectorConfig
-	(*S3RoleAuth)(nil),                          // 53: helix.foundry.v1.S3RoleAuth
-	(*S3KeyAuth)(nil),                           // 54: helix.foundry.v1.S3KeyAuth
-	(*StripeConnectorConfig)(nil),               // 55: helix.foundry.v1.StripeConnectorConfig
-	(*WorkOSConnectorConfig)(nil),               // 56: helix.foundry.v1.WorkOSConnectorConfig
-	(*PostHogConnectorConfig)(nil),              // 57: helix.foundry.v1.PostHogConnectorConfig
-	(*DatabaseConnectorConfig)(nil),             // 58: helix.foundry.v1.DatabaseConnectorConfig
-	(*DatabaseCDCConfig)(nil),                   // 59: helix.foundry.v1.DatabaseCDCConfig
-	(*GitHubConnectorConfig)(nil),               // 60: helix.foundry.v1.GitHubConnectorConfig
-	(*LinearConnectorConfig)(nil),               // 61: helix.foundry.v1.LinearConnectorConfig
-	(*CalcomConnectorConfig)(nil),               // 62: helix.foundry.v1.CalcomConnectorConfig
-	(*GranolaConnectorConfig)(nil),              // 63: helix.foundry.v1.GranolaConnectorConfig
-	(*SlackConnectorConfig)(nil),                // 64: helix.foundry.v1.SlackConnectorConfig
-	(*SlackAppCredential)(nil),                  // 65: helix.foundry.v1.SlackAppCredential
-	(*NotionConnectorConfig)(nil),               // 66: helix.foundry.v1.NotionConnectorConfig
-	(*GoogleWorkspaceConnectorConfig)(nil),      // 67: helix.foundry.v1.GoogleWorkspaceConnectorConfig
-	(*GoogleDriveFolders)(nil),                  // 68: helix.foundry.v1.GoogleDriveFolders
-	(*DatabuddyConnectorConfig)(nil),            // 69: helix.foundry.v1.DatabuddyConnectorConfig
-	(*AttioConnectorConfig)(nil),                // 70: helix.foundry.v1.AttioConnectorConfig
-	(*HubSpotConnectorConfig)(nil),              // 71: helix.foundry.v1.HubSpotConnectorConfig
-	(*SnowflakeConnectorConfig)(nil),            // 72: helix.foundry.v1.SnowflakeConnectorConfig
-	(*SapHanaConnectorConfig)(nil),              // 73: helix.foundry.v1.SapHanaConnectorConfig
-	(*ClickHouseConnectorConfig)(nil),           // 74: helix.foundry.v1.ClickHouseConnectorConfig
-	(*ClickHouseKeyColumns)(nil),                // 75: helix.foundry.v1.ClickHouseKeyColumns
-	(*MongoDBConnectorConfig)(nil),              // 76: helix.foundry.v1.MongoDBConnectorConfig
-	(*SalesforceConnectorConfig)(nil),           // 77: helix.foundry.v1.SalesforceConnectorConfig
-	(*AtlassianConnectorConfig)(nil),            // 78: helix.foundry.v1.AtlassianConnectorConfig
-	(*Microsoft365ConnectorConfig)(nil),         // 79: helix.foundry.v1.Microsoft365ConnectorConfig
-	(*RedshiftConnectorConfig)(nil),             // 80: helix.foundry.v1.RedshiftConnectorConfig
-	(*RedshiftPasswordAuth)(nil),                // 81: helix.foundry.v1.RedshiftPasswordAuth
-	(*RedshiftRoleAuth)(nil),                    // 82: helix.foundry.v1.RedshiftRoleAuth
-	(*SharePointServerConnectorConfig)(nil),     // 83: helix.foundry.v1.SharePointServerConnectorConfig
-	(*DatabricksConnectorConfig)(nil),           // 84: helix.foundry.v1.DatabricksConnectorConfig
-	(*DatabricksOAuth)(nil),                     // 85: helix.foundry.v1.DatabricksOAuth
-	(*DatabricksTokenAuth)(nil),                 // 86: helix.foundry.v1.DatabricksTokenAuth
-	(*BigQueryConnectorConfig)(nil),             // 87: helix.foundry.v1.BigQueryConnectorConfig
-	(*EventsConnectorConfig)(nil),               // 88: helix.foundry.v1.EventsConnectorConfig
-	(*EventSourceField)(nil),                    // 89: helix.foundry.v1.EventSourceField
-	(*OracleConnectorConfig)(nil),               // 90: helix.foundry.v1.OracleConnectorConfig
-	(*PowerBIConnectorConfig)(nil),              // 91: helix.foundry.v1.PowerBIConnectorConfig
-	(*ConvexConnectorConfig)(nil),               // 92: helix.foundry.v1.ConvexConnectorConfig
-	(*ShopifyConnectorConfig)(nil),              // 93: helix.foundry.v1.ShopifyConnectorConfig
-	(*KlaviyoConnectorConfig)(nil),              // 94: helix.foundry.v1.KlaviyoConnectorConfig
-	(*MetaAdsConnectorConfig)(nil),              // 95: helix.foundry.v1.MetaAdsConnectorConfig
-	(*GoogleAdsConnectorConfig)(nil),            // 96: helix.foundry.v1.GoogleAdsConnectorConfig
-	(*AmazonSellerConnectorConfig)(nil),         // 97: helix.foundry.v1.AmazonSellerConnectorConfig
-	(*SevdeskConnectorConfig)(nil),              // 98: helix.foundry.v1.SevdeskConnectorConfig
-	(*ConnectorConfig)(nil),                     // 99: helix.foundry.v1.ConnectorConfig
-	(*Connector)(nil),                           // 100: helix.foundry.v1.Connector
-	(*ConnectorSlackStatus)(nil),                // 101: helix.foundry.v1.ConnectorSlackStatus
-	(*SlackBackfill)(nil),                       // 102: helix.foundry.v1.SlackBackfill
-	(*ConnectorAccount)(nil),                    // 103: helix.foundry.v1.ConnectorAccount
-	(*ConnectorSignIn)(nil),                     // 104: helix.foundry.v1.ConnectorSignIn
-	(*ConnectorSchedule)(nil),                   // 105: helix.foundry.v1.ConnectorSchedule
-	(*ConnectorCDCStatus)(nil),                  // 106: helix.foundry.v1.ConnectorCDCStatus
-	(*ConnectorSync)(nil),                       // 107: helix.foundry.v1.ConnectorSync
-	(*ConnectorTableChange)(nil),                // 108: helix.foundry.v1.ConnectorTableChange
-	(*SyncedTable)(nil),                         // 109: helix.foundry.v1.SyncedTable
-	(*ConnectorColumn)(nil),                     // 110: helix.foundry.v1.ConnectorColumn
-	(*ConnectorForeignKey)(nil),                 // 111: helix.foundry.v1.ConnectorForeignKey
-	(*ConnectorTable)(nil),                      // 112: helix.foundry.v1.ConnectorTable
-	(*ConnectorDiscovery)(nil),                  // 113: helix.foundry.v1.ConnectorDiscovery
-	(*EventSourceCapacity)(nil),                 // 114: helix.foundry.v1.EventSourceCapacity
-	(*FoundryEventPiece)(nil),                   // 115: helix.foundry.v1.FoundryEventPiece
-	(*FoundryEventBatch)(nil),                   // 116: helix.foundry.v1.FoundryEventBatch
-	(*FoundryEventSourcePiece)(nil),             // 117: helix.foundry.v1.FoundryEventSourcePiece
-	(*FoundryEventSourceToken)(nil),             // 118: helix.foundry.v1.FoundryEventSourceToken
-	(*FoundryEventSourcePick)(nil),              // 119: helix.foundry.v1.FoundryEventSourcePick
-	(*OntologyVersion)(nil),                     // 120: helix.foundry.v1.OntologyVersion
-	(*AgentQuestion)(nil),                       // 121: helix.foundry.v1.AgentQuestion
-	(*AgentQuestionOption)(nil),                 // 122: helix.foundry.v1.AgentQuestionOption
-	(*AgentQuestionAnswer)(nil),                 // 123: helix.foundry.v1.AgentQuestionAnswer
-	(*OntologyGenerationQuestion)(nil),          // 124: helix.foundry.v1.OntologyGenerationQuestion
-	(*OntologyEdit)(nil),                        // 125: helix.foundry.v1.OntologyEdit
-	(*OntologyPut)(nil),                         // 126: helix.foundry.v1.OntologyPut
-	(*OntologyRemove)(nil),                      // 127: helix.foundry.v1.OntologyRemove
-	(*OntologyRevision)(nil),                    // 128: helix.foundry.v1.OntologyRevision
-	(*OntologyGeneration)(nil),                  // 129: helix.foundry.v1.OntologyGeneration
-	(*OntologyGenerationProgress)(nil),          // 130: helix.foundry.v1.OntologyGenerationProgress
-	(*OntologyGenerationTable)(nil),             // 131: helix.foundry.v1.OntologyGenerationTable
-	(*OntologyGenerationDocument)(nil),          // 132: helix.foundry.v1.OntologyGenerationDocument
-	(*FoundryCompanyResearch)(nil),              // 133: helix.foundry.v1.FoundryCompanyResearch
-	(*FoundryResearchQuestion)(nil),             // 134: helix.foundry.v1.FoundryResearchQuestion
-	(*FoundryResearchAnswer)(nil),               // 135: helix.foundry.v1.FoundryResearchAnswer
-	(*FoundryOntology)(nil),                     // 136: helix.foundry.v1.FoundryOntology
-	(*FoundryOntologyLastLoad)(nil),             // 137: helix.foundry.v1.FoundryOntologyLastLoad
-	(*FoundryOntologyCurrentLoad)(nil),          // 138: helix.foundry.v1.FoundryOntologyCurrentLoad
-	(*FoundryOntologyActiveJob)(nil),            // 139: helix.foundry.v1.FoundryOntologyActiveJob
-	(*FoundryOntologyCounts)(nil),               // 140: helix.foundry.v1.FoundryOntologyCounts
-	(*FoundryDocument)(nil),                     // 141: helix.foundry.v1.FoundryDocument
-	(*FoundryDocumentSource)(nil),               // 142: helix.foundry.v1.FoundryDocumentSource
-	(*FoundryFileRead)(nil),                     // 143: helix.foundry.v1.FoundryFileRead
-	(*FoundryFileReadError)(nil),                // 144: helix.foundry.v1.FoundryFileReadError
-	(*FoundryDocumentOntology)(nil),             // 145: helix.foundry.v1.FoundryDocumentOntology
-	(*FoundryDocumentSet)(nil),                  // 146: helix.foundry.v1.FoundryDocumentSet
-	(*FoundryDocumentSetConnector)(nil),         // 147: helix.foundry.v1.FoundryDocumentSetConnector
-	(*FoundryDocumentSetReader)(nil),            // 148: helix.foundry.v1.FoundryDocumentSetReader
-	(*FoundryDocumentRead)(nil),                 // 149: helix.foundry.v1.FoundryDocumentRead
-	(*FoundryDocumentExtraction)(nil),           // 150: helix.foundry.v1.FoundryDocumentExtraction
-	(*FoundryDocumentName)(nil),                 // 151: helix.foundry.v1.FoundryDocumentName
-	(*FoundryExtractionError)(nil),              // 152: helix.foundry.v1.FoundryExtractionError
-	(*FoundryDocumentUpload)(nil),               // 153: helix.foundry.v1.FoundryDocumentUpload
-	(*FoundryGraphJob)(nil),                     // 154: helix.foundry.v1.FoundryGraphJob
-	(*FoundryLoad)(nil),                         // 155: helix.foundry.v1.FoundryLoad
-	(*FoundryLoadUnread)(nil),                   // 156: helix.foundry.v1.FoundryLoadUnread
-	(*FoundryLoadDocumentSet)(nil),              // 157: helix.foundry.v1.FoundryLoadDocumentSet
-	(*FoundryLoadSource)(nil),                   // 158: helix.foundry.v1.FoundryLoadSource
-	(*FoundryLoadEnrichment)(nil),               // 159: helix.foundry.v1.FoundryLoadEnrichment
-	(*FoundryEnrichment)(nil),                   // 160: helix.foundry.v1.FoundryEnrichment
-	(*FoundryQuestion)(nil),                     // 161: helix.foundry.v1.FoundryQuestion
-	(*FoundryQuestionRating)(nil),               // 162: helix.foundry.v1.FoundryQuestionRating
-	(*FoundryQuestionBudget)(nil),               // 163: helix.foundry.v1.FoundryQuestionBudget
-	(*FoundryUsageEntry)(nil),                   // 164: helix.foundry.v1.FoundryUsageEntry
-	(*FoundryUsage)(nil),                        // 165: helix.foundry.v1.FoundryUsage
-	(*FoundryQuestionEvent)(nil),                // 166: helix.foundry.v1.FoundryQuestionEvent
-	(*FoundryGraphJobProgress)(nil),             // 167: helix.foundry.v1.FoundryGraphJobProgress
-	(*FoundryReview)(nil),                       // 168: helix.foundry.v1.FoundryReview
-	(*FoundryReviewRow)(nil),                    // 169: helix.foundry.v1.FoundryReviewRow
-	(*FoundryReviewEntity)(nil),                 // 170: helix.foundry.v1.FoundryReviewEntity
-	(*FoundryReviewSpan)(nil),                   // 171: helix.foundry.v1.FoundryReviewSpan
-	(*FoundryReviewValue)(nil),                  // 172: helix.foundry.v1.FoundryReviewValue
-	(*FoundryReviewChoice)(nil),                 // 173: helix.foundry.v1.FoundryReviewChoice
-	(*FoundryReleaseChoice)(nil),                // 174: helix.foundry.v1.FoundryReleaseChoice
-	(*FoundryRejectChoice)(nil),                 // 175: helix.foundry.v1.FoundryRejectChoice
-	(*FoundryPropValue)(nil),                    // 176: helix.foundry.v1.FoundryPropValue
-	(*FoundryResolveChoice)(nil),                // 177: helix.foundry.v1.FoundryResolveChoice
-	(*FoundryDecisionApplied)(nil),              // 178: helix.foundry.v1.FoundryDecisionApplied
-	(*FoundryReviewDecision)(nil),               // 179: helix.foundry.v1.FoundryReviewDecision
-	(*FoundryReviewLabel)(nil),                  // 180: helix.foundry.v1.FoundryReviewLabel
-	(*FoundryReviewSummary)(nil),                // 181: helix.foundry.v1.FoundryReviewSummary
-	(*FoundryReviewCard)(nil),                   // 182: helix.foundry.v1.FoundryReviewCard
-	(*FoundryReviewModelAdvice)(nil),            // 183: helix.foundry.v1.FoundryReviewModelAdvice
-	(*FoundryReviewCite)(nil),                   // 184: helix.foundry.v1.FoundryReviewCite
-	(*FoundryReviewNameCard)(nil),               // 185: helix.foundry.v1.FoundryReviewNameCard
-	(*FoundryReviewClaimCard)(nil),              // 186: helix.foundry.v1.FoundryReviewClaimCard
-	(*FoundryReviewValueCard)(nil),              // 187: helix.foundry.v1.FoundryReviewValueCard
-	(*FoundryReviewNameDecisions)(nil),          // 188: helix.foundry.v1.FoundryReviewNameDecisions
-	(*FoundryReviewPrecision)(nil),              // 189: helix.foundry.v1.FoundryReviewPrecision
-	(*FoundryReviewDraw)(nil),                   // 190: helix.foundry.v1.FoundryReviewDraw
-	(*FoundryReviewHeldDraw)(nil),               // 191: helix.foundry.v1.FoundryReviewHeldDraw
-	(*FoundryReviewQuoteDraw)(nil),              // 192: helix.foundry.v1.FoundryReviewQuoteDraw
-	(*FoundryReviewRecheck)(nil),                // 193: helix.foundry.v1.FoundryReviewRecheck
-	(*FoundryAIProvider)(nil),                   // 194: helix.foundry.v1.FoundryAIProvider
-	(*FoundryAIAnthropic)(nil),                  // 195: helix.foundry.v1.FoundryAIAnthropic
-	(*FoundryAIOpenAI)(nil),                     // 196: helix.foundry.v1.FoundryAIOpenAI
-	(*FoundryAIAzureOpenAI)(nil),                // 197: helix.foundry.v1.FoundryAIAzureOpenAI
-	(*FoundryAIBedrock)(nil),                    // 198: helix.foundry.v1.FoundryAIBedrock
-	(*FoundryAICohere)(nil),                     // 199: helix.foundry.v1.FoundryAICohere
-	(*FoundryAIOllama)(nil),                     // 200: helix.foundry.v1.FoundryAIOllama
-	(*FoundryAICompatible)(nil),                 // 201: helix.foundry.v1.FoundryAICompatible
-	(*FoundryAIModel)(nil),                      // 202: helix.foundry.v1.FoundryAIModel
-	(*FoundryAIRates)(nil),                      // 203: helix.foundry.v1.FoundryAIRates
-	(*FoundryAIModels)(nil),                     // 204: helix.foundry.v1.FoundryAIModels
-	(*FoundryAIConfig)(nil),                     // 205: helix.foundry.v1.FoundryAIConfig
-	(*FoundryAIDefault)(nil),                    // 206: helix.foundry.v1.FoundryAIDefault
-	(*FoundryAIOffer)(nil),                      // 207: helix.foundry.v1.FoundryAIOffer
-	(*FoundryAI)(nil),                           // 208: helix.foundry.v1.FoundryAI
-	(*FoundryAIDetected)(nil),                   // 209: helix.foundry.v1.FoundryAIDetected
-	(*FoundryOllamaServer)(nil),                 // 210: helix.foundry.v1.FoundryOllamaServer
-	(*FoundryOllamaModel)(nil),                  // 211: helix.foundry.v1.FoundryOllamaModel
-	(*FoundryPrincipal)(nil),                    // 212: helix.foundry.v1.FoundryPrincipal
-	(*FoundryAccessTarget)(nil),                 // 213: helix.foundry.v1.FoundryAccessTarget
-	(*FoundryAccessGrant)(nil),                  // 214: helix.foundry.v1.FoundryAccessGrant
-	(*FoundryLoadAccessInputs)(nil),             // 215: helix.foundry.v1.FoundryLoadAccessInputs
-	(*FoundryOntologyAccess)(nil),               // 216: helix.foundry.v1.FoundryOntologyAccess
-	(*FoundryAccessLoss)(nil),                   // 217: helix.foundry.v1.FoundryAccessLoss
-	(*FoundryTeam)(nil),                         // 218: helix.foundry.v1.FoundryTeam
-	(*FoundryTeamDirectory)(nil),                // 219: helix.foundry.v1.FoundryTeamDirectory
-	(*FoundryHealFinding)(nil),                  // 220: helix.foundry.v1.FoundryHealFinding
-	(*FoundryHealFindingState)(nil),             // 221: helix.foundry.v1.FoundryHealFindingState
-	(*FoundryHealFill)(nil),                     // 222: helix.foundry.v1.FoundryHealFill
-	(*FoundryHealOpen)(nil),                     // 223: helix.foundry.v1.FoundryHealOpen
-	(*FoundryHealVersion)(nil),                  // 224: helix.foundry.v1.FoundryHealVersion
-	(*FoundryHealMoved)(nil),                    // 225: helix.foundry.v1.FoundryHealMoved
-	(*FoundryHealNeedsLoad)(nil),                // 226: helix.foundry.v1.FoundryHealNeedsLoad
-	(*FoundryFoldWhy)(nil),                      // 227: helix.foundry.v1.FoundryFoldWhy
-	(*FoundryHealRun)(nil),                      // 228: helix.foundry.v1.FoundryHealRun
-	(*FoundryWorkflow)(nil),                     // 229: helix.foundry.v1.FoundryWorkflow
-	(*FoundryWorkflowAutomation)(nil),           // 230: helix.foundry.v1.FoundryWorkflowAutomation
-	(*FoundryWorkflowRun)(nil),                  // 231: helix.foundry.v1.FoundryWorkflowRun
-	(*FoundryWorkflowAssessment)(nil),           // 232: helix.foundry.v1.FoundryWorkflowAssessment
-	(*FoundryWorkflowVerdictCount)(nil),         // 233: helix.foundry.v1.FoundryWorkflowVerdictCount
-	(*FoundryWorkflowInsights)(nil),             // 234: helix.foundry.v1.FoundryWorkflowInsights
-	(*FoundryWorkflowInsightTotals)(nil),        // 235: helix.foundry.v1.FoundryWorkflowInsightTotals
-	(*FoundryWorkflowGapCount)(nil),             // 236: helix.foundry.v1.FoundryWorkflowGapCount
-	(*FoundryWorkflowInsightDay)(nil),           // 237: helix.foundry.v1.FoundryWorkflowInsightDay
-	(*FoundryWorkflowInsightFunnel)(nil),        // 238: helix.foundry.v1.FoundryWorkflowInsightFunnel
-	(*FoundryWorkflowInsightIssue)(nil),         // 239: helix.foundry.v1.FoundryWorkflowInsightIssue
-	(*FoundryWorkflowInsightSegment)(nil),       // 240: helix.foundry.v1.FoundryWorkflowInsightSegment
-	(*FoundryWorkflowRunCounts)(nil),            // 241: helix.foundry.v1.FoundryWorkflowRunCounts
-	(*FoundryWorkflowAccess)(nil),               // 242: helix.foundry.v1.FoundryWorkflowAccess
-	(*FoundryWorkflowRead)(nil),                 // 243: helix.foundry.v1.FoundryWorkflowRead
-	(*FoundryWorkflowQuestion)(nil),             // 244: helix.foundry.v1.FoundryWorkflowQuestion
-	(*FoundryWorkflowSend)(nil),                 // 245: helix.foundry.v1.FoundryWorkflowSend
-	(*FoundryWorkflowUpload)(nil),               // 246: helix.foundry.v1.FoundryWorkflowUpload
-	(*FoundryAgentPageContext)(nil),             // 247: helix.foundry.v1.FoundryAgentPageContext
-	(*FoundryAgentThread)(nil),                  // 248: helix.foundry.v1.FoundryAgentThread
-	(*FoundryAgentThreadGroup)(nil),             // 249: helix.foundry.v1.FoundryAgentThreadGroup
-	(*FoundryAgentRuntime)(nil),                 // 250: helix.foundry.v1.FoundryAgentRuntime
-	(*FoundryAgentHost)(nil),                    // 251: helix.foundry.v1.FoundryAgentHost
-	(*FoundryAgentHostAccount)(nil),             // 252: helix.foundry.v1.FoundryAgentHostAccount
-	(*FoundryAgentModel)(nil),                   // 253: helix.foundry.v1.FoundryAgentModel
-	(*FoundryAgentTurn)(nil),                    // 254: helix.foundry.v1.FoundryAgentTurn
-	(*FoundryAgentAsked)(nil),                   // 255: helix.foundry.v1.FoundryAgentAsked
-	(*FoundryAgentAskedGeneration)(nil),         // 256: helix.foundry.v1.FoundryAgentAskedGeneration
-	(*FoundryAgentAnswers)(nil),                 // 257: helix.foundry.v1.FoundryAgentAnswers
-	(*FoundryAgentEvent)(nil),                   // 258: helix.foundry.v1.FoundryAgentEvent
-	(*FoundryAgentAction)(nil),                  // 259: helix.foundry.v1.FoundryAgentAction
-	(*FoundryDashboard)(nil),                    // 260: helix.foundry.v1.FoundryDashboard
-	(*FoundryDashboardSettings)(nil),            // 261: helix.foundry.v1.FoundryDashboardSettings
-	(*FoundryAnswerSettings)(nil),               // 262: helix.foundry.v1.FoundryAnswerSettings
-	(*FoundryDashboardShare)(nil),               // 263: helix.foundry.v1.FoundryDashboardShare
-	(*FoundryAutomationSuggestion)(nil),         // 264: helix.foundry.v1.FoundryAutomationSuggestion
-	(*FoundryAutomation)(nil),                   // 265: helix.foundry.v1.FoundryAutomation
-	(*FoundryAutomationOntology)(nil),           // 266: helix.foundry.v1.FoundryAutomationOntology
-	(*FoundryAutomationRunCounts)(nil),          // 267: helix.foundry.v1.FoundryAutomationRunCounts
-	(*FoundryAutomationRunDay)(nil),             // 268: helix.foundry.v1.FoundryAutomationRunDay
-	(*FoundryAutomationRunSummary)(nil),         // 269: helix.foundry.v1.FoundryAutomationRunSummary
-	(*FoundryAutomationRun)(nil),                // 270: helix.foundry.v1.FoundryAutomationRun
-	(*FoundryAutomationRunOntology)(nil),        // 271: helix.foundry.v1.FoundryAutomationRunOntology
-	(*FoundryAutomationRunNode)(nil),            // 272: helix.foundry.v1.FoundryAutomationRunNode
-	(*FoundrySlack)(nil),                        // 273: helix.foundry.v1.FoundrySlack
-	(*FoundrySlackInstall)(nil),                 // 274: helix.foundry.v1.FoundrySlackInstall
-	(*FoundrySlackBot)(nil),                     // 275: helix.foundry.v1.FoundrySlackBot
-	(*FoundrySlackLink)(nil),                    // 276: helix.foundry.v1.FoundrySlackLink
-	(*FoundrySlackUserSearch)(nil),              // 277: helix.foundry.v1.FoundrySlackUserSearch
-	(*FoundrySlackAccessRequest)(nil),           // 278: helix.foundry.v1.FoundrySlackAccessRequest
-	(*FoundryRelay)(nil),                        // 279: helix.foundry.v1.FoundryRelay
-	(*FoundryRelayLink)(nil),                    // 280: helix.foundry.v1.FoundryRelayLink
-	(*FoundryRelayLinkInstall)(nil),             // 281: helix.foundry.v1.FoundryRelayLinkInstall
-	nil,                                         // 282: helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
-	nil,                                         // 283: helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
-	nil,                                         // 284: helix.foundry.v1.SapHanaConnectorConfig.CursorColumnsEntry
-	nil,                                         // 285: helix.foundry.v1.ClickHouseConnectorConfig.CursorColumnsEntry
-	nil,                                         // 286: helix.foundry.v1.ClickHouseConnectorConfig.KeyColumnsEntry
-	nil,                                         // 287: helix.foundry.v1.MongoDBConnectorConfig.CursorFieldsEntry
-	nil,                                         // 288: helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
-	nil,                                         // 289: helix.foundry.v1.DatabricksConnectorConfig.CursorColumnsEntry
-	nil,                                         // 290: helix.foundry.v1.BigQueryConnectorConfig.CursorColumnsEntry
-	nil,                                         // 291: helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
-	nil,                                         // 292: helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
-	(*FoundryReviewPrecision_Band)(nil),         // 293: helix.foundry.v1.FoundryReviewPrecision.Band
-	(*FoundryLoadAccessInputs_Table)(nil),       // 294: helix.foundry.v1.FoundryLoadAccessInputs.Table
-	(*FoundryLoadAccessInputs_DocumentSet)(nil), // 295: helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
-	(*timestamppb.Timestamp)(nil),               // 296: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),                     // 297: google.protobuf.Struct
-	(structpb.NullValue)(0),                     // 298: google.protobuf.NullValue
-	(*emptypb.Empty)(nil),                       // 299: google.protobuf.Empty
+	(FoundryRole)(0),                            // 35: helix.foundry.v1.FoundryRole
+	(FoundryArea)(0),                            // 36: helix.foundry.v1.FoundryArea
+	(FoundryAreaLevel)(0),                       // 37: helix.foundry.v1.FoundryAreaLevel
+	(FoundryAutomationSuggestionKind)(0),        // 38: helix.foundry.v1.FoundryAutomationSuggestionKind
+	(FoundryAutomationSuggestionIcon)(0),        // 39: helix.foundry.v1.FoundryAutomationSuggestionIcon
+	(FoundryAutomationSuggestionSource)(0),      // 40: helix.foundry.v1.FoundryAutomationSuggestionSource
+	(FoundrySlackIdentityMode)(0),               // 41: helix.foundry.v1.FoundrySlackIdentityMode
+	(FoundrySlackBotScope)(0),                   // 42: helix.foundry.v1.FoundrySlackBotScope
+	(FoundrySlackLinkAccess)(0),                 // 43: helix.foundry.v1.FoundrySlackLinkAccess
+	(FoundrySlackConversationType)(0),           // 44: helix.foundry.v1.FoundrySlackConversationType
+	(FoundrySlackLinkRefusal)(0),                // 45: helix.foundry.v1.FoundrySlackLinkRefusal
+	(FoundryPrincipal_Kind)(0),                  // 46: helix.foundry.v1.FoundryPrincipal.Kind
+	(FoundryAccessTarget_Kind)(0),               // 47: helix.foundry.v1.FoundryAccessTarget.Kind
+	(*FoundryPlan)(nil),                         // 48: helix.foundry.v1.FoundryPlan
+	(*FoundrySyncRules)(nil),                    // 49: helix.foundry.v1.FoundrySyncRules
+	(*FoundryCatalogPlan)(nil),                  // 50: helix.foundry.v1.FoundryCatalogPlan
+	(*ConnectorKind)(nil),                       // 51: helix.foundry.v1.ConnectorKind
+	(*S3ConnectorSetup)(nil),                    // 52: helix.foundry.v1.S3ConnectorSetup
+	(*SlackConnectorSetup)(nil),                 // 53: helix.foundry.v1.SlackConnectorSetup
+	(*GitHubConnectorSetup)(nil),                // 54: helix.foundry.v1.GitHubConnectorSetup
+	(*S3ConnectorConfig)(nil),                   // 55: helix.foundry.v1.S3ConnectorConfig
+	(*S3RoleAuth)(nil),                          // 56: helix.foundry.v1.S3RoleAuth
+	(*S3KeyAuth)(nil),                           // 57: helix.foundry.v1.S3KeyAuth
+	(*StripeConnectorConfig)(nil),               // 58: helix.foundry.v1.StripeConnectorConfig
+	(*WorkOSConnectorConfig)(nil),               // 59: helix.foundry.v1.WorkOSConnectorConfig
+	(*PostHogConnectorConfig)(nil),              // 60: helix.foundry.v1.PostHogConnectorConfig
+	(*DatabaseConnectorConfig)(nil),             // 61: helix.foundry.v1.DatabaseConnectorConfig
+	(*DatabaseCDCConfig)(nil),                   // 62: helix.foundry.v1.DatabaseCDCConfig
+	(*GitHubConnectorConfig)(nil),               // 63: helix.foundry.v1.GitHubConnectorConfig
+	(*LinearConnectorConfig)(nil),               // 64: helix.foundry.v1.LinearConnectorConfig
+	(*CalcomConnectorConfig)(nil),               // 65: helix.foundry.v1.CalcomConnectorConfig
+	(*GranolaConnectorConfig)(nil),              // 66: helix.foundry.v1.GranolaConnectorConfig
+	(*SlackConnectorConfig)(nil),                // 67: helix.foundry.v1.SlackConnectorConfig
+	(*SlackAppCredential)(nil),                  // 68: helix.foundry.v1.SlackAppCredential
+	(*NotionConnectorConfig)(nil),               // 69: helix.foundry.v1.NotionConnectorConfig
+	(*GoogleWorkspaceConnectorConfig)(nil),      // 70: helix.foundry.v1.GoogleWorkspaceConnectorConfig
+	(*GoogleDriveFolders)(nil),                  // 71: helix.foundry.v1.GoogleDriveFolders
+	(*DatabuddyConnectorConfig)(nil),            // 72: helix.foundry.v1.DatabuddyConnectorConfig
+	(*AttioConnectorConfig)(nil),                // 73: helix.foundry.v1.AttioConnectorConfig
+	(*HubSpotConnectorConfig)(nil),              // 74: helix.foundry.v1.HubSpotConnectorConfig
+	(*SnowflakeConnectorConfig)(nil),            // 75: helix.foundry.v1.SnowflakeConnectorConfig
+	(*SapHanaConnectorConfig)(nil),              // 76: helix.foundry.v1.SapHanaConnectorConfig
+	(*ClickHouseConnectorConfig)(nil),           // 77: helix.foundry.v1.ClickHouseConnectorConfig
+	(*ClickHouseKeyColumns)(nil),                // 78: helix.foundry.v1.ClickHouseKeyColumns
+	(*MongoDBConnectorConfig)(nil),              // 79: helix.foundry.v1.MongoDBConnectorConfig
+	(*SalesforceConnectorConfig)(nil),           // 80: helix.foundry.v1.SalesforceConnectorConfig
+	(*AtlassianConnectorConfig)(nil),            // 81: helix.foundry.v1.AtlassianConnectorConfig
+	(*Microsoft365ConnectorConfig)(nil),         // 82: helix.foundry.v1.Microsoft365ConnectorConfig
+	(*RedshiftConnectorConfig)(nil),             // 83: helix.foundry.v1.RedshiftConnectorConfig
+	(*RedshiftPasswordAuth)(nil),                // 84: helix.foundry.v1.RedshiftPasswordAuth
+	(*RedshiftRoleAuth)(nil),                    // 85: helix.foundry.v1.RedshiftRoleAuth
+	(*SharePointServerConnectorConfig)(nil),     // 86: helix.foundry.v1.SharePointServerConnectorConfig
+	(*DatabricksConnectorConfig)(nil),           // 87: helix.foundry.v1.DatabricksConnectorConfig
+	(*DatabricksOAuth)(nil),                     // 88: helix.foundry.v1.DatabricksOAuth
+	(*DatabricksTokenAuth)(nil),                 // 89: helix.foundry.v1.DatabricksTokenAuth
+	(*BigQueryConnectorConfig)(nil),             // 90: helix.foundry.v1.BigQueryConnectorConfig
+	(*EventsConnectorConfig)(nil),               // 91: helix.foundry.v1.EventsConnectorConfig
+	(*EventSourceField)(nil),                    // 92: helix.foundry.v1.EventSourceField
+	(*OracleConnectorConfig)(nil),               // 93: helix.foundry.v1.OracleConnectorConfig
+	(*PowerBIConnectorConfig)(nil),              // 94: helix.foundry.v1.PowerBIConnectorConfig
+	(*ConvexConnectorConfig)(nil),               // 95: helix.foundry.v1.ConvexConnectorConfig
+	(*ShopifyConnectorConfig)(nil),              // 96: helix.foundry.v1.ShopifyConnectorConfig
+	(*KlaviyoConnectorConfig)(nil),              // 97: helix.foundry.v1.KlaviyoConnectorConfig
+	(*MetaAdsConnectorConfig)(nil),              // 98: helix.foundry.v1.MetaAdsConnectorConfig
+	(*GoogleAdsConnectorConfig)(nil),            // 99: helix.foundry.v1.GoogleAdsConnectorConfig
+	(*AmazonSellerConnectorConfig)(nil),         // 100: helix.foundry.v1.AmazonSellerConnectorConfig
+	(*SevdeskConnectorConfig)(nil),              // 101: helix.foundry.v1.SevdeskConnectorConfig
+	(*ConnectorConfig)(nil),                     // 102: helix.foundry.v1.ConnectorConfig
+	(*Connector)(nil),                           // 103: helix.foundry.v1.Connector
+	(*ConnectorSlackStatus)(nil),                // 104: helix.foundry.v1.ConnectorSlackStatus
+	(*SlackBackfill)(nil),                       // 105: helix.foundry.v1.SlackBackfill
+	(*ConnectorAccount)(nil),                    // 106: helix.foundry.v1.ConnectorAccount
+	(*ConnectorSignIn)(nil),                     // 107: helix.foundry.v1.ConnectorSignIn
+	(*ConnectorSchedule)(nil),                   // 108: helix.foundry.v1.ConnectorSchedule
+	(*ConnectorCDCStatus)(nil),                  // 109: helix.foundry.v1.ConnectorCDCStatus
+	(*ConnectorSync)(nil),                       // 110: helix.foundry.v1.ConnectorSync
+	(*ConnectorTableChange)(nil),                // 111: helix.foundry.v1.ConnectorTableChange
+	(*SyncedTable)(nil),                         // 112: helix.foundry.v1.SyncedTable
+	(*ConnectorColumn)(nil),                     // 113: helix.foundry.v1.ConnectorColumn
+	(*ConnectorForeignKey)(nil),                 // 114: helix.foundry.v1.ConnectorForeignKey
+	(*ConnectorTable)(nil),                      // 115: helix.foundry.v1.ConnectorTable
+	(*ConnectorDiscovery)(nil),                  // 116: helix.foundry.v1.ConnectorDiscovery
+	(*EventSourceCapacity)(nil),                 // 117: helix.foundry.v1.EventSourceCapacity
+	(*FoundryEventPiece)(nil),                   // 118: helix.foundry.v1.FoundryEventPiece
+	(*FoundryEventBatch)(nil),                   // 119: helix.foundry.v1.FoundryEventBatch
+	(*FoundryEventSourcePiece)(nil),             // 120: helix.foundry.v1.FoundryEventSourcePiece
+	(*FoundryEventSourceToken)(nil),             // 121: helix.foundry.v1.FoundryEventSourceToken
+	(*FoundryEventSourcePick)(nil),              // 122: helix.foundry.v1.FoundryEventSourcePick
+	(*OntologyVersion)(nil),                     // 123: helix.foundry.v1.OntologyVersion
+	(*AgentQuestion)(nil),                       // 124: helix.foundry.v1.AgentQuestion
+	(*AgentQuestionOption)(nil),                 // 125: helix.foundry.v1.AgentQuestionOption
+	(*AgentQuestionAnswer)(nil),                 // 126: helix.foundry.v1.AgentQuestionAnswer
+	(*OntologyGenerationQuestion)(nil),          // 127: helix.foundry.v1.OntologyGenerationQuestion
+	(*OntologyEdit)(nil),                        // 128: helix.foundry.v1.OntologyEdit
+	(*OntologyPut)(nil),                         // 129: helix.foundry.v1.OntologyPut
+	(*OntologyRemove)(nil),                      // 130: helix.foundry.v1.OntologyRemove
+	(*OntologyRevision)(nil),                    // 131: helix.foundry.v1.OntologyRevision
+	(*OntologyGeneration)(nil),                  // 132: helix.foundry.v1.OntologyGeneration
+	(*OntologyGenerationProgress)(nil),          // 133: helix.foundry.v1.OntologyGenerationProgress
+	(*OntologyGenerationTable)(nil),             // 134: helix.foundry.v1.OntologyGenerationTable
+	(*OntologyGenerationDocument)(nil),          // 135: helix.foundry.v1.OntologyGenerationDocument
+	(*FoundryCompanyResearch)(nil),              // 136: helix.foundry.v1.FoundryCompanyResearch
+	(*FoundryResearchQuestion)(nil),             // 137: helix.foundry.v1.FoundryResearchQuestion
+	(*FoundryResearchAnswer)(nil),               // 138: helix.foundry.v1.FoundryResearchAnswer
+	(*FoundryOntology)(nil),                     // 139: helix.foundry.v1.FoundryOntology
+	(*FoundryOntologyLastLoad)(nil),             // 140: helix.foundry.v1.FoundryOntologyLastLoad
+	(*FoundryOntologyCurrentLoad)(nil),          // 141: helix.foundry.v1.FoundryOntologyCurrentLoad
+	(*FoundryOntologyActiveJob)(nil),            // 142: helix.foundry.v1.FoundryOntologyActiveJob
+	(*FoundryOntologyCounts)(nil),               // 143: helix.foundry.v1.FoundryOntologyCounts
+	(*FoundryDocument)(nil),                     // 144: helix.foundry.v1.FoundryDocument
+	(*FoundryDocumentSource)(nil),               // 145: helix.foundry.v1.FoundryDocumentSource
+	(*FoundryFileRead)(nil),                     // 146: helix.foundry.v1.FoundryFileRead
+	(*FoundryFileReadError)(nil),                // 147: helix.foundry.v1.FoundryFileReadError
+	(*FoundryDocumentOntology)(nil),             // 148: helix.foundry.v1.FoundryDocumentOntology
+	(*FoundryDocumentSet)(nil),                  // 149: helix.foundry.v1.FoundryDocumentSet
+	(*FoundryDocumentSetConnector)(nil),         // 150: helix.foundry.v1.FoundryDocumentSetConnector
+	(*FoundryDocumentSetReader)(nil),            // 151: helix.foundry.v1.FoundryDocumentSetReader
+	(*FoundryDocumentRead)(nil),                 // 152: helix.foundry.v1.FoundryDocumentRead
+	(*FoundryDocumentExtraction)(nil),           // 153: helix.foundry.v1.FoundryDocumentExtraction
+	(*FoundryDocumentName)(nil),                 // 154: helix.foundry.v1.FoundryDocumentName
+	(*FoundryExtractionError)(nil),              // 155: helix.foundry.v1.FoundryExtractionError
+	(*FoundryDocumentUpload)(nil),               // 156: helix.foundry.v1.FoundryDocumentUpload
+	(*FoundryGraphJob)(nil),                     // 157: helix.foundry.v1.FoundryGraphJob
+	(*FoundryLoad)(nil),                         // 158: helix.foundry.v1.FoundryLoad
+	(*FoundryLoadUnread)(nil),                   // 159: helix.foundry.v1.FoundryLoadUnread
+	(*FoundryLoadDocumentSet)(nil),              // 160: helix.foundry.v1.FoundryLoadDocumentSet
+	(*FoundryLoadSource)(nil),                   // 161: helix.foundry.v1.FoundryLoadSource
+	(*FoundryLoadEnrichment)(nil),               // 162: helix.foundry.v1.FoundryLoadEnrichment
+	(*FoundryEnrichment)(nil),                   // 163: helix.foundry.v1.FoundryEnrichment
+	(*FoundryQuestion)(nil),                     // 164: helix.foundry.v1.FoundryQuestion
+	(*FoundryQuestionRating)(nil),               // 165: helix.foundry.v1.FoundryQuestionRating
+	(*FoundryQuestionBudget)(nil),               // 166: helix.foundry.v1.FoundryQuestionBudget
+	(*FoundryUsageEntry)(nil),                   // 167: helix.foundry.v1.FoundryUsageEntry
+	(*FoundryUsage)(nil),                        // 168: helix.foundry.v1.FoundryUsage
+	(*FoundryQuestionEvent)(nil),                // 169: helix.foundry.v1.FoundryQuestionEvent
+	(*FoundryGraphJobProgress)(nil),             // 170: helix.foundry.v1.FoundryGraphJobProgress
+	(*FoundryReview)(nil),                       // 171: helix.foundry.v1.FoundryReview
+	(*FoundryReviewRow)(nil),                    // 172: helix.foundry.v1.FoundryReviewRow
+	(*FoundryReviewEntity)(nil),                 // 173: helix.foundry.v1.FoundryReviewEntity
+	(*FoundryReviewSpan)(nil),                   // 174: helix.foundry.v1.FoundryReviewSpan
+	(*FoundryReviewValue)(nil),                  // 175: helix.foundry.v1.FoundryReviewValue
+	(*FoundryReviewChoice)(nil),                 // 176: helix.foundry.v1.FoundryReviewChoice
+	(*FoundryReleaseChoice)(nil),                // 177: helix.foundry.v1.FoundryReleaseChoice
+	(*FoundryRejectChoice)(nil),                 // 178: helix.foundry.v1.FoundryRejectChoice
+	(*FoundryPropValue)(nil),                    // 179: helix.foundry.v1.FoundryPropValue
+	(*FoundryResolveChoice)(nil),                // 180: helix.foundry.v1.FoundryResolveChoice
+	(*FoundryDecisionApplied)(nil),              // 181: helix.foundry.v1.FoundryDecisionApplied
+	(*FoundryReviewDecision)(nil),               // 182: helix.foundry.v1.FoundryReviewDecision
+	(*FoundryReviewLabel)(nil),                  // 183: helix.foundry.v1.FoundryReviewLabel
+	(*FoundryReviewSummary)(nil),                // 184: helix.foundry.v1.FoundryReviewSummary
+	(*FoundryReviewCard)(nil),                   // 185: helix.foundry.v1.FoundryReviewCard
+	(*FoundryReviewModelAdvice)(nil),            // 186: helix.foundry.v1.FoundryReviewModelAdvice
+	(*FoundryReviewCite)(nil),                   // 187: helix.foundry.v1.FoundryReviewCite
+	(*FoundryReviewNameCard)(nil),               // 188: helix.foundry.v1.FoundryReviewNameCard
+	(*FoundryReviewClaimCard)(nil),              // 189: helix.foundry.v1.FoundryReviewClaimCard
+	(*FoundryReviewValueCard)(nil),              // 190: helix.foundry.v1.FoundryReviewValueCard
+	(*FoundryReviewNameDecisions)(nil),          // 191: helix.foundry.v1.FoundryReviewNameDecisions
+	(*FoundryReviewPrecision)(nil),              // 192: helix.foundry.v1.FoundryReviewPrecision
+	(*FoundryReviewDraw)(nil),                   // 193: helix.foundry.v1.FoundryReviewDraw
+	(*FoundryReviewHeldDraw)(nil),               // 194: helix.foundry.v1.FoundryReviewHeldDraw
+	(*FoundryReviewQuoteDraw)(nil),              // 195: helix.foundry.v1.FoundryReviewQuoteDraw
+	(*FoundryReviewRecheck)(nil),                // 196: helix.foundry.v1.FoundryReviewRecheck
+	(*FoundryAIProvider)(nil),                   // 197: helix.foundry.v1.FoundryAIProvider
+	(*FoundryAIAnthropic)(nil),                  // 198: helix.foundry.v1.FoundryAIAnthropic
+	(*FoundryAIOpenAI)(nil),                     // 199: helix.foundry.v1.FoundryAIOpenAI
+	(*FoundryAIAzureOpenAI)(nil),                // 200: helix.foundry.v1.FoundryAIAzureOpenAI
+	(*FoundryAIBedrock)(nil),                    // 201: helix.foundry.v1.FoundryAIBedrock
+	(*FoundryAICohere)(nil),                     // 202: helix.foundry.v1.FoundryAICohere
+	(*FoundryAIOllama)(nil),                     // 203: helix.foundry.v1.FoundryAIOllama
+	(*FoundryAICompatible)(nil),                 // 204: helix.foundry.v1.FoundryAICompatible
+	(*FoundryAIModel)(nil),                      // 205: helix.foundry.v1.FoundryAIModel
+	(*FoundryAIRates)(nil),                      // 206: helix.foundry.v1.FoundryAIRates
+	(*FoundryAIModels)(nil),                     // 207: helix.foundry.v1.FoundryAIModels
+	(*FoundryAIConfig)(nil),                     // 208: helix.foundry.v1.FoundryAIConfig
+	(*FoundryAIDefault)(nil),                    // 209: helix.foundry.v1.FoundryAIDefault
+	(*FoundryAIOffer)(nil),                      // 210: helix.foundry.v1.FoundryAIOffer
+	(*FoundryAI)(nil),                           // 211: helix.foundry.v1.FoundryAI
+	(*FoundryAIDetected)(nil),                   // 212: helix.foundry.v1.FoundryAIDetected
+	(*FoundryOllamaServer)(nil),                 // 213: helix.foundry.v1.FoundryOllamaServer
+	(*FoundryOllamaModel)(nil),                  // 214: helix.foundry.v1.FoundryOllamaModel
+	(*FoundryPrincipal)(nil),                    // 215: helix.foundry.v1.FoundryPrincipal
+	(*FoundryAccessTarget)(nil),                 // 216: helix.foundry.v1.FoundryAccessTarget
+	(*FoundryAccessGrant)(nil),                  // 217: helix.foundry.v1.FoundryAccessGrant
+	(*FoundryLoadAccessInputs)(nil),             // 218: helix.foundry.v1.FoundryLoadAccessInputs
+	(*FoundryOntologyAccess)(nil),               // 219: helix.foundry.v1.FoundryOntologyAccess
+	(*FoundryAccessLoss)(nil),                   // 220: helix.foundry.v1.FoundryAccessLoss
+	(*FoundryTeam)(nil),                         // 221: helix.foundry.v1.FoundryTeam
+	(*FoundryTeamDirectory)(nil),                // 222: helix.foundry.v1.FoundryTeamDirectory
+	(*FoundryHealFinding)(nil),                  // 223: helix.foundry.v1.FoundryHealFinding
+	(*FoundryHealFindingState)(nil),             // 224: helix.foundry.v1.FoundryHealFindingState
+	(*FoundryHealFill)(nil),                     // 225: helix.foundry.v1.FoundryHealFill
+	(*FoundryHealOpen)(nil),                     // 226: helix.foundry.v1.FoundryHealOpen
+	(*FoundryHealVersion)(nil),                  // 227: helix.foundry.v1.FoundryHealVersion
+	(*FoundryHealMoved)(nil),                    // 228: helix.foundry.v1.FoundryHealMoved
+	(*FoundryHealNeedsLoad)(nil),                // 229: helix.foundry.v1.FoundryHealNeedsLoad
+	(*FoundryFoldWhy)(nil),                      // 230: helix.foundry.v1.FoundryFoldWhy
+	(*FoundryHealRun)(nil),                      // 231: helix.foundry.v1.FoundryHealRun
+	(*FoundryWorkflow)(nil),                     // 232: helix.foundry.v1.FoundryWorkflow
+	(*FoundryWorkflowAutomation)(nil),           // 233: helix.foundry.v1.FoundryWorkflowAutomation
+	(*FoundryWorkflowRun)(nil),                  // 234: helix.foundry.v1.FoundryWorkflowRun
+	(*FoundryWorkflowAssessment)(nil),           // 235: helix.foundry.v1.FoundryWorkflowAssessment
+	(*FoundryWorkflowVerdictCount)(nil),         // 236: helix.foundry.v1.FoundryWorkflowVerdictCount
+	(*FoundryWorkflowInsights)(nil),             // 237: helix.foundry.v1.FoundryWorkflowInsights
+	(*FoundryWorkflowInsightTotals)(nil),        // 238: helix.foundry.v1.FoundryWorkflowInsightTotals
+	(*FoundryWorkflowGapCount)(nil),             // 239: helix.foundry.v1.FoundryWorkflowGapCount
+	(*FoundryWorkflowInsightDay)(nil),           // 240: helix.foundry.v1.FoundryWorkflowInsightDay
+	(*FoundryWorkflowInsightFunnel)(nil),        // 241: helix.foundry.v1.FoundryWorkflowInsightFunnel
+	(*FoundryWorkflowInsightIssue)(nil),         // 242: helix.foundry.v1.FoundryWorkflowInsightIssue
+	(*FoundryWorkflowInsightSegment)(nil),       // 243: helix.foundry.v1.FoundryWorkflowInsightSegment
+	(*FoundryWorkflowRunCounts)(nil),            // 244: helix.foundry.v1.FoundryWorkflowRunCounts
+	(*FoundryWorkflowAccess)(nil),               // 245: helix.foundry.v1.FoundryWorkflowAccess
+	(*FoundryWorkflowRead)(nil),                 // 246: helix.foundry.v1.FoundryWorkflowRead
+	(*FoundryWorkflowQuestion)(nil),             // 247: helix.foundry.v1.FoundryWorkflowQuestion
+	(*FoundryWorkflowSend)(nil),                 // 248: helix.foundry.v1.FoundryWorkflowSend
+	(*FoundryWorkflowUpload)(nil),               // 249: helix.foundry.v1.FoundryWorkflowUpload
+	(*FoundryAgentPageContext)(nil),             // 250: helix.foundry.v1.FoundryAgentPageContext
+	(*FoundryAgentThread)(nil),                  // 251: helix.foundry.v1.FoundryAgentThread
+	(*FoundryAgentThreadGroup)(nil),             // 252: helix.foundry.v1.FoundryAgentThreadGroup
+	(*FoundryAgentRuntime)(nil),                 // 253: helix.foundry.v1.FoundryAgentRuntime
+	(*FoundryAgentHost)(nil),                    // 254: helix.foundry.v1.FoundryAgentHost
+	(*FoundryAgentHostAccount)(nil),             // 255: helix.foundry.v1.FoundryAgentHostAccount
+	(*FoundryAgentModel)(nil),                   // 256: helix.foundry.v1.FoundryAgentModel
+	(*FoundryAgentTurn)(nil),                    // 257: helix.foundry.v1.FoundryAgentTurn
+	(*FoundryAgentAsked)(nil),                   // 258: helix.foundry.v1.FoundryAgentAsked
+	(*FoundryAgentAskedGeneration)(nil),         // 259: helix.foundry.v1.FoundryAgentAskedGeneration
+	(*FoundryAgentAnswers)(nil),                 // 260: helix.foundry.v1.FoundryAgentAnswers
+	(*FoundryAgentEvent)(nil),                   // 261: helix.foundry.v1.FoundryAgentEvent
+	(*FoundryAgentAction)(nil),                  // 262: helix.foundry.v1.FoundryAgentAction
+	(*FoundryDashboard)(nil),                    // 263: helix.foundry.v1.FoundryDashboard
+	(*FoundryDashboardSettings)(nil),            // 264: helix.foundry.v1.FoundryDashboardSettings
+	(*FoundryAnswerSettings)(nil),               // 265: helix.foundry.v1.FoundryAnswerSettings
+	(*FoundryRolePermission)(nil),               // 266: helix.foundry.v1.FoundryRolePermission
+	(*FoundryRolePermissions)(nil),              // 267: helix.foundry.v1.FoundryRolePermissions
+	(*FoundryDashboardShare)(nil),               // 268: helix.foundry.v1.FoundryDashboardShare
+	(*FoundryAutomationSuggestion)(nil),         // 269: helix.foundry.v1.FoundryAutomationSuggestion
+	(*FoundryAutomation)(nil),                   // 270: helix.foundry.v1.FoundryAutomation
+	(*FoundryAutomationOntology)(nil),           // 271: helix.foundry.v1.FoundryAutomationOntology
+	(*FoundryAutomationRunCounts)(nil),          // 272: helix.foundry.v1.FoundryAutomationRunCounts
+	(*FoundryAutomationRunDay)(nil),             // 273: helix.foundry.v1.FoundryAutomationRunDay
+	(*FoundryAutomationRunSummary)(nil),         // 274: helix.foundry.v1.FoundryAutomationRunSummary
+	(*FoundryAutomationRun)(nil),                // 275: helix.foundry.v1.FoundryAutomationRun
+	(*FoundryAutomationRunOntology)(nil),        // 276: helix.foundry.v1.FoundryAutomationRunOntology
+	(*FoundryAutomationRunNode)(nil),            // 277: helix.foundry.v1.FoundryAutomationRunNode
+	(*FoundrySlack)(nil),                        // 278: helix.foundry.v1.FoundrySlack
+	(*FoundrySlackInstall)(nil),                 // 279: helix.foundry.v1.FoundrySlackInstall
+	(*FoundrySlackBot)(nil),                     // 280: helix.foundry.v1.FoundrySlackBot
+	(*FoundrySlackLink)(nil),                    // 281: helix.foundry.v1.FoundrySlackLink
+	(*FoundrySlackUserSearch)(nil),              // 282: helix.foundry.v1.FoundrySlackUserSearch
+	(*FoundrySlackAccessRequest)(nil),           // 283: helix.foundry.v1.FoundrySlackAccessRequest
+	(*FoundryRelay)(nil),                        // 284: helix.foundry.v1.FoundryRelay
+	(*FoundryRelayLink)(nil),                    // 285: helix.foundry.v1.FoundryRelayLink
+	(*FoundryRelayLinkInstall)(nil),             // 286: helix.foundry.v1.FoundryRelayLinkInstall
+	nil,                                         // 287: helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
+	nil,                                         // 288: helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
+	nil,                                         // 289: helix.foundry.v1.SapHanaConnectorConfig.CursorColumnsEntry
+	nil,                                         // 290: helix.foundry.v1.ClickHouseConnectorConfig.CursorColumnsEntry
+	nil,                                         // 291: helix.foundry.v1.ClickHouseConnectorConfig.KeyColumnsEntry
+	nil,                                         // 292: helix.foundry.v1.MongoDBConnectorConfig.CursorFieldsEntry
+	nil,                                         // 293: helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
+	nil,                                         // 294: helix.foundry.v1.DatabricksConnectorConfig.CursorColumnsEntry
+	nil,                                         // 295: helix.foundry.v1.BigQueryConnectorConfig.CursorColumnsEntry
+	nil,                                         // 296: helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
+	nil,                                         // 297: helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
+	(*FoundryReviewPrecision_Band)(nil),         // 298: helix.foundry.v1.FoundryReviewPrecision.Band
+	(*FoundryLoadAccessInputs_Table)(nil),       // 299: helix.foundry.v1.FoundryLoadAccessInputs.Table
+	(*FoundryLoadAccessInputs_DocumentSet)(nil), // 300: helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
+	(*timestamppb.Timestamp)(nil),               // 301: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                     // 302: google.protobuf.Struct
+	(structpb.NullValue)(0),                     // 303: google.protobuf.NullValue
+	(*emptypb.Empty)(nil),                       // 304: google.protobuf.Empty
 }
 var file_helix_foundry_v1_types_proto_depIdxs = []int32{
 	0,   // 0: helix.foundry.v1.FoundryPlan.tier:type_name -> helix.foundry.v1.FoundryTier
-	296, // 1: helix.foundry.v1.FoundryPlan.current_period_end:type_name -> google.protobuf.Timestamp
-	46,  // 2: helix.foundry.v1.FoundryPlan.sync:type_name -> helix.foundry.v1.FoundrySyncRules
-	46,  // 3: helix.foundry.v1.FoundryCatalogPlan.sync:type_name -> helix.foundry.v1.FoundrySyncRules
-	49,  // 4: helix.foundry.v1.ConnectorKind.s3:type_name -> helix.foundry.v1.S3ConnectorSetup
-	51,  // 5: helix.foundry.v1.ConnectorKind.github:type_name -> helix.foundry.v1.GitHubConnectorSetup
-	50,  // 6: helix.foundry.v1.ConnectorKind.slack:type_name -> helix.foundry.v1.SlackConnectorSetup
-	274, // 7: helix.foundry.v1.SlackConnectorSetup.install:type_name -> helix.foundry.v1.FoundrySlackInstall
-	53,  // 8: helix.foundry.v1.S3ConnectorConfig.role:type_name -> helix.foundry.v1.S3RoleAuth
-	54,  // 9: helix.foundry.v1.S3ConnectorConfig.keys:type_name -> helix.foundry.v1.S3KeyAuth
-	52,  // 10: helix.foundry.v1.PostHogConnectorConfig.export_bucket:type_name -> helix.foundry.v1.S3ConnectorConfig
-	282, // 11: helix.foundry.v1.DatabaseConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
-	59,  // 12: helix.foundry.v1.DatabaseConnectorConfig.cdc:type_name -> helix.foundry.v1.DatabaseCDCConfig
-	65,  // 13: helix.foundry.v1.SlackConnectorConfig.helix_app:type_name -> helix.foundry.v1.SlackAppCredential
-	68,  // 14: helix.foundry.v1.GoogleWorkspaceConnectorConfig.drive_folders:type_name -> helix.foundry.v1.GoogleDriveFolders
-	283, // 15: helix.foundry.v1.SnowflakeConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
-	284, // 16: helix.foundry.v1.SapHanaConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.SapHanaConnectorConfig.CursorColumnsEntry
-	285, // 17: helix.foundry.v1.ClickHouseConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.ClickHouseConnectorConfig.CursorColumnsEntry
-	286, // 18: helix.foundry.v1.ClickHouseConnectorConfig.key_columns:type_name -> helix.foundry.v1.ClickHouseConnectorConfig.KeyColumnsEntry
-	287, // 19: helix.foundry.v1.MongoDBConnectorConfig.cursor_fields:type_name -> helix.foundry.v1.MongoDBConnectorConfig.CursorFieldsEntry
-	81,  // 20: helix.foundry.v1.RedshiftConnectorConfig.password:type_name -> helix.foundry.v1.RedshiftPasswordAuth
-	82,  // 21: helix.foundry.v1.RedshiftConnectorConfig.role:type_name -> helix.foundry.v1.RedshiftRoleAuth
-	288, // 22: helix.foundry.v1.RedshiftConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
-	85,  // 23: helix.foundry.v1.DatabricksConnectorConfig.oauth:type_name -> helix.foundry.v1.DatabricksOAuth
-	86,  // 24: helix.foundry.v1.DatabricksConnectorConfig.token:type_name -> helix.foundry.v1.DatabricksTokenAuth
-	289, // 25: helix.foundry.v1.DatabricksConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.DatabricksConnectorConfig.CursorColumnsEntry
-	290, // 26: helix.foundry.v1.BigQueryConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.BigQueryConnectorConfig.CursorColumnsEntry
-	89,  // 27: helix.foundry.v1.EventsConnectorConfig.fields:type_name -> helix.foundry.v1.EventSourceField
-	291, // 28: helix.foundry.v1.OracleConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
-	55,  // 29: helix.foundry.v1.ConnectorConfig.stripe:type_name -> helix.foundry.v1.StripeConnectorConfig
-	56,  // 30: helix.foundry.v1.ConnectorConfig.workos:type_name -> helix.foundry.v1.WorkOSConnectorConfig
-	57,  // 31: helix.foundry.v1.ConnectorConfig.posthog:type_name -> helix.foundry.v1.PostHogConnectorConfig
-	58,  // 32: helix.foundry.v1.ConnectorConfig.postgres:type_name -> helix.foundry.v1.DatabaseConnectorConfig
-	58,  // 33: helix.foundry.v1.ConnectorConfig.mysql:type_name -> helix.foundry.v1.DatabaseConnectorConfig
-	52,  // 34: helix.foundry.v1.ConnectorConfig.s3:type_name -> helix.foundry.v1.S3ConnectorConfig
-	60,  // 35: helix.foundry.v1.ConnectorConfig.github:type_name -> helix.foundry.v1.GitHubConnectorConfig
-	61,  // 36: helix.foundry.v1.ConnectorConfig.linear:type_name -> helix.foundry.v1.LinearConnectorConfig
-	62,  // 37: helix.foundry.v1.ConnectorConfig.calcom:type_name -> helix.foundry.v1.CalcomConnectorConfig
-	63,  // 38: helix.foundry.v1.ConnectorConfig.granola:type_name -> helix.foundry.v1.GranolaConnectorConfig
-	88,  // 39: helix.foundry.v1.ConnectorConfig.events:type_name -> helix.foundry.v1.EventsConnectorConfig
-	64,  // 40: helix.foundry.v1.ConnectorConfig.slack:type_name -> helix.foundry.v1.SlackConnectorConfig
-	66,  // 41: helix.foundry.v1.ConnectorConfig.notion:type_name -> helix.foundry.v1.NotionConnectorConfig
-	67,  // 42: helix.foundry.v1.ConnectorConfig.google:type_name -> helix.foundry.v1.GoogleWorkspaceConnectorConfig
-	69,  // 43: helix.foundry.v1.ConnectorConfig.databuddy:type_name -> helix.foundry.v1.DatabuddyConnectorConfig
-	70,  // 44: helix.foundry.v1.ConnectorConfig.attio:type_name -> helix.foundry.v1.AttioConnectorConfig
-	58,  // 45: helix.foundry.v1.ConnectorConfig.sqlserver:type_name -> helix.foundry.v1.DatabaseConnectorConfig
-	77,  // 46: helix.foundry.v1.ConnectorConfig.salesforce:type_name -> helix.foundry.v1.SalesforceConnectorConfig
-	72,  // 47: helix.foundry.v1.ConnectorConfig.snowflake:type_name -> helix.foundry.v1.SnowflakeConnectorConfig
-	78,  // 48: helix.foundry.v1.ConnectorConfig.atlassian:type_name -> helix.foundry.v1.AtlassianConnectorConfig
-	79,  // 49: helix.foundry.v1.ConnectorConfig.microsoft365:type_name -> helix.foundry.v1.Microsoft365ConnectorConfig
-	83,  // 50: helix.foundry.v1.ConnectorConfig.sharepoint_server:type_name -> helix.foundry.v1.SharePointServerConnectorConfig
-	80,  // 51: helix.foundry.v1.ConnectorConfig.redshift:type_name -> helix.foundry.v1.RedshiftConnectorConfig
-	84,  // 52: helix.foundry.v1.ConnectorConfig.databricks:type_name -> helix.foundry.v1.DatabricksConnectorConfig
-	90,  // 53: helix.foundry.v1.ConnectorConfig.oracle:type_name -> helix.foundry.v1.OracleConnectorConfig
-	73,  // 54: helix.foundry.v1.ConnectorConfig.sap_hana:type_name -> helix.foundry.v1.SapHanaConnectorConfig
-	87,  // 55: helix.foundry.v1.ConnectorConfig.bigquery:type_name -> helix.foundry.v1.BigQueryConnectorConfig
-	74,  // 56: helix.foundry.v1.ConnectorConfig.clickhouse:type_name -> helix.foundry.v1.ClickHouseConnectorConfig
-	76,  // 57: helix.foundry.v1.ConnectorConfig.mongodb:type_name -> helix.foundry.v1.MongoDBConnectorConfig
-	91,  // 58: helix.foundry.v1.ConnectorConfig.powerbi:type_name -> helix.foundry.v1.PowerBIConnectorConfig
-	71,  // 59: helix.foundry.v1.ConnectorConfig.hubspot:type_name -> helix.foundry.v1.HubSpotConnectorConfig
-	92,  // 60: helix.foundry.v1.ConnectorConfig.convex:type_name -> helix.foundry.v1.ConvexConnectorConfig
-	93,  // 61: helix.foundry.v1.ConnectorConfig.shopify:type_name -> helix.foundry.v1.ShopifyConnectorConfig
-	94,  // 62: helix.foundry.v1.ConnectorConfig.klaviyo:type_name -> helix.foundry.v1.KlaviyoConnectorConfig
-	95,  // 63: helix.foundry.v1.ConnectorConfig.meta_ads:type_name -> helix.foundry.v1.MetaAdsConnectorConfig
-	96,  // 64: helix.foundry.v1.ConnectorConfig.google_ads:type_name -> helix.foundry.v1.GoogleAdsConnectorConfig
-	97,  // 65: helix.foundry.v1.ConnectorConfig.amazon_seller:type_name -> helix.foundry.v1.AmazonSellerConnectorConfig
-	98,  // 66: helix.foundry.v1.ConnectorConfig.sevdesk:type_name -> helix.foundry.v1.SevdeskConnectorConfig
-	99,  // 67: helix.foundry.v1.Connector.config:type_name -> helix.foundry.v1.ConnectorConfig
-	296, // 68: helix.foundry.v1.Connector.created_at:type_name -> google.protobuf.Timestamp
-	296, // 69: helix.foundry.v1.Connector.updated_at:type_name -> google.protobuf.Timestamp
-	109, // 70: helix.foundry.v1.Connector.tables:type_name -> helix.foundry.v1.SyncedTable
-	107, // 71: helix.foundry.v1.Connector.last_sync:type_name -> helix.foundry.v1.ConnectorSync
-	105, // 72: helix.foundry.v1.Connector.schedule:type_name -> helix.foundry.v1.ConnectorSchedule
-	106, // 73: helix.foundry.v1.Connector.cdc_status:type_name -> helix.foundry.v1.ConnectorCDCStatus
-	103, // 74: helix.foundry.v1.Connector.account:type_name -> helix.foundry.v1.ConnectorAccount
-	101, // 75: helix.foundry.v1.Connector.slack_status:type_name -> helix.foundry.v1.ConnectorSlackStatus
+	301, // 1: helix.foundry.v1.FoundryPlan.current_period_end:type_name -> google.protobuf.Timestamp
+	49,  // 2: helix.foundry.v1.FoundryPlan.sync:type_name -> helix.foundry.v1.FoundrySyncRules
+	49,  // 3: helix.foundry.v1.FoundryCatalogPlan.sync:type_name -> helix.foundry.v1.FoundrySyncRules
+	52,  // 4: helix.foundry.v1.ConnectorKind.s3:type_name -> helix.foundry.v1.S3ConnectorSetup
+	54,  // 5: helix.foundry.v1.ConnectorKind.github:type_name -> helix.foundry.v1.GitHubConnectorSetup
+	53,  // 6: helix.foundry.v1.ConnectorKind.slack:type_name -> helix.foundry.v1.SlackConnectorSetup
+	279, // 7: helix.foundry.v1.SlackConnectorSetup.install:type_name -> helix.foundry.v1.FoundrySlackInstall
+	56,  // 8: helix.foundry.v1.S3ConnectorConfig.role:type_name -> helix.foundry.v1.S3RoleAuth
+	57,  // 9: helix.foundry.v1.S3ConnectorConfig.keys:type_name -> helix.foundry.v1.S3KeyAuth
+	55,  // 10: helix.foundry.v1.PostHogConnectorConfig.export_bucket:type_name -> helix.foundry.v1.S3ConnectorConfig
+	287, // 11: helix.foundry.v1.DatabaseConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
+	62,  // 12: helix.foundry.v1.DatabaseConnectorConfig.cdc:type_name -> helix.foundry.v1.DatabaseCDCConfig
+	68,  // 13: helix.foundry.v1.SlackConnectorConfig.helix_app:type_name -> helix.foundry.v1.SlackAppCredential
+	71,  // 14: helix.foundry.v1.GoogleWorkspaceConnectorConfig.drive_folders:type_name -> helix.foundry.v1.GoogleDriveFolders
+	288, // 15: helix.foundry.v1.SnowflakeConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
+	289, // 16: helix.foundry.v1.SapHanaConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.SapHanaConnectorConfig.CursorColumnsEntry
+	290, // 17: helix.foundry.v1.ClickHouseConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.ClickHouseConnectorConfig.CursorColumnsEntry
+	291, // 18: helix.foundry.v1.ClickHouseConnectorConfig.key_columns:type_name -> helix.foundry.v1.ClickHouseConnectorConfig.KeyColumnsEntry
+	292, // 19: helix.foundry.v1.MongoDBConnectorConfig.cursor_fields:type_name -> helix.foundry.v1.MongoDBConnectorConfig.CursorFieldsEntry
+	84,  // 20: helix.foundry.v1.RedshiftConnectorConfig.password:type_name -> helix.foundry.v1.RedshiftPasswordAuth
+	85,  // 21: helix.foundry.v1.RedshiftConnectorConfig.role:type_name -> helix.foundry.v1.RedshiftRoleAuth
+	293, // 22: helix.foundry.v1.RedshiftConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
+	88,  // 23: helix.foundry.v1.DatabricksConnectorConfig.oauth:type_name -> helix.foundry.v1.DatabricksOAuth
+	89,  // 24: helix.foundry.v1.DatabricksConnectorConfig.token:type_name -> helix.foundry.v1.DatabricksTokenAuth
+	294, // 25: helix.foundry.v1.DatabricksConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.DatabricksConnectorConfig.CursorColumnsEntry
+	295, // 26: helix.foundry.v1.BigQueryConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.BigQueryConnectorConfig.CursorColumnsEntry
+	92,  // 27: helix.foundry.v1.EventsConnectorConfig.fields:type_name -> helix.foundry.v1.EventSourceField
+	296, // 28: helix.foundry.v1.OracleConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
+	58,  // 29: helix.foundry.v1.ConnectorConfig.stripe:type_name -> helix.foundry.v1.StripeConnectorConfig
+	59,  // 30: helix.foundry.v1.ConnectorConfig.workos:type_name -> helix.foundry.v1.WorkOSConnectorConfig
+	60,  // 31: helix.foundry.v1.ConnectorConfig.posthog:type_name -> helix.foundry.v1.PostHogConnectorConfig
+	61,  // 32: helix.foundry.v1.ConnectorConfig.postgres:type_name -> helix.foundry.v1.DatabaseConnectorConfig
+	61,  // 33: helix.foundry.v1.ConnectorConfig.mysql:type_name -> helix.foundry.v1.DatabaseConnectorConfig
+	55,  // 34: helix.foundry.v1.ConnectorConfig.s3:type_name -> helix.foundry.v1.S3ConnectorConfig
+	63,  // 35: helix.foundry.v1.ConnectorConfig.github:type_name -> helix.foundry.v1.GitHubConnectorConfig
+	64,  // 36: helix.foundry.v1.ConnectorConfig.linear:type_name -> helix.foundry.v1.LinearConnectorConfig
+	65,  // 37: helix.foundry.v1.ConnectorConfig.calcom:type_name -> helix.foundry.v1.CalcomConnectorConfig
+	66,  // 38: helix.foundry.v1.ConnectorConfig.granola:type_name -> helix.foundry.v1.GranolaConnectorConfig
+	91,  // 39: helix.foundry.v1.ConnectorConfig.events:type_name -> helix.foundry.v1.EventsConnectorConfig
+	67,  // 40: helix.foundry.v1.ConnectorConfig.slack:type_name -> helix.foundry.v1.SlackConnectorConfig
+	69,  // 41: helix.foundry.v1.ConnectorConfig.notion:type_name -> helix.foundry.v1.NotionConnectorConfig
+	70,  // 42: helix.foundry.v1.ConnectorConfig.google:type_name -> helix.foundry.v1.GoogleWorkspaceConnectorConfig
+	72,  // 43: helix.foundry.v1.ConnectorConfig.databuddy:type_name -> helix.foundry.v1.DatabuddyConnectorConfig
+	73,  // 44: helix.foundry.v1.ConnectorConfig.attio:type_name -> helix.foundry.v1.AttioConnectorConfig
+	61,  // 45: helix.foundry.v1.ConnectorConfig.sqlserver:type_name -> helix.foundry.v1.DatabaseConnectorConfig
+	80,  // 46: helix.foundry.v1.ConnectorConfig.salesforce:type_name -> helix.foundry.v1.SalesforceConnectorConfig
+	75,  // 47: helix.foundry.v1.ConnectorConfig.snowflake:type_name -> helix.foundry.v1.SnowflakeConnectorConfig
+	81,  // 48: helix.foundry.v1.ConnectorConfig.atlassian:type_name -> helix.foundry.v1.AtlassianConnectorConfig
+	82,  // 49: helix.foundry.v1.ConnectorConfig.microsoft365:type_name -> helix.foundry.v1.Microsoft365ConnectorConfig
+	86,  // 50: helix.foundry.v1.ConnectorConfig.sharepoint_server:type_name -> helix.foundry.v1.SharePointServerConnectorConfig
+	83,  // 51: helix.foundry.v1.ConnectorConfig.redshift:type_name -> helix.foundry.v1.RedshiftConnectorConfig
+	87,  // 52: helix.foundry.v1.ConnectorConfig.databricks:type_name -> helix.foundry.v1.DatabricksConnectorConfig
+	93,  // 53: helix.foundry.v1.ConnectorConfig.oracle:type_name -> helix.foundry.v1.OracleConnectorConfig
+	76,  // 54: helix.foundry.v1.ConnectorConfig.sap_hana:type_name -> helix.foundry.v1.SapHanaConnectorConfig
+	90,  // 55: helix.foundry.v1.ConnectorConfig.bigquery:type_name -> helix.foundry.v1.BigQueryConnectorConfig
+	77,  // 56: helix.foundry.v1.ConnectorConfig.clickhouse:type_name -> helix.foundry.v1.ClickHouseConnectorConfig
+	79,  // 57: helix.foundry.v1.ConnectorConfig.mongodb:type_name -> helix.foundry.v1.MongoDBConnectorConfig
+	94,  // 58: helix.foundry.v1.ConnectorConfig.powerbi:type_name -> helix.foundry.v1.PowerBIConnectorConfig
+	74,  // 59: helix.foundry.v1.ConnectorConfig.hubspot:type_name -> helix.foundry.v1.HubSpotConnectorConfig
+	95,  // 60: helix.foundry.v1.ConnectorConfig.convex:type_name -> helix.foundry.v1.ConvexConnectorConfig
+	96,  // 61: helix.foundry.v1.ConnectorConfig.shopify:type_name -> helix.foundry.v1.ShopifyConnectorConfig
+	97,  // 62: helix.foundry.v1.ConnectorConfig.klaviyo:type_name -> helix.foundry.v1.KlaviyoConnectorConfig
+	98,  // 63: helix.foundry.v1.ConnectorConfig.meta_ads:type_name -> helix.foundry.v1.MetaAdsConnectorConfig
+	99,  // 64: helix.foundry.v1.ConnectorConfig.google_ads:type_name -> helix.foundry.v1.GoogleAdsConnectorConfig
+	100, // 65: helix.foundry.v1.ConnectorConfig.amazon_seller:type_name -> helix.foundry.v1.AmazonSellerConnectorConfig
+	101, // 66: helix.foundry.v1.ConnectorConfig.sevdesk:type_name -> helix.foundry.v1.SevdeskConnectorConfig
+	102, // 67: helix.foundry.v1.Connector.config:type_name -> helix.foundry.v1.ConnectorConfig
+	301, // 68: helix.foundry.v1.Connector.created_at:type_name -> google.protobuf.Timestamp
+	301, // 69: helix.foundry.v1.Connector.updated_at:type_name -> google.protobuf.Timestamp
+	112, // 70: helix.foundry.v1.Connector.tables:type_name -> helix.foundry.v1.SyncedTable
+	110, // 71: helix.foundry.v1.Connector.last_sync:type_name -> helix.foundry.v1.ConnectorSync
+	108, // 72: helix.foundry.v1.Connector.schedule:type_name -> helix.foundry.v1.ConnectorSchedule
+	109, // 73: helix.foundry.v1.Connector.cdc_status:type_name -> helix.foundry.v1.ConnectorCDCStatus
+	106, // 74: helix.foundry.v1.Connector.account:type_name -> helix.foundry.v1.ConnectorAccount
+	104, // 75: helix.foundry.v1.Connector.slack_status:type_name -> helix.foundry.v1.ConnectorSlackStatus
 	1,   // 76: helix.foundry.v1.ConnectorSlackStatus.state:type_name -> helix.foundry.v1.SlackFeedState
-	102, // 77: helix.foundry.v1.ConnectorSlackStatus.backfill:type_name -> helix.foundry.v1.SlackBackfill
-	296, // 78: helix.foundry.v1.ConnectorSlackStatus.last_event_at:type_name -> google.protobuf.Timestamp
-	296, // 79: helix.foundry.v1.ConnectorSlackStatus.events_limited_at:type_name -> google.protobuf.Timestamp
-	296, // 80: helix.foundry.v1.ConnectorSlackStatus.deleted_at:type_name -> google.protobuf.Timestamp
-	296, // 81: helix.foundry.v1.SlackBackfill.waiting_until:type_name -> google.protobuf.Timestamp
+	105, // 77: helix.foundry.v1.ConnectorSlackStatus.backfill:type_name -> helix.foundry.v1.SlackBackfill
+	301, // 78: helix.foundry.v1.ConnectorSlackStatus.last_event_at:type_name -> google.protobuf.Timestamp
+	301, // 79: helix.foundry.v1.ConnectorSlackStatus.events_limited_at:type_name -> google.protobuf.Timestamp
+	301, // 80: helix.foundry.v1.ConnectorSlackStatus.deleted_at:type_name -> google.protobuf.Timestamp
+	301, // 81: helix.foundry.v1.SlackBackfill.waiting_until:type_name -> google.protobuf.Timestamp
 	2,   // 82: helix.foundry.v1.ConnectorAccount.state:type_name -> helix.foundry.v1.ConnectorAccountState
 	3,   // 83: helix.foundry.v1.ConnectorAccount.broken:type_name -> helix.foundry.v1.ConnectorAccountBroken
-	296, // 84: helix.foundry.v1.ConnectorAccount.broken_at:type_name -> google.protobuf.Timestamp
-	296, // 85: helix.foundry.v1.ConnectorAccount.connected_at:type_name -> google.protobuf.Timestamp
+	301, // 84: helix.foundry.v1.ConnectorAccount.broken_at:type_name -> google.protobuf.Timestamp
+	301, // 85: helix.foundry.v1.ConnectorAccount.connected_at:type_name -> google.protobuf.Timestamp
 	4,   // 86: helix.foundry.v1.ConnectorSignIn.status:type_name -> helix.foundry.v1.ConnectorSignInStatus
 	5,   // 87: helix.foundry.v1.ConnectorSignIn.failure:type_name -> helix.foundry.v1.ConnectorSignInFailure
-	296, // 88: helix.foundry.v1.ConnectorSignIn.created_at:type_name -> google.protobuf.Timestamp
-	296, // 89: helix.foundry.v1.ConnectorSignIn.expires_at:type_name -> google.protobuf.Timestamp
-	99,  // 90: helix.foundry.v1.ConnectorSignIn.config:type_name -> helix.foundry.v1.ConnectorConfig
-	296, // 91: helix.foundry.v1.ConnectorSchedule.next_sync_at:type_name -> google.protobuf.Timestamp
-	296, // 92: helix.foundry.v1.ConnectorCDCStatus.last_reset_at:type_name -> google.protobuf.Timestamp
+	301, // 88: helix.foundry.v1.ConnectorSignIn.created_at:type_name -> google.protobuf.Timestamp
+	301, // 89: helix.foundry.v1.ConnectorSignIn.expires_at:type_name -> google.protobuf.Timestamp
+	102, // 90: helix.foundry.v1.ConnectorSignIn.config:type_name -> helix.foundry.v1.ConnectorConfig
+	301, // 91: helix.foundry.v1.ConnectorSchedule.next_sync_at:type_name -> google.protobuf.Timestamp
+	301, // 92: helix.foundry.v1.ConnectorCDCStatus.last_reset_at:type_name -> google.protobuf.Timestamp
 	6,   // 93: helix.foundry.v1.ConnectorSync.status:type_name -> helix.foundry.v1.ConnectorSyncStatus
-	296, // 94: helix.foundry.v1.ConnectorSync.created_at:type_name -> google.protobuf.Timestamp
-	296, // 95: helix.foundry.v1.ConnectorSync.started_at:type_name -> google.protobuf.Timestamp
-	296, // 96: helix.foundry.v1.ConnectorSync.finished_at:type_name -> google.protobuf.Timestamp
-	296, // 97: helix.foundry.v1.ConnectorSync.next_attempt_at:type_name -> google.protobuf.Timestamp
-	108, // 98: helix.foundry.v1.ConnectorSync.tables:type_name -> helix.foundry.v1.ConnectorTableChange
-	296, // 99: helix.foundry.v1.SyncedTable.synced_at:type_name -> google.protobuf.Timestamp
-	110, // 100: helix.foundry.v1.SyncedTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
-	111, // 101: helix.foundry.v1.SyncedTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
-	296, // 102: helix.foundry.v1.SyncedTable.reconciled_at:type_name -> google.protobuf.Timestamp
-	110, // 103: helix.foundry.v1.ConnectorTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
-	111, // 104: helix.foundry.v1.ConnectorTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
-	112, // 105: helix.foundry.v1.ConnectorDiscovery.tables:type_name -> helix.foundry.v1.ConnectorTable
-	296, // 106: helix.foundry.v1.FoundryEventPiece.occurred_at:type_name -> google.protobuf.Timestamp
-	296, // 107: helix.foundry.v1.FoundryEventBatch.first_at:type_name -> google.protobuf.Timestamp
-	296, // 108: helix.foundry.v1.FoundryEventBatch.last_at:type_name -> google.protobuf.Timestamp
-	296, // 109: helix.foundry.v1.FoundryEventBatch.created_at:type_name -> google.protobuf.Timestamp
-	296, // 110: helix.foundry.v1.FoundryEventSourcePiece.received_at:type_name -> google.protobuf.Timestamp
-	296, // 111: helix.foundry.v1.FoundryEventSourceToken.created_at:type_name -> google.protobuf.Timestamp
-	296, // 112: helix.foundry.v1.FoundryEventSourceToken.revoked_at:type_name -> google.protobuf.Timestamp
-	296, // 113: helix.foundry.v1.FoundryEventSourceToken.last_used_at:type_name -> google.protobuf.Timestamp
+	301, // 94: helix.foundry.v1.ConnectorSync.created_at:type_name -> google.protobuf.Timestamp
+	301, // 95: helix.foundry.v1.ConnectorSync.started_at:type_name -> google.protobuf.Timestamp
+	301, // 96: helix.foundry.v1.ConnectorSync.finished_at:type_name -> google.protobuf.Timestamp
+	301, // 97: helix.foundry.v1.ConnectorSync.next_attempt_at:type_name -> google.protobuf.Timestamp
+	111, // 98: helix.foundry.v1.ConnectorSync.tables:type_name -> helix.foundry.v1.ConnectorTableChange
+	301, // 99: helix.foundry.v1.SyncedTable.synced_at:type_name -> google.protobuf.Timestamp
+	113, // 100: helix.foundry.v1.SyncedTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
+	114, // 101: helix.foundry.v1.SyncedTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
+	301, // 102: helix.foundry.v1.SyncedTable.reconciled_at:type_name -> google.protobuf.Timestamp
+	113, // 103: helix.foundry.v1.ConnectorTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
+	114, // 104: helix.foundry.v1.ConnectorTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
+	115, // 105: helix.foundry.v1.ConnectorDiscovery.tables:type_name -> helix.foundry.v1.ConnectorTable
+	301, // 106: helix.foundry.v1.FoundryEventPiece.occurred_at:type_name -> google.protobuf.Timestamp
+	301, // 107: helix.foundry.v1.FoundryEventBatch.first_at:type_name -> google.protobuf.Timestamp
+	301, // 108: helix.foundry.v1.FoundryEventBatch.last_at:type_name -> google.protobuf.Timestamp
+	301, // 109: helix.foundry.v1.FoundryEventBatch.created_at:type_name -> google.protobuf.Timestamp
+	301, // 110: helix.foundry.v1.FoundryEventSourcePiece.received_at:type_name -> google.protobuf.Timestamp
+	301, // 111: helix.foundry.v1.FoundryEventSourceToken.created_at:type_name -> google.protobuf.Timestamp
+	301, // 112: helix.foundry.v1.FoundryEventSourceToken.revoked_at:type_name -> google.protobuf.Timestamp
+	301, // 113: helix.foundry.v1.FoundryEventSourceToken.last_used_at:type_name -> google.protobuf.Timestamp
 	7,   // 114: helix.foundry.v1.FoundryEventSourcePick.mode:type_name -> helix.foundry.v1.FoundryEventSourceMode
-	297, // 115: helix.foundry.v1.OntologyVersion.definition:type_name -> google.protobuf.Struct
+	302, // 115: helix.foundry.v1.OntologyVersion.definition:type_name -> google.protobuf.Struct
 	8,   // 116: helix.foundry.v1.OntologyVersion.source:type_name -> helix.foundry.v1.OntologySource
-	296, // 117: helix.foundry.v1.OntologyVersion.created_at:type_name -> google.protobuf.Timestamp
+	301, // 117: helix.foundry.v1.OntologyVersion.created_at:type_name -> google.protobuf.Timestamp
 	9,   // 118: helix.foundry.v1.OntologyVersion.format:type_name -> helix.foundry.v1.OntologyFormat
-	122, // 119: helix.foundry.v1.AgentQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
-	122, // 120: helix.foundry.v1.OntologyGenerationQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
-	123, // 121: helix.foundry.v1.OntologyGenerationQuestion.answer:type_name -> helix.foundry.v1.AgentQuestionAnswer
-	126, // 122: helix.foundry.v1.OntologyEdit.put:type_name -> helix.foundry.v1.OntologyPut
-	127, // 123: helix.foundry.v1.OntologyEdit.remove:type_name -> helix.foundry.v1.OntologyRemove
+	125, // 119: helix.foundry.v1.AgentQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
+	125, // 120: helix.foundry.v1.OntologyGenerationQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
+	126, // 121: helix.foundry.v1.OntologyGenerationQuestion.answer:type_name -> helix.foundry.v1.AgentQuestionAnswer
+	129, // 122: helix.foundry.v1.OntologyEdit.put:type_name -> helix.foundry.v1.OntologyPut
+	130, // 123: helix.foundry.v1.OntologyEdit.remove:type_name -> helix.foundry.v1.OntologyRemove
 	10,  // 124: helix.foundry.v1.OntologyGeneration.status:type_name -> helix.foundry.v1.OntologyGenerationStatus
-	131, // 125: helix.foundry.v1.OntologyGeneration.tables:type_name -> helix.foundry.v1.OntologyGenerationTable
-	296, // 126: helix.foundry.v1.OntologyGeneration.created_at:type_name -> google.protobuf.Timestamp
-	296, // 127: helix.foundry.v1.OntologyGeneration.started_at:type_name -> google.protobuf.Timestamp
-	296, // 128: helix.foundry.v1.OntologyGeneration.finished_at:type_name -> google.protobuf.Timestamp
-	296, // 129: helix.foundry.v1.OntologyGeneration.next_attempt_at:type_name -> google.protobuf.Timestamp
-	128, // 130: helix.foundry.v1.OntologyGeneration.revision:type_name -> helix.foundry.v1.OntologyRevision
-	132, // 131: helix.foundry.v1.OntologyGeneration.documents:type_name -> helix.foundry.v1.OntologyGenerationDocument
-	124, // 132: helix.foundry.v1.OntologyGeneration.questions:type_name -> helix.foundry.v1.OntologyGenerationQuestion
-	296, // 133: helix.foundry.v1.OntologyGeneration.asked_at:type_name -> google.protobuf.Timestamp
-	296, // 134: helix.foundry.v1.OntologyGeneration.answers_due_at:type_name -> google.protobuf.Timestamp
-	130, // 135: helix.foundry.v1.OntologyGeneration.progress:type_name -> helix.foundry.v1.OntologyGenerationProgress
+	134, // 125: helix.foundry.v1.OntologyGeneration.tables:type_name -> helix.foundry.v1.OntologyGenerationTable
+	301, // 126: helix.foundry.v1.OntologyGeneration.created_at:type_name -> google.protobuf.Timestamp
+	301, // 127: helix.foundry.v1.OntologyGeneration.started_at:type_name -> google.protobuf.Timestamp
+	301, // 128: helix.foundry.v1.OntologyGeneration.finished_at:type_name -> google.protobuf.Timestamp
+	301, // 129: helix.foundry.v1.OntologyGeneration.next_attempt_at:type_name -> google.protobuf.Timestamp
+	131, // 130: helix.foundry.v1.OntologyGeneration.revision:type_name -> helix.foundry.v1.OntologyRevision
+	135, // 131: helix.foundry.v1.OntologyGeneration.documents:type_name -> helix.foundry.v1.OntologyGenerationDocument
+	127, // 132: helix.foundry.v1.OntologyGeneration.questions:type_name -> helix.foundry.v1.OntologyGenerationQuestion
+	301, // 133: helix.foundry.v1.OntologyGeneration.asked_at:type_name -> google.protobuf.Timestamp
+	301, // 134: helix.foundry.v1.OntologyGeneration.answers_due_at:type_name -> google.protobuf.Timestamp
+	133, // 135: helix.foundry.v1.OntologyGeneration.progress:type_name -> helix.foundry.v1.OntologyGenerationProgress
 	11,  // 136: helix.foundry.v1.OntologyGenerationProgress.phase:type_name -> helix.foundry.v1.OntologyGenerationPhase
 	12,  // 137: helix.foundry.v1.OntologyGenerationProgress.stopped:type_name -> helix.foundry.v1.OntologyGenerationStop
-	296, // 138: helix.foundry.v1.OntologyGenerationProgress.updated_at:type_name -> google.protobuf.Timestamp
-	134, // 139: helix.foundry.v1.FoundryCompanyResearch.questions:type_name -> helix.foundry.v1.FoundryResearchQuestion
-	296, // 140: helix.foundry.v1.FoundryCompanyResearch.created_at:type_name -> google.protobuf.Timestamp
-	296, // 141: helix.foundry.v1.FoundryOntology.created_at:type_name -> google.protobuf.Timestamp
-	137, // 142: helix.foundry.v1.FoundryOntology.last_load:type_name -> helix.foundry.v1.FoundryOntologyLastLoad
-	140, // 143: helix.foundry.v1.FoundryOntology.counts:type_name -> helix.foundry.v1.FoundryOntologyCounts
-	138, // 144: helix.foundry.v1.FoundryOntology.current_load:type_name -> helix.foundry.v1.FoundryOntologyCurrentLoad
-	139, // 145: helix.foundry.v1.FoundryOntology.active_job:type_name -> helix.foundry.v1.FoundryOntologyActiveJob
-	296, // 146: helix.foundry.v1.FoundryOntology.refresh_due_at:type_name -> google.protobuf.Timestamp
-	296, // 147: helix.foundry.v1.FoundryOntologyLastLoad.finished_at:type_name -> google.protobuf.Timestamp
-	296, // 148: helix.foundry.v1.FoundryOntologyCurrentLoad.finished_at:type_name -> google.protobuf.Timestamp
-	167, // 149: helix.foundry.v1.FoundryOntologyActiveJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
-	296, // 150: helix.foundry.v1.FoundryDocument.created_at:type_name -> google.protobuf.Timestamp
-	150, // 151: helix.foundry.v1.FoundryDocument.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
-	145, // 152: helix.foundry.v1.FoundryDocument.ontologies:type_name -> helix.foundry.v1.FoundryDocumentOntology
-	143, // 153: helix.foundry.v1.FoundryDocument.read:type_name -> helix.foundry.v1.FoundryFileRead
-	142, // 154: helix.foundry.v1.FoundryDocument.source:type_name -> helix.foundry.v1.FoundryDocumentSource
-	296, // 155: helix.foundry.v1.FoundryDocumentSource.at:type_name -> google.protobuf.Timestamp
+	301, // 138: helix.foundry.v1.OntologyGenerationProgress.updated_at:type_name -> google.protobuf.Timestamp
+	137, // 139: helix.foundry.v1.FoundryCompanyResearch.questions:type_name -> helix.foundry.v1.FoundryResearchQuestion
+	301, // 140: helix.foundry.v1.FoundryCompanyResearch.created_at:type_name -> google.protobuf.Timestamp
+	301, // 141: helix.foundry.v1.FoundryOntology.created_at:type_name -> google.protobuf.Timestamp
+	140, // 142: helix.foundry.v1.FoundryOntology.last_load:type_name -> helix.foundry.v1.FoundryOntologyLastLoad
+	143, // 143: helix.foundry.v1.FoundryOntology.counts:type_name -> helix.foundry.v1.FoundryOntologyCounts
+	141, // 144: helix.foundry.v1.FoundryOntology.current_load:type_name -> helix.foundry.v1.FoundryOntologyCurrentLoad
+	142, // 145: helix.foundry.v1.FoundryOntology.active_job:type_name -> helix.foundry.v1.FoundryOntologyActiveJob
+	301, // 146: helix.foundry.v1.FoundryOntology.refresh_due_at:type_name -> google.protobuf.Timestamp
+	301, // 147: helix.foundry.v1.FoundryOntologyLastLoad.finished_at:type_name -> google.protobuf.Timestamp
+	301, // 148: helix.foundry.v1.FoundryOntologyCurrentLoad.finished_at:type_name -> google.protobuf.Timestamp
+	170, // 149: helix.foundry.v1.FoundryOntologyActiveJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
+	301, // 150: helix.foundry.v1.FoundryDocument.created_at:type_name -> google.protobuf.Timestamp
+	153, // 151: helix.foundry.v1.FoundryDocument.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
+	148, // 152: helix.foundry.v1.FoundryDocument.ontologies:type_name -> helix.foundry.v1.FoundryDocumentOntology
+	146, // 153: helix.foundry.v1.FoundryDocument.read:type_name -> helix.foundry.v1.FoundryFileRead
+	145, // 154: helix.foundry.v1.FoundryDocument.source:type_name -> helix.foundry.v1.FoundryDocumentSource
+	301, // 155: helix.foundry.v1.FoundryDocumentSource.at:type_name -> google.protobuf.Timestamp
 	13,  // 156: helix.foundry.v1.FoundryFileRead.kind:type_name -> helix.foundry.v1.FoundryReadKind
 	14,  // 157: helix.foundry.v1.FoundryFileRead.state:type_name -> helix.foundry.v1.FoundryFileReadState
 	15,  // 158: helix.foundry.v1.FoundryFileRead.mode:type_name -> helix.foundry.v1.FoundryFileReadMode
-	144, // 159: helix.foundry.v1.FoundryFileRead.error:type_name -> helix.foundry.v1.FoundryFileReadError
-	150, // 160: helix.foundry.v1.FoundryDocumentOntology.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
-	296, // 161: helix.foundry.v1.FoundryDocumentSet.created_at:type_name -> google.protobuf.Timestamp
-	148, // 162: helix.foundry.v1.FoundryDocumentSet.read_by:type_name -> helix.foundry.v1.FoundryDocumentSetReader
-	147, // 163: helix.foundry.v1.FoundryDocumentSet.connector:type_name -> helix.foundry.v1.FoundryDocumentSetConnector
+	147, // 159: helix.foundry.v1.FoundryFileRead.error:type_name -> helix.foundry.v1.FoundryFileReadError
+	153, // 160: helix.foundry.v1.FoundryDocumentOntology.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
+	301, // 161: helix.foundry.v1.FoundryDocumentSet.created_at:type_name -> google.protobuf.Timestamp
+	151, // 162: helix.foundry.v1.FoundryDocumentSet.read_by:type_name -> helix.foundry.v1.FoundryDocumentSetReader
+	150, // 163: helix.foundry.v1.FoundryDocumentSet.connector:type_name -> helix.foundry.v1.FoundryDocumentSetConnector
 	16,  // 164: helix.foundry.v1.FoundryDocumentRead.outcome:type_name -> helix.foundry.v1.FoundryDocumentReadOutcome
-	152, // 165: helix.foundry.v1.FoundryDocumentExtraction.error:type_name -> helix.foundry.v1.FoundryExtractionError
-	296, // 166: helix.foundry.v1.FoundryDocumentExtraction.finished_at:type_name -> google.protobuf.Timestamp
-	151, // 167: helix.foundry.v1.FoundryDocumentExtraction.names:type_name -> helix.foundry.v1.FoundryDocumentName
-	292, // 168: helix.foundry.v1.FoundryDocumentUpload.headers:type_name -> helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
-	296, // 169: helix.foundry.v1.FoundryDocumentUpload.expires_at:type_name -> google.protobuf.Timestamp
-	167, // 170: helix.foundry.v1.FoundryGraphJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
-	296, // 171: helix.foundry.v1.FoundryGraphJob.created_at:type_name -> google.protobuf.Timestamp
-	296, // 172: helix.foundry.v1.FoundryGraphJob.started_at:type_name -> google.protobuf.Timestamp
-	296, // 173: helix.foundry.v1.FoundryGraphJob.finished_at:type_name -> google.protobuf.Timestamp
-	296, // 174: helix.foundry.v1.FoundryLoad.created_at:type_name -> google.protobuf.Timestamp
-	296, // 175: helix.foundry.v1.FoundryLoad.finished_at:type_name -> google.protobuf.Timestamp
-	154, // 176: helix.foundry.v1.FoundryLoad.jobs:type_name -> helix.foundry.v1.FoundryGraphJob
-	159, // 177: helix.foundry.v1.FoundryLoad.enrichment:type_name -> helix.foundry.v1.FoundryLoadEnrichment
-	296, // 178: helix.foundry.v1.FoundryLoad.applied_at:type_name -> google.protobuf.Timestamp
-	158, // 179: helix.foundry.v1.FoundryLoad.sources:type_name -> helix.foundry.v1.FoundryLoadSource
-	157, // 180: helix.foundry.v1.FoundryLoad.document_sets:type_name -> helix.foundry.v1.FoundryLoadDocumentSet
-	156, // 181: helix.foundry.v1.FoundryLoad.unread:type_name -> helix.foundry.v1.FoundryLoadUnread
-	296, // 182: helix.foundry.v1.FoundryLoadUnread.reread_at:type_name -> google.protobuf.Timestamp
-	296, // 183: helix.foundry.v1.FoundryLoadSource.synced_at:type_name -> google.protobuf.Timestamp
-	296, // 184: helix.foundry.v1.FoundryLoadEnrichment.published_at:type_name -> google.protobuf.Timestamp
+	155, // 165: helix.foundry.v1.FoundryDocumentExtraction.error:type_name -> helix.foundry.v1.FoundryExtractionError
+	301, // 166: helix.foundry.v1.FoundryDocumentExtraction.finished_at:type_name -> google.protobuf.Timestamp
+	154, // 167: helix.foundry.v1.FoundryDocumentExtraction.names:type_name -> helix.foundry.v1.FoundryDocumentName
+	297, // 168: helix.foundry.v1.FoundryDocumentUpload.headers:type_name -> helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
+	301, // 169: helix.foundry.v1.FoundryDocumentUpload.expires_at:type_name -> google.protobuf.Timestamp
+	170, // 170: helix.foundry.v1.FoundryGraphJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
+	301, // 171: helix.foundry.v1.FoundryGraphJob.created_at:type_name -> google.protobuf.Timestamp
+	301, // 172: helix.foundry.v1.FoundryGraphJob.started_at:type_name -> google.protobuf.Timestamp
+	301, // 173: helix.foundry.v1.FoundryGraphJob.finished_at:type_name -> google.protobuf.Timestamp
+	301, // 174: helix.foundry.v1.FoundryLoad.created_at:type_name -> google.protobuf.Timestamp
+	301, // 175: helix.foundry.v1.FoundryLoad.finished_at:type_name -> google.protobuf.Timestamp
+	157, // 176: helix.foundry.v1.FoundryLoad.jobs:type_name -> helix.foundry.v1.FoundryGraphJob
+	162, // 177: helix.foundry.v1.FoundryLoad.enrichment:type_name -> helix.foundry.v1.FoundryLoadEnrichment
+	301, // 178: helix.foundry.v1.FoundryLoad.applied_at:type_name -> google.protobuf.Timestamp
+	161, // 179: helix.foundry.v1.FoundryLoad.sources:type_name -> helix.foundry.v1.FoundryLoadSource
+	160, // 180: helix.foundry.v1.FoundryLoad.document_sets:type_name -> helix.foundry.v1.FoundryLoadDocumentSet
+	159, // 181: helix.foundry.v1.FoundryLoad.unread:type_name -> helix.foundry.v1.FoundryLoadUnread
+	301, // 182: helix.foundry.v1.FoundryLoadUnread.reread_at:type_name -> google.protobuf.Timestamp
+	301, // 183: helix.foundry.v1.FoundryLoadSource.synced_at:type_name -> google.protobuf.Timestamp
+	301, // 184: helix.foundry.v1.FoundryLoadEnrichment.published_at:type_name -> google.protobuf.Timestamp
 	17,  // 185: helix.foundry.v1.FoundryEnrichment.availability:type_name -> helix.foundry.v1.FoundryEnrichmentAvailability
-	296, // 186: helix.foundry.v1.FoundryEnrichment.cap_resets_at:type_name -> google.protobuf.Timestamp
-	296, // 187: helix.foundry.v1.FoundryEnrichment.enabled_at:type_name -> google.protobuf.Timestamp
-	296, // 188: helix.foundry.v1.FoundryQuestion.created_at:type_name -> google.protobuf.Timestamp
-	296, // 189: helix.foundry.v1.FoundryQuestion.started_at:type_name -> google.protobuf.Timestamp
-	296, // 190: helix.foundry.v1.FoundryQuestion.finished_at:type_name -> google.protobuf.Timestamp
-	162, // 191: helix.foundry.v1.FoundryQuestion.my_rating:type_name -> helix.foundry.v1.FoundryQuestionRating
-	296, // 192: helix.foundry.v1.FoundryQuestionRating.rated_at:type_name -> google.protobuf.Timestamp
+	301, // 186: helix.foundry.v1.FoundryEnrichment.cap_resets_at:type_name -> google.protobuf.Timestamp
+	301, // 187: helix.foundry.v1.FoundryEnrichment.enabled_at:type_name -> google.protobuf.Timestamp
+	301, // 188: helix.foundry.v1.FoundryQuestion.created_at:type_name -> google.protobuf.Timestamp
+	301, // 189: helix.foundry.v1.FoundryQuestion.started_at:type_name -> google.protobuf.Timestamp
+	301, // 190: helix.foundry.v1.FoundryQuestion.finished_at:type_name -> google.protobuf.Timestamp
+	165, // 191: helix.foundry.v1.FoundryQuestion.my_rating:type_name -> helix.foundry.v1.FoundryQuestionRating
+	301, // 192: helix.foundry.v1.FoundryQuestionRating.rated_at:type_name -> google.protobuf.Timestamp
 	18,  // 193: helix.foundry.v1.FoundryUsageEntry.task:type_name -> helix.foundry.v1.FoundryUsageTask
-	296, // 194: helix.foundry.v1.FoundryUsage.month_start:type_name -> google.protobuf.Timestamp
-	296, // 195: helix.foundry.v1.FoundryUsage.resets_at:type_name -> google.protobuf.Timestamp
-	164, // 196: helix.foundry.v1.FoundryUsage.tasks:type_name -> helix.foundry.v1.FoundryUsageEntry
-	296, // 197: helix.foundry.v1.FoundryQuestionEvent.created_at:type_name -> google.protobuf.Timestamp
+	301, // 194: helix.foundry.v1.FoundryUsage.month_start:type_name -> google.protobuf.Timestamp
+	301, // 195: helix.foundry.v1.FoundryUsage.resets_at:type_name -> google.protobuf.Timestamp
+	167, // 196: helix.foundry.v1.FoundryUsage.tasks:type_name -> helix.foundry.v1.FoundryUsageEntry
+	301, // 197: helix.foundry.v1.FoundryQuestionEvent.created_at:type_name -> google.protobuf.Timestamp
 	19,  // 198: helix.foundry.v1.FoundryReview.settle:type_name -> helix.foundry.v1.FoundryReviewSettle
-	171, // 199: helix.foundry.v1.FoundryReview.span:type_name -> helix.foundry.v1.FoundryReviewSpan
-	172, // 200: helix.foundry.v1.FoundryReview.values:type_name -> helix.foundry.v1.FoundryReviewValue
-	170, // 201: helix.foundry.v1.FoundryReview.entities:type_name -> helix.foundry.v1.FoundryReviewEntity
-	169, // 202: helix.foundry.v1.FoundryReview.row:type_name -> helix.foundry.v1.FoundryReviewRow
-	170, // 203: helix.foundry.v1.FoundryReviewRow.waits_for:type_name -> helix.foundry.v1.FoundryReviewEntity
-	170, // 204: helix.foundry.v1.FoundryReviewRow.subject:type_name -> helix.foundry.v1.FoundryReviewEntity
-	170, // 205: helix.foundry.v1.FoundryReviewRow.object:type_name -> helix.foundry.v1.FoundryReviewEntity
-	177, // 206: helix.foundry.v1.FoundryReviewChoice.resolve:type_name -> helix.foundry.v1.FoundryResolveChoice
-	176, // 207: helix.foundry.v1.FoundryReviewChoice.prop:type_name -> helix.foundry.v1.FoundryPropValue
-	174, // 208: helix.foundry.v1.FoundryReviewChoice.release:type_name -> helix.foundry.v1.FoundryReleaseChoice
-	175, // 209: helix.foundry.v1.FoundryReviewChoice.reject:type_name -> helix.foundry.v1.FoundryRejectChoice
-	298, // 210: helix.foundry.v1.FoundryPropValue.null:type_name -> google.protobuf.NullValue
-	296, // 211: helix.foundry.v1.FoundryDecisionApplied.at:type_name -> google.protobuf.Timestamp
-	176, // 212: helix.foundry.v1.FoundryReviewDecision.value:type_name -> helix.foundry.v1.FoundryPropValue
-	296, // 213: helix.foundry.v1.FoundryReviewDecision.decided_at:type_name -> google.protobuf.Timestamp
-	178, // 214: helix.foundry.v1.FoundryReviewDecision.applied:type_name -> helix.foundry.v1.FoundryDecisionApplied
-	296, // 215: helix.foundry.v1.FoundryReviewLabel.decided_at:type_name -> google.protobuf.Timestamp
+	174, // 199: helix.foundry.v1.FoundryReview.span:type_name -> helix.foundry.v1.FoundryReviewSpan
+	175, // 200: helix.foundry.v1.FoundryReview.values:type_name -> helix.foundry.v1.FoundryReviewValue
+	173, // 201: helix.foundry.v1.FoundryReview.entities:type_name -> helix.foundry.v1.FoundryReviewEntity
+	172, // 202: helix.foundry.v1.FoundryReview.row:type_name -> helix.foundry.v1.FoundryReviewRow
+	173, // 203: helix.foundry.v1.FoundryReviewRow.waits_for:type_name -> helix.foundry.v1.FoundryReviewEntity
+	173, // 204: helix.foundry.v1.FoundryReviewRow.subject:type_name -> helix.foundry.v1.FoundryReviewEntity
+	173, // 205: helix.foundry.v1.FoundryReviewRow.object:type_name -> helix.foundry.v1.FoundryReviewEntity
+	180, // 206: helix.foundry.v1.FoundryReviewChoice.resolve:type_name -> helix.foundry.v1.FoundryResolveChoice
+	179, // 207: helix.foundry.v1.FoundryReviewChoice.prop:type_name -> helix.foundry.v1.FoundryPropValue
+	177, // 208: helix.foundry.v1.FoundryReviewChoice.release:type_name -> helix.foundry.v1.FoundryReleaseChoice
+	178, // 209: helix.foundry.v1.FoundryReviewChoice.reject:type_name -> helix.foundry.v1.FoundryRejectChoice
+	303, // 210: helix.foundry.v1.FoundryPropValue.null:type_name -> google.protobuf.NullValue
+	301, // 211: helix.foundry.v1.FoundryDecisionApplied.at:type_name -> google.protobuf.Timestamp
+	179, // 212: helix.foundry.v1.FoundryReviewDecision.value:type_name -> helix.foundry.v1.FoundryPropValue
+	301, // 213: helix.foundry.v1.FoundryReviewDecision.decided_at:type_name -> google.protobuf.Timestamp
+	181, // 214: helix.foundry.v1.FoundryReviewDecision.applied:type_name -> helix.foundry.v1.FoundryDecisionApplied
+	301, // 215: helix.foundry.v1.FoundryReviewLabel.decided_at:type_name -> google.protobuf.Timestamp
 	20,  // 216: helix.foundry.v1.FoundryReviewCard.lane:type_name -> helix.foundry.v1.FoundryReviewLane
-	185, // 217: helix.foundry.v1.FoundryReviewCard.name:type_name -> helix.foundry.v1.FoundryReviewNameCard
-	186, // 218: helix.foundry.v1.FoundryReviewCard.claim:type_name -> helix.foundry.v1.FoundryReviewClaimCard
-	187, // 219: helix.foundry.v1.FoundryReviewCard.value:type_name -> helix.foundry.v1.FoundryReviewValueCard
-	183, // 220: helix.foundry.v1.FoundryReviewCard.model_advice:type_name -> helix.foundry.v1.FoundryReviewModelAdvice
-	173, // 221: helix.foundry.v1.FoundryReviewModelAdvice.choice:type_name -> helix.foundry.v1.FoundryReviewChoice
-	184, // 222: helix.foundry.v1.FoundryReviewModelAdvice.cites:type_name -> helix.foundry.v1.FoundryReviewCite
-	173, // 223: helix.foundry.v1.FoundryReviewModelAdvice.offered:type_name -> helix.foundry.v1.FoundryReviewChoice
-	171, // 224: helix.foundry.v1.FoundryReviewCite.span:type_name -> helix.foundry.v1.FoundryReviewSpan
-	186, // 225: helix.foundry.v1.FoundryReviewNameCard.held:type_name -> helix.foundry.v1.FoundryReviewClaimCard
-	179, // 226: helix.foundry.v1.FoundryReviewClaimCard.decisions:type_name -> helix.foundry.v1.FoundryReviewDecision
-	179, // 227: helix.foundry.v1.FoundryReviewNameDecisions.newest:type_name -> helix.foundry.v1.FoundryReviewDecision
-	293, // 228: helix.foundry.v1.FoundryReviewPrecision.bands:type_name -> helix.foundry.v1.FoundryReviewPrecision.Band
-	171, // 229: helix.foundry.v1.FoundryReviewDraw.span:type_name -> helix.foundry.v1.FoundryReviewSpan
-	191, // 230: helix.foundry.v1.FoundryReviewDraw.held:type_name -> helix.foundry.v1.FoundryReviewHeldDraw
-	192, // 231: helix.foundry.v1.FoundryReviewDraw.quote:type_name -> helix.foundry.v1.FoundryReviewQuoteDraw
-	179, // 232: helix.foundry.v1.FoundryReviewRecheck.decision:type_name -> helix.foundry.v1.FoundryReviewDecision
-	180, // 233: helix.foundry.v1.FoundryReviewRecheck.label:type_name -> helix.foundry.v1.FoundryReviewLabel
-	195, // 234: helix.foundry.v1.FoundryAIProvider.anthropic:type_name -> helix.foundry.v1.FoundryAIAnthropic
-	196, // 235: helix.foundry.v1.FoundryAIProvider.openai:type_name -> helix.foundry.v1.FoundryAIOpenAI
-	197, // 236: helix.foundry.v1.FoundryAIProvider.azure_openai:type_name -> helix.foundry.v1.FoundryAIAzureOpenAI
-	198, // 237: helix.foundry.v1.FoundryAIProvider.bedrock:type_name -> helix.foundry.v1.FoundryAIBedrock
-	200, // 238: helix.foundry.v1.FoundryAIProvider.ollama:type_name -> helix.foundry.v1.FoundryAIOllama
-	201, // 239: helix.foundry.v1.FoundryAIProvider.openai_compatible:type_name -> helix.foundry.v1.FoundryAICompatible
-	199, // 240: helix.foundry.v1.FoundryAIProvider.cohere:type_name -> helix.foundry.v1.FoundryAICohere
+	188, // 217: helix.foundry.v1.FoundryReviewCard.name:type_name -> helix.foundry.v1.FoundryReviewNameCard
+	189, // 218: helix.foundry.v1.FoundryReviewCard.claim:type_name -> helix.foundry.v1.FoundryReviewClaimCard
+	190, // 219: helix.foundry.v1.FoundryReviewCard.value:type_name -> helix.foundry.v1.FoundryReviewValueCard
+	186, // 220: helix.foundry.v1.FoundryReviewCard.model_advice:type_name -> helix.foundry.v1.FoundryReviewModelAdvice
+	176, // 221: helix.foundry.v1.FoundryReviewModelAdvice.choice:type_name -> helix.foundry.v1.FoundryReviewChoice
+	187, // 222: helix.foundry.v1.FoundryReviewModelAdvice.cites:type_name -> helix.foundry.v1.FoundryReviewCite
+	176, // 223: helix.foundry.v1.FoundryReviewModelAdvice.offered:type_name -> helix.foundry.v1.FoundryReviewChoice
+	174, // 224: helix.foundry.v1.FoundryReviewCite.span:type_name -> helix.foundry.v1.FoundryReviewSpan
+	189, // 225: helix.foundry.v1.FoundryReviewNameCard.held:type_name -> helix.foundry.v1.FoundryReviewClaimCard
+	182, // 226: helix.foundry.v1.FoundryReviewClaimCard.decisions:type_name -> helix.foundry.v1.FoundryReviewDecision
+	182, // 227: helix.foundry.v1.FoundryReviewNameDecisions.newest:type_name -> helix.foundry.v1.FoundryReviewDecision
+	298, // 228: helix.foundry.v1.FoundryReviewPrecision.bands:type_name -> helix.foundry.v1.FoundryReviewPrecision.Band
+	174, // 229: helix.foundry.v1.FoundryReviewDraw.span:type_name -> helix.foundry.v1.FoundryReviewSpan
+	194, // 230: helix.foundry.v1.FoundryReviewDraw.held:type_name -> helix.foundry.v1.FoundryReviewHeldDraw
+	195, // 231: helix.foundry.v1.FoundryReviewDraw.quote:type_name -> helix.foundry.v1.FoundryReviewQuoteDraw
+	182, // 232: helix.foundry.v1.FoundryReviewRecheck.decision:type_name -> helix.foundry.v1.FoundryReviewDecision
+	183, // 233: helix.foundry.v1.FoundryReviewRecheck.label:type_name -> helix.foundry.v1.FoundryReviewLabel
+	198, // 234: helix.foundry.v1.FoundryAIProvider.anthropic:type_name -> helix.foundry.v1.FoundryAIAnthropic
+	199, // 235: helix.foundry.v1.FoundryAIProvider.openai:type_name -> helix.foundry.v1.FoundryAIOpenAI
+	200, // 236: helix.foundry.v1.FoundryAIProvider.azure_openai:type_name -> helix.foundry.v1.FoundryAIAzureOpenAI
+	201, // 237: helix.foundry.v1.FoundryAIProvider.bedrock:type_name -> helix.foundry.v1.FoundryAIBedrock
+	203, // 238: helix.foundry.v1.FoundryAIProvider.ollama:type_name -> helix.foundry.v1.FoundryAIOllama
+	204, // 239: helix.foundry.v1.FoundryAIProvider.openai_compatible:type_name -> helix.foundry.v1.FoundryAICompatible
+	202, // 240: helix.foundry.v1.FoundryAIProvider.cohere:type_name -> helix.foundry.v1.FoundryAICohere
 	23,  // 241: helix.foundry.v1.FoundryAICompatible.api:type_name -> helix.foundry.v1.FoundryAICompatAPI
-	299, // 242: helix.foundry.v1.FoundryAIModel.table:type_name -> google.protobuf.Empty
-	203, // 243: helix.foundry.v1.FoundryAIModel.rates:type_name -> helix.foundry.v1.FoundryAIRates
-	299, // 244: helix.foundry.v1.FoundryAIModel.free:type_name -> google.protobuf.Empty
-	202, // 245: helix.foundry.v1.FoundryAIModels.draft:type_name -> helix.foundry.v1.FoundryAIModel
-	202, // 246: helix.foundry.v1.FoundryAIModels.ask:type_name -> helix.foundry.v1.FoundryAIModel
-	202, // 247: helix.foundry.v1.FoundryAIModels.extract:type_name -> helix.foundry.v1.FoundryAIModel
-	202, // 248: helix.foundry.v1.FoundryAIModels.verify:type_name -> helix.foundry.v1.FoundryAIModel
+	304, // 242: helix.foundry.v1.FoundryAIModel.table:type_name -> google.protobuf.Empty
+	206, // 243: helix.foundry.v1.FoundryAIModel.rates:type_name -> helix.foundry.v1.FoundryAIRates
+	304, // 244: helix.foundry.v1.FoundryAIModel.free:type_name -> google.protobuf.Empty
+	205, // 245: helix.foundry.v1.FoundryAIModels.draft:type_name -> helix.foundry.v1.FoundryAIModel
+	205, // 246: helix.foundry.v1.FoundryAIModels.ask:type_name -> helix.foundry.v1.FoundryAIModel
+	205, // 247: helix.foundry.v1.FoundryAIModels.extract:type_name -> helix.foundry.v1.FoundryAIModel
+	205, // 248: helix.foundry.v1.FoundryAIModels.verify:type_name -> helix.foundry.v1.FoundryAIModel
 	22,  // 249: helix.foundry.v1.FoundryAIConfig.kind:type_name -> helix.foundry.v1.FoundryAIKind
-	194, // 250: helix.foundry.v1.FoundryAIConfig.provider:type_name -> helix.foundry.v1.FoundryAIProvider
-	204, // 251: helix.foundry.v1.FoundryAIConfig.models:type_name -> helix.foundry.v1.FoundryAIModels
+	197, // 250: helix.foundry.v1.FoundryAIConfig.provider:type_name -> helix.foundry.v1.FoundryAIProvider
+	207, // 251: helix.foundry.v1.FoundryAIConfig.models:type_name -> helix.foundry.v1.FoundryAIModels
 	24,  // 252: helix.foundry.v1.FoundryAIConfig.probe_state:type_name -> helix.foundry.v1.FoundryAIProbeState
-	296, // 253: helix.foundry.v1.FoundryAIConfig.created_at:type_name -> google.protobuf.Timestamp
+	301, // 253: helix.foundry.v1.FoundryAIConfig.created_at:type_name -> google.protobuf.Timestamp
 	25,  // 254: helix.foundry.v1.FoundryAIConfig.assistant_check:type_name -> helix.foundry.v1.FoundryAIAssistantCheck
 	22,  // 255: helix.foundry.v1.FoundryAIDefault.kind:type_name -> helix.foundry.v1.FoundryAIKind
-	204, // 256: helix.foundry.v1.FoundryAIDefault.models:type_name -> helix.foundry.v1.FoundryAIModels
+	207, // 256: helix.foundry.v1.FoundryAIDefault.models:type_name -> helix.foundry.v1.FoundryAIModels
 	22,  // 257: helix.foundry.v1.FoundryAIOffer.kind:type_name -> helix.foundry.v1.FoundryAIKind
-	204, // 258: helix.foundry.v1.FoundryAIOffer.suggested:type_name -> helix.foundry.v1.FoundryAIModels
+	207, // 258: helix.foundry.v1.FoundryAIOffer.suggested:type_name -> helix.foundry.v1.FoundryAIModels
 	26,  // 259: helix.foundry.v1.FoundryAIOffer.key:type_name -> helix.foundry.v1.FoundryAIKey
-	205, // 260: helix.foundry.v1.FoundryAI.active:type_name -> helix.foundry.v1.FoundryAIConfig
-	206, // 261: helix.foundry.v1.FoundryAI.default:type_name -> helix.foundry.v1.FoundryAIDefault
-	205, // 262: helix.foundry.v1.FoundryAI.pending:type_name -> helix.foundry.v1.FoundryAIConfig
-	205, // 263: helix.foundry.v1.FoundryAI.last_failed:type_name -> helix.foundry.v1.FoundryAIConfig
-	207, // 264: helix.foundry.v1.FoundryAI.offered:type_name -> helix.foundry.v1.FoundryAIOffer
-	209, // 265: helix.foundry.v1.FoundryAI.detected:type_name -> helix.foundry.v1.FoundryAIDetected
-	253, // 266: helix.foundry.v1.FoundryAI.agent_models:type_name -> helix.foundry.v1.FoundryAgentModel
-	296, // 267: helix.foundry.v1.FoundryAIDetected.detected_at:type_name -> google.protobuf.Timestamp
-	211, // 268: helix.foundry.v1.FoundryOllamaServer.models:type_name -> helix.foundry.v1.FoundryOllamaModel
-	43,  // 269: helix.foundry.v1.FoundryPrincipal.kind:type_name -> helix.foundry.v1.FoundryPrincipal.Kind
-	44,  // 270: helix.foundry.v1.FoundryAccessTarget.kind:type_name -> helix.foundry.v1.FoundryAccessTarget.Kind
-	212, // 271: helix.foundry.v1.FoundryAccessGrant.principal:type_name -> helix.foundry.v1.FoundryPrincipal
-	213, // 272: helix.foundry.v1.FoundryAccessGrant.target:type_name -> helix.foundry.v1.FoundryAccessTarget
-	296, // 273: helix.foundry.v1.FoundryAccessGrant.created_at:type_name -> google.protobuf.Timestamp
-	294, // 274: helix.foundry.v1.FoundryLoadAccessInputs.tables:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.Table
-	295, // 275: helix.foundry.v1.FoundryLoadAccessInputs.document_sets:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
-	215, // 276: helix.foundry.v1.FoundryOntologyAccess.inputs:type_name -> helix.foundry.v1.FoundryLoadAccessInputs
-	212, // 277: helix.foundry.v1.FoundryOntologyAccess.readers:type_name -> helix.foundry.v1.FoundryPrincipal
-	212, // 278: helix.foundry.v1.FoundryOntologyAccess.partial_readers:type_name -> helix.foundry.v1.FoundryPrincipal
-	212, // 279: helix.foundry.v1.FoundryAccessLoss.principal:type_name -> helix.foundry.v1.FoundryPrincipal
-	296, // 280: helix.foundry.v1.FoundryTeam.created_at:type_name -> google.protobuf.Timestamp
-	219, // 281: helix.foundry.v1.FoundryTeam.directory:type_name -> helix.foundry.v1.FoundryTeamDirectory
-	221, // 282: helix.foundry.v1.FoundryHealFinding.state:type_name -> helix.foundry.v1.FoundryHealFindingState
-	223, // 283: helix.foundry.v1.FoundryHealFindingState.open:type_name -> helix.foundry.v1.FoundryHealOpen
-	224, // 284: helix.foundry.v1.FoundryHealFindingState.covered:type_name -> helix.foundry.v1.FoundryHealVersion
-	224, // 285: helix.foundry.v1.FoundryHealFindingState.moving:type_name -> helix.foundry.v1.FoundryHealVersion
-	225, // 286: helix.foundry.v1.FoundryHealFindingState.moved:type_name -> helix.foundry.v1.FoundryHealMoved
-	226, // 287: helix.foundry.v1.FoundryHealFindingState.needs_load:type_name -> helix.foundry.v1.FoundryHealNeedsLoad
-	222, // 288: helix.foundry.v1.FoundryHealFindingState.applying:type_name -> helix.foundry.v1.FoundryHealFill
-	222, // 289: helix.foundry.v1.FoundryHealFindingState.fixed:type_name -> helix.foundry.v1.FoundryHealFill
-	222, // 290: helix.foundry.v1.FoundryHealFindingState.stopped:type_name -> helix.foundry.v1.FoundryHealFill
-	296, // 291: helix.foundry.v1.FoundryHealFill.paused_until:type_name -> google.protobuf.Timestamp
-	227, // 292: helix.foundry.v1.FoundryHealNeedsLoad.why:type_name -> helix.foundry.v1.FoundryFoldWhy
-	296, // 293: helix.foundry.v1.FoundryHealRun.started_at:type_name -> google.protobuf.Timestamp
-	296, // 294: helix.foundry.v1.FoundryHealRun.finished_at:type_name -> google.protobuf.Timestamp
-	296, // 295: helix.foundry.v1.FoundryWorkflow.created_at:type_name -> google.protobuf.Timestamp
-	296, // 296: helix.foundry.v1.FoundryWorkflow.last_run_at:type_name -> google.protobuf.Timestamp
-	233, // 297: helix.foundry.v1.FoundryWorkflow.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
-	230, // 298: helix.foundry.v1.FoundryWorkflow.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
-	296, // 299: helix.foundry.v1.FoundryWorkflowRun.started_at:type_name -> google.protobuf.Timestamp
-	296, // 300: helix.foundry.v1.FoundryWorkflowRun.finished_at:type_name -> google.protobuf.Timestamp
-	241, // 301: helix.foundry.v1.FoundryWorkflowRun.counts:type_name -> helix.foundry.v1.FoundryWorkflowRunCounts
-	232, // 302: helix.foundry.v1.FoundryWorkflowRun.assessment:type_name -> helix.foundry.v1.FoundryWorkflowAssessment
-	296, // 303: helix.foundry.v1.FoundryWorkflowAssessment.queued_at:type_name -> google.protobuf.Timestamp
-	296, // 304: helix.foundry.v1.FoundryWorkflowAssessment.finished_at:type_name -> google.protobuf.Timestamp
-	235, // 305: helix.foundry.v1.FoundryWorkflowInsights.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	235, // 306: helix.foundry.v1.FoundryWorkflowInsights.previous:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	237, // 307: helix.foundry.v1.FoundryWorkflowInsights.series:type_name -> helix.foundry.v1.FoundryWorkflowInsightDay
-	238, // 308: helix.foundry.v1.FoundryWorkflowInsights.funnel:type_name -> helix.foundry.v1.FoundryWorkflowInsightFunnel
-	239, // 309: helix.foundry.v1.FoundryWorkflowInsights.gaps:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
-	239, // 310: helix.foundry.v1.FoundryWorkflowInsights.suggestions:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
-	240, // 311: helix.foundry.v1.FoundryWorkflowInsights.agents:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
-	240, // 312: helix.foundry.v1.FoundryWorkflowInsights.workflows:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
-	233, // 313: helix.foundry.v1.FoundryWorkflowInsightTotals.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
-	236, // 314: helix.foundry.v1.FoundryWorkflowInsightTotals.gap_kinds:type_name -> helix.foundry.v1.FoundryWorkflowGapCount
-	235, // 315: helix.foundry.v1.FoundryWorkflowInsightDay.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	296, // 316: helix.foundry.v1.FoundryWorkflowInsightIssue.last_at:type_name -> google.protobuf.Timestamp
-	212, // 317: helix.foundry.v1.FoundryWorkflowInsightSegment.principal:type_name -> helix.foundry.v1.FoundryPrincipal
-	235, // 318: helix.foundry.v1.FoundryWorkflowInsightSegment.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	296, // 319: helix.foundry.v1.FoundryWorkflowInsightSegment.last_run_at:type_name -> google.protobuf.Timestamp
-	230, // 320: helix.foundry.v1.FoundryWorkflowInsightSegment.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
-	296, // 321: helix.foundry.v1.FoundryWorkflowAccess.at:type_name -> google.protobuf.Timestamp
-	243, // 322: helix.foundry.v1.FoundryWorkflowAccess.read:type_name -> helix.foundry.v1.FoundryWorkflowRead
-	244, // 323: helix.foundry.v1.FoundryWorkflowAccess.question:type_name -> helix.foundry.v1.FoundryWorkflowQuestion
-	245, // 324: helix.foundry.v1.FoundryWorkflowAccess.send:type_name -> helix.foundry.v1.FoundryWorkflowSend
-	246, // 325: helix.foundry.v1.FoundryWorkflowAccess.upload:type_name -> helix.foundry.v1.FoundryWorkflowUpload
-	296, // 326: helix.foundry.v1.FoundryAgentThread.created_at:type_name -> google.protobuf.Timestamp
-	296, // 327: helix.foundry.v1.FoundryAgentThread.updated_at:type_name -> google.protobuf.Timestamp
+	208, // 260: helix.foundry.v1.FoundryAI.active:type_name -> helix.foundry.v1.FoundryAIConfig
+	209, // 261: helix.foundry.v1.FoundryAI.default:type_name -> helix.foundry.v1.FoundryAIDefault
+	208, // 262: helix.foundry.v1.FoundryAI.pending:type_name -> helix.foundry.v1.FoundryAIConfig
+	208, // 263: helix.foundry.v1.FoundryAI.last_failed:type_name -> helix.foundry.v1.FoundryAIConfig
+	210, // 264: helix.foundry.v1.FoundryAI.offered:type_name -> helix.foundry.v1.FoundryAIOffer
+	212, // 265: helix.foundry.v1.FoundryAI.detected:type_name -> helix.foundry.v1.FoundryAIDetected
+	256, // 266: helix.foundry.v1.FoundryAI.agent_models:type_name -> helix.foundry.v1.FoundryAgentModel
+	301, // 267: helix.foundry.v1.FoundryAIDetected.detected_at:type_name -> google.protobuf.Timestamp
+	214, // 268: helix.foundry.v1.FoundryOllamaServer.models:type_name -> helix.foundry.v1.FoundryOllamaModel
+	46,  // 269: helix.foundry.v1.FoundryPrincipal.kind:type_name -> helix.foundry.v1.FoundryPrincipal.Kind
+	47,  // 270: helix.foundry.v1.FoundryAccessTarget.kind:type_name -> helix.foundry.v1.FoundryAccessTarget.Kind
+	215, // 271: helix.foundry.v1.FoundryAccessGrant.principal:type_name -> helix.foundry.v1.FoundryPrincipal
+	216, // 272: helix.foundry.v1.FoundryAccessGrant.target:type_name -> helix.foundry.v1.FoundryAccessTarget
+	301, // 273: helix.foundry.v1.FoundryAccessGrant.created_at:type_name -> google.protobuf.Timestamp
+	299, // 274: helix.foundry.v1.FoundryLoadAccessInputs.tables:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.Table
+	300, // 275: helix.foundry.v1.FoundryLoadAccessInputs.document_sets:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
+	218, // 276: helix.foundry.v1.FoundryOntologyAccess.inputs:type_name -> helix.foundry.v1.FoundryLoadAccessInputs
+	215, // 277: helix.foundry.v1.FoundryOntologyAccess.readers:type_name -> helix.foundry.v1.FoundryPrincipal
+	215, // 278: helix.foundry.v1.FoundryOntologyAccess.partial_readers:type_name -> helix.foundry.v1.FoundryPrincipal
+	215, // 279: helix.foundry.v1.FoundryAccessLoss.principal:type_name -> helix.foundry.v1.FoundryPrincipal
+	301, // 280: helix.foundry.v1.FoundryTeam.created_at:type_name -> google.protobuf.Timestamp
+	222, // 281: helix.foundry.v1.FoundryTeam.directory:type_name -> helix.foundry.v1.FoundryTeamDirectory
+	224, // 282: helix.foundry.v1.FoundryHealFinding.state:type_name -> helix.foundry.v1.FoundryHealFindingState
+	226, // 283: helix.foundry.v1.FoundryHealFindingState.open:type_name -> helix.foundry.v1.FoundryHealOpen
+	227, // 284: helix.foundry.v1.FoundryHealFindingState.covered:type_name -> helix.foundry.v1.FoundryHealVersion
+	227, // 285: helix.foundry.v1.FoundryHealFindingState.moving:type_name -> helix.foundry.v1.FoundryHealVersion
+	228, // 286: helix.foundry.v1.FoundryHealFindingState.moved:type_name -> helix.foundry.v1.FoundryHealMoved
+	229, // 287: helix.foundry.v1.FoundryHealFindingState.needs_load:type_name -> helix.foundry.v1.FoundryHealNeedsLoad
+	225, // 288: helix.foundry.v1.FoundryHealFindingState.applying:type_name -> helix.foundry.v1.FoundryHealFill
+	225, // 289: helix.foundry.v1.FoundryHealFindingState.fixed:type_name -> helix.foundry.v1.FoundryHealFill
+	225, // 290: helix.foundry.v1.FoundryHealFindingState.stopped:type_name -> helix.foundry.v1.FoundryHealFill
+	301, // 291: helix.foundry.v1.FoundryHealFill.paused_until:type_name -> google.protobuf.Timestamp
+	230, // 292: helix.foundry.v1.FoundryHealNeedsLoad.why:type_name -> helix.foundry.v1.FoundryFoldWhy
+	301, // 293: helix.foundry.v1.FoundryHealRun.started_at:type_name -> google.protobuf.Timestamp
+	301, // 294: helix.foundry.v1.FoundryHealRun.finished_at:type_name -> google.protobuf.Timestamp
+	301, // 295: helix.foundry.v1.FoundryWorkflow.created_at:type_name -> google.protobuf.Timestamp
+	301, // 296: helix.foundry.v1.FoundryWorkflow.last_run_at:type_name -> google.protobuf.Timestamp
+	236, // 297: helix.foundry.v1.FoundryWorkflow.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
+	233, // 298: helix.foundry.v1.FoundryWorkflow.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
+	301, // 299: helix.foundry.v1.FoundryWorkflowRun.started_at:type_name -> google.protobuf.Timestamp
+	301, // 300: helix.foundry.v1.FoundryWorkflowRun.finished_at:type_name -> google.protobuf.Timestamp
+	244, // 301: helix.foundry.v1.FoundryWorkflowRun.counts:type_name -> helix.foundry.v1.FoundryWorkflowRunCounts
+	235, // 302: helix.foundry.v1.FoundryWorkflowRun.assessment:type_name -> helix.foundry.v1.FoundryWorkflowAssessment
+	301, // 303: helix.foundry.v1.FoundryWorkflowAssessment.queued_at:type_name -> google.protobuf.Timestamp
+	301, // 304: helix.foundry.v1.FoundryWorkflowAssessment.finished_at:type_name -> google.protobuf.Timestamp
+	238, // 305: helix.foundry.v1.FoundryWorkflowInsights.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	238, // 306: helix.foundry.v1.FoundryWorkflowInsights.previous:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	240, // 307: helix.foundry.v1.FoundryWorkflowInsights.series:type_name -> helix.foundry.v1.FoundryWorkflowInsightDay
+	241, // 308: helix.foundry.v1.FoundryWorkflowInsights.funnel:type_name -> helix.foundry.v1.FoundryWorkflowInsightFunnel
+	242, // 309: helix.foundry.v1.FoundryWorkflowInsights.gaps:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
+	242, // 310: helix.foundry.v1.FoundryWorkflowInsights.suggestions:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
+	243, // 311: helix.foundry.v1.FoundryWorkflowInsights.agents:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
+	243, // 312: helix.foundry.v1.FoundryWorkflowInsights.workflows:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
+	236, // 313: helix.foundry.v1.FoundryWorkflowInsightTotals.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
+	239, // 314: helix.foundry.v1.FoundryWorkflowInsightTotals.gap_kinds:type_name -> helix.foundry.v1.FoundryWorkflowGapCount
+	238, // 315: helix.foundry.v1.FoundryWorkflowInsightDay.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	301, // 316: helix.foundry.v1.FoundryWorkflowInsightIssue.last_at:type_name -> google.protobuf.Timestamp
+	215, // 317: helix.foundry.v1.FoundryWorkflowInsightSegment.principal:type_name -> helix.foundry.v1.FoundryPrincipal
+	238, // 318: helix.foundry.v1.FoundryWorkflowInsightSegment.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	301, // 319: helix.foundry.v1.FoundryWorkflowInsightSegment.last_run_at:type_name -> google.protobuf.Timestamp
+	233, // 320: helix.foundry.v1.FoundryWorkflowInsightSegment.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
+	301, // 321: helix.foundry.v1.FoundryWorkflowAccess.at:type_name -> google.protobuf.Timestamp
+	246, // 322: helix.foundry.v1.FoundryWorkflowAccess.read:type_name -> helix.foundry.v1.FoundryWorkflowRead
+	247, // 323: helix.foundry.v1.FoundryWorkflowAccess.question:type_name -> helix.foundry.v1.FoundryWorkflowQuestion
+	248, // 324: helix.foundry.v1.FoundryWorkflowAccess.send:type_name -> helix.foundry.v1.FoundryWorkflowSend
+	249, // 325: helix.foundry.v1.FoundryWorkflowAccess.upload:type_name -> helix.foundry.v1.FoundryWorkflowUpload
+	301, // 326: helix.foundry.v1.FoundryAgentThread.created_at:type_name -> google.protobuf.Timestamp
+	301, // 327: helix.foundry.v1.FoundryAgentThread.updated_at:type_name -> google.protobuf.Timestamp
 	30,  // 328: helix.foundry.v1.FoundryAgentThread.surface:type_name -> helix.foundry.v1.FoundryAgentSurface
-	296, // 329: helix.foundry.v1.FoundryAgentThread.pinned_at:type_name -> google.protobuf.Timestamp
+	301, // 329: helix.foundry.v1.FoundryAgentThread.pinned_at:type_name -> google.protobuf.Timestamp
 	27,  // 330: helix.foundry.v1.FoundryAgentThread.settle_mark:type_name -> helix.foundry.v1.FoundryThreadSettle
-	296, // 331: helix.foundry.v1.FoundryAgentThread.settle_marked_at:type_name -> google.protobuf.Timestamp
-	296, // 332: helix.foundry.v1.FoundryAgentThreadGroup.created_at:type_name -> google.protobuf.Timestamp
-	251, // 333: helix.foundry.v1.FoundryAgentRuntime.hosts:type_name -> helix.foundry.v1.FoundryAgentHost
-	296, // 334: helix.foundry.v1.FoundryAgentRuntime.codex_confirmed_at:type_name -> google.protobuf.Timestamp
-	296, // 335: helix.foundry.v1.FoundryAgentHost.created_at:type_name -> google.protobuf.Timestamp
-	296, // 336: helix.foundry.v1.FoundryAgentHost.last_seen_at:type_name -> google.protobuf.Timestamp
-	296, // 337: helix.foundry.v1.FoundryAgentHost.revoked_at:type_name -> google.protobuf.Timestamp
-	252, // 338: helix.foundry.v1.FoundryAgentHost.accounts:type_name -> helix.foundry.v1.FoundryAgentHostAccount
-	253, // 339: helix.foundry.v1.FoundryAgentHostAccount.models:type_name -> helix.foundry.v1.FoundryAgentModel
+	301, // 331: helix.foundry.v1.FoundryAgentThread.settle_marked_at:type_name -> google.protobuf.Timestamp
+	301, // 332: helix.foundry.v1.FoundryAgentThreadGroup.created_at:type_name -> google.protobuf.Timestamp
+	254, // 333: helix.foundry.v1.FoundryAgentRuntime.hosts:type_name -> helix.foundry.v1.FoundryAgentHost
+	301, // 334: helix.foundry.v1.FoundryAgentRuntime.codex_confirmed_at:type_name -> google.protobuf.Timestamp
+	301, // 335: helix.foundry.v1.FoundryAgentHost.created_at:type_name -> google.protobuf.Timestamp
+	301, // 336: helix.foundry.v1.FoundryAgentHost.last_seen_at:type_name -> google.protobuf.Timestamp
+	301, // 337: helix.foundry.v1.FoundryAgentHost.revoked_at:type_name -> google.protobuf.Timestamp
+	255, // 338: helix.foundry.v1.FoundryAgentHost.accounts:type_name -> helix.foundry.v1.FoundryAgentHostAccount
+	256, // 339: helix.foundry.v1.FoundryAgentHostAccount.models:type_name -> helix.foundry.v1.FoundryAgentModel
 	29,  // 340: helix.foundry.v1.FoundryAgentModel.efforts:type_name -> helix.foundry.v1.FoundryAgentEffort
 	22,  // 341: helix.foundry.v1.FoundryAgentModel.kind:type_name -> helix.foundry.v1.FoundryAIKind
-	247, // 342: helix.foundry.v1.FoundryAgentTurn.page_context:type_name -> helix.foundry.v1.FoundryAgentPageContext
-	296, // 343: helix.foundry.v1.FoundryAgentTurn.created_at:type_name -> google.protobuf.Timestamp
-	296, // 344: helix.foundry.v1.FoundryAgentTurn.started_at:type_name -> google.protobuf.Timestamp
-	296, // 345: helix.foundry.v1.FoundryAgentTurn.finished_at:type_name -> google.protobuf.Timestamp
-	255, // 346: helix.foundry.v1.FoundryAgentTurn.asked:type_name -> helix.foundry.v1.FoundryAgentAsked
-	257, // 347: helix.foundry.v1.FoundryAgentTurn.answers:type_name -> helix.foundry.v1.FoundryAgentAnswers
+	250, // 342: helix.foundry.v1.FoundryAgentTurn.page_context:type_name -> helix.foundry.v1.FoundryAgentPageContext
+	301, // 343: helix.foundry.v1.FoundryAgentTurn.created_at:type_name -> google.protobuf.Timestamp
+	301, // 344: helix.foundry.v1.FoundryAgentTurn.started_at:type_name -> google.protobuf.Timestamp
+	301, // 345: helix.foundry.v1.FoundryAgentTurn.finished_at:type_name -> google.protobuf.Timestamp
+	258, // 346: helix.foundry.v1.FoundryAgentTurn.asked:type_name -> helix.foundry.v1.FoundryAgentAsked
+	260, // 347: helix.foundry.v1.FoundryAgentTurn.answers:type_name -> helix.foundry.v1.FoundryAgentAnswers
 	30,  // 348: helix.foundry.v1.FoundryAgentTurn.surface:type_name -> helix.foundry.v1.FoundryAgentSurface
 	29,  // 349: helix.foundry.v1.FoundryAgentTurn.effort:type_name -> helix.foundry.v1.FoundryAgentEffort
-	121, // 350: helix.foundry.v1.FoundryAgentAsked.questions:type_name -> helix.foundry.v1.AgentQuestion
-	256, // 351: helix.foundry.v1.FoundryAgentAsked.generation:type_name -> helix.foundry.v1.FoundryAgentAskedGeneration
-	123, // 352: helix.foundry.v1.FoundryAgentAnswers.answers:type_name -> helix.foundry.v1.AgentQuestionAnswer
-	296, // 353: helix.foundry.v1.FoundryAgentEvent.created_at:type_name -> google.protobuf.Timestamp
-	296, // 354: helix.foundry.v1.FoundryAgentAction.expires_at:type_name -> google.protobuf.Timestamp
-	296, // 355: helix.foundry.v1.FoundryAgentAction.decided_at:type_name -> google.protobuf.Timestamp
-	296, // 356: helix.foundry.v1.FoundryAgentAction.created_at:type_name -> google.protobuf.Timestamp
-	296, // 357: helix.foundry.v1.FoundryDashboard.pinned_at:type_name -> google.protobuf.Timestamp
-	296, // 358: helix.foundry.v1.FoundryDashboard.created_at:type_name -> google.protobuf.Timestamp
-	296, // 359: helix.foundry.v1.FoundryDashboard.updated_at:type_name -> google.protobuf.Timestamp
-	263, // 360: helix.foundry.v1.FoundryDashboard.share:type_name -> helix.foundry.v1.FoundryDashboardShare
+	124, // 350: helix.foundry.v1.FoundryAgentAsked.questions:type_name -> helix.foundry.v1.AgentQuestion
+	259, // 351: helix.foundry.v1.FoundryAgentAsked.generation:type_name -> helix.foundry.v1.FoundryAgentAskedGeneration
+	126, // 352: helix.foundry.v1.FoundryAgentAnswers.answers:type_name -> helix.foundry.v1.AgentQuestionAnswer
+	301, // 353: helix.foundry.v1.FoundryAgentEvent.created_at:type_name -> google.protobuf.Timestamp
+	301, // 354: helix.foundry.v1.FoundryAgentAction.expires_at:type_name -> google.protobuf.Timestamp
+	301, // 355: helix.foundry.v1.FoundryAgentAction.decided_at:type_name -> google.protobuf.Timestamp
+	301, // 356: helix.foundry.v1.FoundryAgentAction.created_at:type_name -> google.protobuf.Timestamp
+	301, // 357: helix.foundry.v1.FoundryDashboard.pinned_at:type_name -> google.protobuf.Timestamp
+	301, // 358: helix.foundry.v1.FoundryDashboard.created_at:type_name -> google.protobuf.Timestamp
+	301, // 359: helix.foundry.v1.FoundryDashboard.updated_at:type_name -> google.protobuf.Timestamp
+	268, // 360: helix.foundry.v1.FoundryDashboard.share:type_name -> helix.foundry.v1.FoundryDashboardShare
 	31,  // 361: helix.foundry.v1.FoundryDashboard.publish_block:type_name -> helix.foundry.v1.FoundryDashboardPublishBlock
-	296, // 362: helix.foundry.v1.FoundryDashboardSettings.updated_at:type_name -> google.protobuf.Timestamp
+	301, // 362: helix.foundry.v1.FoundryDashboardSettings.updated_at:type_name -> google.protobuf.Timestamp
 	34,  // 363: helix.foundry.v1.FoundryAnswerSettings.length:type_name -> helix.foundry.v1.FoundryAnswerLength
-	296, // 364: helix.foundry.v1.FoundryAnswerSettings.updated_at:type_name -> google.protobuf.Timestamp
-	296, // 365: helix.foundry.v1.FoundryDashboardShare.published_at:type_name -> google.protobuf.Timestamp
-	296, // 366: helix.foundry.v1.FoundryDashboardShare.first_published_at:type_name -> google.protobuf.Timestamp
-	296, // 367: helix.foundry.v1.FoundryDashboardShare.expires_at:type_name -> google.protobuf.Timestamp
-	32,  // 368: helix.foundry.v1.FoundryDashboardShare.status:type_name -> helix.foundry.v1.FoundryDashboardShareStatus
-	36,  // 369: helix.foundry.v1.FoundryAutomationSuggestion.icon:type_name -> helix.foundry.v1.FoundryAutomationSuggestionIcon
-	35,  // 370: helix.foundry.v1.FoundryAutomationSuggestion.kind:type_name -> helix.foundry.v1.FoundryAutomationSuggestionKind
-	37,  // 371: helix.foundry.v1.FoundryAutomationSuggestion.source:type_name -> helix.foundry.v1.FoundryAutomationSuggestionSource
-	296, // 372: helix.foundry.v1.FoundryAutomation.paused_at:type_name -> google.protobuf.Timestamp
-	296, // 373: helix.foundry.v1.FoundryAutomation.approved_at:type_name -> google.protobuf.Timestamp
-	296, // 374: helix.foundry.v1.FoundryAutomation.next_run_at:type_name -> google.protobuf.Timestamp
-	296, // 375: helix.foundry.v1.FoundryAutomation.backoff_until:type_name -> google.protobuf.Timestamp
-	270, // 376: helix.foundry.v1.FoundryAutomation.last_run:type_name -> helix.foundry.v1.FoundryAutomationRun
-	296, // 377: helix.foundry.v1.FoundryAutomation.created_at:type_name -> google.protobuf.Timestamp
-	296, // 378: helix.foundry.v1.FoundryAutomation.updated_at:type_name -> google.protobuf.Timestamp
-	296, // 379: helix.foundry.v1.FoundryAutomation.last_failed_at:type_name -> google.protobuf.Timestamp
-	267, // 380: helix.foundry.v1.FoundryAutomation.stats:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
-	266, // 381: helix.foundry.v1.FoundryAutomation.ontologies:type_name -> helix.foundry.v1.FoundryAutomationOntology
-	296, // 382: helix.foundry.v1.FoundryAutomationOntology.last_run_at:type_name -> google.protobuf.Timestamp
-	233, // 383: helix.foundry.v1.FoundryAutomationOntology.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
-	296, // 384: helix.foundry.v1.FoundryAutomationOntology.untracked_at:type_name -> google.protobuf.Timestamp
-	267, // 385: helix.foundry.v1.FoundryAutomationRunSummary.totals:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
-	268, // 386: helix.foundry.v1.FoundryAutomationRunSummary.by_day:type_name -> helix.foundry.v1.FoundryAutomationRunDay
-	296, // 387: helix.foundry.v1.FoundryAutomationRun.created_at:type_name -> google.protobuf.Timestamp
-	296, // 388: helix.foundry.v1.FoundryAutomationRun.started_at:type_name -> google.protobuf.Timestamp
-	296, // 389: helix.foundry.v1.FoundryAutomationRun.finished_at:type_name -> google.protobuf.Timestamp
-	272, // 390: helix.foundry.v1.FoundryAutomationRun.nodes:type_name -> helix.foundry.v1.FoundryAutomationRunNode
-	271, // 391: helix.foundry.v1.FoundryAutomationRun.ontologies:type_name -> helix.foundry.v1.FoundryAutomationRunOntology
-	296, // 392: helix.foundry.v1.FoundryAutomationRunNode.started_at:type_name -> google.protobuf.Timestamp
-	296, // 393: helix.foundry.v1.FoundryAutomationRunNode.finished_at:type_name -> google.protobuf.Timestamp
-	274, // 394: helix.foundry.v1.FoundrySlack.install:type_name -> helix.foundry.v1.FoundrySlackInstall
-	276, // 395: helix.foundry.v1.FoundrySlack.my_link:type_name -> helix.foundry.v1.FoundrySlackLink
-	296, // 396: helix.foundry.v1.FoundrySlackInstall.created_at:type_name -> google.protobuf.Timestamp
-	296, // 397: helix.foundry.v1.FoundrySlackInstall.updated_at:type_name -> google.protobuf.Timestamp
-	296, // 398: helix.foundry.v1.FoundrySlackInstall.events_limited_at:type_name -> google.protobuf.Timestamp
-	38,  // 399: helix.foundry.v1.FoundrySlackInstall.identity_mode:type_name -> helix.foundry.v1.FoundrySlackIdentityMode
-	275, // 400: helix.foundry.v1.FoundrySlackInstall.bot:type_name -> helix.foundry.v1.FoundrySlackBot
-	39,  // 401: helix.foundry.v1.FoundrySlackBot.scope:type_name -> helix.foundry.v1.FoundrySlackBotScope
-	296, // 402: helix.foundry.v1.FoundrySlackLink.created_at:type_name -> google.protobuf.Timestamp
-	40,  // 403: helix.foundry.v1.FoundrySlackLink.access:type_name -> helix.foundry.v1.FoundrySlackLinkAccess
-	41,  // 404: helix.foundry.v1.FoundrySlackUserSearch.conversation_types:type_name -> helix.foundry.v1.FoundrySlackConversationType
-	296, // 405: helix.foundry.v1.FoundrySlackUserSearch.connected_at:type_name -> google.protobuf.Timestamp
-	296, // 406: helix.foundry.v1.FoundrySlackAccessRequest.created_at:type_name -> google.protobuf.Timestamp
-	296, // 407: helix.foundry.v1.FoundryRelay.linked_at:type_name -> google.protobuf.Timestamp
-	296, // 408: helix.foundry.v1.FoundryRelay.last_ok_at:type_name -> google.protobuf.Timestamp
-	296, // 409: helix.foundry.v1.FoundryRelayLink.created_at:type_name -> google.protobuf.Timestamp
-	296, // 410: helix.foundry.v1.FoundryRelayLink.last_seen_at:type_name -> google.protobuf.Timestamp
-	281, // 411: helix.foundry.v1.FoundryRelayLink.installs:type_name -> helix.foundry.v1.FoundryRelayLinkInstall
-	296, // 412: helix.foundry.v1.FoundryRelayLinkInstall.created_at:type_name -> google.protobuf.Timestamp
-	75,  // 413: helix.foundry.v1.ClickHouseConnectorConfig.KeyColumnsEntry.value:type_name -> helix.foundry.v1.ClickHouseKeyColumns
-	414, // [414:414] is the sub-list for method output_type
-	414, // [414:414] is the sub-list for method input_type
-	414, // [414:414] is the sub-list for extension type_name
-	414, // [414:414] is the sub-list for extension extendee
-	0,   // [0:414] is the sub-list for field type_name
+	301, // 364: helix.foundry.v1.FoundryAnswerSettings.updated_at:type_name -> google.protobuf.Timestamp
+	35,  // 365: helix.foundry.v1.FoundryRolePermission.role:type_name -> helix.foundry.v1.FoundryRole
+	36,  // 366: helix.foundry.v1.FoundryRolePermission.area:type_name -> helix.foundry.v1.FoundryArea
+	37,  // 367: helix.foundry.v1.FoundryRolePermission.level:type_name -> helix.foundry.v1.FoundryAreaLevel
+	37,  // 368: helix.foundry.v1.FoundryRolePermission.default_level:type_name -> helix.foundry.v1.FoundryAreaLevel
+	266, // 369: helix.foundry.v1.FoundryRolePermissions.permissions:type_name -> helix.foundry.v1.FoundryRolePermission
+	301, // 370: helix.foundry.v1.FoundryRolePermissions.updated_at:type_name -> google.protobuf.Timestamp
+	301, // 371: helix.foundry.v1.FoundryDashboardShare.published_at:type_name -> google.protobuf.Timestamp
+	301, // 372: helix.foundry.v1.FoundryDashboardShare.first_published_at:type_name -> google.protobuf.Timestamp
+	301, // 373: helix.foundry.v1.FoundryDashboardShare.expires_at:type_name -> google.protobuf.Timestamp
+	32,  // 374: helix.foundry.v1.FoundryDashboardShare.status:type_name -> helix.foundry.v1.FoundryDashboardShareStatus
+	39,  // 375: helix.foundry.v1.FoundryAutomationSuggestion.icon:type_name -> helix.foundry.v1.FoundryAutomationSuggestionIcon
+	38,  // 376: helix.foundry.v1.FoundryAutomationSuggestion.kind:type_name -> helix.foundry.v1.FoundryAutomationSuggestionKind
+	40,  // 377: helix.foundry.v1.FoundryAutomationSuggestion.source:type_name -> helix.foundry.v1.FoundryAutomationSuggestionSource
+	301, // 378: helix.foundry.v1.FoundryAutomation.paused_at:type_name -> google.protobuf.Timestamp
+	301, // 379: helix.foundry.v1.FoundryAutomation.approved_at:type_name -> google.protobuf.Timestamp
+	301, // 380: helix.foundry.v1.FoundryAutomation.next_run_at:type_name -> google.protobuf.Timestamp
+	301, // 381: helix.foundry.v1.FoundryAutomation.backoff_until:type_name -> google.protobuf.Timestamp
+	275, // 382: helix.foundry.v1.FoundryAutomation.last_run:type_name -> helix.foundry.v1.FoundryAutomationRun
+	301, // 383: helix.foundry.v1.FoundryAutomation.created_at:type_name -> google.protobuf.Timestamp
+	301, // 384: helix.foundry.v1.FoundryAutomation.updated_at:type_name -> google.protobuf.Timestamp
+	301, // 385: helix.foundry.v1.FoundryAutomation.last_failed_at:type_name -> google.protobuf.Timestamp
+	272, // 386: helix.foundry.v1.FoundryAutomation.stats:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
+	271, // 387: helix.foundry.v1.FoundryAutomation.ontologies:type_name -> helix.foundry.v1.FoundryAutomationOntology
+	301, // 388: helix.foundry.v1.FoundryAutomationOntology.last_run_at:type_name -> google.protobuf.Timestamp
+	236, // 389: helix.foundry.v1.FoundryAutomationOntology.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
+	301, // 390: helix.foundry.v1.FoundryAutomationOntology.untracked_at:type_name -> google.protobuf.Timestamp
+	272, // 391: helix.foundry.v1.FoundryAutomationRunSummary.totals:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
+	273, // 392: helix.foundry.v1.FoundryAutomationRunSummary.by_day:type_name -> helix.foundry.v1.FoundryAutomationRunDay
+	301, // 393: helix.foundry.v1.FoundryAutomationRun.created_at:type_name -> google.protobuf.Timestamp
+	301, // 394: helix.foundry.v1.FoundryAutomationRun.started_at:type_name -> google.protobuf.Timestamp
+	301, // 395: helix.foundry.v1.FoundryAutomationRun.finished_at:type_name -> google.protobuf.Timestamp
+	277, // 396: helix.foundry.v1.FoundryAutomationRun.nodes:type_name -> helix.foundry.v1.FoundryAutomationRunNode
+	276, // 397: helix.foundry.v1.FoundryAutomationRun.ontologies:type_name -> helix.foundry.v1.FoundryAutomationRunOntology
+	301, // 398: helix.foundry.v1.FoundryAutomationRunNode.started_at:type_name -> google.protobuf.Timestamp
+	301, // 399: helix.foundry.v1.FoundryAutomationRunNode.finished_at:type_name -> google.protobuf.Timestamp
+	279, // 400: helix.foundry.v1.FoundrySlack.install:type_name -> helix.foundry.v1.FoundrySlackInstall
+	281, // 401: helix.foundry.v1.FoundrySlack.my_link:type_name -> helix.foundry.v1.FoundrySlackLink
+	301, // 402: helix.foundry.v1.FoundrySlackInstall.created_at:type_name -> google.protobuf.Timestamp
+	301, // 403: helix.foundry.v1.FoundrySlackInstall.updated_at:type_name -> google.protobuf.Timestamp
+	301, // 404: helix.foundry.v1.FoundrySlackInstall.events_limited_at:type_name -> google.protobuf.Timestamp
+	41,  // 405: helix.foundry.v1.FoundrySlackInstall.identity_mode:type_name -> helix.foundry.v1.FoundrySlackIdentityMode
+	280, // 406: helix.foundry.v1.FoundrySlackInstall.bot:type_name -> helix.foundry.v1.FoundrySlackBot
+	42,  // 407: helix.foundry.v1.FoundrySlackBot.scope:type_name -> helix.foundry.v1.FoundrySlackBotScope
+	301, // 408: helix.foundry.v1.FoundrySlackLink.created_at:type_name -> google.protobuf.Timestamp
+	43,  // 409: helix.foundry.v1.FoundrySlackLink.access:type_name -> helix.foundry.v1.FoundrySlackLinkAccess
+	44,  // 410: helix.foundry.v1.FoundrySlackUserSearch.conversation_types:type_name -> helix.foundry.v1.FoundrySlackConversationType
+	301, // 411: helix.foundry.v1.FoundrySlackUserSearch.connected_at:type_name -> google.protobuf.Timestamp
+	301, // 412: helix.foundry.v1.FoundrySlackAccessRequest.created_at:type_name -> google.protobuf.Timestamp
+	301, // 413: helix.foundry.v1.FoundryRelay.linked_at:type_name -> google.protobuf.Timestamp
+	301, // 414: helix.foundry.v1.FoundryRelay.last_ok_at:type_name -> google.protobuf.Timestamp
+	301, // 415: helix.foundry.v1.FoundryRelayLink.created_at:type_name -> google.protobuf.Timestamp
+	301, // 416: helix.foundry.v1.FoundryRelayLink.last_seen_at:type_name -> google.protobuf.Timestamp
+	286, // 417: helix.foundry.v1.FoundryRelayLink.installs:type_name -> helix.foundry.v1.FoundryRelayLinkInstall
+	301, // 418: helix.foundry.v1.FoundryRelayLinkInstall.created_at:type_name -> google.protobuf.Timestamp
+	78,  // 419: helix.foundry.v1.ClickHouseConnectorConfig.KeyColumnsEntry.value:type_name -> helix.foundry.v1.ClickHouseKeyColumns
+	420, // [420:420] is the sub-list for method output_type
+	420, // [420:420] is the sub-list for method input_type
+	420, // [420:420] is the sub-list for extension type_name
+	420, // [420:420] is the sub-list for extension extendee
+	0,   // [0:420] is the sub-list for field type_name
 }
 
 func init() { file_helix_foundry_v1_types_proto_init() }
@@ -31392,8 +31801,8 @@ func file_helix_foundry_v1_types_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_helix_foundry_v1_types_proto_rawDesc,
-			NumEnums:      45,
-			NumMessages:   251,
+			NumEnums:      48,
+			NumMessages:   253,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
