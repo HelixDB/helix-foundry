@@ -62,7 +62,8 @@ export function SignInLanding({
             Answers about your business, in seconds.
           </h1>
           <p className="hf-signin-sub">
-            Across all your tools. Every answer shows its source.
+            All your tools, your infrastructure, your models. Every answer
+            grounded by your data.
           </p>
         </header>
         <SignInDemo />

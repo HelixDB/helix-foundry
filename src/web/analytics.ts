@@ -187,8 +187,6 @@ export type AnalyticsEvents = {
     os: InAppBrowser["os"];
     via: "chrome" | "safari" | "copy_link";
   };
-  // Sign-in's "See it without an account": the stamp's public demo.
-  demo_clicked: undefined;
   // The sign-in page on a phone (./remind.tsx): a reminder to try Foundry on
   // a computer set up (again: the address already had them), or why it
   // wasn't, with the app whose built-in browser asked. Never the address.

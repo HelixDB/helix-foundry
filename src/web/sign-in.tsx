@@ -314,24 +314,6 @@ export function SignInPage() {
       <div className="hf-gate-body">{providers.map(button)}</div>
       {phone && <Remind inApp={inApp?.app ?? "none"} />}
       <PasswordSignIn returnTo={returnTo} disabled={!!pending} />
-      {DEMO_URL && (
-        <p className="hf-gate-fine">
-          Not ready to sign in?{" "}
-          <a
-            href={DEMO_URL}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
-                return trackEvent("demo_clicked");
-              e.preventDefault();
-              void trackBeforeLeaving("demo_clicked").then(() =>
-                window.location.assign(DEMO_URL),
-              );
-            }}
-          >
-            See it without an account
-          </a>
-        </p>
-      )}
       <Terms />
     </>
   );
@@ -466,7 +448,6 @@ export function TeamSignInPage() {
  * The stamp's public sample demo (next.config.ts): none yet, and never in a
  * local or team build, which hides the link.
  */
-const DEMO_URL = process.env.NEXT_PUBLIC_FOUNDRY_DEMO_URL || "";
 
 /** /auth/login for `provider`, back to `returnTo` once signed in. */
 function loginPath(provider: Provider["id"], returnTo: string | null) {

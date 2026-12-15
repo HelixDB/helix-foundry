@@ -102,11 +102,6 @@ const nextConfig: NextConfig = {
       : appEnv === "prod"
         ? "https://ingest.helix-db.com"
         : "https://ingest.dev.helix-db.com",
-    // A public sample demo, sign-in's "See it without an account": none on
-    // any stamp yet, so the link hides; never in a local or team build; the
-    // mock's, for e2e.
-    NEXT_PUBLIC_FOUNDRY_DEMO_URL:
-      !selfHosted && appEnv === "mock" ? "https://demo.foundry.invalid/" : "",
     // A team install reports nothing to Helix.
     NEXT_PUBLIC_DATABUDDY_CLIENT_ID:
       mode === "team"

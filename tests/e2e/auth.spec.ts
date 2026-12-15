@@ -162,13 +162,6 @@ test("explains a sign-in that did not finish", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("offers the demo without an account", async ({ page }) => {
-  await page.goto("/login");
-  await expect(
-    page.getByRole("link", { name: "See it without an account" }),
-  ).toHaveAttribute("href", "https://demo.foundry.invalid/");
-});
-
 test.describe("in an app's built-in browser", () => {
   const host = new URL(APP_ORIGIN).host;
   const fallback = (path: string) =>
