@@ -71,7 +71,7 @@ test("signs in with the company's SSO and lands where it was going", async ({
   await signIn(page, "ada@example.com");
   await expect(page).toHaveURL(/\/data$/);
   await expect(
-    page.getByRole("button", { name: "Workspace: Acme" }),
+    page.getByRole("button", { name: "Account and workspace: Acme" }),
   ).toBeVisible();
 
   // Signed in, /login goes straight on; sign-out ends the session.
@@ -222,7 +222,7 @@ test("a new install starts on Get started, with no agent prompt or sample", asyn
     page.getByRole("heading", { level: 1, name: "Get started" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Workspace: My workspace" }),
+    page.getByRole("button", { name: "Account and workspace: My workspace" }),
   ).toBeVisible();
   // Set up here alone: the install offers its people no MCP yet, and has
   // no sample company's database.
@@ -265,15 +265,18 @@ test("shows nothing of Helix's", async ({ page }) => {
   await expect(page.getByText("Plan & billing")).toHaveCount(0);
 
   // Its one workspace: nothing to create.
-  await page.getByRole("button", { name: "Workspace: Acme" }).click();
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
   await expect(
     page.getByRole("menuitem", { name: "Create workspace" }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  // The account menu is Settings and Sign out.
+  // The account menu is All workspaces, Settings and Sign out.
   await page.getByRole("button", { name: "Account" }).click();
   await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
+    "All workspaces",
     "Settings",
     "Sign out",
   ]);

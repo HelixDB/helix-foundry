@@ -41,7 +41,7 @@ async function consent(page: Page, enabled: boolean, cap = 50_000) {
 }
 
 async function signOut(page: Page) {
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: /^Account and workspace: / }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
 }

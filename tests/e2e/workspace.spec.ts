@@ -80,12 +80,22 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
   page,
 }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Account" }).click();
-  // The menu is who you are, Settings and Sign out: the plan, members,
-  // usage and the theme are Settings' pages.
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
+  // The menu is who you are, the workspaces, Settings and Sign out: the
+  // plan, members, usage and the theme are Settings' pages.
   const menu = page.getByRole("menu");
-  await expect(menu).toContainText("Owner · Acme");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+  await expect(menu).toContainText("Owner · ada@example.com");
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Acme" }),
+  ).toHaveAttribute("aria-checked", "true");
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "All workspaces",
+    "Create workspace",
+    "Settings",
+    "Sign out",
+  ]);
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(
@@ -509,7 +519,9 @@ test("dialogs open on their first field, or on Cancel before a deletion", async 
   page,
 }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Workspace: Acme" }).click();
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
   await page.getByRole("menuitem", { name: "Create workspace" }).click();
   const create = page.getByRole("dialog", { name: "Create a workspace" });
   await page.keyboard.type("Globex");

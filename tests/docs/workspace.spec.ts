@@ -68,17 +68,21 @@ test("workspace: sign in, choose a workspace, find your way", async ({
   ).toBeVisible();
   await shot(page, "start-here", "home");
 
-  // The account menu, with this month's usage.
-  await page.getByRole("button", { name: "Account" }).click();
-  await expect(
-    page.getByRole("menuitemradio", { name: "System" }),
-  ).toBeVisible();
-  // Read when the menu opens: prod's caps, and what the load and the
-  // questions spent.
-  await expect(page.getByRole("menu")).toContainText("of $50.00");
+  // The account menu: who you are, the workspaces, Settings and Sign out.
+  await page
+    .getByRole("button", { name: "Account and workspace: Acme" })
+    .click();
+  await expect(page.getByRole("menu")).toContainText("Owner · ada@example.com");
+  await expect(page.getByRole("menuitemradio", { name: "Acme" })).toBeChecked();
   await shot(page, "start-here", "account-menu");
-  await shot(page, "workspace", "usage", page.getByRole("menu"));
   await page.keyboard.press("Escape");
+  // This month's usage, in Settings: prod's caps, and what the load and the
+  // questions spent.
+  await page.goto("/settings/usage");
+  const usage = page.getByRole("list", { name: "Spend by task" });
+  await expect(usage).toContainText("of $50.00");
+  await shot(page, "workspace", "usage", page.locator(".wk-settings"));
+  await page.goto("/");
   await page.keyboard.press("ControlOrMeta+k");
   await page
     .getByRole("dialog", { name: "Search your workspace" })
@@ -200,7 +204,7 @@ test("workspace: video", async ({ browser }) => {
     2500,
   );
   await caption(page, "Invite the people you work with from Settings");
-  await click(page.getByRole("button", { name: "Account" }));
+  await click(page.getByRole("button", { name: /^Account and workspace: / }));
   await click(page.getByRole("menuitem", { name: "Settings" }));
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   await click(settings.getByRole("link", { name: "Members" }));

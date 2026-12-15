@@ -16,7 +16,8 @@ import {
 
 // docs: foundry/ask (a new thread with its suggestions, and a thread: the
 // question, its steps, the answer with its sources, and the threads in the
-// sidebar).
+// sidebar). These are the Analyst's pages, which New chat opens where the
+// WFE has Founder off (`agentEnabled: false`).
 
 const QUESTION = "Who signed the services agreement?";
 
@@ -29,17 +30,18 @@ const newThread = (page: Page) =>
   ).toBeVisible();
 
 test("ask: a new thread and a thread", async ({ page }) => {
-  await mock.configure({ loadStepMs: 200, askStepMs: 250 });
+  await mock.configure({
+    loadStepMs: 200,
+    askStepMs: 250,
+    agentEnabled: false,
+  });
   await loadContract(page);
   // The load's version, read once, names the suggestions.
   await page.goto(`${CONTRACTS}/versions/ver_seed_3`);
   await expect(
     page.getByRole("heading", { level: 1, name: "Version 3" }),
   ).toBeVisible();
-  await page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Analyst" })
-    .click();
+  await page.getByRole("link", { name: "New chat" }).click();
   await newThread(page);
   const suggestions = page.getByRole("group", { name: "Suggested questions" });
   await expect(suggestions.getByRole("button").first()).toBeVisible();
@@ -64,7 +66,11 @@ test("ask: a new thread and a thread", async ({ page }) => {
 });
 
 test("ask: video", async ({ browser, page: setup }) => {
-  await mock.configure({ loadStepMs: 200, askStepMs: 700 });
+  await mock.configure({
+    loadStepMs: 200,
+    askStepMs: 700,
+    agentEnabled: false,
+  });
   await loadContract(setup);
   const page = await videoPage(browser, "Ask your data");
   await page.goto("/");

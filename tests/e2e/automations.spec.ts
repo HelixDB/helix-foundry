@@ -95,7 +95,7 @@ const ended = (page: Page, outcome: string) =>
       .getByText(outcome, { exact: true }),
   ).toBeVisible({ timeout: 20_000 });
 
-test("Settings › Observability counts the agents' runs of the last days, and the sidebar lists the agents and their runs on every agents page", async ({
+test("Settings › Observability counts the agents' runs of the last days, and the sidebar lists the agents on every agents page", async ({
   page,
 }) => {
   await signIn(page);
@@ -143,40 +143,24 @@ test("Settings › Observability counts the agents' runs of the last days, and t
     "Live",
   );
   await expect(item("Evening check")).toContainText("Ran 3h ago");
-  // The open agent's runs are open under it, newest first.
+  // Each is one link, current on its pages; its runs are on its Runs tab,
+  // not under it.
+  await expect(list.getByRole("button")).toHaveCount(0);
   await item("Morning check").click();
   await expect(page).toHaveURL(new RegExp(`/agents/${morning}$`));
   await expect(item("Morning check")).toHaveAttribute("aria-current", "page");
-  const runsOf = (name: string) =>
-    list.getByRole("list", { name: `Runs of ${name}` });
-  await expect(runsOf("Morning check").getByRole("link")).toHaveText([
-    /^Succeeded1h ago$/,
-    /^Failed2d ago$/,
+  await expect(list.getByRole("list", { name: /^Runs of / })).toHaveCount(0);
+  await page.goto(`/agents/${evening}?tab=runs`);
+  const runs = page.getByRole("list", { name: "Runs" });
+  await expect(runs.getByRole("link")).toHaveText([
+    /Cancelled · 3h ago/,
+    /Succeeded · /,
   ]);
-  // Another's open from its chevron, and stay open across pages.
-  const toggle = list.getByRole("button", { name: "Runs of Evening check" });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(runsOf("Evening check")).toHaveCount(0);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(runsOf("Evening check").getByRole("link")).toHaveText([
-    /^Cancelled3h ago$/,
-    /^Succeeded/,
-  ]);
-  // A run opens on its agent's canvas, its row current.
-  await runsOf("Evening check")
-    .getByRole("link", { name: /Cancelled/ })
-    .click();
-  await expect(page).toHaveURL(new RegExp(`/agents/${evening}/runs/[^/]+$`));
-  await expect(
-    runsOf("Evening check").getByRole("link", { name: /Cancelled/ }),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(item("Evening check")).toHaveAttribute("aria-current", "true");
-  // Closing the open agent's runs closes them.
-  await toggle.click();
-  await expect(runsOf("Evening check")).toHaveCount(0);
-  await page.reload();
-  await expect(runsOf("Evening check")).toBeVisible();
+  // A run opens on its agent's canvas, its agent current in the sidebar.
+  await runs.getByRole("link", { name: /Cancelled/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/agents/${evening}/runs/[^/]+`));
+  await expect(item("Evening check")).toHaveAttribute("aria-current", "page");
+  await expect(item("Morning check")).not.toHaveAttribute("aria-current");
   // New agent is the list's +.
   await page
     .getByRole("region", { name: "Agents" })
@@ -706,9 +690,11 @@ test("starts from a template, runs only once approved, runs now, and colours the
 }) => {
   await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
   await signIn(page);
+  // Agents opens a new one's page; a template's link (as Founder's and
+  // the docs give) opens its draft.
   await page.getByRole("link", { name: "Agents", exact: true }).click();
-  await expect(page).toHaveURL(/\/agents$/);
-  await page.getByRole("link", { name: /^Sync, then summarise/ }).click();
+  await expect(page).toHaveURL(/\/agents\/new$/);
+  await page.goto("/agents/new?template=sync-and-summarise");
   // The template's description leads; its steps, its connection the
   // workspace's first, are drawn on the canvas.
   await expect(inspector(page).locator(".au-summary-text")).toHaveText(
@@ -797,16 +783,13 @@ test("starts from a template, runs only once approved, runs now, and colours the
   ).toBeVisible();
   await expect(inspector(page).getByText(/^Only its owner/)).toHaveCount(0);
 
-  // The sidebar says how it last ran.
-  const agents = page.getByRole("navigation", { name: "Agents" });
-  await expect(
-    agents
-      .getByRole("link", { name: /Morning Stripe summary/ })
-      .getByRole("img"),
-  ).toHaveAccessibleName("Live");
-  await expect(
-    agents.getByRole("list", { name: "Runs of Morning Stripe summary" }),
-  ).toContainText("Succeeded");
+  // The sidebar says it is live and that it ran (its runs are its Runs
+  // tab's, above).
+  const row = page
+    .getByRole("navigation", { name: "Agents" })
+    .getByRole("link", { name: /Morning Stripe summary/ });
+  await expect(row.getByRole("img")).toHaveAccessibleName("Live");
+  await expect(row).toContainText("Ran ");
 });
 
 test("edits its steps on the canvas, and waits for approval until approved", async ({
@@ -1668,11 +1651,11 @@ test("Founder sets one up from a card its person runs, in the dock", async ({
   await expect(unattended).toContainText("When every Monday at 09:00");
   await card.getByRole("button", { name: "Create and turn on" }).click();
   await expect(card.getByText("Ran", { exact: true })).toBeVisible();
-  // The overview reads it again.
+  // The sidebar's list reads it again.
   await expect(
-    page.getByRole("grid", { name: "Agents" }).getByRole("row", {
-      name: /Weekly summary/,
-    }),
+    page
+      .getByRole("navigation", { name: "Agents" })
+      .getByRole("link", { name: /Weekly summary/ }),
   ).toBeVisible();
   await dock.getByRole("link", { name: /\/agents\/aut_/ }).click();
   await expect(live(page)).toBeChecked();
