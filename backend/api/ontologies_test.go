@@ -2116,7 +2116,8 @@ func TestFoundryLoadRPCs(t *testing.T) {
 	// moves the job with the load. The same click sent again still names the
 	// version it was sent for, and gets its load: a job at a version that
 	// differs from it only in its subgraphs is the same create. Any other
-	// version is another's, as before.
+	// version is another's, as before, also when the create raced the
+	// token's commit (replayedFoundryLoad).
 	t.Run("returns the load of a create replayed after its job moved to a split", func(t *testing.T) {
 		for _, raced := range []bool{false, true} {
 			s, store, _ := foundryService(t)
@@ -2144,16 +2145,11 @@ func TestFoundryLoadRPCs(t *testing.T) {
 			if raced {
 				s.deps.DB = &lateLoadTokenStore{foundryStore: store, misses: 1}
 			}
+			// Raced or not, the token's job is at another version than this
+			// click names: the replay refuses it, as any other version.
 			_, err = load(s, "v-edit", "load-1")
-			if raced {
-				// The create conflicted with a live job that is not this click's.
-				if status.Code(err) != codes.FailedPrecondition {
-					t.Fatalf("raced: the token for an edit: %v", err)
-				}
-				continue
-			}
 			if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "client_token was already used for another version" {
-				t.Fatalf("the token for an edit: %v", err)
+				t.Fatalf("raced %v: the token for an edit: %v", raced, err)
 			}
 		}
 	})
