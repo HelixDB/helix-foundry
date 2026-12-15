@@ -225,7 +225,8 @@ describe("role changes and removal", () => {
     body(await call("GET", A, "usr_ada")).members.find(
       (m: any) => m.user.id === userId,
     )?.role;
-  const admin = () => Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
+  const admin = () =>
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
 
   it("changes a role and answers the member", async () => {
     const r = await patch("usr_ada", "usr_alan", "WORKSPACE_ROLE_ADMIN");
@@ -245,18 +246,18 @@ describe("role changes and removal", () => {
     expect(
       (await patch("usr_ada", "usr_alan", "WORKSPACE_ROLE_UNSPECIFIED")).status,
     ).toBe(400);
-    expect((await patch("usr_ada", "usr_alan", "WORKSPACE_ROLE_X")).status).toBe(
-      400,
-    );
+    expect(
+      (await patch("usr_ada", "usr_alan", "WORKSPACE_ROLE_X")).status,
+    ).toBe(400);
     const member = await patch("usr_alan", "usr_eve", "WORKSPACE_ROLE_ADMIN");
     expect(member.status).toBe(403);
     expect(body(member).message).toBe(
       "permission workspace.members.manage required",
     );
     expect((await remove("usr_alan", "usr_eve")).status).toBe(403);
-    expect((await patch("usr_ada", "usr_nobody", "WORKSPACE_ROLE_ADMIN")).status).toBe(
-      404,
-    );
+    expect(
+      (await patch("usr_ada", "usr_nobody", "WORKSPACE_ROLE_ADMIN")).status,
+    ).toBe(404);
     // Owners and admins carry no custom project access.
     expect(
       (
@@ -274,17 +275,17 @@ describe("role changes and removal", () => {
     expect(body(own).message).toBe(
       "workspace ownership management permission required",
     );
-    expect((await patch("usr_alan", "usr_ada", "WORKSPACE_ROLE_ADMIN")).status).toBe(
-      403,
-    );
+    expect(
+      (await patch("usr_alan", "usr_ada", "WORKSPACE_ROLE_ADMIN")).status,
+    ).toBe(403);
     expect((await remove("usr_alan", "usr_ada")).status).toBe(403);
     // Admins move members and admins, themselves included.
-    expect((await patch("usr_alan", "usr_eve", "WORKSPACE_ROLE_ADMIN")).status).toBe(
-      200,
-    );
-    expect((await patch("usr_alan", "usr_alan", "WORKSPACE_ROLE_MEMBER")).status).toBe(
-      200,
-    );
+    expect(
+      (await patch("usr_alan", "usr_eve", "WORKSPACE_ROLE_ADMIN")).status,
+    ).toBe(200);
+    expect(
+      (await patch("usr_alan", "usr_alan", "WORKSPACE_ROLE_MEMBER")).status,
+    ).toBe(200);
     expect(await roleOf("usr_alan")).toBe("WORKSPACE_ROLE_MEMBER");
   });
 
@@ -297,12 +298,12 @@ describe("role changes and removal", () => {
     expect(leave.status).toBe(400);
     expect(body(leave).message).toBe("cannot remove the last workspace owner");
     // With a second owner, the first may step down or leave.
-    expect((await patch("usr_ada", "usr_alan", "WORKSPACE_ROLE_OWNER")).status).toBe(
-      200,
-    );
-    expect((await patch("usr_ada", "usr_ada", "WORKSPACE_ROLE_ADMIN")).status).toBe(
-      200,
-    );
+    expect(
+      (await patch("usr_ada", "usr_alan", "WORKSPACE_ROLE_OWNER")).status,
+    ).toBe(200);
+    expect(
+      (await patch("usr_ada", "usr_ada", "WORKSPACE_ROLE_ADMIN")).status,
+    ).toBe(200);
     expect((await remove("usr_alan", "usr_ada")).status).toBe(200);
     expect(await call("GET", A, "usr_ada")).toMatchObject({ status: 403 });
   });
@@ -318,16 +319,16 @@ describe("role changes and removal", () => {
 
   it("adds a user not in the workspace, as the backend's upsert does", async () => {
     db.users.set("usr_kay", { ...user("usr_alan"), id: "usr_kay" });
-    expect((await patch("usr_ada", "usr_kay", "WORKSPACE_ROLE_MEMBER")).status).toBe(
-      200,
-    );
+    expect(
+      (await patch("usr_ada", "usr_kay", "WORKSPACE_ROLE_MEMBER")).status,
+    ).toBe(200);
     expect(await roleOf("usr_kay")).toBe("WORKSPACE_ROLE_MEMBER");
     admin();
     // Making them an owner is an ownership change.
     db.users.set("usr_lee", { ...user("usr_alan"), id: "usr_lee" });
-    expect((await patch("usr_alan", "usr_lee", "WORKSPACE_ROLE_OWNER")).status).toBe(
-      403,
-    );
+    expect(
+      (await patch("usr_alan", "usr_lee", "WORKSPACE_ROLE_OWNER")).status,
+    ).toBe(403);
   });
 
   it("leaves Acme's directory people to Okta once it is synced", async () => {
@@ -337,7 +338,11 @@ describe("role changes and removal", () => {
     Object.assign(config, { directoryTeams: true });
     const members = body(await call("GET", A, "usr_ada")).members;
     expect(
-      members.map((m: any) => [m.user.id, m.directoryProvider, m.directoryRole]),
+      members.map((m: any) => [
+        m.user.id,
+        m.directoryProvider,
+        m.directoryRole,
+      ]),
     ).toEqual([
       ["usr_ada", "Okta", false],
       ["usr_alan", "Okta", false],
@@ -349,9 +354,9 @@ describe("role changes and removal", () => {
       "Eve Adler is managed by Okta; unassign them from Helix there",
     );
     // Roles from groups: the role stays, an owner's aside.
-    expect((await patch("usr_ada", "usr_eve", "WORKSPACE_ROLE_ADMIN")).status).toBe(
-      200,
-    );
+    expect(
+      (await patch("usr_ada", "usr_eve", "WORKSPACE_ROLE_ADMIN")).status,
+    ).toBe(200);
     Object.assign(config, { directoryRoles: true });
     const roles = await patch("usr_ada", "usr_eve", "WORKSPACE_ROLE_MEMBER");
     expect(roles.status).toBe(400);
@@ -368,7 +373,11 @@ describe("role changes and removal", () => {
 
 describe("pending invitations", () => {
   const I = "/v1/workspaces/ws_acme/invitations";
-  const invite = (email: string, role = "WORKSPACE_ROLE_MEMBER", as = "usr_ada") =>
+  const invite = (
+    email: string,
+    role = "WORKSPACE_ROLE_MEMBER",
+    as = "usr_ada",
+  ) =>
     call("POST", "/v1/workspaces/ws_acme/members:invite", as, { email, role });
   const list = async (as = "usr_ada", q = "") =>
     body(await call("GET", `${I}${q}`, as));
@@ -404,7 +413,9 @@ describe("pending invitations", () => {
       "p3@example.com",
     ]);
     expect(rest.nextPageToken).toBe("");
-    expect((await call("GET", `${I}?page.token=x`, "usr_ada")).status).toBe(400);
+    expect((await call("GET", `${I}?page.token=x`, "usr_ada")).status).toBe(
+      400,
+    );
   });
 
   it("resends a pending invitation", async () => {
@@ -412,10 +423,13 @@ describe("pending invitations", () => {
     const id = await idOf("grace@example.com");
     const r = await call("POST", `${I}/${id}:resend`, "usr_ada", {});
     expect(r.status).toBe(200);
-    expect(body(r).invitation).toMatchObject({ id, email: "grace@example.com" });
-    expect((await call("POST", `${I}/inv_nope:resend`, "usr_ada", {})).status).toBe(
-      404,
-    );
+    expect(body(r).invitation).toMatchObject({
+      id,
+      email: "grace@example.com",
+    });
+    expect(
+      (await call("POST", `${I}/inv_nope:resend`, "usr_ada", {})).status,
+    ).toBe(404);
   });
 
   it("revokes once, and again as a retry", async () => {
@@ -467,9 +481,9 @@ describe("pending invitations", () => {
       ["POST", `${I}/${kay}:resend`],
     ] as const)
       expect((await call(method, path, "usr_alan", {})).status).toBe(403);
-    expect((await call("POST", `${I}/${lee}:resend`, "usr_alan", {})).status).toBe(
-      200,
-    );
+    expect(
+      (await call("POST", `${I}/${lee}:resend`, "usr_alan", {})).status,
+    ).toBe(200);
     expect((await call("DELETE", `${I}/${lee}`, "usr_alan")).status).toBe(200);
     expect((await call("DELETE", `${I}/${kay}`, "usr_ada")).status).toBe(200);
   });

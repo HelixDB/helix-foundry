@@ -2,7 +2,7 @@
 import "./workspace.css";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { SELF_HOSTED, TEAM } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type { Workspace } from "../../../shared/wfe";
 import { api } from "../../api";
 import {

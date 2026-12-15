@@ -6,14 +6,7 @@ import type {
   UpdateMemberRoleRequest,
   WorkspaceRole,
 } from "../../src/shared/wfe";
-import {
-  fail,
-  id,
-  now,
-  ok,
-  type MockReply,
-  type Principal,
-} from "../http";
+import { fail, id, now, ok, type MockReply, type Principal } from "../http";
 import { escape, page, send } from "../pages";
 import {
   LOCAL_TOKEN,
@@ -149,7 +142,9 @@ function signIn(email: string, name: string): MockUser | string {
   let user = [...db.users.values()].find((u) => u.email === lower);
   const invited = invitations.find(
     (i) =>
-      i.workspaceId === workspace() && i.email === lower && i.state === "pending",
+      i.workspaceId === workspace() &&
+      i.email === lower &&
+      i.state === "pending",
   );
   if (user && state.removed.has(user.id) && !invited && !isOwnerEmail(lower))
     return "You were removed from this Foundry. Ask an owner or admin to add you again.";

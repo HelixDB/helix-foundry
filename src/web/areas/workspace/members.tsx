@@ -449,7 +449,10 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
   const target = `${ws(id)}/invitations/${encodeURIComponent(invitation.id)}`;
   // Only an owner resends or revokes an invitation that gives owner.
   const mayAct = role !== "owner" || mine === "owner";
-  const run = async (kind: "resend" | "revoke", call: () => Promise<string>) => {
+  const run = async (
+    kind: "resend" | "revoke",
+    call: () => Promise<string>,
+  ) => {
     setPending(kind);
     try {
       const done = await call();

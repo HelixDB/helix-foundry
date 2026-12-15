@@ -63,7 +63,7 @@ import { loadPropDecisions, servableLoad } from "./loads";
 import { ontologyById, workspaceOntologies } from "./ontologies";
 import { sourceId } from "./ontology-agent";
 import { ontologyVersion, versionInputs, versionScope } from "./ontology";
-import { manages, queryReads, rawAccess } from "./workspaces";
+import { manages, memberDirectory, queryReads, rawAccess } from "./workspaces";
 
 // Foundry's source grants (backend/access, backend/api/access*.go) and the
 // WFE's agents' keys (service credentials), with the backend's rules and
@@ -404,7 +404,7 @@ function directoryOf(ws: string): WorkspaceDirectory {
  * synced: everyone its groups hold. Their roles come from those groups with
  * `{"directoryRoles": true}` (owners keep theirs).
  */
-export function directoryOfMember(
+function directoryOfMember(
   m: Membership,
 ): { provider: string; roles: boolean } | undefined {
   syncDirectoryIfAsked();
@@ -414,6 +414,8 @@ export function directoryOfMember(
     ? { provider: "Okta", roles: !!knobs.directoryRoles }
     : undefined;
 }
+
+memberDirectory.of = directoryOfMember;
 
 const notEntitled = () =>
   fail(

@@ -54,9 +54,9 @@ describe("memberActions", () => {
 
   it("lets people change and remove themselves hosted, never in a team install", () => {
     for (const mine of ["owner", "admin"] as const) {
-      expect(
-        memberActions(mine, person(mine, { self: true }), hosted),
-      ).toEqual({ kind: "manage", roles: givableRoles(mine), remove: true });
+      expect(memberActions(mine, person(mine, { self: true }), hosted)).toEqual(
+        { kind: "manage", roles: givableRoles(mine), remove: true },
+      );
       expect(memberActions(mine, person(mine, { self: true }), team)).toEqual({
         kind: "none",
       });
@@ -68,14 +68,14 @@ describe("memberActions", () => {
 
   it("keeps the last owner", () => {
     const only = { ...hosted, owners: 1 };
-    expect(memberActions("owner", person("owner", { self: true }), only)).toEqual(
-      {
-        kind: "manage",
-        roles: [],
-        remove: false,
-        why: "You’re the only owner: make someone else an owner first.",
-      },
-    );
+    expect(
+      memberActions("owner", person("owner", { self: true }), only),
+    ).toEqual({
+      kind: "manage",
+      roles: [],
+      remove: false,
+      why: "You’re the only owner: make someone else an owner first.",
+    });
     // Not knowing how many there are, the page leaves it to the API.
     expect(
       memberActions("owner", person("owner", { self: true }), {

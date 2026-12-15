@@ -25,7 +25,6 @@ import {
   onReset,
   type Membership,
 } from "../state";
-import { directoryOfMember } from "./access";
 import {
   teamInvitations,
   teamInvite,
@@ -183,10 +182,19 @@ export function setRole(m: Membership, role: WorkspaceRole) {
   return db.memberships[i]!;
 }
 
+/**
+ * The directory managing a member, if any: ./access.ts, which holds Acme's
+ * directory, sets it. (Importing it here would run its module, and its
+ * reset, before billing's, which seeds the plan Data's reset needs.)
+ */
+export const memberDirectory: {
+  of: (m: Membership) => { provider: string; roles: boolean } | undefined;
+} = { of: () => undefined };
+
 /** A member as the WFE (or a team install's directory) answers one. */
 export function member(m: Membership): WorkspaceMember {
   const user = db.users.get(m.userId)!,
-    directory = TEAM_MODE ? undefined : directoryOfMember(m);
+    directory = TEAM_MODE ? undefined : memberDirectory.of(m);
   return {
     // A team install names a member by their user id.
     id: TEAM_MODE ? m.userId : m.id,
@@ -488,7 +496,7 @@ function memberRoutes(): MockRoute[] {
         const existing = db.memberships.find(
           (x) => x.workspaceId === caller.workspaceId && x.userId === target.id,
         );
-        const directory = existing && directoryOfMember(existing);
+        const directory = existing && memberDirectory.of(existing);
         if (
           existing &&
           existing.role !== req.role &&
@@ -508,7 +516,11 @@ function memberRoutes(): MockRoute[] {
             (existing.role === OWNER || req.role === OWNER)
           : req.role === OWNER;
         if (changesOwnership && caller.role !== OWNER) return ownership();
-        if (existing?.role === OWNER && req.role !== OWNER && owners(caller) <= 1)
+        if (
+          existing?.role === OWNER &&
+          req.role !== OWNER &&
+          owners(caller) <= 1
+        )
           return fail(
             "FAILED_PRECONDITION",
             "cannot demote the last workspace owner",
@@ -541,7 +553,7 @@ function memberRoutes(): MockRoute[] {
             x.workspaceId === caller.workspaceId && x.userId === params.userId,
         );
         if (!target) return fail("NOT_FOUND", "membership not found");
-        const directory = directoryOfMember(target);
+        const directory = memberDirectory.of(target);
         if (directory) {
           const u = db.users.get(target.userId);
           return fail(
@@ -587,8 +599,7 @@ function memberRoutes(): MockRoute[] {
             .slice(start, start + size)
             .filter((i) => stateOf(i) === "pending")
             .map(invitationOf),
-          nextPageToken:
-            start + size < all.length ? String(start + size) : "",
+          nextPageToken: start + size < all.length ? String(start + size) : "",
         } satisfies ListWorkspaceInvitationsResponse);
       },
     },
@@ -604,7 +615,7 @@ function memberRoutes(): MockRoute[] {
             : teamRevoke(caller, params.invitationId!);
         }
         const found = invitationFor(params, user.id);
-        if (isReply(found)) return found;
+        if ("status" in found) return found;
         const { caller, invitation } = found,
           state = stateOf(invitation);
         // Revoking a revoked one again succeeds, so a retry is safe.
@@ -625,7 +636,7 @@ function memberRoutes(): MockRoute[] {
         // A team or local install sends no email.
         if (LOCAL_TOKEN) return fail("NOT_FOUND", "Not Found");
         const found = invitationFor(params, user.id);
-        if (isReply(found)) return found;
+        if ("status" in found) return found;
         const { caller, invitation } = found,
           state = stateOf(invitation);
         if (state !== "pending")

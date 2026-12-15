@@ -251,9 +251,9 @@ test("a member sees members and the plan read-only", async ({ page }) => {
   await expect(page.getByRole("combobox", { name: /^Role of / })).toHaveCount(
     0,
   );
-  await expect(page.getByRole("button", { name: /^(Remove|Leave) / })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole("button", { name: /^(Remove|Leave) / }),
+  ).toHaveCount(0);
   await expect(page.getByText("Pending invitations")).toHaveCount(0);
   await page
     .getByRole("navigation", { name: "Settings pages" })
@@ -620,9 +620,7 @@ test("an owner changes roles, removes people, and resends and revokes invitation
   await expect(
     page.getByRole("combobox", { name: "Role of Ada Lovelace" }),
   ).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Leave Acme" })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole("button", { name: "Leave Acme" })).toHaveCount(0);
 
   // Invite, then resend and revoke.
   await expect(
@@ -784,6 +782,7 @@ test("forwards only the member routes it lists, with CSRF", async ({
   expect(members.status()).toBe(405);
   expect(members.headers()["allow"]).toBe("GET");
   const reached = (await mock.stats()).requests.join("\n");
-  expect(reached).not.toMatch(/DELETE|POST \/v1\/workspaces\/ws_acme\/members /);
+  expect(reached).not.toMatch(
+    /DELETE|POST \/v1\/workspaces\/ws_acme\/members /,
+  );
 });
-

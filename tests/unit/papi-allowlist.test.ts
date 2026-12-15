@@ -69,7 +69,11 @@ describe("papi allowlist", () => {
   it("reaches members and invitations only as Settings › Members does", () => {
     expect(
       papiRoutes
-        .filter((r) => /\/(members|invitations)(\/|:|$)/.test(r.path))
+        .filter((r) =>
+          /^\/v1\/workspaces\/\{workspaceId\}\/(members|invitations)(\/|:|$)/.test(
+            r.path,
+          ),
+        )
         .map((r) => `${r.method} ${r.path}`)
         .sort(),
     ).toEqual([
@@ -150,8 +154,9 @@ describe("a team build's people routes", () => {
   it("are the install directory's too", () => {
     const people = papiRoutes.filter(
       (r) =>
-        /\/(members|invitations)(\/|:|$)/.test(r.path) &&
-        !r.path.endsWith(":resend"),
+        /^\/v1\/workspaces\/\{workspaceId\}\/(members|invitations)(\/|:|$)/.test(
+          r.path,
+        ) && !r.path.endsWith(":resend"),
     );
     expect(people).toHaveLength(6);
     for (const r of people)
