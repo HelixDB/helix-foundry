@@ -33,7 +33,7 @@ import {
   AREAS,
   AREA_LABELS,
   ACTOR_KIND_LABELS,
-  MAX_QUERY,
+  MAX_QUERY_ACTORS,
   RESOURCE_LABELS,
   RESOURCE_TYPES,
   SOURCES,
@@ -44,6 +44,7 @@ import {
   actorOptions,
   auditKey,
   changedText,
+  clipQuery,
   exportFileName,
   fieldLabel,
   filtering,
@@ -167,11 +168,14 @@ function AuditLog() {
     // `update` is a new function each render; the text and filters decide.
   }, [text, filters]);
 
-  const ids = useMemo(
+  const matched = useMemo(
       () => queryActorIds(filters.q, names),
       [filters.q, names],
     ),
-    query = useMemo(() => listQuery(filters, ids), [filters, ids]);
+    query = useMemo(
+      () => listQuery(filters, matched.ids),
+      [filters, matched.ids],
+    );
   const list = useInfiniteQuery(auditQuery(id, query));
   const pages = list.data?.pages || [],
     events = pages.flatMap((p) => p.events || []),
@@ -287,7 +291,14 @@ function AuditLog() {
       </Button>
     ));
   const actor = filters.actor,
-    resource = filters.resource;
+    resource = filters.resource,
+    // The one resource the filter keeps, as its chip names it.
+    onlyResource =
+      resource?.id &&
+      `${RESOURCE_LABELS[resource.type].toLowerCase()} ${
+        events.find((e) => e.resource?.id === resource.id)?.resource?.name ||
+        resource.id
+      }`;
 
   return (
     <>
@@ -302,7 +313,7 @@ function AuditLog() {
         className="wk-audit-filters"
         search={{
           value: text,
-          onChange: (v) => setText(v.slice(0, MAX_QUERY)),
+          onChange: (v) => setText(clipQuery(v)),
           placeholder: "Search names, ids and actions",
           label: "Search the audit log",
         }}
@@ -430,16 +441,23 @@ function AuditLog() {
             size="sm"
             variant="ghost"
             iconRight={X}
+            aria-label={`Remove filter: only ${onlyResource}`}
+            title="Remove this filter"
             onClick={() =>
               update({ ...filters, resource: { type: resource.type } })
             }
           >
-            Only {RESOURCE_LABELS[resource.type].toLowerCase()}{" "}
-            {events.find((e) => e.resource?.id === resource.id)?.resource
-              ?.name || resource.id}
+            Only {onlyResource}
           </Button>
         )}
       </FilterBar>
+      {matched.more && (
+        <p className="wk-note" role="status">
+          More than {MAX_QUERY_ACTORS} people, keys and automations match this
+          search: it covers the first {MAX_QUERY_ACTORS}. Narrow it, or choose
+          one in Actor.
+        </p>
+      )}
       <Panel
         title="Audit log"
         subtitle={`Who changed what in ${name}, newest first.`}
@@ -498,7 +516,7 @@ function AuditLog() {
         <ExportDialog
           format={exporting}
           filters={filters}
-          ids={ids}
+          ids={matched.ids}
           names={names}
           onClose={(refused) => {
             setExporting(undefined);
@@ -510,8 +528,9 @@ function AuditLog() {
   );
 }
 
-// An id in the event's dialog, with a button that copies it.
-function CopyableId({ value }: { value: string }) {
+// An id in the event's dialog, with a button that copies it, named by what
+// it copies ("Copy event ID").
+function CopyableId({ value, name }: { value: string; name: string }) {
   const { notify } = useWorkspace();
   return (
     <span className="wk-audit-id">
@@ -519,7 +538,7 @@ function CopyableId({ value }: { value: string }) {
       <IconButton
         size="sm"
         icon={Copy}
-        label="Copy"
+        label={`Copy ${name}`}
         onClick={() =>
           void navigator.clipboard
             .writeText(value)
@@ -598,7 +617,12 @@ function EventDialog({
             { label: "Actor", value: who.name, hint: who.detail },
             {
               label: `${ACTOR_KIND_LABELS[kind]} ID`,
-              value: e.actor?.id && <CopyableId value={e.actor.id} />,
+              value: e.actor?.id && (
+                <CopyableId
+                  value={e.actor.id}
+                  name={`${ACTOR_KIND_LABELS[kind].toLowerCase()} ID`}
+                />
+              ),
             },
             {
               label: "Source",
@@ -640,13 +664,20 @@ function EventDialog({
             },
             {
               label: "Resource ID",
-              value: e.resource?.id && <CopyableId value={e.resource.id} />,
+              value: e.resource?.id && (
+                <CopyableId value={e.resource.id} name="resource ID" />
+              ),
             },
             ...(e.resource?.ontologyId
               ? [
                   {
                     label: "Ontology ID",
-                    value: <CopyableId value={e.resource.ontologyId} />,
+                    value: (
+                      <CopyableId
+                        value={e.resource.ontologyId}
+                        name="ontology ID"
+                      />
+                    ),
                   },
                 ]
               : []),
@@ -654,7 +685,10 @@ function EventDialog({
               label: "Area",
               value: AREA_LABELS[e.area || "FOUNDRY_AUDIT_AREA_UNSPECIFIED"],
             },
-            { label: "Event ID", value: <CopyableId value={e.id} /> },
+            {
+              label: "Event ID",
+              value: <CopyableId value={e.id} name="event ID" />,
+            },
             ...Object.entries(e.fields || {}).map(([k, v]) => ({
               label: fieldLabel(k),
               value: v,
@@ -676,9 +710,12 @@ function EventDialog({
                 : `${plural(e.ids.length, "ID")}:`}
             </p>
             <ul>
-              {e.ids.map((one) => (
+              {e.ids.map((one, i, all) => (
                 <li key={one}>
-                  <CopyableId value={one} />
+                  <CopyableId
+                    value={one}
+                    name={`ID ${i + 1} of ${all.length}`}
+                  />
                 </li>
               ))}
             </ul>

@@ -17,9 +17,24 @@ import type {
 import { calendarDate } from "../../kit/util";
 import { paths } from "../../paths";
 
-/** Free text is sent from this many characters, and cut at MAX_QUERY. */
+/**
+ * Free text is sent from this many characters, and cut at MAX_QUERY:
+ * characters as the WFE counts them, code points, so an emoji is one.
+ */
 export const MIN_QUERY = 2;
 export const MAX_QUERY = 100;
+
+/**
+ * `text` cut at MAX_QUERY characters, never splitting one.
+ *
+ * @example
+ * clipQuery("\u{1F525}".repeat(120)).length; // 200: 100 characters of two UTF-16 units
+ */
+export const clipQuery = (text: string) =>
+  [...text].slice(0, MAX_QUERY).join("");
+
+/** Whether `text`, trimmed, is long enough to search. */
+const searchable = (text: string) => [...text.trim()].length >= MIN_QUERY;
 /** The most actor ids a search names (the WFE's cap). */
 export const MAX_QUERY_ACTORS = 50;
 /** A page of the log, and of an export (the WFE's caps). */
@@ -729,7 +744,7 @@ export function readFilters(params: URLSearchParams): AuditFilters {
     from = params.get("from") || "",
     to = params.get("to") || "";
   return {
-    q: (params.get("q") || "").slice(0, MAX_QUERY),
+    q: clipQuery(params.get("q") || ""),
     ...(area && { area }),
     ...(action && { action }),
     ...(kind && actorId && { actor: { kind, id: actorId } }),
@@ -804,7 +819,7 @@ export function listQuery(
   f: AuditFilters,
   actorIds: readonly string[],
 ): ListFoundryAuditEventsQuery {
-  const q = f.q.trim().slice(0, MAX_QUERY),
+  const q = clipQuery(f.q.trim()),
     { from, to } = span(f),
     start = from && dayStart(from),
     end = to && dayStart(to, 1),
@@ -820,7 +835,7 @@ export function listQuery(
     }),
     ...(start && { startTime: start.toISOString() }),
     ...(end && { endTime: end.toISOString() }),
-    ...(q.length >= MIN_QUERY && {
+    ...(searchable(q) && {
       query: q,
       ...(ids.length && { queryActorIds: ids }),
     }),
@@ -928,25 +943,37 @@ export function actorDisplay(
 
 /**
  * The actors whose names (or members' emails) contain the text, ignoring
- * case, at most MAX_QUERY_ACTORS: what search sends as queryActorIds, as
- * Foundry can't match names it doesn't keep. None under MIN_QUERY.
+ * case: what search sends as queryActorIds, as Foundry can't match names it
+ * doesn't keep. System workers come first, by the words the grid shows them
+ * with ("System · Founder helpers"), so people can't crowd them out. At most
+ * MAX_QUERY_ACTORS are sent (the WFE's cap): `more` says others matched,
+ * whose changes the search leaves out. None under MIN_QUERY.
  *
  * @example
- * queryActorIds("ada", { ...NO_NAMES, people: new Map([["u_1", { name: "Ada Lovelace" }]]) }); // ["u_1"]
+ * queryActorIds("ada", { ...NO_NAMES, people: new Map([["u_1", { name: "Ada Lovelace" }]]) });
+ * // { ids: ["u_1"], more: false }
  */
-export function queryActorIds(text: string, names: AuditNames): string[] {
+export function queryActorIds(
+  text: string,
+  names: AuditNames,
+): { ids: string[]; more: boolean } {
+  if (!searchable(text)) return { ids: [], more: false };
   const q = text.trim().toLowerCase();
-  if (q.length < MIN_QUERY) return [];
   const has = (s: string | undefined) => !!s && s.toLowerCase().includes(q);
-  return [
+  const all = [
     ...new Set([
+      ...WORKERS.filter((w) => has(`System · ${WORKER_LABELS[w]}`)),
       ...[...names.people]
         .filter(([, p]) => has(p.name) || has(p.email))
         .map(([id]) => id),
       ...[...names.keys].filter(([, n]) => has(n)).map(([id]) => id),
       ...[...names.automations].filter(([, n]) => has(n)).map(([id]) => id),
     ]),
-  ].slice(0, MAX_QUERY_ACTORS);
+  ];
+  return {
+    ids: all.slice(0, MAX_QUERY_ACTORS),
+    more: all.length > MAX_QUERY_ACTORS,
+  };
 }
 
 // ---------------------------------------------------------------- Options

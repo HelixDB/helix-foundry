@@ -119,6 +119,18 @@ describe("filters in the URL", () => {
     expect(
       M.readFilters(new URLSearchParams("q=" + "x".repeat(150))).q,
     ).toHaveLength(M.MAX_QUERY);
+    // Cut by characters, never inside one.
+    const fire = M.readFilters(new URLSearchParams("q=" + "🔥".repeat(150))).q;
+    expect([...fire]).toHaveLength(M.MAX_QUERY);
+    expect(fire).toBe("🔥".repeat(M.MAX_QUERY));
+  });
+
+  it("clip text by characters", () => {
+    expect(M.clipQuery("x".repeat(150))).toBe("x".repeat(M.MAX_QUERY));
+    expect(M.clipQuery("a" + "🔥".repeat(120))).toBe(
+      "a" + "🔥".repeat(M.MAX_QUERY - 1),
+    );
+    expect(M.clipQuery("short")).toBe("short");
   });
 
   it("say whether any is set", () => {
@@ -193,6 +205,9 @@ describe("the request", () => {
     const many = Array.from({ length: 60 }, (_, i) => "u_" + i);
     expect(M.listQuery({ q: "ab" }, many).queryActorIds).toHaveLength(50);
     expect(M.listQuery({ q: "ab" }, [])).toEqual({ query: "ab" });
+    // Characters as the WFE counts them: one emoji is one, not two.
+    expect(M.listQuery({ q: "🔥" }, [])).toEqual({});
+    expect(M.listQuery({ q: "🔥🔥" }, [])).toEqual({ query: "🔥🔥" });
     expect(
       M.listQuery(
         { q: "", resource: { type: "FOUNDRY_AUDIT_RESOURCE_TYPE_LOAD" } },
@@ -294,18 +309,40 @@ describe("actors", () => {
   });
 
   it("match text to the actors' names and emails", () => {
-    expect(M.queryActorIds("a", names)).toEqual([]);
-    expect(M.queryActorIds("ADA", names)).toEqual(["u_ada"]);
-    expect(M.queryActorIds("example.com", names)).toEqual(["u_ada", "u_alan"]);
-    expect(M.queryActorIds(" bot ", names)).toEqual(["sc_ci"]);
-    expect(M.queryActorIds("digest", names)).toEqual(["au_digest"]);
+    const ids = (text: string, n = names) => M.queryActorIds(text, n).ids;
+    expect(M.queryActorIds("a", names)).toEqual({ ids: [], more: false });
+    // One emoji is one character, as the WFE counts: still too short.
+    expect(ids("🔥")).toEqual([]);
+    expect(ids("ADA")).toEqual(["u_ada"]);
+    expect(ids("example.com")).toEqual(["u_ada", "u_alan"]);
+    expect(ids(" bot ")).toEqual(["sc_ci"]);
+    expect(ids("digest")).toEqual(["au_digest"]);
+    // System workers, by the words the grid shows them with.
+    expect(ids("Founder helpers")).toEqual(["agent_hosts"]);
+    expect(ids("system · sch")).toEqual(["scheduler"]);
     const crowd: M.AuditNames = {
       ...M.NO_NAMES,
       people: new Map(
         Array.from({ length: 70 }, (_, i) => [`u_${i}`, { name: `Sam ${i}` }]),
       ),
     };
-    expect(M.queryActorIds("sam", crowd)).toHaveLength(M.MAX_QUERY_ACTORS);
+    const sams = M.queryActorIds("sam", crowd);
+    expect(sams.ids).toHaveLength(M.MAX_QUERY_ACTORS);
+    expect(sams.more).toBe(true);
+    // Workers come first, so a crowd of people can't push them out.
+    const helpers: M.AuditNames = {
+      ...M.NO_NAMES,
+      people: new Map(
+        Array.from({ length: 60 }, (_, i) => [
+          `u_${i}`,
+          { name: `Founder helpers fan ${i}` },
+        ]),
+      ),
+    };
+    const crowded = M.queryActorIds("founder helpers", helpers);
+    expect(crowded.ids[0]).toBe("agent_hosts");
+    expect(crowded).toMatchObject({ more: true });
+    expect(M.queryActorIds("sam 1", crowd).more).toBe(false);
   });
 
   it("offer every actor, and the one chosen though the page doesn't know it", () => {

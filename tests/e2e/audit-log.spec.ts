@@ -160,13 +160,22 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
   await expect(dialog).toContainText("Ada Lovelace");
   await expect(dialog).toContainText("conn_acme_legacy_crm");
   await expect(dialog).toContainText("Connectors");
+  // Each copy button says which id it copies.
+  await expect(
+    dialog.getByRole("button", { name: "Copy event ID" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Copy resource ID" }),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "Only this resource" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL(
     /[?&]resource=connector%3Aconn_acme_legacy_crm(&|$)/,
   );
   await expect(
-    page.getByRole("button", { name: "Only connection Legacy CRM" }),
+    page.getByRole("button", {
+      name: "Remove filter: only connection Legacy CRM",
+    }),
   ).toBeVisible();
 });
 
