@@ -352,7 +352,7 @@ const LINKABLE = new RegExp(
       // a backend before the rename, still name them so (inAppPath renames).
       `/(?:agents|workflows|automations)(?:/${SEG}(?:/runs/${SEG})?)?`,
       `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
-      "/settings(?:/(?:ai|members|access|billing|enrichment))?",
+      "/settings(?:/(?:ai|audit|members|access|billing|enrichment))?",
     ].join("|") +
     ")$",
 );

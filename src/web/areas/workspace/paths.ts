@@ -9,6 +9,7 @@ export type SettingsTab =
   | "threads"
   | "ai"
   | "answers"
+  | "audit"
   | "members"
   | "access"
   | "apps"

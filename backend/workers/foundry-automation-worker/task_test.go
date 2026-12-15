@@ -604,8 +604,8 @@ func TestARunWalksItsStepsAsItsOwner(t *testing.T) {
 	assert.Contains(t, string(synced.Result), `"id":"sync1"`, "what the action returned is kept")
 	assert.Equal(t, model.FoundryAutomationNodeRunning, f.status(run.ID, "ask"), "the Assistant's turn is queued")
 	require.Contains(t, f.db.yielded, run.ID, "the run waits for it, handed back")
-	owners := []ports.Actor{{Source: ports.SourceUser, UserID: owner, WorkspaceID: ws}, {Source: ports.SourceUser, UserID: owner, WorkspaceID: ws}}
-	assert.Equal(t, owners, f.host.actors, "it acts as its owner, each attempt")
+	step := ports.Actor{Source: ports.SourceUser, UserID: owner, WorkspaceID: ws, Via: ports.ViaAutomation, AutomationRunID: run.ID}
+	assert.Equal(t, []ports.Actor{step, step}, f.host.actors, "it acts as its owner, each attempt, its calls a step of the run")
 	require.Len(t, f.db.threads, 1)
 	assert.Equal(t, model.FoundryAgentThreadAutomation, f.db.threads[0].Kind)
 	assert.Equal(t, "Weekly invoices", f.db.threads[0].Title)

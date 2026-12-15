@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -60,11 +61,16 @@ FROM foundry_access_grants WHERE workspace_id=?`
 // not. A workspace or People enrichment target names none. Grants kept keep their id and creation. Giving a member or a
 // team any restricts that member or the team's members in the same
 // transaction, and taking them away leaves them restricted: taking access
-// away never gives anyone more.
+// away never gives anyone more. The call's audit event is staged in the
+// same transaction.
 func (s *mysqlDB) SetFoundryAccessGrants(ctx context.Context, workspaceID string, principal access.Principal, targets []access.Target,
 	byUserID *string) error {
 	return s.inTx(ctx, func(tx *mysqlDB) error {
 		if err := tx.workspaces.Lock(ctx, tx.db, workspaceID); err != nil {
+			return err
+		}
+		// Staged first: every statement below commits or rolls back with it.
+		if err := tx.stageAudit(ctx, audit.Ref{}); err != nil {
 			return err
 		}
 		var connectors, sets []string

@@ -13,6 +13,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/automation"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -56,7 +57,9 @@ func TestAnAutomationRunsWhatItsOwnerApproved(t *testing.T) {
 	assert.Equal(t, new(turn.Principal.Access().ID), action.DecidedBy, "decided by its owner's approval")
 	assert.Equal(t, []string{"started", "tool_call", "action_card", "action_result", "tool_result", "tool_call", "automation_report", "tool_result", "text", "finished"},
 		h.db.eventTypes(), "the card, then how it ran")
-	assert.Equal(t, 2, len(h.host.actors), "a session for the turn, and one as its owner for the action")
+	step := ports.Actor{Source: ports.SourceUser, UserID: user, WorkspaceID: ws, Via: ports.ViaAutomation, AutomationRunID: "run1"}
+	assert.Equal(t, []ports.Actor{step, step}, h.host.actors,
+		"a session for the turn, and one as its owner for the action, each a step of the run")
 
 	system := h.model.requests[0].System
 	assert.Contains(t, system, `a step of "Nightly load", one of the person's agents`)

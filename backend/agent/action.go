@@ -17,8 +17,10 @@ import (
 // sealed confirmation opened (keys) and consumed once. It says how it ended:
 // succeeded with its result, failed, or unknown when its answer was lost
 // after the confirmation was spent, never to run again. Both a person's click
-// (the API) and an automation's approved step (actionSink) run actions so.
-func RunAction(ctx context.Context, sessions integration.SessionHost, keys *secretbox.Keyring, a *model.FoundryAgentAction) model.FoundryAgentActionEnd {
+// (the API) and an automation's approved step (actionSink) run actions so;
+// via is how its calls are attributed (CallerVia, TurnVia).
+func RunAction(ctx context.Context, sessions integration.SessionHost, keys *secretbox.Keyring, a *model.FoundryAgentAction,
+	via Via) model.FoundryAgentActionEnd {
 	failed := func(why string) model.FoundryAgentActionEnd {
 		return model.FoundryAgentActionEnd{Status: model.FoundryAgentActionFailed, Error: why}
 	}
@@ -37,7 +39,7 @@ func RunAction(ctx context.Context, sessions integration.SessionHost, keys *secr
 	if err := decoder.Decode(&payload); err != nil {
 		return failed("the action's payload can't be read")
 	}
-	session, err := sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: a.WorkspaceID},
+	session, err := sessions.Session(ctx, via.Attribute(ports.Actor{Source: ports.SourceUser, UserID: person.UserID, WorkspaceID: a.WorkspaceID}),
 		integration.ConfirmByCaller{})
 	if err != nil {
 		return failed("your access to this workspace couldn't be read; nothing ran, so you can ask again")

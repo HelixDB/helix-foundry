@@ -172,6 +172,8 @@ const (
 	FoundryService_CancelFoundryAutomationRun_FullMethodName            = "/helix.foundry.v1.FoundryService/CancelFoundryAutomationRun"
 	FoundryService_ListFoundryAutomationSuggestions_FullMethodName      = "/helix.foundry.v1.FoundryService/ListFoundryAutomationSuggestions"
 	FoundryService_GetFoundryUsage_FullMethodName                       = "/helix.foundry.v1.FoundryService/GetFoundryUsage"
+	FoundryService_ListFoundryAuditEvents_FullMethodName                = "/helix.foundry.v1.FoundryService/ListFoundryAuditEvents"
+	FoundryService_ExportFoundryAuditEvents_FullMethodName              = "/helix.foundry.v1.FoundryService/ExportFoundryAuditEvents"
 	FoundryService_GetFoundryEnrichment_FullMethodName                  = "/helix.foundry.v1.FoundryService/GetFoundryEnrichment"
 	FoundryService_UpdateFoundryEnrichment_FullMethodName               = "/helix.foundry.v1.FoundryService/UpdateFoundryEnrichment"
 	FoundryService_GetFoundryAI_FullMethodName                          = "/helix.foundry.v1.FoundryService/GetFoundryAI"
@@ -534,6 +536,20 @@ type FoundryServiceClient interface {
 	// check. Spend on the workspace's own model key counts, as Helix's monthly
 	// caps count it. Any member may read it.
 	GetFoundryUsage(ctx context.Context, in *GetFoundryUsageRequest, opts ...grpc.CallOption) (*FoundryUsageResponse, error)
+	// Helix Foundry audit log: who changed what in the workspace, newest first
+	//
+	// One event per change made through Foundry's API (or a local install's
+	// directory), and per change a worker made on its own, filtered by the
+	// request. Owners and admins only. On Free, history starts 30 days ago
+	// (history_starts_at). A filtered page reads at most a window of the
+	// log: one that stops short says how far back it searched (scanned_to)
+	// and resumes from there with next_page_token.
+	ListFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error)
+	// The same filter, up to 1,000 a page, for a download: FAILED_PRECONDITION
+	// with reason FOUNDRY_PRO_REQUIRED on Free. Never later than a minute ago,
+	// so an event whose transaction commits late is in the next export
+	// rather than missing. Its first page is itself recorded.
+	ExportFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error)
 	// Helix Foundry People enrichment
 	GetFoundryEnrichment(ctx context.Context, in *GetFoundryEnrichmentRequest, opts ...grpc.CallOption) (*FoundryEnrichmentResponse, error)
 	UpdateFoundryEnrichment(ctx context.Context, in *UpdateFoundryEnrichmentRequest, opts ...grpc.CallOption) (*FoundryEnrichmentResponse, error)
@@ -2279,6 +2295,26 @@ func (c *foundryServiceClient) GetFoundryUsage(ctx context.Context, in *GetFound
 	return out, nil
 }
 
+func (c *foundryServiceClient) ListFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryAuditEventsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryAuditEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ExportFoundryAuditEvents(ctx context.Context, in *ListFoundryAuditEventsRequest, opts ...grpc.CallOption) (*ListFoundryAuditEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryAuditEventsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ExportFoundryAuditEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) GetFoundryEnrichment(ctx context.Context, in *GetFoundryEnrichmentRequest, opts ...grpc.CallOption) (*FoundryEnrichmentResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryEnrichmentResponse)
@@ -2972,6 +3008,20 @@ type FoundryServiceServer interface {
 	// check. Spend on the workspace's own model key counts, as Helix's monthly
 	// caps count it. Any member may read it.
 	GetFoundryUsage(context.Context, *GetFoundryUsageRequest) (*FoundryUsageResponse, error)
+	// Helix Foundry audit log: who changed what in the workspace, newest first
+	//
+	// One event per change made through Foundry's API (or a local install's
+	// directory), and per change a worker made on its own, filtered by the
+	// request. Owners and admins only. On Free, history starts 30 days ago
+	// (history_starts_at). A filtered page reads at most a window of the
+	// log: one that stops short says how far back it searched (scanned_to)
+	// and resumes from there with next_page_token.
+	ListFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error)
+	// The same filter, up to 1,000 a page, for a download: FAILED_PRECONDITION
+	// with reason FOUNDRY_PRO_REQUIRED on Free. Never later than a minute ago,
+	// so an event whose transaction commits late is in the next export
+	// rather than missing. Its first page is itself recorded.
+	ExportFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error)
 	// Helix Foundry People enrichment
 	GetFoundryEnrichment(context.Context, *GetFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error)
 	UpdateFoundryEnrichment(context.Context, *UpdateFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error)
@@ -3651,6 +3701,12 @@ func (UnimplementedFoundryServiceServer) ListFoundryAutomationSuggestions(contex
 }
 func (UnimplementedFoundryServiceServer) GetFoundryUsage(context.Context, *GetFoundryUsageRequest) (*FoundryUsageResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryUsage not implemented")
+}
+func (UnimplementedFoundryServiceServer) ListFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAuditEvents not implemented")
+}
+func (UnimplementedFoundryServiceServer) ExportFoundryAuditEvents(context.Context, *ListFoundryAuditEventsRequest) (*ListFoundryAuditEventsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ExportFoundryAuditEvents not implemented")
 }
 func (UnimplementedFoundryServiceServer) GetFoundryEnrichment(context.Context, *GetFoundryEnrichmentRequest) (*FoundryEnrichmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryEnrichment not implemented")
@@ -6519,6 +6575,42 @@ func _FoundryService_GetFoundryUsage_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_ListFoundryAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryAuditEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryAuditEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryAuditEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryAuditEvents(ctx, req.(*ListFoundryAuditEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ExportFoundryAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryAuditEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ExportFoundryAuditEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ExportFoundryAuditEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ExportFoundryAuditEvents(ctx, req.(*ListFoundryAuditEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_GetFoundryEnrichment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetFoundryEnrichmentRequest)
 	if err := dec(in); err != nil {
@@ -7799,6 +7891,14 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetFoundryUsage",
 			Handler:    _FoundryService_GetFoundryUsage_Handler,
+		},
+		{
+			MethodName: "ListFoundryAuditEvents",
+			Handler:    _FoundryService_ListFoundryAuditEvents_Handler,
+		},
+		{
+			MethodName: "ExportFoundryAuditEvents",
+			Handler:    _FoundryService_ExportFoundryAuditEvents_Handler,
 		},
 		{
 			MethodName: "GetFoundryEnrichment",

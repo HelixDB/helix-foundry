@@ -833,9 +833,11 @@ export async function runCodex(
     sessionId: at.threadId,
   });
   // Foundry's MCP server's start, by thread: Codex starts it for each thread.
+  // Codex exiting (stopped, or crashed) ends the wait for it too.
   const started = new Map<string, string>();
   let onStart: () => void = () => {};
   const stopListening = server.on((m) => {
+    if (m.method === "helper/exited") return onStart();
     if (
       m.method === "mcpServer/startupStatus/updated" &&
       m.params?.name === CODEX_SERVER

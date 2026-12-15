@@ -384,6 +384,7 @@ test("keeps the workspaces and settings in the account menu", async ({
     "Appearance",
     "Threads",
     "General",
+    "Audit log",
     "AI models",
     "Answers",
     "Observability",

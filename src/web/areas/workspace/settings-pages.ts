@@ -8,6 +8,7 @@ import {
   MessageSquareText,
   MessagesSquare,
   Palette,
+  ScrollText,
   Share2,
   Sparkles,
   UserSearch,
@@ -103,6 +104,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
             },
           ]
         : []),
+      // Who changed what: every build's, owners' and admins'.
+      {
+        tab: "audit",
+        label: "Audit log",
+        icon: ScrollText,
+        terms: "history events who changed export",
+        manage: true,
+      },
       ...(publicLinks
         ? [
             {

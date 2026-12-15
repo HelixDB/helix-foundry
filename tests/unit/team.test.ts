@@ -487,10 +487,17 @@ describe("/papi in a team build", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it("answers its own name only", async () => {
-    const { res } = await call("/v1/whoami", { host: "10.0.0.5:3000" });
-    expect(res.status).toBe(403);
-    expect((await res.json()).code).toBe("HOST_REJECTED");
+  it("answers its own name only, in any case", async () => {
+    const ok = await call("/v1/whoami", { host: "FOUNDRY.ACME.COM" });
+    expect(ok.res.status).toBe(200);
+    expect(ok.upstream).toHaveBeenCalledTimes(1);
+
+    for (const host of ["10.0.0.5:3000", "foundry.acme.com:3000"]) {
+      const { res, upstream } = await call("/v1/whoami", { host });
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("HOST_REJECTED");
+      expect(upstream).not.toHaveBeenCalled();
+    }
   });
 });
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -785,14 +786,29 @@ SET status='cancelled', error='Cancelled by a person.', lease_owner=NULL, lease_
 
 // PauseFoundryAutomationsOf pauses every active automation userID owns in
 // the workspace, as one whose owner lost access: its host calls it in the
-// transaction that removes the member. The worker pauses one itself when it
-// finds its owner can't act, but this stops them at once.
+// transaction that removes the member (InTx); otherwise it runs in one of
+// its own. The worker pauses one itself when it finds its owner can't act,
+// but this stops them at once. One audit event records how many it paused,
+// if any.
 func (s *mysqlDB) PauseFoundryAutomationsOf(ctx context.Context, workspaceID, userID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE foundry_automations
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		res, err := tx.db.ExecContext(ctx, `UPDATE foundry_automations
 SET status='paused', paused_reason='owner_lost_access', paused_by_user_id=NULL, paused_at=NOW(6), next_fire_at=NULL, cursor_at=NULL, cursor_id='',
     updated_at=NOW(6)
 WHERE workspace_id=? AND owner_user_id=? AND status='active'`, workspaceID, userID)
-	return err
+		if err != nil {
+			return err
+		}
+		paused, err := res.RowsAffected()
+		if err != nil || paused == 0 {
+			return err
+		}
+		return appendSystemAudit(ctx, tx.db, audit.Event{
+			WorkspaceID: workspaceID, Action: audit.ActionAutomationsPausedOwnerLeft, Actor: audit.System{Worker: audit.WorkerAutomations},
+			Resource: audit.Resource{Type: audit.ResourceTypeMember, ID: userID},
+			Details:  audit.Details{Count: int(paused)},
+		})
+	})
 }
 
 // DueFoundryAutomationSchedules returns up to limit active schedules whose
@@ -930,7 +946,9 @@ func (s *mysqlDB) TouchFoundryAutomation(ctx context.Context, id string) error {
 // records its run as skipped; work an event trigger found waits while a run
 // is live (FoundryAutomationFiredWaiting), and past the runs of the day
 // records it skipped. A trigger key already used moves it on with no run:
-// the fire was delivered before.
+// the fire was delivered before. Each run it stores, queued or skipped, is
+// recorded in the audit log (automation_run_triggered), for the
+// automation's owner.
 func (s *mysqlDB) FireFoundryAutomation(ctx context.Context, f model.FoundryAutomationFire, limits model.FoundryAutomationLimits) (
 	model.FoundryAutomationFired, error) {
 	if f.Run != nil && (f.Run.ID == "" || f.Run.TriggerKey == "" || len(f.Run.TriggerEvent) == 0 || f.TriggerNodeID == "") {
@@ -979,6 +997,23 @@ func (s *mysqlDB) FireFoundryAutomation(ctx context.Context, f model.FoundryAuto
 			_, err := tx.db.ExecContext(ctx, "UPDATE foundry_automations SET "+move+", checked_at=NOW(6) WHERE id=?", append(moveArgs, a.ID)...)
 			return err
 		}
+		// record stores f.Run with status (and why, for a skipped one) and
+		// records it in the audit log, for the automation's owner, then moves
+		// the automation on.
+		record := func(status model.FoundryAutomationRunStatus, why, triggerNodeID string, triggerOutput json.RawMessage) error {
+			if err := tx.insertFoundryAutomationRun(ctx, f.Run, string(status), why, triggerNodeID, triggerOutput); err != nil {
+				return err
+			}
+			if err := appendSystemAudit(ctx, tx.db, audit.Event{
+				WorkspaceID: a.WorkspaceID, Action: audit.ActionAutomationRunTriggered,
+				Actor:    audit.System{Worker: audit.WorkerAutomations, OnBehalfOf: a.OwnerUserID},
+				Resource: audit.Resource{Type: audit.ResourceTypeAutomation, ID: a.ID, Name: a.Name},
+				Details:  audit.Details{Fields: map[string]string{"trigger_kind": a.TriggerKind, "status": string(status), "run_id": f.Run.ID}},
+			}); err != nil {
+				return err
+			}
+			return moveOn()
+		}
 		if f.Run == nil {
 			fired = model.FoundryAutomationFiredMoved
 			return moveOn()
@@ -996,10 +1031,7 @@ func (s *mysqlDB) FireFoundryAutomation(ctx context.Context, f model.FoundryAuto
 			// Work that would loop is recorded skipped at once: it never
 			// waits for a live run, nor counts toward the day's.
 			fired = model.FoundryAutomationFiredSkipped
-			if err := tx.insertFoundryAutomationRun(ctx, f.Run, string(model.FoundryAutomationRunSkipped), f.Skip, "", nil); err != nil {
-				return err
-			}
-			return moveOn()
+			return record(model.FoundryAutomationRunSkipped, f.Skip, "", nil)
 		}
 		refusal, err := tx.foundryAutomationRoom(ctx, a, limits)
 		if err != nil {
@@ -1017,16 +1049,10 @@ func (s *mysqlDB) FireFoundryAutomation(ctx context.Context, f model.FoundryAuto
 			if refusal.Reason == model.FoundryAutomationRunsPerDay {
 				why = "Skipped: the workspace's agents ran as many times as they may in 24 hours."
 			}
-			if err := tx.insertFoundryAutomationRun(ctx, f.Run, string(model.FoundryAutomationRunSkipped), why, "", nil); err != nil {
-				return err
-			}
-			return moveOn()
+			return record(model.FoundryAutomationRunSkipped, why, "", nil)
 		}
 		fired = model.FoundryAutomationFiredQueued
-		if err := tx.insertFoundryAutomationRun(ctx, f.Run, string(model.FoundryAutomationRunQueued), "", f.TriggerNodeID, f.TriggerOutput); err != nil {
-			return err
-		}
-		return moveOn()
+		return record(model.FoundryAutomationRunQueued, "", f.TriggerNodeID, f.TriggerOutput)
 	})
 	return fired, err
 }

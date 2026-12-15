@@ -887,6 +887,25 @@ service FoundryService {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/usage"};
   }
 
+  // Helix Foundry audit log: who changed what in the workspace, newest first
+  //
+  // One event per change made through Foundry's API (or a local install's
+  // directory), and per change a worker made on its own, filtered by the
+  // request. Owners and admins only. On Free, history starts 30 days ago
+  // (history_starts_at). A filtered page reads at most a window of the
+  // log: one that stops short says how far back it searched (scanned_to)
+  // and resumes from there with next_page_token.
+  rpc ListFoundryAuditEvents(ListFoundryAuditEventsRequest) returns (ListFoundryAuditEventsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/audit-events"};
+  }
+  // The same filter, up to 1,000 a page, for a download: FAILED_PRECONDITION
+  // with reason FOUNDRY_PRO_REQUIRED on Free. Never later than a minute ago,
+  // so an event whose transaction commits late is in the next export
+  // rather than missing. Its first page is itself recorded.
+  rpc ExportFoundryAuditEvents(ListFoundryAuditEventsRequest) returns (ListFoundryAuditEventsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/audit-events:export"};
+  }
+
   // Helix Foundry People enrichment
   rpc GetFoundryEnrichment(GetFoundryEnrichmentRequest) returns (FoundryEnrichmentResponse) {
     option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/enrichment"};
@@ -1261,6 +1280,330 @@ message GetFoundryUsageRequest {
 }
 message FoundryUsageResponse {
   FoundryUsage usage = 1;
+}
+
+// ListFoundryAuditEventsRequest filters a workspace's audit log; every
+// filter is optional, and those given all hold. INVALID_ARGUMENT for
+// actor_id without actor_kind, resource_id without resource_type, a
+// start_time not before end_time, a query outside 2 to 100 characters,
+// more than 50 query_actor_ids, or a page token of another filter.
+message ListFoundryAuditEventsRequest {
+  string workspace_id = 1;
+  string page_token = 2;
+  // List: 50 when unset, at most 100. Export: at most 1,000.
+  int32 page_size = 3;
+  FoundryAuditActorKind actor_kind = 4;
+  // One actor of actor_kind: a user's, agent key's or automation's id, or a
+  // system worker's key.
+  string actor_id = 5;
+  FoundryAuditSource source = 6;
+  FoundryAuditArea area = 7;
+  FoundryAuditAction action = 8;
+  FoundryAuditResourceType resource_type = 9;
+  // One resource of resource_type.
+  string resource_id = 10;
+  // Events at or after start_time and before end_time.
+  google.protobuf.Timestamp start_time = 11;
+  google.protobuf.Timestamp end_time = 12;
+  // Free text, 2 to 100 characters: an event matches when its resource's
+  // name contains it, its resource id is it, its action's name contains it,
+  // or its actor is one of query_actor_ids.
+  string query = 13;
+  // At most 50: the actors whose names match query, as the caller resolved
+  // them (Foundry stores people by id only).
+  repeated string query_actor_ids = 14;
+}
+message ListFoundryAuditEventsResponse {
+  repeated FoundryAuditEvent events = 1;
+  string next_page_token = 2;
+  // Set when a filtered page stopped at its scan window: the log was
+  // searched back to here, and next_page_token searches on.
+  google.protobuf.Timestamp scanned_to = 3;
+  // Set when the plan limits history (Free: 30 days).
+  google.protobuf.Timestamp history_starts_at = 4;
+}
+
+// FoundryAuditEvent is one change. It keeps ids, names, a few allowlisted
+// values and the names of the fields a change set: never a request's body,
+// content or secret. People are kept by id; the caller names them.
+message FoundryAuditEvent {
+  string id = 1;
+  // When it happened: its id's time.
+  google.protobuf.Timestamp time = 2;
+  // UNSPECIFIED for an action this release doesn't know.
+  FoundryAuditAction action = 3;
+  FoundryAuditArea area = 4;
+  FoundryAuditActor actor = 5;
+  FoundryAuditResource resource = 6;
+  // Allowlisted values of the change, by field path.
+  map<string, string> fields = 7;
+  // The fields the change set, by name; their values aren't kept.
+  repeated string changed = 8;
+  // How many things a change covered (a batch's items, a grant's targets).
+  int32 count = 9;
+  // Up to 50 of the ids it covered, where a change covered several.
+  repeated string ids = 10;
+}
+
+// FoundryAuditActor is who made a change and how it reached Foundry.
+message FoundryAuditActor {
+  FoundryAuditActorKind kind = 1;
+  // The user's, agent key's or automation's id, or the system worker's key
+  // (FoundryAuditWorker).
+  string id = 2;
+  FoundryAuditSource source = 3;
+  // An automation's owner, or the person who asked for a system job.
+  string on_behalf_of_user_id = 4;
+  // The automation run the change was a step of.
+  string automation_run_id = 5;
+}
+
+// FoundryAuditResource is what a change was made to.
+message FoundryAuditResource {
+  FoundryAuditResourceType type = 1;
+  string id = 2;
+  // Its name when the change was made; empty where it has none.
+  string name = 3;
+  // The ontology it belongs to, for links to its pages.
+  string ontology_id = 4;
+}
+
+// FoundryAuditActorKind is who made a change.
+enum FoundryAuditActorKind {
+  FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED = 0;
+  // A person.
+  FOUNDRY_AUDIT_ACTOR_KIND_USER = 1;
+  // A workspace agent key (a service credential).
+  FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY = 2;
+  // An automation's run, for its owner.
+  FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION = 3;
+  // A Foundry worker on its own.
+  FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM = 4;
+}
+
+// FoundryAuditSource is how a change reached Foundry. A user's is APP, MCP,
+// FOUNDER or SLACK; an agent key's MCP, API, FOUNDER or SLACK; an
+// automation's AUTOMATION; a system event's WORKER.
+enum FoundryAuditSource {
+  FOUNDRY_AUDIT_SOURCE_UNSPECIFIED = 0;
+  // The Foundry site, or a direct call with a user's session.
+  FOUNDRY_AUDIT_SOURCE_APP = 1;
+  // An agent through the Helix MCP.
+  FOUNDRY_AUDIT_SOURCE_MCP = 2;
+  // A Founder turn on the site.
+  FOUNDRY_AUDIT_SOURCE_FOUNDER = 3;
+  // Founder in Slack.
+  FOUNDRY_AUDIT_SOURCE_SLACK = 4;
+  // A key's own API calls: a partner app, Zapier or an agent key.
+  FOUNDRY_AUDIT_SOURCE_API = 5;
+  // An automation's run.
+  FOUNDRY_AUDIT_SOURCE_AUTOMATION = 6;
+  // A Foundry worker.
+  FOUNDRY_AUDIT_SOURCE_WORKER = 7;
+}
+
+// FoundryAuditAction is what an audit event records: one value per kind of
+// change, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in
+// capitals). Values are only ever added, never renumbered or renamed: a
+// stored key outlives the release that wrote it. A key this release doesn't
+// know reads as UNSPECIFIED.
+enum FoundryAuditAction {
+  FOUNDRY_AUDIT_ACTION_UNSPECIFIED = 0;
+  FOUNDRY_AUDIT_ACTION_PLAN_CHECKOUT_STARTED = 1;
+  FOUNDRY_AUDIT_ACTION_PLAN_CANCELLED = 2;
+  FOUNDRY_AUDIT_ACTION_PLAN_RESUMED = 3;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_CREATED = 4;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_UPDATED = 5;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_DELETED = 6;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_STARTED = 7;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_STARTED = 8;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_AUTHORIZED = 9;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_FINISHED = 10;
+  FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_CREATED = 11;
+  FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_REVOKED = 12;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOAD_STARTED = 13;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_RENAMED = 14;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_DELETED = 15;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOADED = 16;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_MOVED = 17;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_CREATED = 18;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_UPDATED = 19;
+  FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_DELETED = 20;
+  FOUNDRY_AUDIT_ACTION_DATA_LAYOUT_UPDATED = 21;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_CREATED = 22;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_DELETED = 23;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_UPDATED = 24;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_CREATED = 25;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_MADE_CURRENT = 26;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_REVISION_STARTED = 27;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_STARTED = 28;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_ANSWERED = 29;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_CANCELLED = 30;
+  FOUNDRY_AUDIT_ACTION_REVIEW_SETTLED = 31;
+  FOUNDRY_AUDIT_ACTION_REVIEWS_SETTLED = 32;
+  FOUNDRY_AUDIT_ACTION_REVIEW_DECISION_DELETED = 33;
+  FOUNDRY_AUDIT_ACTION_REVIEW_LABEL_SAVED = 34;
+  FOUNDRY_AUDIT_ACTION_REVIEW_SPOT_CHECKS_DRAWN = 35;
+  FOUNDRY_AUDIT_ACTION_HEAL_FINDING_DISMISSED = 36;
+  FOUNDRY_AUDIT_ACTION_WORKFLOW_CREATED = 37;
+  FOUNDRY_AUDIT_ACTION_WORKFLOW_DELETED = 38;
+  FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_STARTED = 39;
+  FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_FINISHED = 40;
+  FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_ASSESSED = 41;
+  FOUNDRY_AUDIT_ACTION_LOAD_STARTED = 42;
+  FOUNDRY_AUDIT_ACTION_LOAD_MADE_CURRENT = 43;
+  FOUNDRY_AUDIT_ACTION_LOAD_DELETED = 44;
+  FOUNDRY_AUDIT_ACTION_LOAD_CANCELLED = 45;
+  FOUNDRY_AUDIT_ACTION_LOAD_ENRICHMENT_STOPPED = 46;
+  FOUNDRY_AUDIT_ACTION_QUESTION_ASKED = 47;
+  FOUNDRY_AUDIT_ACTION_QUESTION_CANCELLED = 48;
+  FOUNDRY_AUDIT_ACTION_QUESTION_RATED = 49;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_MESSAGE_SENT = 50;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_THREAD_DELETED = 51;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_CANCELLED = 52;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_EDITED = 53;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_EXECUTED = 54;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_REFRESHED = 55;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_DISMISSED = 56;
+  FOUNDRY_AUDIT_ACTION_FOUNDER_RUNTIME_UPDATED = 57;
+  FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRING_CREATED = 58;
+  FOUNDRY_AUDIT_ACTION_AGENT_HOST_REVOKED = 59;
+  FOUNDRY_AUDIT_ACTION_DASHBOARD_CREATED = 60;
+  FOUNDRY_AUDIT_ACTION_DASHBOARD_UPDATED = 61;
+  FOUNDRY_AUDIT_ACTION_DASHBOARD_DELETED = 62;
+  FOUNDRY_AUDIT_ACTION_DASHBOARD_PINNED = 63;
+  FOUNDRY_AUDIT_ACTION_DASHBOARD_VISUAL_ADDED = 64;
+  FOUNDRY_AUDIT_ACTION_DASHBOARD_PUBLISHED = 65;
+  FOUNDRY_AUDIT_ACTION_DASHBOARD_UNPUBLISHED = 66;
+  FOUNDRY_AUDIT_ACTION_PUBLIC_LINKS_UPDATED = 67;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_CREATED = 68;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_UPDATED = 69;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_DELETED = 70;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_APPROVED = 71;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_PAUSED = 72;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_RESUMED = 73;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_STARTED = 74;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_CANCELLED = 75;
+  FOUNDRY_AUDIT_ACTION_ENRICHMENT_UPDATED = 76;
+  FOUNDRY_AUDIT_ACTION_AI_SETTINGS_UPDATED = 77;
+  FOUNDRY_AUDIT_ACTION_ANSWER_SETTINGS_UPDATED = 78;
+  FOUNDRY_AUDIT_ACTION_ACCESS_GRANTS_SET = 79;
+  FOUNDRY_AUDIT_ACTION_MEMBER_RESTRICTION_SET = 80;
+  FOUNDRY_AUDIT_ACTION_TEAM_CREATED = 81;
+  FOUNDRY_AUDIT_ACTION_TEAM_UPDATED = 82;
+  FOUNDRY_AUDIT_ACTION_TEAM_DELETED = 83;
+  FOUNDRY_AUDIT_ACTION_SLACK_INSTALL_STARTED = 84;
+  FOUNDRY_AUDIT_ACTION_SLACK_INSTALLED = 85;
+  FOUNDRY_AUDIT_ACTION_SLACK_DISCONNECTED = 86;
+  FOUNDRY_AUDIT_ACTION_SLACK_SETTINGS_UPDATED = 87;
+  FOUNDRY_AUDIT_ACTION_SLACK_LINK_CREATED = 88;
+  FOUNDRY_AUDIT_ACTION_SLACK_LINK_DELETED = 89;
+  FOUNDRY_AUDIT_ACTION_SLACK_ACCESS_SET = 90;
+  FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_STARTED = 91;
+  FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_CONNECTED = 92;
+  FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_DISCONNECTED = 93;
+  FOUNDRY_AUDIT_ACTION_RELAY_LINK_STARTED = 94;
+  FOUNDRY_AUDIT_ACTION_RELAY_LINKED = 95;
+  FOUNDRY_AUDIT_ACTION_RELAY_UPDATED = 96;
+  FOUNDRY_AUDIT_ACTION_RELAY_UNLINKED = 97;
+  FOUNDRY_AUDIT_ACTION_RELAY_LINK_AUTHORIZED = 98;
+  FOUNDRY_AUDIT_ACTION_RELAY_LINK_REVOKED = 99;
+  FOUNDRY_AUDIT_ACTION_AUDIT_LOG_EXPORTED = 100;
+  FOUNDRY_AUDIT_ACTION_WORKSPACE_CREATED = 101;
+  FOUNDRY_AUDIT_ACTION_PROJECT_CREATED = 102;
+  FOUNDRY_AUDIT_ACTION_DATABASE_CREATED = 103;
+  FOUNDRY_AUDIT_ACTION_AGENT_KEY_CREATED = 104;
+  FOUNDRY_AUDIT_ACTION_AGENT_KEY_REVOKED = 105;
+  FOUNDRY_AUDIT_ACTION_MEMBER_INVITED = 106;
+  FOUNDRY_AUDIT_ACTION_INVITATION_REVOKED = 107;
+  FOUNDRY_AUDIT_ACTION_MEMBER_REMOVED = 108;
+  FOUNDRY_AUDIT_ACTION_MEMBER_ROLE_CHANGED = 109;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNCS_SCHEDULED = 110;
+  FOUNDRY_AUDIT_ACTION_CONNECTOR_ACCOUNT_BROKEN = 111;
+  FOUNDRY_AUDIT_ACTION_ONTOLOGY_REFRESH_QUEUED = 112;
+  FOUNDRY_AUDIT_ACTION_LOAD_ENDED = 113;
+  FOUNDRY_AUDIT_ACTION_GENERATION_ENDED = 114;
+  FOUNDRY_AUDIT_ACTION_LOAD_RETENTION_DELETED = 115;
+  FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED = 116;
+  FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT = 117;
+  FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED = 118;
+  FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED = 119;
+}
+
+// FoundryAuditArea is the part of Foundry an action belongs to; each action
+// has exactly one.
+enum FoundryAuditArea {
+  FOUNDRY_AUDIT_AREA_UNSPECIFIED = 0;
+  FOUNDRY_AUDIT_AREA_WORKSPACE = 1;
+  FOUNDRY_AUDIT_AREA_BILLING = 2;
+  FOUNDRY_AUDIT_AREA_CONNECTORS = 3;
+  FOUNDRY_AUDIT_AREA_DOCUMENTS = 4;
+  FOUNDRY_AUDIT_AREA_ONTOLOGY = 5;
+  FOUNDRY_AUDIT_AREA_REVIEWS = 6;
+  FOUNDRY_AUDIT_AREA_ANALYST = 7;
+  FOUNDRY_AUDIT_AREA_FOUNDER = 8;
+  FOUNDRY_AUDIT_AREA_DASHBOARDS = 9;
+  FOUNDRY_AUDIT_AREA_AUTOMATIONS = 10;
+  FOUNDRY_AUDIT_AREA_WORKFLOWS = 11;
+  FOUNDRY_AUDIT_AREA_ACCESS = 12;
+  FOUNDRY_AUDIT_AREA_SLACK = 13;
+  FOUNDRY_AUDIT_AREA_SETTINGS = 14;
+  FOUNDRY_AUDIT_AREA_AUDIT = 15;
+}
+
+// FoundryAuditResourceType is the kind of thing an event changed. A
+// workspace-wide setting's resource is the workspace.
+enum FoundryAuditResourceType {
+  FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED = 0;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKSPACE = 1;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_PROJECT = 2;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_DATABASE = 3;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR = 4;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR_SIGN_IN = 5;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_EVENT_SOURCE_TOKEN = 6;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT = 7;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT_SET = 8;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_DATA_LAYOUT = 9;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY = 10;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_VERSION = 11;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_GENERATION = 12;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_LOAD = 13;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW = 14;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_DECISION = 15;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_LABEL = 16;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_HEAL_FINDING = 17;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW = 18;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN = 19;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_QUESTION = 20;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_THREAD = 21;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_TURN = 22;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_ACTION = 23;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_HOST = 24;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_DASHBOARD = 25;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION = 26;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_PRINCIPAL = 27;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_MEMBER = 28;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_TEAM = 29;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_INVITATION = 30;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_KEY = 31;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL = 32;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK = 33;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY = 34;
+  FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK = 35;
+}
+
+// FoundryAuditWorker is the Foundry worker a system event's change was made
+// by; its key (the value's name after FOUNDRY_AUDIT_WORKER_, in lower case)
+// is the system actor's id.
+enum FoundryAuditWorker {
+  FOUNDRY_AUDIT_WORKER_UNSPECIFIED = 0;
+  FOUNDRY_AUDIT_WORKER_SCHEDULER = 1;
+  FOUNDRY_AUDIT_WORKER_ACCOUNTS = 2;
+  FOUNDRY_AUDIT_WORKER_GRAPH = 3;
+  FOUNDRY_AUDIT_WORKER_ONTOLOGY = 4;
+  FOUNDRY_AUDIT_WORKER_AUTOMATIONS = 5;
+  FOUNDRY_AUDIT_WORKER_SLACK = 6;
+  FOUNDRY_AUDIT_WORKER_AGENT_HOSTS = 7;
 }
 
 // GetFoundryEnrichmentRequest reads the workspace's People enrichment

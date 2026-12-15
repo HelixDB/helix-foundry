@@ -19,6 +19,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/config"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -373,6 +374,7 @@ func TestAHelpersCLICallsTheAssistantsToolsAsThePerson(t *testing.T) {
 		assert.NotContains(t, names, name)
 	}
 	assert.Equal(t, []actorRef{{user, ws}}, actorsOf(h), "the tools act as the turn's person, in its workspace")
+	assert.Equal(t, ports.ViaFounder, h.host.actors[0].Via, "through Founder, for the audit log")
 
 	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "helix_foundry_list_ontologies", Arguments: map[string]any{"workspace_id": ws}})
 	require.NoError(t, err)

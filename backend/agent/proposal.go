@@ -192,7 +192,8 @@ func (p Proposals) review(ctx context.Context, workspaceID, actionID, approverID
 	if err := decoder.Decode(&payload); err != nil {
 		return ProposalReview{}, integration.Session{}, none, status.Error(codes.FailedPrecondition, "the proposal's payload can't be read")
 	}
-	session, err := p.Sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: approverID, WorkspaceID: workspaceID},
+	// Approved in Slack, so its calls are attributed there.
+	session, err := p.Sessions.Session(ctx, ViaSlack.Attribute(ports.Actor{Source: ports.SourceUser, UserID: approverID, WorkspaceID: workspaceID}),
 		integration.ConfirmByCaller{})
 	if err != nil {
 		return ProposalReview{}, integration.Session{}, none, err

@@ -20,6 +20,7 @@ import { AccessTab } from "./access";
 import { AiTab } from "./ai";
 import { AnswersTab } from "./answers";
 import { AppearanceTab } from "./appearance";
+import { AuditTab } from "./audit";
 import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { ThreadSettings } from "../ontology/thread-settings";
@@ -121,6 +122,8 @@ function SettingsPage({
           )
         ) : tab === "access" ? (
           <AccessTab />
+        ) : tab === "audit" ? (
+          <AuditTab />
         ) : tab === "apps" ? (
           <PartnerAppsTab />
         ) : tab === "billing" ? (

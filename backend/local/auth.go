@@ -6,10 +6,13 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -55,6 +58,79 @@ const SessionPrefix = "hxs_"
 // ActAsHeader names the user an in-process call with the internal token acts
 // for. It means nothing with any other token.
 const ActAsHeader = "x-foundry-act-as"
+
+// ViaHeader says what a call with the site token, or a team install's
+// internal token, came through on its caller's behalf: Founder ("founder"),
+// Slack ("slack"), the install's MCP or HTTP Ask ("mcp"), or a step of an
+// automation's run ("automation:" and the run's id), as viaValue writes it.
+// It is for the workspace's audit log only (ports.Actor's Via): it grants
+// nothing. Any other token's calls carry none that is read, so an agent's
+// key can't relabel its calls; whoever holds the site token relabels only
+// their own.
+const ViaHeader = "x-foundry-via"
+
+// The values of ViaHeader.
+const (
+	viaFounder          = "founder"
+	viaSlack            = "slack"
+	viaMCP              = "mcp"
+	viaAutomationPrefix = "automation:"
+)
+
+// viaValue is ViaHeader's value for a call made with a's via, "" for none:
+// an error for an automation's step that names no run, or a run named
+// without one.
+func viaValue(a ports.Actor) (string, error) {
+	if (a.Via == ports.ViaAutomation) != (a.AutomationRunID != "") {
+		return "", errors.New("local: an automation's step names its run, and only a step names one")
+	}
+	switch a.Via {
+	case ports.ViaUnspecified:
+		return "", nil
+	case ports.ViaFounder:
+		return viaFounder, nil
+	case ports.ViaSlack:
+		return viaSlack, nil
+	case ports.ViaMCP:
+		return viaMCP, nil
+	case ports.ViaAutomation:
+		return viaAutomationPrefix + a.AutomationRunID, nil
+	}
+	return "", fmt.Errorf("local: no via %d", a.Via)
+}
+
+// errVia refuses a ViaHeader no install writes.
+var errVia = status.Error(codes.InvalidArgument, ViaHeader+" is founder, slack, mcp or automation:<run id>")
+
+// attributed is actor with the via md's ViaHeader names, if any: for a call
+// with the site token or the internal token only. Copies of one value (a
+// gateway may forward it twice) are one.
+func attributed(md metadata.MD, actor ports.Actor) (ports.Actor, error) {
+	values := md.Get(ViaHeader)
+	if len(values) == 0 {
+		return actor, nil
+	}
+	if slices.ContainsFunc(values[1:], func(v string) bool { return v != values[0] }) {
+		return ports.Actor{}, errVia
+	}
+	switch value := values[0]; {
+	case value == viaFounder:
+		actor.Via = ports.ViaFounder
+	case value == viaSlack:
+		actor.Via = ports.ViaSlack
+	case value == viaMCP:
+		actor.Via = ports.ViaMCP
+	case strings.HasPrefix(value, viaAutomationPrefix):
+		run, err := ulid.ParseStrict(strings.TrimPrefix(value, viaAutomationPrefix))
+		if err != nil {
+			return ports.Actor{}, errVia
+		}
+		actor.Via, actor.AutomationRunID = ports.ViaAutomation, run.String()
+	default:
+		return ports.Actor{}, errVia
+	}
+	return actor, nil
+}
 
 // TeamSessions is what a team install's front end reads of its directory;
 // *directory.Store is it.
@@ -237,8 +313,12 @@ func (a *Authenticator) authenticate(ctx context.Context) (context.Context, erro
 		a.logger.Error("local: read the owner", "err", err)
 		return nil, status.Error(codes.Internal, "auth hydrate failed")
 	}
-	return ports.WithActor(ctx, ports.Actor{Source: ports.SourceUser, UserID: owner.ID,
-		QueryRead: ports.AllProjects(), QueryWrite: ports.AllProjects()}), nil
+	actor, err := attributed(md, ports.Actor{Source: ports.SourceUser, UserID: owner.ID,
+		QueryRead: ports.AllProjects(), QueryWrite: ports.AllProjects()})
+	if err != nil {
+		return nil, err
+	}
+	return ports.WithActor(ctx, actor), nil
 }
 
 // serviceCredential is token as an agent's key: a source grantee of its
@@ -276,7 +356,11 @@ func (a *Authenticator) authenticateTeam(ctx context.Context, md metadata.MD, to
 			a.logger.Error("local: read the user acted for", "err", err)
 			return nil, status.Error(codes.Internal, "auth hydrate failed")
 		}
-		return withRole(ports.WithActor(ctx, actorFor(u)), u.Role), nil
+		actor, err := attributed(md, actorFor(u))
+		if err != nil {
+			return nil, err
+		}
+		return withRole(ports.WithActor(ctx, actor), u.Role), nil
 	case strings.HasPrefix(token, SessionPrefix):
 		u, err := a.team.Sessions.SessionUser(ctx, HashSession(token), a.team.Idle, a.team.Now())
 		switch {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -238,7 +239,8 @@ WHERE id=?`, string(end.Status), string(end.Failure), id); err != nil {
 //     and gives it the account: a generation more, no longer broken, due to
 //     sync now, and with IdentityChanged its change cursor forgotten, so the
 //     sync reads in full. An account it no longer reads with is purged;
-//   - the sign-in is connected, naming the connector.
+//   - the sign-in is connected, naming the connector;
+//   - the call's audit event is staged.
 //
 // ErrNotFound also means the sign-in isn't finishing.
 func (s *mysqlDB) ConnectConnectorSignIn(ctx context.Context, c model.ConnectorSignInConnect) error {
@@ -277,7 +279,7 @@ SET status='connected', connector_id=?, identity_changed=?, discovery_problem=NU
 			connectorID, c.IdentityChanged, c.DiscoveryProblem, c.SignInID); err != nil {
 			return fmt.Errorf("connect sign-in %s: %w", c.SignInID, err)
 		}
-		return nil
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 }
 

@@ -332,6 +332,14 @@ test("every main page in both themes", async ({ page }, info) => {
   await visit("threads-settings", "/settings/threads");
   await visit("usage", "/settings/usage");
   await visit("members", "/settings/members");
+  await visit("audit", "/settings/audit");
+  await page
+    .getByRole("grid", { name: "Audit log" })
+    .locator('[role=row][aria-rowindex="2"]')
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await shoot("audit-event");
+  await page.keyboard.press("Escape");
   await visit("access", "/settings/access?tab=people");
   await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
   await shoot("access-sources");

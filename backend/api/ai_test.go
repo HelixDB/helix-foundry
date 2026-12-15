@@ -170,13 +170,21 @@ func fakeDNS(t *testing.T) *net.Resolver {
 			_ = b.StartQuestions()
 			_ = b.Question(q)
 			_ = b.StartAnswers()
-			if q.Type == dnsmessage.TypeA {
+			hdr := dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: dnsmessage.ClassINET, TTL: 60}
+			switch q.Type {
+			case dnsmessage.TypeA:
 				addr := [4]byte{20, 0, 0, 1}
-				if strings.HasPrefix(q.Name.String(), "inward.") {
+				switch {
+				case strings.EqualFold(q.Name.String(), "localhost."):
+					addr = [4]byte{127, 0, 0, 1}
+				case strings.HasPrefix(q.Name.String(), "inward."):
 					addr = [4]byte{10, 0, 0, 5}
 				}
-				_ = b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
-					dnsmessage.AResource{A: addr})
+				_ = b.AResource(hdr, dnsmessage.AResource{A: addr})
+			case dnsmessage.TypeAAAA:
+				if strings.EqualFold(q.Name.String(), "localhost.") {
+					_ = b.AAAAResource(hdr, dnsmessage.AAAAResource{AAAA: [16]byte{15: 1}})
+				}
 			}
 			if out, err := b.Finish(); err == nil {
 				_, _ = pc.WriteTo(out, from)

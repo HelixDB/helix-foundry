@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
@@ -110,6 +111,9 @@ func (s *Store) CreateServiceCredential(ctx context.Context, workspaceID, name, 
 	if err != nil {
 		return ServiceCredential{}, "", err
 	}
+	if err := store.StageAudit(ctx, tx, audit.Ref{ID: credentialID}); err != nil {
+		return ServiceCredential{}, "", err
+	}
 	if err := tx.Commit(); err != nil {
 		return ServiceCredential{}, "", err
 	}
@@ -149,24 +153,24 @@ func (s *Store) ListServiceCredentials(ctx context.Context, workspaceID string) 
 // RevokeServiceCredential invalidates only the named key in the named
 // workspace. Repeating it returns the same revoked credential.
 func (s *Store) RevokeServiceCredential(ctx context.Context, workspaceID, credentialID string) (ServiceCredential, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE foundry_local_service_credentials
-		SET revoked_at=COALESCE(revoked_at, CURRENT_TIMESTAMP(6)) WHERE workspace_id=? AND id=?`, workspaceID, credentialID)
+	var credential ServiceCredential
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE foundry_local_service_credentials
+		SET revoked_at=COALESCE(revoked_at, CURRENT_TIMESTAMP(6)) WHERE workspace_id=? AND id=?`, workspaceID, credentialID); err != nil {
+			return err
+		}
+		var err error
+		credential, err = scanServiceCredential(tx.QueryRowContext(ctx,
+			`SELECT `+serviceCredentialColumns+` FROM foundry_local_service_credentials WHERE workspace_id=? AND id=?`, workspaceID, credentialID))
+		if err != nil {
+			return err
+		}
+		return store.StageAudit(ctx, tx, audit.Ref{Name: credential.Name})
+	})
 	if err != nil {
 		return ServiceCredential{}, err
 	}
-	if n, err := result.RowsAffected(); err != nil {
-		return ServiceCredential{}, err
-	} else if n == 0 {
-		var exists bool
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM foundry_local_service_credentials WHERE workspace_id=? AND id=?)`, workspaceID, credentialID).Scan(&exists); err != nil {
-			return ServiceCredential{}, err
-		}
-		if !exists {
-			return ServiceCredential{}, store.ErrNotFound
-		}
-	}
-	return scanServiceCredential(s.db.QueryRowContext(ctx,
-		`SELECT `+serviceCredentialColumns+` FROM foundry_local_service_credentials WHERE workspace_id=? AND id=?`, workspaceID, credentialID))
+	return credential, nil
 }
 
 // AuthenticateServiceCredential resolves only an active key in a live

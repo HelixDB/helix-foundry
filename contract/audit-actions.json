@@ -1,0 +1,597 @@
+[
+  {
+    "key": "plan_checkout_started",
+    "area": "billing",
+    "label": "Started a plan checkout"
+  },
+  {
+    "key": "plan_cancelled",
+    "area": "billing",
+    "label": "Cancelled the plan"
+  },
+  {
+    "key": "plan_resumed",
+    "area": "billing",
+    "label": "Resumed the plan"
+  },
+  {
+    "key": "connector_created",
+    "area": "connectors",
+    "label": "Created a connection"
+  },
+  {
+    "key": "connector_updated",
+    "area": "connectors",
+    "label": "Updated a connection"
+  },
+  {
+    "key": "connector_deleted",
+    "area": "connectors",
+    "label": "Deleted a connection"
+  },
+  {
+    "key": "connector_sync_started",
+    "area": "connectors",
+    "label": "Started a sync"
+  },
+  {
+    "key": "connector_sign_in_started",
+    "area": "connectors",
+    "label": "Started a connection sign-in"
+  },
+  {
+    "key": "connector_sign_in_authorized",
+    "area": "connectors",
+    "label": "Authorized a connection sign-in"
+  },
+  {
+    "key": "connector_sign_in_finished",
+    "area": "connectors",
+    "label": "Finished a connection sign-in"
+  },
+  {
+    "key": "event_source_token_created",
+    "area": "connectors",
+    "label": "Created an API source send token"
+  },
+  {
+    "key": "event_source_token_revoked",
+    "area": "connectors",
+    "label": "Revoked an API source send token"
+  },
+  {
+    "key": "document_upload_started",
+    "area": "documents",
+    "label": "Started a document upload"
+  },
+  {
+    "key": "document_renamed",
+    "area": "documents",
+    "label": "Renamed a document"
+  },
+  {
+    "key": "document_deleted",
+    "area": "documents",
+    "label": "Deleted a document"
+  },
+  {
+    "key": "document_uploaded",
+    "area": "documents",
+    "label": "Uploaded a document"
+  },
+  {
+    "key": "document_moved",
+    "area": "documents",
+    "label": "Moved a document"
+  },
+  {
+    "key": "document_set_created",
+    "area": "documents",
+    "label": "Created a document set"
+  },
+  {
+    "key": "document_set_updated",
+    "area": "documents",
+    "label": "Updated a document set"
+  },
+  {
+    "key": "document_set_deleted",
+    "area": "documents",
+    "label": "Deleted a document set"
+  },
+  {
+    "key": "data_layout_updated",
+    "area": "connectors",
+    "label": "Rearranged the Data explorer"
+  },
+  {
+    "key": "ontology_created",
+    "area": "ontology",
+    "label": "Created an ontology"
+  },
+  {
+    "key": "ontology_deleted",
+    "area": "ontology",
+    "label": "Deleted an ontology"
+  },
+  {
+    "key": "ontology_updated",
+    "area": "ontology",
+    "label": "Updated an ontology"
+  },
+  {
+    "key": "ontology_version_created",
+    "area": "ontology",
+    "label": "Created an ontology version"
+  },
+  {
+    "key": "ontology_version_made_current",
+    "area": "ontology",
+    "label": "Made an ontology version current"
+  },
+  {
+    "key": "ontology_revision_started",
+    "area": "ontology",
+    "label": "Started a revision"
+  },
+  {
+    "key": "ontology_generation_started",
+    "area": "ontology",
+    "label": "Started a generation"
+  },
+  {
+    "key": "ontology_generation_answered",
+    "area": "ontology",
+    "label": "Answered a generation’s questions"
+  },
+  {
+    "key": "ontology_generation_cancelled",
+    "area": "ontology",
+    "label": "Cancelled a generation"
+  },
+  {
+    "key": "review_settled",
+    "area": "reviews",
+    "label": "Settled a review"
+  },
+  {
+    "key": "reviews_settled",
+    "area": "reviews",
+    "label": "Settled reviews"
+  },
+  {
+    "key": "review_decision_deleted",
+    "area": "reviews",
+    "label": "Removed a review decision"
+  },
+  {
+    "key": "review_label_saved",
+    "area": "reviews",
+    "label": "Labelled a review"
+  },
+  {
+    "key": "review_spot_checks_drawn",
+    "area": "reviews",
+    "label": "Drew spot checks"
+  },
+  {
+    "key": "heal_finding_dismissed",
+    "area": "reviews",
+    "label": "Dismissed a finding"
+  },
+  {
+    "key": "workflow_created",
+    "area": "workflows",
+    "label": "Created a workflow"
+  },
+  {
+    "key": "workflow_deleted",
+    "area": "workflows",
+    "label": "Deleted a workflow"
+  },
+  {
+    "key": "workflow_run_started",
+    "area": "workflows",
+    "label": "Started a workflow run"
+  },
+  {
+    "key": "workflow_run_finished",
+    "area": "workflows",
+    "label": "Finished a workflow run"
+  },
+  {
+    "key": "workflow_run_assessed",
+    "area": "workflows",
+    "label": "Assessed a workflow run"
+  },
+  {
+    "key": "load_started",
+    "area": "ontology",
+    "label": "Started a load"
+  },
+  {
+    "key": "load_made_current",
+    "area": "ontology",
+    "label": "Made a load current"
+  },
+  {
+    "key": "load_deleted",
+    "area": "ontology",
+    "label": "Deleted a load"
+  },
+  {
+    "key": "load_cancelled",
+    "area": "ontology",
+    "label": "Cancelled a load"
+  },
+  {
+    "key": "load_enrichment_stopped",
+    "area": "ontology",
+    "label": "Stopped a load’s People enrichment"
+  },
+  {
+    "key": "question_asked",
+    "area": "analyst",
+    "label": "Asked a question"
+  },
+  {
+    "key": "question_cancelled",
+    "area": "analyst",
+    "label": "Cancelled a question"
+  },
+  {
+    "key": "question_rated",
+    "area": "analyst",
+    "label": "Rated an answer"
+  },
+  {
+    "key": "founder_message_sent",
+    "area": "founder",
+    "label": "Sent Founder a message"
+  },
+  {
+    "key": "founder_thread_deleted",
+    "area": "founder",
+    "label": "Deleted a Founder thread"
+  },
+  {
+    "key": "founder_turn_cancelled",
+    "area": "founder",
+    "label": "Cancelled a Founder turn"
+  },
+  {
+    "key": "founder_turn_edited",
+    "area": "founder",
+    "label": "Edited a Founder turn"
+  },
+  {
+    "key": "founder_action_executed",
+    "area": "founder",
+    "label": "Ran a Founder action"
+  },
+  {
+    "key": "founder_action_refreshed",
+    "area": "founder",
+    "label": "Refreshed a Founder action"
+  },
+  {
+    "key": "founder_action_dismissed",
+    "area": "founder",
+    "label": "Dismissed a Founder action"
+  },
+  {
+    "key": "founder_runtime_updated",
+    "area": "founder",
+    "label": "Changed where Founder runs"
+  },
+  {
+    "key": "agent_host_pairing_created",
+    "area": "founder",
+    "label": "Started pairing a Founder helper"
+  },
+  {
+    "key": "agent_host_revoked",
+    "area": "founder",
+    "label": "Revoked a Founder helper"
+  },
+  {
+    "key": "dashboard_created",
+    "area": "dashboards",
+    "label": "Created a dashboard"
+  },
+  {
+    "key": "dashboard_updated",
+    "area": "dashboards",
+    "label": "Updated a dashboard"
+  },
+  {
+    "key": "dashboard_deleted",
+    "area": "dashboards",
+    "label": "Deleted a dashboard"
+  },
+  {
+    "key": "dashboard_pinned",
+    "area": "dashboards",
+    "label": "Pinned or unpinned a dashboard"
+  },
+  {
+    "key": "dashboard_visual_added",
+    "area": "dashboards",
+    "label": "Added an answer’s visual to a dashboard"
+  },
+  {
+    "key": "dashboard_published",
+    "area": "dashboards",
+    "label": "Published a dashboard link"
+  },
+  {
+    "key": "dashboard_unpublished",
+    "area": "dashboards",
+    "label": "Unpublished a dashboard link"
+  },
+  {
+    "key": "public_links_updated",
+    "area": "settings",
+    "label": "Changed public dashboard links"
+  },
+  {
+    "key": "automation_created",
+    "area": "automations",
+    "label": "Created an automation"
+  },
+  {
+    "key": "automation_updated",
+    "area": "automations",
+    "label": "Updated an automation"
+  },
+  {
+    "key": "automation_deleted",
+    "area": "automations",
+    "label": "Deleted an automation"
+  },
+  {
+    "key": "automation_approved",
+    "area": "automations",
+    "label": "Approved an automation"
+  },
+  {
+    "key": "automation_paused",
+    "area": "automations",
+    "label": "Paused an automation"
+  },
+  {
+    "key": "automation_resumed",
+    "area": "automations",
+    "label": "Resumed an automation"
+  },
+  {
+    "key": "automation_run_started",
+    "area": "automations",
+    "label": "Ran an automation"
+  },
+  {
+    "key": "automation_run_cancelled",
+    "area": "automations",
+    "label": "Cancelled an automation run"
+  },
+  {
+    "key": "enrichment_updated",
+    "area": "settings",
+    "label": "Changed People enrichment"
+  },
+  {
+    "key": "ai_settings_updated",
+    "area": "settings",
+    "label": "Changed AI models"
+  },
+  {
+    "key": "answer_settings_updated",
+    "area": "settings",
+    "label": "Changed how answers read"
+  },
+  {
+    "key": "access_grants_set",
+    "area": "access",
+    "label": "Changed source grants"
+  },
+  {
+    "key": "member_restriction_set",
+    "area": "access",
+    "label": "Changed a member’s restriction"
+  },
+  {
+    "key": "team_created",
+    "area": "access",
+    "label": "Created a team"
+  },
+  {
+    "key": "team_updated",
+    "area": "access",
+    "label": "Updated a team"
+  },
+  {
+    "key": "team_deleted",
+    "area": "access",
+    "label": "Deleted a team"
+  },
+  {
+    "key": "slack_install_started",
+    "area": "slack",
+    "label": "Started adding Slack"
+  },
+  {
+    "key": "slack_installed",
+    "area": "slack",
+    "label": "Added Slack"
+  },
+  {
+    "key": "slack_disconnected",
+    "area": "slack",
+    "label": "Disconnected Slack"
+  },
+  {
+    "key": "slack_settings_updated",
+    "area": "slack",
+    "label": "Changed Slack settings"
+  },
+  {
+    "key": "slack_link_created",
+    "area": "slack",
+    "label": "Linked a Slack account"
+  },
+  {
+    "key": "slack_link_deleted",
+    "area": "slack",
+    "label": "Unlinked a Slack account"
+  },
+  {
+    "key": "slack_access_set",
+    "area": "slack",
+    "label": "Changed a Slack account’s access"
+  },
+  {
+    "key": "slack_user_search_started",
+    "area": "slack",
+    "label": "Started connecting Slack search"
+  },
+  {
+    "key": "slack_user_search_connected",
+    "area": "slack",
+    "label": "Connected Slack search"
+  },
+  {
+    "key": "slack_user_search_disconnected",
+    "area": "slack",
+    "label": "Disconnected Slack search"
+  },
+  {
+    "key": "relay_link_started",
+    "area": "slack",
+    "label": "Started linking Slack through Helix"
+  },
+  {
+    "key": "relay_linked",
+    "area": "slack",
+    "label": "Linked Slack through Helix"
+  },
+  {
+    "key": "relay_updated",
+    "area": "slack",
+    "label": "Changed the Slack relay"
+  },
+  {
+    "key": "relay_unlinked",
+    "area": "slack",
+    "label": "Unlinked the Slack relay"
+  },
+  {
+    "key": "relay_link_authorized",
+    "area": "slack",
+    "label": "Authorized a local install’s Slack link"
+  },
+  {
+    "key": "relay_link_revoked",
+    "area": "slack",
+    "label": "Revoked a local install’s Slack link"
+  },
+  {
+    "key": "audit_log_exported",
+    "area": "audit",
+    "label": "Exported the audit log"
+  },
+  {
+    "key": "workspace_created",
+    "area": "workspace",
+    "label": "Created a workspace"
+  },
+  {
+    "key": "project_created",
+    "area": "workspace",
+    "label": "Created a project"
+  },
+  {
+    "key": "database_created",
+    "area": "workspace",
+    "label": "Created a database"
+  },
+  {
+    "key": "agent_key_created",
+    "area": "access",
+    "label": "Created an agent key"
+  },
+  {
+    "key": "agent_key_revoked",
+    "area": "access",
+    "label": "Revoked an agent key"
+  },
+  {
+    "key": "member_invited",
+    "area": "access",
+    "label": "Invited a member"
+  },
+  {
+    "key": "invitation_revoked",
+    "area": "access",
+    "label": "Revoked an invitation"
+  },
+  {
+    "key": "member_removed",
+    "area": "access",
+    "label": "Removed a member"
+  },
+  {
+    "key": "member_role_changed",
+    "area": "access",
+    "label": "Changed a member’s role"
+  },
+  {
+    "key": "connector_syncs_scheduled",
+    "area": "connectors",
+    "label": "Scheduled syncs"
+  },
+  {
+    "key": "connector_account_broken",
+    "area": "connectors",
+    "label": "Lost a connection’s sign-in"
+  },
+  {
+    "key": "ontology_refresh_queued",
+    "area": "ontology",
+    "label": "Queued a refresh"
+  },
+  {
+    "key": "load_ended",
+    "area": "ontology",
+    "label": "A load ended"
+  },
+  {
+    "key": "generation_ended",
+    "area": "ontology",
+    "label": "A generation ended"
+  },
+  {
+    "key": "load_retention_deleted",
+    "area": "ontology",
+    "label": "Let an old load go"
+  },
+  {
+    "key": "automation_run_triggered",
+    "area": "automations",
+    "label": "Triggered an automation run"
+  },
+  {
+    "key": "automations_paused_owner_left",
+    "area": "automations",
+    "label": "Paused automations whose owner left"
+  },
+  {
+    "key": "slack_uninstalled",
+    "area": "slack",
+    "label": "Slack was uninstalled"
+  },
+  {
+    "key": "agent_host_paired",
+    "area": "founder",
+    "label": "Paired a Founder helper"
+  }
+]

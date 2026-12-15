@@ -78,6 +78,8 @@ func TestMessageStartsTurnAndReplyFollowsIt(t *testing.T) {
 	assert.Equal(t, "Which customers *renewed*? Ask <all>", turn.Input)
 	assert.JSONEq(t, `{"time_zone":"Europe/London"}`, string(turn.PageContext))
 	assert.Equal(t, 1, w.threads())
+	assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: adaID, WorkspaceID: w.ws, Via: ports.ViaSlack}}, w.sessions.opened(),
+		"as the person, through Slack")
 	r := w.row(in)
 	assert.Equal(t, "done", r.status)
 	var payload *string

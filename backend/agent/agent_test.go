@@ -995,7 +995,8 @@ func TestATurnReadsWithToolsAndAnswers(t *testing.T) {
 	assert.Equal(t, 2, a.Steps)
 	assert.EqualValues(t, 2*(100*2000+10*10000)/1000, a.Spend.USDMicros)
 	assert.Equal(t, []string{"started", "tool_call", "tool_result", "text", "finished"}, h.db.eventTypes())
-	assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: user, WorkspaceID: ws}}, h.host.actors, "it acts as its person")
+	assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: user, WorkspaceID: ws, Via: ports.ViaFounder}}, h.host.actors,
+		"it acts as its person, through Founder")
 	require.Len(t, h.db.messages, 4)
 
 	first := h.model.requests[0]

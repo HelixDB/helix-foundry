@@ -185,8 +185,11 @@ var methods = map[string]check{
 	foundry("CreateFoundryAgentHostPairing"): checkWorkspace,
 	foundry("RevokeFoundryAgentHost"):        checkWorkspace,
 	// Owners manage service credentials' source grants; grantees read their own.
-	foundry("GetMyFoundryAccess"):         checkWorkspace,
-	foundry("ListFoundryAccess"):          checkWorkspace,
+	foundry("GetMyFoundryAccess"): checkWorkspace,
+	foundry("ListFoundryAccess"):  checkWorkspace,
+	// The audit log: who changed what in the workspace.
+	foundry("ListFoundryAuditEvents"):     checkWorkspace,
+	foundry("ExportFoundryAuditEvents"):   checkWorkspace,
 	foundry("SetFoundryAccessGrants"):     checkWorkspace,
 	foundry("PreviewFoundryAccessChange"): checkWorkspace,
 	foundry("ListFoundrySourceAudiences"): checkWorkspace,
