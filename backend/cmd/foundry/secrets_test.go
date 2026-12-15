@@ -229,11 +229,22 @@ func TestRunInitSecretsFlags(t *testing.T) {
 	}
 }
 
+func makeWritable(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		_ = os.Chmod(filepath.Join(dir, entry.Name()), 0o600)
+	}
+}
+
 // writeSecrets is a secrets directory as init-secrets writes it, with
 // known values.
 func writeSecrets(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	t.Cleanup(func() { makeWritable(dir) })
 	for file, v := range map[string]string{
 		secretSiteToken: siteToken + "\n", secretS3: "s3-from-file", secretMySQLPassword: "pw-from-file",
 		secretConnectorKey: base64.StdEncoding.EncodeToString(make([]byte, 32)),
@@ -294,7 +305,11 @@ func TestSecretsDirMissing(t *testing.T) {
 			_ = os.Remove(filepath.Join(dir, secretSiteToken))
 			_ = os.WriteFile(filepath.Join(dir, secretSiteToken), []byte(" \n"), 0o400)
 		}, "site-token is empty"},
-		"an unreadable directory": {func(dir string) { _ = os.RemoveAll(dir); _ = os.WriteFile(dir, nil, 0o600) }, "local.secrets_dir"},
+		"an unreadable directory": {func(dir string) {
+			makeWritable(dir)
+			_ = os.RemoveAll(dir)
+			_ = os.WriteFile(dir, nil, 0o600)
+		}, "local.secrets_dir"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := writeSecrets(t)
