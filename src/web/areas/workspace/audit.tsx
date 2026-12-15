@@ -501,8 +501,8 @@ function AuditLog() {
       </Panel>
       {!SELF_HOSTED && (
         <p className="wk-note">
-          Members, invitations, roles, agent keys, projects and databases
-          changed in Helix aren’t listed here: the Helix dashboard keeps them.
+          Projects and databases changed in Helix aren’t listed here: the Helix
+          dashboard keeps them.
         </p>
       )}
       {open && (

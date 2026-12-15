@@ -562,7 +562,7 @@ func (e auditEntry) resolved(method string) (auditEntry, error) {
 	}
 	in, out := md.Input(), md.Output()
 	switch {
-	case !e.action.Valid() || e.action.System():
+	case !e.action.Valid() || e.action.System() || e.action.Host():
 		return e, fmt.Errorf("action %d is no API action", e.action)
 	case !e.resource.Valid():
 		return e, fmt.Errorf("resource type %d is none of the set", e.resource)

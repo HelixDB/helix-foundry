@@ -1543,7 +1543,8 @@
               "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
               "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -1867,7 +1868,8 @@
               "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
               "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
               "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
             ],
             "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
           },
@@ -12016,7 +12018,8 @@
         "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
         "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
         "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
-        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_KEY_UPDATED"
       ],
       "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
       "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
