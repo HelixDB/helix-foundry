@@ -1193,6 +1193,9 @@ const RULES: Record<string, Rule> = {
   // How the workspace's answers read: a grantee reads them, and its
   // answers follow them.
   [`GET ${W}/answer-settings`]: "workspace",
+  // What each role may do: a grantee reads it, so its shell hides what
+  // its role's levels hide.
+  [`GET ${W}/roles`]: "workspace",
   [`GET ${W}/slack`]: "workspace",
   [`POST ${W}/slack/links:preview`]: "workspace",
   [`POST ${W}/slack/links`]: "workspace",
