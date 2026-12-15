@@ -86,6 +86,10 @@ const (
 	// skipInternalDoor is a host's or relay's internal call, whose person's
 	// decision is recorded on the public side.
 	skipInternalDoor
+	// skipPersonal is how a person keeps their own Founder threads (pins,
+	// groups, settle marks and their auto-settle setting): it changes
+	// nothing of the workspace's and no one else sees it.
+	skipPersonal
 )
 
 // auditSkip records nothing of a method's calls.
@@ -510,6 +514,13 @@ var auditSkipped = map[auditSkipReason][]string{
 	},
 	skipPieceSend: {
 		foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName,
+	},
+	skipPersonal: {
+		foundryv1.FoundryService_UpdateFoundryAgentThread_FullMethodName,
+		foundryv1.FoundryService_CreateFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName,
 	},
 	skipInternalDoor: {
 		foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName,
