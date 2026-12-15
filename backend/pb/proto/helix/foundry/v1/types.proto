@@ -60,7 +60,8 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // hubspot, postgres, mysql, s3, sqlserver, snowflake or events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake, convex, shopify, klaviyo,
+  // meta_ads, google_ads, amazon_seller, sevdesk or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -280,6 +281,20 @@ message GoogleWorkspaceConnectorConfig {
   string subject = 2;
   // Days of past calendar events to keep, 1 to 365; 0 is 90.
   int32 event_days = 3;
+  // The Drive folders whose files are read, with every folder under them;
+  // unset reads every file the user can open. It scopes the files table and
+  // the Docs, transcripts and PDFs made of it, not Calendar or the
+  // Directory.
+  GoogleDriveFolders drive_folders = 4;
+}
+
+// GoogleDriveFolders are the Drive folders a Google Workspace connector
+// reads the files of. Set, it names at least one: an empty list is refused,
+// never read as every folder.
+message GoogleDriveFolders {
+  // Folder ids, as in a folder's link after /folders/ (a shared drive's id
+  // is its top folder's), 1 to 50; repeats are dropped.
+  repeated string folder_ids = 1;
 }
 
 // DatabuddyConnectorConfig reads a Databuddy organization's web analytics:
@@ -709,6 +724,158 @@ message PowerBIConnectorConfig {
   repeated string tables = 5;
 }
 
+// ConvexConnectorConfig reads the tables of a Convex deployment's app (its
+// root component), on Convex Cloud or self-hosted, through Convex's Data
+// Sync API (streaming export, which Convex Cloud offers on its Pro plan):
+// each table keyed by _id, its columns the shape Convex keeps of its
+// documents. Plans that follow changes read only what changed since the
+// last sync, deletes included, from the stream's cursor.
+message ConvexConnectorConfig {
+  // The deployment's URL, https://<name>.convex.cloud, or a self-hosted
+  // deployment's public HTTPS origin.
+  string deployment_url = 1;
+  // A deploy key with the deployment:data:view permission, made under
+  // Deploy keys in the deployment's Settings; write-only.
+  string api_key = 2;
+  // Tables to sync; empty means every table.
+  repeated string tables = 3;
+}
+
+// ShopifyConnectorConfig reads one Shopify store through the GraphQL Admin
+// API (2026-10), its large tables with bulk operations: its orders with
+// their lines, shipping lines, transactions, refunds (to the line), returns
+// and fulfillments; customers; products, variants and inventory;
+// discounts; locations; and Shopify Payments payouts, balance transactions
+// and disputes, as far as the app's access scopes and protected customer
+// data access allow. Plans that follow changes read orders, customers and
+// products changed since the last sync, and the last 30 days of payouts and
+// balance transactions.
+message ShopifyConnectorConfig {
+  // The store's permanent domain, <name>.myshopify.com; its bare name or an
+  // admin URL (admin.shopify.com/store/<name>) is taken too. Not a custom
+  // domain.
+  string shop = 1;
+  // A Dev Dashboard app's Client ID. Empty when the credential is a custom
+  // app's Admin API access token (an app made in the Shopify admin before
+  // 2026-01-01).
+  string client_id = 2;
+  // The Dev Dashboard app's Client secret when client_id is set, else the
+  // custom app's Admin API access token (shpat_…); write-only.
+  string api_key = 3;
+}
+
+// KlaviyoConnectorConfig reads a Klaviyo account with a private API key: its
+// profiles, lists, segments and their members, campaigns (audiences,
+// messages, variations), flows (actions, messages), metrics, the events of
+// chosen metrics, and campaign, flow, segment and metric reports by day
+// from a history start.
+message KlaviyoConnectorConfig {
+  // Klaviyo private API key (pk_…), best a Read-Only key; write-only.
+  string api_key = 1;
+  // First day of history, YYYY-MM-DD, for events and reports. Empty: the
+  // day two years before the connector is made, stored as that date.
+  string history_start = 2;
+  // Metrics whose events are read, by id. Empty: the account's Placed Order
+  // metrics.
+  repeated string event_metric_ids = 3;
+  // Segments whose members are read, by id, at most 100. Empty: none.
+  repeated string segment_ids = 4;
+  // Conversion metric of campaign and flow reports, by id. Empty: Placed
+  // Order.
+  string conversion_metric_id = 5;
+  // Read profiles with Klaviyo's predictive analytics (slower reads).
+  bool predictive_analytics = 6;
+}
+
+// MetaAdsConnectorConfig reads Meta (Facebook and Instagram) ad accounts
+// through the Marketing API with a system user's access token: the
+// accounts, their campaigns, ad sets, ads and the ads' creatives, and daily
+// ad-level insights from history_start on (archived and deleted ads
+// included), also by age and gender, by country and by placement, and the
+// ads' actions by type. Values follow each ad set's attribution setting, as
+// Ads Manager shows them. Every sync reads the last 30 days of insights
+// again: Meta updates them for 28 days.
+message MetaAdsConnectorConfig {
+  // System user access token with the ads_read permission, made in Business
+  // settings › Users › System users with expiry Never; write-only.
+  string api_key = 1;
+  // Ad account ids, as act_<digits> or <digits>; empty reads every ad
+  // account the system user is assigned.
+  repeated string ad_account_ids = 2;
+  // First day of insights to keep, YYYY-MM-DD; empty is two years before
+  // the connector was made. Meta serves only the last 37 months: earlier
+  // days are never read, and days that age past them are kept as read.
+  string history_start = 3;
+}
+
+// GoogleAdsConnectorConfig reads Google Ads accounts through the Google Ads
+// API (REST, GAQL), signed in with the customer's own Google credential: a
+// service account's JSON key, or the authorized-user JSON of their own OAuth
+// client (client id, client secret and refresh token). The credential's
+// Google Cloud project needs the Google Ads API with Explorer access or
+// above; no developer token is needed. It reads the accounts, campaigns, ad
+// groups, ads, keywords and conversion actions, and their daily metrics,
+// search terms (Performance Max's too) and conversions from history_start:
+// Google serves daily data for 37 months, so older days are kept only from
+// earlier syncs. Plans that follow changes read the last 30 days again at
+// every sync, since conversions restate them.
+message GoogleAdsConnectorConfig {
+  // The service account's JSON key, or the authorized-user JSON
+  // (client_id, client_secret, refresh_token); write-only.
+  string credentials_json = 1;
+  // The manager account (MCC) the credential reaches the accounts through,
+  // as 10 digits (hyphens allowed), sent as login-customer-id; empty when
+  // the credential is a user of each account itself.
+  string login_customer_id = 2;
+  // The client accounts to read, 10 digits each (hyphens allowed), at most
+  // 50; empty takes every enabled client account the credential reaches
+  // when the connection is made, and stores them.
+  repeated string customer_ids = 3;
+  // The first day of daily data to keep, YYYY-MM-DD; empty is two years
+  // before the connection is made.
+  string history_start = 4;
+}
+
+// AmazonSellerConnectorConfig reads an Amazon seller account through the
+// Selling Partner API as the seller's own private app: order lines from
+// Amazon's order reports (no buyer details), finances (transactions,
+// payouts, the last 90 days of settlement reports), FBA inventory, listings
+// and catalog items, returns, and daily sales and traffic, as far as the
+// app's roles allow. An update that changes the client secret or the
+// refresh token enters both; both blank keep the stored ones.
+message AmazonSellerConnectorConfig {
+  // The region the seller sells in: "na" (North America and Brazil), "eu"
+  // (Europe, Middle East, India and Africa) or "fe" (Far East).
+  string region = 1;
+  // Marketplaces to read, by id (A1PA6795UKMFR9 is Germany), all in the
+  // region; empty reads every marketplace the seller sells in there.
+  repeated string marketplace_ids = 2;
+  // The private app's LWA client identifier
+  // (amzn1.application-oa2-client.…), under View LWA credentials.
+  string client_id = 3;
+  // The app's LWA client secret (amzn1.oa2-cs.v1.…); write-only. Amazon
+  // makes you rotate it every 180 days.
+  string client_secret = 4;
+  // The refresh token Seller Central shows when you authorize the app
+  // (Atzr|…); write-only. Authorize the app again after adding a role.
+  string refresh_token = 5;
+  // First day of history the date-windowed tables read, YYYY-MM-DD; empty
+  // is two years before the connector was made. Sales and traffic reach
+  // back 2 years and settlement reports 90 days, whatever this says.
+  string history_start = 6;
+}
+
+// SevdeskConnectorConfig reads a sevdesk account's bookkeeping: contacts with
+// their addresses, email and phone entries and DATEV debitor and creditor
+// numbers, invoices, credit notes, orders and vouchers (Belege) with their
+// positions, check accounts and their transactions, which document each
+// transaction was booked to, booking accounts (SKR03/SKR04), parts and tags.
+message SevdeskConnectorConfig {
+  // sevdesk API token (32 hexadecimal characters) of an administrator,
+  // shown under Erweiterungen › API; write-only.
+  string api_key = 1;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -744,6 +911,13 @@ message ConnectorConfig {
     MongoDBConnectorConfig mongodb = 31;
     PowerBIConnectorConfig powerbi = 32;
     HubSpotConnectorConfig hubspot = 33;
+    ConvexConnectorConfig convex = 34;
+    ShopifyConnectorConfig shopify = 35;
+    KlaviyoConnectorConfig klaviyo = 36;
+    MetaAdsConnectorConfig meta_ads = 37;
+    GoogleAdsConnectorConfig google_ads = 38;
+    AmazonSellerConnectorConfig amazon_seller = 39;
+    SevdeskConnectorConfig sevdesk = 40;
   }
 }
 
@@ -958,7 +1132,9 @@ message ConnectorSync {
   string connector_id = 2;
   ConnectorSyncStatus status = 3;
   int32 attempts = 4;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued sync,
+  // why it waits to be tried again. Unset while an attempt claimed from the
+  // queue runs.
   string error = 5;
   int64 rows_synced = 6;
   google.protobuf.Timestamp created_at = 7;
@@ -1311,7 +1487,9 @@ message OntologyGeneration {
   // Unset for a revision, whose parent is revision.parent_version_id.
   string base_version_id = 6;
   int32 attempts = 7;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued
+  // generation, why it waits to be tried again. Unset while an attempt
+  // claimed from the queue runs.
   string error = 8;
   // The draft it stored, once succeeded. It is not made current, unless
   // load_when_ready made it the ontology's first.
@@ -1358,6 +1536,95 @@ message OntologyGeneration {
   // Which round of questions questions are, from 1 (0 without questions):
   // each answer lets the agent ask again. AnswerOntologyGeneration names it.
   int32 question_round = 26;
+  // How many other generations and revisions, of any workspace, the worker
+  // takes before this one: those running and those queued to start earlier.
+  // A number only. Set only by GetOntologyGeneration, while status is queued.
+  optional int32 queue_ahead = 27;
+  // What an AI draft's agent has done so far, written every few seconds
+  // while it runs and kept once it ends; unset for a sample, a revision,
+  // and a generation from before progress.
+  OntologyGenerationProgress progress = 28;
+  // Whether GenerateOntologyRequest.continue_generation_id may name it: its
+  // draft stopped early (progress.stopped) and the agent's turn is kept to
+  // go on from. A newer generation of the ontology, or deleting it, lets
+  // the turn go.
+  bool continuable = 29;
+  // The stopped-early generation this one goes on from
+  // (GenerateOntologyRequest.continue_generation_id); empty otherwise.
+  string continued_from_generation_id = 30;
+}
+
+// OntologyGenerationProgress is what a draft's agent turn has done against
+// its caps, which the generation's turns share. A turn that stops for the
+// model's context, evidence still being gathered, an unfinished draft or a
+// model failure another try may clear goes on by itself, up to
+// max_continues times, while a tenth of the generation's spend, steps and
+// time is left: continues counts them. A turn stopped by its spend, steps
+// or time has used what the generation had left, so it doesn't.
+message OntologyGenerationProgress {
+  OntologyGenerationPhase phase = 1;
+  // Model calls made, of at most max_steps.
+  int32 steps = 2;
+  int32 max_steps = 3;
+  // What the model calls cost, in US dollars, of at most max_usd.
+  double usd = 4;
+  double max_usd = 5;
+  // Seconds the generation's turns have run, the current one's so far
+  // included, of at most max_wall_secs, which its turns share.
+  int32 elapsed_secs = 6;
+  int32 max_wall_secs = 7;
+  // The tables (synced and table files) the agent has looked at, of tables.
+  int32 tables_read = 8;
+  int32 tables = 9;
+  int32 continues = 10;
+  int32 max_continues = 11;
+  // The agent is near a cap and finishing what it has.
+  bool wrapping_up = 12;
+  // Why the draft stopped early; unspecified while it runs and when it
+  // finished. A stopped draft lists what it left out in its definition.
+  OntologyGenerationStop stopped = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// OntologyGenerationPhase is what the agent is doing, from its last tool.
+enum OntologyGenerationPhase {
+  ONTOLOGY_GENERATION_PHASE_UNSPECIFIED = 0;
+  // Reading the sources before the agent's turn starts.
+  ONTOLOGY_GENERATION_PHASE_PREPARING = 1;
+  // Reading tables and documents.
+  ONTOLOGY_GENERATION_PHASE_READING = 2;
+  // Checking keys and joins.
+  ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS = 3;
+  // Writing the draft's items.
+  ONTOLOGY_GENERATION_PHASE_WRITING = 4;
+  // Trying the draft's mappings on the data.
+  ONTOLOGY_GENERATION_PHASE_DRY_RUN = 5;
+  // Trying the draft's extraction on documents.
+  ONTOLOGY_GENERATION_PHASE_PREVIEWING = 6;
+  // Evaluating the draft's rules on the data.
+  ONTOLOGY_GENERATION_PHASE_EVALUATING = 7;
+  // Checking the whole draft.
+  ONTOLOGY_GENERATION_PHASE_CHECKING = 8;
+  ONTOLOGY_GENERATION_PHASE_FINISHING = 9;
+}
+
+// OntologyGenerationStop is why a draft stopped early.
+enum OntologyGenerationStop {
+  ONTOLOGY_GENERATION_STOP_UNSPECIFIED = 0;
+  // Its turns ran out of time.
+  ONTOLOGY_GENERATION_STOP_WALL = 1;
+  // It made max_steps model calls.
+  ONTOLOGY_GENERATION_STOP_STEPS = 2;
+  // It spent max_usd.
+  ONTOLOGY_GENERATION_STOP_USD = 3;
+  // The conversation grew past the model's context.
+  ONTOLOGY_GENERATION_STOP_CONTEXT = 4;
+  // Evidence for its rules was still being gathered.
+  ONTOLOGY_GENERATION_STOP_PENDING = 5;
+  // The model failed in a way another try may clear.
+  ONTOLOGY_GENERATION_STOP_MODEL = 6;
+  // The model stopped before its draft accounted for every source.
+  ONTOLOGY_GENERATION_STOP_UNFINISHED = 7;
 }
 
 message OntologyGenerationTable {
@@ -1818,11 +2085,16 @@ message FoundryGraphJob {
   // queued, running, succeeded, budget_exhausted, failed or cancelled (a
   // delete a new load went before, or any job of a deleted ontology).
   string status = 3;
-  // provisioning, ingest, documents or finishing; deleting for a delete.
+  // provisioning, ingest, documents or finishing; deleting for a delete. A
+  // load or apply job starts at provisioning (a running job there is
+  // preparing its attempt), an extract or resend at documents. A queued job
+  // keeps the phase its last attempt reached.
   string phase = 4;
   FoundryGraphJobProgress progress = 5;
   int64 usd_micros = 6;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued job,
+  // why it waits to be tried again. Unset while an attempt claimed from the
+  // queue runs.
   optional string error = 7;
   google.protobuf.Timestamp created_at = 8;
   google.protobuf.Timestamp started_at = 9;
@@ -1838,8 +2110,10 @@ message FoundryGraphJob {
 // FoundryLoad is one write of an approved version into an ontology's
 // database. Its id is the id of the load job that creates it, and every node
 // and edge it writes carries that id as foundry_load, so loads of different
-// versions sit side by side. Foundry keeps the current load and the newest
-// others, five in all, and deletes the rest in the background.
+// versions sit side by side. Foundry keeps the current load, one ready or
+// partial load to roll back to (at the end of the job that made a new load
+// current, the one it replaced; at any other job's end, the newest) and the
+// newest others, five in all, and deletes the rest in the background.
 message FoundryLoad {
   string id = 1;
   string version_id = 2;
@@ -1864,7 +2138,8 @@ message FoundryLoad {
   // count every chunk (an ingest retried after part of it was written).
   // Extraction changes the live records, which the graph holds, not this.
   optional uint64 ingest_violations = 11;
-  // user, or refresh when a changed table queued it.
+  // user, refresh when a changed table queued it, or staged: written beside
+  // the current load and not made current yet (it becomes user once it is).
   string origin = 12;
   // Its People enrichment step; unset when its version enriches no one.
   FoundryLoadEnrichment enrichment = 13;
@@ -2074,9 +2349,16 @@ message FoundryQuestion {
   // The agent's AskResult as JSON (ask_result.json): set once answered or
   // cannot_answer, and for a failed question whose agent sent one.
   string result_json = 8;
-  // Why it failed or was retried, for the user.
+  // Why it failed, for the user, or on a queued question why it waits: why
+  // its last attempt stopped (attempts can still be 0: an attempt stopped
+  // before the agent began is given back), or the workspace's limit that
+  // holds it back, "waiting: ...". Unset while an attempt claimed from the
+  // queue runs.
   string error = 9;
-  // What its attempts spent, in millionths of a US dollar.
+  // What its attempts were charged, in millionths of a US dollar: on a priced
+  // model an attempt that began and stopped before its result is charged the
+  // question's cap, since what it spent is unknown, so this can be more than
+  // its result's usage. A model priced free is charged nothing.
   int64 usd_micros = 10;
   // The seq of its newest event; 0 before any.
   int32 last_seq = 11;
@@ -2084,20 +2366,38 @@ message FoundryQuestion {
   google.protobuf.Timestamp created_at = 13;
   google.protobuf.Timestamp started_at = 14;
   google.protobuf.Timestamp finished_at = 15;
-  // Attempts claimed so far; a queued question with attempts above 0 is
-  // waiting to be retried, and error says why.
+  // Attempts claimed so far. An attempt is given back only when its worker
+  // stopped, or the agent was too busy, before the agent began; every other
+  // attempt is counted, so each attempt that is charged is. A queued question
+  // with attempts above 0 is waiting to be retried, and error says why,
+  // unless a workspace limit holds it back (an error starting "waiting: ").
   int32 attempts = 16;
-  // What a running question holds back of the month's budget: its cap.
+  // What a running question holds back of the month's budget: its cap, until
+  // its attempt finds it runs on a model priced free, which holds back none.
   int64 reserved_micros = 17;
   // The day it is answered as of, YYYY-MM-DD; empty for when it was asked.
   string valid_at = 18;
+  // The caller's own rating of its answer (RateFoundryQuestion); unset until
+  // they rate it.
+  FoundryQuestionRating my_rating = 19;
+}
+
+// FoundryQuestionRating is one person's grade of a question's answer.
+message FoundryQuestionRating {
+  // 1 (poor) to 5 (excellent).
+  int32 rating = 1;
+  // What was right or wrong; empty for none.
+  string note = 2;
+  // When they last rated it.
+  google.protobuf.Timestamp rated_at = 3;
 }
 
 // FoundryQuestionBudget is a workspace's questions budget this calendar
 // month (UTC), apart from its loads', and the caps every question runs
 // under. A question is refused when what the month spent plus its cap passes
 // the budget, and waits, queued, while running questions' reservations
-// leave too little.
+// leave too little. On a model priced free (unmetered) nothing is charged, so
+// only the counts bind.
 message FoundryQuestionBudget {
   // In millionths of a US dollar.
   int64 monthly_usd_micros = 1;
@@ -2110,6 +2410,10 @@ message FoundryQuestionBudget {
   // Per workspace: questions running at once, and asked in an hour.
   int32 concurrent_limit = 7;
   int32 hourly_limit = 8;
+  // The workspace's questions run on a model priced free (its owner's
+  // setting, else the deployment's default): they are charged nothing, so the
+  // money fields say nothing of what a question costs. Unset is metered.
+  bool unmetered = 9;
 }
 
 // FoundryUsageTask is a kind of model work a workspace's month of AI spend
@@ -2193,8 +2497,9 @@ message FoundryGraphJobProgress {
 
 // What settles a review (SettleFoundryReview's decision).
 enum FoundryReviewSettle {
-  // No decision settles it: a conflict on a link that holds many values, or
-  // a reason the backend doesn't settle.
+  // No decision settles it: a conflict on a link that holds many values, a
+  // review of a table row (FoundryReview.row), or a reason the backend
+  // doesn't settle.
   FOUNDRY_REVIEW_SETTLE_UNSPECIFIED = 0;
   // resolve: link its name to one of its candidates, or say it is not in
   // the data.
@@ -2217,7 +2522,11 @@ message FoundryReview {
   // adjudicated, legal_form, part_name or own_name (a name to resolve);
   // prop_conflict (documents state a property differently); low_confidence,
   // unverified or conflict (a statement held back); or another of the
-  // engine's.
+  // engine's. A table row's review (row) starts row_: row_dangling (its fact
+  // names an entity the load doesn't hold), row_missing_entity (the entity
+  // its row only adds to is not in the load), row_prop_conflict (its row
+  // gives a property another value than the load holds), row_ and the reason
+  // its fact was held (row_conflict), or row_unreadable.
   string reason = 2;
   FoundryReviewSettle settle = 3;
   // The type its name or property is of; empty for a held statement.
@@ -2230,8 +2539,11 @@ message FoundryReview {
   // it may be.
   string norm_name = 8;
   repeated string candidates = 9;
-  // The entity and property of a prop_conflict, and the values its
-  // documents state.
+  // The entity and property of a prop_conflict or an
+  // attribute_low_confidence review, and the values its documents state:
+  // each that disputes the property, or the one value held back for a person
+  // (scored under the bar, or its passage doesn't name whose it is), which
+  // no decision settles.
   string entity_key = 10;
   string prop = 11;
   repeated FoundryReviewValue values = 12;
@@ -2246,6 +2558,41 @@ message FoundryReview {
   // The entities it concerns as the load holds them (FOUNDRY_CONCERNS): a
   // name's candidates, a property's entity. Their names are untrusted.
   repeated FoundryReviewEntity entities = 17;
+  // Set for a review of a table row, which has no document, quote or
+  // statement of its own and which no decision settles.
+  optional FoundryReviewRow row = 18;
+  // Why no release of this held statement is taken; empty when one is.
+  // two_readings: another held review of its document has its claim key and
+  // place and states something else, and a release names the place, not the
+  // statement, so SettleFoundryReview refuses it. A reject is taken, and
+  // rejects every statement of the claim at the place.
+  string not_approvable = 19;
+}
+
+// A review of a table row: what a mapping's row stated that its load didn't
+// write (the engine's ReviewRecord). No decision settles it: it clears when
+// the source's rows, its mapping, or the entity it waits for change. Its
+// values are the source's: untrusted.
+message FoundryReviewRow {
+  // fact (a link between two entities), prop (a property's value) or entity
+  // (an entity the row only adds to); empty when the record doesn't say.
+  string kind = 1;
+  // The table, by the id mappings read it by, and the mapping that read it.
+  string source_id = 2;
+  string mapping = 3;
+  // The row's key in its table; empty for People enrichment's rows, whose
+  // key is the provider's profile id.
+  string row_key = 4;
+  // The entity whose arrival or change lets a later load write it.
+  FoundryReviewEntity waits_for = 5;
+  // A fact's link and ends.
+  string link = 6;
+  FoundryReviewEntity subject = 7;
+  FoundryReviewEntity object = 8;
+  // A prop's property and the value the row gave, as JSON; the value is
+  // left out when it is long, and for People enrichment's rows.
+  string prop = 9;
+  string value_json = 10;
 }
 
 // An entity a review concerns, by the stored identity its candidates and
@@ -2265,7 +2612,7 @@ message FoundryReviewSpan {
   int64 end = 3;
 }
 
-// One value documents state for a prop_conflict's property.
+// One value a document states for a review's property.
 message FoundryReviewValue {
   // The value as JSON, as a prop decision takes it.
   string value_json = 1;
@@ -2562,7 +2909,8 @@ enum FoundryReviewCardKind {
   FOUNDRY_REVIEW_CARD_KIND_VALUE = 3;
 }
 
-// An ontology's current load and how many cards it asks to decide.
+// An ontology's current (or staged) load and how many cards it asks to
+// decide.
 message FoundryReviewSummary {
   string ontology_id = 1;
   string load_id = 2;
@@ -2852,6 +3200,12 @@ message FoundryAIConfig {
   // on. A failed check never fails the setting: the rest of Foundry's model
   // work runs on it, and the Assistant refuses its turns, saying why.
   FoundryAIAssistantCheck assistant_check = 13;
+  // The task whose check failed first (draft, ask, extract, verify or
+  // title), with probe_failure; empty otherwise.
+  string probe_role = 14;
+  // What the provider said of that failure, trimmed to 400 characters and
+  // never holding the key; empty when it said nothing.
+  string probe_message = 15;
 }
 
 // FoundryAIAssistantCheck is what the Assistant's tool check of a setting
@@ -2876,6 +3230,16 @@ message FoundryAIDefault {
   FoundryAIKind kind = 1;
   FoundryAIModels models = 2;
   string label = 3;
+  // A local install's configured default (local/.env) is tested once as
+  // foundry starts; when that test failed: the task whose check failed
+  // first (draft, ask, extract, verify or title), the agent ModelFailure
+  // and the check's ProbeDetail, and what the provider said, as a saved
+  // setting's probe_* say them. Empty when it passed, hasn't ended, or
+  // didn't run; the default still runs.
+  string probe_role = 4;
+  string probe_failure = 5;
+  string probe_detail = 6;
+  string probe_message = 7;
 }
 
 // FoundryAIKey is whether a kind's calls carry an API key.
@@ -2919,6 +3283,23 @@ message FoundryAI {
   // machine (default, when it found one); unset hosted, and in an install
   // whose FOUNDRY_AI_PROVIDER names its default.
   FoundryAIDetected detected = 8;
+  // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
+  // can't be used, so default is unset: model work waits for an owner's
+  // choice. With default set, why the extras beside it can't be (its
+  // FOUNDRY_AI_EXTRA_*_API_KEY), which it runs without. Empty when all can,
+  // and hosted.
+  string default_problem = 9;
+  // The models Founder's own worker may run a message on, on the setting in
+  // force (active, else default), the ask model first and default: the
+  // setting's models, and on Claude, OpenAI and Amazon Bedrock the price
+  // table's other models of the kind (Bedrock's under the ask model's
+  // inference profile); then, on the deployment's default, the price
+  // table's models of each provider configured or found beside it (Helix's
+  // OpenAI beside its Claude, say), each run on that provider (kind).
+  // Empty while the setting can't run model work (none, or a key off Pro).
+  // A helper's thread offers its account's instead
+  // (FoundryAgentHostAccount.models).
+  repeated FoundryAgentModel agent_models = 10;
 }
 
 // FoundryAIDetected is how a local install found its default, looking in
@@ -3605,6 +3986,46 @@ message FoundryAgentHostAccount {
   // or of no version the helper could read: no turn runs on it until it is
   // updated.
   bool outdated = 5;
+  // The models its subscription offers, as the CLI listed them, which a
+  // message to a thread of this runtime may pick (SendFoundryAgentMessage
+  // model, effort). Empty from a helper that doesn't list them: such a
+  // thread offers no pick, and a message picking one is refused.
+  repeated FoundryAgentModel models = 6;
+}
+
+// FoundryAgentModel is a model a Founder turn may run on, and the reasoning
+// efforts it may run at: one Foundry's worker offers on the workspace's AI
+// setting (FoundryAI.agent_models), or a helper's CLI on its subscription
+// (FoundryAgentHostAccount.models).
+message FoundryAgentModel {
+  // The model's id, as SendFoundryAgentMessageRequest.model names it: the
+  // provider's model name (claude-opus-5-5, gpt-6.1-sol, a Bedrock
+  // inference profile, an Azure deployment), or the CLI's.
+  string id = 1;
+  // How to show it: the id for Foundry's worker, the CLI's display name
+  // for a helper's.
+  string label = 2;
+  // The efforts it may be picked at, low to high; empty when it takes no
+  // pick (it doesn't reason, or its provider's wire has no effort here).
+  repeated FoundryAgentEffort efforts = 3;
+  // The model a turn runs on with no pick: the setting's ask model, or the
+  // CLI's default. At most one of a list is.
+  bool default = 4;
+  // The provider Foundry's worker runs it on: the setting's kind, or that of
+  // a provider beside the deployment's default. Unset for a helper's.
+  FoundryAIKind kind = 5;
+}
+
+// FoundryAgentEffort is how hard a turn's model reasons, as its person
+// picked it.
+enum FoundryAgentEffort {
+  // No pick: the model's default. Foundry's worker runs Claude without
+  // thinking and the OpenAI wires (OpenAI, Azure OpenAI, an
+  // OpenAI-compatible server) at low; a helper runs its CLI's default.
+  FOUNDRY_AGENT_EFFORT_UNSPECIFIED = 0;
+  FOUNDRY_AGENT_EFFORT_LOW = 1;
+  FOUNDRY_AGENT_EFFORT_MEDIUM = 2;
+  FOUNDRY_AGENT_EFFORT_HIGH = 3;
 }
 
 // FoundryAgentTurn is one turn of a thread: a person's message, or the result
@@ -3642,6 +4063,14 @@ message FoundryAgentTurn {
   // Where its person reads it: Foundry's site (UNSPECIFIED) or Slack. A
   // continuation turn (an action's result, answers) keeps its turn's.
   FoundryAgentSurface surface = 18;
+  // The model its person picked (FoundryAgentModel.id); empty for none, the
+  // setting's ask model or the helper's default. An action's result keeps
+  // its action's turn's. The thread's newest turn's pick is the composer's
+  // next.
+  string model = 19;
+  // The effort its person picked; UNSPECIFIED for none. An action's result
+  // keeps its action's turn's.
+  FoundryAgentEffort effort = 20;
 }
 
 // FoundryAgentSurface is where a turn's person reads it, which changes how
@@ -3811,6 +4240,47 @@ message FoundryDashboardSettings {
   // The owner who last changed it, and when; unset until one did.
   string updated_by_user_id = 4;
   google.protobuf.Timestamp updated_at = 5;
+}
+
+// FoundryAnswerLength is how long a workspace's answers run.
+enum FoundryAnswerLength {
+  // Read as FOUNDRY_ANSWER_LENGTH_STANDARD; never answered.
+  FOUNDRY_ANSWER_LENGTH_UNSPECIFIED = 0;
+  // The result, or what is missing, first, in about 60 words, with at most
+  // one visual unless the question asks for more.
+  FOUNDRY_ANSWER_LENGTH_SHORT = 1;
+  // As answers always read.
+  FOUNDRY_ANSWER_LENGTH_STANDARD = 2;
+  // More of what the reads showed: the figures behind the result, what each
+  // part rests on, and what the reads didn't cover.
+  FOUNDRY_ANSWER_LENGTH_DETAILED = 3;
+}
+
+// FoundryAnswerSettings is how a workspace's answers read, as its owners and
+// admins set it: the ontology agent writes every answer of the workspace
+// (the Analyst's, Founder's and every agent's through the MCP) in its
+// language, length and style note, read when each attempt starts; agents'
+// answer cards (the MCP App) draw compactly with compact_widgets, and agents
+// connecting through the MCP are told the style in its instructions. It
+// shapes how answers read, never what they say or cite. Unset until someone
+// changes it: answers then read as they always have.
+message FoundryAnswerSettings {
+  // A canonical BCP 47 tag (such as fr or pt-BR) to write answers in,
+  // whatever the question's language; empty for the question's own.
+  string language = 1;
+  // Never UNSPECIFIED.
+  FoundryAnswerLength length = 2;
+  // A note on style in the workspace's own words: one trimmed line of at
+  // most 300 characters, shown to the model quoted; empty for none.
+  string instruction = 3;
+  // Whether agents' answer cards lead with the result, or the gap, and keep
+  // the rest of the answer and its sources one click away.
+  bool compact_widgets = 4;
+  // Whether the caller may change it: owners and admins.
+  bool can_change = 5;
+  // Who last changed it, and when; unset until someone did.
+  string updated_by_user_id = 6;
+  google.protobuf.Timestamp updated_at = 7;
 }
 
 // FoundryDashboardShare is a dashboard's public snapshot.
@@ -4032,8 +4502,10 @@ message FoundryAutomationRun {
   // started: error says why).
   string status = 3;
   // Why it failed, was cancelled or skipped, or why its last attempt failed
-  // while it is queued to try again. Only its automation's owner, and owners
-  // and admins, see it; another member, how far it went and what it cost.
+  // while it is queued to try again (unset while an attempt claimed from the
+  // queue runs, and while it then waits on a step). Only its automation's
+  // owner, and owners and admins, see it; another member, how far it went
+  // and what it cost.
   string error = 4;
   // What fired it: {"kind": the trigger's kind or "manual", "at", and the
   // ids of the work it found (sync_id, load_id, generation_id,
@@ -4221,6 +4693,45 @@ enum FoundrySlackLinkAccess {
   FOUNDRY_SLACK_LINK_ACCESS_READ = 2;
   // No access: SetFoundrySlackAccess removes it.
   FOUNDRY_SLACK_LINK_ACCESS_NONE = 3;
+}
+
+// FoundrySlackUserSearch is a member's own Slack sign-in, which Founder
+// searches Slack with as them, live, in their own threads (on the web, and
+// in Slack only in direct messages and its agent view), keeping no message
+// text.
+message FoundrySlackUserSearch {
+  // The workspace offers a sign-in now: foundry.slack.user_search is on,
+  // Founder is, and the workspace has an install of its own.
+  bool available = 1;
+  // The caller has signed in; the rest is unset while not.
+  bool connected = 2;
+  // The Slack user they signed in as, and their name in Slack (empty when
+  // Slack can't say just now).
+  string slack_user_id = 3;
+  string slack_name = 4;
+  // The user scopes Slack granted, which may be fewer than asked.
+  repeated string scopes = 5;
+  // The kinds of conversation those scopes let Founder search with the
+  // deployment's search method: none while search is off, or when they are
+  // another method's (the member connects again).
+  repeated FoundrySlackConversationType conversation_types = 6;
+  // When they last signed in.
+  google.protobuf.Timestamp connected_at = 7;
+}
+
+// FoundrySlackConversationType is a kind of Slack conversation a member's
+// sign-in lets Founder search: with search.messages, all of them behind
+// search:read; with Real-time Search, each behind the user scope named.
+enum FoundrySlackConversationType {
+  FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED = 0;
+  // Public channels (search:read.public).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL = 1;
+  // Private channels they are in (search:read.private).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL = 2;
+  // Group direct messages they are in (search:read.mpim).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM = 3;
+  // Their direct messages (search:read.im).
+  FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE = 4;
 }
 
 // FoundrySlackAccessRequest is a Slack user who asked to use a standalone

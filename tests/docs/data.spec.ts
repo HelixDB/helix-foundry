@@ -190,12 +190,23 @@ test("data: a PDF document's page, once its text is read", async ({ page }) => {
 
 test("data: connect Stripe, sync it and read a table", async ({ page }) => {
   await signIn(page);
-  // Tall enough for every kind in the picker, the API source included.
+  // Tall enough for every kind in the picker, the API source included: the
+  // window grows to the picker's last tile, however many kinds it offers.
   await page.setViewportSize({ width: 1280, height: 1500 });
   await openPicker(page);
-  await expect(
-    addData(page).getByRole("link", { name: "API source", exact: true }),
-  ).toBeInViewport();
+  const last = addData(page).getByRole("link", {
+    name: "API source",
+    exact: true,
+  });
+  await expect(async () => {
+    const box = await last.boundingBox();
+    if (box && box.y + box.height > page.viewportSize()!.height)
+      await page.setViewportSize({
+        width: 1280,
+        height: Math.ceil(box.y + box.height + 48),
+      });
+    await expect(last).toBeInViewport({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
   await shot(page, "data", "add-data");
   await page.setViewportSize({ width: 1280, height: 800 });
   await pickKind(page, "Stripe");
@@ -234,6 +245,9 @@ test("data: each connector's form", async ({ page }) => {
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
     "Power BI": "powerbi",
+    "Meta Ads": "meta_ads",
+    "Google Ads": "google_ads",
+    "Amazon Seller Central": "amazon_seller",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -244,6 +258,21 @@ test("data: each connector's form", async ({ page }) => {
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
     ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
+    ["Shopify", { Store: "acme.myshopify.com", "Client ID": "DocsExampleId" }],
+    ["Klaviyo", { "Private API key": "pk_DocsExample" }],
+    ["Meta Ads", { "System user access token": "DocsExampleMetaToken" }],
+    [
+      "Google Ads",
+      {
+        "Manager account ID (optional)": "123-456-7890",
+        "Account IDs (optional)": "234-567-8901",
+      },
+    ],
+    [
+      "Amazon Seller Central",
+      { "LWA client identifier": "amzn1.application-oa2-client.DocsExample" },
+    ],
+    ["sevdesk", { "API token": "DocsExample" }],
     [
       "Atlassian",
       {
@@ -337,6 +366,7 @@ test("data: each connector's form", async ({ page }) => {
         "Databases (optional)": "shop",
       },
     ],
+    ["Convex", { "Deployment URL": "https://happy-otter-123.convex.cloud" }],
     [
       "Power BI",
       {
@@ -348,8 +378,19 @@ test("data: each connector's form", async ({ page }) => {
   ] as const) {
     await openPicker(page);
     await pickKind(page, kind);
-    for (const [label, value] of Object.entries(fill))
-      await addData(page).getByLabel(label, { exact: true }).fill(value);
+    for (const [label, value] of Object.entries(fill)) {
+      // By its label, or by its name where the label holds a note after it
+      // (ClickHouse's Host says what to paste).
+      const name = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      await addData(page)
+        .getByLabel(label, { exact: true })
+        .or(
+          addData(page).getByRole("textbox", {
+            name: new RegExp(`^${name}\\s`),
+          }),
+        )
+        .fill(value);
+    }
     await shot(page, "data", `${slug[kind] ?? kind.toLowerCase()}-form`);
   }
   await addData(page)

@@ -253,6 +253,36 @@ func TestFrontServesTheDirectory(t *testing.T) {
 	if answer.StatusCode != 200 || answer.ContentType != "application/json" || string(body) != `{"tenant":"`+tenantID+`"}` {
 		t.Fatalf("answer = %+v %s", answer, body)
 	}
+
+	// The directory's changes are in the workspace's audit log, read as the
+	// site reads it, and the refused ones (a taken slug, another
+	// workspace's project) are not.
+	var log struct {
+		Events []struct {
+			Action   string
+			Actor    struct{ Kind, ID string }
+			Resource struct{ Type, ID string }
+		}
+	}
+	if code := call(t, "GET", rest+"/v1/workspaces/"+wsID+"/foundry/audit-events", siteToken, nil, &log); code != http.StatusOK {
+		t.Fatalf("audit events: %d %+v", code, log)
+	}
+	type row struct{ action, kind, resourceType, resourceID string }
+	var entries []row
+	for _, e := range log.Events {
+		if e.Actor.ID != me.User.ID {
+			t.Fatalf("event %+v: actor is not the owner %s", e, me.User.ID)
+		}
+		entries = append(entries, row{e.Action, e.Actor.Kind, e.Resource.Type, e.Resource.ID})
+	}
+	want := []row{
+		{"FOUNDRY_AUDIT_ACTION_DATABASE_CREATED", "FOUNDRY_AUDIT_ACTOR_KIND_USER", "FOUNDRY_AUDIT_RESOURCE_TYPE_DATABASE", tenantID},
+		{"FOUNDRY_AUDIT_ACTION_PROJECT_CREATED", "FOUNDRY_AUDIT_ACTOR_KIND_USER", "FOUNDRY_AUDIT_RESOURCE_TYPE_PROJECT", project["id"].(string)},
+		{"FOUNDRY_AUDIT_ACTION_WORKSPACE_CREATED", "FOUNDRY_AUDIT_ACTOR_KIND_USER", "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKSPACE", wsID},
+	}
+	if fmt.Sprint(entries) != fmt.Sprint(want) {
+		t.Fatalf("audit log = %+v, want %+v", entries, want)
+	}
 }
 
 // The site's calls of Foundry's API go to FoundryService, behind the same

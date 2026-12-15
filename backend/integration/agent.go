@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -145,7 +146,9 @@ type PreparedForPersonOutput struct {
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
 	Result any    `json:"result,omitempty" jsonschema:"Untrusted: what the action made or changed."`
 	Error  string `json:"error,omitempty"`
-	Next   string `json:"next"`
+	// Note is an awaiting action's confirmation note (PrepareFoundryOperation's).
+	Note string `json:"note,omitempty" jsonschema:"What the person should hear before they run it, in Foundry's words (set_current_version: what the version lacks that the current one defines); the card lists it too."`
+	Next string `json:"next"`
 }
 
 // awaitingPersonNext tells the agent what happens to its action.
@@ -275,26 +278,31 @@ type SessionHost interface {
 }
 
 // ForAgent is s as the Assistant's tools use it: its confirmations' audience
-// is AgentAudience, and it offers neither connecting by signing in nor
-// use cases, which record an outside agent's runs.
+// is AgentAudience, it offers neither connecting by signing in nor use
+// cases, which record an outside agent's runs, and ask and get_question wait
+// for the question to end (MaxQuestionWait).
 func (s *Service) ForAgent() *Service {
 	c := *s
 	c.ResourceURI, c.SignIn, c.Workflows = AgentAudience, false, nil
+	// Founder's turn waits for its question in process, its own deadline bounding the wait,
+	// instead of spending steps polling get_question; a host that set its own wait keeps it.
+	c.QuestionWait = cmp.Or(c.QuestionWait, MaxQuestionWait)
 	return &c
 }
 
 // prepareForPerson checks an action, prepares its confirmation and hands it
-// to sink, returning the agent what became of it and no token.
+// to sink, returning the agent what became of it, the operation checked
+// (for its note, notedOperation) and no token.
 func (s *Service) prepareForPerson(ctx context.Context, identity *Identity, call *Call, input FoundryOperationInput, sink ActionSink) (
-	Recorded, error) {
+	Recorded, FoundryOperation, error) {
 	call.ResourceKind, call.ResourceID = TargetKind(input.Target), input.Target
 	if !sink.Allows(input.Operation) {
-		return nil, detailedToolError{code: errCodeInvalidArguments,
+		return nil, nil, detailedToolError{code: errCodeInvalidArguments,
 			message: "Founder can't prepare " + input.Operation + " here: tell the person how to do it in Foundry instead"}
 	}
 	operation, err := s.ValidateFoundryOperation(ctx, identity, input)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	payload := operation.CanonicalPayload()
 	payloadHash := confirmationPayloadHash(foundryOperationPrefix+input.Operation, input.Target, payload)
@@ -302,11 +310,12 @@ func (s *Service) prepareForPerson(ctx context.Context, identity *Identity, call
 		Operation: foundryOperationPrefix + input.Operation, Target: input.Target, Audience: s.ResourceURI, PayloadHash: payloadHash,
 	})
 	if err != nil {
-		return nil, FoundryError(err)
+		return nil, nil, FoundryError(err)
 	}
-	return sink.Record(ctx, PreparedAction{
+	recorded, err := sink.Record(ctx, PreparedAction{
 		Operation: input.Operation, Target: input.Target, Payload: payload, PayloadHash: payloadHash, Confirmation: prepared,
 	})
+	return recorded, operation, err
 }
 
 // PrepareAgain prepares an action its person's confirmation ran out on, as
@@ -315,7 +324,7 @@ func (s *Service) PrepareAgain(ctx context.Context, identity *Identity, input Fo
 	var out Recorded
 	var raw error
 	_, _, _ = s.Run(ctx, toolPrepareFoundry, func(ctx context.Context, call *Call) (any, int, error) {
-		out, raw = s.prepareForPerson(ctx, identity, call, input, sink)
+		out, _, raw = s.prepareForPerson(ctx, identity, call, input, sink)
 		if raw != nil {
 			return nil, 0, raw
 		}

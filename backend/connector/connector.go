@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -51,6 +52,21 @@ type Source struct {
 	// connector reads through (SlackCredentialApp), set by the host for its
 	// sync and Test; nil for every other source.
 	SlackApp *SlackApp
+	// Limits are the syncer's for this sync: what it stores of one table and
+	// where it writes its files. A kind that holds a read on disk before it
+	// writes it (convex) holds no more than them; zero outside a sync.
+	Limits Limits
+	// convex is the read a Convex Start made, which the full read after it
+	// writes (convexKind.Sync); nil for every other source.
+	convex *convexRead
+}
+
+// Limits are what a sync stores of one table (MaxRows rows, MaxBytes bytes
+// uncompressed: foundry.sync.max_rows_per_table and max_table_bytes) and
+// the directory of its temporary files (empty: the system's).
+type Limits struct {
+	MaxRows, MaxBytes int64
+	TempDir           string
 }
 
 // SlackApp is a source read through a workspace's install of Helix's Slack
@@ -180,6 +196,69 @@ func keepWhere(w RowWriter, column string, value any) error {
 	return nil
 }
 
+// UnwrittenKeeper is the RowWriter of a keyed table read in full, which a
+// kind tells that the source shows only some of its rows this time while
+// the rest still stand (a Shopify app without read_all_orders sees the last
+// 60 days of orders): a row the read leaves out is otherwise a delete.
+type UnwrittenKeeper interface {
+	// KeepUnwritten keeps each row of the table's last snapshot whose key no
+	// row of the read holds, as stored, and the documents those rows carry,
+	// whatever KeepWhere asked for besides. A row the source deleted stays
+	// too, until a read that sees the whole source. A table with no
+	// snapshot keeps none.
+	KeepUnwritten() error
+}
+
+// keepUnwritten keeps w's stored rows the read doesn't write where w can
+// keep them (UnwrittenKeeper): a writer that discards the table keeps
+// nothing.
+func keepUnwritten(w RowWriter) error {
+	if k, ok := w.(UnwrittenKeeper); ok {
+		return k.KeepUnwritten()
+	}
+	return nil
+}
+
+// WindowKeeper is an UnwrittenKeeper that keeps only the stored rows the
+// source no longer shows: those of a window it showed before (a Shopify
+// app without read_all_orders sees orders of the last 60 days). A row the
+// read leaves out that the source still shows was deleted, and goes.
+type WindowKeeper interface {
+	UnwrittenKeeper
+	// KeepUnwrittenBefore keeps each row of the table's last snapshot whose
+	// key no row of the read holds and one of whose columns holds a time
+	// before at (RFC 3339); every other row the read leaves out goes.
+	KeepUnwrittenBefore(at time.Time, columns ...string) error
+	// KeepUnwrittenOf keeps each row of the table's last snapshot whose key
+	// no row of the read holds and whose column holds the key of a row
+	// parent keeps (parent is another table's writer of the same read, keyed
+	// by one column): an order's lines stay with their order, and those of
+	// an order the read showed go unless it wrote them again. A parent that
+	// keeps nothing of its own (its table isn't read) keeps every row the
+	// read leaves out, as KeepUnwritten does.
+	KeepUnwrittenOf(parent RowWriter, column string) error
+}
+
+// keepUnwrittenBefore keeps w's stored rows the read doesn't write whose
+// columns hold a time before at, where w can tell (WindowKeeper), else
+// every one it doesn't write (UnwrittenKeeper).
+func keepUnwrittenBefore(w RowWriter, at time.Time, columns ...string) error {
+	if k, ok := w.(WindowKeeper); ok {
+		return k.KeepUnwrittenBefore(at, columns...)
+	}
+	return keepUnwritten(w)
+}
+
+// keepUnwrittenOf keeps w's stored rows the read doesn't write whose column
+// holds the key of a row parent keeps, where w can tell (WindowKeeper),
+// else every one it doesn't write (UnwrittenKeeper).
+func keepUnwrittenOf(w, parent RowWriter, column string) error {
+	if k, ok := w.(WindowKeeper); ok {
+		return k.KeepUnwrittenOf(parent, column)
+	}
+	return keepUnwritten(w)
+}
+
 // Discovery is what a source exposes to the credential.
 type Discovery struct {
 	Tables []Table
@@ -242,6 +321,9 @@ func WindowedTable(kind, table string) bool {
 		return table == "messages" || table == "channel_days"
 	case "google":
 		return table == "calendar_events" || table == "event_attendees"
+	case "amazon_seller":
+		t, ok := amazonTableOf(table)
+		return ok && t.windowed
 	case "databuddy":
 		return table == "daily_metrics" || table == "custom_events_daily" || table == "custom_event_occurrences" || table == "sessions" || table == "profiles"
 	}
@@ -261,12 +343,74 @@ type Column struct {
 	Name     string `json:"name"`
 	Type     string `json:"type,omitempty"`
 	Nullable bool   `json:"nullable,omitempty"`
+	// Unique places the column in each unique key its database declares
+	// (a UNIQUE constraint or a unique index other than the primary key):
+	// connector_tables has no column of its own for them, so a table's
+	// unique keys are kept on their columns and read back by UniqueKeys.
+	Unique []KeyPart `json:"unique,omitempty"`
 }
 
+// KeyPart is a column's place in one unique key: the key's name and the
+// column's 1-based position in it.
+type KeyPart struct {
+	Key      string `json:"key"`
+	Position int    `json:"position"`
+}
+
+// ForeignKey is one column pair of a foreign key. A key over several columns
+// is several pairs under one Constraint, in key order.
 type ForeignKey struct {
+	// Constraint names the key the pair belongs to. A connector's own keys
+	// (the SaaS kinds') are one column each and have none, as have database
+	// rows stored before discovery named constraints.
+	Constraint       string `json:"constraint,omitempty"`
 	Column           string `json:"column"`
 	ReferencedTable  string `json:"referenced_table"`
 	ReferencedColumn string `json:"referenced_column"`
+	// ReferencedSchema is the referenced table's schema (MySQL's database)
+	// when it is not the connection's own; empty for the connection's own.
+	ReferencedSchema string `json:"referenced_schema,omitempty"`
+}
+
+// UniqueKeys reads the unique keys columns are placed in (Column.Unique) back
+// into each key's column names in key order, ordered by key name. A key
+// whose positions are not exactly 1 to its column count is left out, as is
+// one over the same columns as a key before it, in any order: it holds the
+// same rows unique.
+func UniqueKeys(columns []Column) [][]string {
+	type part struct {
+		position int
+		column   string
+	}
+	byKey := map[string][]part{}
+	for _, c := range columns {
+		for _, p := range c.Unique {
+			byKey[p.Key] = append(byKey[p.Key], part{p.Position, c.Name})
+		}
+	}
+	var out [][]string
+	for _, key := range slices.Sorted(maps.Keys(byKey)) {
+		parts := byKey[key]
+		slices.SortFunc(parts, func(a, b part) int { return a.position - b.position })
+		names := make([]string, len(parts))
+		for i, p := range parts {
+			if p.position != i+1 {
+				names = nil
+				break
+			}
+			names[i] = p.column
+		}
+		if names != nil && !slices.ContainsFunc(out, func(k []string) bool { return SameColumns(k, names) }) {
+			out = append(out, names)
+		}
+	}
+	return out
+}
+
+// SameColumns reports whether two keys are over the same columns, in any
+// order.
+func SameColumns(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // InvalidError is a setting the customer must fix; nothing was dialed.
@@ -377,6 +521,25 @@ type Endpoints struct {
 	// and Fabric the Fabric REST API's; both sign in at MicrosoftLogin.
 	PowerBI string
 	Fabric  string
+	// Convex replaces every Convex deployment's URL in tests; empty sends
+	// each connector's requests to its own deployment.
+	Convex string
+	// Shopify is a store's root, with "{shop}" where the store's name goes;
+	// tests give one without it, which every store's requests reach.
+	Shopify string
+	Klaviyo string
+	// Meta is the Graph API's root, which the Marketing API is part of.
+	Meta string
+	// GoogleAds is the Google Ads API's root (its token endpoint is GoogleToken).
+	GoogleAds string
+	// AmazonSeller is the Selling Partner API's root, "{region}" where the
+	// region goes (na, eu, fe); tests give one without it, which every
+	// region's requests reach. AmazonLWA is Login with Amazon's token
+	// endpoint, where a refresh token is exchanged.
+	AmazonSeller string
+	AmazonLWA    string
+	// Sevdesk is sevdesk's API root, for German and Austrian accounts alike.
+	Sevdesk string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -396,13 +559,20 @@ func DefaultEndpoints() Endpoints {
 		Databuddy:   "https://api.databuddy.cc",
 		Attio:       "https://api.attio.com",
 		HubSpot:     "https://api.hubapi.com",
+		Klaviyo:     "https://a.klaviyo.com",
 		Atlassian:   "https://{site}.atlassian.net",
+		Shopify:     "https://{shop}.myshopify.com",
 		BigQuery:    "https://bigquery.googleapis.com",
+		GoogleAds:   "https://googleads.googleapis.com",
 
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
 		Fabric:         "https://api.fabric.microsoft.com/v1",
+		Meta:           "https://graph.facebook.com",
+		AmazonSeller:   "https://sellingpartnerapi-{region}.amazon.com",
+		AmazonLWA:      "https://api.amazon.com/auth/o2/token",
+		Sevdesk:        "https://my.sevdesk.de/api/v1",
 	}
 }
 
@@ -462,6 +632,20 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&powerbiKind{api: endpoints.PowerBI, fabric: endpoints.Fabric, login: endpoints.MicrosoftLogin,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&hubspotKind{base: endpoints.HubSpot, http: saas},
+		// A deployment is the customer's; a page of its data sync may hold
+		// 64 MiB or more.
+		&convexKind{origin: endpoints.Convex,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 5 * time.Minute, CheckRedirect: noRedirects}},
+		// A store is the customer's, so its requests, and its bulk reads'
+		// files, go through guard.
+		newShopifyKind(endpoints.Shopify, guard),
+		&klaviyoKind{base: endpoints.Klaviyo, http: saas},
+		&metaAdsKind{base: endpoints.Meta, http: saas},
+		// A search stream of a quarter's search terms may take minutes to send.
+		&googleAdsKind{base: endpoints.GoogleAds, tokenURL: endpoints.GoogleToken,
+			http: &http.Client{Transport: guard.Transport(), Timeout: 10 * time.Minute, CheckRedirect: noRedirects}},
+		newAmazonSellerKind(endpoints.AmazonSeller, endpoints.AmazonLWA, saas),
+		&sevdeskKind{base: endpoints.Sevdesk, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

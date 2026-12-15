@@ -16,9 +16,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -31,7 +34,19 @@ const (
 	foundryQuestionPageSize = 50
 	// foundryQuestionEventsPage is how many events one poll returns.
 	foundryQuestionEventsPage = 200
+	// maxRatingNoteChars bounds a rating's note, in characters.
+	maxRatingNoteChars = 2000
 )
+
+// questionOrigins is where a question was asked by the kind of caller that
+// asked it; any other caller's is unknown. A Founder turn's ask reaches the API
+// as one of these, and Founder's worker marks it as its own once it returns
+// (SetFoundryQuestionOrigin).
+var questionOrigins = map[ports.Source]foundrymodel.FoundryQuestionOrigin{
+	ports.SourceUser:    foundrymodel.FoundryQuestionOriginWeb,
+	ports.SourceMCP:     foundrymodel.FoundryQuestionOriginMCP,
+	ports.SourceGrantee: foundrymodel.FoundryQuestionOriginGrantee,
+}
 
 // AskFoundryQuestion queues a question of one of the ontology's loads; the
 // foundry-ask-worker answers it. Authz has checked the caller may read the
@@ -134,6 +149,7 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 	q := &foundrymodel.FoundryQuestion{
 		ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, LoadID: load.ID, VersionID: load.VersionID, Question: question,
 		Focus: focus, ValidAt: validAt, ClientToken: &token, MaxUSDMicros: s.deps.Cfg.Foundry.Ask.MaxMicros(),
+		Origin: questionOrigins[actor(ctx).Source],
 	}
 	q.ThreadID = q.ID
 	if thread := req.GetThreadId(); thread != "" {
@@ -198,7 +214,8 @@ func (s *Service) askFoundryQuestion(ctx context.Context, req *foundryv1.AskFoun
 }
 
 // foundryQuestionLimits are foundry.ask's limits this month on workspaceID's
-// questions asked by asker (nil: the host's caller). A grantee's own are a
+// questions asked by asker (nil: the host's caller), whose money binds no
+// question while they run on a model priced free. A grantee's own are a
 // part of the workspace's, so no one of them spends it all; but the bot of
 // the workspace's Slack install in bot mode, which a whole Slack workspace
 // asks through, has the workspace's, its spend counted in the workspace's
@@ -209,6 +226,8 @@ func (s *Service) foundryQuestionLimits(ctx context.Context, workspaceID string,
 	limits := foundrymodel.FoundryQuestionLimits{
 		Since: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), CapMicros: a.MonthlyMicros(),
 		PerHour: a.PerHour, Running: a.MaxRunning, GranteePerHour: a.GranteePerHour, GranteeCapMicros: a.GranteeMonthlyMicros(),
+		// On a model priced free the money binds nothing, as ListFoundryQuestions says.
+		Unmetered: (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI}).AskFree,
 	}
 	if asker == nil || asker.Kind != access.PrincipalServiceCredential {
 		return limits, nil
@@ -232,7 +251,9 @@ func (s *Service) GetFoundryQuestion(ctx context.Context, req *foundryv1.GetFoun
 }
 
 // ListFoundryQuestions returns the ontology's questions, or one thread's,
-// newest first, with the workspace's questions budget this month. Their
+// newest first, with the workspace's questions budget this month, unmetered
+// while its questions run on a model priced free (ai.Resolver.AskFree): a
+// setting that can't be read is logged and reads as metered, as before. Their
 // results leave out the queries' outputs, which a page of answers doesn't
 // need and which can run to 512 KiB an answer: GetFoundryQuestion returns a
 // question's whole result, for its visuals.
@@ -268,16 +289,23 @@ func (s *Service) ListFoundryQuestions(ctx context.Context, req *foundryv1.ListF
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum questions spend: %v", err)
 	}
+	unmetered, err := (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI}).AskFree(ctx, o.WorkspaceID)
+	if err != nil {
+		log.From(ctx).Warn("read whether the workspace's questions are priced; listing them as metered", "workspace", o.WorkspaceID, "err", err)
+	}
 	a := s.deps.Cfg.Foundry.Ask
 	resp := &foundryv1.ListFoundryQuestionsResponse{NextPageToken: next, Budget: &foundryv1.FoundryQuestionBudget{
 		MonthlyUsdMicros: budget, SpentUsdMicros: spend.SpentMicros, ReservedUsdMicros: spend.ReservedMicros,
 		QuestionUsdMicros: a.MaxMicros(), MaxSteps: int32(a.MaxSteps), MaxWallSecs: int32(a.MaxWallSecs),
-		ConcurrentLimit: int32(limits.Running), HourlyLimit: int32(hourly),
+		ConcurrentLimit: int32(limits.Running), HourlyLimit: int32(hourly), Unmetered: unmetered,
 	}}
 	for _, q := range questions {
 		listed := *q
 		listed.Result = ontologyagent.WithoutOutputs(q.Result)
 		resp.Questions = append(resp.Questions, foundryQuestionToProto(&listed))
+	}
+	if err := s.withMyRatings(ctx, resp.Questions); err != nil {
+		return nil, err
 	}
 	return resp, nil
 }
@@ -335,6 +363,70 @@ func (s *Service) CancelFoundryQuestion(ctx context.Context, req *foundryv1.Canc
 		return nil, status.Errorf(codes.Internal, "cancel question: %v", err)
 	}
 	return &foundryv1.FoundryQuestionResponse{Question: foundryQuestionToProto(q)}, nil
+}
+
+// RateFoundryQuestion stores the caller's grade of an answered or
+// cannot_answer question they may see, 1 to 5 with an optional note,
+// replacing the one they gave it before, and returns the question with it.
+// Only a person rates: a call with no user (a service key) is refused.
+func (s *Service) RateFoundryQuestion(ctx context.Context, req *foundryv1.RateFoundryQuestionRequest) (*foundryv1.FoundryQuestionResponse, error) {
+	grade, err := foundrymodel.NewQuestionGrade(req.GetRating())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	note := strings.TrimSpace(req.GetNote())
+	if !utf8.ValidString(note) || utf8.RuneCountInString(note) > maxRatingNoteChars {
+		return nil, status.Errorf(codes.InvalidArgument, "note is at most %d characters", maxRatingNoteChars)
+	}
+	userID := actor(ctx).UserID
+	if userID == "" {
+		return nil, status.Error(codes.InvalidArgument, "only a person can rate an answer")
+	}
+	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
+	if err != nil {
+		return nil, err
+	}
+	q, err := s.foundryQuestion(ctx, o.ID, req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if !q.Status.Rateable() {
+		return nil, status.Error(codes.FailedPrecondition, "only an answer can be rated: the question hasn't been answered")
+	}
+	rated, err := s.deps.DB.RateFoundryQuestion(ctx, foundrymodel.FoundryQuestionRating{QuestionID: q.ID, UserID: userID, Grade: grade, Note: note})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "rate question: %v", err)
+	}
+	out := foundryQuestionToProto(q)
+	out.MyRating = ratingToProto(rated)
+	return &foundryv1.FoundryQuestionResponse{Question: out}, nil
+}
+
+// withMyRatings adds the caller's own ratings to questions, when the caller
+// is a person.
+func (s *Service) withMyRatings(ctx context.Context, questions []*foundryv1.FoundryQuestion) error {
+	userID := actor(ctx).UserID
+	if userID == "" || len(questions) == 0 {
+		return nil
+	}
+	ids := make([]string, len(questions))
+	for i, q := range questions {
+		ids[i] = q.GetId()
+	}
+	ratings, err := s.deps.DB.ListFoundryQuestionRatings(ctx, userID, ids)
+	if err != nil {
+		return status.Errorf(codes.Internal, "list ratings: %v", err)
+	}
+	for _, q := range questions {
+		if r, ok := ratings[q.GetId()]; ok {
+			q.MyRating = ratingToProto(r)
+		}
+	}
+	return nil
+}
+
+func ratingToProto(r foundrymodel.FoundryQuestionRating) *foundryv1.FoundryQuestionRating {
+	return &foundryv1.FoundryQuestionRating{Rating: r.Grade.Int(), Note: r.Note, RatedAt: timestamppb.New(r.RatedAt)}
 }
 
 func (s *Service) foundryQuestion(ctx context.Context, ontologyID, id string) (*foundrymodel.FoundryQuestion, error) {
@@ -426,7 +518,11 @@ func (s *Service) foundryQuestionResponse(ctx context.Context, ontologyID, id st
 	if err != nil {
 		return nil, err
 	}
-	return &foundryv1.FoundryQuestionResponse{Question: foundryQuestionToProto(q)}, nil
+	out := foundryQuestionToProto(q)
+	if err := s.withMyRatings(ctx, []*foundryv1.FoundryQuestion{out}); err != nil {
+		return nil, err
+	}
+	return &foundryv1.FoundryQuestionResponse{Question: out}, nil
 }
 
 func foundryQuestionToProto(q *foundrymodel.FoundryQuestion) *foundryv1.FoundryQuestion {

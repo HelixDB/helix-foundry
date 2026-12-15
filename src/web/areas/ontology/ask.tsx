@@ -32,7 +32,7 @@ import {
   CircleStop,
   X,
 } from "lucide-react";
-import { FOUNDER, LOCAL } from "../../../shared/deployment";
+import { FOUNDER, SELF_HOSTED } from "../../../shared/deployment";
 import type { EntityRef } from "../../../shared/foundry-read";
 import type { FoundryQuestion, QuestionBudget } from "../../../shared/wfe";
 import {
@@ -52,6 +52,7 @@ import {
 import { sentence } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
+import { AnswerRating } from "./answer-rating";
 import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
 import {
@@ -420,7 +421,7 @@ export function ChatBar({
         {tag && <Tag>{tag}</Tag>}
         {children}
       </header>
-      {!LOCAL && reads === "database" && <ProductionCard />}
+      {!SELF_HOSTED && reads === "database" && <ProductionCard />}
     </>
   );
 }
@@ -735,6 +736,12 @@ function traceOf(
         headline: "Waiting for this month’s questions budget",
         note: `${formatUsd(budget?.spentUsdMicros || 0)} of ${formatUsd(budget?.monthlyUsdMicros || 0)} is spent. It runs once the month can hold what a question may spend, or cancel it.`,
       };
+    case "held":
+      return {
+        phase: "waiting",
+        headline: "Waiting to start",
+        note: `${view.error} It starts on its own, or cancel it.`,
+      };
     case "queued":
       return {
         phase: "working",
@@ -947,7 +954,7 @@ export function QuestionCard({
     ]),
   );
   const ran = new Map([...records].map(([e, r]) => [e, r.query]));
-  const known = knownOf(steps, citations, named);
+  const known = knownOf(steps, citations, named, naming);
   // Closed, the trace says how long the question worked once it ended, and
   // the step it is on while it runs. Shown inline without what was asked
   // (`asked` false: a one-click ask on Founder's new chat), it says what it
@@ -1325,6 +1332,7 @@ function Outcome({
     readsPart = useReadsPart();
   switch (view.kind) {
     case "waiting":
+    case "held":
     case "queued":
     case "retrying":
     case "running":
@@ -1359,7 +1367,7 @@ function Outcome({
           title="Stopped at this question’s limit"
           text={
             <>
-              {`It used what a question may (${formatUsd(budget?.questionUsdMicros || 500_000)}, ${budget?.maxSteps ?? 20} steps or ${Math.round((budget?.maxWallSecs ?? 240) / 60)} minutes) before it could answer. Ask something narrower.`}
+              {`It used what a question may (${budget?.unmetered ? "" : `${formatUsd(budget?.questionUsdMicros || 500_000)}, `}${budget?.maxSteps ?? 20} steps or ${Math.round((budget?.maxWallSecs ?? 240) / 60)} minutes${budget?.unmetered ? ", or the model’s context window" : ""}) before it could answer. Ask something narrower.`}
             </>
           }
         />
@@ -1368,43 +1376,47 @@ function Outcome({
       const gap = view.result.kind,
         // A property or link the ontology lacks: owners and admins add it.
         missing = gapDraft(q.question || "", view.result);
+      // Graded as an answer is: that it couldn't answer may be wrong.
       return (
-        <Callout
-          icon={FileQuestion}
-          tone="muted"
-          title="This ontology can’t answer that"
-          text={
-            <>
-              {gap && (
-                <Tag>
-                  {readsPart && gap === "uncovered"
-                    ? PART_UNCOVERED_LABEL
-                    : gap === "after_as_of" && questionValidAt(q)
-                      ? AFTER_AS_OF_DATE_LABEL
-                      : CANNOT_ANSWER_LABELS[gap]}
-                </Tag>
-              )}{" "}
-              {view.result.reason || "What it holds doesn’t say."}
-              {view.result.gap && <> It lacks: {view.result.gap}</>}
-              {!grantee && canManage(role) && (
-                <span className="ak-draft">
-                  {missing ? (
-                    <GapDraft draft={missing} />
-                  ) : (
-                    <ButtonLink
-                      size="sm"
-                      to={paths.generate(o, {
-                        goal: draftGoal(q.question || "", view.result),
-                      })}
-                    >
-                      Draft a new version with this
-                    </ButtonLink>
-                  )}
-                </span>
-              )}
-            </>
-          }
-        />
+        <>
+          <Callout
+            icon={FileQuestion}
+            tone="muted"
+            title="This ontology can’t answer that"
+            text={
+              <>
+                {gap && (
+                  <Tag>
+                    {readsPart && gap === "uncovered"
+                      ? PART_UNCOVERED_LABEL
+                      : gap === "after_as_of" && questionValidAt(q)
+                        ? AFTER_AS_OF_DATE_LABEL
+                        : CANNOT_ANSWER_LABELS[gap]}
+                  </Tag>
+                )}{" "}
+                {view.result.reason || "What it holds doesn’t say."}
+                {view.result.gap && <> It lacks: {view.result.gap}</>}
+                {!grantee && canManage(role) && (
+                  <span className="ak-draft">
+                    {missing ? (
+                      <GapDraft draft={missing} />
+                    ) : (
+                      <ButtonLink
+                        size="sm"
+                        to={paths.generate(o, {
+                          goal: draftGoal(q.question || "", view.result),
+                        })}
+                      >
+                        Draft a new version with this
+                      </ButtonLink>
+                    )}
+                  </span>
+                )}
+              </>
+            }
+          />
+          {!embedded && <AnswerRating ontologyId={ctx.ontologyId} q={q} />}
+        </>
       );
     }
     case "answered":
@@ -1540,7 +1552,7 @@ function Answer({
                     ontologyId={ctx.ontologyId}
                     questionId={q.id}
                     evidenceId={visual.evidence_id}
-                    title={visualPlan(d.output, d.query, visual).title}
+                    title={visualPlan(d.output, d.query, visual, naming).title}
                   />
                 }
               />
@@ -1554,6 +1566,7 @@ function Answer({
           took={answeredIn(q.startedAt, q.finishedAt)}
         />
       )}
+      {!embedded && <AnswerRating ontologyId={ctx.ontologyId} q={q} />}
     </section>
   );
 }

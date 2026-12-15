@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -26,6 +27,19 @@ const (
 	// FoundryLoadPurged is a load that applied People enrichment profiles
 	// the workspace has since withdrawn consent for.
 	FoundryLoadPurged FoundryLoadRefusal = "this load holds People enrichment profiles the workspace no longer allows; load the version again"
+	// FoundryLoadCurrentNotCancellable is the current load, which keeps
+	// serving.
+	FoundryLoadCurrentNotCancellable FoundryLoadRefusal = "the current load can't be cancelled; it keeps serving"
+	// FoundryLoadNotWriting is a load no job is writing.
+	FoundryLoadNotWriting FoundryLoadRefusal = "only a load being written can be cancelled"
+	// FoundryLoadDeleting is a load being deleted that wasn't cancelled.
+	FoundryLoadDeleting FoundryLoadRefusal = "this load is being deleted already"
+	// FoundryLoadStagedNoCurrent is a staged load asked of an ontology with
+	// no current load to keep serving.
+	FoundryLoadStagedNoCurrent FoundryLoadRefusal = "a staged load keeps the current load serving; load the ontology first"
+	// FoundryLoadStagedPending is a staged load asked while another is being
+	// written or waits to be made current.
+	FoundryLoadStagedPending FoundryLoadRefusal = "a staged load is already waiting; make it current or discard it first"
 )
 
 func (r FoundryLoadRefusal) Error() string { return string(r) }
@@ -41,9 +55,14 @@ const foundryLoadFrom = ` FROM foundry_loads l JOIN foundry_ontology_versions v 
 // delete gives way: it is cancelled, its load stays deleting, and the load
 // job's end queues it again. A live refresh gives way to a user's load too:
 // its load is deleted with its People enrichment step, and the owed refresh
-// is forgotten, since the new load reads the newest data. ErrConflict means
-// a load or extract is live, or the ontology already used the job's client
-// token; ErrNotFound that the ontology is not live.
+// is forgotten, since the new load reads the newest data. A staged load
+// (job.Origin model.FoundryLoadStaged) is never made current by its end, so
+// the refresh it stops stays owed, for the current load, with the
+// automation run that caused the refresh load, and runs once it ends. A staged load needs a current load (FoundryLoadStagedNoCurrent) and
+// no other staged load writing, ready or partial (FoundryLoadStagedPending):
+// one is refused, never replaced, so what it spent is not thrown away.
+// ErrConflict means a load or extract is live, or the ontology already used
+// the job's client token; ErrNotFound that the ontology is not live.
 func (s *mysqlDB) CreateFoundryLoad(ctx context.Context, job *model.FoundryGraphJob) error {
 	if job.Kind != model.FoundryGraphJobLoad || job.Phase != model.FoundryGraphJobProvisioning || job.LoadID != job.ID {
 		return errors.New("a load job starts at provisioning and creates the load with its own id")
@@ -60,6 +79,28 @@ func (s *mysqlDB) CreateFoundryLoad(ctx context.Context, job *model.FoundryGraph
 // createFoundryLoad is CreateFoundryLoad under the ontology's lock.
 func (s *mysqlDB) createFoundryLoad(ctx context.Context, job *model.FoundryGraphJob) error {
 	tx := s
+	staged := job.Origin == model.FoundryLoadStaged
+	if staged {
+		var current, pending bool
+		if err := tx.db.QueryRowContext(ctx, `SELECT current_load_id IS NOT NULL,
+  EXISTS (SELECT 1 FROM foundry_loads WHERE ontology_id=? AND origin='staged' AND status IN ('writing', 'ready', 'partial'))
+FROM foundry_ontologies WHERE id=?`, job.OntologyID, job.OntologyID).Scan(&current, &pending); err != nil {
+			return err
+		}
+		switch {
+		case !current:
+			return FoundryLoadStagedNoCurrent
+		case pending:
+			return FoundryLoadStagedPending
+		}
+	}
+	// What an ended refresh or apply leaves owed: nothing once a load that
+	// becomes current reads the newest data, the refresh again for a staged
+	// one, which leaves the current load as it is.
+	owed := `UPDATE foundry_ontologies SET refresh_due_at=NULL WHERE id=?`
+	if staged {
+		owed = `UPDATE foundry_ontologies SET refresh_due_at=COALESCE(refresh_due_at, NOW(6)) WHERE id=?`
+	}
 	live, err := tx.liveFoundryGraphJob(ctx, job.OntologyID)
 	if err != nil {
 		return err
@@ -86,7 +127,16 @@ WHERE id=? AND status='writing'`, live.LoadID); err != nil {
 			if err := tx.cancelFoundryLoadEnrichment(ctx, live.LoadID); err != nil {
 				return err
 			}
-			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontologies SET refresh_due_at=NULL WHERE id=?`, job.OntologyID); err != nil {
+			// The refresh a staged load leaves owed keeps the automation run
+			// that caused it, unless another sync owes it since.
+			if staged {
+				if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontologies o JOIN foundry_loads l ON l.id=?
+SET o.refresh_cause_run_id=l.started_by_automation_run_id, o.refresh_cause_depth=l.automation_chain_depth
+WHERE o.id=? AND o.refresh_due_at IS NULL`, live.LoadID, job.OntologyID); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.db.ExecContext(ctx, owed, job.OntologyID); err != nil {
 				return err
 			}
 		case live.Kind == model.FoundryGraphJobApply && userLoad:
@@ -95,7 +145,7 @@ WHERE id=? AND status='writing'`, live.LoadID); err != nil {
 			if err := tx.cancelLiveFoundryGraphJob(ctx, job.OntologyID, "a load the user started went first"); err != nil {
 				return err
 			}
-			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontologies SET refresh_due_at=NULL WHERE id=?`, job.OntologyID); err != nil {
+			if _, err := tx.db.ExecContext(ctx, owed, job.OntologyID); err != nil {
 				return err
 			}
 		default:
@@ -126,7 +176,9 @@ func (s *mysqlDB) isFoundryRefreshJob(ctx context.Context, job *model.FoundryGra
 // documents' saved extractions hold, at $0. An ontology with refresh off or
 // no current load owes nothing any more, and its owed refresh is forgotten.
 // A refresh load is started by the automation run whose sync owed the
-// refresh, when one did (OweFoundryRefreshes), at that sync's depth.
+// refresh, when one did (OweFoundryRefreshes), at that sync's depth. A
+// queued refresh is recorded in the audit log, with its job's kind (apply
+// or load) and the load it writes.
 func (s *mysqlDB) QueueFoundryRefresh(ctx context.Context, workspaceID, ontologyID string, job *model.FoundryGraphJob) (bool, error) {
 	queued := false
 	err := s.WithTx(ctx, func(txDB Store) error {
@@ -173,7 +225,11 @@ WHERE l.id=? AND o.refresh_cause_run_id IS NOT NULL`, job.LoadID); err != nil {
 			return err
 		}
 		queued = true
-		return nil
+		return appendSystemAudit(ctx, tx.db, audit.Event{
+			WorkspaceID: o.WorkspaceID, Action: audit.ActionOntologyRefreshQueued, Actor: audit.System{Worker: audit.WorkerOntology},
+			Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: job.LoadID}, OntologyID: o.ID,
+			Details: audit.Details{Fields: map[string]string{"kind": string(job.Kind)}},
+		})
 	})
 	return queued, err
 }
@@ -507,9 +563,10 @@ WHERE l.id=? AND l.ontology_id=?`, id, ontologyID))
 }
 
 // ListFoundryLoads returns the ontology's loads not yet deleted, newest
-// first. Retention keeps them few: the current load and the newest others up
-// to foundry.graph.retain_loads, the one being written, and those being or
-// failing to be deleted.
+// first. Retention keeps them few: the current load, one to roll back to and
+// the newest others up to foundry.graph.retain_loads (retainFoundryLoads),
+// a staged load waiting to be made current, the one being written, and
+// those being or failing to be deleted.
 func (s *mysqlDB) ListFoundryLoads(ctx context.Context, ontologyID string) ([]*model.FoundryLoad, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+foundryLoadColumns+foundryLoadFrom+`
 WHERE l.ontology_id=? AND l.status<>'deleted' ORDER BY l.created_at DESC, l.id DESC`, ontologyID)
@@ -615,8 +672,10 @@ WHERE m.load_id=? GROUP BY m.set_id ORDER BY m.set_id`, loadID)
 // queued for their documents, as a job's end does (queueFoundryResend); a
 // live or queued job's end carries them otherwise. The resolves saved since
 // join it at once (makeFoundryLoadCurrent), their documents owed, sent by
-// that resend or the job's end. ErrNotFound means the ontology is not live
-// or has no such load not yet deleted.
+// that resend or the job's end. A staged load also takes the moves the load
+// it replaces made, or had under way, from its version
+// (carryFoundryHealFills), as a load job's end does. ErrNotFound means the
+// ontology is not live or has no such load not yet deleted.
 func (s *mysqlDB) SetCurrentFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID string, extract, resend *model.FoundryGraphJob,
 	budget model.FoundryGraphBudget) (queued bool, err error) {
 	err = s.WithTx(ctx, func(txDB Store) error {
@@ -649,8 +708,18 @@ FROM foundry_load_enrichments WHERE load_id=?`, loadID).Scan(&purged); {
 		if err != nil {
 			return err
 		}
+		was := o.CurrentLoadID
 		if err := tx.makeFoundryLoadCurrent(ctx, o, loadID); err != nil {
 			return err
+		}
+		// A staged load is a person's new load, as one whose job's end made it
+		// current: a move the load it replaces made, or had under way, from
+		// its version follows it, owed there, sent by the resend below or the
+		// live job's end.
+		if load.Origin == model.FoundryLoadStaged && was != nil && *was != loadID {
+			if err := tx.carryFoundryHealFills(ctx, o.ID, *was, loadID); err != nil {
+				return err
+			}
 		}
 		// What the load waits for is what joined it: the uploads since it was
 		// written join it now.
@@ -719,49 +788,175 @@ func (s *mysqlDB) DeleteFoundryLoad(ctx context.Context, workspaceID, ontologyID
 	})
 }
 
+// CancelFoundryLoad stops the load the ontology's live load job writes,
+// under its lock, as a user's load stops a refresh in createFoundryLoad: the
+// job is cancelled, the load marked deleting (it never becomes current), its
+// People enrichment step cancelled, and a delete job (deleteJobID) queued
+// for the oldest load being deleted (this one, or an older one whose end
+// queues this one's), which removes what it wrote. An attempt still running
+// may write until its lease ends, so the delete waits for that and no more:
+// a worker stops its attempt HelixTimeoutSecs before its lease would lapse
+// (renewLease's fence), so its last write has settled by lease_until. The
+// delete's end queues what the ontology owes, as any job's end does
+// (queueAfterFoundryGraphJob). A cancelled refresh load is not owed again:
+// the ontology refreshes at its next sync. The current load and version
+// are left as they are. A load being deleted whose job was cancelled is
+// left as it is, so a second cancel changes nothing; one deleted after its
+// job ended is FoundryLoadDeleting. The current load is
+// FoundryLoadCurrentNotCancellable, and any other load no load job writes
+// FoundryLoadNotWriting. ErrNotFound means the ontology is not live or has
+// no such load not yet deleted.
+func (s *mysqlDB) CancelFoundryLoad(ctx context.Context, workspaceID, ontologyID, loadID, deleteJobID string) error {
+	return s.WithTx(ctx, func(txDB Store) error {
+		tx := txDB.(*mysqlDB)
+		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
+		if err != nil {
+			return err
+		}
+		load, err := tx.GetFoundryLoad(ctx, ontologyID, loadID)
+		switch {
+		case err != nil:
+			return err
+		case load.Status == model.FoundryLoadDeleted:
+			return ErrNotFound
+		case o.CurrentLoadID != nil && *o.CurrentLoadID == loadID:
+			return FoundryLoadCurrentNotCancellable
+		}
+		live, err := tx.liveFoundryGraphJob(ctx, ontologyID)
+		if err != nil {
+			return err
+		}
+		if live == nil || live.Kind != model.FoundryGraphJobLoad || live.LoadID != loadID {
+			if load.Status != model.FoundryLoadDeleting {
+				return FoundryLoadNotWriting
+			}
+			// A load job's id is its load's.
+			job, err := tx.GetFoundryGraphJob(ctx, ontologyID, loadID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			if job != nil && job.Status == model.FoundryGraphJobCancelled {
+				return nil
+			}
+			return FoundryLoadDeleting
+		}
+		if err := tx.cancelLiveFoundryGraphJob(ctx, ontologyID, "the load was cancelled"); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting', finished_at=COALESCE(finished_at, NOW(6))
+WHERE id=? AND status='writing'`, loadID); err != nil {
+			return err
+		}
+		if err := tx.cancelFoundryLoadEnrichment(ctx, loadID); err != nil {
+			return err
+		}
+		if err := tx.queueNextFoundryDelete(ctx, o, deleteJobID); err != nil {
+			return err
+		}
+		// cancelLiveFoundryGraphJob keeps a running attempt's lease end.
+		_, err = tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs d, foundry_load_jobs c
+SET d.next_attempt_at=c.lease_until
+WHERE d.id=? AND c.id=? AND c.lease_until > d.next_attempt_at`, deleteJobID, live.ID)
+		return err
+	})
+}
+
+// Why a load_retention_deleted event's load was let go (its details'
+// "reason").
+const (
+	// retentionKeep is a load past the newest an ontology keeps
+	// (retainFoundryLoads).
+	retentionKeep = "keep"
+	// retentionSourceWindow is a load holding documents that left their
+	// source's retention window, or whose connector was deleted
+	// (expireFoundryLoads).
+	retentionSourceWindow = "source_window"
+)
+
 // retainFoundryLoads marks deleting the ontology's ready, partial and failed
-// loads past the newest keep, counting the current load, which is always
-// kept. The caller holds the ontology's lock and has ended its live job, so
-// no job targets them.
-func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM foundry_loads
-WHERE ontology_id=? AND status IN ('ready', 'partial', 'failed') ORDER BY created_at DESC, id DESC`, o.ID)
+// loads past the newest keep. The current load is always kept and, when keep
+// is at least two, so is one load to roll back to: replacedID, the current
+// load the ending job just replaced, if SetCurrentFoundryLoad would take it
+// (ready or partial, holding no purged People enrichment profiles), else the
+// newest other load it would take. A staged load waiting to be made current
+// (ready or partial) is kept too, outside keep: it is a person's to make
+// current or discard, and retention runs at its own job's end. The caller
+// holds the ontology's lock and has ended its live job, so no job targets
+// them. Each load it lets go is recorded in the audit log, with its version.
+func (s *mysqlDB) retainFoundryLoads(ctx context.Context, o *model.FoundryOntology, keep int, replacedID string) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT l.id, v.version,
+  l.status IN ('ready', 'partial') AND NOT (COALESCE(e.applied_key, '') <> '' AND e.purged_at IS NOT NULL),
+  l.origin='staged' AND l.status IN ('ready', 'partial')
+FROM foundry_loads l JOIN foundry_ontology_versions v ON v.id = l.version_id
+LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id
+WHERE l.ontology_id=? AND l.status IN ('ready', 'partial', 'failed') ORDER BY l.created_at DESC, l.id DESC`, o.ID)
 	if err != nil {
 		return err
 	}
-	var loads []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		loads = append(loads, id)
+	type retained struct {
+		id         string
+		version    int
+		selectable bool
+		staged     bool
 	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+	loads, err := scanAll(rows, func(row rowScanner) (l retained, err error) {
+		err = row.Scan(&l.id, &l.version, &l.selectable, &l.staged)
+		return l, err
+	})
+	if err != nil {
 		return err
 	}
-	kept := 0
+	current, rollback, kept := "", "", 0
 	if o.CurrentLoadID != nil {
-		kept = 1
+		current, kept = *o.CurrentLoadID, 1
 	}
-	var drop []string
-	for _, id := range loads {
+	if keep >= 2 {
+		for _, l := range loads {
+			if l.id == current || l.staged || !l.selectable {
+				continue
+			}
+			if rollback == "" || l.id == replacedID {
+				rollback = l.id
+			}
+			if l.id == replacedID {
+				break
+			}
+		}
+		if rollback != "" {
+			kept++
+		}
+	}
+	var drop []retained
+	for _, l := range loads {
 		switch {
-		case o.CurrentLoadID != nil && id == *o.CurrentLoadID:
+		case l.id == current, l.id == rollback, l.staged:
 		case kept < keep:
 			kept++
 		default:
-			drop = append(drop, id)
+			drop = append(drop, l)
 		}
 	}
 	if len(drop) == 0 {
 		return nil
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id IN (`+idPlaceholders(len(drop))+`)`,
-		toAnySlice(drop)...)
-	return err
+	ids := make([]string, len(drop))
+	for i, l := range drop {
+		ids[i] = l.id
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_loads SET status='deleting' WHERE id IN (`+idPlaceholders(len(ids))+`)`,
+		toAnySlice(ids)...); err != nil {
+		return err
+	}
+	for _, l := range drop {
+		if err := appendSystemAudit(ctx, s.db, audit.Event{
+			WorkspaceID: o.WorkspaceID, Action: audit.ActionLoadRetentionDeleted, Actor: audit.System{Worker: audit.WorkerGraph},
+			Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: l.id}, OntologyID: o.ID,
+			Details: audit.Details{Fields: map[string]string{"version": (&model.FoundryLoad{Version: l.version}).OntologyVersion(), "reason": retentionKeep}},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // queueFoundryExtract queues extract into the ontology's current load while

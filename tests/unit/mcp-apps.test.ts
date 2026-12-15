@@ -7,6 +7,7 @@ import {
   citationLabel,
   citationLink,
   draftLink,
+  missingTitle,
   sitePage,
   webUrl,
   type QuestionCard,
@@ -136,6 +137,28 @@ describe("the answer view's model", () => {
     expect(
       card.view.result.queries.find((q) => q.evidence_id === "e3")?.output,
     ).toBeUndefined();
+  });
+
+  it("reads the outputs from visual_outputs when get_question was asked for them", () => {
+    // include_outputs: the MCP sends them once, in structuredContent, and not in _meta.
+    const result = answered({ ask_url: ASK, outputs: undefined });
+    const card = question({
+      ...result,
+      structuredContent: {
+        ...(result.structuredContent as Record<string, unknown>),
+        visual_outputs: { e2: STATUSES },
+      },
+    });
+    if (card.view.kind !== "answered") throw new Error(card.view.kind);
+    expect(
+      drawable(card.view.result).map((d) => [d.visual.evidence_id, d.output]),
+    ).toEqual([["e2", STATUSES]]);
+  });
+
+  it("draws nothing when neither _meta nor visual_outputs holds an output", () => {
+    const card = question(answered({ ask_url: ASK, outputs: undefined }));
+    if (card.view.kind !== "answered") throw new Error(card.view.kind);
+    expect(drawable(card.view.result)).toEqual([]);
   });
 
   it("reads a question still going as the Analyst does", () => {
@@ -276,6 +299,99 @@ describe("the answer view", () => {
       "budget spent",
     );
     expect(render(answerCard(answered({})))).not.toContain("Open in Analyst");
+  });
+});
+
+describe("a compact card (Settings › Answers)", () => {
+  const CANNOT = {
+    id: "q_1",
+    question: "Which shipments carry chemicals?",
+    status: "cannot_answer",
+    result: {
+      status: "cannot_answer",
+      kind: "undeclared_property",
+      reason: "Shipments have no cargo text. None of the tables say.",
+      gap: "A cargo description on Shipment.",
+      queries: [],
+      usage: USAGE,
+    },
+  };
+
+  it("is compact only when the view says so", () => {
+    expect(question(answered({ display: "compact" })).compact).toBe(true);
+    expect(question(answered()).compact).toBeUndefined();
+    expect(question(answered({ display: "full" })).compact).toBeUndefined();
+    expect(question(answered({ display: true })).compact).toBeUndefined();
+  });
+
+  it("leads with the result and folds the rest of the answer, its visuals and its sources away", () => {
+    const html = render(
+      answerCard(answered({ ask_url: ASK, display: "compact" })),
+    );
+    const [lead, rest] = html.split(
+      '<details class="mx-more"><summary>Show full answer',
+    );
+    expect(lead).toContain("Most invoices are paid");
+    expect(lead).toContain('aria-label="Source 1: a query&#x27;s result"');
+    expect(lead).not.toContain("By status");
+    expect(rest).toContain("40 paid");
+    expect(rest).toContain("By status");
+    expect(html).toContain("<summary>Sources (2)</summary>");
+    expect(html).toContain("Quote in a document</li>");
+    expect(html).toContain("Open in Analyst");
+    expect(html).not.toContain("<img");
+  });
+
+  it("folds nothing an answer of one block hasn't, and lists no sources it doesn't cite", () => {
+    const one = answered({ display: "compact" });
+    const sc = one.structuredContent as { result: Record<string, unknown> };
+    sc.result = {
+      ...sc.result,
+      answer: { blocks: [{ para: "All 60 are paid." }] },
+      citations: [],
+    };
+    const html = render(answerCard(one));
+    expect(html).toContain("All 60 are paid.");
+    expect(html).not.toContain("Show full answer");
+    expect(html).not.toContain("Sources (");
+  });
+
+  it("says what is missing first, with the reason and the draft under Details", () => {
+    const card = answerCard({
+      structuredContent: CANNOT,
+      _meta: { [META_KEY]: { ask_url: ASK, display: "compact" } },
+    });
+    const html = render(card);
+    const [head, details] = html.split("<summary>Details</summary>");
+    expect(head).toContain("Missing: A cargo description on Shipment.");
+    expect(head).not.toContain("Shipments have no cargo text.");
+    expect(details).toContain(
+      "Shipments have no cargo text. None of the tables say.",
+    );
+    expect(details).toContain("Draft a new version with this");
+    // In full, the Analyst's words, the reason beside them.
+    const full = render(
+      answerCard({
+        structuredContent: CANNOT,
+        _meta: { [META_KEY]: { ask_url: ASK } },
+      }),
+    );
+    expect(full).toContain("This ontology can’t answer that");
+    expect(full).not.toContain("<summary>Details</summary>");
+  });
+
+  it("titles a question it can't answer by its gap, else its reason's first sentence", () => {
+    expect(
+      missingTitle({ gap: " A signed_by link ", reason: "No link. Add one." }),
+    ).toBe("Missing: A signed_by link");
+    expect(
+      missingTitle({ gap: " ", reason: "No link records it. Add one." }),
+    ).toBe("No link records it.");
+    expect(missingTitle({ reason: "v1.2 has no link" })).toBe(
+      "v1.2 has no link",
+    );
+    expect(missingTitle({ reason: "Who? Nobody." })).toBe("Who?");
+    expect(missingTitle({})).toBe("This ontology can’t answer that");
   });
 });
 

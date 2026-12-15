@@ -28,6 +28,17 @@ export const mock = {
   /** The mock's settings now: what the knobs below have counted down to. */
   settings: async (): Promise<{ startingQueries?: Record<string, number> }> =>
     (await (await fetch(`${MOCK}/__mock/stats`)).json()).config,
+  /** The reminders the mock's door holds (mock/reminders.ts). */
+  reminders: async (): Promise<
+    {
+      email: string;
+      timeZone: string;
+      consent: string;
+      status: "scheduled" | "done" | "stopped";
+      nextSendAt: string | null;
+      stopReason: "signed_in" | null;
+    }[]
+  > => (await (await fetch(`${MOCK}/__mock/reminders`)).json()).reminders,
   /** The reset links the mock's forgot emailed, oldest first (mock/routes/auth.ts). */
   passwordResets: async (): Promise<{ email: string; token: string }[]> =>
     (await (await fetch(`${MOCK}/__mock/password-resets`)).json()).resets,
@@ -43,6 +54,9 @@ export const mock = {
   configure: (config: {
     // Seeds Customer contracts' demo workflows and 45 days of their runs.
     workflowDemo?: boolean;
+    // New reminders the door takes an hour (300), and from one visitor (5).
+    remindersPerHour?: number;
+    remindersPerClientPerHour?: number;
     accessTokenTtlSeconds?: number;
     allowedRegions?: string[];
     checkoutCardOnFile?: boolean;
@@ -53,6 +67,7 @@ export const mock = {
     // provider refused the workspace's key).
     ontologyStepMs?: number;
     ontologyOutcome?: "succeed" | "fail" | "retry" | "auth";
+    ontologyStopsEarly?: boolean;
     // A new generation's agent asks three questions before it drafts.
     ontologyQuestions?: boolean | "time_zone";
     // A revision measuring rules on a comparable load is over its budget.
@@ -158,6 +173,9 @@ export const mock = {
     // false: Founder is off (foundry.agent.enabled): every one of its routes
     // refuses, so /ask is the Analyst's page, its composer and all.
     agentEnabled?: boolean;
+    // The provider refuses these models: a turn that picked one fails for
+    // good as it starts.
+    agentModelsRefused?: string[];
     // Automations (mock/routes/automations.ts): the worker's clock moved
     // this far ahead (a schedule fires without waiting), each step's time,
     // the runs a workspace starts a day, automations off on this stamp,
@@ -186,6 +204,9 @@ export const mock = {
     // month's spend out or the hourly cap.
     companyResearchMs?: number;
     companyResearchOutcome?: "fail" | "budget" | "rate_limit";
+    // The audit log's scan window for a filtered page (5,000 index
+    // entries): lower, a narrow search says Keep searching sooner.
+    auditScanWindow?: number;
     // Alan's role in Acme (a member by default).
     alanRole?: "WORKSPACE_ROLE_ADMIN" | "WORKSPACE_ROLE_MEMBER";
     // Helix offers no connected apps; Acme already has Northwind reading
@@ -227,6 +248,9 @@ export const mock = {
     // runs out of time.
     aiProbeMs?: number;
     aiProbeOutcome?: "timeout";
+    // false: Helix's default has no OpenAI beside it, so Founder offers
+    // Claude's models alone.
+    aiDefaultExtra?: boolean;
     // The kinds the WFE offers, as a deployment's foundry.ai.kinds.
     aiKinds?: string[];
     // false: no kind connects by signing in (pipes.enabled off).
@@ -283,6 +307,14 @@ export const mock = {
     slackEventsLimited?: boolean;
     // The shared bot's key can't answer (mock/routes/slack.ts's bot mode).
     slackBotBroken?: boolean;
+    // A member's Slack sign-in for Founder's search: on, the method it
+    // searches with, what Slack grants, a token Slack revoked, and the Slack
+    // user the sign-in is.
+    slackUserSearch?: boolean;
+    slackSearchApi?: "search.messages" | "assistant.search.context";
+    slackSearchScopes?: string[];
+    slackSearchRevoked?: boolean;
+    slackConnectUser?: string;
     slackBackfillMs?: number;
     slackLossyDays?: number;
   }) =>
@@ -468,8 +500,8 @@ export async function signIn(
 /**
  * Signs in as `email`, a user with no workspace yet, and creates `name` from
  * the picker: a new workspace, so on Foundry Free, with no data and no
- * ontology. It opens on its onboarding, Get started (Set up with your agent,
- * Set up here, and the sample company's link), which is all it offers
+ * ontology. It opens on its onboarding, Get started (Set up here, Set up
+ * with your agent, and the sample company's link), which is all it offers
  * besides Settings until it has an ontology (createFirstOntology).
  */
 export async function signInToNewWorkspace(

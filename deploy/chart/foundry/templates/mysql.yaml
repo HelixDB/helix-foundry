@@ -1,0 +1,76 @@
+{{- if not (include "foundry.team" .) -}}
+{{- $fullname := include "foundry.fullname" . -}}
+{{- $mysql := dict "root" . "component" "mysql" -}}
+# Local mode's MySQL. A team install uses RDS (mysql.external).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-mysql
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "foundry.selector" $mysql | nindent 4 }}
+  ports:
+    - { name: mysql, port: 3306, targetPort: 3306 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-mysql
+  labels: {{- include "foundry.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $fullname }}-mysql
+  replicas: 1
+  selector:
+    matchLabels: {{- include "foundry.selector" $mysql | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "foundry.labels" . | nindent 8 }}
+        app.kubernetes.io/component: mysql
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ include "foundry.secretName" . }}
+            defaultMode: 0440
+            items:
+              - { key: mysql-password, path: mysql-password }
+      containers:
+        - name: mysql
+          image: {{ include "foundry.image" .Values.images.mysql | quote }}
+          args: [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci]
+          env:
+            - { name: MYSQL_RANDOM_ROOT_PASSWORD, value: "yes" }
+            - { name: MYSQL_DATABASE, value: helix }
+            - { name: MYSQL_USER, value: helix }
+            - { name: MYSQL_PASSWORD_FILE, value: /secrets/mysql-password }
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uhelix -p"$(cat /secrets/mysql-password)" --silent
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources: {{- toYaml .Values.resources.mysql | nindent 12 }}
+          volumeMounts:
+            # A subPath, as a cloud disk's root holds lost+found.
+            - { name: data, mountPath: /var/lib/mysql, subPath: mysql }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "foundry.storageClass" . | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.mysql }}
+{{- end }}

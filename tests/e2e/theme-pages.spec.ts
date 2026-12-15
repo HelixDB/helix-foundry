@@ -328,6 +328,14 @@ test("every main page in both themes", async ({ page }, info) => {
   await visit("settings", "/settings");
   await visit("appearance", "/settings/appearance");
   await visit("members", "/settings/members");
+  await visit("audit", "/settings/audit");
+  await page
+    .getByRole("grid", { name: "Audit log" })
+    .locator('[role=row][aria-rowindex="2"]')
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await shoot("audit-event");
+  await page.keyboard.press("Escape");
   await visit("access", "/settings/access?tab=people");
   await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
   await shoot("access-sources");
@@ -401,6 +409,48 @@ test("every main page in both themes", async ({ page }, info) => {
   await page.getByRole("button", { name: "Account" }).click();
   await shoot("account-menu");
   await page.keyboard.press("Escape");
+
+  // A staged load: the Load dialog's option, its row on the Loads list
+  // with its menu, and its review cards, read only.
+  await page.goto(`${O}#loads`);
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Load data" })
+    .first()
+    .click();
+  await page
+    .getByRole("checkbox", {
+      name: /Keep serving the current load until I make this one current/,
+    })
+    .check();
+  await shoot("load-dialog-staged");
+  await page
+    .getByRole("dialog", { name: "Stage version 3 into contracts?" })
+    .getByRole("button", { name: "Stage", exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Loaded" }).first(),
+  ).toBeVisible({ timeout: 20_000 });
+  const staged = new URL(page.url()).pathname.split("/").pop()!;
+  await visit("loads-staged", `${O}#loads`);
+  await page
+    .getByRole("grid", { name: "Loads" })
+    .getByRole("row")
+    .filter({ has: page.locator(`a[href$="/loads/${staged}"]`) })
+    .getByRole("button", { name: "More actions for v3" })
+    .click();
+  await shoot("loads-staged-menu");
+  await page.getByRole("menuitem", { name: "Make current" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Make the staged v3 current?" }),
+  ).toBeVisible();
+  await shoot("loads-staged-promote");
+  await page.keyboard.press("Escape");
+  await visit("review-staged", `${O}/review?load=${staged}`);
+  await expect(
+    page.getByText("Make the staged load current to settle these."),
+  ).toBeVisible();
+  await shoot("review-staged");
 
   // A new workspace's onboarding, Get started: its two cards and the
   // sample's link.

@@ -24,6 +24,33 @@ message Actor {
   // authenticated with; set only for SOURCE_MCP and SOURCE_GRANTEE, and
   // then user_id is empty.
   string service_credential_id = 7;
+  // The front end lets this grantee send to the API sources its grants
+  // cover, and list them: a partner app's install whose token holds
+  // foundry.write. Set only for SOURCE_GRANTEE with service_credential_id.
+  bool sends_to_sources = 8;
+  // How the caller reached Foundry, for the workspace's audit log only: it
+  // grants nothing, and Foundry never reads it to decide access. Any source
+  // but SOURCE_EVENT_SOURCE may carry it.
+  Via via = 9;
+  // The automation run this call is a step of; set exactly when via is
+  // VIA_AUTOMATION.
+  string automation_run_id = 10;
+}
+
+// Via is what a call came through on its caller's behalf, as the audit log
+// shows it ("via Founder"). It attributes and never grants.
+enum Via {
+  // A direct call: the site, an MCP client or an API caller itself.
+  VIA_UNSPECIFIED = 0;
+  // A Founder turn on the site.
+  VIA_FOUNDER = 1;
+  // A Founder turn in Slack.
+  VIA_SLACK = 2;
+  // A step of an automation's run (automation_run_id).
+  VIA_AUTOMATION = 3;
+  // A local install's MCP forwarding a caller with the install's site
+  // token. Hosted names MCP callers by SOURCE_MCP and refuses it.
+  VIA_MCP = 4;
 }
 
 // Source is the kind of caller an Actor is.

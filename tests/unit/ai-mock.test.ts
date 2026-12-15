@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type * as wfe from "@/shared/wfe";
@@ -47,6 +55,11 @@ const CHAT = "FOUNDRY_AI_COMPAT_API_CHAT_COMPLETIONS";
 const server = (baseUrl: string, more: object = {}) => ({
   openaiCompatible: { baseUrl, api: CHAT, ...more },
 });
+
+// The first import of the mock transforms its whole module graph, which takes
+// seconds while the full suite runs. Done once here, outside any case's
+// timeout, each case's fresh load (`vi.resetModules()`) runs it warm.
+beforeAll(() => import("../../mock/routes"), 60_000);
 
 /** The mock's routes and state, loaded afresh: hosted, or a local API. */
 async function load(local = false) {
@@ -574,6 +587,18 @@ describe("hosted", () => {
     expect((await call("PUT", AI_PATH, CLAUDE)).status).toBe(200);
   });
 
+  // A local install's key and spend are its owner's own.
+  it("caps a local API's saves at 120 an hour", async () => {
+    const { call } = await load(true);
+    for (let i = 0; i < 120; i++)
+      expect((await call("PUT", AI_PATH, CLAUDE)).status).toBe(200);
+    const over = await call("PUT", AI_PATH, CLAUDE);
+    expect(over.status).toBe(429);
+    expect(over.body.message).toBe(
+      "a workspace may save its AI settings 120 times an hour; try again later",
+    );
+  });
+
   it("words a draft's failures for the provider in force", async () => {
     const { call, ai } = await load();
     expect(ai.draftFailure("ws_acme", "refused")).toBe(
@@ -725,19 +750,25 @@ describe("OpenAI and Azure OpenAI", () => {
         })
       ).body.message,
     ).toBe("models.draft is required");
-    for (const endpoint of [
-      "http://acme.openai.azure.com",
-      "https://acme.example.com",
-      "https://acme.openai.azure.com/openai/deployments",
-      "https://openai.azure.com",
+    for (const [endpoint, why] of [
+      [
+        "http://acme.openai.azure.com",
+        "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+      ],
+      [
+        "https://acme.example.com",
+        "Use an Azure OpenAI resource’s endpoint, like https://<resource>.openai.azure.com.",
+      ],
+      [
+        "https://acme.azure-api.net/openai/deployments/gpt-4o/chat/completions",
+        "This is an API Management gateway (azure-api.net): Foundry can’t send its subscription key. Use the Azure OpenAI resource’s own endpoint, like https://<resource>.openai.azure.com.",
+      ],
     ])
       expect(
-        (await call("PUT", AI_PATH, azure(endpoint, models, AZURE_KEY))).body
+        (await call("PUT", AI_PATH, azure(endpoint!, models, AZURE_KEY))).body
           .message,
         endpoint,
-      ).toBe(
-        "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
-      );
+      ).toBe(why);
     const unpriced = await call(
       "PUT",
       AI_PATH,
@@ -832,6 +863,139 @@ describe("OpenAI and Azure OpenAI", () => {
       expect((await read()).lastFailed?.probeFailure).toBe(failure);
     }
     expect((await read()).active).toBeUndefined();
+  });
+
+  it("says which task failed and what Azure said, never the key", async () => {
+    const { call, read } = await load();
+    const RESOURCE = "https://acme.openai.azure.com";
+    const save = async (
+      endpoint: string,
+      models: Record<string, string>,
+      apiKey = AZURE_KEY,
+    ) => {
+      await call(
+        "PUT",
+        AI_PATH,
+        azure(
+          endpoint,
+          Object.fromEntries(
+            Object.entries(models).map(([r, name]) => [
+              r,
+              { name, tableAs: "gpt-6.1-sol" },
+            ]),
+          ),
+          apiKey,
+        ),
+      );
+      tested();
+      return (await read()).lastFailed!;
+    };
+    const one = (name: string) => ({
+      draft: name,
+      ask: name,
+      extract: name,
+      verify: name,
+    });
+    for (const [endpoint, models, key, want] of [
+      [
+        RESOURCE,
+        one("prod-gpt"),
+        `entra-${AZURE_KEY}`,
+        {
+          probeFailure: "auth",
+          probeDetail: "key_auth_disabled",
+          probeRole: "draft",
+          probeMessage:
+            "Key based authentication is disabled for this resource.",
+        },
+      ],
+      [
+        "https://acme-private.openai.azure.com",
+        one("prod-gpt"),
+        AZURE_KEY,
+        {
+          probeFailure: "permission",
+          probeDetail: "network_restricted",
+          probeRole: "draft",
+          probeMessage:
+            "Public access is disabled. Please configure private endpoint.",
+        },
+      ],
+      [
+        RESOURCE,
+        one("prod-gpt"),
+        `bad-${AZURE_KEY}`,
+        {
+          probeFailure: "auth",
+          probeDetail: "none",
+          probeRole: "draft",
+          probeMessage: expect.stringMatching(/^Access denied due to invalid/),
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), ask: "missing-gpt" },
+        AZURE_KEY,
+        {
+          probeFailure: "not_found",
+          probeDetail: "none",
+          probeRole: "ask",
+          probeMessage:
+            "The API deployment missing-gpt for this resource does not exist.",
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), extract: "gpt-noresponses" },
+        AZURE_KEY,
+        {
+          probeFailure: "unsupported",
+          probeDetail: "api_unsupported",
+          probeRole: "extract",
+          probeMessage: expect.stringContaining("does not work"),
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), draft: "gpt-smallout" },
+        AZURE_KEY,
+        {
+          probeFailure: "context_too_long",
+          probeDetail: "output_too_large",
+          probeRole: "draft",
+          probeMessage: expect.stringMatching(/^max_tokens is too large/),
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), verify: "gpt-lowtpm" },
+        AZURE_KEY,
+        {
+          probeFailure: "rate_limited",
+          probeDetail: "tpm_too_low",
+          probeRole: "verify",
+          probeMessage: expect.stringContaining("token rate limit"),
+        },
+      ],
+    ] as const) {
+      const failed = await save(endpoint, models, key);
+      expect(failed, `${endpoint} ${JSON.stringify(models)}`).toMatchObject(
+        want,
+      );
+      expect(JSON.stringify(failed)).not.toContain(AZURE_KEY);
+    }
+    // Another kind's markers aren't Azure's: OpenAI says nothing of its own.
+    await call("PUT", AI_PATH, {
+      provider: { openai: {} },
+      models: all("gpt-6.1-sol"),
+      apiKey: `bad-${OPENAI_KEY}`,
+    });
+    tested();
+    expect((await read()).lastFailed).toMatchObject({
+      probeFailure: "auth",
+      probeRole: "draft",
+      probeMessage: "",
+    });
   });
 
   it("needs Foundry Pro for either, hosted", async () => {
@@ -1486,6 +1650,41 @@ describe("a local API's own default", () => {
     expect(ai.aiSource("ws_acme")).toBe("none");
   });
 
+  it("finds both keys: Claude the default, OpenAI's models beside it for Founder", async () => {
+    const { call, read, config } = await load(true);
+    // One key: nothing beside the default.
+    expect(
+      (await read()).agentModels!.every(
+        (m) => m.kind === "FOUNDRY_AI_KIND_ANTHROPIC",
+      ),
+    ).toBe(true);
+    config({ aiDetect: "both" });
+    const found = (await call("POST", DETECT, {})).body.ai as wfe.FoundryAi;
+    expect(found.default?.kind).toBe("FOUNDRY_AI_KIND_ANTHROPIC");
+    expect(found.detected?.summary).toBe(
+      "Using Claude: Foundry was started with an ANTHROPIC_API_KEY. Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY.",
+    );
+    expect(
+      found
+        .agentModels!.filter((m) => m.kind === "FOUNDRY_AI_KIND_OPENAI")
+        .map((m) => m.id),
+    ).toEqual(["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-terra"]);
+    // The key taken away: Claude alone again.
+    config({ aiDetect: "anthropic" });
+    expect(
+      (
+        (await call("POST", DETECT, {})).body.ai as wfe.FoundryAi
+      ).agentModels!.some((m) => m.kind === "FOUNDRY_AI_KIND_OPENAI"),
+    ).toBe(false);
+    // An install whose .env names its extra too.
+    config({ aiDefaultNamed: true, aiDefaultExtra: true });
+    expect(
+      (await read()).agentModels!.some(
+        (m) => m.kind === "FOUNDRY_AI_KIND_OPENAI",
+      ),
+    ).toBe(true);
+  });
+
   it("doesn't look where the install names its default, hosted, or for a member", async () => {
     const { call, read, config } = await load(true);
     // Only owners manage AI.
@@ -1506,6 +1705,40 @@ describe("a local API's own default", () => {
     expect(refused.status).toBe(400);
     expect(refused.body.code).toBe(9);
     expect((await hosted.read()).detected).toBeUndefined();
+  });
+
+  it("says why a named default it can't use is none, locally only", async () => {
+    const WHY =
+      "FOUNDRY_AI_ENDPOINT must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com";
+    const { call, read, config, ai } = await load(true);
+    config({ aiDefaultProblem: WHY });
+    const none = await read();
+    expect(none.default).toBeUndefined();
+    expect(none.detected).toBeUndefined();
+    expect(none.defaultProblem).toBe(WHY);
+    expect(ai.aiSource("ws_acme")).toBe("none");
+    expect((await call("POST", DETECT, {})).body.code).toBe(9);
+
+    const hosted = await load();
+    hosted.config({ aiDefaultProblem: WHY });
+    expect(await hosted.read()).not.toHaveProperty("defaultProblem");
+    expect((await hosted.read()).default?.kind).toBe(
+      "FOUNDRY_AI_KIND_ANTHROPIC",
+    );
+  });
+
+  it("says why an extra beside a named default is left out, which still runs, locally only", async () => {
+    const WHY = "FOUNDRY_AI_EXTRA_OPENAI_API_KEY is required";
+    const { read, config, ai } = await load(true);
+    config({ aiDefaultNamed: true, aiExtraProblem: WHY });
+    const running = await read();
+    expect(running.default?.kind).toBe("FOUNDRY_AI_KIND_ANTHROPIC");
+    expect(running.defaultProblem).toBe(WHY);
+    expect(ai.aiSource("ws_acme")).toBe("default");
+
+    const hosted = await load();
+    hosted.config({ aiExtraProblem: WHY });
+    expect(await hosted.read()).not.toHaveProperty("defaultProblem");
   });
 });
 

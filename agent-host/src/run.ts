@@ -35,6 +35,13 @@ export const RENEW_MS = 15_000;
 export const DELTA_MS = 250;
 /** How long after a failed claim the helper tries again. */
 const RETRY_MS = 5_000;
+/**
+ * How long after a hello Foundry didn't answer (not running yet, or
+ * restarting) the helper tries again, doubling each time up to
+ * HELLO_MAX_MS.
+ */
+export const HELLO_RETRY_MS = 2_000;
+export const HELLO_MAX_MS = 60_000;
 /** How often a Codex Foundry runs nothing on is asked its version again. */
 export const RECHECK_MS = 30_000;
 /** How often the helper asks which threads it keeps sessions of are gone. */
@@ -60,41 +67,79 @@ export type RunOptions = {
   ended?: (end: End, cli: Cli) => void;
   /** How often gone threads are looked for (SWEEP_MS). */
   sweepMs?: number;
+  /** The first wait before a hello Foundry didn't answer is sent again (HELLO_RETRY_MS). */
+  helloRetryMs?: number;
 };
 
 /**
- * Runs turns until signal aborts. A token Foundry no longer knows (the
- * helper was revoked) stops the helper with that error, once it deleted
- * every thread's session. Every call says what the CLI is signed in to:
- * asked as it starts and every checkMs, and signed out once a turn failed
- * so.
+ * How serving ended: stopped (its signal aborted), or revoked (Foundry no
+ * longer knows its token: revoked, or the install's store was reset), which
+ * only pairing again undoes.
  */
-export async function serve(opts: RunOptions): Promise<void> {
+export type Served = "stopped" | "revoked";
+
+/**
+ * Runs turns until signal aborts ("stopped"). A token Foundry no longer
+ * knows (the helper was revoked) ends it "revoked", once it deleted every
+ * thread's session; any other failure is thrown. Foundry not answering as
+ * the helper starts (not up yet, or restarting) is waited for. Every call
+ * says what the CLI is signed in to: asked as it starts and every checkMs,
+ * and signed out once a turn failed so.
+ */
+export async function serve(opts: RunOptions): Promise<Served> {
   const log = opts.log ?? (() => {});
   const sessions = opts.clis.map((c) => c.sessions);
   try {
     await serving(opts, log);
+    return "stopped";
   } catch (e) {
-    if (e instanceof FoundryError && e.code === "unauthenticated") {
-      // Every thread is tried, whatever one CLI's failure: the revoke is what's thrown.
-      const threads = await listThreads(opts.env).catch(() => []);
-      let kept = 0;
-      for (const t of threads) {
-        try {
-          await forgetThread(t, sessions, opts.env);
-        } catch (f) {
-          kept++;
-          log(
-            `Deleting what was kept of thread ${t.threadId} failed: ${(f as Error).message}.`,
-          );
-        }
+    if (!(e instanceof FoundryError && e.code === "unauthenticated")) throw e;
+    // Every thread is tried, whatever one CLI's failure.
+    const threads = await listThreads(opts.env).catch(() => []);
+    let kept = 0;
+    for (const t of threads) {
+      try {
+        await forgetThread(t, sessions, opts.env);
+      } catch (f) {
+        kept++;
+        log(
+          `Deleting what was kept of thread ${t.threadId} failed: ${(f as Error).message}.`,
+        );
       }
-      const n = threads.length - kept;
-      log(
-        `Foundry no longer knows this helper (revoked): deleted what ${names(opts.clis)} kept of ${n} thread${n === 1 ? "" : "s"}${kept ? `; ${kept} couldn't be deleted (above)` : ""}. Pair it again to run more.`,
-      );
     }
-    throw e;
+    const n = threads.length - kept;
+    log(
+      `Foundry no longer knows this helper (revoked, or the install's data was reset): deleted what ${names(opts.clis)} kept of ${n} thread${n === 1 ? "" : "s"}${kept ? `; ${kept} couldn't be deleted (above)` : ""}. Pair it again to run more.`,
+    );
+    return "revoked";
+  }
+}
+
+/**
+ * Says hello until Foundry answers: one it doesn't (unreachable, or a 5xx
+ * as it restarts) is tried again after helloRetryMs, doubling up to
+ * HELLO_MAX_MS. Undefined once signal aborts; any other refusal is thrown.
+ */
+async function greet(
+  opts: RunOptions,
+  accounts: Account[],
+  log: (line: string) => void,
+): Promise<{ host_id: string; name: string } | undefined> {
+  const runtimes = opts.clis.map((c) => c.runtime);
+  for (let wait = opts.helloRetryMs ?? HELLO_RETRY_MS; ; ) {
+    try {
+      return await opts.foundry.hello(runtimes, opts.version, accounts);
+    } catch (e) {
+      if (
+        !(e instanceof FoundryError) ||
+        !(e.code === "unreachable" || e.status >= 500)
+      )
+        throw e;
+      log(`${e.message}; trying again in ${Math.round(wait / 1000)} s.`);
+    }
+    await sleep(wait, opts.signal);
+    if (opts.signal?.aborted) return undefined;
+    wait = Math.min(wait * 2, HELLO_MAX_MS);
   }
 }
 
@@ -149,8 +194,8 @@ async function serving(
   );
   const ask = (i: number) =>
     void opts.clis[i]!.account().then((a) => (accounts[i] = a));
-  const runtimes = opts.clis.map((c) => c.runtime);
-  const me = await opts.foundry.hello(runtimes, opts.version, accounts);
+  const me = await greet(opts, accounts, log);
+  if (!me) return;
   log(
     `Paired as ${me.name}: running Foundry's Assistant on ${names(opts.clis)}, ${opts.concurrency} turn${opts.concurrency === 1 ? "" : "s"} at a time.`,
   );

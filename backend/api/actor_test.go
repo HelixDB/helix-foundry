@@ -38,7 +38,11 @@ func TestActorRoundTrip(t *testing.T) {
 		"a send token": {Source: ports.SourceEventSource, EventSourceTokenID: "tok-1", WorkspaceID: "ws-1"},
 		"an agent's key": {Source: ports.SourceMCP, ServiceCredentialID: "cred-1", WorkspaceID: "ws-1",
 			QueryRead: ports.SelectedProjects([]string{"p-1"})},
-		"a grantee": {Source: ports.SourceGrantee, ServiceCredentialID: "cred-1", WorkspaceID: "ws-1"},
+		"a grantee":               {Source: ports.SourceGrantee, ServiceCredentialID: "cred-1", WorkspaceID: "ws-1"},
+		"a Founder turn's bot":    {Source: ports.SourceGrantee, ServiceCredentialID: "cred-1", WorkspaceID: "ws-1", Via: ports.ViaSlack},
+		"a person's Founder turn": {Source: ports.SourceUser, UserID: "user-1", WorkspaceID: "ws-1", Via: ports.ViaFounder},
+		"an automation's step": {Source: ports.SourceUser, UserID: "user-1", WorkspaceID: "ws-1", Via: ports.ViaAutomation,
+			AutomationRunID: "run-1"},
 	} {
 		got, ok, err := arrive(AttachActor(context.Background(), a), foundryv1.FoundryService_GetFoundryAI_FullMethodName)
 		if err != nil || !ok {
@@ -47,7 +51,7 @@ func TestActorRoundTrip(t *testing.T) {
 		gotRead, gotWrite := got.Scope("ws-1")
 		wantRead, wantWrite := a.Scope("ws-1")
 		if got.Source != a.Source || got.UserID != a.UserID || got.EventSourceTokenID != a.EventSourceTokenID || got.WorkspaceID != a.WorkspaceID ||
-			got.ServiceCredentialID != a.ServiceCredentialID ||
+			got.ServiceCredentialID != a.ServiceCredentialID || got.Via != a.Via || got.AutomationRunID != a.AutomationRunID ||
 			gotRead.All() != wantRead.All() || !slices.Equal(gotRead.Projects(), wantRead.Projects()) ||
 			gotWrite.All() != wantWrite.All() || !slices.Equal(gotWrite.Projects(), wantWrite.Projects()) {
 			t.Fatalf("%s: sent %+v, got %+v", name, a, got)
@@ -101,6 +105,62 @@ func TestActorInterceptorRefusals(t *testing.T) {
 	}
 	if _, ok, err := arrive(context.Background(), "/helix.backend.v1.BackendService/GetWorkspace"); err != nil || ok {
 		t.Fatalf("another service's call: actor %v, %v", ok, err)
+	}
+}
+
+// A via only attributes, so any caller but an event source's sender may
+// carry one, a credential's grantee (Founder's and Slack's bots) included;
+// one that can't be true is refused: an automation run without
+// VIA_AUTOMATION or the reverse, and VIA_MCP, which hosted names by source.
+// A via this release doesn't know reads as none.
+func TestActorVia(t *testing.T) {
+	user := ports.Actor{Source: ports.SourceUser, UserID: "user-1", WorkspaceID: "ws-1"}
+	with := func(a ports.Actor, via ports.Via, run string) ports.Actor {
+		a.Via, a.AutomationRunID = via, run
+		return a
+	}
+	bot := ports.Actor{Source: ports.SourceGrantee, ServiceCredentialID: "cred-1", WorkspaceID: "ws-1"}
+	sender := ports.Actor{Source: ports.SourceEventSource, EventSourceTokenID: "tok-1", WorkspaceID: "ws-1"}
+	for name, a := range map[string]ports.Actor{
+		"direct":              user,
+		"Founder":             with(user, ports.ViaFounder, ""),
+		"Slack":               with(user, ports.ViaSlack, ""),
+		"an automation's run": with(user, ports.ViaAutomation, "run-1"),
+		"a grantee's bot":     with(bot, ports.ViaFounder, ""),
+		"an MCP agent's key":  with(ports.Actor{Source: ports.SourceMCP, ServiceCredentialID: "cred-1"}, ports.ViaSlack, ""),
+	} {
+		if err := checkActor(a); err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+	}
+	for name, a := range map[string]ports.Actor{
+		"a sender via Founder":           with(sender, ports.ViaFounder, ""),
+		"an automation with no run":      with(user, ports.ViaAutomation, ""),
+		"a run without the automation":   with(user, ports.ViaFounder, "run-1"),
+		"a run with no via":              with(user, ports.ViaUnspecified, "run-1"),
+		"VIA_MCP on hosted":              with(user, ports.ViaMCP, ""),
+		"a grantee's run with no via":    with(bot, ports.ViaUnspecified, "run-1"),
+		"a grantee's automation, no run": with(bot, ports.ViaAutomation, ""),
+	} {
+		if err := checkActor(a); err == nil {
+			t.Errorf("%s: admitted", name)
+		}
+		if _, _, err := arrive(AttachActor(context.Background(), a), foundryv1.FoundryService_GetFoundryAI_FullMethodName); status.Code(err) != codes.Unauthenticated {
+			t.Errorf("%s: arrived with %v", name, err)
+		}
+	}
+	raw, err := proto.Marshal(&foundryv1.Actor{Source: foundryv1.Source_SOURCE_USER, UserId: "user-1", Via: foundryv1.Via(42)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := arrive(metadata.NewOutgoingContext(context.Background(), metadata.Pairs(actorKey, string(raw))), foundryv1.FoundryService_GetFoundryAI_FullMethodName)
+	if err != nil || got.Via != ports.ViaUnspecified {
+		t.Fatalf("an unknown via arrived as %v, %v", got.Via, err)
+	}
+	for via := ports.ViaUnspecified; via <= ports.ViaMCP; via++ {
+		if back := actorViaFromProto[actorViaToProto[via]]; back != via {
+			t.Errorf("via %d reads back as %d", via, back)
+		}
 	}
 }
 

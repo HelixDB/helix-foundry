@@ -30,6 +30,8 @@ const SUBTITLES = {
     "What the current load couldn’t settle on its own, one card at a time, with Founder’s suggestion where a rule makes one.",
   ontology:
     "What audits of the current load found the ontology lacks. Acting on one drafts a new version.",
+  staged:
+    "What the staged load couldn’t settle on its own, read only until it is made current.",
 };
 
 export function ReviewPage() {
@@ -51,7 +53,13 @@ export function ReviewPage() {
           { label: "Review" },
         ]}
         title="Review"
-        subtitle={tab === "ontology" ? SUBTITLES.ontology : SUBTITLES.facts}
+        subtitle={
+          tab === "ontology"
+            ? SUBTITLES.ontology
+            : queue.readOnly
+              ? SUBTITLES.staged
+              : SUBTITLES.facts
+        }
         tabs={
           <Tabs
             label="Review"

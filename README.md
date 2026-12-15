@@ -90,7 +90,7 @@ See the [local setup guide](local/README.md) for what runs, where data lives, AI
 
 ## What you get
 
-- **Connectors** for PostgreSQL, MySQL, SQL Server, Oracle, SAP HANA, MongoDB, Snowflake, BigQuery, Amazon Redshift, Databricks, ClickHouse, Amazon S3, Stripe, PostHog, WorkOS, GitHub, Linear, Granola, Cal.com, Slack, Notion, Google Workspace, Databuddy, Attio, HubSpot, Salesforce, Atlassian (Jira and Confluence), Microsoft 365 (SharePoint and OneDrive) and Power BI (semantic models), documents (Markdown, text, PDF) and table files (CSV, TSV, JSON, JSON Lines, Parquet). On Helix Cloud, API sources also take records your apps and agents send.
+- **Connectors** for PostgreSQL, MySQL, SQL Server, Oracle, SAP HANA, MongoDB, Snowflake, BigQuery, Amazon Redshift, Databricks, ClickHouse, Convex, Amazon S3, Stripe, PostHog, WorkOS, GitHub, Linear, Granola, Cal.com, Slack, Notion, Google Workspace, Databuddy, Attio, HubSpot, Shopify, Klaviyo, Meta Ads, Google Ads, Amazon Seller Central, sevdesk, Salesforce, Atlassian (Jira and Confluence), Microsoft 365 (SharePoint and OneDrive) and Power BI (semantic models), documents (Markdown, text, PDF) and table files (CSV, TSV, JSON, JSON Lines, Parquet). On Helix Cloud, API sources also take records your apps and agents send.
 - **Syncs that read only what changed:** PostgreSQL and MySQL change capture where the database allows it, and incremental reads from every other connector.
 - **An ontology agent** that drafts types, links, rules, and the tables and documents each comes from, from your data and your goal. You review it, edit it and make a version current.
 - **Loads into HelixDB** that keep where every value came from: a table row, or a quote in a document. Values documents disagree on wait for your review.
@@ -151,6 +151,7 @@ The site, the Foundry app and its same-origin API proxy (Next.js), is at the roo
 pnpm install
 pnpm dev:mock        # the hosted site against a mock API, on http://localhost:3000
 pnpm dev:mock:local  # the local build against the mock
+pnpm dev:mock:team   # the team build (a company's own install) against the mock
 ```
 
 The mock stands in for the API and sign-in, so no account or secret is needed. Before sending a change, run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm e2e` (Playwright; needs `pnpm exec playwright install chromium`). [AGENTS.md](AGENTS.md) describes the layout and the rules.

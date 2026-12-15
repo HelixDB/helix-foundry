@@ -8,6 +8,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/gateway"
@@ -332,7 +333,11 @@ func (u Unimplemented) EnqueueConnectorSync(context.Context, *model.ConnectorSyn
 	u.unimplemented("EnqueueConnectorSync")
 	return nil
 }
-func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration) (*model.ConnectorSync, error) {
+func (u Unimplemented) EnqueueConnectorFollowUp(context.Context, *model.ConnectorSync) (*model.ConnectorSync, error) {
+	u.unimplemented("EnqueueConnectorFollowUp")
+	return nil, nil
+}
+func (u Unimplemented) ClaimConnectorSync(context.Context, string, time.Duration, int) (*model.ConnectorSync, error) {
 	u.unimplemented("ClaimConnectorSync")
 	return nil, nil
 }
@@ -557,6 +562,10 @@ func (u Unimplemented) GetOntologyGeneration(context.Context, string, string) (*
 	u.unimplemented("GetOntologyGeneration")
 	return nil, nil
 }
+func (u Unimplemented) CountOntologyGenerationsAhead(context.Context, *model.OntologyGeneration, model.OntologyGenerationLane) (int, error) {
+	u.unimplemented("CountOntologyGenerationsAhead")
+	return 0, nil
+}
 func (u Unimplemented) ListOntologyGenerations(context.Context, string, int) ([]*model.OntologyGeneration, error) {
 	u.unimplemented("ListOntologyGenerations")
 	return nil, nil
@@ -569,9 +578,13 @@ func (u Unimplemented) SetOntologyGenerationTitle(context.Context, string, strin
 	u.unimplemented("SetOntologyGenerationTitle")
 	return nil
 }
-func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration) (*model.OntologyGeneration, error) {
+func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration, model.OntologyGenerationLane) (*model.OntologyGeneration, error) {
 	u.unimplemented("ClaimOntologyGeneration")
 	return nil, nil
+}
+func (u Unimplemented) SetOntologyGenerationProgress(context.Context, string, string, model.OntologyGenerationProgress) error {
+	u.unimplemented("SetOntologyGenerationProgress")
+	return nil
 }
 func (u Unimplemented) RenewOntologyGenerationLease(context.Context, string, string, time.Duration) error {
 	u.unimplemented("RenewOntologyGenerationLease")
@@ -802,6 +815,10 @@ func (u Unimplemented) DeleteFoundryLoad(context.Context, string, string, string
 	u.unimplemented("DeleteFoundryLoad")
 	return nil
 }
+func (u Unimplemented) CancelFoundryLoad(context.Context, string, string, string, string) error {
+	u.unimplemented("CancelFoundryLoad")
+	return nil
+}
 func (u Unimplemented) ClaimFoundryGraphJob(context.Context, string, time.Duration) (*model.FoundryGraphJob, error) {
 	u.unimplemented("ClaimFoundryGraphJob")
 	return nil, nil
@@ -855,12 +872,20 @@ func (u Unimplemented) CreateFoundryQuestion(context.Context, *model.FoundryQues
 	u.unimplemented("CreateFoundryQuestion")
 	return nil
 }
+func (u Unimplemented) SetFoundryQuestionOrigin(context.Context, string, string, string, model.FoundryQuestionOrigin) error {
+	u.unimplemented("SetFoundryQuestionOrigin")
+	return nil
+}
 func (u Unimplemented) ClaimFoundryQuestion(context.Context, string, model.FoundryQuestionClaim) (*model.FoundryQuestion, error) {
 	u.unimplemented("ClaimFoundryQuestion")
 	return nil, nil
 }
 func (u Unimplemented) RenewFoundryQuestionLease(context.Context, string, string, time.Duration) error {
 	u.unimplemented("RenewFoundryQuestionLease")
+	return nil
+}
+func (u Unimplemented) ReleaseFoundryQuestionReservation(context.Context, string, string) error {
+	u.unimplemented("ReleaseFoundryQuestionReservation")
 	return nil
 }
 func (u Unimplemented) AppendFoundryQuestionEvents(context.Context, string, string, []json.RawMessage) error {
@@ -873,6 +898,14 @@ func (u Unimplemented) SettleFoundryQuestion(context.Context, string, string, mo
 }
 func (u Unimplemented) CancelFoundryQuestion(context.Context, string, string) (*model.FoundryQuestion, error) {
 	u.unimplemented("CancelFoundryQuestion")
+	return nil, nil
+}
+func (u Unimplemented) RateFoundryQuestion(context.Context, model.FoundryQuestionRating) (model.FoundryQuestionRating, error) {
+	u.unimplemented("RateFoundryQuestion")
+	return model.FoundryQuestionRating{}, nil
+}
+func (u Unimplemented) ListFoundryQuestionRatings(context.Context, string, []string) (map[string]model.FoundryQuestionRating, error) {
+	u.unimplemented("ListFoundryQuestionRatings")
 	return nil, nil
 }
 func (u Unimplemented) ListDueFoundryRefreshes(context.Context, time.Time, string, int) ([]*model.FoundryOntology, error) {
@@ -1154,6 +1187,14 @@ func (u Unimplemented) ListFoundryAccessWorkflowsOff(context.Context, string, []
 	return nil, nil
 }
 
+func (u Unimplemented) ListFoundryAccessSyncsOn(context.Context, string, []access.Principal) ([]access.Principal, error) {
+	u.unimplemented("ListFoundryAccessSyncsOn")
+	return nil, nil
+}
+func (u Unimplemented) SetFoundryAccessSyncs(context.Context, string, access.Principal, bool, *string) error {
+	u.unimplemented("SetFoundryAccessSyncs")
+	return nil
+}
 func (u Unimplemented) SetFoundryAccessWorkflows(context.Context, string, access.Principal, bool, *string) error {
 	u.unimplemented("SetFoundryAccessWorkflows")
 	return nil
@@ -1594,6 +1635,16 @@ func (u Unimplemented) GetFoundryDashboardSettings(context.Context, string) (mod
 	return model.FoundryDashboardSettings{}, nil
 }
 
+func (u Unimplemented) GetFoundryAnswerSettings(context.Context, string) (model.FoundryAnswerSettings, error) {
+	u.unimplemented("GetFoundryAnswerSettings")
+	return model.FoundryAnswerSettings{}, nil
+}
+
+func (u Unimplemented) SetFoundryAnswerSettings(context.Context, model.FoundryAnswerSettings) error {
+	u.unimplemented("SetFoundryAnswerSettings")
+	return nil
+}
+
 func (u Unimplemented) SetFoundryDashboardSettings(context.Context, string, string, bool) error {
 	u.unimplemented("SetFoundryDashboardSettings")
 	return nil
@@ -1966,9 +2017,44 @@ func (u Unimplemented) CreateFoundrySlackInstallState(context.Context, string, s
 	return nil
 }
 
-func (u Unimplemented) SpendFoundrySlackInstallState(context.Context, string, string) (*model.SlackInstallState, error) {
+func (u Unimplemented) CreateFoundrySlackConnectState(context.Context, string, string, string, time.Duration) error {
+	u.unimplemented("CreateFoundrySlackConnectState")
+	return nil
+}
+
+func (u Unimplemented) SpendFoundrySlackInstallState(context.Context, string, string, model.SlackStatePurpose) (*model.SlackInstallState, error) {
 	u.unimplemented("SpendFoundrySlackInstallState")
 	return nil, nil
+}
+
+func (u Unimplemented) ConnectFoundrySlackUser(context.Context, string, *model.SlackUserToken) (*model.SlackUserToken, error) {
+	u.unimplemented("ConnectFoundrySlackUser")
+	return nil, nil
+}
+
+func (u Unimplemented) GetFoundrySlackUserToken(context.Context, string, string) (*model.SlackUserToken, error) {
+	u.unimplemented("GetFoundrySlackUserToken")
+	return nil, nil
+}
+
+func (u Unimplemented) GetFoundrySlackUserTokenBySlackUser(context.Context, string, string) (*model.SlackUserToken, error) {
+	u.unimplemented("GetFoundrySlackUserTokenBySlackUser")
+	return nil, nil
+}
+
+func (u Unimplemented) DeleteFoundrySlackUserToken(context.Context, *model.SlackUserToken) error {
+	u.unimplemented("DeleteFoundrySlackUserToken")
+	return nil
+}
+
+func (u Unimplemented) DeleteFoundrySlackUserTokens(context.Context, string, []string, time.Time) (int64, error) {
+	u.unimplemented("DeleteFoundrySlackUserTokens")
+	return 0, nil
+}
+
+func (u Unimplemented) MarkFoundryAgentThreadSlackSearched(context.Context, string, string) error {
+	u.unimplemented("MarkFoundryAgentThreadSlackSearched")
+	return nil
 }
 
 func (u Unimplemented) CreateFoundrySlackLinkToken(context.Context, string, string, string, time.Duration) error {
@@ -2421,9 +2507,9 @@ func (u Unimplemented) ListFoundryClaimDecisions(context.Context, string, []stri
 	u.unimplemented("ListFoundryClaimDecisions")
 	return nil, nil
 }
-func (u Unimplemented) ListFoundryReviewSummaries(context.Context, string) ([]model.FoundryReviewSummary, error) {
+func (u Unimplemented) ListFoundryReviewSummaries(context.Context, string) (model.FoundryReviewSummaries, error) {
 	u.unimplemented("ListFoundryReviewSummaries")
-	return nil, nil
+	return model.FoundryReviewSummaries{}, nil
 }
 func (u Unimplemented) FoundryReviewIndexing(context.Context, string) (bool, error) {
 	u.unimplemented("FoundryReviewIndexing")
@@ -2615,5 +2701,25 @@ func (u Unimplemented) PutGatewayAudiencePart(context.Context, model.FoundryGate
 
 func (u Unimplemented) SweepGateway(context.Context, time.Time, int) (int, error) {
 	u.unimplemented("SweepGateway")
+	return 0, nil
+}
+
+func (u Unimplemented) AppendFoundryAuditEvent(context.Context, audit.Event) error {
+	u.unimplemented("AppendFoundryAuditEvent")
+	return nil
+}
+
+func (u Unimplemented) ListFoundryAuditEvents(context.Context, audit.Query) (audit.Page, error) {
+	u.unimplemented("ListFoundryAuditEvents")
+	return audit.Page{}, nil
+}
+
+func (u Unimplemented) SweepFoundryAuditEvents(context.Context, time.Time, int) (int, error) {
+	u.unimplemented("SweepFoundryAuditEvents")
+	return 0, nil
+}
+
+func (u Unimplemented) PurgeDeletedWorkspacesAudit(context.Context, int) (int, error) {
+	u.unimplemented("PurgeDeletedWorkspacesAudit")
 	return 0, nil
 }

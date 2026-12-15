@@ -13,6 +13,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/automation"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -56,7 +57,9 @@ func TestAnAutomationRunsWhatItsOwnerApproved(t *testing.T) {
 	assert.Equal(t, new(turn.Principal.Access().ID), action.DecidedBy, "decided by its owner's approval")
 	assert.Equal(t, []string{"started", "tool_call", "action_card", "action_result", "tool_result", "tool_call", "automation_report", "tool_result", "text", "finished"},
 		h.db.eventTypes(), "the card, then how it ran")
-	assert.Equal(t, 2, len(h.host.actors), "a session for the turn, and one as its owner for the action")
+	step := ports.Actor{Source: ports.SourceUser, UserID: user, WorkspaceID: ws, Via: ports.ViaAutomation, AutomationRunID: "run1"}
+	assert.Equal(t, []ports.Actor{step, step}, h.host.actors,
+		"a session for the turn, and one as its owner for the action, each a step of the run")
 
 	system := h.model.requests[0].System
 	assert.Contains(t, system, `a step of "Nightly load", one of the person's agents`)
@@ -87,6 +90,19 @@ func TestAnAutomationRunsWhatItsOwnerApproved(t *testing.T) {
 	require.NotNil(t, report.Answer)
 	assert.True(t, *report.Answer)
 	assert.Equal(t, int64(3), *report.Count)
+}
+
+// An automation's step asks the Analyst as its owner, and the question it
+// asked is marked as the automation's, not a person's.
+func TestAnAutomationsQuestionIsMarkedAsItsOwn(t *testing.T) {
+	h := newHarness(t, call("toolu_1", toolAsk, `{"workspace_id":"ws1","ontology_id":"ont1","question":"Who renewed?"}`), say("Ada renewed."))
+	turn := automationTurn(h, loadOnt1)
+	a, err := h.runner.Run(context.Background(), turn)
+	require.NoError(t, err)
+	assert.Equal(t, StopAnswered, a.Stop)
+	require.Len(t, h.backend.asked, 1)
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{"ws1/ont1/q1": model.FoundryQuestionOriginAutomation},
+		h.db.origins)
 }
 
 func TestAnAutomationLeavesWhatItsOwnerDidntApproveAsACard(t *testing.T) {

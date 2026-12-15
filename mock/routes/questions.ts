@@ -13,8 +13,10 @@ import type {
   QueryOutput,
   QuestionBudget,
   QuestionEvent,
+  QuestionRating,
   QuestionResponse,
   QuestionStatus,
+  RateQuestionRequest,
   QueryWhere,
   VersionOf,
 } from "../../src/shared/wfe";
@@ -45,7 +47,7 @@ import { PROD_STAMP, config, onReset } from "../state";
 import { tenantGraph } from "./databases";
 import { currentLoadId, ontologyLoad, validAtRefusal } from "./loads";
 import { ontologyVersion } from "./ontology";
-import { aiModel, aiProvider, aiRefusal } from "./ai";
+import { aiAskFree, aiModel, aiProvider, aiRefusal } from "./ai";
 import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 
 // An ontology's questions, as the backend's API and foundry-ask-worker
@@ -108,6 +110,14 @@ import { isScope, ontologyOf, type StoredOntology } from "./ontologies";
 // misbehaving model might; `askVisuals: false` answers as a 3.10.0 engine
 // did, without outputs or visuals; `askSpentUsdMicros` is what the month
 // spent before.
+//
+// On a model priced free (`aiAskFree`: an Ollama default, `aiDefaultKind:
+// "ollama"`, or a setting whose ask model is free) a question is charged
+// nothing, as the worker charges it: it reserves nothing once running, its
+// result's usage is $0, a cancel charges nothing, a stop at its limits names
+// no dollars, and the list's budget says `unmetered`; a month spent before
+// (`askSpentUsdMicros`) refuses, fails and holds back none of its questions. A question a claim
+// holds back says which limit in its error, in the backend's words.
 
 type Outcome = "answered" | "cannot_answer" | "budget_exhausted" | "failed";
 type Knobs = {
@@ -185,9 +195,17 @@ type StoredQuestion = {
   finishedAt: string | null;
 };
 
-const state = { questions: [] as StoredQuestion[] };
+const state = {
+  questions: [] as StoredQuestion[],
+  // Each person's grade of an answer, by question and user, as the backend's
+  // foundry_question_ratings: one each, a new one replacing it.
+  ratings: new Map<string, Required<QuestionRating>>(),
+};
+const ratingKey = (questionId: string, userId: string) =>
+  `${questionId} ${userId}`;
 onReset(() => {
   state.questions = [];
+  state.ratings.clear();
   delete knobs.askStepMs;
   delete knobs.askOutcome;
   delete knobs.askGap;
@@ -226,6 +244,7 @@ export function spend(workspaceId: string, grantee?: string) {
 function budget(workspaceId: string, grantee?: string): QuestionBudget {
   const { spent, reserved } = spend(workspaceId, grantee);
   return {
+    ...(aiAskFree(workspaceId) && { unmetered: true }),
     monthlyUsdMicros: String(
       grantee ? GRANTEE_LIMITS.monthlyUsdMicros : ASK_LIMITS.monthlyUsdMicros,
     ),
@@ -245,8 +264,9 @@ function askRefusal(workspaceId: string, grantee?: string) {
     asked = ofWorkspace(workspaceId).filter(
       (q) => Date.parse(q.createdAt) >= hourAgo,
     ),
+    // A model priced free spends nothing, so no money cap refuses it.
     fits = (spent: number, cap: number) =>
-      spent + ASK_LIMITS.questionUsdMicros <= cap;
+      aiAskFree(workspaceId) || spent + ASK_LIMITS.questionUsdMicros <= cap;
   if (asked.length >= ASK_LIMITS.hourly)
     return fail(
       "RESOURCE_EXHAUSTED",
@@ -1491,6 +1511,23 @@ function partAnswer(
   };
 }
 
+/**
+ * A script as a model priced free runs it: its result spends $0, it is
+ * charged nothing, and a stop at its limits names only the limits that
+ * apply, as the worker words it.
+ */
+function unpriced(x: Script): Script {
+  return {
+    ...x,
+    usdMicros: 0,
+    result: x.result && { ...x.result, usage: { ...x.result.usage, usd: 0 } },
+    error:
+      x.result?.status === "budget_exhausted"
+        ? `the question reached its limit of ${ASK_LIMITS.maxSteps} steps or ${ASK_LIMITS.maxWallSecs} seconds, or the model's context window, before an answer; ask something narrower`
+        : x.error,
+  };
+}
+
 // ---------------------------------------------------------------- the worker
 
 const SPENT_MONTH = `the workspace has spent this month's $${(ASK_LIMITS.monthlyUsdMicros / 1e6).toFixed(2)} of questions`;
@@ -1506,8 +1543,13 @@ function advance(q: StoredQuestion) {
   if (q.status === "queued") {
     const due = Date.parse(q.createdAt) + q.stepMs;
     if (t < due) return;
-    const { spent, reserved } = spend(q.workspaceId);
-    if (spent + ASK_LIMITS.questionUsdMicros > ASK_LIMITS.monthlyUsdMicros) {
+    const { spent, reserved } = spend(q.workspaceId),
+      // A model priced free spends nothing, so the month holds none back.
+      free = aiAskFree(q.workspaceId);
+    if (
+      !free &&
+      spent + ASK_LIMITS.questionUsdMicros > ASK_LIMITS.monthlyUsdMicros
+    ) {
       Object.assign(q, {
         status: "failed",
         error: SPENT_MONTH,
@@ -1520,17 +1562,31 @@ function advance(q: StoredQuestion) {
     ).length;
     if (
       running >= ASK_LIMITS.concurrent ||
-      spent + reserved + ASK_LIMITS.questionUsdMicros >
-        ASK_LIMITS.monthlyUsdMicros
+      (!free &&
+        spent + reserved + ASK_LIMITS.questionUsdMicros >
+          ASK_LIMITS.monthlyUsdMicros)
     ) {
+      // Which limit holds it back, as the claim's deferral words it.
       q.heldAt = t;
+      q.error =
+        running < ASK_LIMITS.concurrent
+          ? "waiting: this month's question budget can't hold it until running questions settle"
+          : q.grantee
+            ? "waiting: the workspace runs as many questions at once as it may"
+            : `waiting: ${running} of the workspace's questions are running, the most at once`;
       return;
     }
+    // A claim from the queue clears the error an attempt before left, as
+    // the backend's does (the mock retries none).
     q.status = "running";
+    q.error = "";
     q.attempts += 1;
     q.claimedAt = Math.max(due, q.heldAt);
     q.startedAt = new Date(q.claimedAt).toISOString();
-    q.reservedMicros = ASK_LIMITS.questionUsdMicros;
+    // A free model's attempt gives its reservation back as it starts.
+    q.reservedMicros = aiAskFree(q.workspaceId)
+      ? 0
+      : ASK_LIMITS.questionUsdMicros;
   }
   if (q.status !== "running") return;
   const due = Math.min(
@@ -1569,8 +1625,15 @@ export function listed(resultJson: string): string {
   });
 }
 
-/** A question as GET of one gives it, or (`list`) as a list does. */
-const toQuestion = (q: StoredQuestion, list = false): FoundryQuestion => ({
+/**
+ * A question as GET of one gives it, or (`list`) as a list does, with the
+ * rating of `userId` (the caller) when it rated it.
+ */
+const toQuestion = (
+  q: StoredQuestion,
+  list = false,
+  userId = "",
+): FoundryQuestion => ({
   id: q.id,
   loadId: q.loadId,
   versionId: q.versionId,
@@ -1589,6 +1652,7 @@ const toQuestion = (q: StoredQuestion, list = false): FoundryQuestion => ({
   finishedAt: q.finishedAt,
   attempts: q.attempts,
   reservedMicros: String(q.reservedMicros),
+  myRating: state.ratings.get(ratingKey(q.id, userId)) ?? null,
 });
 
 /** The ontology, read by someone who may query its database. */
@@ -1785,6 +1849,12 @@ export function askQuestion(req: MockRequest): MockReply {
         String(def.mappings_toml || ""),
       )
     : undefined;
+  // A question about invoices billed, unpaid or overdue reads them alone.
+  const script = view
+    ? partAnswer(s.o, load.id, view, outcome)
+    : outcome === "answered" && asksInvoices(text)
+      ? invoiceAnswer(s.o, load.id)
+      : answer(s.o, load.id, outcome, !!req.grantee);
   const q: StoredQuestion = {
     id: qid,
     workspaceId: s.m.workspaceId,
@@ -1805,12 +1875,7 @@ export function askQuestion(req: MockRequest): MockReply {
     claimedAt: 0,
     heldAt: 0,
     stepMs: knobs.askStepMs ?? STEP_MS,
-    // A question about invoices billed, unpaid or overdue reads them alone.
-    script: view
-      ? partAnswer(s.o, load.id, view, outcome)
-      : outcome === "answered" && asksInvoices(text)
-        ? invoiceAnswer(s.o, load.id)
-        : answer(s.o, load.id, outcome, !!req.grantee),
+    script: aiAskFree(s.m.workspaceId) ? unpriced(script) : script,
     events: [],
     resultJson: "",
     error: "",
@@ -1825,6 +1890,8 @@ export function askQuestion(req: MockRequest): MockReply {
 
 const BASE =
   "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions" as const;
+/** The longest note a rating takes, in characters (the backend's). */
+const MAX_RATING_NOTE = 2000;
 
 export const questionRoutes: MockRoute[] = [
   {
@@ -1857,7 +1924,9 @@ export const questionRoutes: MockRoute[] = [
       );
       const from = Number(req.query.get("pageToken") || 0) || 0;
       return ok({
-        questions: all.slice(from, from + PAGE).map((q) => toQuestion(q, true)),
+        questions: all
+          .slice(from, from + PAGE)
+          .map((q) => toQuestion(q, true, req.principal.user.id)),
         nextPageToken: from + PAGE < all.length ? String(from + PAGE) : "",
         budget: budget(s.m.workspaceId, req.grantee?.principal),
       } satisfies ListQuestionsResponse);
@@ -1869,7 +1938,9 @@ export const questionRoutes: MockRoute[] = [
     handle: (req) => {
       const q = question(req);
       return isQuestion(q)
-        ? ok({ question: toQuestion(q) } satisfies QuestionResponse)
+        ? ok({
+            question: toQuestion(q, false, req.principal.user.id),
+          } satisfies QuestionResponse)
         : q;
     },
   },
@@ -1907,6 +1978,40 @@ export const questionRoutes: MockRoute[] = [
           finishedAt: now(),
         });
       return ok({ question: toQuestion(q) } satisfies QuestionResponse);
+    },
+  },
+  {
+    // The caller's grade of an answer, checked as the backend checks it
+    // (api.RateFoundryQuestion), replacing the one they gave before.
+    method: "POST",
+    path: `${BASE}/{id}:rate`,
+    handle: (req) => {
+      const body = (req.body || {}) as Partial<RateQuestionRequest>;
+      const rating = body.rating ?? 0;
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5)
+        return fail("INVALID_ARGUMENT", `a rating is 1 to 5, not ${rating}`);
+      const note = (body.note || "").trim();
+      if ([...note].length > MAX_RATING_NOTE)
+        return fail(
+          "INVALID_ARGUMENT",
+          `note is at most ${MAX_RATING_NOTE} characters`,
+        );
+      const q = question(req);
+      if (!isQuestion(q)) return q;
+      if (q.status !== "answered" && q.status !== "cannot_answer")
+        return fail(
+          "FAILED_PRECONDITION",
+          "only an answer can be rated: the question hasn't been answered",
+        );
+      const userId = req.principal.user.id;
+      state.ratings.set(ratingKey(q.id, userId), {
+        rating,
+        note,
+        ratedAt: now(),
+      });
+      return ok({
+        question: toQuestion(q, false, userId),
+      } satisfies QuestionResponse);
     },
   },
 ];

@@ -432,11 +432,13 @@ func (f *founder) RefreshFoundryAgentAction(ctx context.Context, req *foundryv1.
 	return &foundryv1.FoundryAgentActionResponse{Action: &foundryv1.FoundryAgentAction{Id: a.ID, Status: string(a.Status)}}, nil
 }
 
-// sessions opens a session for any member but those refused.
+// sessions opens a session for any member but those refused, keeping
+// whom each was for.
 type sessions struct {
 	founder *founder
 	mu      sync.Mutex
 	refused map[string]error
+	actors  []ports.Actor
 }
 
 // Session opens actor's session unless refused names them: a person by
@@ -447,12 +449,20 @@ func (s *sessions) Session(ctx context.Context, actor ports.Actor, _ integration
 		who = actor.ServiceCredentialID
 	}
 	s.mu.Lock()
+	s.actors = append(s.actors, actor)
 	err := s.refused[who]
 	s.mu.Unlock()
 	if err != nil {
 		return integration.Session{}, err
 	}
 	return integration.Session{Ctx: ports.WithActor(ctx, actor), Founder: s.founder}, nil
+}
+
+// opened is whom each session so far was for.
+func (s *sessions) opened() []ports.Actor {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.actors)
 }
 
 func (s *sessions) refuse(userID string, err error) {

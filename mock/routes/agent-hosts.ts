@@ -3,7 +3,9 @@ import type {
   AgentHelperRuntime,
   AgentRuntime,
   FoundryAgentHost,
+  FoundryAgentEffort,
   FoundryAgentHostAccount,
+  FoundryAgentModel,
   FoundryAgentHostPairingResponse,
   FoundryAgentHostResponse,
   FoundryAgentRuntimeResponse,
@@ -33,7 +35,10 @@ import { foundryPrecondition as refused } from "./ai";
 //   Max subscription for Claude Code and a Plus plan for Codex; null is a
 //   helper that hasn't said yet; online false was last seen an hour ago;
 //   codexVersion, CODEX_MIN by default, is its Codex's, "" a Codex that
-//   didn't start and said no version, which runs nothing either);
+//   didn't start and said no version, which runs nothing either; an
+//   account's models, HELPER_MODELS' once signed in by default, are what
+//   its CLI offers a message to pick, [] a helper too old to list them,
+//   which offers none);
 // - POST /__mock/agent-host/pair {code, name?, runtimes?, account?,
 //   codexVersion?} spends a pairing code as a helper's pair command does
 //   (once, within ten minutes): the helper it pairs offers runtimes (Claude
@@ -88,6 +93,41 @@ const RUNTIMES: AgentRuntime[] = ["api", "claude_code", "codex"];
 const PAIRING_MS = 10 * 60_000;
 const ONLINE_MS = 30_000;
 const MAX_SUBSCRIPTION = { state: "signed_in", subscription: "max" } as const;
+const ALL_EFFORTS: FoundryAgentModel["efforts"] = [
+  "FOUNDRY_AGENT_EFFORT_LOW",
+  "FOUNDRY_AGENT_EFFORT_MEDIUM",
+  "FOUNDRY_AGENT_EFFORT_HIGH",
+];
+/**
+ * What each CLI offers a message to pick on its subscription, as a helper
+ * reports it (Claude Code's models by alias, Codex's model/list): its
+ * default first.
+ */
+export const HELPER_MODELS: Record<AgentHelperRuntime, FoundryAgentModel[]> = {
+  claude_code: [
+    {
+      id: "default",
+      label: "Default (Opus)",
+      efforts: ALL_EFFORTS,
+      default: true,
+    },
+    { id: "sonnet", label: "Sonnet", efforts: ALL_EFFORTS },
+    { id: "haiku", label: "Haiku" },
+  ],
+  codex: [
+    {
+      id: "gpt-6-codex",
+      label: "GPT-6 Codex",
+      efforts: ALL_EFFORTS,
+      default: true,
+    },
+    {
+      id: "gpt-6-codex-mini",
+      label: "GPT-6 Codex Mini",
+      efforts: ["FOUNDRY_AGENT_EFFORT_MEDIUM", "FOUNDRY_AGENT_EFFORT_HIGH"],
+    },
+  ],
+};
 const PLUS_PLAN = { state: "signed_in", subscription: "plus" } as const;
 // When the mock's helpers paired: they have been paired a day.
 const PAIRED_AT = () => new Date(Date.now() - 86_400_000).toISOString();
@@ -118,18 +158,24 @@ function accountsOf(
   codexVersion = CODEX_MIN,
 ): FoundryAgentHostAccount[] {
   if (a === null) return [];
-  return runtimes.map((runtime) =>
-    runtime === "codex"
-      ? {
-          runtime,
-          ...(a ?? PLUS_PLAN),
-          ...(codexVersion && {
-            version: codexVersion,
-            outdated: !versionAtLeast(codexVersion, CODEX_MIN),
-          }),
-        }
-      : { runtime, ...(a ?? MAX_SUBSCRIPTION) },
-  );
+  return runtimes.map((runtime) => {
+    const account: Account =
+      a ?? (runtime === "codex" ? PLUS_PLAN : MAX_SUBSCRIPTION);
+    // A CLI lists its models once signed in.
+    const models =
+      account.models ??
+      (account.state === "signed_in" ? HELPER_MODELS[runtime] : undefined);
+    return {
+      runtime,
+      ...account,
+      ...(runtime === "codex" &&
+        codexVersion && {
+          version: codexVersion,
+          outdated: !versionAtLeast(codexVersion, CODEX_MIN),
+        }),
+      ...(models && { models: structuredClone(models) }),
+    };
+  });
 }
 
 /** What a helper runs of what it offers: not an outdated Codex, nor one of no version or it said nothing of. */
@@ -191,6 +237,35 @@ const running = (runtime: AgentHelperRuntime) =>
       h.runtimes!.includes(runtime),
   );
 
+/**
+ * Why a message to a thread of runtime can't pick model ("" for the
+ * default) at effort, in the backend's words (agentHostPick): every online
+ * helper running it must list it at that effort, since any of them may take
+ * the turn, and one that lists none takes no pick. Undefined when it can.
+ */
+export function helperPickRefusal(
+  runtime: AgentHelperRuntime,
+  model: string,
+  effort: FoundryAgentEffort,
+): string | undefined {
+  const hosts = running(runtime);
+  if (!hosts.length)
+    return "no helper running this thread lists models to pick: send without a model or effort";
+  for (const h of hosts) {
+    const models = h.accounts!.find((a) => a.runtime === runtime)?.models ?? [];
+    if (!models.length)
+      return `the helper on ${h.name} lists no models to pick (update it): send without a model or effort`;
+    const m = models.find((x) => (model ? x.id === model : x.default));
+    if (
+      !m ||
+      (effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" &&
+        !(m.efforts || []).includes(effort))
+    )
+      return `the helper on ${h.name} doesn't offer that model at that effort: pick one it lists`;
+  }
+  return undefined;
+}
+
 /** Whether a helper that runs runtime is online. */
 export const helperOnline = (runtime: AgentHelperRuntime) =>
   running(runtime).length > 0;
@@ -228,6 +303,21 @@ export function hostOffline(
           ? `the Codex on ${unstarted.name} didn't start: run codex --version there to see why, then send again in a minute`
           : `no helper running ${runtime} has been seen in the last 30 seconds: start it on your computer, then send again`,
   );
+}
+
+/**
+ * Moves a thread whose helper isn't online onto the workspace's AI model
+ * once the workspace's own runtime is that again, as the backend's
+ * agentLeavesHelper: whether it did, or it already ran there.
+ */
+export function leaveHelper(ws: string, thread: { runtime: AgentRuntime }) {
+  if (
+    thread.runtime !== "api" &&
+    workspaceRuntime(ws) === "api" &&
+    hostOffline(ws, thread.runtime)
+  )
+    thread.runtime = "api";
+  return thread.runtime === "api";
 }
 
 /**
@@ -396,7 +486,7 @@ export const agentHostRoutes: MockRoute[] = [
       return ok({
         code,
         expiresAt: new Date(expires).toISOString(),
-        command: `npx -y @helixdb/foundry-agent-host@0.1.0 pair ${code}`,
+        command: `npx -y @helixdb/foundry-agent-host@0.1.1 pair ${code}`,
       } satisfies FoundryAgentHostPairingResponse);
     },
   },

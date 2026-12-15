@@ -13,6 +13,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -70,7 +71,8 @@ func TestFounderMakesTheDashboardItWasAskedForAtOnce(t *testing.T) {
 	assert.Contains(t, string(action.Result), `"id":"dash1"`, "the dashboard Undo deletes")
 	assert.Equal(t, []string{"started", "tool_call", "action_card", "action_result", "tool_result", "text", "finished"}, h.db.eventTypes(),
 		"the card, then how it ran")
-	assert.Len(t, h.host.actors, 2, "a session for the turn, and one as the person for the action")
+	person := ports.Actor{Source: ports.SourceUser, UserID: user, WorkspaceID: ws, Via: ports.ViaFounder}
+	assert.Equal(t, []ports.Actor{person, person}, h.host.actors, "a session for the turn, and one as the person for the action, each through Founder")
 
 	cards := h.db.eventsOf(t, "action_card")
 	require.Len(t, cards, 1)
@@ -272,7 +274,7 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-24", PromptVersion)
+	assert.Equal(t, "assistant-25", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
@@ -316,7 +318,7 @@ func TestFounderOffersTheFixForAnOntologyGap(t *testing.T) {
 // Founder's voice, as the voice eval (voice_eval_test.go) measures it: the
 // rules its checks count, so a change to them is a change of both.
 func TestFounderIsToldHowItSounds(t *testing.T) {
-	assert.Equal(t, "assistant-24", PromptVersion)
+	assert.Equal(t, "assistant-25", PromptVersion)
 	for _, rule := range []string{
 		"direct, dry, terse, never sycophantic",
 		"Most replies are one to three sentences",

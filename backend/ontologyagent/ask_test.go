@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // askRequest is a question's request as the ask worker builds it.
@@ -23,7 +24,7 @@ func askRequest() AskRequest {
 		Question: "Which customers?", History: []AskTurn{},
 		Helix:   HelixTarget{URL: "http://127.0.0.1:1", Token: "t", MaxRequestBytes: 10, TimeoutSecs: 30},
 		AskedAt: "2026-10-19T12:00:00Z", Models: houseAskModels(),
-		Limits: AskLimits{MaxUSD: 0.5, MaxSteps: 10, MaxWallSecs: 120, Read: AskReadLimits{WallMS: 5000, ScanEntities: 20000}},
+		Limits: AskLimits{MaxUSD: 0.5, MaxSteps: 10, MaxWallSecs: 120, MaxReads: 12, Read: AskReadLimits{WallMS: 5000, ScanEntities: 20000}},
 	}
 }
 
@@ -41,7 +42,16 @@ func TestAskRequest(t *testing.T) {
 		}
 		dated := askRequest()
 		dated.ValidAt = "2026-03-01"
-		for name, req := range map[string]AskRequest{"plain": askRequest(), "focused": focused, "threaded": threaded, "dated": dated} {
+		styled := askRequest()
+		widest, err := model.NewAnswerStyle("zh-hant-tw", model.AnswerShort, strings.Repeat("😀", model.MaxAnswerInstruction))
+		if err != nil {
+			t.Fatal(err)
+		}
+		styled.Style = StyleOf(widest)
+		lengthOnly := askRequest()
+		lengthOnly.Style = StyleOf(model.AnswerStyle{Length: model.AnswerDetailed})
+		for name, req := range map[string]AskRequest{"plain": askRequest(), "focused": focused, "threaded": threaded, "dated": dated,
+			"styled": styled, "length only": lengthOnly} {
 			body, err := json.Marshal(req)
 			if err != nil {
 				t.Fatal(err)
@@ -51,8 +61,8 @@ func TestAskRequest(t *testing.T) {
 			}
 		}
 		plain, _ := json.Marshal(askRequest())
-		if strings.Contains(string(plain), `"focus"`) || strings.Contains(string(plain), `"valid_at"`) {
-			t.Fatalf("a request without a focus or a day sends one: %s", plain)
+		if strings.Contains(string(plain), `"focus"`) || strings.Contains(string(plain), `"valid_at"`) || strings.Contains(string(plain), `"style"`) {
+			t.Fatalf("a request without a focus, a day or a style sends one: %s", plain)
 		}
 		// Contract 4.28.0 took as_of's name away: a request still naming it is refused.
 		old := strings.Replace(string(plain), `"asked_at"`, `"as_of"`, 1)
@@ -66,12 +76,23 @@ func TestAskRequest(t *testing.T) {
 	// Foundry's config would no longer say.
 	t.Run("sends every read cap the agent takes", func(t *testing.T) {
 		body, _ := json.Marshal(askRequest())
-		const sent = `"limits":{"max_usd":0.5,"max_steps":10,"max_wall_secs":120,"read":{"wall_ms":5000,"scan_entities":20000}}`
+		const sent = `"limits":{"max_usd":0.5,"max_steps":10,"max_wall_secs":120,"max_reads":12,"read":{"wall_ms":5000,"scan_entities":20000}}`
 		if !strings.Contains(string(body), sent) {
 			t.Fatalf("limits sent as %s", body)
 		}
 		schema := contracttest.Schema(t, "ask_request.json")
 		const caps = `"max_usd":0.5,"max_steps":10,"max_wall_secs":120`
+		// The reads cap (contract 4.39.0) is a whole number of reads.
+		for name, limits := range map[string]string{
+			"negative reads":   `{` + caps + `,"max_reads":-1,"read":{"wall_ms":5000,"scan_entities":20000}}`,
+			"fractional reads": `{` + caps + `,"max_reads":1.5,"read":{"wall_ms":5000,"scan_entities":20000}}`,
+			"reads as text":    `{` + caps + `,"max_reads":"12","read":{"wall_ms":5000,"scan_entities":20000}}`,
+		} {
+			loose := strings.Replace(string(body), sent, `"limits":`+limits, 1)
+			if err := contracttest.Validate(t, schema, []byte(loose)); err == nil {
+				t.Errorf("%s: ask_request.json accepted %s", name, loose)
+			}
+		}
 		for name, limits := range map[string]string{
 			"no wall time":         `{` + caps + `,"read":{"wall_ms":0,"scan_entities":20000}}`,
 			"no matches":           `{` + caps + `,"read":{"wall_ms":5000,"scan_entities":0}}`,
@@ -1002,4 +1023,40 @@ func ExampleAnswerText() {
 func ExampleTableSourceID() {
 	fmt.Println(TableSourceID("conn-1", "customers"))
 	// Output: src_093a2e7cf27f9d93
+}
+
+func ExampleStyleOf() {
+	style, _ := model.NewAnswerStyle("pt-br", model.AnswerShort, "Lead with the figure.")
+	body, _ := json.Marshal(StyleOf(style))
+	fmt.Println(string(body))
+	detailed, _ := json.Marshal(StyleOf(model.AnswerStyle{Length: model.AnswerDetailed}))
+	fmt.Println(string(detailed))
+	fmt.Println(StyleOf(model.AnswerStyle{}) == nil)
+	// Output:
+	// {"language":"pt-BR","length":"short","instruction":"Lead with the figure."}
+	// {"length":"detailed"}
+	// true
+}
+
+// The schema refuses a style the engine wouldn't take, so the checks
+// model.NewAnswerStyle makes are the ones that matter.
+func TestAskStyleSchema(t *testing.T) {
+	schema := contracttest.Schema(t, "ask_request.json")
+	body, _ := json.Marshal(askRequest())
+	for style, ok := range map[string]bool{
+		`{}`:                         true,
+		`{"length":"standard"}`:      true,
+		`{"language":null}`:          true,
+		`{"length":"brief"}`:         false,
+		`{"language":"en US"}`:       false,
+		`{"instruction":""}`:         false,
+		`{"instruction":"a\nb"}`:     false,
+		`{"instruction":"a\u2028b"}`: false,
+		`{"tone":"warm"}`:            false,
+	} {
+		loose := strings.Replace(string(body), `"limits":`, `"style":`+style+`,"limits":`, 1)
+		if err := contracttest.Validate(t, schema, []byte(loose)); (err == nil) != ok {
+			t.Errorf("ask_request.json with style %s: %v", style, err)
+		}
+	}
 }

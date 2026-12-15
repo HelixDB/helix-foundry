@@ -75,8 +75,15 @@ func TestValidateRoles(t *testing.T) {
 		"the worker's answer wait": {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{OntologyWorker: true}, "foundry.ontology.answer_days"},
 		"the worker's question rounds": {func(c *Config) { c.Foundry.Ontology.MaxQuestionRounds = 0 }, Roles{OntologyWorker: true},
 			"foundry.ontology.max_question_rounds"},
+		"the worker's drafts at once": {func(c *Config) { c.Foundry.Ontology.Concurrency = 0 }, Roles{OntologyWorker: true},
+			"foundry.ontology.concurrency"},
 		"the hosted default's key":    {func(c *Config) { c.Foundry.AI.Default.APIKey = "" }, Roles{GraphWorker: true}, "api_key must be set"},
 		"the graph worker's rate":     {func(c *Config) { c.Foundry.Graph.LoadRateLimit.Burst = 5 }, Roles{GraphWorker: true}, "load_rate_limit"},
+		"the graph worker's slots":    {func(c *Config) { c.Foundry.Graph.Concurrency = 0 }, Roles{GraphWorker: true}, "concurrency"},
+		"the sync worker's slots":     {func(c *Config) { c.Foundry.Sync.Concurrency = 0 }, Roles{SyncWorker: true}, "concurrency"},
+		"a workspace's syncs at once": {func(c *Config) { c.Foundry.Sync.MaxRunningPerWorkspace = 0 }, Roles{SyncWorker: true}, "max_running_per_workspace"},
+		"the graph cache's keep":      {func(c *Config) { c.Foundry.Graph.Agent.CacheKeepBytes = -1 }, Roles{GraphWorker: true}, "cache_keep_bytes"},
+		"the draft cache's keep":      {func(c *Config) { c.Foundry.Ontology.Agent.CacheKeepBytes = -1 }, Roles{OntologyWorker: true}, "cache_keep_bytes"},
 		"the ask worker's read caps":  {func(c *Config) { c.Foundry.Ask.ReadScanEntities = 0 }, Roles{AskWorker: true}, "read_scan_entities"},
 		"the enrichment worker's key": {func(c *Config) { c.Foundry.Enrichment.Provider = EnrichmentContextDev }, Roles{EnrichmentWorker: true}, "api_key"},
 		"the shared plan catalog":     {func(c *Config) { c.Billing.Plans = nil }, Roles{}, "at least the Free plan"},
@@ -332,13 +339,18 @@ func ExampleGraphConfig_MonthBudget() {
 	// Output: 2026-10-01T00:00:00Z 50000000 40000000
 }
 
-// A question runs under $0.50, 20 model calls and 240 s unless a deployment says
+// A question runs under $0.50, 20 model calls, 12 reads and 240 s unless a deployment says
 // otherwise, and its attempt allows AskReadyWait for the sidecar, then
 // outlasts the agent's wall-time cap by AskAttemptMargin, whatever the cap.
 func TestFoundryAskDefaults(t *testing.T) {
 	a := Defaults().Foundry.Ask
-	if a.MaxMicros() != 500_000 || a.MaxSteps != 20 || a.MaxWallSecs != 240 {
-		t.Fatalf("default foundry.ask caps = $%v, %d steps, %ds", a.MaxUSD, a.MaxSteps, a.MaxWallSecs)
+	if a.MaxMicros() != 500_000 || a.MaxSteps != 20 || a.MaxWallSecs != 240 || a.MaxReads != 12 {
+		t.Fatalf("default foundry.ask caps = $%v, %d steps, %ds, %d reads", a.MaxUSD, a.MaxSteps, a.MaxWallSecs, a.MaxReads)
+	}
+	bad := Defaults()
+	bad.Foundry.Ask.MaxReads = 0
+	if err := bad.Foundry.Ask.validate(); err == nil || !strings.Contains(err.Error(), "max_reads must be positive") {
+		t.Fatalf("no reads: %v", err)
 	}
 	for _, wall := range []int{1, 120, 240, AskWallSecsLimit - 1} {
 		a.MaxWallSecs = wall
@@ -444,6 +456,41 @@ func TestFoundrySyncLimits(t *testing.T) {
 			err := s.validateLimits()
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !contains(err.Error(), tc.want)) {
 				t.Fatalf("validateLimits() = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The audit log is kept a year hosted, for ever at 0, and never less than a
+// month otherwise; every process checks it, whatever its roles.
+func TestFoundryAuditRetention(t *testing.T) {
+	if got := Defaults().Foundry.Audit.Retention; got != 8760*time.Hour {
+		t.Fatalf("default retention = %s, want a year", got)
+	}
+	valid := Defaults()
+	valid.Foundry.AI.Default = helixClaude()
+	valid.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	for name, tc := range map[string]struct {
+		retention time.Duration
+		ok        bool
+	}{
+		"for ever":         {0, true},
+		"a month":          {MinAuditRetention, true},
+		"ten years":        {10 * 8760 * time.Hour, true},
+		"under a month":    {MinAuditRetention - time.Second, false},
+		"an hour":          {time.Hour, false},
+		"negative":         {-time.Hour, false},
+		"a negative month": {-MinAuditRetention, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := AuditConfig{Retention: tc.retention}
+			if err := a.validate(); (err == nil) != tc.ok {
+				t.Fatalf("validate() = %v, want ok %v", err, tc.ok)
+			}
+			c := valid
+			c.Foundry.Audit = a
+			if err := c.Validate(Roles{}); (err == nil) != tc.ok || err != nil && !contains(err.Error(), "foundry.audit.retention") {
+				t.Fatalf("Validate() = %v, want ok %v", err, tc.ok)
 			}
 		})
 	}
@@ -578,6 +625,24 @@ func TestValidateFoundryAI(t *testing.T) {
 		wantErr(t, local(func(a *AIConfig) { a.Default.Models.Draft = "llama3.3" }), "no provider")
 		wantErr(t, local(func(a *AIConfig) { a.Default.APIKey = "sk-test" }), "no provider")
 		wantErr(t, local(func(a *AIConfig) { a.Default.ContextTokens = 65536 }), "no provider")
+	})
+	// Helix's OpenAI key beside its Claude: the key is required where model
+	// calls are made, as the default's is, and an extra needs a default.
+	t.Run("checks extras like the default", func(t *testing.T) {
+		extra := map[string]AIExtra{"openai": {APIKey: "sk-helix"}}
+		if err := cloud(func(a *AIConfig) { a.Extra = extra }); err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, cloud(func(a *AIConfig) { a.Extra = map[string]AIExtra{"openai": {}} }), "foundry.ai.extra.openai.api_key")
+		a := Defaults().Foundry.AI
+		a.Default, a.Extra = helixClaude(), map[string]AIExtra{"openai": {}}
+		if err := a.validate(false, false); err != nil {
+			t.Fatalf("the backend alone needs no extra's key: %v", err)
+		}
+		wantErr(t, local(func(a *AIConfig) { a.Extra = extra }), "foundry.ai.extra sits beside foundry.ai.default")
+		if err := local(func(a *AIConfig) { a.Default, a.Extra = helixClaude(), extra }); err != nil {
+			t.Fatal(err)
+		}
 	})
 }
 
@@ -854,6 +919,14 @@ func TestSlackLocal(t *testing.T) {
 				t.Fatalf("Validate = %v", err)
 			}
 		})
+	}
+	// Nor search as each person, whatever the roles.
+	for _, r := range []Roles{{}, roles} {
+		c := local()
+		c.Foundry.Slack.UserSearch = SlackUserSearchLegacy
+		if err := c.Validate(r); err == nil || !contains(err.Error(), "no Slack search as each person") {
+			t.Fatalf("user search on an install (%+v): %v", r, err)
+		}
 	}
 	// Its worker's own settings still bind it.
 	c := local()
@@ -1203,6 +1276,31 @@ func TestSlackFeedValidate(t *testing.T) {
 			if err := c.Validate(roles); err == nil || err.Error() != "foundry.slack.feed.enabled and foundry.slack.follow.enabled need foundry.slack.enabled" {
 				t.Fatalf("%s without the app (%+v) = %v", name, roles, err)
 			}
+		}
+	}
+	// So does each person's search, which is off by default.
+	if c := Defaults(); c.Foundry.Slack.UserSearch != SlackUserSearchOff {
+		t.Fatal("user search is on by default")
+	}
+	c := Defaults()
+	c.Foundry.Slack.UserSearch = SlackUserSearchRealtime
+	if err := c.Validate(Roles{}); err == nil || err.Error() != "foundry.slack.user_search needs foundry.slack.enabled" {
+		t.Fatalf("user search without the app = %v", err)
+	}
+	// With the app on it names one of Slack's two search methods, whatever
+	// the roles.
+	for _, search := range []SlackUserSearch{SlackUserSearchLegacy, SlackUserSearchRealtime} {
+		c := slackOn()
+		c.Foundry.Slack.UserSearch = search
+		if err := c.Validate(Roles{API: true}); err != nil {
+			t.Fatalf("user search %q = %v", search, err)
+		}
+	}
+	for _, roles := range []Roles{{}, {API: true}} {
+		c := slackOn()
+		c.Foundry.Slack.UserSearch = "true"
+		if err := c.Validate(roles); err == nil || err.Error() != `foundry.slack.user_search is "search.messages", "assistant.search.context" or empty (off): not "true"` {
+			t.Fatalf("user search of another method (%+v) = %v", roles, err)
 		}
 	}
 	type on struct{ feed, follow bool }

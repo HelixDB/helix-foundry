@@ -121,7 +121,8 @@ func TestFrontWithTheHelper(t *testing.T) {
 	require.Equal(t, 200, call(t, "GET", agentURL+"/runtime", siteToken, nil, &runtime))
 	require.Len(t, runtime.Runtime.Hosts, 1)
 	assert.Equal(t, []any{
-		map[string]any{"runtime": "claude_code", "state": "signed_in", "subscription": "max", "version": "", "outdated": false},
-		map[string]any{"runtime": "codex", "state": "signed_in", "subscription": "plus", "version": "0.169.0", "outdated": false},
+		// The stand-ins list no models (FAKE_CLAUDE_MODELS, FAKE_CODEX_MODELS unset).
+		map[string]any{"runtime": "claude_code", "state": "signed_in", "subscription": "max", "version": "", "outdated": false, "models": []any{}},
+		map[string]any{"runtime": "codex", "state": "signed_in", "subscription": "plus", "version": "0.169.0", "outdated": false, "models": []any{}},
 	}, runtime.Runtime.Hosts[0]["accounts"])
 }

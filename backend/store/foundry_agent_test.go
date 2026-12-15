@@ -690,6 +690,98 @@ VALUES (?, ?, ?, ?, 'codex', 'message', 'x', 'queued', 5)`, f.turnID(4), f.works
 	assert.Error(t, err)
 }
 
+// A turn that leaves its helper moves its helper's thread onto Foundry's
+// worker as it is queued, in the same transaction: the thread forgets its CLI
+// session, and the turn is an 'api' turn, with its cap. A turn the store
+// refuses moves nothing, and so does a click's whose continuation another
+// turn beat to the thread.
+func TestFoundryAgentThreadLeavesItsHelper(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "leaves")
+	// helperThread starts thread n on Claude Code, which kept session s-n,
+	// and returns its done turn.
+	helperThread := func(n int) *model.FoundryAgentTurn {
+		first := &model.FoundryAgentTurn{ID: f.turnID(n), WorkspaceID: f.workspaceID, ThreadID: f.threadID(n), Principal: agentPerson,
+			Kind: model.FoundryAgentTurnMessage, Input: "load it", MaxUSDMicros: 500_000}
+		require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, first, &model.FoundryAgentThread{ID: f.threadID(n), WorkspaceID: f.workspaceID,
+			Principal: agentPerson, Title: "Load it", Runtime: model.FoundryAgentRuntimeClaudeCode}, f.limits(), nil))
+		claim := f.claim()
+		claim.Runtime = model.FoundryAgentRuntimeClaudeCode
+		claimed, err := f.db.ClaimFoundryAgentTurn(ctx, "w1", claim)
+		require.NoError(t, err)
+		require.NotNil(t, claimed)
+		require.NoError(t, f.db.SetFoundryAgentThreadSession(ctx, claimed.ID, "w1", fmt.Sprintf("s-%d", n)))
+		return claimed
+	}
+	onHelper := func(n int) {
+		t.Helper()
+		got, err := f.db.GetFoundryAgentThread(ctx, f.workspaceID, f.threadID(n))
+		require.NoError(t, err)
+		assert.Equal(t, model.FoundryAgentRuntimeClaudeCode, got.Runtime)
+		assert.Equal(t, fmt.Sprintf("s-%d", n), got.RuntimeSessionID)
+	}
+	moved := func(n int, turnID string) {
+		t.Helper()
+		got, err := f.db.GetFoundryAgentThread(ctx, f.workspaceID, f.threadID(n))
+		require.NoError(t, err)
+		assert.Equal(t, model.FoundryAgentRuntimeAPI, got.Runtime)
+		assert.Empty(t, got.RuntimeSessionID, "the helper's session is forgotten")
+		stored, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, turnID)
+		require.NoError(t, err)
+		assert.Equal(t, model.FoundryAgentRuntimeAPI, stored.Runtime)
+		assert.Equal(t, int64(500_000), stored.MaxUSDMicros)
+		assert.False(t, stored.LeavesHelper, "a request, never stored")
+	}
+
+	// A message.
+	f.settle(t, helperThread(1))
+	next := func(n int) *model.FoundryAgentTurn {
+		return &model.FoundryAgentTurn{ID: f.turnID(n), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: agentPerson,
+			Kind: model.FoundryAgentTurnMessage, Input: "and again", MaxUSDMicros: 500_000, LeavesHelper: true}
+	}
+	one := f.limits()
+	one.PerHour = 1
+	assert.Equal(t, model.FoundryAgentPerHour, refusal(t, f.db.CreateFoundryAgentTurn(ctx, next(2), nil, one, nil)))
+	onHelper(1)
+	broke := f.limits()
+	broke.CapMicros = 400_000
+	assert.Equal(t, model.FoundryAgentBudget, refusal(t, f.db.CreateFoundryAgentTurn(ctx, next(2), nil, broke, nil)),
+		"leaving, it is capped as Foundry's worker's")
+	onHelper(1)
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, next(2), nil, f.limits(), nil))
+	moved(1, f.turnID(2))
+	newThread := next(3)
+	newThread.ThreadID = f.threadID(3)
+	assert.Error(t, f.db.CreateFoundryAgentTurn(ctx, newThread, &model.FoundryAgentThread{ID: f.threadID(3), WorkspaceID: f.workspaceID,
+		Principal: agentPerson, Title: "New", Runtime: model.FoundryAgentRuntimeAPI}, f.limits(), nil), "a new thread has no helper to leave")
+
+	// A click's continuation.
+	click := func(n int) (*model.FoundryAgentAction, *model.FoundryAgentTurn) {
+		turn := helperThread(n)
+		a, err := f.prepare(turn, n, time.Now().Add(5*time.Minute))
+		require.NoError(t, err)
+		require.NoError(t, f.db.SettleFoundryAgentTurn(ctx, turn.ID, "w1", model.FoundryAgentTurnOutcome{Status: model.FoundryAgentTurnDone, Steps: 1}))
+		_, err = f.db.ClaimFoundryAgentAction(ctx, f.workspaceID, agentUser, a.ID, a.PayloadHash)
+		require.NoError(t, err)
+		return a, &model.FoundryAgentTurn{ID: f.turnID(n + 1), WorkspaceID: f.workspaceID, ThreadID: f.threadID(n), Principal: agentPerson,
+			Kind: model.FoundryAgentTurnActionResult, Input: a.ID, MaxUSDMicros: 500_000, LeavesHelper: true}
+	}
+	a, continuation := click(4)
+	require.NoError(t, f.db.FinishFoundryAgentAction(ctx, a.ID, model.FoundryAgentActionEnd{Status: model.FoundryAgentActionFailed, Error: "no"},
+		continuation, json.RawMessage(`{"type":"action_result"}`)))
+	moved(4, continuation.ID)
+
+	a, continuation = click(6)
+	_, err := testDB.Exec(`INSERT INTO foundry_agent_turns (id, workspace_id, thread_id, user_id, runtime, kind, input, status, max_usd_micros)
+VALUES (?, ?, ?, ?, 'claude_code', 'message', 'hi', 'queued', 0)`, f.turnID(9), f.workspaceID, f.threadID(6), agentUser)
+	require.NoError(t, err)
+	require.NoError(t, f.db.FinishFoundryAgentAction(ctx, a.ID, model.FoundryAgentActionEnd{Status: model.FoundryAgentActionFailed, Error: "no"},
+		continuation, json.RawMessage(`{"type":"action_result"}`)))
+	onHelper(6)
+	_, err = f.db.GetFoundryAgentTurn(ctx, f.workspaceID, continuation.ID)
+	assert.ErrorIs(t, err, store.ErrNotFound, "another turn went live first")
+}
+
 func TestFoundryAgentUnclaimedHelperTurnsEnd(t *testing.T) {
 	ctx := context.Background()
 	f := newAgentFixture(t, "unclaimed")
@@ -1217,4 +1309,49 @@ func TestFoundryAgentThreadTitle(t *testing.T) {
 	require.NoError(t, f.db.DeleteFoundryAgentThread(ctx, f.workspaceID, agentPerson, th.ID))
 	_, err = f.db.FoundryAgentThreadToTitle(ctx, f.workspaceID, f.turnID(1))
 	assert.ErrorIs(t, err, store.ErrNotFound, "a deleted thread is titled no more")
+}
+
+// A turn keeps the model and effort its person picked, a turn with none keeps
+// none, and an action's continuation goes on in its turn's pick, whatever
+// the continuation was built with; the claim reads the pick too.
+func TestFoundryAgentTurnPick(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "pick")
+	token := "pick-1"
+	picked := &model.FoundryAgentTurn{ID: f.turnID(1), WorkspaceID: f.workspaceID, ThreadID: f.threadID(1), Principal: agentPerson,
+		Kind: model.FoundryAgentTurnMessage, Input: "think hard", Model: "claude-opus-5-5", Effort: model.FoundryAgentEffortHigh, ClientToken: &token,
+		MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, picked, &model.FoundryAgentThread{ID: f.threadID(1), WorkspaceID: f.workspaceID,
+		Principal: agentPerson, Title: "Pick", Runtime: model.FoundryAgentRuntimeAPI}, f.limits(), nil))
+	read, err := f.db.GetFoundryAgentTurnByClientToken(ctx, f.workspaceID, agentPerson, token)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", read.Model)
+	assert.Equal(t, model.FoundryAgentEffortHigh, read.Effort)
+
+	turn := f.claimed(t)
+	assert.Equal(t, "claude-opus-5-5", turn.Model, "the worker reads the pick")
+	assert.Equal(t, model.FoundryAgentEffortHigh, turn.Effort)
+	a, err := f.prepare(turn, 1, time.Now().Add(5*time.Minute))
+	require.NoError(t, err)
+	f.settle(t, turn)
+	_, err = f.db.ClaimFoundryAgentAction(ctx, f.workspaceID, agentUser, a.ID, a.PayloadHash)
+	require.NoError(t, err)
+	next := &model.FoundryAgentTurn{ID: f.turnID(2), WorkspaceID: f.workspaceID, ThreadID: turn.ThreadID, Principal: agentPerson,
+		Kind: model.FoundryAgentTurnActionResult, Input: a.ID, MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.FinishFoundryAgentAction(ctx, a.ID, model.FoundryAgentActionEnd{Status: model.FoundryAgentActionSucceeded,
+		Result: json.RawMessage(`{}`)}, next, json.RawMessage(`{"type":"action_result"}`)))
+	assert.Equal(t, "claude-opus-5-5", next.Model, "the continuation as queued")
+	assert.Equal(t, model.FoundryAgentEffortHigh, next.Effort)
+	queued, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, next.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", queued.Model, "the continuation as stored")
+	assert.Equal(t, model.FoundryAgentEffortHigh, queued.Effort)
+	f.settle(t, f.claimed(t))
+
+	// A message with no pick keeps none.
+	require.NoError(t, f.send(3, 1))
+	plain, err := f.db.GetFoundryAgentTurn(ctx, f.workspaceID, f.turnID(3))
+	require.NoError(t, err)
+	assert.Empty(t, plain.Model)
+	assert.Equal(t, model.FoundryAgentEffortDefault, plain.Effort)
 }

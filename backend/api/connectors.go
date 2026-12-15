@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -30,7 +31,8 @@ import (
 const maxConnectorNameLength = 120
 
 // ListConnectorKinds lists the kinds a workspace can connect, each with the
-// lowest plan that includes it, whether the caller can connect it by
+// lowest plan that includes it (a kind no plan of this deployment includes
+// is left out: no upgrade would unlock it), whether the caller can connect it by
 // signing in (ProviderAccounts.Kinds; never where there is no broker), and
 // what a customer sets up for it: an S3 role's trust, or, where signed-in
 // GitHub connectors read through Helix Foundry's GitHub App, its install
@@ -49,11 +51,12 @@ func (s *Service) ListConnectorKinds(ctx context.Context, req *foundryv1.ListCon
 	install := s.connectorsConfig().GitHubAppInstallURL
 	resp := &foundryv1.ListConnectorKindsResponse{}
 	for _, k := range catalog.Kinds() {
-		kind := &foundryv1.ConnectorKind{Kind: k.Name(), DisplayName: k.DisplayName(), Available: plan.Includes(k.Name()),
-			SignIn: slices.Contains(signIn, k.Name())}
-		if lowest := plans.LowestWith(k.Name()); lowest != nil {
-			kind.PlanCode, kind.RequiresPro = lowest.Code, lowest != plans.Free()
+		lowest := plans.LowestWith(k.Name())
+		if lowest == nil {
+			continue
 		}
+		kind := &foundryv1.ConnectorKind{Kind: k.Name(), DisplayName: k.DisplayName(), Available: plan.Includes(k.Name()),
+			SignIn: slices.Contains(signIn, k.Name()), PlanCode: lowest.Code, RequiresPro: lowest != plans.Free()}
 		if rs, ok := k.(connector.RoleSetup); ok {
 			if principal, externalID, on := rs.Setup(req.GetWorkspaceId()); on {
 				kind.Setup = &foundryv1.ConnectorKind_S3{S3: &foundryv1.S3ConnectorSetup{PrincipalArn: principal, ExternalId: externalID}}
@@ -178,6 +181,14 @@ func (s *Service) ListConnectors(ctx context.Context, req *foundryv1.ListConnect
 	list, err := s.deps.DB.ListConnectors(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list connectors: %v", err)
+	}
+	// A grantee (a partner app's install, access.Sources) lists only the API sources it may send to.
+	if g, ok := access.GranteeFrom(ctx); ok {
+		sources, err := s.sendableSources(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		list = slices.DeleteFunc(list, func(c *foundrymodel.Connector) bool { return !sources[c.ID] })
 	}
 	resp := &foundryv1.ListConnectorsResponse{}
 	for _, c := range list {
@@ -382,7 +393,7 @@ func (s *Service) signedInSettings(ctx context.Context, kind connector.Kind, cur
 	if widens := widening(kind.Name(), current.Config, settings); widens != "" && actor(ctx).UserID != current.Account.UserID {
 		msg := fmt.Sprintf("Only %s can %s: %s reads with their %s access", s.connectedBy(ctx, current.Account), widens, current.Name,
 			kind.DisplayName())
-		if kind.Name() == "github" {
+		if kind.Name() == "github" || kind.Name() == "google" {
 			msg += ". You can narrow them"
 		}
 		return foundryPrecondition(current.WorkspaceID, "ACCOUNT_OWNER_ONLY", msg)
@@ -395,7 +406,9 @@ func (s *Service) signedInSettings(ctx context.Context, kind connector.Kind, cur
 //   - GitHub: a repository current doesn't name, or none named (every one
 //     it can reach) where current names some;
 //   - PostHog: another project of what the member can see (signed in, it
-//     reads one region only).
+//     reads one region only);
+//   - Google Workspace: a Drive folder current doesn't name, or none named
+//     (every file) where current names some.
 //
 // Every other kind reads all its account can, whatever its settings.
 func widening(kind string, current, settings json.RawMessage) string {
@@ -414,6 +427,23 @@ func widening(kind string, current, settings json.RawMessage) string {
 		}
 		for _, repo := range now.Repos {
 			if !slices.ContainsFunc(was.Repos, func(w string) bool { return strings.EqualFold(w, repo) }) {
+				return widens
+			}
+		}
+	case "google":
+		const widens = "add Drive folders, or read every one"
+		var was, now connector.GoogleSettings
+		if json.Unmarshal(current, &was) != nil || json.Unmarshal(settings, &now) != nil {
+			return widens
+		}
+		switch {
+		case now.Folders == nil && was.Folders != nil:
+			return widens
+		case now.Folders == nil, was.Folders == nil:
+			return ""
+		}
+		for _, id := range now.Folders.IDs {
+			if !slices.Contains(was.Folders.IDs, id) {
 				return widens
 			}
 		}
@@ -647,7 +677,12 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 	case *foundryv1.ConnectorConfig_Google:
 		g := k.Google
 		name, secret = "google", strings.TrimSpace(g.GetServiceAccountKey())
-		settings = connector.GoogleSettings{Subject: g.GetSubject(), EventDays: int(g.GetEventDays())}
+		google := connector.GoogleSettings{Subject: g.GetSubject(), EventDays: int(g.GetEventDays())}
+		// Unset reads every file; set, even empty, is a scope, which Prepare checks.
+		if folders := g.GetDriveFolders(); folders != nil {
+			google.Folders = &connector.GoogleFolders{IDs: folders.GetFolderIds()}
+		}
+		settings = google
 	case *foundryv1.ConnectorConfig_Databuddy:
 		d := k.Databuddy
 		name, secret = "databuddy", strings.TrimSpace(d.GetApiKey())
@@ -775,6 +810,35 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		p := k.Powerbi
 		name, secret = "powerbi", strings.TrimSpace(p.GetClientSecret())
 		settings = connector.PowerBISettings{TenantID: p.GetTenantId(), ClientID: p.GetClientId(), Workspaces: p.GetWorkspaces(), Tables: p.GetTables()}
+	case *foundryv1.ConnectorConfig_Convex:
+		c := k.Convex
+		name, secret = "convex", strings.TrimSpace(c.GetApiKey())
+		settings = connector.ConvexSettings{URL: c.GetDeploymentUrl(), Tables: c.GetTables()}
+	case *foundryv1.ConnectorConfig_Shopify:
+		s := k.Shopify
+		name, secret = "shopify", strings.TrimSpace(s.GetApiKey())
+		settings = connector.ShopifySettings{Shop: s.GetShop(), ClientID: s.GetClientId()}
+	case *foundryv1.ConnectorConfig_Klaviyo:
+		c := k.Klaviyo
+		name, secret = "klaviyo", strings.TrimSpace(c.GetApiKey())
+		settings = connector.KlaviyoSettings{HistoryStart: c.GetHistoryStart(), EventMetricIDs: c.GetEventMetricIds(), SegmentIDs: c.GetSegmentIds(),
+			ConversionMetricID: c.GetConversionMetricId(), PredictiveAnalytics: c.GetPredictiveAnalytics()}
+	case *foundryv1.ConnectorConfig_MetaAds:
+		m := k.MetaAds
+		name, secret = "meta_ads", strings.TrimSpace(m.GetApiKey())
+		settings = connector.MetaAdsSettings{AdAccountIDs: m.GetAdAccountIds(), HistoryStart: m.GetHistoryStart()}
+	case *foundryv1.ConnectorConfig_GoogleAds:
+		g := k.GoogleAds
+		name, secret = "google_ads", strings.TrimSpace(g.GetCredentialsJson())
+		settings = connector.GoogleAdsSettings{LoginCustomerID: g.GetLoginCustomerId(), CustomerIDs: g.GetCustomerIds(), HistoryStart: g.GetHistoryStart()}
+	case *foundryv1.ConnectorConfig_AmazonSeller:
+		a := k.AmazonSeller
+		// Both secrets are one credential: both blank keep the stored one, and one alone is refused by Prepare.
+		name, secret = "amazon_seller", connector.AmazonSellerSecret(a.GetClientSecret(), a.GetRefreshToken())
+		settings = connector.AmazonSellerSettings{Region: a.GetRegion(), MarketplaceIDs: a.GetMarketplaceIds(), ClientID: a.GetClientId(),
+			HistoryStart: a.GetHistoryStart()}
+	case *foundryv1.ConnectorConfig_Sevdesk:
+		name, settings, secret = "sevdesk", struct{}{}, strings.TrimSpace(k.Sevdesk.GetApiKey())
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -862,9 +926,11 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if err := json.Unmarshal(settings, &g); err != nil {
 			return nil, err
 		}
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Google{Google: &foundryv1.GoogleWorkspaceConnectorConfig{
-			Subject: g.Subject, EventDays: int32(g.EventDays),
-		}}}, nil
+		out := &foundryv1.GoogleWorkspaceConnectorConfig{Subject: g.Subject, EventDays: int32(g.EventDays)}
+		if g.Folders != nil {
+			out.DriveFolders = &foundryv1.GoogleDriveFolders{FolderIds: g.Folders.IDs}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Google{Google: out}}, nil
 	case "databuddy":
 		var d connector.DatabuddySettings
 		if err := json.Unmarshal(settings, &d); err != nil {
@@ -1035,6 +1101,57 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Powerbi{Powerbi: &foundryv1.PowerBIConnectorConfig{
 			TenantId: p.TenantID, ClientId: p.ClientID, Workspaces: p.Workspaces, Tables: p.Tables,
 		}}}, nil
+	case "convex":
+		var c connector.ConvexSettings
+		if err := json.Unmarshal(settings, &c); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{Convex: &foundryv1.ConvexConnectorConfig{
+			DeploymentUrl: c.URL, Tables: c.Tables,
+		}}}, nil
+	case "shopify":
+		var s connector.ShopifySettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
+			Shop: s.Shop, ClientId: s.ClientID,
+		}}}, nil
+	case "klaviyo":
+		var c connector.KlaviyoSettings
+		if err := json.Unmarshal(settings, &c); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{Klaviyo: &foundryv1.KlaviyoConnectorConfig{
+			HistoryStart: c.HistoryStart, EventMetricIds: c.EventMetricIDs, SegmentIds: c.SegmentIDs,
+			ConversionMetricId: c.ConversionMetricID, PredictiveAnalytics: c.PredictiveAnalytics,
+		}}}, nil
+	case "meta_ads":
+		var m connector.MetaAdsSettings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
+			AdAccountIds: m.AdAccountIDs, HistoryStart: m.HistoryStart,
+		}}}, nil
+	case "google_ads":
+		var g connector.GoogleAdsSettings
+		if err := json.Unmarshal(settings, &g); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
+			LoginCustomerId: g.LoginCustomerID, CustomerIds: g.CustomerIDs, HistoryStart: g.HistoryStart,
+		}}}, nil
+	case "amazon_seller":
+		var a connector.AmazonSellerSettings
+		if err := json.Unmarshal(settings, &a); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+			Region: a.Region, MarketplaceIds: a.MarketplaceIDs, ClientId: a.ClientID, HistoryStart: a.HistoryStart,
+		}}}, nil
+	case "sevdesk":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {
@@ -1248,8 +1365,12 @@ func discoveryToProto(d connector.Discovery, maxRows int64) *foundryv1.Connector
 			pt.Columns = append(pt.Columns, &foundryv1.ConnectorColumn{Name: c.Name, Type: c.Type, Nullable: c.Nullable})
 		}
 		for _, fk := range t.ForeignKeys {
+			referenced := fk.ReferencedTable // a table of another schema is named with it, never as one of the connection's
+			if fk.ReferencedSchema != "" {
+				referenced = fk.ReferencedSchema + "." + referenced
+			}
 			pt.ForeignKeys = append(pt.ForeignKeys, &foundryv1.ConnectorForeignKey{
-				Column: fk.Column, ReferencedTable: fk.ReferencedTable, ReferencedColumn: fk.ReferencedColumn,
+				Column: fk.Column, ReferencedTable: referenced, ReferencedColumn: fk.ReferencedColumn,
 			})
 		}
 		out.Tables = append(out.Tables, pt)

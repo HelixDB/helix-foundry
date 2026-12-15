@@ -30,6 +30,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/connector"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
+	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
 	"github.com/helixdb/helix-foundry/backend/ports"
 )
 
@@ -62,6 +63,32 @@ func (s *connectorStore) EnqueueConnectorSync(_ context.Context, sync *foundrymo
 	copied.Status, copied.CreatedAt, copied.NextAttemptAt = foundrymodel.ConnectorSyncQueued, time.Now(), time.Now()
 	s.syncs = append(s.syncs, &copied)
 	return nil
+}
+
+// EnqueueConnectorFollowUp answers as the store does, without its locks: the
+// live sync while it has never started, else the follow-up, made once.
+func (s *connectorStore) EnqueueConnectorFollowUp(_ context.Context, sync *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
+	if c, ok := s.rows[sync.ConnectorID]; !ok || c.WorkspaceID != sync.WorkspaceID {
+		return nil, foundrystore.ErrNotFound
+	}
+	live := slices.DeleteFunc(slices.Clone(s.syncs), func(x *foundrymodel.ConnectorSync) bool {
+		return x.ConnectorID != sync.ConnectorID || (x.Status != foundrymodel.ConnectorSyncQueued && x.Status != foundrymodel.ConnectorSyncRunning)
+	})
+	switch {
+	case len(live) > 0 && live[0].StartedAt == nil:
+		live = live[:1]
+	case len(live) > 1:
+		live = live[1:2]
+	default:
+		copied := *sync
+		copied.Status, copied.CreatedAt, copied.NextAttemptAt = foundrymodel.ConnectorSyncQueued, time.Now(), time.Now()
+		s.syncs = append(s.syncs, &copied)
+		return &copied, nil
+	}
+	if sync.Mode == foundrymodel.ConnectorSyncFull {
+		live[0].Mode = foundrymodel.ConnectorSyncFull
+	}
+	return live[0], nil
 }
 
 func (s *connectorStore) GetConnectorSync(_ context.Context, workspaceID, id string) (*foundrymodel.ConnectorSync, error) {
@@ -484,6 +511,61 @@ func TestFoundryConnectorSyncRPCs(t *testing.T) {
 		}
 		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id}); status.Code(err) != codes.AlreadyExists {
 			t.Fatalf("second SyncConnector error = %v, want AlreadyExists", err)
+		}
+	})
+	// A publisher's request is answered with the sync that reads after it,
+	// never refused because one is live; without follow_up it still is.
+	t.Run("a follow-up request is answered with the sync that reads after it", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		follow := func(full bool) *foundryv1.ConnectorSync {
+			t.Helper()
+			resp, err := s.SyncConnector(ports.WithActor(ctx, person), &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, Full: full, FollowUp: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp.GetSync()
+		}
+		first := follow(false)
+		if first.GetStatus() != foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED || first.GetMode() != "changes" || first.GetOrigin() != "manual" {
+			t.Fatalf("first = %+v", first)
+		}
+		if requested := store.syncs[0].RequestedByUserID; requested == nil || *requested != person.UserID {
+			t.Fatalf("requested by %v", requested)
+		}
+		if again := follow(true); again.GetId() != first.GetId() || again.GetMode() != "full" {
+			t.Fatalf("a request before it starts = %+v, want %s read in full", again, first.GetId())
+		}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, Full: true}); status.Code(err) != codes.AlreadyExists {
+			t.Fatalf("without follow_up = %v, want AlreadyExists", err)
+		}
+		started := time.Now()
+		store.syncs[0].Status, store.syncs[0].StartedAt = foundrymodel.ConnectorSyncRunning, &started
+		next := follow(true)
+		if next.GetId() == first.GetId() || next.GetStatus() != foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED || next.GetMode() != "full" {
+			t.Fatalf("a request once it started = %+v", next)
+		}
+		if again := follow(false); again.GetId() != next.GetId() {
+			t.Fatalf("a second request = %s, want the follow-up %s", again.GetId(), next.GetId())
+		}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: "missing", FollowUp: true}); status.Code(err) != codes.NotFound {
+			t.Fatalf("a missing connector = %v", err)
+		}
+	})
+	// The store's ErrNotFound, a connector deleted between the read and the
+	// request, is NotFound; any other failure Internal.
+	t.Run("a follow-up of a connector deleted meanwhile is NotFound", func(t *testing.T) {
+		_, stripeURL := newStripeStub(t)
+		s, store, _ := connectorService(t, stripeURL, freePlan)
+		id := createStripe(t, s)
+		s.deps.DB = &followUpFails{connectorStore: store, err: foundrystore.ErrNotFound}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, FollowUp: true}); status.Code(err) != codes.NotFound {
+			t.Fatalf("deleted meanwhile = %v", err)
+		}
+		s.deps.DB = &followUpFails{connectorStore: store, err: errors.New("the database is down")}
+		if _, err := s.SyncConnector(ctx, &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: id, FollowUp: true}); status.Code(err) != codes.Internal {
+			t.Fatalf("a store failure = %v", err)
 		}
 	})
 	// A workspace that dropped to Free cannot queue database syncs.
@@ -963,6 +1045,38 @@ func TestGoogleConnectorConfig(t *testing.T) {
 	if _, err := configToProto("google", json.RawMessage(`{"subject":1}`)); err == nil {
 		t.Fatal("configToProto read settings Prepare never stores")
 	}
+	// A folder scope is stored trimmed, each folder once; set but empty, it
+	// is refused, never read as every folder.
+	t.Run("drive folders", func(t *testing.T) {
+		scoped := func(ids ...string) *foundryv1.ConnectorConfig {
+			c := config(string(key), "ada@acme.com", 30)
+			c.GetGoogle().DriveFolders = &foundryv1.GoogleDriveFolders{FolderIds: ids}
+			return c
+		}
+		kind, src, _, err := sourceFromProto(catalog, scoped(" f1 ", "f2", "f1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, err := kind.Prepare(src)
+		if want := `{"subject":"ada@acme.com","event_days":30,"drive_folders":{"folder_ids":["f1","f2"]}}`; err != nil || string(settings) != want {
+			t.Fatalf("prepare = (%s, %v), want %s", settings, err, want)
+		}
+		got, err := configToProto("google", settings)
+		want := scoped("f1", "f2")
+		want.GetGoogle().ServiceAccountKey = ""
+		if err != nil || !proto.Equal(got, want) {
+			t.Fatalf("config = (%v, %v)", got, err)
+		}
+		for _, ids := range [][]string{nil, {}, {" "}} {
+			kind, src, _, err := sourceFromProto(catalog, scoped(ids...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := kind.Prepare(src); err == nil {
+				t.Errorf("Prepare took an empty folder scope %q", ids)
+			}
+		}
+	})
 }
 
 // A source's reason follows the object's name; SaaS objects have none.
@@ -1148,11 +1262,103 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
 				t.Fatalf("kind = %+v", k)
+			}
+		}
+		// The default plans sell every kind, so none is left out.
+		if got, want := len(resp.GetKinds()), len(connector.KindNames()); got != want {
+			t.Fatalf("listed %d kinds, want every one of %d", got, want)
+		}
+	})
+}
+
+// A kind no plan of the deployment includes is left out of the list, since
+// no upgrade would unlock it; a kind only Pro includes stays, naming Pro.
+// A local or team install's one plan holds every kind, so it lists them all.
+func TestListConnectorKindsByPlans(t *testing.T) {
+	ctx := context.Background()
+	listed := func(t *testing.T, s *Service) map[string]*foundryv1.ConnectorKind {
+		t.Helper()
+		resp, err := s.ListConnectorKinds(ctx, &foundryv1.ListConnectorKindsRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]*foundryv1.ConnectorKind{}
+		for _, k := range resp.GetKinds() {
+			kinds[k.GetKind()] = k
+		}
+		return kinds
+	}
+	catalogOf := func(t *testing.T, plans []config.PlanConfig) *foundryplan.Catalog {
+		t.Helper()
+		c, err := foundryplan.NewCatalog(plans, connector.KindNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	t.Run("leaves out a kind on no plan", func(t *testing.T) {
+		unsold := []string{"meta_ads", "google_ads", "amazon_seller"}
+		plans := config.DefaultPlans()
+		plans[1].AutumnPlanID, plans[2].AutumnPlanID = "foundry-pro", "foundry-max"
+		for i := range plans {
+			plans[i].Kinds = slices.DeleteFunc(slices.Clone(plans[i].Kinds), func(k string) bool { return slices.Contains(unsold, k) })
+		}
+		for _, p := range []*stubFoundryPlans{freePlan, proPlan, {status: foundryplan.Status{Plan: catalogOf(t, plans).Get("max")}}} {
+			s, _, _ := connectorService(t, "http://unused", p)
+			s.deps.Catalog = catalogOf(t, plans)
+			kinds := listed(t, s)
+			for _, k := range unsold {
+				if kinds[k] != nil {
+					t.Fatalf("%s listed as %+v, want left out", k, kinds[k])
+				}
+			}
+			if got, want := len(kinds), len(connector.KindNames())-len(unsold); got != want {
+				t.Fatalf("listed %d kinds, want %d", got, want)
+			}
+		}
+	})
+
+	t.Run("lists a kind on Pro only with its plan", func(t *testing.T) {
+		plans := config.DefaultPlans()
+		plans[1].AutumnPlanID, plans[2].AutumnPlanID = "foundry-pro", "foundry-max"
+		// Pro and Max share one list of kinds, so Max takes a copy.
+		plans[2].Kinds = slices.DeleteFunc(slices.Clone(plans[2].Kinds), func(k string) bool { return k == "convex" })
+		for _, tc := range []struct {
+			held      *stubFoundryPlans
+			available bool
+		}{{freePlan, false}, {proPlan, true}} {
+			s, _, _ := connectorService(t, "http://unused", tc.held)
+			s.deps.Catalog = catalogOf(t, plans)
+			k := listed(t, s)["convex"]
+			if k == nil || k.GetPlanCode() != "pro" || !k.GetRequiresPro() || k.GetAvailable() != tc.available {
+				t.Fatalf("convex = %+v, want pro, requires Pro, available %v", k, tc.available)
+			}
+		}
+	})
+
+	// The local and team installs' plan (cmd/foundry/foundry.yaml), which
+	// config's local mode requires to hold every kind of the default plans,
+	// and the default plans hold every kind there is.
+	t.Run("a local install's one plan lists every kind", func(t *testing.T) {
+		defaults := config.DefaultPlans()
+		every := defaults[len(defaults)-1].Kinds
+		for _, k := range connector.KindNames() {
+			if !slices.Contains(every, k) {
+				t.Fatalf("the default plans leave out %s", k)
+			}
+		}
+		s, _, _ := connectorService(t, "http://unused", nil)
+		s.deps.Catalog = catalogOf(t, []config.PlanConfig{{Code: "local", DisplayName: "Local", Kinds: slices.Clone(every)}})
+		kinds := listed(t, s)
+		for _, name := range connector.KindNames() {
+			if k := kinds[name]; k == nil || k.GetPlanCode() != "local" || k.GetRequiresPro() || !k.GetAvailable() {
+				t.Fatalf("%s = %+v, want listed on Local, available", name, k)
 			}
 		}
 	})
@@ -1242,6 +1448,219 @@ func TestHubSpotConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "pat-na1-short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is no service key")
+	}
+}
+
+// A sevdesk connector stores nothing of its token; its settings hold only
+// what a test found unreadable, and the token never comes back.
+func TestSevdeskConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	token := strings.Repeat("0a1b", 8)
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{
+		Sevdesk: &foundryv1.SevdeskConnectorConfig{ApiKey: " " + token + "\n"}}})
+	if err != nil || kind.Name() != "sevdesk" || kind.DisplayName() != "sevdesk" || secretless || src.Secret != token {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{}` || kind.Hint(src.Secret) != "…0a1b" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	for _, stored := range []string{`{}`, `{"unreadable":{"accounts":"no"}}`} {
+		got, err := configToProto("sevdesk", []byte(stored))
+		want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sevdesk{Sevdesk: &foundryv1.SevdeskConnectorConfig{}}}
+		if err != nil || !proto.Equal(got, want) || got.GetSevdesk().GetApiKey() != "" {
+			t.Fatalf("config of %s = (%v, %v)", stored, got, err)
+		}
+	}
+	if _, err := kind.Prepare(connector.Source{Secret: "not-a-token", Settings: src.Settings}); err == nil {
+		t.Fatal("Prepare took a token that is no sevdesk API token")
+	}
+}
+
+// A Convex connector stores its deployment's URL as an https origin and
+// its chosen tables; the deploy key never comes back.
+func TestConvexConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real key.
+	key := "prod:" + "happy-otter-123|" + "test-key-0000abcd"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{
+		Convex: &foundryv1.ConvexConnectorConfig{DeploymentUrl: " Happy-Otter-123.convex.cloud/ ", ApiKey: " " + key + "\n",
+			Tables: []string{"messages", " users ", "messages", ""}}}})
+	if err != nil || kind.Name() != "convex" || kind.DisplayName() != "Convex" || secretless || src.Secret != key {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"url":"https://happy-otter-123.convex.cloud","tables":["messages","users"]}` ||
+		kind.Hint(src.Secret) != "prod:happy-otter-123|…abcd" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("convex", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Convex{Convex: &foundryv1.ConvexConnectorConfig{
+		DeploymentUrl: "https://happy-otter-123.convex.cloud", Tables: []string{"messages", "users"}}}}
+	if err != nil || !proto.Equal(got, want) || got.GetConvex().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("convex", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+// A Shopify connector stores its store's permanent domain and its app's
+// Client ID; the secret, a Client secret or an access token, never comes
+// back.
+func TestShopifyConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	secret := "fake-client-secret-0000"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{
+		Shopify: &foundryv1.ShopifyConnectorConfig{Shop: " https://admin.shopify.com/store/Acme ", ClientId: " abc123 ", ApiKey: " " + secret + "\n"}}})
+	if err != nil || kind.Name() != "shopify" || kind.DisplayName() != "Shopify" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"shop":"acme.myshopify.com","client_id":"abc123"}` || kind.Hint(src.Secret) != "…0000" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("shopify", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Shopify{Shopify: &foundryv1.ShopifyConnectorConfig{
+		Shop: "acme.myshopify.com", ClientId: "abc123"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetShopify().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("shopify", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+// A Klaviyo connector stores its history start, metrics, segments and
+// whether it reads predictive analytics, trimmed and sorted, and never its
+// key; with no history start it stores the day two years back.
+func TestKlaviyoConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real key.
+	key := "pk_" + strings.Repeat("Test0", 5)
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{
+		Klaviyo: &foundryv1.KlaviyoConnectorConfig{ApiKey: " " + key + "\n", HistoryStart: "2022-06-01", EventMetricIds: []string{"MB", " MA "},
+			SegmentIds: []string{"S1"}, ConversionMetricId: "MA", PredictiveAnalytics: true}}})
+	if err != nil || kind.Name() != "klaviyo" || kind.DisplayName() != "Klaviyo" || secretless || src.Secret != key {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"history_start":"2022-06-01","event_metric_ids":["MA","MB"],"segment_ids":["S1"],"conversion_metric_id":"MA","predictive_analytics":true}` ||
+		kind.Hint(src.Secret) != "pk…est0" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("klaviyo", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{Klaviyo: &foundryv1.KlaviyoConnectorConfig{
+		HistoryStart: "2022-06-01", EventMetricIds: []string{"MA", "MB"}, SegmentIds: []string{"S1"}, ConversionMetricId: "MA", PredictiveAnalytics: true}}}
+	if err != nil || !proto.Equal(got, want) || got.GetKlaviyo().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	_, src, _, _ = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Klaviyo{
+		Klaviyo: &foundryv1.KlaviyoConnectorConfig{ApiKey: key}}})
+	if settings, err := kind.Prepare(src); err != nil ||
+		string(settings) != `{"history_start":"`+time.Now().UTC().AddDate(-2, 0, 0).Format(time.DateOnly)+`"}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	if _, err := configToProto("klaviyo", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+// A Meta Ads connector stores its ad accounts as digits, sorted and once
+// each, and its history start; the token never comes back.
+func TestMetaAdsConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real token.
+	token := "metaTest" + strings.Repeat("0", 28) + "WXYZ"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{
+		MetaAds: &foundryv1.MetaAdsConnectorConfig{ApiKey: " " + token + "\n", AdAccountIds: []string{"act_20", " 10 ", "20"}, HistoryStart: "2022-06-01"}}})
+	if err != nil || kind.Name() != "meta_ads" || kind.DisplayName() != "Meta Ads" || secretless || src.Secret != token {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"ad_account_ids":["10","20"],"history_start":"2022-06-01"}` || kind.Hint(src.Secret) != "…WXYZ" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("meta_ads", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_MetaAds{MetaAds: &foundryv1.MetaAdsConnectorConfig{
+		AdAccountIds: []string{"10", "20"}, HistoryStart: "2022-06-01"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetMetaAds().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("meta_ads", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+// A Google Ads connector stores its manager account, its accounts as
+// 10 digits and its first day of history; the credential never comes back.
+func TestGoogleAdsConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real credential.
+	secret := `{"type":"authorized_user","client_id":"48210-fake.apps.googleusercontent.com","client_secret":"fake-` + `secret","refresh_token":"fake-` + `refresh"}`
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{
+		GoogleAds: &foundryv1.GoogleAdsConnectorConfig{CredentialsJson: " " + secret + "\n", LoginCustomerId: "111-111-1111",
+			CustomerIds: []string{"333-333-3333", "2222222222", "333 333 3333"}, HistoryStart: "2025-01-01"}}})
+	if err != nil || kind.Name() != "google_ads" || kind.DisplayName() != "Google Ads" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"login_customer_id":"1111111111","customer_ids":["2222222222","3333333333"],"history_start":"2025-01-01"}` ||
+		kind.Hint(src.Secret) != "OAuth client …8210" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("google_ads", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_GoogleAds{GoogleAds: &foundryv1.GoogleAdsConnectorConfig{
+		LoginCustomerId: "1111111111", CustomerIds: []string{"2222222222", "3333333333"}, HistoryStart: "2025-01-01"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetGoogleAds().GetCredentialsJson() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("google_ads", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
+// An Amazon seller connector stores its region, marketplaces, client id
+// and history start; the client secret and refresh token are sealed
+// together and never come back. Both blank keep the stored credential (the
+// update path's), and one alone is refused: a change to either enters both.
+func TestAmazonSellerConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixtures for real credentials.
+	secret, token := "amzn1.oa2-cs.v1."+"fake-secret-0000", "Atzr|"+"fake-refresh-token-0000wxyz"
+	cfg := func(secret, token string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+			Region: " EU ", MarketplaceIds: []string{"a1pa6795ukmfr9", "A1F83G8C2ARO7P", "A1PA6795UKMFR9"},
+			ClientId: " amzn1.application-oa2-client.fake0000 ", ClientSecret: secret, RefreshToken: token, HistoryStart: "2022-06-01"}}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, cfg(" "+secret+"\n", token+" "))
+	if err != nil || kind.Name() != "amazon_seller" || kind.DisplayName() != "Amazon Seller Central" || secretless {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	if src.Secret != `{"client_secret":"`+secret+`","refresh_token":"`+token+`"}` {
+		t.Fatalf("secret was not sealed as one trimmed credential")
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"region":"eu","marketplace_ids":["A1F83G8C2ARO7P","A1PA6795UKMFR9"],`+
+		`"client_id":"amzn1.application-oa2-client.fake0000","history_start":"2022-06-01"}` || kind.Hint(src.Secret) != "Atzr|…wxyz" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("amazon_seller", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_AmazonSeller{AmazonSeller: &foundryv1.AmazonSellerConnectorConfig{
+		Region: "eu", MarketplaceIds: []string{"A1F83G8C2ARO7P", "A1PA6795UKMFR9"}, ClientId: "amzn1.application-oa2-client.fake0000",
+		HistoryStart: "2022-06-01"}}}
+	if err != nil || !proto.Equal(got, want) || got.GetAmazonSeller().GetClientSecret() != "" || got.GetAmazonSeller().GetRefreshToken() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, src, _, _ := sourceFromProto(catalog, cfg("", " ")); src.Secret != "" {
+		t.Fatal("both secrets blank did not keep the stored credential")
+	}
+	_, src, _, _ = sourceFromProto(catalog, cfg(secret, ""))
+	if _, err := kind.Prepare(src); err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("a client secret without its refresh token = %v", err)
+	}
+	if _, err := configToProto("amazon_seller", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
 	}
 }
 
@@ -1787,4 +2206,14 @@ func TestBigQueryConnectorConfig(t *testing.T) {
 	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
 		t.Fatal("Prepare took a secret that is no key")
 	}
+}
+
+// followUpFails is store with EnqueueConnectorFollowUp failing with err.
+type followUpFails struct {
+	*connectorStore
+	err error
+}
+
+func (s *followUpFails) EnqueueConnectorFollowUp(context.Context, *foundrymodel.ConnectorSync) (*foundrymodel.ConnectorSync, error) {
+	return nil, s.err
 }

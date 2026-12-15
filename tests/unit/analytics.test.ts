@@ -638,7 +638,7 @@ describe("jobs", () => {
       ["question_asked", { via: "founder" }],
       ["question_ended", { status: "answered", via: "founder" }],
       ["question_answered", { via: "founder" }],
-      ["load_started", undefined],
+      ["load_started", { staged: false }],
     ]);
   });
 
@@ -786,7 +786,7 @@ describe("jobs", () => {
       ["generation_succeeded", { source: "ai" }],
       ["generation_succeeded", { source: "ai" }],
       ["generation_succeeded", { source: "ai" }],
-      ["load_started", undefined],
+      ["load_started", { staged: false }],
       ["load_ready", { status: "partial" }],
     ]);
     expect(local.values.has(PENDING)).toBe(false);
@@ -863,7 +863,7 @@ describe("jobs", () => {
     ]);
     a.jobSeen("load", [{ id: "load_1", versionId: "v1", status: "ready" }]);
     expect(sent()).toEqual([
-      ["load_started", undefined],
+      ["load_started", { staged: false }],
       ["load_ready", { status: "ready" }],
     ]);
   });
@@ -961,6 +961,16 @@ describe("jobs", () => {
     ]);
     a.jobSeen("load", [{ id: "load_3", status: "ready" }]);
     expect(sent()).toHaveLength(ids.length + 6);
+  });
+
+  it("forgets a load cancelled while it was written, reporting no end", async () => {
+    const a = await load();
+    a.jobStarted({ job: "load" }, "load_c");
+    a.jobSeen("load", [{ id: "load_c", status: "writing" }]);
+    expect(local.values.has(PENDING)).toBe(true);
+    a.jobSeen("load", [{ id: "load_c", status: "deleting" }]);
+    expect(sent()).toEqual([["load_started", { staged: false }]]);
+    expect(local.values.has(PENDING)).toBe(false);
   });
 
   it("reports the sample's load and first answer once, timed by Helix, from any later read", async () => {
@@ -1211,7 +1221,7 @@ describe("jobs", () => {
       { status: "ready" },
       { id: "x_1" },
     ]);
-    expect(sent()).toEqual([["load_started", undefined]]);
+    expect(sent()).toEqual([["load_started", { staged: false }]]);
     a.jobSeen("load", [{ id: "x_1", status: "ready" }]);
     expect(sent()).toHaveLength(2);
   });
@@ -1283,8 +1293,8 @@ describe("jobs", () => {
       { id: "rev_1", status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" },
     ]);
     expect(sent()).toEqual([
-      ["load_started", undefined],
-      ["load_started", undefined],
+      ["load_started", { staged: false }],
+      ["load_started", { staged: false }],
       ["generation_succeeded", { source: "ai" }],
       ["revision_succeeded", { mode: "save" }],
     ]);

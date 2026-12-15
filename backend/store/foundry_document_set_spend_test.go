@@ -284,7 +284,7 @@ func TestFoundryDocumentSetSpend(t *testing.T) {
 		require.NoError(t, c.db.EnqueueConnectorSync(ctx, &model.ConnectorSync{
 			ID: id26("CS-SSK-source"), ConnectorID: source.Owner.ConnectorID, WorkspaceID: ws, Origin: model.ConnectorSyncEvents,
 		}))
-		sourceSync, err := c.db.ClaimConnectorSync(ctx, syncWorker, time.Minute)
+		sourceSync, err := c.db.ClaimConnectorSync(ctx, syncWorker, time.Minute, 1)
 		require.NoError(t, err)
 		require.NotNil(t, sourceSync)
 		for name, clear := range map[string]struct{ ws, sync, worker string }{

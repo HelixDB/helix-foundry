@@ -7,13 +7,16 @@ import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type { AgentEvent, ListAgentTurnEventsResponse } from "@/shared/wfe";
 import {
   EMPTY_STREAM,
+  offeredPick,
   parseAgentEvent,
   reduceTurnEvents,
+  turnPick,
 } from "@/web/areas/agent/model";
-import { OLLAMA_MODEL } from "@/web/areas/workspace/ai-api";
+import { OLLAMA_MODEL, founderChoices } from "@/web/areas/workspace/ai-api";
 import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { mockTitle } from "../../mock/routes/agent";
+import { HELPER_MODELS } from "../../mock/routes/agent-hosts";
 import { handleDocumentUpload } from "../../mock/routes/documents";
 import { config, db, resetState } from "../../mock/state";
 
@@ -770,6 +773,281 @@ describe("a turn's surface", () => {
   });
 });
 
+describe("a message's pick", () => {
+  const AI = "/v1/workspaces/ws_acme/foundry/ai";
+  const HIGH = "FOUNDRY_AGENT_EFFORT_HIGH";
+  const EFFORTS = [
+    "FOUNDRY_AGENT_EFFORT_LOW",
+    "FOUNDRY_AGENT_EFFORT_MEDIUM",
+    HIGH,
+  ];
+
+  it("lists what Founder's worker offers on the setting, as the backend's llm.Offers", async () => {
+    const CLAUDE = "FOUNDRY_AI_KIND_ANTHROPIC",
+      OPENAI = "FOUNDRY_AI_KIND_OPENAI";
+    const ai = (await call("GET", AI)).body.ai;
+    // Helix's Claude, then Helix's OpenAI beside it, each on its provider.
+    expect(
+      ai.agentModels.map((m: any) => [
+        m.id,
+        m.kind,
+        m.default ?? false,
+        m.efforts,
+      ]),
+    ).toEqual([
+      ["claude-sonnet-5-5", CLAUDE, true, EFFORTS],
+      ["claude-opus-5-5", CLAUDE, false, EFFORTS],
+      ["claude-haiku-5-5", CLAUDE, false, EFFORTS],
+      ["claude-opus-5", CLAUDE, false, EFFORTS],
+      ["claude-opus-4-8", CLAUDE, false, EFFORTS],
+      ["gpt-6-astra", OPENAI, false, EFFORTS],
+      ["gpt-6.1-sol", OPENAI, false, EFFORTS],
+      ["gpt-6-luna", OPENAI, false, EFFORTS],
+      ["gpt-5.6-terra", OPENAI, false, EFFORTS],
+    ]);
+    // With nothing beside the default, Claude's alone.
+    Object.assign(config, { aiDefaultExtra: false });
+    expect(
+      (await call("GET", AI)).body.ai.agentModels.map((m: any) => m.kind),
+    ).toEqual(Array(5).fill(CLAUDE));
+    // Off: nothing to pick.
+    Object.assign(config, { agentEnabled: false });
+    expect((await call("GET", AI)).body.ai.agentModels).toEqual([]);
+  });
+
+  it("offers a Bedrock setting's rows under its ask model's profile only, without efforts", async () => {
+    const saved = await call("PUT", AI, {
+      provider: { bedrock: { region: "us-east-1" } },
+      apiKey: "ABSKsentinelQmVkcm9ja0FQSUtleS0wMTIz",
+      models: Object.fromEntries(
+        ["draft", "ask", "extract", "verify"].map((r) => [
+          r,
+          { name: "global.anthropic.claude-sonnet-5-5", table: {} },
+        ]),
+      ),
+    });
+    expect(saved.status).toBe(200);
+    later(5_000);
+    const models = (await call("GET", AI)).body.ai.agentModels;
+    expect(models.every((m: any) => m.id.startsWith("global."))).toBe(true);
+    expect(models.some((m: any) => m.efforts)).toBe(false);
+    expect(models[0]).toEqual({
+      id: "global.anthropic.claude-sonnet-5-5",
+      label: "global.anthropic.claude-sonnet-5-5",
+      default: true,
+      kind: "FOUNDRY_AI_KIND_BEDROCK",
+    });
+  });
+
+  it("runs on the pick, echoes it, and keeps it on its action's continuation", async () => {
+    const sent = await send("Load Customer contracts", {
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn).toMatchObject({
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    const { events: evs } = await events(sent.body.turn.id);
+    expect(evs[0]).toEqual({
+      type: "started",
+      model: "claude-opus-5-5",
+      attempt: 1,
+    });
+    const thread = await call("GET", `${A}/threads/${sent.body.thread.id}`);
+    expect(thread.body.turns[0]).toMatchObject({
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    const action = thread.body.actions[0];
+    const ran = await call("POST", `${A}/actions/${action.id}:execute`, {
+      payloadHash: action.payloadHash,
+    });
+    expect(ran.body.continuation).toMatchObject({
+      kind: "action_result",
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    const { events: next } = await events(ran.body.continuation.id);
+    // Its first event is the action's result; it runs on the pick.
+    expect(next[0]).toMatchObject({ type: "action_result" });
+    expect(next.find((e) => e.type === "started")).toMatchObject({
+      model: "claude-opus-5-5",
+    });
+    // No pick: the setting's ask model, nothing echoed.
+    const plain = await send("What ontologies do I have?");
+    expect(plain.body.turn.model).toBeUndefined();
+    expect(plain.body.turn.effort).toBeUndefined();
+    expect((await events(plain.body.turn.id)).events[0]).toMatchObject({
+      model: "claude-sonnet-5-5",
+    });
+  });
+
+  it("runs a pick of a model beside the default, and offers none on the workspace's own key", async () => {
+    const sent = await send("What ontologies do I have?", {
+      model: "gpt-6.1-sol",
+      effort: "FOUNDRY_AGENT_EFFORT_MEDIUM",
+    });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn).toMatchObject({
+      model: "gpt-6.1-sol",
+      effort: "FOUNDRY_AGENT_EFFORT_MEDIUM",
+    });
+    expect((await events(sent.body.turn.id)).events[0]).toEqual({
+      type: "started",
+      model: "gpt-6.1-sol",
+      attempt: 1,
+    });
+    // The owner's own Claude key: its own models only, and a GPT pick
+    // refused.
+    const own = await call("PUT", AI, {
+      provider: { anthropic: {} },
+      apiKey: "sk-ant-api03-sentinel-0123456789abcd",
+    });
+    expect(own.status).toBe(200);
+    later(5_000);
+    const models = (await call("GET", AI)).body.ai.agentModels;
+    expect(models.length).toBeGreaterThan(0);
+    expect(
+      models.every((m: any) => m.kind === "FOUNDRY_AI_KIND_ANTHROPIC"),
+    ).toBe(true);
+    const refused = await send("Hi", { model: "gpt-6.1-sol" });
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toContain(
+      "doesn't offer Founder that model and effort",
+    );
+  });
+
+  it("refuses a pick the setting doesn't offer, and another pick under the same token", async () => {
+    const refused = [
+      await send("Hi", { model: "gpt-4o" }),
+      await send("Hi", { effort: "FOUNDRY_AGENT_EFFORT_ULTRA" }),
+      await send("Hi", { model: "m".repeat(129) }),
+    ];
+    expect(refused.map((r) => r.status)).toEqual([400, 400, 400]);
+    expect(refused[0]!.body.message).toContain(
+      "doesn't offer Founder that model and effort",
+    );
+    // An effort alone is the default model's.
+    expect((await send("Hi", { effort: HIGH })).status).toBe(200);
+    // A model that takes no effort refuses one.
+    const ollama = await call("PUT", AI, {
+      provider: {
+        openaiCompatible: {
+          baseUrl: "https://llm.example.com/v1",
+          api: "FOUNDRY_AI_COMPAT_API_RESPONSES",
+        },
+      },
+      models: Object.fromEntries(
+        ["draft", "ask", "extract", "verify"].map((r) => [
+          r,
+          { name: "qwen-big", free: {} },
+        ]),
+      ),
+    });
+    expect(ollama.status).toBe(200);
+    later(5_000);
+    expect((await send("Hi", { model: "qwen-big", effort: HIGH })).status).toBe(
+      400,
+    );
+    expect((await send("Hi", { model: "qwen-big" })).status).toBe(200);
+    const body = { text: "Hi", clientToken: "same", model: "qwen-big" };
+    const first = await call("POST", `${A}/turns`, body);
+    expect((await call("POST", `${A}/turns`, body)).body.turn.id).toBe(
+      first.body.turn.id,
+    );
+    const other = await call("POST", `${A}/turns`, { ...body, model: "" });
+    expect(other.status).toBe(400);
+    expect(other.body.message).toContain("client_token was already used");
+  });
+
+  it("sends an asking turn's answers on the default once its pick is no longer offered", async () => {
+    const asked = await send("Help me set up an ontology", {
+      model: "claude-opus-5-5",
+      effort: HIGH,
+    });
+    expect((await events(asked.body.turn.id)).events.at(-1)).toMatchObject({
+      reason: "asked",
+    });
+    const threadId = asked.body.thread.id;
+    const turn = (await call("GET", `${A}/threads/${threadId}`)).body.turns.at(
+      -1,
+    );
+    // The owner moves the setting to a server of their own meanwhile.
+    const moved = await call("PUT", AI, {
+      provider: {
+        openaiCompatible: {
+          baseUrl: "https://llm.example.com/v1",
+          api: "FOUNDRY_AI_COMPAT_API_RESPONSES",
+        },
+      },
+      models: Object.fromEntries(
+        ["draft", "ask", "extract", "verify"].map((r) => [
+          r,
+          { name: "qwen-big", free: {} },
+        ]),
+      ),
+    });
+    expect(moved.status).toBe(200);
+    later(5_000);
+    const answers = {
+      turnId: turn.id,
+      answers: [
+        { questionId: "q1", options: ["Revenue and renewals"] },
+        { questionId: "q2", text: "Everything" },
+      ],
+    };
+    // The turn's own pick is refused, and would be every time.
+    const stale = await call("POST", `${A}/turns`, {
+      threadId,
+      answers,
+      clientToken: "stale-answers",
+      ...turnPick(turn),
+    });
+    expect(stale.status).toBe(400);
+    // What the card sends: the pick only while the setting still offers it.
+    const choices = founderChoices({
+      runtime: "api",
+      ai: (await call("GET", AI)).body.ai,
+    });
+    expect(choices).toBeDefined();
+    const pick = offeredPick(choices!, turnPick(turn));
+    expect(pick).toEqual({});
+    const sent = await call("POST", `${A}/turns`, {
+      threadId,
+      answers,
+      clientToken: "answers-on-default",
+      ...pick,
+    });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn.kind).toBe("answers");
+    expect(sent.body.turn.model).toBeUndefined();
+  });
+
+  it("fails a turn for good as it starts while the provider refuses its model", async () => {
+    Object.assign(config, { agentModelsRefused: ["claude-opus-5-5"] });
+    const sent = await send("What ontologies do I have?", {
+      model: "claude-opus-5-5",
+    });
+    expect(sent.status).toBe(200);
+    const { page, events: evs } = await events(sent.body.turn.id);
+    expect(page.status).toBe("failed");
+    expect(evs.at(-1)).toEqual({
+      type: "finished",
+      status: "failed",
+      reason: "failed",
+      error:
+        "The workspace's AI setting no longer offers claude-opus-5-5 at the effort picked: pick another model and send again.",
+    });
+    // Another model runs.
+    const other = await send("What ontologies do I have?", {
+      model: "claude-haiku-5-5",
+    });
+    expect((await events(other.body.turn.id)).page.status).toBe("done");
+  });
+});
+
 describe("a local install", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -877,7 +1155,7 @@ describe("where Founder runs", () => {
     const pairing = await at("POST", `${A}/host-pairings`, {});
     expect(pairing.body.code).toMatch(/^hxp_/);
     expect(pairing.body.command).toBe(
-      `npx -y @helixdb/foundry-agent-host@0.1.0 pair ${pairing.body.code}`,
+      `npx -y @helixdb/foundry-agent-host@0.1.1 pair ${pairing.body.code}`,
     );
     Object.assign(local.config, {
       agentHosts: [{ name: "Ada's Mac", runtimes: ["claude_code"] }],
@@ -939,13 +1217,19 @@ describe("where Founder runs", () => {
     const listed = (await at("GET", `${A}/runtime`)).body.runtime;
     expect(listed.online).toEqual(["claude_code", "codex"]);
     expect(listed.hosts[0].accounts).toEqual([
-      { runtime: "claude_code", state: "signed_in", subscription: "max" },
+      {
+        runtime: "claude_code",
+        state: "signed_in",
+        subscription: "max",
+        models: HELPER_MODELS.claude_code,
+      },
       {
         runtime: "codex",
         state: "signed_in",
         subscription: "plus",
         version: "0.169.0",
         outdated: false,
+        models: HELPER_MODELS.codex,
       },
     ]);
     expect(listed.hosts[1].runtimes).toEqual([]);
@@ -1077,7 +1361,12 @@ describe("where Founder runs", () => {
         name: "Ada's Mac",
         runtimes: ["claude_code"],
         accounts: [
-          { runtime: "claude_code", state: "signed_in", subscription: "max" },
+          {
+            runtime: "claude_code",
+            state: "signed_in",
+            subscription: "max",
+            models: HELPER_MODELS.claude_code,
+          },
         ],
         online: true,
       }),
@@ -1134,6 +1423,74 @@ describe("where Founder runs", () => {
       error:
         "Claude Code isn't signed in on the computer running the helper. Run claude, then /login there, then send your message again.",
     });
+  });
+
+  it("checks a helper thread's pick against its online helpers' models, and refuses any while they list none", async () => {
+    const { at, local } = await localInstall();
+    const HIGH = "FOUNDRY_AGENT_EFFORT_HIGH";
+    await at("PATCH", `${A}/runtime`, { runtime: "claude_code" });
+    Object.assign(local.config, {
+      agentHosts: [{ name: "Ada's Mac", runtimes: ["claude_code"] }],
+    });
+    let n = 0;
+    const post = (pick: object) =>
+      at("POST", `${A}/turns`, {
+        text: "What ontologies do I have?",
+        clientToken: `pick-${++n}`,
+        ...pick,
+      });
+    const sent = await post({ model: "sonnet", effort: HIGH });
+    expect(sent.status).toBe(200);
+    expect(sent.body.turn).toMatchObject({ model: "sonnet", effort: HIGH });
+    later(60_000);
+    const page = (
+      await at("GET", `${A}/turns/${sent.body.turn.id}/events?afterSeq=0`)
+    ).body as ListAgentTurnEventsResponse;
+    expect(parseAgentEvent(page.events![0]!.eventJson)).toEqual({
+      type: "started",
+      model: "sonnet",
+      attempt: 1,
+    });
+    // Haiku takes no effort; a model the CLI doesn't list isn't offered.
+    expect((await post({ model: "haiku", effort: HIGH })).status).toBe(400);
+    expect((await post({ model: "claude-opus-5-5" })).status).toBe(400);
+    // Every helper running it must list it, as any may take the turn.
+    Object.assign(local.config, {
+      agentHosts: [
+        { name: "Ada's Mac", runtimes: ["claude_code"] },
+        {
+          name: "Lab",
+          runtimes: ["claude_code"],
+          account: {
+            state: "signed_in",
+            subscription: "max",
+            models: [{ id: "sonnet", label: "Sonnet", default: true }],
+          },
+        },
+      ],
+    });
+    const lab = await post({ model: "sonnet", effort: HIGH });
+    expect(lab.status).toBe(400);
+    expect(lab.body.message).toContain(
+      "the helper on Lab doesn't offer that model at that effort",
+    );
+    expect((await post({ model: "sonnet" })).status).toBe(200);
+    // A helper too old to list its models offers none to pick.
+    Object.assign(local.config, {
+      agentHosts: [
+        {
+          name: "Old Mac",
+          runtimes: ["claude_code"],
+          account: { state: "signed_in", subscription: "max", models: [] },
+        },
+      ],
+    });
+    const none = await post({ model: "sonnet" });
+    expect(none.status).toBe(400);
+    expect(none.body.message).toContain(
+      "the helper on Old Mac lists no models to pick (update it)",
+    );
+    expect((await post({})).status).toBe(200);
   });
 
   it("prepares where new threads run, and a helper's revoke, as cards its owner runs", async () => {
@@ -2250,7 +2607,7 @@ describe("operations", () => {
       kind: "resolve",
       entity_key: "cus_GLOBEX01",
     });
-    expect(ran.said).toMatch(/applies from the next load/);
+    expect(ran.said).toMatch(/The current load applies it now/);
 
     expect(
       (await card("Settle the review about Hooli in Customer contracts")).said,
@@ -2281,6 +2638,80 @@ describe("operations", () => {
       400,
       expect.stringMatching(/^the current load holds no review/),
     ]);
+  });
+
+  it("prepares no approval of a statement whose place another shares, and its reject", async () => {
+    Object.assign(config, { documentHeld: "differs" });
+    await uploaded(
+      "variant.md",
+      "# Hedged deal\n\nGlobex Corporation may have signed.\n",
+    );
+    await loaded("first");
+    const approve = await card(
+      "Settle the review about Globex in Customer contracts",
+    );
+    // The list says no approval is taken of it, and still that a release
+    // decision (its reject) settles it.
+    const listed = approve.events.find(
+      (e) =>
+        e.type === "tool_result" && e.name === "helix_foundry_list_reviews",
+    ) as { output: { reviews: Record<string, unknown>[] } };
+    expect(listed.output.reviews).toContainEqual(
+      expect.objectContaining({
+        reason: "low_confidence",
+        settle: "release",
+        not_approvable: "two_readings",
+      }),
+    );
+    // Founder refuses the approval before a card, as the backend's
+    // describeSettle does.
+    expect(approve.action).toBeUndefined();
+    expect(
+      approve.events.find(
+        (e) =>
+          e.type === "tool_result" &&
+          e.name === "helix_foundry_prepare_operation",
+      ),
+    ).toMatchObject({
+      is_error: true,
+      error: expect.stringMatching(
+        /^this statement can't be approved: another held statement shares its claim and place in the document.*A reject rejects every statement of the claim at that place$/,
+      ),
+    });
+    const reject = await card(
+      "Settle the review about Globex in Customer contracts: reject",
+    );
+    expect(reject.display).toMatchObject({
+      review: { settle: "release", not_approvable: "two_readings" },
+      decision: { kind: "reject" },
+    });
+    expect((await runCard(reject.action)).result).toMatchObject({
+      kind: "reject",
+    });
+  });
+
+  it("lists a conflict as a release only on a link that holds one value", async () => {
+    Object.assign(config, { documentHeld: "conflict" });
+    await uploaded(
+      "variant.md",
+      "# Hedged deal\n\nInitech LLC signed. Globex Corporation may have signed.\n",
+    );
+    await loaded("first");
+    const conflict = async () => {
+      const c = await card(
+        "Settle the review about Globex in Customer contracts",
+      );
+      const listed = c.events.find(
+        (e) =>
+          e.type === "tool_result" && e.name === "helix_foundry_list_reviews",
+      ) as { output: { reviews: Record<string, unknown>[] } };
+      return listed.output.reviews.find((r) => r.reason === "conflict");
+    };
+    // On a link that holds many it is a property that differs from the
+    // fact the graph holds, which no decision settles (the backend's list).
+    expect(await conflict()).toMatchObject({ settle: "none" });
+    Object.assign(config, { oneValuedLinks: ["signed_with"] });
+    expect(await conflict()).toMatchObject({ settle: "release" });
   });
 
   it("says nothing waits for review without a current load", async () => {

@@ -33,6 +33,7 @@ import type { Decidable, RuleId } from "./areas/reviews/advice";
 import type { SectionId } from "./shell/types";
 import type { PaidTier, Tier } from "./areas/workspace/plan";
 import type {
+  SlackConnectFailure,
   SlackInstallFailure,
   SlackLinkFailure,
 } from "./areas/workspace/slack-api";
@@ -45,6 +46,7 @@ import type { SignInError } from "./sign-in";
 import { inAppBrowser, type InApp, type InAppBrowser } from "./in-app-browser";
 import type { ShellWorkspace, WorkspaceRole } from "./ui";
 import type { SignInFailureCode } from "./areas/data/sign-ins";
+import type { ScopesEvent } from "./areas/workspace/partner-apps-model";
 import * as localUsage from "./local-usage";
 import { storedFirstTouch, type FirstTouchProperties } from "./first-touch";
 
@@ -187,6 +189,14 @@ export type AnalyticsEvents = {
   };
   // Sign-in's "See it without an account": the stamp's public demo.
   demo_clicked: undefined;
+  // The sign-in page on a phone (./remind.tsx): a reminder to try Foundry on
+  // a computer set up (again: the address already had them), or why it
+  // wasn't, with the app whose built-in browser asked. Never the address.
+  reminder_requested: { again: boolean; in_app: InApp | "none" };
+  reminder_refused: {
+    reason: "invalid" | "rate_limit" | "error";
+    in_app: InApp | "none";
+  };
   // WorkOS emailed a code before it signs the address in (/login/verify):
   // shown, a code refused or not checked, and a right one.
   email_verification_shown: undefined;
@@ -283,7 +293,8 @@ export type AnalyticsEvents = {
   generation_answered: { with: "answers" | "some_defaults" | "defaults" };
   generation_answer_refused: { reason: Refusal };
   generation_cancelled: undefined;
-  load_started: undefined;
+  // staged: written beside the current load, made current by a person.
+  load_started: { staged: boolean };
   load_ready: { status: "ready" | "partial" };
   load_failed: {
     reason: "budget" | "sources_changed" | "billing_paused" | "error";
@@ -303,6 +314,9 @@ export type AnalyticsEvents = {
   };
   question_refused: { reason: Refusal };
   question_cancelled: undefined;
+  // A person graded an answer 1 (poor) to 5 (excellent), with a note or
+  // not (never its text); a new grade of the same answer replaces it.
+  answer_rated: { rating: number; note: boolean };
   // A suggested question asked with one click once a load is ready (the
   // setup's Explore or ask step, the current load's page, a first draft's
   // generation page once its load is ready, or Founder's new chat while the
@@ -420,6 +434,10 @@ export type AnalyticsEvents = {
   // An ontology's versions, loads and reviews.
   version_made_current: undefined;
   load_made_current: undefined;
+  load_cancelled: undefined;
+  // A staged load made current, or deleted (cancelled while written).
+  load_promoted: undefined;
+  load_discarded: undefined;
   review_settled: { kind: "resolve" | "prop" | "release" | "reject" };
   review_decision_removed: undefined;
   // The review walkthrough (areas/reviews/walkthrough.tsx): a card decided
@@ -463,6 +481,13 @@ export type AnalyticsEvents = {
   slack_linked: undefined;
   slack_link_refused: { reason: SlackLinkFailure };
   slack_disconnected: undefined;
+  // A person's own Slack sign-in for Founder's search (Founder in Slack,
+  // /slack/connected): leaving for Slack, back signed in (to every kind of
+  // conversation, or some) or why not, and signing out.
+  slack_search_connect_started: undefined;
+  slack_search_connected: { conversations: "all" | "some" };
+  slack_search_connect_failed: { reason: SlackConnectFailure };
+  slack_search_disconnected: undefined;
   // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };
@@ -497,7 +522,7 @@ export type AnalyticsEvents = {
   // `sources`) or the install revoked. Never the app's name or id.
   partner_app_consent_shown: undefined;
   partner_app_approved: {
-    scopes: "read" | "ask" | "read_ask";
+    scopes: ScopesEvent;
     sources: "everything" | "chosen";
   };
   partner_app_denied: undefined;
@@ -520,6 +545,10 @@ export type AnalyticsEvents = {
   // Where the app stood in the way: a Pro-only feature (its gate's label,
   // which names the feature, never data), or a page that crashed.
   pro_gate_shown: { feature: string };
+
+  // Settings › Audit log (areas/workspace/audit.tsx): an export downloaded,
+  // by its format. Never its filters.
+  audit_log_exported: { format: "csv" | "jsonl" };
   page_crashed: { cause: "stale_build" | "error" };
 
   // A local install's page views (pageViewed), its path masked: the hosted
@@ -850,7 +879,7 @@ export type Started =
   // The sample's tour's load and first question carry `sample`, with when
   // its database was connected, so their ends also report sample_loaded and
   // sample_answered. A question Founder asked carries `via`.
-  | { job: "load"; sample?: SampleJob }
+  | { job: "load"; sample?: SampleJob; staged?: true }
   | { job: "question"; sample?: SampleJob; via?: "founder" }
   // A message to the Assistant, from the section it was sent in, and where
   // its thread runs. One sent to a busy thread waits `held`: its start is
@@ -997,7 +1026,7 @@ function reportStart(s: Started) {
     case "read":
       return;
     case "load":
-      return trackEvent("load_started");
+      return trackEvent("load_started", { staged: s.staged === true });
     case "question":
       return trackEvent("question_asked", {
         via: s.via === "founder" ? "founder" : "site",
@@ -1114,6 +1143,8 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
                 : "error",
       });
     },
+    // Cancelled while it was written (load_cancelled said so): no end.
+    deleting: null,
   },
   question: {
     answered: (p, q) => {

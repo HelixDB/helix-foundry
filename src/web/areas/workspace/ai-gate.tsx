@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Bot } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { ButtonLink, cx } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -28,8 +28,8 @@ export { isAiNotConfigured };
  */
 export function useAiConfigured(): boolean | undefined {
   const { id } = useWorkspace();
-  const ai = useQuery({ ...aiQuery(id), enabled: LOCAL });
-  if (!LOCAL) return true;
+  const ai = useQuery({ ...aiQuery(id), enabled: SELF_HOSTED });
+  if (!SELF_HOSTED) return true;
   if (ai.data) return inForce(ai.data).source !== "none";
   return ai.isPending ? undefined : true;
 }

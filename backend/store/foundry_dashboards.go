@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -233,7 +234,8 @@ func (s *mysqlDB) DeleteFoundryDashboard(ctx context.Context, workspaceID, id st
 // makes a new one from share's token, as a first publish does, and only with
 // an expiry chosen (a Keep of it is a FoundryDashboardExpired refusal). The
 // expiry is read by the API's clock, as the links are served. It returns the
-// share as stored, without its snapshot.
+// share as stored, without its snapshot, and stages the call's audit event
+// with it.
 //
 // The snapshot was read before this transaction, so under the locks of the
 // ontologies it read (taken first, in id order, as deleting an ontology and
@@ -312,15 +314,21 @@ ON DUPLICATE KEY UPDATE snapshot=VALUES(snapshot), spec_revision=VALUES(spec_rev
 			return err
 		}
 		stored = d.Share
-		return nil
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 	return stored, err
 }
 
 // UnpublishFoundryDashboard deletes the dashboard's public snapshot, and so
-// its link: ErrNotFound when it has none.
+// its link, staging the call's audit event with it: ErrNotFound when it has
+// none.
 func (s *mysqlDB) UnpublishFoundryDashboard(ctx context.Context, workspaceID, id string) error {
-	return execOrNotFound(ctx, s.db, `DELETE FROM foundry_dashboard_shares WHERE dashboard_id=? AND workspace_id=?`, id, workspaceID)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_dashboard_shares WHERE dashboard_id=? AND workspace_id=?`, id, workspaceID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
 }
 
 // GetSharedFoundryDashboard returns the public snapshot whose token has
@@ -433,14 +441,18 @@ func (s *mysqlDB) GetFoundryDashboardSettings(ctx context.Context, workspaceID s
 }
 
 // SetFoundryDashboardSettings records an owner's change of the workspace's
-// public links: on or off, by userID, now.
+// public links: on or off, by userID, now, with the call's audit event.
 func (s *mysqlDB) SetFoundryDashboardSettings(ctx context.Context, workspaceID, userID string, publicLinks bool) error {
 	if workspaceID == "" || userID == "" {
 		return fmt.Errorf("foundry dashboard settings need a workspace and the owner who changes them")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_dashboard_settings (workspace_id, public_links, updated_by_user_id, updated_at)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_dashboard_settings (workspace_id, public_links, updated_by_user_id, updated_at)
 VALUES (?, ?, ?, NOW(6))
 ON DUPLICATE KEY UPDATE public_links=VALUES(public_links), updated_by_user_id=VALUES(updated_by_user_id), updated_at=VALUES(updated_at)`,
-		workspaceID, publicLinks, userID)
-	return err
+			workspaceID, publicLinks, userID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
 }

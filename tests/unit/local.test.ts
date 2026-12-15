@@ -62,6 +62,15 @@ describe("local /papi", () => {
     expect(res.headers.get("x-foundry-session-expires-in")).toBeNull();
   });
 
+  it("accepts its own Host header in any case", async () => {
+    const { res, upstream } = await call("/v1/whoami", {
+      host: "LOCALHOST:3000",
+      listen: "0.0.0.0:3000",
+    });
+    expect(res.status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["another name for this machine", "127.0.0.1:3000"],
     ["a rebound DNS name", "attacker.example:3000"],

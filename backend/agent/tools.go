@@ -1,10 +1,19 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // Tools is every tool the Assistant may offer its model: a closed list,
@@ -61,11 +70,69 @@ var Tools = map[string]bool{
 	toolReport: true,
 	// Asks the person, for a person's turns alone, and ends the turn.
 	toolAskPerson: true,
+	// Searches Slack as the person, registered only for a turn no one else
+	// reads, of someone who connected their Slack account (offeredSlackSearch).
+	toolSlackSearch: true,
+}
+
+// toolGetGeneration takes compact from an outside agent that polls it: the
+// answer then leaves out the generation's goal and API sources and has empty
+// tables, files and sets whatever it drafts from. The Assistant reads a
+// generation's sources from this tool (a gap draft repeats them, the prompt
+// says), and an empty list would read as a draft from none, so it is never
+// offered compact: withoutCompact takes it out of the tool as listed, input
+// and output, and out of every call, the worker's model's and a helper's
+// CLI's alike.
+const (
+	toolGetGeneration = "helix_foundry_get_generation"
+	compactField      = "compact"
+)
+
+// withoutCompact is the receiving middleware of the Assistant's tool server
+// that keeps compact from it (toolGetGeneration).
+func withoutCompact(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil && call.Params.Name == toolGetGeneration {
+			call.Params.Arguments = withoutArg(call.Params.Arguments, compactField)
+		}
+		result, err := next(ctx, method, req)
+		listed, ok := result.(*mcp.ListToolsResult)
+		if err != nil || !ok {
+			return result, err
+		}
+		for i, tool := range listed.Tools {
+			if tool == nil || tool.Name != toolGetGeneration {
+				continue
+			}
+			// A copy: the listed tool is the server's own.
+			shown := *tool
+			if shown.InputSchema, err = schemaWithout(tool.InputSchema, compactField); err != nil {
+				return nil, err
+			}
+			if tool.OutputSchema != nil {
+				if shown.OutputSchema, err = schemaWithout(tool.OutputSchema, compactField); err != nil {
+					return nil, err
+				}
+			}
+			listed.Tools[i] = &shown
+		}
+		return listed, nil
+	}
+}
+
+// schemaWithout is a listed tool's schema without its property field.
+func schemaWithout(schema any, field string) (json.RawMessage, error) {
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return nil, err
+	}
+	return withoutProperty(raw, field), nil
 }
 
 // GranteeTools are the tools a restricted member's turn offers (ReachGrants),
 // within Tools: reads and asks whose every call the API narrows to their
-// grants, and toolAskPerson. Left out: documents (a grantee reads one only by
+// grants, toolAskPerson, and toolSlackSearch, which reads only what the
+// person's own Slack account does. Left out: documents (a grantee reads one only by
 // id), generations, syncs, connectors, the AI setting, the runtime, reviews,
 // a tile's preview, automations, connect, prepare, the report, and the host's
 // projects and databases.
@@ -83,15 +150,17 @@ var GranteeTools = map[string]bool{
 	"helix_foundry_list_dashboards": true,
 	"helix_foundry_get_dashboard":   true,
 	toolAskPerson:                   true,
+	toolSlackSearch:                 true,
 }
 
 // BotTools are the tools a Slack install's bot's turn offers (Reach.bot):
 // GranteeTools, whose every call the API reads as the bot's scope says (the
 // whole workspace, or its source grants), and toolPrepare, which proposes an action for an owner or admin to run
-// (integration.ConfirmByAdmin).
+// (integration.ConfirmByAdmin); never toolSlackSearch, as the bot is no one person.
 var BotTools = func() map[string]bool {
 	tools := maps.Clone(GranteeTools)
 	tools[toolPrepare] = true
+	delete(tools, toolSlackSearch)
 	return tools
 }()
 
@@ -106,9 +175,11 @@ const (
 // confirmed: upload_document (the person's browser holds the file),
 // create_event_source (an API source is set up with its send tokens, in
 // Foundry), answer_generation_questions (the person sends a relayed
-// generation's answers themselves, from the questions in the dock) and
+// generation's answers themselves, from the questions in the dock),
 // pair_assistant_helper (its result is a credential, which
-// would pass through the model's provider). publish_dashboard and
+// would pass through the model's provider) and remove_review_decision (the
+// site removes a decision in one click: Saved decisions, and the review
+// walk's Undo). publish_dashboard and
 // unpublish_dashboard are prepared only where the host offers public links.
 var Operations = map[string]bool{
 	"create_ontology":     true,
@@ -116,6 +187,7 @@ var Operations = map[string]bool{
 	"set_current_version": true,
 	"create_load":         true,
 	"set_current_load":    true,
+	"delete_load":         true,
 	"revise_version":      true,
 	"sync_connector":      true,
 	"add_sample_data":     true,
@@ -160,6 +232,29 @@ func askClientToken(turnID, toolUseID string) string {
 	sum := sha256.Sum256([]byte(turnID + "\x00" + toolUseID))
 	return hex.EncodeToString(sum[:])
 }
+
+// markAsked marks the question an ask of turn's asked as Founder's or, for
+// an automation's turn, the automation's (Store.SetFoundryQuestionOrigin):
+// the API stored the caller the ask reached it as. It runs as soon as the
+// API has stored the question (integration.Service.OnAsked), before the ask
+// waits for its answer, on a context the turn's end doesn't cancel, so a
+// turn cancelled while it waits still leaves its question marked. A mark
+// that fails leaves the question as the API stored it and never fails the
+// turn; a replay of the turn asks with the same token, and marks it again.
+func markAsked(ctx context.Context, db Store, turn *model.FoundryAgentTurn, ontologyID, questionID string) {
+	origin := model.FoundryQuestionOriginFounder
+	if turn.Kind == model.FoundryAgentTurnAutomation {
+		origin = model.FoundryQuestionOriginAutomation
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), markAskedTimeout)
+	defer cancel()
+	if err := db.SetFoundryQuestionOrigin(ctx, turn.WorkspaceID, ontologyID, questionID, origin); err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
+		log.From(ctx).Warn("agent: a question's origin went unmarked", "turn", turn.ID, "err", err)
+	}
+}
+
+// markAskedTimeout bounds markAsked's one UPDATE.
+const markAskedTimeout = 5 * time.Second
 
 // withAskClientToken is input with its client_token forced, for the ask tool.
 func withAskClientToken(input json.RawMessage, turnID, toolUseID string) (json.RawMessage, error) {

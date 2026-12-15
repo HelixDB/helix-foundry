@@ -36,13 +36,21 @@ type foundryTask interface {
 	cancel(ctx context.Context, s *Service, identity *Identity, req *mcp.CallToolRequest) error
 }
 
-type questionTask struct{ workspaceID, ontologyID, questionID string }
+// questionTask's outputs is get_question's include_outputs, which its ID keeps ("o" for "q").
+type questionTask struct {
+	workspaceID, ontologyID, questionID string
+	outputs                             bool
+}
 type generationTask struct{ workspaceID, ontologyID, generationID string }
 type loadTask struct{ workspaceID, ontologyID, loadID string }
 type syncTask struct{ workspaceID, connectorID, syncID string }
 
 func (t questionTask) ID() string {
-	return "q." + t.workspaceID + "." + t.ontologyID + "." + t.questionID
+	kind := "q."
+	if t.outputs {
+		kind = "o."
+	}
+	return kind + t.workspaceID + "." + t.ontologyID + "." + t.questionID
 }
 func (t generationTask) ID() string {
 	return "g." + t.workspaceID + "." + t.ontologyID + "." + t.generationID
@@ -56,7 +64,7 @@ func (loadTask) pollInterval() time.Duration       { return 10 * time.Second }
 func (syncTask) pollInterval() time.Duration       { return 5 * time.Second }
 
 func (t questionTask) get(ctx context.Context, s *Service, identity *Identity, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	input := GetFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID}
+	input := GetFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID, IncludeOutputs: t.outputs}
 	return taskToolResult(callFoundryTool(ctx, s, identity, toolFoundryGetQuestion, req, input, s.GetFoundryQuestion))
 }
 
@@ -76,7 +84,7 @@ func (t syncTask) get(ctx context.Context, s *Service, identity *Identity, req *
 }
 
 func (t questionTask) cancel(ctx context.Context, s *Service, identity *Identity, req *mcp.CallToolRequest) error {
-	input := GetFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID}
+	input := CancelFoundryQuestionInput{OntologyInput: OntologyInput{WorkspaceID: t.workspaceID, OntologyID: t.ontologyID}, QuestionID: t.questionID}
 	_, _, err := callFoundryTool(ctx, s, identity, toolFoundryCancelQuestion, req, input, s.CancelFoundryQuestion)
 	return err
 }
@@ -99,8 +107,8 @@ func parseTaskID(id string) (foundryTask, bool) {
 	}
 	a, b, c := parts[1], parts[2], parts[3]
 	switch parts[0] {
-	case "q":
-		return questionTask{a, b, c}, true
+	case "q", "o":
+		return questionTask{a, b, c, parts[0] == "o"}, true
 	case "g":
 		return generationTask{a, b, c}, true
 	case "l":
@@ -128,15 +136,15 @@ func offerOf(ctx context.Context) *taskOffer {
 	return offer
 }
 
-// waitOrTask is waitWhile, except that a call whose client takes tasks doesn't wait: while live
+// waitOrTask is waitWhile (for duration), except that a call whose client takes tasks doesn't wait: while live
 // holds of current, it hands task to the call's offer and returns current as it is.
 func waitOrTask[T interface{ GetCreatedAt() *timestamppb.Timestamp }](
-	ctx context.Context, s *Service, started time.Time, current T, live func(T) bool, get func(context.Context) (T, error),
+	ctx context.Context, s *Service, started time.Time, bound time.Duration, current T, live func(T) bool, get func(context.Context) (T, error),
 	task foundryTask, message func(T) string,
 ) (T, error) {
 	offer := offerOf(ctx)
 	if offer == nil || len(task.ID()) > maxTaskID {
-		return waitWhile(ctx, s, started, current, live, get)
+		return waitWhile(ctx, s, started, bound, current, live, get, message)
 	}
 	offer.createdAt = current.GetCreatedAt().AsTime()
 	if live(current) {

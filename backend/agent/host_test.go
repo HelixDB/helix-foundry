@@ -19,6 +19,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/config"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -368,10 +369,12 @@ func TestAHelpersCLICallsTheAssistantsToolsAsThePerson(t *testing.T) {
 		assert.True(t, Tools[tool.Name], tool.Name)
 	}
 	assert.Contains(t, names, toolPrepare)
-	for _, name := range []string{"helix_foundry_execute_operation", "helix_foundry_send_pieces", "helix_list_workspaces"} {
+	// Nor Slack's search: a CLI keeps tool results on the machine.
+	for _, name := range []string{"helix_foundry_execute_operation", "helix_foundry_send_pieces", "helix_list_workspaces", toolSlackSearch} {
 		assert.NotContains(t, names, name)
 	}
 	assert.Equal(t, []actorRef{{user, ws}}, actorsOf(h), "the tools act as the turn's person, in its workspace")
+	assert.Equal(t, ports.ViaFounder, h.host.actors[0].Via, "through Founder, for the audit log")
 
 	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "helix_foundry_list_ontologies", Arguments: map[string]any{"workspace_id": ws}})
 	require.NoError(t, err)
@@ -404,6 +407,8 @@ func TestAHelpersCLICallsTheAssistantsToolsAsThePerson(t *testing.T) {
 	assert.Empty(t, h.backend.asked[0].GetWorkflowRunId(), "a person's turn records under no workflow run")
 	assert.Equal(t, h.backend.asked[0].GetClientToken(), h.backend.asked[1].GetClientToken())
 	assert.NotEqual(t, "a", h.backend.asked[0].GetClientToken())
+	assert.Equal(t, map[string]model.FoundryQuestionOrigin{ws + "/" + ontology + "/" + h.backend.question.GetId(): model.FoundryQuestionOriginFounder},
+		db.origins, "the question a helper's turn asked is marked as Founder's")
 	assert.Equal(t, 4, calls)
 	assert.Equal(t, 2, asks)
 
@@ -423,6 +428,30 @@ func actorsOf(h *harness) []actorRef {
 		out = append(out, actorRef{a.UserID, a.WorkspaceID})
 	}
 	return out
+}
+
+// A helper's question waits as ForAgent has it, until its turn's wall time, inside the CLI's own
+// tool timeout (Codex's is 300 s), and answers with the question's ID.
+func TestAHelpersQuestionWaitsUntilTheTurnsWallTime(t *testing.T) {
+	hosts, _, h := newHosts(t)
+	h.backend.question.Status = "running"
+	agent := *h.host.service
+	agent.QuestionWait = 0
+	h.host.service = agent.ForAgent()
+	turn := message("Who renewed?")
+	started := time.Now().Add(-time.Duration(hosts.Cfg.MaxWallSecs)*time.Second + 3*time.Second)
+	turn.StartedAt = &started
+	client := connectHost(t, hosts, turn, func(context.Context, bool) error { return nil })
+	began := time.Now()
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: toolAsk, Arguments: map[string]any{
+		"workspace_id": ws, "ontology_id": ontology, "question": "Who renewed?"}})
+	took := time.Since(began)
+	require.NoError(t, err)
+	require.False(t, result.IsError, result.Content)
+	assert.Equal(t, "running", result.StructuredContent.(map[string]any)["status"])
+	assert.Equal(t, "q1", result.StructuredContent.(map[string]any)["id"])
+	assert.Greater(t, took, 500*time.Millisecond, "it waited")
+	assert.Less(t, took, 3*time.Second, "and ended before the turn's wall time")
 }
 
 func TestAHelpersCallsAreCounted(t *testing.T) {
@@ -606,4 +635,105 @@ func TestAPairCommandNamesAMovedPort(t *testing.T) {
 	assert.Equal(t, "npx -y "+HelperPackage+" pair hxp_x", PairCommand("hxp_x", ""))
 	assert.Equal(t, "npx -y "+HelperPackage+" pair hxp_x", PairCommand("hxp_x", DefaultHelperFoundry))
 	assert.Equal(t, "npx -y "+HelperPackage+" pair hxp_x --foundry http://127.0.0.1:8090", PairCommand("hxp_x", "http://127.0.0.1:8090"))
+}
+
+// sonnetHigh and opusDefault are models a Claude Code account lists: Sonnet
+// at low or high, and its default, at any effort.
+var (
+	sonnetHigh  = HostModel{ID: "claude-sonnet-5", Label: "Sonnet 5", Efforts: []model.FoundryAgentEffort{model.FoundryAgentEffortLow, model.FoundryAgentEffortHigh}}
+	opusDefault = HostModel{ID: "default", Label: "Default (recommended)", Default: true,
+		Efforts: []model.FoundryAgentEffort{model.FoundryAgentEffortLow, model.FoundryAgentEffortMedium, model.FoundryAgentEffortHigh}}
+)
+
+func TestAHelpersModelsAreChecked(t *testing.T) {
+	claude := []model.FoundryAgentRuntime{model.FoundryAgentRuntimeClaudeCode}
+	listing := func(models ...HostModel) error {
+		return ValidHostAccounts([]HostAccount{{Runtime: model.FoundryAgentRuntimeClaudeCode, State: AccountSignedIn, Models: models}}, claude)
+	}
+	require.NoError(t, listing())
+	require.NoError(t, listing(opusDefault, sonnetHigh, HostModel{ID: "haiku", Label: "Haiku"}))
+	many := make([]HostModel, maxHostModels)
+	for i := range many {
+		many[i] = HostModel{ID: "m" + strings.Repeat("x", i)}
+	}
+	require.NoError(t, listing(many...))
+	assert.Error(t, listing(append(many, HostModel{ID: "one-more"})...), "at most maxHostModels")
+
+	effort := func(e ...model.FoundryAgentEffort) HostModel { return HostModel{ID: "m", Efforts: e} }
+	for name, bad := range map[string][]HostModel{
+		"no id":             {{Label: "Nameless"}},
+		"a long id":         {{ID: strings.Repeat("x", maxHostModelBytes+1)}},
+		"a bidi id":         {{ID: "opus‮"}},
+		"an id twice":       {sonnetHigh, sonnetHigh},
+		"a long label":      {{ID: "m", Label: strings.Repeat("x", maxHostModelLabelBytes+1)}},
+		"a control label":   {{ID: "m", Label: "Opus\n"}},
+		"efforts high, low": {effort(model.FoundryAgentEffortHigh, model.FoundryAgentEffortLow)},
+		"an effort twice":   {effort(model.FoundryAgentEffortLow, model.FoundryAgentEffortLow)},
+		"no pick an effort": {effort(model.FoundryAgentEffortDefault)},
+		"an unknown effort": {effort(model.FoundryAgentEffortHigh + 1)},
+		"two defaults":      {opusDefault, {ID: "other", Default: true}},
+	} {
+		assert.Error(t, listing(bad...), name)
+	}
+	assert.NoError(t, listing(HostModel{ID: "m", Label: strings.Repeat("x", maxHostModelLabelBytes)}))
+	assert.Error(t, ValidHostAccounts([]HostAccount{{Runtime: model.FoundryAgentRuntimeClaudeCode, State: AccountSignedOut, Models: []HostModel{sonnetHigh}}}, claude),
+		"a signed-out CLI lists no models")
+}
+
+// An account's models are JSON as the helper sends them and the accounts
+// column keeps them: efforts by name, read strictly.
+func TestAHelpersModelsRoundTripAsJSON(t *testing.T) {
+	account := HostAccount{Runtime: model.FoundryAgentRuntimeClaudeCode, State: AccountSignedIn, Subscription: "max",
+		Models: []HostModel{opusDefault, sonnetHigh, {ID: "haiku", Label: "Haiku"}}}
+	b, err := json.Marshal(account)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"runtime":"claude_code","state":"signed_in","subscription":"max","models":[
+		{"id":"default","label":"Default (recommended)","efforts":["low","medium","high"],"default":true},
+		{"id":"claude-sonnet-5","label":"Sonnet 5","efforts":["low","high"]},
+		{"id":"haiku","label":"Haiku","efforts":[]}]}`, string(b))
+	var back HostAccount
+	require.NoError(t, json.Unmarshal(b, &back))
+	assert.Equal(t, account, back)
+
+	// A helper before 0.1.1 lists none: the field is left out.
+	b, err = json.Marshal(HostAccount{Runtime: model.FoundryAgentRuntimeCodex, State: AccountSignedIn})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"runtime":"codex","state":"signed_in"}`, string(b))
+
+	for _, bad := range []string{
+		`{"id":"m","label":"","efforts":["xhigh"]}`,
+		`{"id":"m","label":"","efforts":[""]}`,
+		`{"id":"m","label":"","efforts":[],"hidden":true}`,
+		`{"id":7}`,
+	} {
+		var m HostModel
+		assert.Error(t, json.Unmarshal([]byte(bad), &m), bad)
+	}
+	var m HostModel
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"m","label":"M","efforts":["medium"]}`), &m))
+	assert.Equal(t, HostModel{ID: "m", Label: "M", Efforts: []model.FoundryAgentEffort{model.FoundryAgentEffortMedium}}, m)
+}
+
+func TestAnAccountOffersTheModelsItLists(t *testing.T) {
+	account := HostAccount{Runtime: model.FoundryAgentRuntimeClaudeCode, State: AccountSignedIn, Models: []HostModel{opusDefault, sonnetHigh, {ID: "haiku"}}}
+	for _, c := range []struct {
+		model  string
+		effort model.FoundryAgentEffort
+		offers bool
+	}{
+		{"claude-sonnet-5", model.FoundryAgentEffortDefault, true},
+		{"claude-sonnet-5", model.FoundryAgentEffortHigh, true},
+		{"claude-sonnet-5", model.FoundryAgentEffortMedium, false},
+		{"haiku", model.FoundryAgentEffortDefault, true},
+		{"haiku", model.FoundryAgentEffortLow, false},
+		{"claude-opus-9", model.FoundryAgentEffortDefault, false},
+		// No model: the default one, at an effort it takes.
+		{"", model.FoundryAgentEffortMedium, true},
+		{"default", model.FoundryAgentEffortHigh, true},
+	} {
+		assert.Equal(t, c.offers, account.Offers(c.model, c.effort), "%q at %s", c.model, c.effort)
+	}
+	noDefault := HostAccount{Models: []HostModel{sonnetHigh}}
+	assert.False(t, noDefault.Offers("", model.FoundryAgentEffortLow), "no default model to run the effort on")
+	assert.False(t, HostAccount{}.Offers("claude-sonnet-5", model.FoundryAgentEffortDefault), "an account that lists none offers no pick")
 }

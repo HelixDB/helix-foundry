@@ -222,7 +222,7 @@ test("makes an older load current, and deletes one that isn't", async ({
   ).toBeVisible();
   await expect(
     page.getByText(
-      "Foundry keeps the last 5: the current one and the newest others",
+      "Foundry keeps 5: the current one, one to switch back to and the newest others",
     ),
   ).toBeVisible();
   await expect(loadRow(page, second)).toContainText("Current");
@@ -272,6 +272,74 @@ test("makes an older load current, and deletes one that isn't", async ({
   await expect(loadsGrid(page).getByRole("row")).toHaveCount(2);
   await page.goto(`${X}?load=${second}`);
   await expect(page.getByText("This load was deleted")).toBeVisible();
+});
+
+test("cancels a load being written; the current load keeps serving", async ({
+  page,
+}) => {
+  await mock.configure({ loadStepMs: 100 });
+  await signIn(page);
+  await makeContractsCurrent(page);
+  const first = await loadVersion3(page);
+  // A slow second load, still being written.
+  await mock.configure({ loadStepMs: 5_000 });
+  await page.goto(`${O}#loads`);
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Load data" })
+    .first()
+    .click();
+  await page
+    .getByRole("dialog", { name: "Load version 3 into contracts?" })
+    .getByRole("button", { name: "Load" })
+    .click();
+  await expect(page).toHaveURL(/\/loads\/load_/);
+  const second = new URL(page.url()).pathname.split("/").pop()!;
+
+  // The overview's live-load callout offers it, behind a confirmation.
+  await page.goto(O);
+  const callout = page
+    .getByRole("status")
+    .filter({ hasText: /A load is queued|Loading the database/ });
+  await callout.getByRole("button", { name: "Cancel load" }).click();
+  let confirm = page.getByRole("dialog", { name: /^Cancel v3 from / });
+  await expect(confirm).toContainText(
+    "deletes the partial data it wrote from the database",
+  );
+  await expect(confirm).toContainText("The current load keeps serving reads.");
+  await page.screenshot({
+    path: "test-results/cancel-load/callout-dialog.png",
+    animations: "disabled",
+  });
+  await confirm.getByRole("button", { name: "Keep loading" }).click();
+  await expect(confirm).toHaveCount(0);
+
+  // The Loads page's row menu offers it too; the current row has no menu.
+  await page.goto(`${O}#loads`);
+  await expect(
+    loadRow(page, first).getByRole("button", { name: "More actions for v3" }),
+  ).toHaveCount(0);
+  await loadRow(page, second)
+    .getByRole("button", { name: "More actions for v3" })
+    .click();
+  await page.screenshot({
+    path: "test-results/cancel-load/row-menu.png",
+    animations: "disabled",
+  });
+  await page.getByRole("menuitem", { name: "Cancel load" }).click();
+  confirm = page.getByRole("dialog", { name: /^Cancel v3 from / });
+  await expect(confirm).toBeVisible();
+  // The delete that follows runs quickly.
+  await mock.configure({ loadStepMs: 100 });
+  const sent = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith(`/loads/${second}:cancel`),
+  );
+  await confirm.getByRole("button", { name: "Cancel load" }).click();
+  await sent;
+  await expect(page.getByText("Cancelled v3")).toBeVisible();
+  await expect(loadRow(page, second)).toHaveCount(0, { timeout: 20_000 });
+  await expect(loadRow(page, first)).toContainText("Current");
+  await expect(loadsGrid(page).getByRole("row")).toHaveCount(2);
 });
 
 test("opens a load on a connected first view, and shows more", async ({

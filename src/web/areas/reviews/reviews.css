@@ -55,6 +55,15 @@
 .rq-summary p {
   margin: 0;
 }
+/* A staged load's cards: read only until it is made current. */
+.rq-staged {
+  justify-items: start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
+}
 .rq-list {
   display: grid;
   gap: 12px;

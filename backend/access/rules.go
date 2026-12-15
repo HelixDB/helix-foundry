@@ -21,13 +21,30 @@ const (
 	// handler narrows the runs it answers to those the grantee started,
 	// unless it holds all of the ontology's current load.
 	Workflows
+	// Sources admits a service credential's grantee calling for its own
+	// workspace on the API sources (connectors of kind events) its grants
+	// cover: it lists them and sends pieces to them. Its front end must say
+	// it lets the grantee write to them (ports.Actor.SendsToSources: a
+	// partner app's install whose token holds foundry.write); any other
+	// grantee, a restricted member's or a read-only key's, is refused.
+	Sources
+	// Syncs admits a service credential's grantee calling for its own
+	// workspace while its Syncs permission is on, on a connector its grants
+	// hold in full (Grants.CoversConnector): it starts a sync of it and reads
+	// that connector's syncs. Any other connector, or a sync of one, is
+	// NotFound; a member, restricted or not, and a credential with the
+	// permission off are refused.
+	Syncs
 )
 
 // rules names every method of FoundryService and FoundryEventsService, so a
 // method added without a rule fails the package's tests. A grantee only
 // reads, asks and cancels its own questions, talks to Founder in its own
-// threads, starts and finishes its own workflow runs, and links and unlinks
-// its own Slack account: it changes nothing else.
+// threads, starts and finishes its own workflow runs, rates the answers to
+// its own questions, links and unlinks its own Slack account, as a partner
+// app's install, sends pieces to the API sources it was given, and, as a key
+// with the Syncs permission, syncs the connectors it holds in full: it
+// changes nothing else.
 var rules = map[string]Rule{
 	// Founder: a grantee talks to Founder in its own threads, from its
 	// restriction on; Founder only reads and asks for it (the turn's Reach),
@@ -82,6 +99,7 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryLoads_FullMethodName:          Ontology,
 	foundryv1.FoundryService_SetCurrentFoundryLoad_FullMethodName:     Deny,
 	foundryv1.FoundryService_DeleteFoundryLoad_FullMethodName:         Deny,
+	foundryv1.FoundryService_CancelFoundryLoad_FullMethodName:         Deny,
 	foundryv1.FoundryService_StopFoundryLoadEnrichment_FullMethodName: Deny,
 
 	// Company research for a new ontology's goal: owners and admins set
@@ -119,6 +137,8 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryQuestions_FullMethodName:      Ontology,
 	foundryv1.FoundryService_ListFoundryQuestionEvents_FullMethodName: Ontology,
 	foundryv1.FoundryService_CancelFoundryQuestion_FullMethodName:     Ontology,
+	// A grantee rates the answers to its own questions.
+	foundryv1.FoundryService_RateFoundryQuestion_FullMethodName: Ontology,
 
 	// Review decisions.
 	foundryv1.FoundryService_ListFoundryReviewDecisions_FullMethodName:  Deny,
@@ -162,15 +182,20 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_PutFoundryDataLayout_FullMethodName:                  Deny,
 
 	// Connectors, their syncs and sign-ins, and event sources.
-	foundryv1.FoundryService_ListConnectorKinds_FullMethodName:                    Deny,
-	foundryv1.FoundryService_ListConnectors_FullMethodName:                        Deny,
+	foundryv1.FoundryService_ListConnectorKinds_FullMethodName: Deny,
+	// A partner app's install lists the API sources it was given and sends
+	// to them (Sources); a key with the Syncs permission syncs a connector
+	// it holds in full and reads that sync (Syncs), never the list of its
+	// syncs, which says who asked for each. Nothing else of a connector is a
+	// grantee's.
+	foundryv1.FoundryService_ListConnectors_FullMethodName:                        Sources,
 	foundryv1.FoundryService_GetConnector_FullMethodName:                          Deny,
 	foundryv1.FoundryService_TestConnector_FullMethodName:                         Deny,
 	foundryv1.FoundryService_CreateConnector_FullMethodName:                       Deny,
 	foundryv1.FoundryService_UpdateConnector_FullMethodName:                       Deny,
 	foundryv1.FoundryService_DeleteConnector_FullMethodName:                       Deny,
-	foundryv1.FoundryService_SyncConnector_FullMethodName:                         Deny,
-	foundryv1.FoundryService_GetConnectorSync_FullMethodName:                      Deny,
+	foundryv1.FoundryService_SyncConnector_FullMethodName:                         Syncs,
+	foundryv1.FoundryService_GetConnectorSync_FullMethodName:                      Syncs,
 	foundryv1.FoundryService_ListConnectorSyncs_FullMethodName:                    Deny,
 	foundryv1.FoundryService_StartConnectorSignIn_FullMethodName:                  Deny,
 	foundryv1.FoundryService_GetConnectorSignIn_FullMethodName:                    Deny,
@@ -181,7 +206,7 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryEventSourceTokens_FullMethodName:          Deny,
 	foundryv1.FoundryService_ListFoundryEventBatches_FullMethodName:               Deny,
 	foundryv1.FoundryService_ListFoundryEventPieces_FullMethodName:                Deny,
-	foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName:               Deny,
+	foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName:               Sources,
 	foundryv1.FoundryEventsService_ValidateFoundryEventSourceToken_FullMethodName: Deny,
 	foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName:              Deny,
 
@@ -206,6 +231,11 @@ var rules = map[string]Rule{
 	foundryv1.FoundryEventsService_GetSharedFoundryDashboard_FullMethodName:   Deny,
 	foundryv1.FoundryService_GetFoundryDashboardSettings_FullMethodName:       Deny,
 	foundryv1.FoundryService_UpdateFoundryDashboardSettings_FullMethodName:    Deny,
+
+	// How the workspace's answers read: a grantee's answers and answer cards
+	// follow it too, so it reads it; owners and admins change it.
+	foundryv1.FoundryService_GetFoundryAnswerSettings_FullMethodName:    Workspace,
+	foundryv1.FoundryService_UpdateFoundryAnswerSettings_FullMethodName: Deny,
 	// Automations are people's, run as their owners: a grantee has none.
 	foundryv1.FoundryService_ListFoundryAutomations_FullMethodName:           Deny,
 	foundryv1.FoundryService_GetFoundryAutomation_FullMethodName:             Deny,
@@ -234,11 +264,15 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_CancelFoundryPro_FullMethodName:         Deny,
 	foundryv1.FoundryService_ResumeFoundryPro_FullMethodName:         Deny,
 	foundryv1.FoundryService_GetFoundryUsage_FullMethodName:          Deny,
+	// The audit log: owners and admins read and export it.
+	foundryv1.FoundryService_ListFoundryAuditEvents_FullMethodName:   Deny,
+	foundryv1.FoundryService_ExportFoundryAuditEvents_FullMethodName: Deny,
 
 	// Helix Foundry for Slack: owners and admins add, disconnect, set the
 	// bot's mode and list; a grantee sees the install and links, and
 	// unlinks, its own Slack account, whose turns are then its own narrowed
-	// Founder turns. Slack's requests are the door's.
+	// Founder turns, and signs it in for Founder's search. Slack's requests
+	// are the door's.
 	foundryv1.FoundryService_GetFoundrySlack_FullMethodName:                  Workspace,
 	foundryv1.FoundryService_StartFoundrySlackInstall_FullMethodName:         Deny,
 	foundryv1.FoundryService_FinishFoundrySlackInstall_FullMethodName:        Deny,
@@ -248,6 +282,10 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_PreviewFoundrySlackLink_FullMethodName:          Workspace,
 	foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName:           Workspace,
 	foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName:           Workspace,
+	foundryv1.FoundryService_GetFoundrySlackUserSearch_FullMethodName:        Workspace,
+	foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName:      Workspace,
+	foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName:     Workspace,
+	foundryv1.FoundryService_DeleteFoundrySlackUserSearch_FullMethodName:     Workspace,
 	foundryv1.FoundryEventsService_ReceiveSlackRequest_FullMethodName:        Deny,
 	foundryv1.FoundryEventsService_RecordFoundrySlackFeedGaps_FullMethodName: Deny,
 	// The relay is the owner's and Helix's owners' and admins'; its calls

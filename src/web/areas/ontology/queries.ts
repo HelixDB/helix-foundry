@@ -1,4 +1,5 @@
 import type {
+  CancelLoadResponse,
   AnswerOntologyGenerationRequest,
   AskQuestionRequest,
   ReviseOntologyVersionRequest,
@@ -21,6 +22,7 @@ import type {
   OntologyResponse,
   OntologyVersionResponse,
   QuestionResponse,
+  RateQuestionRequest,
   ResearchCompanyResponse,
   SetCurrentOntologyVersionRequest,
   StopLoadEnrichmentResponse,
@@ -67,9 +69,15 @@ export const isWaiting = (g?: OntologyGeneration | null) =>
 export const isUnderWay = (g?: OntologyGeneration | null) =>
   isLive(g) || isWaiting(g);
 
-/** A queued generation that has run before: an attempt failed and Helix retries it. */
+/**
+ * A queued generation that has run before: an attempt ended and Helix
+ * retries it. One that failed is counted (`attempts`), as is one Helix's own
+ * restart stopped once its turn began; one it stopped before its turn began
+ * is given back uncounted, so only its `error` says so.
+ */
 export const isRetrying = (g?: OntologyGeneration | null) =>
-  g?.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" && (g.attempts || 0) > 0;
+  g?.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&
+  ((g.attempts || 0) > 0 || !!g.error);
 
 /** A job that is queued or running. */
 export const isLiveJob = (j?: GraphJob | null) =>
@@ -362,21 +370,42 @@ export const createLoad = async (
       throw e;
     },
   );
-  jobStarted({ job: "load", sample }, r.load.id);
+  jobStarted(
+    { job: "load", sample, ...(body.staged ? { staged: true as const } : {}) },
+    r.load.id,
+  );
   watchJob(ws, { kind: "load", ontologyId: o, id: r.load.id });
   return r;
 };
 
 /**
  * Makes a ready or partial load the one reads go to; the documents it hasn't
- * read are read into it.
+ * read are read into it. A staged load (`staged`) becomes a person's load.
  */
-export const setCurrentLoad = async (ws: string, o: string, id: string) => {
+export const setCurrentLoad = async (
+  ws: string,
+  o: string,
+  id: string,
+  staged = false,
+) => {
   const r = await api<LoadResponse>(
     `${at(ws, o)}/loads/${enc(id)}:set-current`,
     {},
   );
-  trackEvent("load_made_current");
+  trackEvent(staged ? "load_promoted" : "load_made_current");
+  return r;
+};
+
+/**
+ * Cancels a load being written (owners and admins): its job stops and what
+ * it wrote is deleted in the background; the current load keeps serving.
+ */
+export const cancelLoad = async (ws: string, o: string, id: string) => {
+  const r = await api<CancelLoadResponse>(
+    `${at(ws, o)}/loads/${enc(id)}:cancel`,
+    {},
+  );
+  trackEvent(r.load.origin === "staged" ? "load_discarded" : "load_cancelled");
   return r;
 };
 
@@ -395,8 +424,15 @@ export const stopLoadEnrichment = (ws: string, o: string, id: string) =>
  * Deletes a load that is neither current nor being written, with the edges
  * anyone added to its nodes; a delete_failed one is tried again.
  */
-export const deleteLoad = (ws: string, o: string, id: string) =>
-  api<LoadResponse>(`${at(ws, o)}/loads/${enc(id)}`, undefined, "DELETE");
+export const deleteLoad = async (ws: string, o: string, id: string) => {
+  const r = await api<LoadResponse>(
+    `${at(ws, o)}/loads/${enc(id)}`,
+    undefined,
+    "DELETE",
+  );
+  if (r.load.origin === "staged") trackEvent("load_discarded");
+  return r;
+};
 
 /** Poll the response with ontologyQueries.generation, as for agent drafts. */
 export const reviseOntologyVersion = async (
@@ -507,5 +543,28 @@ export const cancelQuestion = async (ws: string, o: string, id: string) => {
     {},
   );
   trackEvent("question_cancelled");
+  return r;
+};
+
+/**
+ * Sets the caller's grade of an answered (or cannot_answer) question,
+ * replacing the one they gave before; the question comes back with it as
+ * `myRating`. The analytics event says the grade and whether a note came
+ * with it, never the note.
+ */
+export const rateQuestion = async (
+  ws: string,
+  o: string,
+  id: string,
+  body: RateQuestionRequest,
+) => {
+  const r = await api<QuestionResponse>(
+    `${questions(ws, o)}/${enc(id)}:rate`,
+    body,
+  );
+  trackEvent("answer_rated", {
+    rating: body.rating,
+    note: !!body.note?.trim(),
+  });
   return r;
 };

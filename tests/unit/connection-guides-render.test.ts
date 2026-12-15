@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import type * as wfe from "@/shared/wfe";
 import type { ConnectionForm, CredentialKind } from "@/web/areas/data/model";
@@ -9,6 +9,20 @@ import type { ConnectionForm, CredentialKind } from "@/web/areas/data/model";
 // ID), and each guide's copy says what the vendor and Helix need today.
 
 afterEach(() => vi.unstubAllEnvs());
+// The first import of the guides transforms their whole module graph, which
+// takes seconds while the full suite runs. Done once here, outside any case's
+// timeout, each case's fresh load (`vi.resetModules()`) runs it warm.
+beforeAll(
+  () =>
+    Promise.all([
+      import("react-dom/server"),
+      import("@/web/areas/data/connection-guides"),
+      import("@/web/areas/data/gateway-source"),
+      import("@/web/areas/data/connection-s3"),
+      import("@/web/areas/data/connection-redshift"),
+    ]),
+  60_000,
+);
 
 // The form of a kind: its own variant, or the database form it shares.
 type FormOf<K extends CredentialKind> = ConnectionForm extends infer F
@@ -248,6 +262,134 @@ describe("SaaS guides", () => {
       "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys",
     );
     expect(text(markup)).toContain("no longer creates private apps");
+  });
+
+  it("Convex says Convex Cloud needs its Pro plan, and links the docs and a read-only deploy key", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("convex"));
+    expect(hrefs(markup)).toEqual([
+      "https://docs.convex.dev/production/integrations/streaming-import-export",
+      "https://docs.convex.dev/deployment-api/data-sync",
+      "https://www.convex.dev/plans",
+      "https://dashboard.convex.dev/deployment/settings",
+      "https://docs.convex.dev/cli/deploy-key-types",
+    ]);
+    expect(text(markup)).toContain("Pro plan only");
+    expect(text(markup)).toContain("deployment:data:view");
+    expect(text(markup)).toContain(".convex.site");
+  });
+
+  it("Shopify makes a Dev Dashboard app with every scope a sync reads, and protected customer data", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("shopify"));
+    expect(hrefs(markup)).toEqual([
+      "https://dev.shopify.com/dashboard",
+      "https://shopify.dev/docs/apps/build/dev-dashboard/get-api-access-tokens",
+      "https://shopify.dev/docs/apps/launch/protected-customer-data",
+    ]);
+    const out = text(markup);
+    for (const scope of [
+      "read_orders",
+      "read_all_orders",
+      "read_returns",
+      "read_customers",
+      "read_products",
+      "read_inventory",
+      "read_locations",
+      "read_discounts",
+      "read_shopify_payments_accounts",
+      "read_shopify_payments_payouts",
+      "read_shopify_payments_disputes",
+      "read_shopify_payments_bank_accounts",
+    ])
+      expect(out).toContain(scope);
+    expect(out).toContain("Create app → Start from Dev Dashboard");
+    expect(out).toContain("Enable bulk queries");
+    expect(out).toContain(
+      "Settings → Access requests → Protected customer data",
+    );
+    // read_all_orders is requested, not added on the version, and its
+    // absence reads the last 60 days, keeping older orders read before.
+    expect(out).toContain("last 60 days of orders");
+    expect(out).toContain("Read all orders");
+    expect(out).toContain("Distribution → Custom distribution");
+    // The row cap names the local setting, not a number that changes.
+    expect(out).toContain("foundry.sync.max_rows_per_table");
+    expect(out).not.toContain("10,000,000");
+    expect(out).toContain("ShopifyQL");
+  });
+
+  it("Klaviyo asks for a Read-Only private key and says what limits the history and reports", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("klaviyo"));
+    expect(hrefs(markup)).toEqual([
+      "https://help.klaviyo.com/hc/en-us/articles/7423954176283",
+    ]);
+    for (const words of [
+      "Settings → API keys",
+      "Create Private API Key",
+      "Read-Only Key",
+      "accounts:read",
+      "events:read",
+      "2023-06-01",
+      "225",
+    ])
+      expect(text(markup)).toContain(words);
+  });
+
+  it("Meta Ads makes a system user's ads_read token that never expires, and says what Meta serves", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("meta_ads"));
+    expect(hrefs(markup)).toEqual([
+      "https://developers.facebook.com/docs/marketing-api/system-users/overview",
+      "https://business.facebook.com/settings/system-users",
+    ]);
+    for (const words of [
+      "Users › System users",
+      "View performance",
+      "Generate new token",
+      "Never",
+      "ads_read",
+      "37 months",
+      "last 30 days",
+    ])
+      expect(text(markup)).toContain(words);
+  });
+
+  it("Google Ads needs no developer token, and words each credential's steps", async () => {
+    const t = await load();
+    const key = t.guide(t.form("google_ads"));
+    expect(hrefs(key)).toEqual([
+      "https://console.cloud.google.com/apis/library/googleads.googleapis.com",
+      "https://console.cloud.google.com/iam-admin/serviceaccounts/create",
+      "https://ads.google.com/aw/accountaccess/users",
+    ]);
+    expect(text(key)).toContain("no developer token");
+    expect(text(key)).toContain("Explorer access");
+    expect(text(key)).toContain("37 months");
+    expect(text(key)).toContain("the service account’s email");
+    const oauth = t.guide(t.form("google_ads", { auth: "oauth" }));
+    expect(hrefs(oauth)).toContain(
+      "https://developers.google.com/oauthplayground",
+    );
+    expect(text(oauth)).toContain("https://www.googleapis.com/auth/adwords");
+    expect(text(oauth)).toContain("Publish app");
+    expect(text(oauth)).toContain("session length");
+    expect(text(oauth)).toContain("the Google account you authorized");
+  });
+
+  it("sevdesk asks for an administrator's token, and says the API has no BWA", async () => {
+    const t = await load();
+    const markup = t.guide(t.form("sevdesk"));
+    expect(hrefs(markup)).toEqual([
+      "https://intercom.help/sevdesk/de/articles/9374668-sevdesk-api",
+    ]);
+    expect(text(markup)).toContain("Erweiterungen → API");
+    expect(text(markup)).toContain("Einstellungen → Benutzer");
+    expect(text(markup)).toContain("an administrator’s");
+    expect(text(markup)).toContain("Buchhaltung Pro tariff or higher");
+    expect(text(markup)).toContain("no BWA, SuSa or EÜR");
+    expect(text(markup)).toContain("never runs its DATEV export");
   });
 
   it("Granola offers a workspace key first, linking both keys' pages", async () => {

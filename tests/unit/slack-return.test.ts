@@ -664,3 +664,91 @@ describe("a partner app's request to read a workspace", () => {
     expect(SLACK_RETURN_BOOT).toContain(`<= ${APP_SCOPE_MAX}`);
   });
 });
+
+describe("Slack's return from a person's sign-in for search", () => {
+  it("keeps the code and state as its own kind, and bares the URL", () => {
+    const storage = new Memory(),
+      replace = vi.fn();
+    expect(
+      captureSlackReturn(
+        at("/slack/connected", "?code=c1&state=s1"),
+        storage,
+        replace,
+        NOW,
+      ),
+    ).toBe(true);
+    expect(replace).toHaveBeenCalledWith("/slack/connected");
+    expect(
+      readSlackReturn(storage, ["connected", "connect_error"], NOW),
+    ).toEqual({ kind: "connected", code: "c1", state: "s1", at: NOW });
+    // An install's page reads nothing of it, nor the other way.
+    expect(
+      readSlackReturn(storage, ["installed", "install_error"], NOW),
+    ).toBeNull();
+    captureSlackReturn(
+      at("/slack/installed", "?code=c&state=s"),
+      storage,
+      vi.fn(),
+      NOW,
+    );
+    expect(
+      readSlackReturn(storage, ["connected", "connect_error"], NOW),
+    ).toBeNull();
+  });
+  it("keeps a cancel's error with its state, or without one", () => {
+    const storage = new Memory();
+    captureSlackReturn(
+      at("/slack/connected", "?error=access_denied&state=s1"),
+      storage,
+      vi.fn(),
+      NOW,
+    );
+    expect(readSlackReturn(storage, "connect_error", NOW)).toEqual({
+      kind: "connect_error",
+      error: "access_denied",
+      state: "s1",
+      at: NOW,
+    });
+    captureSlackReturn(
+      at("/slack/connected", "?error=invalid_scope"),
+      storage,
+      vi.fn(),
+      NOW,
+    );
+    expect(readSlackReturn(storage, "connect_error", NOW)).toEqual({
+      kind: "connect_error",
+      error: "invalid_scope",
+      at: NOW,
+    });
+  });
+  it("keeps nothing of a malformed return, and leaves a bare page alone", () => {
+    const storage = new Memory(),
+      replace = vi.fn();
+    for (const search of [
+      "?error=<script>",
+      "?code=c1",
+      "?state=s1",
+      `?code=${"c".repeat(600)}&state=s`,
+    ])
+      expect(
+        captureSlackReturn(
+          at("/slack/connected", search),
+          storage,
+          replace,
+          NOW,
+        ),
+        search,
+      ).toBe(false);
+    expect(
+      readSlackReturn(storage, ["connected", "connect_error"], NOW),
+    ).toBeNull();
+    replace.mockClear();
+    expect(
+      captureSlackReturn(at("/slack/connected"), storage, replace, NOW),
+    ).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it("is captured by the boot script too", () => {
+    expect(SLACK_RETURN_BOOT).toContain("/slack/connected");
+  });
+});

@@ -23,7 +23,12 @@
 //     approved (default_tools_approval_mode approve: Foundry prepares its
 //     changes as cards the person runs);
 //   - Foundry's system prompt in place of Codex's, an empty working
-//     directory of the thread's, and the thread's Codex thread resumed.
+//     directory of the thread's, and the thread's Codex thread resumed;
+//   - the model and effort the turn's person picked (turn/start's model and
+//     effort, which Codex keeps for the thread's later turns, so a resumed
+//     thread is given its defaults for what the turn didn't pick, and a model
+//     picked without an effort its own default effort, not the one the
+//     configuration names for the default model: codexPick).
 // A managed configuration (managed_config.toml, MDM) outranks all of that,
 // so before the model is called the helper reads back what Codex will run
 // with (config/read, and the thread's settings as Codex answers them), and
@@ -37,8 +42,14 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import type { Sessions } from "./config.ts";
-import type { Account, End, Turn } from "./foundry.ts";
-import { promptText, type Cli, type Ran, type Reporter } from "./runtime.ts";
+import type { Account, End, Model, Turn } from "./foundry.ts";
+import {
+  offered,
+  promptText,
+  type Cli,
+  type Ran,
+  type Reporter,
+} from "./runtime.ts";
 
 /** The oldest Codex the helper runs: the one its isolation was tested on (test/real-codex.test.ts). Foundry holds the same floor (agent.MinCodexVersion). */
 export const MIN_CODEX = "0.169.0";
@@ -404,9 +415,106 @@ export type CodexAccountRead = {
 };
 
 /**
+ * A model as model/list lists it (v2 Model), read without trust: model is
+ * the name turn/start's model takes, and the efforts are Codex's own
+ * (none, minimal, low, medium, high, xhigh, ...).
+ */
+export type CodexModelRow = {
+  id?: string;
+  model?: string;
+  displayName?: string;
+  hidden?: boolean;
+  supportedReasoningEfforts?: { reasoningEffort?: string }[];
+  defaultReasoningEffort?: string;
+  isDefault?: boolean;
+};
+
+/**
+ * What a fresh Codex thread runs on unasked, as the person's configuration
+ * (config.toml, and its profile's) names it: its model and
+ * model_reasoning_effort, each where it names one. Pure: config/read's
+ * config, read without trust.
+ *
+ * @example
+ * codexDefaults({ model: "gpt-6-mini", model_reasoning_effort: "low" }); // { model: "gpt-6-mini", effort: "low" }
+ * codexDefaults({ model: "gpt-6", profile: "fast", profiles: { fast: { model: "gpt-6-mini" } } }); // { model: "gpt-6-mini" }
+ * codexDefaults(null); // {}
+ */
+export function codexDefaults(config: unknown): CodexDefaults {
+  const of = (o: unknown, k: string): unknown =>
+    o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined;
+  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const name = text(of(config, "profile"));
+  const profile = name ? of(of(config, "profiles"), name) : undefined;
+  const model = text(of(profile, "model")) ?? text(of(config, "model")),
+    effort =
+      text(of(profile, "model_reasoning_effort")) ??
+      text(of(config, "model_reasoning_effort"));
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
+/** What a fresh Codex thread runs on unasked (codexDefaults). */
+export type CodexDefaults = { model?: string; effort?: string };
+
+/**
+ * Codex's models as Foundry is told them: each one model/list shows (not
+ * hidden) by its model name, its displayName, the efforts of its
+ * supportedReasoningEfforts Foundry offers, and its default: the model the
+ * person's configuration names (defaults), as a fresh thread runs it, else
+ * model/list's isDefault.
+ *
+ * @example
+ * codexModels([{ id: "gpt-6", model: "gpt-6", displayName: "GPT-6", supportedReasoningEfforts: [{ reasoningEffort: "minimal" }, { reasoningEffort: "high" }], isDefault: true }]);
+ * // [{ id: "gpt-6", label: "GPT-6", efforts: ["high"], default: true }]
+ */
+export function codexModels(
+  rows: CodexModelRow[],
+  defaults: CodexDefaults = {},
+): Model[] {
+  return offered(
+    rows
+      .filter((r) => r && r.hidden !== true)
+      .map((r) => {
+        const id = typeof r.model === "string" && r.model ? r.model : r.id;
+        return {
+          id: typeof id === "string" ? id : "",
+          label: typeof r.displayName === "string" ? r.displayName : "",
+          efforts: (Array.isArray(r.supportedReasoningEfforts)
+            ? r.supportedReasoningEfforts.map((e) => e?.reasoningEffort)
+            : []) as Model["efforts"],
+          default: defaults.model
+            ? id === defaults.model
+            : r.isDefault === true,
+        };
+      }),
+  );
+}
+
+/** The most pages of model/list the helper reads. */
+const MODEL_PAGES = 5;
+
+/** Every model Codex lists (model/list, page by page), as it lists them. */
+export async function listModels(server: AppServer): Promise<CodexModelRow[]> {
+  const rows: CodexModelRow[] = [];
+  let cursor: string | null | undefined;
+  for (let page = 0; page < MODEL_PAGES; page++) {
+    const r = await server.request<{
+      data?: CodexModelRow[];
+      nextCursor?: string | null;
+    }>("model/list", { cursor, limit: 100 });
+    rows.push(...(Array.isArray(r?.data) ? r.data : []));
+    cursor = r?.nextCursor;
+    if (!cursor) break;
+  }
+  return rows;
+}
+
+/**
  * Codex's account as Foundry is told it: on a ChatGPT plan (its plan type),
  * signed in some other way (an API key or a cloud's, whose turns don't bill
- * the plan), or signed out; with its version.
+ * the plan), or signed out; with its version, and signed in, the models it
+ * listed (codexModels, the default the one its configuration names), when
+ * it listed any.
  *
  * @example
  * codexAccount({ account: { type: "chatgpt", planType: "plus" } }, "0.169.0");
@@ -416,23 +524,78 @@ export type CodexAccountRead = {
 export function codexAccount(
   read: CodexAccountRead,
   version?: string,
+  rows: CodexModelRow[] = [],
+  defaults: CodexDefaults = {},
 ): Account {
   const v = label(version);
   const withVersion = <T extends Account>(a: T): T =>
     v ? { ...a, version: v } : a;
+  const models = codexModels(rows, defaults);
+  const listed = models.length ? { models } : {};
   const a = read.account;
   if (!a)
     return withVersion(
       read.requiresOpenaiAuth === false
-        ? { runtime: "codex", state: "signed_in" }
+        ? { runtime: "codex", state: "signed_in", ...listed }
         : { runtime: "codex", state: "signed_out" },
     );
   const p = a.type === "chatgpt" ? plan(a.planType ?? "") : "";
   return withVersion(
     p && p !== "unknown"
-      ? { runtime: "codex", state: "signed_in", subscription: p }
-      : { runtime: "codex", state: "signed_in" },
+      ? { runtime: "codex", state: "signed_in", subscription: p, ...listed }
+      : { runtime: "codex", state: "signed_in", ...listed },
   );
+}
+
+/**
+ * What turn/start is told of a turn's pick: its model and effort, and on a
+ * resumed thread, which keeps the model and effort its last turn started
+ * with, what a fresh thread would run for what the turn didn't pick: the
+ * model the configuration names (defaults), else model/list's default (from
+ * rows), at the configuration's effort when it is that model, else the
+ * model's default effort. A fresh thread runs on Codex's defaults unasked,
+ * except a model picked without an effort that isn't the default model:
+ * the configuration's effort is the default model's, so it runs at its
+ * own default effort (from rows; unasked when rows don't list it). Pure.
+ *
+ * @example
+ * const rows = [
+ *   { model: "gpt-6", isDefault: true, defaultReasoningEffort: "medium" },
+ *   { model: "gpt-6-mini", defaultReasoningEffort: "minimal" },
+ * ];
+ * codexPick({ effort: "high" }, true, rows); // { model: "gpt-6", effort: "high" }
+ * codexPick({}, true, [], { model: "gpt-6-mini", effort: "low" }); // { model: "gpt-6-mini", effort: "low" }
+ * codexPick({}, false, []); // {}
+ * codexPick({ model: "gpt-6-mini" }, false, rows, { effort: "high" }); // { model: "gpt-6-mini", effort: "minimal" }
+ * codexPick({ model: "gpt-6" }, false, rows, { effort: "high" }); // { model: "gpt-6" }
+ */
+export function codexPick(
+  turn: Pick<Turn, "model" | "effort">,
+  resumed: boolean,
+  rows: CodexModelRow[],
+  defaults: CodexDefaults = {},
+): { model?: string; effort?: string } {
+  const picked = turn.model || undefined;
+  const name = (r: CodexModelRow) => r.model || r.id || undefined;
+  // The model a fresh thread runs, which the configuration's effort is for.
+  const fallback =
+    defaults.model ?? name(rows.find((r) => r.isDefault === true) ?? {});
+  const own = (m?: string) =>
+    rows.find((r) => name(r) === m)?.defaultReasoningEffort || undefined;
+  let model = picked;
+  let effort: string | undefined = turn.effort;
+  if (resumed && (!model || !effort)) {
+    model ??= fallback;
+    effort ??=
+      !picked || picked === defaults.model
+        ? (defaults.effort ?? own(model))
+        : own(model);
+  } else if (!resumed && picked && !effort && picked !== fallback)
+    effort = own(picked);
+  return {
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+  };
 }
 
 const exec = promisify(execFile);
@@ -511,11 +674,21 @@ export async function checkCodex(
   try {
     const { server, version: said } = await plainServer(codex, env);
     try {
+      const read = await server.request<CodexAccountRead>("account/read", {
+        refreshToken: false,
+      });
+      // A Codex that can't list its models still runs: it offers no pick.
+      const rows = await listModels(server).catch(() => []);
+      // Its default is the model a fresh thread runs, as the person's
+      // configuration names it.
+      const config = await server
+        .request<{ config?: unknown }>("config/read", { includeLayers: false })
+        .catch(() => undefined);
       return codexAccount(
-        await server.request<CodexAccountRead>("account/read", {
-          refreshToken: false,
-        }),
+        read,
         said ?? version,
+        rows,
+        codexDefaults(config?.config),
       );
     } finally {
       await server.close();
@@ -660,9 +833,11 @@ export async function runCodex(
     sessionId: at.threadId,
   });
   // Foundry's MCP server's start, by thread: Codex starts it for each thread.
+  // Codex exiting (stopped, or crashed) ends the wait for it too.
   const started = new Map<string, string>();
   let onStart: () => void = () => {};
   const stopListening = server.on((m) => {
+    if (m.method === "helper/exited") return onStart();
     if (
       m.method === "mcpServer/startupStatus/updated" &&
       m.params?.name === CODEX_SERVER
@@ -710,6 +885,9 @@ export async function runCodex(
           ? `Codex ${version} is older than ${MIN_CODEX}, the oldest Foundry runs: update it`
           : "Codex didn't say its version, so Foundry runs nothing on it",
       });
+    // What a fresh thread runs on unasked: a resumed one is told it for
+    // what its turn didn't pick (codexPick).
+    let defaults: CodexDefaults = {};
     try {
       const read = await server.request<{ config?: unknown }>("config/read", {
         cwd: opts.cwd,
@@ -722,6 +900,7 @@ export async function runCodex(
           failure: "cli_error",
           detail: unheldDetail(off),
         });
+      defaults = codexDefaults(read?.config);
     } catch (e) {
       return ran(failed((e as Error).message));
     }
@@ -776,7 +955,14 @@ export async function runCodex(
         detail: "Codex couldn't reach Foundry's tools",
       });
     return ran(
-      await turnOn(server, turn, at, resumed, report, opts.abort.signal),
+      await turnOn(
+        server,
+        turn,
+        at,
+        { resumed, defaults },
+        report,
+        opts.abort.signal,
+      ),
     );
   } finally {
     opts.abort.signal.removeEventListener("abort", abort);
@@ -790,10 +976,11 @@ async function turnOn(
   server: AppServer,
   turn: Turn,
   at: { steps: number; threadId: string },
-  resumed: boolean,
+  thread: { resumed: boolean; defaults: CodexDefaults },
   report: Reporter,
   aborted: AbortSignal,
 ): Promise<End> {
+  const { resumed, defaults } = thread;
   const threadId = at.threadId;
   let turnId = "";
   let overSteps = false;
@@ -849,12 +1036,30 @@ async function turnOn(
       });
     },
   );
+  // A resumed thread keeps its last turn's model and effort: what this one
+  // didn't pick goes back to what a fresh thread runs (codexPick). A fresh
+  // thread given a model without an effort runs it at its own default
+  // effort, unless the configuration's (the default model's) is that
+  // model's: listed only when the configuration names an effort. A Codex
+  // that can't list its models runs the turn on what its configuration
+  // names, else on what the thread had.
+  const rows = (
+    resumed
+      ? !turn.model || !turn.effort
+      : !!turn.model &&
+        !turn.effort &&
+        defaults.effort !== undefined &&
+        turn.model !== defaults.model
+  )
+    ? await listModels(server).catch(() => [])
+    : [];
   try {
     const r = await server.request<{ turn: { id: string } }>("turn/start", {
       threadId,
       input: [
         { type: "text", text: promptText(turn, resumed), text_elements: [] },
       ],
+      ...codexPick(turn, resumed, rows, defaults),
     });
     turnId = r.turn.id;
   } catch (e) {

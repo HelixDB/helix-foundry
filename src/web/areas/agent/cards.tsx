@@ -12,7 +12,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { FoundryAgentAction } from "../../../shared/wfe";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
 import { ApiError, sentence } from "../../api";
 import { Button, ButtonLink, StatusBadge, formatDate, useNow } from "../../kit";
@@ -563,7 +563,7 @@ function AutomationProposal({ payloadJson }: { payloadJson: string }) {
           <StepsPreview
             spec={read.spec}
             names={names}
-            email={!LOCAL}
+            email={!SELF_HOSTED}
             label="Steps it approves"
             showAll
           />

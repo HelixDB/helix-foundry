@@ -21,6 +21,11 @@ import type {
   BigQueryConnectorConfig,
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
+  ConvexConnectorConfig,
+  KlaviyoConnectorConfig,
+  MetaAdsConnectorConfig,
+  GoogleAdsConnectorConfig,
+  AmazonSellerConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -58,7 +63,12 @@ import { layout, type Listed } from "./data-files";
 //   when its JSON contains "bad"; a subject containing "member" is no
 //   admin (users can't be read), one containing "nobody" is no user, and a
 //   key whose client_email contains "nocalendar" wasn't delegated
-//   Calendar's scope (calendars and their events can't be read). A
+//   Calendar's scope (calendars and their events can't be read). Its Drive
+//   holds the folders Sales (Deals under it) and Board in My Drive and the
+//   shared drive Legal (`googleFolders`): Only these Drive folders keeps
+//   the files of the folders named and those under them, and a folder id
+//   containing "denied" is one the user can't read, which fails the test
+//   (a sync leaves it out and reads the rest, as google.go's does). A
 //   Databuddy key reads the websites web_acme and web_docs; one containing
 //   "nocustom" lacks website permission, so custom_events,
 //   custom_events_daily, custom_event_occurrences and profiles can't be
@@ -71,6 +81,41 @@ import { layout, type Listed } from "./data-files";
 //   (`pat-na1-` then a UUID); one containing "noscope" lacks the tickets',
 //   emails' and custom schemas' scopes, so tickets, emails, custom objects
 //   and their associations can't be read, each saying which scope.
+//   A Klaviyo key is a private key (pk_ and 16 to 64 letters, digits or
+//   underscores: the public key, an underscore and 34 hex digits).
+//   Its account has the metrics Placed Order (UZf8Rk, the events' and the
+//   reports' default), Ordered Product (WqA9yd) and Opened Email (SbXc3N),
+//   and the segments Xv7PqL and Hn2TzM; a metric or segment it lacks fails
+//   the test, and segment_members waits for chosen segments. A key
+//   containing "noprofiles" lacks profiles:read (profiles, list_members and
+//   segment_members can't be read); one containing "noorders" is an account
+//   without Placed Order, so events and the campaign and flow statistics
+//   wait for metrics chosen in the settings.
+//   A Meta Ads token is 32 to 512 letters and digits, and is assigned the
+//   ad accounts act_1234567890 and act_2345678901; a named account it
+//   lacks fails the test. One containing "bad" is rejected, "noperm" lacks
+//   ads_read, "noaccount" is assigned no ad account (when none is named),
+//   and "devtier" warns of the development access tier; a history start
+//   before the first whole month Meta still serves (37 months) warns.
+//   An Amazon seller (amazon_seller.go) sells in the US and Canada (na),
+//   the UK, Germany, France, Italy and Spain (eu) and Japan (fe); a chosen
+//   marketplace of the region it doesn't sell in fails the test. A refresh
+//   token containing "bad" is rejected, as is a client secret containing
+//   "expired" (Amazon's 180-day rotation); a refresh token containing
+//   "nofinance" lacks the Finance and Accounting role (transactions,
+//   financial_event_groups and settlement_lines can't be read), one
+//   containing "nobrand" the Brand Analytics role (sales_traffic_daily and
+//   sales_traffic_asin_daily). A history start over two years back, or a
+//   first read longer than a sync attempt, is warned of as the backend
+//   warns.
+//   A sevdesk API token is 32 hexadecimal characters, so its trigger
+//   words are hexadecimal too ("bad" rejected as above): one containing
+//   "fee" is on a tariff without API access (the test fails), "decade" an
+//   account on bookkeeping system 1.0 (accounts unavailable, with a
+//   warning), "face" a user who isn't an administrator (the bank accounts,
+//   their transactions and bookings unavailable), and "dead" an account
+//   sevdesk no longer serves the unpublished lists for (transaction_bookings
+//   and accounting_types unavailable).
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -85,6 +130,16 @@ import { layout, type Listed } from "./data-files";
 //   unavailable. A token containing "nousers" lacks Browse users and groups
 //   (users can't be read), and one containing "nojira" or "noconfluence"
 //   reaches no Jira or no Confluence on the site (both: the test fails).
+//   A Google Ads credential (google_ads.go) is a service account's JSON
+//   key or authorized-user JSON. It is a user of the manager account
+//   111-111-1111 and of the account 222-222-2222; the manager's clients
+//   are 333-333-3333 and 444-444-4444, and 555-555-5555, which is
+//   cancelled. A credential whose JSON contains "bad" is rejected, one
+//   containing "testaccess" is of a project with Test access only, one
+//   containing "apioff" of a project without the Google Ads API, one
+//   containing "noaccounts" is a user of no account, and one containing
+//   "sandbox" reads test accounts, which the test warns of. A first day of
+//   history before Google's 37 months is warned of too.
 //   A Power BI app (powerbi.go) is in the workspaces Finance and Sales:
 //   Finance holds the semantic models Revenue (Customers, Invoices) and
 //   Payroll, which has row-level security and is unavailable; Sales holds
@@ -93,6 +148,20 @@ import { layout, type Listed } from "./data-files";
 //   let use Power BI's APIs, and one containing "viewer" is a Viewer
 //   without Build permission, which may query no model (the test fails);
 //   a workspace the app isn't in fails the test too.
+//   A Shopify store (shopify.go) is its myshopify.com domain, read with a
+//   Dev Dashboard app's Client ID and secret or a custom app's Admin API
+//   access token. A secret containing "bad" is refused, a store named
+//   missing doesn't exist, and a Client secret containing "notinstalled"
+//   is an app not installed on the store. A secret containing "noall"
+//   lacks read_all_orders (the test warns that Shopify gives only the
+//   last 60 days of orders), "nobulk" is an app Shopify refuses bulk
+//   queries (the test fails), "noscope"
+//   lacks read_returns, read_inventory and read_shopify_payments_payouts,
+//   "noprotected" isn't approved for protected customer data (the order
+//   tables and customers can't be read), "nopayments" is a store without
+//   Shopify Payments (payouts, balance transactions and disputes can't be
+//   read), "hidden" reads customers without their names (the test warns),
+//   and "nothing" has none of the scopes Helix reads with (the test fails).
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -211,6 +280,17 @@ export const kinds: MockKind[] = [
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "hubspot", displayName: "HubSpot", requiresPro: false },
+  { name: "convex", displayName: "Convex", requiresPro: true },
+  { name: "shopify", displayName: "Shopify", requiresPro: false },
+  { name: "klaviyo", displayName: "Klaviyo", requiresPro: false },
+  { name: "meta_ads", displayName: "Meta Ads", requiresPro: false },
+  { name: "google_ads", displayName: "Google Ads", requiresPro: false },
+  {
+    name: "amazon_seller",
+    displayName: "Amazon Seller Central",
+    requiresPro: false,
+  },
+  { name: "sevdesk", displayName: "sevdesk", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -1562,6 +1642,34 @@ const GOOGLE_DOC_NAMES = [
   "Umbrella Holdings call notes",
   "Engineering principles",
 ];
+// The Drive folders the mock's files are in, by id, with each one's parent:
+// in My Drive, Sales, with Deals under it, and Board; and the shared drive
+// Legal, whose id is its top folder's. The Docs are in Sales, Deals and
+// Board in turn, the transcripts in Deals and the PDFs at Legal's top.
+const GOOGLE_SALES = "1mockFolderSalesaBcDeFgHiJkLmNoPq",
+  GOOGLE_DEALS = "1mockFolderDealsaBcDeFgHiJkLmNoPq",
+  GOOGLE_BOARD = "1mockFolderBoardaBcDeFgHiJkLmNoPq",
+  GOOGLE_LEGAL = "0AmockDriveLegalUk9PVA";
+const googleFolders: Record<string, string> = {
+  [GOOGLE_SALES]: "",
+  [GOOGLE_DEALS]: GOOGLE_SALES,
+  [GOOGLE_BOARD]: "",
+};
+
+/**
+ * Whether a Google Workspace connection reads the files of `folder`: every
+ * folder without a folder scope, else a chosen one and every folder under
+ * one, as google.go's scope keeps them.
+ */
+function googleKeeps(s: { driveFolders?: { folderIds?: string[] } }) {
+  const chosen = s.driveFolders && new Set(s.driveFolders.folderIds || []);
+  return (folder: string) => {
+    for (let at = folder; at; at = googleFolders[at] || "")
+      if (!chosen || chosen.has(at)) return true;
+    return false;
+  };
+}
+
 // The Docs in Drive, newest change first, each owned by one of the people
 // ("ada@example.com").
 const googleDocs = GOOGLE_DOC_NAMES.map((name, i) => {
@@ -1569,6 +1677,7 @@ const googleDocs = GOOGLE_DOC_NAMES.map((name, i) => {
   return {
     id,
     name,
+    folder: [GOOGLE_SALES, GOOGLE_DEALS, GOOGLE_BOARD][i % 3]!,
     // Its webViewLink.
     link: `https://docs.google.com/document/d/${id}/edit?usp=drivesdk`,
     owner: `${PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!.split(" ")[0]!.toLowerCase()}@example.com`,
@@ -1619,6 +1728,7 @@ const googleTranscripts = [
   return {
     ...t,
     id,
+    folder: GOOGLE_DEALS,
     link: `https://drive.google.com/file/d/${id}/view?usp=drivesdk`,
     owner: "ada@example.com",
     modifiedAt: new Date(
@@ -1660,6 +1770,7 @@ const googlePdfs = [
   return {
     ...p,
     id,
+    folder: GOOGLE_LEGAL,
     link: `https://drive.google.com/file/d/${id}/view?usp=drivesdk`,
     owner: "ada@example.com",
     modifiedAt: new Date(
@@ -3686,72 +3797,77 @@ export function documentStreams(
         })),
       },
     ];
-  if ("google" in s)
+  if ("google" in s) {
+    const keeps = googleKeeps(s.google);
     return [
       {
         stream: googleStream,
-        documents: googleDocs.map((d) => ({
-          externalId: d.id,
-          // google.go's version: "1|", the Doc's modified time as Drive
-          // gives it, Drive's version, then 16 hex digits of a hash of what
-          // the document shows beside the export (its name, owner and link).
-          version: `1|${d.modifiedAt}|${d.driveVersion}|${sha(`${d.name}\0${d.owner}\0${d.link}`, 16)}`,
-          at: d.modifiedAt,
-          title: d.name,
-          url: d.link,
-          text: [
-            `# ${d.name}`,
-            "",
-            `Owner: ${d.owner}`,
-            `Last modified: ${d.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-            `File id: ${d.id}`,
-            "",
-            "## Summary",
-            "",
-            "Written for the team, to read before the next review.",
-            "",
-            "## Next steps",
-            "",
-            "- Review by Friday",
-            "- Share with the account owners",
-            "",
-          ].join("\n"),
-        })),
+        documents: googleDocs
+          .filter((d) => keeps(d.folder))
+          .map((d) => ({
+            externalId: d.id,
+            // google.go's version: "1|", the Doc's modified time as Drive
+            // gives it, Drive's version, then 16 hex digits of a hash of what
+            // the document shows beside the export (its name, owner and link).
+            version: `1|${d.modifiedAt}|${d.driveVersion}|${sha(`${d.name}\0${d.owner}\0${d.link}`, 16)}`,
+            at: d.modifiedAt,
+            title: d.name,
+            url: d.link,
+            text: [
+              `# ${d.name}`,
+              "",
+              `Owner: ${d.owner}`,
+              `Last modified: ${d.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${d.id}`,
+              "",
+              "## Summary",
+              "",
+              "Written for the team, to read before the next review.",
+              "",
+              "## Next steps",
+              "",
+              "- Review by Friday",
+              "- Share with the account owners",
+              "",
+            ].join("\n"),
+          })),
       },
       {
         stream: googleTranscriptStream,
-        documents: googleTranscripts.map((t) => ({
-          externalId: t.id,
-          // As a Doc's: "1|", the file's modified time, Drive's version and
-          // a hash of its name, owner and link.
-          version: `1|${t.modifiedAt}|${t.driveVersion}|${sha(`${t.name}\0${t.owner}\0${t.link}`, 16)}`,
-          at: t.modifiedAt,
-          title: t.name,
-          url: t.link,
-          // The file as Drive holds it, with google.go's note
-          // (transcript.WithNote) after its header.
-          text: [
-            "WEBVTT",
-            "",
-            "NOTE",
-            t.name,
-            `Owner: ${t.owner}`,
-            `Last modified: ${t.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
-            `File id: ${t.id}`,
-            "",
-            ...t.turns.flatMap(([speaker, words], j) => [
-              `${j + 1}`,
-              `00:00:${String(j * 7 + 2).padStart(2, "0")}.000 --> 00:00:${String(j * 7 + 8).padStart(2, "0")}.000`,
-              `<v ${speaker}>${words}</v>`,
+        documents: googleTranscripts
+          .filter((t) => keeps(t.folder))
+          .map((t) => ({
+            externalId: t.id,
+            // As a Doc's: "1|", the file's modified time, Drive's version and
+            // a hash of its name, owner and link.
+            version: `1|${t.modifiedAt}|${t.driveVersion}|${sha(`${t.name}\0${t.owner}\0${t.link}`, 16)}`,
+            at: t.modifiedAt,
+            title: t.name,
+            url: t.link,
+            // The file as Drive holds it, with google.go's note
+            // (transcript.WithNote) after its header.
+            text: [
+              "WEBVTT",
               "",
-            ]),
-          ].join("\n"),
-        })),
+              "NOTE",
+              t.name,
+              `Owner: ${t.owner}`,
+              `Last modified: ${t.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+              `File id: ${t.id}`,
+              "",
+              ...t.turns.flatMap(([speaker, words], j) => [
+                `${j + 1}`,
+                `00:00:${String(j * 7 + 2).padStart(2, "0")}.000 --> 00:00:${String(j * 7 + 8).padStart(2, "0")}.000`,
+                `<v ${speaker}>${words}</v>`,
+                "",
+              ]),
+            ].join("\n"),
+          })),
       },
       {
         stream: googlePdfStream,
         documents: googlePdfs
-          .filter((p) => !p.withheld)
+          .filter((p) => !p.withheld && keeps(p.folder))
           .map((p) => {
             const edited = p.name.includes("edited"),
               at = edited ? syncedAt : p.modifiedAt;
@@ -3773,6 +3889,7 @@ export function documentStreams(
           }),
       },
     ];
+  }
   if ("attio" in s) {
     const held = attioScopes(src.secret);
     return [
@@ -7110,6 +7227,2353 @@ function serviceAccount(
   }
 }
 
+// ---------------------------------------------------------------- Shopify
+
+// A Shopify store, as shopify.go reads it through the GraphQL Admin API with
+// a Dev Dashboard app's Client ID and secret, or a custom app's Admin API
+// access token: its tables in shopify.go's order, each keyed by id (a
+// global id), with their links and rows.
+const shopifyObjects: [
+  name: string,
+  rows: number,
+  links: [column: string, table: string][],
+][] = [
+  ["shop", 1, []],
+  ["orders", 1240, [["customer_id", "customers"]]],
+  [
+    "order_lines",
+    2875,
+    [
+      ["order_id", "orders"],
+      ["product_id", "products"],
+      ["variant_id", "product_variants"],
+    ],
+  ],
+  ["shipping_lines", 1236, [["order_id", "orders"]]],
+  ["order_transactions", 1302, [["order_id", "orders"]]],
+  ["refunds", 64, [["order_id", "orders"]]],
+  [
+    "fulfillments",
+    1188,
+    [
+      ["order_id", "orders"],
+      ["location_id", "locations"],
+    ],
+  ],
+  [
+    "refund_lines",
+    71,
+    [
+      ["order_id", "orders"],
+      ["refund_id", "refunds"],
+      ["return_id", "returns"],
+      ["line_item_id", "order_lines"],
+      ["shipping_line_id", "shipping_lines"],
+    ],
+  ],
+  ["returns", 23, [["order_id", "orders"]]],
+  [
+    "return_lines",
+    27,
+    [
+      ["return_id", "returns"],
+      ["line_item_id", "order_lines"],
+    ],
+  ],
+  ["customers", 918, []],
+  ["products", 46, []],
+  [
+    "product_variants",
+    133,
+    [
+      ["product_id", "products"],
+      ["inventory_item_id", "inventory_items"],
+    ],
+  ],
+  ["inventory_items", 133, []],
+  [
+    "inventory_levels",
+    266,
+    [
+      ["inventory_item_id", "inventory_items"],
+      ["location_id", "locations"],
+    ],
+  ],
+  ["locations", 2, []],
+  ["discounts", 12, []],
+  ["payouts", 180, []],
+  [
+    "balance_transactions",
+    1490,
+    [
+      ["order_id", "orders"],
+      ["payout_id", "payouts"],
+      ["order_transaction_id", "order_transactions"],
+    ],
+  ],
+  ["disputes", 3, [["order_id", "orders"]]],
+];
+const shopifyTables = (): ApiObject[] =>
+  shopifyObjects.map(([name, rows]) => object(name, "id", [], rows));
+const shopifyOrderTables = [
+  "orders",
+  "order_lines",
+  "shipping_lines",
+  "order_transactions",
+  "refunds",
+  "fulfillments",
+  "refund_lines",
+  "returns",
+  "return_lines",
+];
+
+/** shopify.go's shopifyLacks: a table unavailable without scope. */
+const shopifyLacks = (scope: string) =>
+  `the app lacks the ${scope} scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store`;
+/** shopify.go's shopifyProtected. */
+const SHOPIFY_PROTECTED =
+  "the app isn't approved for protected customer data: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data, click Manage, and request access";
+/** shopify.go's shopifyBulkOff. */
+const SHOPIFY_BULK_OFF =
+  "Shopify refused the app bulk queries, which Helix reads the store with: in the Dev Dashboard, open the app's Settings › Access requests and click Enable bulk queries (Shopify turns them off when the app goes weeks without one), then try again";
+/** shopify.go's shopifyRecentOrders. */
+const SHOPIFY_RECENT_ORDERS =
+  "Shopify gives this app only the orders of the last 60 days, as it lacks read_all_orders: in the Dev Dashboard, open the app's Settings › Access requests and request Read all orders. Orders a sync has read stay when they pass 60 days, and the first sync after Shopify grants it reads every order";
+
+// shopify.go's shopifyShop: a store's permanent domain from its bare name,
+// its myshopify.com domain, or an https URL of it or of its admin
+// (admin.shopify.com/store/<name>); "" for anything else.
+function shopifyShop(typed: string): string {
+  let t = typed.trim().toLowerCase();
+  if (!t) return "";
+  if (!t.includes("://"))
+    t = "https://" + (/[./]/.test(t) ? t : `${t}.myshopify.com`);
+  // Any port, :443 too (which URL drops), or sign-in is no store's.
+  if (/^[a-z]+:\/\/[^/?#]*[:@]/.test(t)) return "";
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return "";
+  }
+  if (u.protocol !== "https:") return "";
+  let host = u.hostname;
+  if (host === "admin.shopify.com") {
+    const parts = u.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    if (parts.length < 2 || parts[0] !== "store") return "";
+    host = `${parts[1]}.myshopify.com`;
+  }
+  return /^[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com$/.test(host) ? host : "";
+}
+
+// shopify.go's Prepare: the store's permanent domain from its bare name,
+// its myshopify.com domain, or a URL of it or of its admin; the Client ID
+// trimmed; and a secret with no space, whose prefix only catches a field
+// swapped (an access token as a Client secret, a Client secret alone).
+function prepareShopify(
+  raw: { shop?: string; clientId?: string; apiKey?: string },
+  workspaceId: string,
+): Source | SourceError {
+  const refuse = invalid(
+      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain",
+    ),
+    shop = shopifyShop(String(raw.shop || "")),
+    clientId = String(raw.clientId || "").trim(),
+    secret = String(raw.apiKey || "").trim(),
+    // shopify.go's shopifySpace: a space or control character.
+    spaced = (t: string) => [...t].some((c) => c <= " " || c === "\x7f");
+  if (!shop) return refuse;
+  if (spaced(clientId))
+    return invalid(
+      "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
+    );
+  if (!secret)
+    return invalid(
+      clientId
+        ? "enter the app's Client secret"
+        : "enter the app's Client ID and secret, or a custom app's Admin API access token",
+    );
+  if (spaced(secret))
+    return invalid("the key has a space in it: copy it again");
+  if (clientId && /^(shpat|shpca|shppa)_/.test(secret))
+    return invalid(
+      "this is an Admin API access token: leave Client ID empty, or enter the app's Client secret",
+    );
+  if (!clientId && secret.startsWith("shpss_"))
+    return invalid(
+      "this is an app's Client secret: also enter the app's Client ID",
+    );
+  return {
+    kind: "shopify",
+    settings: {
+      shopify: {
+        shop,
+        ...(clientId ? { clientId } : {}),
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+// shopify.go's Discover, in its words: a secret containing "bad" is
+// refused, a store named "missing" doesn't exist, and a Client secret
+// containing "notinstalled" is an app not installed on the store. A secret
+// containing "noall" lacks read_all_orders (a warning: Shopify gives the
+// last 60 days of orders), "nobulk" is refused bulk queries (the test
+// fails), "noscope" lacks read_returns, read_inventory and
+// read_shopify_payments_payouts, "noprotected" isn't approved for
+// protected customer data (orders and customers can't be read),
+// "nopayments" is a store without Shopify Payments, "hidden" reads
+// customers without their names (a warning), and "nothing" has none of the
+// scopes Helix reads with.
+function discoverShopify(
+  s: { shop?: string; clientId?: string },
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const shop = s.shop || "";
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        s.clientId
+          ? "Shopify refused the Client ID or secret: copy both from the app's Settings in the Dev Dashboard"
+          : "Shopify rejected the Admin API access token: it was revoked or the app was uninstalled",
+      ),
+      rejected: true,
+    };
+  if (shop.startsWith("missing."))
+    return refused(
+      `there is no Shopify store at ${shop}: check its myshopify.com domain`,
+    );
+  if (s.clientId && secret.includes("notinstalled"))
+    return refused(
+      `install the app on ${shop} from the Dev Dashboard, then test again`,
+    );
+  if (secret.includes("nothing"))
+    return refused(
+      "this Shopify app has none of the access scopes Helix reads with; add read_orders, read_customers or read_products to the app's version, release it, then test again",
+    );
+  if (secret.includes("nobulk")) return refused(SHOPIFY_BULK_OFF);
+  const why = new Map<string, string>(),
+    lack = (reason: string, ...tables: string[]) =>
+      tables.forEach((t) => why.has(t) || why.set(t, reason));
+  if (secret.includes("noscope")) {
+    lack(shopifyLacks("read_returns"), "returns", "return_lines");
+    lack(shopifyLacks("read_inventory"), "inventory_items", "inventory_levels");
+    lack(
+      shopifyLacks("read_shopify_payments_payouts"),
+      "payouts",
+      "balance_transactions",
+    );
+  }
+  if (secret.includes("noprotected"))
+    lack(SHOPIFY_PROTECTED, ...shopifyOrderTables, "customers");
+  if (secret.includes("nopayments"))
+    lack(
+      "the store doesn't use Shopify Payments",
+      "payouts",
+      "balance_transactions",
+      "disputes",
+    );
+  const d = apiDiscovery(
+    shopifyTables(),
+    Object.fromEntries(
+      shopifyObjects.map(([name, , links]) => [
+        name,
+        links.map(([column, table]) => fk(column, table, "id")),
+      ]),
+    ),
+    (name) => !why.has(name),
+    (name) => why.get(name) || "",
+  );
+  const warnings: string[] = [];
+  if (secret.includes("noall") && !why.has("orders"))
+    warnings.push(SHOPIFY_RECENT_ORDERS);
+  if (secret.includes("hidden") && !why.has("customers"))
+    warnings.push(
+      s.clientId
+        ? "Shopify withholds customers' names, emails, phones and addresses from this app until it is approved for them: in the Dev Dashboard, open the app's Settings › Access requests › Protected customer data, click Manage, and request name, email, phone and address, then test again"
+        : "Shopify withholds customers' names, emails, phones and addresses from this app: a custom app made in the Shopify admin reads them only on stores whose plan includes them. Use a Dev Dashboard app, and request protected customer data access with names, emails, phones and addresses, to read them",
+    );
+  return warnings.length ? { ...d, warnings } : d;
+}
+
+// ---------------------------------------------------------------- Convex
+
+// A Convex deployment's app (convex.go): users, the channels they post in
+// and their messages, each keyed by _id, typed by Convex's table shapes
+// (v.id() fields link to their table), beside a component's table.
+const convexTables: {
+  name: string;
+  columns: ConnectorColumn[];
+  links: Record<string, string>;
+  rows: number;
+}[] = [
+  {
+    name: "channels",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "name", type: "string" },
+      { name: "private", type: "boolean" },
+    ],
+    links: {},
+    rows: 18,
+  },
+  {
+    name: "messages",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "author", type: "id" },
+      { name: "body", type: "string" },
+      { name: "channel", type: "id" },
+      { name: "reactions", type: "object", nullable: true },
+    ],
+    links: { author: "users", channel: "channels" },
+    rows: 9830,
+  },
+  {
+    name: "users",
+    columns: [
+      { name: "_id", type: "id" },
+      { name: "_creationTime", type: "float64" },
+      { name: "email", type: "string" },
+      { name: "name", type: "string" },
+      { name: "plan", type: "string", nullable: true },
+      { name: "seats", type: "int64" },
+    ],
+    links: {},
+    rows: 412,
+  },
+];
+
+// A later sync's change page (Convex's data sync from the stored cursor):
+// it truncates messages, which an import replaced, so messages is read
+// again in full, and deletes a user.
+const convexChangePage: Record<string, number> = { messages: 9612, users: 411 };
+
+// convex.go's Prepare: an https deployment origin (a bare host taken as
+// https, never the .convex.site HTTP actions host), a deploy key with no
+// space or control character, which, naming a deployment (prod:<name>|… or
+// dev:<name>|…), must name a Convex Cloud URL's, and the tables trimmed.
+function prepareConvex(
+  raw: ConvexConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const example =
+    "enter the deployment's URL, such as https://happy-otter-123.convex.cloud";
+  let text = String(raw.deploymentUrl || "").trim();
+  if (!text) return invalid(example);
+  if (!text.includes("://")) text = "https://" + text;
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    return invalid(example);
+  }
+  if (
+    !u.hostname ||
+    u.username ||
+    u.password ||
+    u.search ||
+    u.hash ||
+    u.pathname.replace(/\//g, "")
+  )
+    return invalid(example);
+  if (u.protocol !== "https:")
+    return invalid(
+      "Helix sends the deploy key over HTTPS only: enter the deployment's https:// URL",
+    );
+  const host = u.host.toLowerCase();
+  if (u.hostname.toLowerCase().endsWith(".convex.site"))
+    return invalid(
+      "enter the deployment's URL, which ends in .convex.cloud (on its Settings page), not its HTTP actions URL (.convex.site)",
+    );
+  const key = String(raw.apiKey || "").trim();
+  if (!key || key.length > 4096 || /[\s\p{Cc}]/u.test(key))
+    return invalid(
+      "enter a deploy key with the deployment:data:view permission, from the Deploy keys of the deployment's Settings",
+    );
+  const named = /^(?:prod|dev):([^:|]+)\|/.exec(key)?.[1];
+  if (named && host.endsWith(".convex.cloud")) {
+    const deployment = host.slice(0, -".convex.cloud".length);
+    if (deployment !== named)
+      return invalid(
+        `this deploy key is for deployment ${named}, not ${deployment}; make one in ${deployment}'s settings`,
+      );
+  }
+  const tables = [
+    ...new Set((raw.tables || []).map((t) => t.trim()).filter(Boolean)),
+  ];
+  return {
+    kind: "convex",
+    settings: {
+      convex: {
+        deploymentUrl: "https://" + host,
+        ...(tables.length ? { tables } : {}),
+      },
+    },
+    secret: key,
+    workspaceId,
+  };
+}
+
+// convex.go's Discover, in its words: a private deployment is refused
+// before the key is sent; a key containing "bad" is rejected, one
+// containing "free" is on a Convex team without the Pro plan (no streaming
+// export), and one containing "noread" lacks deployment:data:view. The
+// component's table and a chosen table the deployment lacks are
+// unavailable.
+function discoverConvex(
+  s: ConvexConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const url = s.deploymentUrl || "",
+    host = new URL(url).hostname;
+  if (PRIVATE_HOST.test(host))
+    return invalid(
+      `${url} is not on the public internet; Helix can only reach public deployments`,
+    );
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        `Convex rejected the deploy key (The provided deploy key was invalid for deployment '${host.split(".")[0]}'.); make a new one under Deploy keys in the deployment's Settings`,
+      ),
+      rejected: true,
+    };
+  if (secret.includes("free"))
+    return refused(
+      "Convex offers streaming export, which Helix reads through, on its Pro plan only (Streaming export is not available on your current subscription. See https://www.convex.dev/plans to upgrade.); upgrade the team under Team settings › Billing in the Convex dashboard",
+    );
+  if (secret.includes("noread"))
+    return refused(
+      "the deploy key may not read the deployment's data (You do not have permission to perform this operation (deployment:data:view).); make one with the deployment:data:view permission",
+    );
+  const unavailable = [
+    "rateLimiter/rateLimits: a table of the rateLimiter component; Helix reads the app's own tables",
+  ];
+  for (const t of s.tables || [])
+    if (!convexTables.some((x) => x.name === t))
+      unavailable.push(
+        `${t}: the deployment has no table ${t}; choose the tables again`,
+      );
+  return {
+    tables: convexTables.map((t) => ({
+      name: t.name,
+      columns: t.columns,
+      primaryKey: ["_id"],
+      foreignKeys: Object.entries(t.links).map(([column, table]) => ({
+        column,
+        referencedTable: table,
+        referencedColumn: "_id",
+      })),
+      estimatedRows: String(t.rows),
+    })),
+    unavailable,
+  };
+}
+
+// --------------------------------------------------------------- Klaviyo
+
+// A Klaviyo account (klaviyo.go), its tables in klaviyo.go's order: its
+// metrics (Placed Order a Shopify store's, so it is the default for events
+// and the reports' conversions) and segments by id, and what each table
+// holds. A key containing "noprofiles" lacks profiles:read; one containing
+// "noorders" is an account without a Placed Order metric.
+const KLAVIYO_METRICS: Record<string, string> = {
+  UZf8Rk: "Placed Order",
+  WqA9yd: "Ordered Product",
+  SbXc3N: "Opened Email",
+};
+const KLAVIYO_SEGMENTS = ["Xv7PqL", "Hn2TzM"];
+const KLAVIYO_STATISTICS = [
+  "recipients",
+  "delivered",
+  "bounced",
+  "failed",
+  "opens",
+  "opens_unique",
+  "clicks",
+  "clicks_unique",
+  "conversions",
+  "conversion_uniques",
+  "conversion_value",
+  "unsubscribes",
+  "spam_complaints",
+  "open_rate",
+  "click_rate",
+  "conversion_rate",
+  "revenue_per_recipient",
+  "average_order_value",
+];
+const klaviyoObjects = [
+  object(
+    "account",
+    "id",
+    [
+      "id",
+      "organization_name",
+      "timezone",
+      "preferred_currency",
+      "industry",
+      "locale",
+      "test_account",
+    ],
+    1,
+  ),
+  object(
+    "profiles",
+    "id",
+    [
+      "id",
+      "email",
+      "phone_number",
+      "external_id",
+      "first_name",
+      "last_name",
+      "organization",
+      "title",
+      "locale",
+      "created",
+      "updated",
+      "last_event_date",
+      "city",
+      "region",
+      "country",
+      "zip",
+      "timezone",
+      "email_consent",
+      "email_consent_timestamp",
+      "can_receive_email_marketing",
+      "email_suppression_reason",
+      "email_suppression_timestamp",
+      "sms_consent",
+      "sms_consent_timestamp",
+      "can_receive_sms_marketing",
+      "properties",
+      "historic_clv",
+      "predicted_clv",
+      "total_clv",
+      "historic_number_of_orders",
+      "predicted_number_of_orders",
+      "average_order_value",
+      "average_days_between_orders",
+      "churn_probability",
+      "expected_date_of_next_order",
+    ],
+    8420,
+  ),
+  object(
+    "lists",
+    "id",
+    ["id", "name", "opt_in_process", "created", "updated"],
+    6,
+  ),
+  object(
+    "list_members",
+    ["list_id", "profile_id"],
+    ["list_id", "profile_id", "joined_group_at"],
+    11250,
+  ),
+  object(
+    "segments",
+    "id",
+    [
+      "id",
+      "name",
+      "is_active",
+      "is_processing",
+      "is_starred",
+      "created",
+      "updated",
+      "definition",
+    ],
+    KLAVIYO_SEGMENTS.length,
+  ),
+  object(
+    "segment_members",
+    ["segment_id", "profile_id"],
+    ["segment_id", "profile_id", "joined_group_at"],
+    1930,
+  ),
+  object(
+    "campaigns",
+    "id",
+    [
+      "id",
+      "name",
+      "builder",
+      "archived",
+      "send_strategy",
+      "send_timezone",
+      "exit_condition_enabled",
+      "exit_condition_conversion_metric_id",
+      "created_at",
+      "updated_at",
+    ],
+    64,
+  ),
+  object(
+    "campaign_audiences",
+    "id",
+    [
+      "id",
+      "campaign_id",
+      "name",
+      "priority",
+      "included",
+      "excluded",
+      "created",
+      "updated",
+    ],
+    64,
+  ),
+  object(
+    "campaign_messages",
+    "id",
+    [
+      "id",
+      "campaign_id",
+      "audience_id",
+      "name",
+      "status",
+      "send_time",
+      "send_strategy",
+      "is_tracking_opens",
+      "is_tracking_clicks",
+      "is_add_utm",
+      "created",
+      "updated",
+    ],
+    71,
+  ),
+  object(
+    "campaign_variations",
+    "id",
+    [
+      "id",
+      "message_id",
+      "name",
+      "channel",
+      "subject",
+      "preview_text",
+      "from_email",
+      "from_label",
+      "template_id",
+      "body",
+      "created",
+      "updated",
+    ],
+    80,
+  ),
+  object(
+    "campaign_message_stats",
+    ["campaign_message_id", "send_channel"],
+    [
+      "campaign_message_id",
+      "send_channel",
+      "campaign_id",
+      ...KLAVIYO_STATISTICS,
+      "text_message_spend",
+      "text_message_credit_usage_amount",
+    ],
+    66,
+  ),
+  object(
+    "flows",
+    "id",
+    ["id", "name", "status", "archived", "trigger_type", "created", "updated"],
+    9,
+  ),
+  object(
+    "flow_actions",
+    "id",
+    [
+      "id",
+      "flow_id",
+      "action_type",
+      "status",
+      "definition",
+      "created",
+      "updated",
+    ],
+    41,
+  ),
+  object(
+    "flow_messages",
+    "id",
+    [
+      "id",
+      "flow_action_id",
+      "flow_id",
+      "name",
+      "channel",
+      "subject",
+      "preview_text",
+      "from_email",
+      "from_label",
+      "template_id",
+      "created",
+      "updated",
+    ],
+    22,
+  ),
+  object(
+    "flow_message_daily",
+    ["flow_message_id", "send_channel", "date"],
+    [
+      "flow_message_id",
+      "send_channel",
+      "date",
+      "flow_id",
+      ...KLAVIYO_STATISTICS,
+    ],
+    9310,
+  ),
+  object(
+    "metrics",
+    "id",
+    [
+      "id",
+      "name",
+      "integration_name",
+      "integration_category",
+      "metric_type",
+      "created",
+      "updated",
+    ],
+    Object.keys(KLAVIYO_METRICS).length,
+  ),
+  object(
+    "events",
+    "id",
+    [
+      "id",
+      "metric_id",
+      "profile_id",
+      "datetime",
+      "uuid",
+      "value",
+      "event_id",
+      "attributed_campaign_id",
+      "attributed_campaign_message_id",
+      "attributed_flow_id",
+      "attributed_flow_message_id",
+      "properties",
+    ],
+    15640,
+  ),
+  object(
+    "metric_daily",
+    ["metric_id", "date"],
+    ["metric_id", "date", "count", "sum_value", "unique"],
+    1980,
+  ),
+  object(
+    "segment_daily",
+    ["segment_id", "date"],
+    [
+      "segment_id",
+      "date",
+      "members_added",
+      "members_removed",
+      "net_members_changed",
+      "total_members",
+    ],
+    1100,
+  ),
+];
+const klaviyoForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  list_members: [
+    fk("list_id", "lists", "id"),
+    fk("profile_id", "profiles", "id"),
+  ],
+  segment_members: [
+    fk("segment_id", "segments", "id"),
+    fk("profile_id", "profiles", "id"),
+  ],
+  campaign_audiences: [fk("campaign_id", "campaigns", "id")],
+  campaign_messages: [
+    fk("campaign_id", "campaigns", "id"),
+    fk("audience_id", "campaign_audiences", "id"),
+  ],
+  campaign_variations: [fk("message_id", "campaign_messages", "id")],
+  campaign_message_stats: [
+    fk("campaign_message_id", "campaign_messages", "id"),
+  ],
+  flow_actions: [fk("flow_id", "flows", "id")],
+  flow_messages: [fk("flow_action_id", "flow_actions", "id")],
+  flow_message_daily: [fk("flow_message_id", "flow_messages", "id")],
+  events: [
+    fk("metric_id", "metrics", "id"),
+    fk("profile_id", "profiles", "id"),
+    fk("attributed_campaign_message_id", "campaign_messages", "id"),
+    fk("attributed_flow_message_id", "flow_messages", "id"),
+  ],
+  metric_daily: [fk("metric_id", "metrics", "id")],
+  segment_daily: [fk("segment_id", "segments", "id")],
+};
+
+// klaviyo.go's Prepare: a private key, a history start from 2012-01-01 to
+// today (blank: two years back, stored), and metric and segment ids
+// trimmed, sorted and without repeats, at most 100 segments.
+function prepareKlaviyo(
+  raw: KlaviyoConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const key = String(raw.apiKey || "").trim();
+  if (!/^pk_[0-9A-Za-z_]{16,64}$/.test(key))
+    return invalid("enter a Klaviyo private API key (pk_…)");
+  const today = new Date().toISOString().slice(0, 10);
+  let historyStart = String(raw.historyStart || "").trim();
+  if (!historyStart) {
+    const back = new Date(`${today}T00:00:00Z`);
+    back.setUTCFullYear(back.getUTCFullYear() - 2);
+    historyStart = back.toISOString().slice(0, 10);
+  }
+  const date = new Date(`${historyStart}T00:00:00Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== historyStart ||
+    historyStart < "2012-01-01" ||
+    historyStart > today
+  )
+    return invalid(
+      "the history start must be a date from 2012-01-01 to today, like 2022-06-01",
+    );
+  const ids = (list: string[] | undefined, what: string) => {
+    const out = [...new Set((list || []).map((id) => String(id).trim()))]
+      .filter(Boolean)
+      .sort();
+    const bad = out.find((id) => !/^[0-9A-Za-z]{1,64}$/.test(id));
+    return bad === undefined
+      ? out
+      : invalid(`${JSON.stringify(bad)} is not a Klaviyo ${what} id`);
+  };
+  const eventMetricIds = ids(raw.eventMetricIds, "metric"),
+    segmentIds = ids(raw.segmentIds, "segment"),
+    conversion = ids(
+      raw.conversionMetricId ? [raw.conversionMetricId] : [],
+      "metric",
+    );
+  if (!Array.isArray(eventMetricIds)) return eventMetricIds;
+  if (!Array.isArray(segmentIds)) return segmentIds;
+  if (!Array.isArray(conversion)) return conversion;
+  if (segmentIds.length > 100) return invalid("choose at most 100 segments");
+  return {
+    kind: "klaviyo",
+    settings: {
+      klaviyo: {
+        historyStart,
+        ...(eventMetricIds.length ? { eventMetricIds } : {}),
+        ...(segmentIds.length ? { segmentIds } : {}),
+        ...(conversion.length ? { conversionMetricId: conversion[0] } : {}),
+        ...(raw.predictiveAnalytics ? { predictiveAnalytics: true } : {}),
+      },
+    },
+    secret: key,
+    workspaceId,
+  };
+}
+
+// klaviyo.go's Discover, in its words: a chosen metric or segment the
+// account lacks is refused, empty event and conversion metrics are filled
+// with Placed Order, and each table the key or the settings leave out is
+// unavailable, saying why.
+function discoverKlaviyo(
+  s: KlaviyoConnectorConfig,
+  secret: string,
+): { discovery: ConnectorDiscovery; settings: ConnectorConfig } | SourceError {
+  const metrics = Object.keys(KLAVIYO_METRICS).filter(
+    (id) =>
+      !secret.includes("noorders") || KLAVIYO_METRICS[id] !== "Placed Order",
+  );
+  const lacking = [...(s.eventMetricIds || []), s.conversionMetricId || ""]
+    .filter(Boolean)
+    .find((id) => !metrics.includes(id));
+  if (lacking)
+    return refused(
+      `Klaviyo has no metric ${lacking}; choose metrics this account has`,
+    );
+  const segment = (s.segmentIds || []).find(
+    (id) => !KLAVIYO_SEGMENTS.includes(id),
+  );
+  if (segment)
+    return refused(
+      `Klaviyo has no segment ${segment}; choose segments this account has`,
+    );
+  const placed = metrics.filter((id) => KLAVIYO_METRICS[id] === "Placed Order");
+  const filled: KlaviyoConnectorConfig = {
+    ...s,
+    ...(!s.eventMetricIds?.length && placed.length
+      ? { eventMetricIds: placed }
+      : {}),
+    ...(!s.conversionMetricId && placed.length
+      ? { conversionMetricId: placed[0] }
+      : {}),
+  };
+  const noProfiles = secret.includes("noprofiles");
+  const reasons: Record<string, string> = {
+    ...(noProfiles
+      ? {
+          profiles: "the key lacks Read access to Profiles (profiles:read)",
+          list_members: "the key lacks Read access to Profiles (profiles:read)",
+          segment_members:
+            "the key lacks Read access to Profiles (profiles:read)",
+        }
+      : {}),
+    ...(!noProfiles && !filled.segmentIds?.length
+      ? {
+          segment_members:
+            "choose the segments whose members to read in the connection's settings",
+        }
+      : {}),
+    ...(!filled.eventMetricIds?.length
+      ? {
+          events:
+            "this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+        }
+      : {}),
+    ...(!filled.conversionMetricId
+      ? Object.fromEntries(
+          ["campaign_message_stats", "flow_message_daily"].map((t) => [
+            t,
+            "this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+          ]),
+        )
+      : {}),
+  };
+  return {
+    discovery: apiDiscovery(
+      klaviyoObjects,
+      klaviyoForeignKeys,
+      (name) => !reasons[name],
+      (name) => reasons[name]!,
+    ),
+    settings: { klaviyo: filled },
+  };
+}
+
+// ---------------------------------------------------------------- Meta Ads
+
+// Meta's Marketing API, as meta_ads.go reads it with a system user's
+// token: the ad accounts it is assigned (act_1234567890, Acme Shop, and
+// act_2345678901, Acme EU), their campaigns, ad sets, ads and creatives,
+// and each ad's daily insights, also by age and gender, country and
+// placement, and its actions by type.
+const META_ADS_ACCOUNTS = ["1234567890", "2345678901"];
+// Who and which day every insights row is, as meta_ads.go's
+// metaAdsIDColumns: account_month is the account and the day's month.
+const META_ADS_ID_COLUMNS = [
+  "account_id",
+  "account_month",
+  "date",
+  "ad_id",
+  "ad_set_id",
+  "campaign_id",
+];
+const metaAdsObjects = [
+  object(
+    "ad_accounts",
+    "account_id",
+    [
+      "account_id",
+      "name",
+      "currency",
+      "timezone_name",
+      "timezone_offset_hours_utc",
+      "account_status",
+      "disable_reason",
+      "business_id",
+      "business_name",
+      "amount_spent",
+      "spend_cap",
+      "created_time",
+    ],
+    2,
+  ),
+  object(
+    "campaigns",
+    "campaign_id",
+    [
+      "campaign_id",
+      "account_id",
+      "name",
+      "objective",
+      "status",
+      "configured_status",
+      "effective_status",
+      "buying_type",
+      "bid_strategy",
+      "daily_budget",
+      "lifetime_budget",
+      "budget_remaining",
+      "spend_cap",
+      "special_ad_categories",
+      "start_time",
+      "stop_time",
+      "created_time",
+      "updated_time",
+    ],
+    14,
+  ),
+  object(
+    "ad_sets",
+    "ad_set_id",
+    [
+      "ad_set_id",
+      "campaign_id",
+      "account_id",
+      "name",
+      "status",
+      "effective_status",
+      "optimization_goal",
+      "billing_event",
+      "bid_strategy",
+      "bid_amount",
+      "daily_budget",
+      "lifetime_budget",
+      "destination_type",
+      "attribution_spec",
+      "promoted_object",
+      "targeting",
+      "start_time",
+      "end_time",
+      "created_time",
+      "updated_time",
+    ],
+    38,
+  ),
+  object(
+    "ads",
+    "ad_id",
+    [
+      "ad_id",
+      "ad_set_id",
+      "campaign_id",
+      "account_id",
+      "creative_id",
+      "name",
+      "status",
+      "configured_status",
+      "effective_status",
+      "created_time",
+      "updated_time",
+    ],
+    112,
+  ),
+  object(
+    "ad_creatives",
+    "creative_id",
+    [
+      "creative_id",
+      "account_id",
+      "name",
+      "title",
+      "body",
+      "object_type",
+      "call_to_action_type",
+      "link_url",
+      "url_tags",
+      "image_url",
+      "thumbnail_url",
+      "video_id",
+      "effective_object_story_id",
+      "instagram_permalink_url",
+      "status",
+      "object_story_spec",
+      "asset_feed_spec",
+    ],
+    97,
+  ),
+  ...(
+    [
+      ["ad_insights_daily", [], 18_420],
+      ["ad_insights_age_gender_daily", ["age", "gender"], 141_380],
+      ["ad_insights_country_daily", ["country"], 52_310],
+      [
+        "ad_insights_placement_daily",
+        ["publisher_platform", "platform_position"],
+        96_840,
+      ],
+    ] as const
+  ).map(([name, breakdowns, rows]) =>
+    object(
+      name,
+      ["ad_id", "date", ...breakdowns],
+      [
+        ...META_ADS_ID_COLUMNS,
+        ...breakdowns,
+        // The names only the daily table carries, so a deleted ad, which
+        // no object table lists, still reads by name.
+        ...(breakdowns.length
+          ? []
+          : [
+              "ad_name",
+              "ad_set_name",
+              "campaign_name",
+              "objective",
+              "optimization_goal",
+              "attribution_setting",
+            ]),
+        "account_currency",
+        "impressions",
+        "clicks",
+        "inline_link_clicks",
+        "spend",
+        "cpm",
+        "cpc",
+        "ctr",
+        "purchases",
+        "purchase_value",
+        "add_to_cart",
+        "initiate_checkout",
+        "landing_page_views",
+        ...(breakdowns.length
+          ? []
+          : [
+              "reach",
+              "frequency",
+              "outbound_clicks",
+              "video_p25_watched",
+              "video_p50_watched",
+              "video_p75_watched",
+              "video_p100_watched",
+            ]),
+      ],
+      rows,
+    ),
+  ),
+  object(
+    "ad_actions_daily",
+    ["ad_id", "date", "action_type"],
+    [
+      ...META_ADS_ID_COLUMNS,
+      "action_type",
+      "count",
+      "value",
+      ...["count", "value"].flatMap((m) =>
+        ["1d_click", "7d_click", "28d_click", "1d_view"].map(
+          (w) => `${m}_${w}`,
+        ),
+      ),
+    ],
+    88_060,
+  ),
+];
+const metaAdsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  campaigns: [fk("account_id", "ad_accounts")],
+  ad_sets: [fk("campaign_id", "campaigns"), fk("account_id", "ad_accounts")],
+  ads: [
+    fk("ad_set_id", "ad_sets"),
+    fk("campaign_id", "campaigns"),
+    fk("creative_id", "ad_creatives"),
+    fk("account_id", "ad_accounts"),
+  ],
+  ad_creatives: [fk("account_id", "ad_accounts")],
+  ...Object.fromEntries(
+    metaAdsObjects
+      .slice(5)
+      .map((o) => [
+        o.name,
+        [
+          fk("ad_id", "ads"),
+          fk("ad_set_id", "ad_sets"),
+          fk("campaign_id", "campaigns"),
+          fk("account_id", "ad_accounts"),
+        ],
+      ]),
+  ),
+};
+
+/** A UTC day, YYYY-MM-DD. */
+const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+
+/**
+ * meta_ads.go's metaAdsServedFrom: the first of the first whole month Meta
+ * still serves on `today` (37 months back, less 3 days).
+ */
+function metaAdsServedFrom(today: Date): string {
+  const oldest = new Date(
+    Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth() - 37,
+      today.getUTCDate() + 3,
+    ),
+  );
+  const first = new Date(
+    Date.UTC(oldest.getUTCFullYear(), oldest.getUTCMonth(), 1),
+  );
+  if (first < oldest) first.setUTCMonth(first.getUTCMonth() + 1);
+  return utcDay(first);
+}
+
+// meta_ads.go's Prepare: a token of 32 to 512 letters and digits, ad
+// account ids as act_<digits> or <digits>, stored as digits, sorted and
+// once each, and a history start from 2010-01-01 to today, two years back
+// when left empty.
+function prepareMetaAds(
+  raw: MetaAdsConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const token = String(raw.apiKey || "").trim();
+  if (!/^[A-Za-z0-9]{32,512}$/.test(token))
+    return invalid("enter a Meta system user access token");
+  const ids: string[] = [];
+  for (const id of (raw.adAccountIds || []).map((id) => String(id).trim())) {
+    const digits = id.replace(/^act_/, "");
+    if (!/^[0-9]{1,20}$/.test(digits))
+      return invalid(
+        `an ad account id is act_ and its digits, or the digits alone: ${JSON.stringify(id)} is neither`,
+      );
+    if (!ids.includes(digits)) ids.push(digits);
+  }
+  ids.sort();
+  const now = new Date(),
+    today = utcDay(now),
+    historyStart =
+      String(raw.historyStart || "").trim() ||
+      utcDay(
+        new Date(
+          Date.UTC(
+            now.getUTCFullYear() - 2,
+            now.getUTCMonth(),
+            now.getUTCDate(),
+          ),
+        ),
+      );
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+    utcDay(new Date(historyStart + "T00:00:00Z")) !== historyStart
+  )
+    return invalid("the history start is a date, YYYY-MM-DD");
+  if (historyStart < "2010-01-01" || historyStart > today)
+    return invalid("the history start is a day from 2010-01-01 to today");
+  return {
+    kind: "meta_ads",
+    settings: {
+      metaAds: { ...(ids.length ? { adAccountIds: ids } : {}), historyStart },
+    },
+    secret: token,
+    workspaceId,
+  };
+}
+
+// meta_ads.go's Discover, in its words: a token containing "noperm" lacks
+// ads_read, one containing "noaccount" is assigned no ad account (when
+// none is named), and a named account the mock lacks can't be read. A
+// history start before what Meta serves, and a token containing "devtier"
+// (an app on the development access tier), warn.
+function discoverMetaAds(
+  s: MetaAdsConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  if (secret.includes("noperm"))
+    return refused(
+      "this access token lacks the ads_read permission; generate a new system user token with ads_read",
+    );
+  const named = s.adAccountIds || [];
+  if (!named.length && secret.includes("noaccount"))
+    return refused(
+      "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+    );
+  const lost = named.find((id) => !META_ADS_ACCOUNTS.includes(id));
+  if (lost)
+    return refused(
+      `the system user can't read ad account act_${lost}; assign it the account with View performance or Full control in Business settings › Accounts › Ad accounts`,
+    );
+  const served = metaAdsServedFrom(new Date()),
+    warnings = [
+      ...((s.historyStart || "") < served
+        ? [
+            `Meta serves insights only from ${served} on, so Foundry never reads the days before it; each day Foundry reads stays once Meta no longer serves it`,
+          ]
+        : []),
+      ...(secret.includes("devtier")
+        ? [
+            "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; ask for standard access in the app's Marketing API settings",
+          ]
+        : []),
+    ];
+  const d = apiDiscovery(metaAdsObjects, metaAdsForeignKeys, () => true);
+  return warnings.length ? { ...d, warnings } : d;
+}
+
+// ---------------------------------------------------------------- Google Ads
+
+const GOOGLE_ADS_METRICS =
+  "impressions clicks interactions cost_micros conversions conversions_value all_conversions all_conversions_value view_through_conversions";
+
+// google_ads.go's tables: each keyed as the backend keys it, with
+// customer_id first and a daily table's date and month after it.
+const googleAdsTables: {
+  name: string;
+  key: string[];
+  columns: string[];
+  links: Record<string, string>;
+  daily?: true;
+  rows: number;
+}[] = (
+  [
+    [
+      "customers",
+      ["customer_id"],
+      "name currency_code time_zone manager test_account status auto_tagging_enabled manager_id",
+      {},
+      false,
+      3,
+    ],
+    [
+      "campaigns",
+      ["campaign_id"],
+      "campaign_id name status serving_status primary_status channel_type channel_sub_type bidding_strategy_type start_date_time end_date_time budget_id budget_amount_micros",
+      {},
+      false,
+      14,
+    ],
+    [
+      "ad_groups",
+      ["ad_group_id"],
+      "ad_group_id campaign_id name status type cpc_bid_micros",
+      { campaign_id: "campaigns" },
+      false,
+      41,
+    ],
+    [
+      "ads",
+      ["ad_group_id", "ad_id"],
+      "ad_group_id ad_id campaign_id type name status ad_strength approval_status final_urls headlines descriptions",
+      { ad_group_id: "ad_groups" },
+      false,
+      96,
+    ],
+    [
+      "keywords",
+      ["ad_group_id", "criterion_id"],
+      "ad_group_id criterion_id campaign_id text match_type status negative cpc_bid_micros quality_score",
+      { ad_group_id: "ad_groups" },
+      false,
+      318,
+    ],
+    [
+      "conversion_actions",
+      ["conversion_action_id"],
+      "conversion_action_id name category type status primary_for_goal counting_type click_through_lookback_window_days default_value",
+      {},
+      false,
+      6,
+    ],
+    [
+      "campaign_daily",
+      ["campaign_id", "date"],
+      `campaign_id ${GOOGLE_ADS_METRICS}`,
+      { campaign_id: "campaigns" },
+      true,
+      5110,
+    ],
+    [
+      "ad_group_daily",
+      ["ad_group_id", "date"],
+      `ad_group_id campaign_id ${GOOGLE_ADS_METRICS}`,
+      { ad_group_id: "ad_groups" },
+      true,
+      14965,
+    ],
+    [
+      "search_terms_daily",
+      [
+        "ad_group_id",
+        "keyword_criterion_id",
+        "search_term",
+        "match_type",
+        "date",
+      ],
+      "ad_group_id keyword_criterion_id search_term match_type campaign_id keyword_text status impressions clicks cost_micros conversions conversions_value",
+      { ad_group_id: "ad_groups" },
+      true,
+      48211,
+    ],
+    [
+      "pmax_search_terms_daily",
+      ["campaign_id", "search_term", "date"],
+      "campaign_id search_term impressions clicks cost_micros conversions conversions_value",
+      { campaign_id: "campaigns" },
+      true,
+      9022,
+    ],
+    [
+      "conversions_daily",
+      ["campaign_id", "conversion_action_id", "date"],
+      "campaign_id conversion_action_id conversions conversions_value all_conversions all_conversions_value conversions_by_conversion_date",
+      { campaign_id: "campaigns", conversion_action_id: "conversion_actions" },
+      true,
+      7402,
+    ],
+  ] as const
+).map(([name, key, columns, links, daily, rows]) => ({
+  name,
+  key: [...key],
+  columns: [
+    "customer_id",
+    ...(daily ? ["date", "month"] : []),
+    ...columns.split(" "),
+  ].filter((c, i, all) => all.indexOf(c) === i),
+  links: { customer_id: "customers", ...links },
+  ...(daily ? { daily: true as const } : {}),
+  rows,
+}));
+
+// The accounts a mock credential reaches (the header's words).
+const GOOGLE_ADS_MANAGER = "1111111111",
+  GOOGLE_ADS_DIRECT = "2222222222",
+  GOOGLE_ADS_CLIENTS: Record<string, boolean> = {
+    "3333333333": true,
+    "4444444444": true,
+    "5555555555": false,
+  };
+
+/** A customer ID as Google Ads shows it, as google_ads.go's googleAdsShown. */
+const googleAdsShown = (id: string) =>
+  id.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3");
+
+/** UTC day `months` and `days` from today, as Go's AddDate on the day. */
+const googleAdsDayFrom = (years: number, months: number, days: number) => {
+  const now = new Date();
+  return new Date(
+    Date.UTC(
+      now.getUTCFullYear() + years,
+      now.getUTCMonth() + months,
+      now.getUTCDate() + days,
+    ),
+  )
+    .toISOString()
+    .slice(0, 10);
+};
+
+/** The credential the secret holds: its type, or undefined when it is none. */
+function googleAdsAuth(
+  secret: string,
+):
+  | { type: "service_account" | "authorized_user"; clientId: string }
+  | undefined {
+  if (serviceAccount(secret)) return { type: "service_account", clientId: "" };
+  try {
+    const k = JSON.parse(secret) as Record<string, unknown>;
+    const part = (f: string) =>
+      typeof k[f] === "string" ? String(k[f]).trim() : "";
+    return k?.type === "authorized_user" &&
+      part("client_id") &&
+      part("client_secret") &&
+      part("refresh_token")
+      ? { type: "authorized_user", clientId: part("client_id") }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// google_ads.go's Prepare: the credential's shape, customer IDs without
+// their hyphens and spaces (10 digits, sorted, once each, at most 50), and
+// the first day of history (two years back when blank).
+function prepareGoogleAds(
+  raw: GoogleAdsConnectorConfig & Record<string, unknown>,
+  workspaceId: string,
+): Source | SourceError {
+  const secret = String(raw.credentialsJson || "").trim();
+  if (!googleAdsAuth(secret))
+    return invalid(
+      "paste a service account's JSON key, or the OAuth client ID, client secret and refresh token (authorized-user JSON)",
+    );
+  const known = new Set([
+    "credentialsJson",
+    "loginCustomerId",
+    "customerIds",
+    "historyStart",
+  ]);
+  if (Object.keys(raw).some((k) => !known.has(k)))
+    return invalid(
+      "this connector takes only its credential, its login customer ID, its account IDs and the first day of history to keep",
+    );
+  const id = (text: string, blank: boolean): string | SourceError => {
+    const typed = String(text).trim(),
+      digits = typed.replace(/[- ]/g, "");
+    if (!digits && blank) return "";
+    return /^\d{10}$/.test(digits)
+      ? digits
+      : invalid(
+          `a Google Ads customer ID is 10 digits, such as 123-456-7890: ${JSON.stringify(typed)} is not one`,
+        );
+  };
+  const login = id(raw.loginCustomerId || "", true);
+  if (typeof login !== "string") return login;
+  const ids: string[] = [];
+  for (const text of raw.customerIds || []) {
+    const one = id(text, false);
+    if (typeof one !== "string") return one;
+    ids.push(one);
+  }
+  const customerIds = [...new Set(ids)].sort();
+  if (customerIds.length > 50)
+    return invalid("choose at most 50 Google Ads accounts");
+  const today = googleAdsDayFrom(0, 0, 0),
+    typed = String(raw.historyStart || "").trim();
+  let historyStart = typed || googleAdsDayFrom(-2, 0, 0);
+  if (typed) {
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typed),
+      at = day && new Date(`${typed}T00:00:00Z`);
+    if (
+      !day ||
+      !at ||
+      Number.isNaN(at.getTime()) ||
+      at.toISOString().slice(0, 10) !== typed
+    )
+      return invalid("enter the first day of history as YYYY-MM-DD");
+    if (typed < "2000-01-01" || typed > today)
+      return invalid(
+        "the first day of history must be between 2000-01-01 and today",
+      );
+    historyStart = typed;
+  }
+  return {
+    kind: "google_ads",
+    settings: {
+      googleAds: {
+        ...(login ? { loginCustomerId: login } : {}),
+        ...(customerIds.length ? { customerIds } : {}),
+        historyStart,
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+// google_ads.go's Discover, in its words: the credential (the header's
+// trigger words), then the accounts read, stored when none were chosen,
+// then every table, with the warnings a test gives.
+function discoverGoogleAds(
+  s: GoogleAdsConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): { discovery: ConnectorDiscovery; settings: ConnectorConfig } | SourceError {
+  const project = "the Google Cloud project of this credential";
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        googleAdsAuth(secret)?.type === "authorized_user"
+          ? "Google rejected the refresh token: it was revoked, went unused for six months, came from an OAuth app still in Testing (those last 7 days), or ran past a Google Workspace admin's session length for Google Cloud services (1 to 24 hours, for a token with the cloud-platform scope); create a new refresh token, or use a service account key"
+          : "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+      ),
+      rejected: true,
+    };
+  if (secret.includes("apioff"))
+    return refused(
+      `enable the Google Ads API in ${project} (APIs & Services › Library › Google Ads API)`,
+    );
+  if (secret.includes("testaccess"))
+    return refused(
+      `${project} has Test access to the Google Ads API only; apply for Explorer access on its Google Ads API page in Cloud Console`,
+    );
+  if (secret.includes("noaccounts"))
+    return refused(
+      "this Google account or service account is a user of no Google Ads account; add it under Admin › Access and security in Google Ads",
+    );
+  const login = s.loginCustomerId || "",
+    chosen = s.customerIds || [];
+  if (login && login !== GOOGLE_ADS_MANAGER && login !== GOOGLE_ADS_DIRECT)
+    return refused(
+      `${googleAdsShown(login)} is not an account this credential is a user of; use the manager account it was added to`,
+    );
+  // Each account's enabled state, and whether it is a manager.
+  const known: Record<string, { enabled: boolean; manager: boolean }> =
+    login === GOOGLE_ADS_MANAGER
+      ? Object.fromEntries(
+          Object.entries(GOOGLE_ADS_CLIENTS).map(([id, enabled]) => [
+            id,
+            { enabled, manager: false },
+          ]),
+        )
+      : {
+          [GOOGLE_ADS_MANAGER]: { enabled: true, manager: true },
+          [GOOGLE_ADS_DIRECT]: { enabled: true, manager: false },
+        };
+  for (const id of chosen) {
+    const a = known[id];
+    if (!a && login)
+      return refused(
+        `the credential can't reach Google Ads account ${googleAdsShown(id)} through manager account ${googleAdsShown(login)}; check the account IDs and the login customer ID`,
+      );
+    if (!a)
+      return refused(
+        `the credential can't read Google Ads account ${googleAdsShown(id)}; set the manager account (login customer ID) it reaches ${googleAdsShown(id)} through, or add the credential to the account`,
+      );
+    if (a.manager)
+      return invalid(
+        `${googleAdsShown(id)} is a manager account: set it as the login customer ID and choose the client accounts under it`,
+      );
+    if (!a.enabled)
+      return refused(
+        `Google Ads account ${googleAdsShown(id)} is cancelled or not set up; remove it from the accounts`,
+      );
+  }
+  const customerIds = chosen.length
+    ? chosen
+    : Object.entries(known)
+        .filter(([, a]) => a.enabled && !a.manager)
+        .map(([id]) => id)
+        .sort();
+  const floor = googleAdsDayFrom(0, -37, 2),
+    warnings = forSync
+      ? []
+      : [
+          ...((s.historyStart || "") < floor
+            ? [
+                `Google Ads keeps daily data for 37 months: days before ${floor} can't be read, and are kept only from earlier syncs`,
+              ]
+            : []),
+          ...(secret.includes("sandbox")
+            ? [
+                "Google Ads test accounts serve no ads, so their reports have no metrics",
+              ]
+            : []),
+        ];
+  return {
+    discovery: {
+      tables: googleAdsTables.map((t) => ({
+        name: t.name,
+        columns: t.columns.map((name) => ({ name })),
+        primaryKey: t.key,
+        foreignKeys: Object.entries(t.links).map(([column, table]) => ({
+          column,
+          referencedTable: table,
+          referencedColumn: column,
+        })),
+      })),
+      ...(warnings.length ? { warnings } : {}),
+    },
+    settings: { googleAds: { ...s, customerIds } },
+  };
+}
+
+// ---------------------------------------------------------------- Amazon
+
+// amazon_seller.go's regions and their marketplaces, by id.
+const AMAZON_MARKETPLACES: Record<string, Record<string, string>> = {
+  na: {
+    A2EUQ1WTGCTBG2: "CA",
+    ATVPDKIKX0DER: "US",
+    A1AM78C64UM0Y8: "MX",
+    A2Q3Y263D00KWC: "BR",
+  },
+  eu: {
+    A28R8C7NBKEWEA: "IE",
+    A1RKKUPIHCS9HS: "ES",
+    A1F83G8C2ARO7P: "UK",
+    A13V1IB3VIYZZH: "FR",
+    AMEN7PMS3EDWL: "BE",
+    A1805IZSGTT6HS: "NL",
+    A1PA6795UKMFR9: "DE",
+    APJ6JRA9NG5V4: "IT",
+    A2NODRKZP88ZB9: "SE",
+    AE08WJ6YKNBMC: "ZA",
+    A1C3SOZRARQ6R3: "PL",
+    ARBP9OOSHTCHU: "EG",
+    A33AVAJ2PDY3EV: "TR",
+    A17E79C6D8DWNP: "SA",
+    A2VIGQ35RCS4UG: "AE",
+    A21TJRUUN4KGV: "IN",
+  },
+  fe: { A19VAU5U5O7RUS: "SG", A39IBJ37TRP1C6: "AU", A1VC38T7YXB528: "JP" },
+};
+// The marketplaces the mock's seller sells in, by region.
+const amazonSells: Record<string, string[]> = {
+  na: ["A2EUQ1WTGCTBG2", "ATVPDKIKX0DER"],
+  eu: [
+    "A13V1IB3VIYZZH",
+    "A1F83G8C2ARO7P",
+    "A1PA6795UKMFR9",
+    "A1RKKUPIHCS9HS",
+    "APJ6JRA9NG5V4",
+  ],
+  fe: ["A1VC38T7YXB528"],
+};
+const AMAZON_FINANCE = "Finance and Accounting",
+  AMAZON_ORDERS = "Inventory and Order Tracking",
+  AMAZON_FULFILLMENT = "Amazon Fulfillment",
+  AMAZON_PRICING = "Pricing",
+  AMAZON_LISTING = "Product Listing",
+  AMAZON_BRAND = "Brand Analytics";
+// amazon_seller.go's tables: key, the roles any one of which reads them,
+// the report window a full read asks a report for (days), and rows a
+// marketplace.
+const amazonTables: {
+  name: string;
+  key: string[];
+  roles: string[];
+  windowDays?: number;
+  rows: number;
+}[] = [
+  { name: "marketplaces", key: ["marketplace_id"], roles: [], rows: 1 },
+  {
+    name: "order_items",
+    key: ["amazon_order_id", "sku", "line"],
+    roles: [AMAZON_ORDERS, AMAZON_FULFILLMENT, AMAZON_PRICING],
+    windowDays: 30,
+    rows: 2140,
+  },
+  {
+    name: "transactions",
+    key: ["transaction_id", "line"],
+    roles: [AMAZON_FINANCE],
+    rows: 3920,
+  },
+  {
+    name: "financial_event_groups",
+    key: ["financial_event_group_id"],
+    roles: [AMAZON_FINANCE],
+    rows: 52,
+  },
+  {
+    name: "settlement_lines",
+    key: ["settlement_id", "line"],
+    roles: [AMAZON_FINANCE],
+    rows: 610,
+  },
+  {
+    name: "fba_inventory",
+    key: ["marketplace_id", "seller_sku"],
+    roles: [AMAZON_FULFILLMENT],
+    rows: 84,
+  },
+  {
+    name: "listings",
+    key: ["marketplace_id", "seller_sku"],
+    roles: [AMAZON_LISTING, AMAZON_ORDERS, AMAZON_PRICING],
+    rows: 96,
+  },
+  {
+    name: "catalog_items",
+    key: ["marketplace_id", "asin"],
+    roles: [AMAZON_LISTING],
+    rows: 90,
+  },
+  {
+    name: "fba_returns",
+    key: ["order_id", "sku", "license_plate_number", "return_date"],
+    roles: [AMAZON_FULFILLMENT, AMAZON_PRICING],
+    windowDays: 30,
+    rows: 71,
+  },
+  {
+    name: "merchant_returns",
+    key: ["order_id", "amazon_rma_id", "order_item_id"],
+    roles: [AMAZON_ORDERS],
+    windowDays: 60,
+    rows: 12,
+  },
+  {
+    name: "sales_traffic_daily",
+    key: ["marketplace_id", "date"],
+    roles: [AMAZON_BRAND],
+    rows: 730,
+  },
+  {
+    name: "sales_traffic_asin_daily",
+    key: ["marketplace_id", "date", "asin"],
+    roles: [AMAZON_BRAND],
+    rows: 18200,
+  },
+];
+const amazonForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  ...Object.fromEntries(
+    [
+      "order_items",
+      "fba_inventory",
+      "listings",
+      "catalog_items",
+      "sales_traffic_daily",
+      "sales_traffic_asin_daily",
+    ].map((t) => [
+      t,
+      [
+        {
+          column: "marketplace_id",
+          referencedTable: "marketplaces",
+          referencedColumn: "marketplace_id",
+        },
+      ],
+    ]),
+  ),
+  transactions: [
+    {
+      column: "financial_event_group_id",
+      referencedTable: "financial_event_groups",
+      referencedColumn: "financial_event_group_id",
+    },
+  ],
+};
+
+// amazon_seller.go's amazonLacks.
+function amazonLacks(roles: string[]) {
+  const fix =
+    ": add it to the app in Seller Central, authorize the app again and enter the new refresh token";
+  return roles.length === 1
+    ? `the app lacks the ${roles[0]} role${fix}`
+    : `the app has none of the roles ${roles.slice(0, -1).join(", ")} or ${roles.at(-1)}${fix.replace("add it", "add one")}`;
+}
+
+const utcMidnight = (d: Date) =>
+  new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+const yearsBack = (d: Date, years: number) => {
+  const out = new Date(d);
+  out.setUTCFullYear(out.getUTCFullYear() - years);
+  return out;
+};
+
+// amazon_seller.go's Prepare and amazonSecretOf, in their words; the
+// secret is stored as their JSON, as AmazonSellerSecret seals it.
+function prepareAmazonSeller(
+  raw: AmazonSellerConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const region = String(raw.region || "")
+    .trim()
+    .toLowerCase();
+  const table = AMAZON_MARKETPLACES[region];
+  if (!table)
+    return invalid(
+      "choose the region you sell in: na (North America and Brazil), eu (Europe, Middle East, India and Africa) or fe (Far East)",
+    );
+  const clientId = String(raw.clientId || "").trim(),
+    prefix = "amzn1.application-oa2-client.";
+  if (
+    clientId.startsWith("amzn1.sp.solution.") ||
+    clientId.startsWith("amzn1.sellerapps.app.")
+  )
+    return invalid(
+      "that is the app's ID; copy the LWA client identifier under View LWA credentials (amzn1.application-oa2-client.…)",
+    );
+  if (!clientId.startsWith(prefix) || clientId.length === prefix.length)
+    return invalid(
+      "enter the app's LWA client identifier (amzn1.application-oa2-client.…)",
+    );
+  const ids: string[] = [];
+  for (const raw_ of raw.marketplaceIds || []) {
+    const id = raw_.trim().toUpperCase();
+    if (!table[id])
+      return invalid(`"${id}" is not a marketplace of the ${region} region`);
+    ids.push(id);
+  }
+  const marketplaceIds = [...new Set(ids)].sort();
+  const today = utcMidnight(new Date());
+  let historyStart = String(raw.historyStart || "").trim();
+  if (!historyStart) historyStart = isoDay(yearsBack(today, 2));
+  else {
+    const start = new Date(historyStart + "T00:00:00Z");
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) ||
+      isNaN(start.getTime()) ||
+      isoDay(start) !== historyStart
+    )
+      return invalid("enter the history start as a date, YYYY-MM-DD");
+    if (start > today)
+      return invalid("the history start can't be in the future");
+    if (historyStart < "2015-01-01")
+      return invalid("the history start can't be before 2015-01-01");
+  }
+  const clientSecret = String(raw.clientSecret || "").trim(),
+    refreshToken = String(raw.refreshToken || "").trim();
+  if (!clientSecret || !refreshToken)
+    return invalid(
+      !clientSecret && !refreshToken
+        ? "enter the app's client secret and the refresh token"
+        : "enter the client secret and the refresh token together: a change to either needs both",
+    );
+  if (
+    !clientSecret.startsWith("amzn1.oa2-cs.v1.") ||
+    clientSecret === "amzn1.oa2-cs.v1."
+  )
+    return invalid(
+      "enter the app's LWA client secret (amzn1.oa2-cs.v1.…), under View LWA credentials",
+    );
+  if (!refreshToken.startsWith("Atzr|") || refreshToken === "Atzr|")
+    return invalid(
+      "enter the refresh token Seller Central shows when you authorize the app (Atzr|…)",
+    );
+  return {
+    kind: "amazon_seller",
+    settings: {
+      amazonSeller: {
+        region,
+        ...(marketplaceIds.length ? { marketplaceIds } : {}),
+        clientId,
+        historyStart,
+      },
+    },
+    secret: JSON.stringify({
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+    }),
+    workspaceId,
+  };
+}
+
+/** The stored Amazon pair, as the form's fields name them. */
+export function amazonSecretPair(secret: string) {
+  try {
+    const p = JSON.parse(secret) as {
+      client_secret?: string;
+      refresh_token?: string;
+    };
+    return {
+      clientSecret: p.client_secret || "",
+      refreshToken: p.refresh_token || "",
+    };
+  } catch {
+    return { clientSecret: "", refreshToken: "" };
+  }
+}
+
+// amazon_seller.go's Discover and amazonWarnings, in their words.
+function discoverAmazonSeller(
+  s: AmazonSellerConnectorConfig,
+  secret: string,
+  forSync: boolean,
+): ConnectorDiscovery | SourceError {
+  const { clientSecret, refreshToken } = amazonSecretPair(secret);
+  if (refreshToken.includes("bad"))
+    return {
+      ...refused(
+        "Amazon rejected the refresh token; authorize the app again in Seller Central › Apps and Services › Develop Apps and enter the new token with the client secret",
+      ),
+      rejected: true,
+    };
+  if (clientSecret.includes("expired"))
+    return {
+      ...refused(
+        "Amazon rejected the app's client id or secret. Amazon requires a new client secret every 180 days: rotate it under View LWA credentials and enter it here with the refresh token",
+      ),
+      rejected: true,
+    };
+  const region = s.region || "",
+    sells = amazonSells[region] || [];
+  for (const id of s.marketplaceIds || [])
+    if (!sells.includes(id))
+      return refused(
+        `the seller doesn't sell in marketplace ${id} (${AMAZON_MARKETPLACES[region]?.[id]}); choose another`,
+      );
+  const lacks = new Set([
+    ...(refreshToken.includes("nofinance") ? [AMAZON_FINANCE] : []),
+    ...(refreshToken.includes("nobrand") ? [AMAZON_BRAND] : []),
+  ]);
+  const readable = (t: (typeof amazonTables)[number]) =>
+    !t.roles.length || t.roles.some((r) => !lacks.has(r));
+  const ok = new Set(amazonTables.filter(readable).map((t) => t.name));
+  const d = apiDiscovery(
+    amazonTables.map((t) => object(t.name, t.key, [], t.rows)),
+    amazonForeignKeys,
+    (name) => ok.has(name),
+    (name) => amazonLacks(amazonTables.find((t) => t.name === name)!.roles),
+  );
+  if (forSync) return d;
+  const now = new Date(),
+    start = new Date((s.historyStart || "") + "T00:00:00Z"),
+    warnings: string[] = [];
+  if (
+    start < yearsBack(utcMidnight(now), 2) &&
+    (ok.has("sales_traffic_daily") || ok.has("settlement_lines"))
+  )
+    warnings.push(
+      "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; orders older than 2 years come from Amazon's archived-orders report",
+    );
+  // amazonFirstReadWarning: a report a window of each windowed report
+  // table, one a marketplace for listings and catalog items, seven for
+  // settlements, at one a minute after a burst of 15.
+  const days = Math.floor((now.getTime() - start.getTime()) / 86400000) + 1,
+    markets = (s.marketplaceIds?.length ? s.marketplaceIds : sells).length;
+  let reports = 0;
+  for (const t of amazonTables) {
+    if (!ok.has(t.name)) continue;
+    if (t.windowDays) reports += Math.ceil(days / t.windowDays);
+    else if (t.name === "listings" || t.name === "catalog_items")
+      reports += markets;
+    else if (t.name === "settlement_lines") reports += 7 * markets;
+  }
+  const minutes = Math.max(reports - 15, 0) + 10;
+  if (minutes >= 100)
+    warnings.push(
+      `a full read asks Amazon for about ${reports} reports, which takes about ${(minutes / 60).toFixed(1)} hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout`,
+    );
+  return warnings.length ? { ...d, warnings } : d;
+}
+
+// ---------------------------------------------------------------- sevdesk
+
+// A sevdesk account's bookkeeping (sevdesk.go): its tables in
+// sevdeskTables' order, each keyed by sevdesk's id (accounts by
+// account_datev_id), with the columns sevdeskRow writes.
+const sevdeskObjects: ApiObject[] = [
+  object(
+    "contacts",
+    "id",
+    [
+      "id",
+      "name",
+      "surename",
+      "familyname",
+      "parent_id",
+      "category_id",
+      "customer_number",
+      "vat_number",
+      "tax_number",
+      "created_at",
+      "updated_at",
+    ],
+    412,
+  ),
+  object(
+    "contact_addresses",
+    "id",
+    ["id", "contact_id", "street", "zip", "city", "country_id", "category_id"],
+    380,
+  ),
+  object(
+    "communication_ways",
+    "id",
+    ["id", "contact_id", "type", "value", "key_id", "main"],
+    655,
+  ),
+  object(
+    "accounting_contacts",
+    "id",
+    ["id", "contact_id", "debitor_number", "creditor_number"],
+    398,
+  ),
+  object(
+    "invoices",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "invoice_number",
+      "invoice_type",
+      "status",
+      "invoice_date",
+      "delivery_date",
+      "pay_date",
+      "currency",
+      "sum_net",
+      "sum_tax",
+      "sum_gross",
+      "paid_amount",
+      "tax_rule_id",
+      "enshrined",
+      "origin_id",
+      "origin_type",
+      "created_at",
+      "updated_at",
+    ],
+    1840,
+  ),
+  object(
+    "invoice_positions",
+    "id",
+    [
+      "id",
+      "invoice_id",
+      "part_id",
+      "name",
+      "text",
+      "quantity",
+      "price_net",
+      "price_gross",
+      "tax_rate",
+      "sum_net_accounting",
+    ],
+    4210,
+  ),
+  object(
+    "credit_notes",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "credit_note_number",
+      "status",
+      "credit_note_date",
+      "sum_net",
+      "sum_gross",
+      "booking_category",
+      "ref_src_invoice_id",
+    ],
+    37,
+  ),
+  object(
+    "credit_note_positions",
+    "id",
+    [
+      "id",
+      "credit_note_id",
+      "part_id",
+      "name",
+      "quantity",
+      "price_net",
+      "tax_rate",
+    ],
+    52,
+  ),
+  object(
+    "orders",
+    "id",
+    [
+      "id",
+      "contact_id",
+      "order_number",
+      "order_type",
+      "status",
+      "order_date",
+      "sum_net",
+      "sum_gross",
+      "created_at",
+      "updated_at",
+    ],
+    264,
+  ),
+  object(
+    "order_positions",
+    "id",
+    ["id", "order_id", "part_id", "name", "quantity", "price_net", "tax_rate"],
+    590,
+  ),
+  object(
+    "vouchers",
+    "id",
+    [
+      "id",
+      "supplier_id",
+      "supplier_name",
+      "voucher_type",
+      "credit_debit",
+      "status",
+      "voucher_date",
+      "pay_date",
+      "sum_net",
+      "sum_tax",
+      "sum_gross",
+      "paid_amount",
+      "tax_rule_id",
+      "enshrined",
+      "document_id",
+      "created_at",
+      "updated_at",
+    ],
+    2315,
+  ),
+  object(
+    "voucher_positions",
+    "id",
+    [
+      "id",
+      "voucher_id",
+      "account_datev_id",
+      "accounting_type_id",
+      "tax_rate",
+      "net",
+      "sum_net",
+      "sum_tax",
+      "sum_gross",
+      "is_asset",
+      "comment",
+    ],
+    3120,
+  ),
+  object(
+    "check_accounts",
+    "id",
+    [
+      "id",
+      "name",
+      "type",
+      "iban",
+      "bic",
+      "currency",
+      "accounting_number",
+      "balance",
+      "status",
+      "last_sync",
+    ],
+    4,
+  ),
+  object(
+    "check_account_transactions",
+    "id",
+    [
+      "id",
+      "check_account_id",
+      "value_date",
+      "entry_date",
+      "amount",
+      "payee_payer_name",
+      "payee_payer_acct_no",
+      "paymt_purpose",
+      "status",
+      "source_transaction_id",
+      "target_transaction_id",
+      "enshrined",
+    ],
+    5872,
+  ),
+  object(
+    "transaction_bookings",
+    "id",
+    [
+      "id",
+      "check_account_transaction_id",
+      "object_id",
+      "object_type",
+      "amount_paid",
+      "booking_date",
+      "from_status",
+      "to_status",
+    ],
+    4033,
+  ),
+  object(
+    "accounts",
+    "account_datev_id",
+    [
+      "account_datev_id",
+      "account_number",
+      "account_name",
+      "description",
+      "allowed_receipt_types",
+    ],
+    1208,
+  ),
+  object(
+    "accounting_types",
+    "id",
+    ["id", "name", "skr03", "skr04", "parent_id", "translation_code"],
+    312,
+  ),
+  object(
+    "parts",
+    "id",
+    [
+      "id",
+      "part_number",
+      "name",
+      "price_net",
+      "price_gross",
+      "price_purchase",
+      "tax_rate",
+      "stock",
+      "unity_id",
+      "status",
+    ],
+    96,
+  ),
+  object("tags", "id", ["id", "name"], 18),
+  object(
+    "tag_relations",
+    "id",
+    ["id", "tag_id", "object_id", "object_type"],
+    240,
+  ),
+];
+// sevdeskForeignKeys: the references whose both ends are tables.
+const sevdeskForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  contacts: [fk("parent_id", "contacts", "id")],
+  contact_addresses: [fk("contact_id", "contacts", "id")],
+  communication_ways: [fk("contact_id", "contacts", "id")],
+  accounting_contacts: [fk("contact_id", "contacts", "id")],
+  invoices: [fk("contact_id", "contacts", "id")],
+  invoice_positions: [
+    fk("invoice_id", "invoices", "id"),
+    fk("part_id", "parts", "id"),
+  ],
+  credit_notes: [
+    fk("contact_id", "contacts", "id"),
+    fk("ref_src_invoice_id", "invoices", "id"),
+  ],
+  credit_note_positions: [
+    fk("credit_note_id", "credit_notes", "id"),
+    fk("part_id", "parts", "id"),
+  ],
+  orders: [fk("contact_id", "contacts", "id")],
+  order_positions: [
+    fk("order_id", "orders", "id"),
+    fk("part_id", "parts", "id"),
+  ],
+  vouchers: [fk("supplier_id", "contacts", "id")],
+  voucher_positions: [
+    fk("voucher_id", "vouchers", "id"),
+    fk("account_datev_id", "accounts", "account_datev_id"),
+    fk("accounting_type_id", "accounting_types", "id"),
+  ],
+  check_account_transactions: [
+    fk("check_account_id", "check_accounts", "id"),
+    fk("source_transaction_id", "check_account_transactions", "id"),
+    fk("target_transaction_id", "check_account_transactions", "id"),
+  ],
+  transaction_bookings: [
+    fk("check_account_transaction_id", "check_account_transactions", "id"),
+  ],
+  tag_relations: [fk("tag_id", "tags", "id")],
+};
+// The lists outside sevdesk's published API, by their paths.
+const sevdeskUnpublished: Record<string, string> = {
+  transaction_bookings: "/CheckAccountTransactionLog",
+  accounting_types: "/AccountingType",
+};
+
+// sevdesk.go's Discover, in its words. A token is 32 hexadecimal
+// characters, so its trigger words are hexadecimal too: one containing
+// "fee" is on a tariff below Buchhaltung Pro (no API access: the test
+// fails), "decade" an account still on bookkeeping system 1.0 (accounts
+// unavailable, with a warning), "face" a user who isn't an administrator
+// and may not read the bank accounts (check_accounts,
+// check_account_transactions and transaction_bookings unavailable), and
+// "dead" one whose account sevdesk no longer serves the unpublished lists
+// for (transaction_bookings and accounting_types unavailable).
+function discoverSevdesk(secret: string): ConnectorDiscovery | SourceError {
+  if (secret.includes("fee"))
+    return refused(
+      "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher",
+    );
+  const legacy = secret.includes("decade"),
+    why = (name: string) =>
+      legacy && name === "accounts"
+        ? "sevdesk serves booking accounts this way only on bookkeeping system 2.0"
+        : secret.includes("face") &&
+            [
+              "check_accounts",
+              "check_account_transactions",
+              "transaction_bookings",
+            ].includes(name)
+          ? `the sevdesk user this token belongs to may not read ${name.replaceAll("_", " ")}; use an administrator's API token`
+          : secret.includes("dead") && sevdeskUnpublished[name]
+            ? `sevdesk no longer serves ${sevdeskUnpublished[name]}, which is not part of its published API`
+            : "";
+  const d = apiDiscovery(
+    sevdeskObjects,
+    sevdeskForeignKeys,
+    (name) => !why(name),
+    why,
+  );
+  return legacy
+    ? {
+        ...d,
+        warnings: [
+          "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
+        ],
+      }
+    : d;
+}
+
 /** keyHint: the key's type prefix and last four characters, "sk_live…4f2a". */
 export function keyHint(key: string, prefixParts: number) {
   if (key.length < 12) return "…";
@@ -7416,6 +9880,27 @@ export function prepare(
       return { kind, settings: { notion: {} }, secret: token, workspaceId };
     }
     case "google": {
+      // Drive folders, as google.go's googleFolderIDs takes them: set, even
+      // empty, it is a scope of 1 to 50 Drive ids, trimmed, each once.
+      let driveFolders: { folderIds: string[] } | undefined;
+      if (raw.driveFolders) {
+        const ids: string[] = [];
+        for (const typed of (raw.driveFolders.folderIds || []) as string[]) {
+          const id = String(typed).trim();
+          if (!/^[A-Za-z0-9_-]{1,128}$/.test(id))
+            return invalid(
+              `a Drive folder is named by its id, the part of its link after /folders/: ${JSON.stringify(id)} is not one`,
+            );
+          if (!ids.includes(id)) ids.push(id);
+        }
+        if (!ids.length)
+          return invalid(
+            "choose at least one Drive folder, or leave the folders out to read every file the user can open",
+          );
+        if (ids.length > 50) return invalid("choose at most 50 Drive folders");
+        driveFolders = { folderIds: ids };
+      }
+      const scope = driveFolders ? { driveFolders } : {};
       // Signed in, it reads as the person who signed in: no service account,
       // and a subject is refused (a blank one is none).
       if (signIn) {
@@ -7426,7 +9911,7 @@ export function prepare(
         const eventDays = raw.eventDays || 90;
         if (eventDays < 1 || eventDays > 365)
           return invalid("keep 1 to 365 days of past events");
-        return signedIn(kind, { google: { eventDays } }, workspaceId);
+        return signedIn(kind, { google: { eventDays, ...scope } }, workspaceId);
       }
       const key = String(raw.serviceAccountKey || "").trim();
       if (!serviceAccount(key))
@@ -7441,7 +9926,7 @@ export function prepare(
         return invalid("keep 1 to 365 days of past events");
       return {
         kind,
-        settings: { google: { subject, eventDays } },
+        settings: { google: { subject, eventDays, ...scope } },
         secret: key,
         workspaceId,
       };
@@ -7823,6 +10308,27 @@ export function prepare(
       return prepareDatabricks(raw, workspaceId);
     case "mongodb":
       return prepareMongoDB(raw, workspaceId);
+    case "convex":
+      return prepareConvex(raw, workspaceId);
+    case "shopify":
+      return prepareShopify(raw, workspaceId);
+    case "klaviyo":
+      return prepareKlaviyo(raw, workspaceId);
+    case "meta_ads":
+      return prepareMetaAds(raw, workspaceId);
+    case "google_ads":
+      return prepareGoogleAds(raw, workspaceId);
+    case "amazon_seller":
+      return prepareAmazonSeller(raw, workspaceId);
+    case "sevdesk": {
+      // sevdesk.go's check: 32 hexadecimal characters.
+      const token = String(raw.apiKey || "").trim();
+      if (!/^[0-9a-fA-F]{32}$/.test(token))
+        return invalid(
+          "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+        );
+      return { kind, settings: { sevdesk: {} }, secret: token, workspaceId };
+    }
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -8024,9 +10530,12 @@ export function prepare(
 /**
  * Proves the credential and lists what it reads, as the kind's Discover
  * does. It may complete the settings (the PostHog project, the S3 region).
+ * `forSync` is a sync's discovery (the Source's ForSync), which skips what
+ * only a test checks.
  */
 export function discover(
   src: Source,
+  forSync = false,
 ): { discovery: ConnectorDiscovery; settings: ConnectorConfig } | SourceError {
   const s = src.settings;
   if ("s3" in s) return discoverS3(src, s.s3);
@@ -8101,6 +10610,20 @@ export function discover(
       },
     };
   }
+  if ("convex" in s) {
+    const d = discoverConvex(s.convex, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("shopify" in s) {
+    const d = discoverShopify(s.shopify, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("googleAds" in s)
+    return discoverGoogleAds(s.googleAds, src.secret, forSync);
+  if ("amazonSeller" in s) {
+    const d = discoverAmazonSeller(s.amazonSeller, src.secret, forSync);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   const db = databaseOf(s);
   if (db) {
     const kind = databaseKinds.find((k) => k in s)!,
@@ -8132,6 +10655,12 @@ export function discover(
               "Databuddy rejected this key; check it and enter it again",
             attio: "Attio rejected this token; check it and enter it again",
             hubspot: "HubSpot rejected this token; check it and enter it again",
+            klaviyo:
+              "Klaviyo rejected this private API key; check it and enter it again",
+            meta_ads:
+              "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+            sevdesk:
+              "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -8282,6 +10811,17 @@ export function discover(
       return refused(
         `Google has no user ${subject}, or the service account may not act as them; check the email`,
       );
+    // A Drive folder whose id contains "denied" is one the user can't read:
+    // a test refuses it, and a sync reads the others.
+    const denied = s.google.driveFolders?.folderIds?.find((id) =>
+      id.includes("denied"),
+    );
+    if (denied && !forSync)
+      return refused(
+        src.signIn
+          ? `this sign-in cannot read Drive folder ${denied} as the signed-in user; check its id and that it is shared with them`
+          : `this service account cannot read Drive folder ${denied} as ${subject}; check its id and that it is shared with them`,
+      );
     const notAdmin = (name: string) =>
         subject.includes("member") && name === "users",
       undelegated = (name: string) =>
@@ -8342,6 +10882,10 @@ export function discover(
   }
   if ("hubspot" in s)
     return { discovery: discoverHubSpot(src.secret), settings: s };
+  if ("sevdesk" in s) {
+    const d = discoverSevdesk(src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("salesforce" in s) {
     if (s.salesforce.consumerKey?.includes("norunas"))
       return {
@@ -8409,6 +10953,11 @@ export function discover(
     const d = discoverPowerBI(s.powerbi, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
+  if ("klaviyo" in s) return discoverKlaviyo(s.klaviyo, src.secret);
+  if ("metaAds" in s) {
+    const d = discoverMetaAds(s.metaAds, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -8455,7 +11004,12 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
   // An Attio token has no prefix: only its last four characters.
-  if (src.kind === "attio" || src.kind === "hubspot")
+  if (
+    src.kind === "attio" ||
+    src.kind === "hubspot" ||
+    src.kind === "meta_ads" ||
+    src.kind === "sevdesk"
+  )
     return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
   if (src.kind === "databricks")
@@ -8464,6 +11018,30 @@ export function hint(src: Source) {
       : keyHint(src.secret, 0);
   if (src.kind === "mongodb")
     return src.secret ? "password set" : "no password";
+  // A service account's email and its key id's last four characters, or
+  // the OAuth client's number's last four digits, as google_ads.go's Hint.
+  if (src.kind === "google_ads") {
+    const auth = googleAdsAuth(src.secret),
+      k = serviceAccount(src.secret);
+    if (k) return `${k.client_email}…${k.private_key_id.slice(-4)}`;
+    return auth
+      ? "OAuth client …" + auth.clientId.split("-")[0]!.slice(-4)
+      : "…";
+  }
+  // What a deploy key says before its "|" (its type and deployment) and
+  // its last four characters, as convex.go's Hint.
+  if (src.kind === "convex") {
+    const bar = src.secret.indexOf("|");
+    return bar >= 0 && src.secret.length - bar - 1 >= 8
+      ? `${src.secret.slice(0, bar)}|…${src.secret.slice(-4)}`
+      : keyHint(src.secret, 0);
+  }
+  // The refresh token's prefix and last four characters, as
+  // amazon_seller.go's Hint.
+  if (src.kind === "amazon_seller") {
+    const token = amazonSecretPair(src.secret).refreshToken;
+    return token.length < 12 ? "…" : "Atzr|…" + token.slice(-4);
+  }
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
@@ -8484,6 +11062,8 @@ export function hint(src: Source) {
           src.kind === "granola" ||
           src.kind === "notion" ||
           src.kind === "databuddy" ||
+          src.kind === "shopify" ||
+          src.kind === "klaviyo" ||
           (src.kind === "github" && !src.secret.startsWith("github_pat_"))
           ? 1
           : 2,
@@ -8532,7 +11112,7 @@ export function syncTables(
     captures: readonly ("cursor" | "log")[];
   } = { tables: new Set(), captures: [] },
 ): SyncedSnapshot[] | SyncFailure | SyncPartial {
-  const found = discover(src);
+  const found = discover(src, true);
   if ("code" in found)
     return {
       error: found.message,
@@ -8561,6 +11141,7 @@ export function syncTables(
           "bigquery",
           "clickhouse",
           "mongodb",
+          "convex",
           "powerbi",
         ] as const
       )
@@ -8595,6 +11176,7 @@ export function syncTables(
           notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
           google: googleObjects,
           databuddy: databuddyObjects,
+          klaviyo: klaviyoObjects,
           attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
           salesforce: salesforceObjects.map((o) =>
             object(o.name, "Id", [], o.rows),
@@ -8615,8 +11197,18 @@ export function syncTables(
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
           hubspot: hubspotTables(),
+          sevdesk: sevdeskObjects,
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
+          ),
+          convex: convexTables.map((t) => object(t.name, "_id", [], t.rows)),
+          shopify: shopifyTables(),
+          meta_ads: metaAdsObjects,
+          google_ads: googleAdsTables.map((t) =>
+            object(t.name, t.key, t.columns, t.rows),
+          ),
+          amazon_seller: amazonTables.map((t) =>
+            object(t.name, t.key, [], t.rows),
           ),
         } as Partial<Record<ConnectorKindName, ApiObject[]>>
       )[src.kind]!);
@@ -8646,7 +11238,19 @@ export function syncTables(
                 ? { teams: 1, team_members: 4, channels: 2, channel_members: 0 }
                 : {}),
             }
-          : {};
+          : "convex" in s && held.tables.size
+            ? convexChangePage
+            : "google" in s && s.google.driveFolders
+              ? {
+                  // The kept folders and the Docs, transcripts and PDFs in them.
+                  files: [
+                    ...Object.keys(googleFolders),
+                    ...googleDocs.map((d) => d.folder),
+                    ...googleTranscripts.map((t) => t.folder),
+                    ...googlePdfs.map((p) => p.folder),
+                  ].filter(googleKeeps(s.google)).length,
+                }
+              : {};
   const written = (found.discovery.tables || [])
     .filter((t) => !chosen || chosen.has(t.name))
     .map((t) => {

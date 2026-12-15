@@ -19,7 +19,9 @@ import {
   Composer,
   RuntimeLine,
   Transcript,
+  useComposerFocus,
   useThreadRuntime,
+  type ComposerFocus,
 } from "../agent/dock";
 import { threadKey } from "../agent/model";
 import { agentQueries } from "../agent/queries";
@@ -93,7 +95,8 @@ export function FounderPage() {
     enabled: !!chat,
     retry: false,
   });
-  const where = useThreadRuntime("", undefined);
+  const where = useThreadRuntime("", undefined),
+    takeFocus = useComposerFocus();
   const gone = isGone(thread.error),
     previewed = usePreview();
   // The thread open here is the dock's too, on every other page (not one a
@@ -183,6 +186,7 @@ export function FounderPage() {
         <SideChat
           key={side}
           id={side}
+          takeFocus={takeFocus}
           onSent={refresh}
           onClose={() => go({ side: null })}
         />
@@ -234,7 +238,7 @@ export function FounderPage() {
         <ChatBar title={thread.data?.thread.title || "Thread"}>
           {picker}
         </ChatBar>
-        <FounderChat key={chat} id={chat} onSent={sent} />
+        <FounderChat key={chat} id={chat} takeFocus={takeFocus} onSent={sent} />
       </div>,
     );
 
@@ -269,6 +273,7 @@ export function FounderPage() {
           {runtime}
           <Composer
             key={seed.n}
+            takeFocus={takeFocus}
             threadId=""
             runtime={where?.runtime ?? "api"}
             hostState={where?.state ?? "ready"}
@@ -316,9 +321,11 @@ const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
  */
 function FounderChat({
   id,
+  takeFocus,
   onSent,
 }: {
   id: string;
+  takeFocus: ComposerFocus;
   onSent: (id: string) => void;
 }) {
   const { id: ws } = useWorkspace(),
@@ -353,6 +360,7 @@ function FounderChat({
         <Composer
           threadId={id}
           thread={thread.data}
+          takeFocus={takeFocus}
           runtime={where?.runtime ?? "api"}
           hostState={where?.state ?? "ready"}
           placeholder="Reply to Founder…"
@@ -370,10 +378,12 @@ function FounderChat({
  */
 function SideChat({
   id,
+  takeFocus,
   onSent,
   onClose,
 }: {
   id: string;
+  takeFocus: ComposerFocus;
   onSent: (id: string) => void;
   onClose: () => void;
 }) {
@@ -400,7 +410,7 @@ function SideChat({
           onClick={onClose}
         />
       </header>
-      <FounderChat id={id} onSent={onSent} />
+      <FounderChat id={id} takeFocus={takeFocus} onSent={onSent} />
     </section>
   );
 }

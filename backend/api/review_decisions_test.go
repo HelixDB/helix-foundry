@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"reflect"
@@ -216,6 +217,8 @@ func reviewService(t *testing.T, review string) (*Service, *decisionStore, *[]st
 		}
 		response := review
 		switch {
+		case strings.Contains(string(query), placesRead):
+			// What is stated at claims' places (twoReadings): the reviews again.
 		case strings.Contains(string(query), `{"left":{"property":"review_key"}`):
 			// A settle's read of reviews by key.
 			response = keyed(review)
@@ -229,6 +232,10 @@ func reviewService(t *testing.T, review string) (*Service, *decisionStore, *[]st
 	db.queries = &queries
 	return &Service{deps: &runtimeDeps{DB: db, Graph: graph}}, db, &queries
 }
+
+// placesRead is what a read of the reviews at claims' places asks for
+// (twoReadings), which the fake graphs know it by.
+const placesRead = `"properties":["doc_id","claim_key","section","start","end","statement"]`
 
 // keyed is a graph's answer of reviews with each review's key, review-1
 // where it has none, as the load stores it: a settle maps reviews back by
@@ -411,8 +418,9 @@ func TestSettleFoundryReview(t *testing.T) {
 }
 
 // A person's approval of a held claim names its document and its key, no type,
-// and reads nothing of the load's entities. From contract 4.14.0 that takes a
-// claim held as conflicting with what a link that holds one value holds:
+// and reads nothing of the load's entities: only the review, and what else
+// is stated at its place, by its claim key. From contract 4.14.0 that takes
+// a claim held as conflicting with what a link that holds one value holds:
 // promised_to is one.
 func TestSettleHeldClaim(t *testing.T) {
 	for _, reason := range []string{"low_confidence", "unverified", "conflict"} {
@@ -431,8 +439,18 @@ func TestSettleHeldClaim(t *testing.T) {
 		if d.ClaimSection == nil || d.GetClaimSection() != 2 || d.GetClaimStart() != 10 || d.GetClaimEnd() != 25 {
 			t.Fatalf("not pinned to its place: %+v", d)
 		}
-		if len(*queries) != 1 {
+		if len(*queries) != 2 {
 			t.Fatalf("read %d times: %v", len(*queries), *queries)
+		}
+		places := (*queries)[1]
+		for _, part := range []string{placesRead, `"foundry_load"`, `"load-1"`, `"FoundryReview"`, `{"left":{"property":"claim_key"},"right":{"constant":{"string":"` + testClaimKey + `"}}}`,
+			`"count":{"literal":1001}`} {
+			if !strings.Contains(places, part) {
+				t.Fatalf("the read of its place %s lacks %s", places, part)
+			}
+		}
+		if db.readsAtSave != 2 {
+			t.Fatalf("saved after %d reads", db.readsAtSave)
 		}
 		// It applies at once: to the load its review was read from, by a
 		// resend job the person asked for, and the answer says it waits.
@@ -494,6 +512,80 @@ func TestRejectHeldClaim(t *testing.T) {
 		_, err := s.SettleFoundryReview(ports.WithActor(context.Background(), reviewer), settleRequest(rejectChoice(testRead)))
 		if status.Code(err) != codes.InvalidArgument && status.Code(err) != codes.FailedPrecondition || len(db.saved) != 0 {
 			t.Fatalf("%s: %v", review, err)
+		}
+	}
+}
+
+// A release names its claim's place, not its statement: where another held
+// statement shares the place, the engine can't tell which is approved and
+// refuses it, so the settle refuses it first, saving nothing. A reject is
+// taken, with no read of the place: it rejects every statement there.
+func TestSettleReleaseOfTwoReadings(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), reviewer)
+	other, _ := json.Marshal(strings.Replace(testStatement, `"props":{}`, `"props":{"term":"24"}`, 1))
+	reviews := map[string]string{
+		"review-1": heldAt(10),
+		"other": fmt.Sprintf(`{"reason":"conflict","doc_id":"doc-a","claim_key":"%s","section":2,"start":10,"end":15,"suggested_link":"promised_to","statement":%s}`,
+			testClaimKey, other),
+		"alone": heldAt(70),
+	}
+	s, db, g := batchService(t, reviews)
+	_, err := s.SettleFoundryReview(ctx, settleRequest(releaseChoice(testRead)))
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "none of them can be approved in this load") ||
+		!strings.Contains(err.Error(), "a reject rejects every statement of the claim at this place") {
+		t.Fatalf("a release of one of two readings: %v", err)
+	}
+	if len(db.saved) != 0 || len(db.resends) != 0 || g.reads["places"] != 1 {
+		t.Fatalf("saved %v, resends %v, reads %v", db.saved, db.resends, g.reads)
+	}
+
+	s, db, g = batchService(t, reviews)
+	out, err := s.SettleFoundryReview(ctx, settleRequest(rejectChoice(testRead)))
+	if err != nil || out.Decision.GetKind() != "reject" || len(db.saved) != 1 || g.reads["places"] != 0 {
+		t.Fatalf("a reject of one: %v %+v saved %v reads %v", err, out, db.saved, g.reads)
+	}
+
+	// In a batch only the release at that place is refused, as invalid: a
+	// claim alone at its place is approved, and one read covers the batch.
+	s, db, g = batchService(t, reviews)
+	batch, err := s.BatchSettleFoundryReviews(ctx, batchRequest(true, settleItem("review-1", releaseChoice(testRead)), settleItem("alone", releaseChoice(testRead))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := batch.Results[0].GetRefused()
+	if refused.GetReason() != foundryv1.FoundryReviewSettleRefusalReason_FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_INVALID ||
+		!strings.Contains(refused.GetMessage(), "none of them can be approved") {
+		t.Fatalf("refused %+v", refused)
+	}
+	if batch.Results[1].GetDecision().GetKind() != "release" || batch.Results[1].GetDecision().GetClaimStart() != 70 || len(db.saved) != 1 || g.reads["places"] != 1 {
+		t.Fatalf("the claim alone: %+v saved %v reads %v", batch.Results[1], db.saved, g.reads)
+	}
+	// The same statement kept twice at a place is one reading.
+	same := map[string]string{"review-1": heldAt(10), "again": heldAt(10)}
+	s, db, _ = batchService(t, same)
+	if _, err := s.SettleFoundryReview(ctx, settleRequest(releaseChoice(testRead))); err != nil || len(db.saved) != 1 {
+		t.Fatalf("one statement twice: %v saved %v", err, db.saved)
+	}
+}
+
+// A table row's review is no document's: no decision settles it, whatever
+// else its record says.
+func TestSettleRowReview(t *testing.T) {
+	for _, review := range []string{
+		`{"items":[{"chunk_key":"c1","kind":"fact","row_key":"7"}]}`,
+		`{"items":[{"chunk_key":"c1","kind":"prop","reason":"unresolved","type":"Customer","doc_id":"doc-a","norm_name":"variant"}]}`,
+		heldStatement("low_confidence", testClaimKey, testStatement)[:len(`{"items":[{`)] + `"chunk_key":"c1",` + heldStatement("low_confidence", testClaimKey, testStatement)[len(`{"items":[{`):],
+	} {
+		for _, choice := range []*foundryv1.FoundryReviewChoice{noneChoice(), resolveChoice("customer-1"), propChoice(propText("x")), releaseChoice(testRead), rejectChoice(testRead)} {
+			s, db, queries := reviewService(t, review)
+			_, err := s.SettleFoundryReview(ports.WithActor(context.Background(), reviewer), settleRequest(choice))
+			if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "no decision settles a table row's review") ||
+				!strings.Contains(err.Error(), "the source's rows, its mapping, or the entity it waits for change") {
+				t.Fatalf("%s %v: %v", review, choice, err)
+			}
+			if len(db.saved) != 0 || len(db.batches) != 1 || len(*queries) != 1 || !strings.Contains((*queries)[0], `"chunk_key"`) {
+				t.Fatalf("%s: saved %v, batches %v, reads %v", review, db.saved, db.batches, *queries)
+			}
 		}
 	}
 }

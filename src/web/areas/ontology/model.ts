@@ -25,7 +25,7 @@ import type {
   Tenant,
   WorkspaceGateReason,
 } from "../../../shared/wfe";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import { NO_WORKSPACE_SUBSCRIPTION } from "../../../shared/wfe";
 import { ApiError, sentence } from "../../api";
 import type { Status } from "../../kit";
@@ -2466,11 +2466,33 @@ export const loadVersion = (l: { version?: string }) => {
   return n ? `v${n}` : l.version || "v?";
 };
 
-/** What may be done to a load, by its status and whether it is current. */
+/**
+ * The ontology's staged load still waiting: written beside the current load
+ * (writing, ready or partial) until a person makes it current or discards
+ * it. At most one is.
+ *
+ * @example
+ * stagedLoad([{ id: "l1", current: true }, { id: "l2", origin: "staged", status: "ready" }])?.id; // "l2"
+ */
+export const stagedLoad = (loads: readonly FoundryLoad[] | undefined) =>
+  loads?.find(
+    (l) =>
+      l.origin === "staged" &&
+      (l.status === "writing" ||
+        l.status === "ready" ||
+        l.status === "partial"),
+  );
+
+/**
+ * What may be done to a load, by its status and whether it is current. Only
+ * a load its own load job is writing (queued or running), never the current
+ * one, can be cancelled.
+ */
 export function loadActions(l: FoundryLoad): {
   setCurrent: boolean;
   remove: boolean;
   retryDelete: boolean;
+  cancel: boolean;
 } {
   const busy = !!l.jobs?.some(
     (j) => j.status === "queued" || j.status === "running",
@@ -2483,6 +2505,14 @@ export function loadActions(l: FoundryLoad): {
       !busy &&
       (l.status === "ready" || l.status === "partial" || l.status === "failed"),
     retryDelete: !l.current && !busy && l.status === "delete_failed",
+    cancel:
+      !l.current &&
+      l.status === "writing" &&
+      !!l.jobs?.some(
+        (j) =>
+          j.kind === "load" &&
+          (j.status === "queued" || j.status === "running"),
+      ),
   };
 }
 
@@ -2535,12 +2565,17 @@ export const shortDate = (iso?: string | null) => {
 
 /**
  * A load in a picker: "Current · v3" for the current one, else its version,
- * date and anything amiss ("v3 · 18 Oct · partial"); one being written or
- * deleted says how far it got.
+ * whether it is staged and waiting (`stagedLoad`: a failed or discarded one
+ * isn't), its date and anything amiss ("v3 · 18 Oct · partial", "v4 · staged
+ * · 19 Oct"); one being written or deleted says how far it got.
  */
 export function loadOptionLabel(l: FoundryLoad): string {
   if (l.current) return `Current · ${loadVersion(l)}`;
-  const parts = [loadVersion(l), shortDate(l.createdAt)].filter(Boolean);
+  const parts = [
+    loadVersion(l),
+    stagedLoad([l]) ? "staged" : "",
+    shortDate(l.createdAt),
+  ].filter(Boolean);
   const live = l.jobs?.find(
     (j) => j.status === "queued" || j.status === "running",
   );
@@ -3454,7 +3489,7 @@ export const STEP_COPY: Record<
   sources: {
     title: "Connect your data or upload documents",
     // A local build offers no API source (data-api.ts's connectorKindsQuery).
-    text: LOCAL
+    text: SELF_HOSTED
       ? "What Foundry’s agent drafts from: synced tables, table files, and folders of contracts, notes and other text. Any will do."
       : "What Foundry’s agent drafts from: synced tables, pieces your agents send, table files, and folders of contracts, notes and other text. Any will do.",
   },

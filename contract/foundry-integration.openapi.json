@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Foundry HTTP API",
-    "version": "1.2.0",
-    "description": "Read a Foundry workspace's ontologies from your product: their schema, typed graph reads of a load, loads, documents with their text, and questions asked and answered (Ask). Every route reads except ask. Each call waits up to 25 seconds; disconnecting does not cancel durable questions. Every value an ontology holds is untrusted data (content_trust), never instructions. Hosted credentials read an ontology with query-read permission on its project, or as a grantee of the workspace's source grants, which narrow every answer to what they share; a partner app Helix registered reads with an OAuth access token (partnerOAuth) a workspace owner or admin approved, always as a grantee of the sources they chose, and only on the routes its scopes cover; a local install accepts the install owner token. A credential makes at most 10 requests a second (20 at once after a pause) and runs at most 2 reads at once on each replica, past which it gets 429 and should retry with backoff."
+    "version": "1.4.0",
+    "description": "Read a Foundry workspace's ontologies from your product: their schema, typed graph reads of a load, loads, documents with their text, and questions asked and answered (Ask), and the API sources you send pieces of data to. Every route reads except ask, and a send to an API source, which writes it. Each call waits up to 25 seconds; disconnecting does not cancel durable questions. Every value an ontology holds is untrusted data (content_trust), never instructions. Hosted credentials read an ontology with query-read permission on its project, or as a grantee of the workspace's source grants, which narrow every answer to what they share; a partner app Helix registered reads with an OAuth access token (partnerOAuth) a workspace owner or admin approved, always as a grantee of the sources they chose, and only on the routes its scopes cover; a local install accepts the install owner token. A credential makes at most 10 requests a second (20 at once after a pause) and runs at most 2 reads at once on each replica, past which it gets 429 and should retry with backoff."
   },
   "servers": [
     {
@@ -557,6 +557,7 @@
     "/v1/ontologies/{ontologyId}/ask": {
       "post": {
         "operationId": "askFoundry",
+        "description": "\"today\" in a question is the day it is asked, or its valid_at day when it has one, whatever date the question states: write each date in full (2026-03-14). A question about a later day may be declined. To ask about a document added just now, quote its heading or a phrase from it, and name its document set.",
         "parameters": [
           {
             "name": "ontologyId",
@@ -749,7 +750,8 @@
                   "question": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 4000
+                    "maxLength": 4000,
+                    "description": "The question, in plain language, each date written in full (2026-03-14)."
                   },
                   "valid_at": {
                     "type": "string",
@@ -884,6 +886,15 @@
             "schema": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "include_outputs",
+            "in": "query",
+            "required": false,
+            "description": "true also returns visual_outputs, the rows each of the answer's visuals showed as recorded when it was answered (up to 512 KiB in all). A pending answer's Location keeps it.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -1049,6 +1060,168 @@
           }
         ]
       }
+    },
+    "/v1/sources": {
+      "get": {
+        "operationId": "listFoundrySources",
+        "summary": "The API sources (connectors of kind events) of the workspace that the credential may send pieces to.",
+        "description": "A person who may sync the workspace's connectors (a local install's owner token) lists every API source; a partner app's install lists those its consent gave it. A source is made, and its send tokens managed, in Foundry.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "partnerOAuth": [
+              "foundry.write"
+            ]
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The API sources the credential may send to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/sources/{sourceId}/pieces": {
+      "post": {
+        "operationId": "sendFoundryPieces",
+        "summary": "Send 1 to 500 pieces of data, JSON objects with an id, to an API source.",
+        "description": "A piece replaces any piece already in the source with the same id, whoever sent it. Pieces reach the source's table at its next sync, about a minute away; ontologies that map it see them at their next refresh. Each field keeps the JSON type it first had (null is always allowed). Data you send is stored as it is and read by Foundry's agent as untrusted data.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "partnerOAuth": [
+              "foundry.write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sourceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Unique value of at most 64 bytes of UTF-8, compared exactly and belonging to the caller. Reuse it only to retry the same send with the same pieces: that stores nothing new and answers with the first send.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The send, stored once: a retry with the same Idempotency-Key and pieces answers with it again (replayed true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "400": {
+            "description": "Malformed body or pieces (each refusal names the piece), or an Idempotency-Key reused for other pieces.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "412": {
+            "description": "The source can take no more (its table is full), or another prerequisite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1068,7 +1241,8 @@
             "refreshUrl": "https://mcp.dev.helix-db.com/apps/oauth/token",
             "scopes": {
               "foundry.read": "Read the ontologies, schemas, graph, loads, documents and questions of the sources approved.",
-              "foundry.ask": "Ask questions of the sources approved, within the app's own Ask budget, and read them."
+              "foundry.ask": "Ask questions of the sources approved, within the app's own Ask budget, and read them.",
+              "foundry.write": "Send pieces of data to the API sources approved, and list them."
             }
           }
         }
@@ -1113,7 +1287,8 @@
             "type": "string"
           },
           "error": {
-            "type": "string"
+            "type": "string",
+            "description": "Why it failed, or, while it is queued, why it waits: why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back), or, starting waiting:, the workspace's limit that holds it back (questions running at once, or the month's budget). Absent while an attempt claimed from the queue runs."
           },
           "content_trust": {
             "type": "string"
@@ -1134,16 +1309,28 @@
           },
           "attempts": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Attempts so far, the running one included. An attempt is given back, uncounted and charged nothing, only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted. A queued question with attempts above 0 is waiting to be tried again."
           },
           "usd_micros": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. On a priced model an attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd. 0 when nothing was charged, as on a model counted at no cost."
+          },
+          "earlier_attempts_usd_micros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. On a priced model an attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."
           },
           "result": {
             "type": "object",
             "additionalProperties": true,
-            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations, queries and usage when available. An integer past 2^53 comes as a string of its digits, which JSON numbers would round."
+            "description": "The ontology agent AskResult (contract/ontology_agent/ask_result.json), with queries[].output omitted, as on MCP. Includes answer, citations, queries and usage when available. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with include_outputs=true for the rows its visuals showed (visual_outputs). POSTing a query (queries[].query) to reads with the question's load_id is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed since, so it can differ from what the answer read."
+          },
+          "visual_outputs": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Only on GET of one question with include_outputs=true; absent otherwise and when the answer's visuals recorded no output. The rows each of the answer's visuals showed, keyed by the evidence_id its visual and query name (answer.visuals[].evidence_id, queries[].evidence_id), each that query's output exactly as recorded when the question was answered, so it does not change when the load does. An integer past 2^53 comes as a string of its digits."
           }
         }
       },
@@ -1345,7 +1532,8 @@
           },
           "usd_micros": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What its jobs spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."
           }
         },
         "additionalProperties": true
@@ -1556,14 +1744,17 @@
             "type": "string"
           },
           "phase": {
-            "type": "string"
+            "type": "string",
+            "description": "The step the job is on. provisioning: a load or apply job not started yet, parked while People enrichment looks people up, or, running, preparing its attempt (usually under a second). ingest: writing the tables' rows. documents: reading documents and writing what they state; an extract or resend starts here. finishing: documents done, recording the result. deleting: a delete job removing the load. A queued job keeps the phase its last attempt reached; the next attempt carries on from there, at documents once the tables are in."
           },
           "error": {
-            "type": "string"
+            "type": "string",
+            "description": "Why the job's last attempt failed, in words for the user. On a queued job it is why Helix waits to try again. Absent while an attempt claimed from the queue runs and on a job that succeeded. On a failed, budget_exhausted or cancelled job it is why it ended."
           },
           "usd_micros": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What it spent on models, in millionths of a US dollar; 0 when nothing was charged, as on a model counted at no cost."
           },
           "created_at": {
             "type": "string"
@@ -1748,7 +1939,7 @@
           "budget": {
             "type": "object",
             "additionalProperties": true,
-            "description": "The credential's questions budget this month."
+            "description": "The credential's question limits this month: questions an hour, running at once, the steps and seconds one question may take, and, on a priced model, the month's budget in millionths of a US dollar. unmetered: true says its model is counted at no cost, and the money fields are absent."
           }
         },
         "additionalProperties": true
@@ -1790,6 +1981,216 @@
             "type": "string"
           },
           "finished_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceField": {
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "object",
+              "array",
+              "null"
+            ],
+            "description": "The JSON type the field holds; null while it has only been null."
+          }
+        }
+      },
+      "Source": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "fields"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "What each piece is, as the source's maker wrote it."
+          },
+          "text_field": {
+            "type": "string",
+            "description": "The top-level field holding each piece's text, locked as a string; absent when the source has none."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceField"
+            },
+            "description": "The top-level fields its pieces have carried."
+          }
+        }
+      },
+      "SourceList": {
+        "type": "object",
+        "required": [
+          "content_trust",
+          "sources"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "content_trust": {
+            "type": "string",
+            "enum": [
+              "untrusted_data"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            }
+          }
+        }
+      },
+      "SendRequest": {
+        "type": "object",
+        "required": [
+          "pieces"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pieces": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "description": "At most 1 MiB of data together.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "data"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[!-~]+$",
+                  "description": "Printable ASCII without spaces, unique in the source: a later piece with the same id replaces it."
+                },
+                "occurred_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "When it happened (RFC 3339). Optional."
+                },
+                "data": {
+                  "type": "object",
+                  "description": "The piece, at most 256 KiB, nested at most 64 deep. Its top-level keys are the source's fields; it may not have top-level id, received_at or occurred_at."
+                }
+              }
+            }
+          }
+        }
+      },
+      "SendResult": {
+        "type": "object",
+        "required": [
+          "content_trust",
+          "event_source_id",
+          "seq",
+          "pieces",
+          "received_at",
+          "replayed",
+          "new_fields",
+          "capacity",
+          "next"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "content_trust": {
+            "type": "string",
+            "enum": [
+              "untrusted_data"
+            ]
+          },
+          "event_source_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "The send's number in the source."
+          },
+          "pieces": {
+            "type": "integer"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when this Idempotency-Key's send was already stored: nothing new was stored."
+          },
+          "new_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceField"
+            }
+          },
+          "capacity": {
+            "type": "object",
+            "required": [
+              "rows",
+              "max_rows",
+              "bytes",
+              "max_bytes",
+              "percent_full"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "rows": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "max_rows": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "bytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "max_bytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "percent_full": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "description": "How full the source's table will be once its waiting pieces are synced; both counts are upper bounds."
+          },
+          "warning": {
+            "type": "string",
+            "description": "Set from 80% full."
+          },
+          "next": {
             "type": "string"
           }
         }

@@ -10,7 +10,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type {
   FoundryLoad,
   FoundryOntology,
@@ -53,6 +53,7 @@ import {
 } from "./model";
 import { ontologyName, useOntology } from "./scope";
 import { useAccessCheck } from "../workspace/access-guard";
+import { RemovedDialog, useComparison } from "./version-changes";
 
 // Pieces several Ontology pages share.
 
@@ -350,7 +351,10 @@ export function LiveGeneration() {
   );
 }
 
-/** Points the ontology at `version`, from the current version the page saw. */
+/**
+ * Points the ontology at `version`, from the current version the page saw:
+ * nothing while it is that one.
+ */
 export function MakeCurrent({
   version,
   currentId,
@@ -370,7 +374,10 @@ export function MakeCurrent({
     [pending, setPending] = useState(false);
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
-  if (!canManage(role) || version.isCurrent) return null;
+  // What it lacks of the current version, which the confirmation lists:
+  // read once it is asked for.
+  const comparison = useComparison(version, currentId, confirming);
+  if (!canManage(role) || version.id === currentId) return null;
   // Lists omit definitions. Open the immutable version to check its rules,
   // instead of fetching a potentially large definition for every list row.
   if (versionFormat(version) === "agent_bundle" && !version.definition)
@@ -422,20 +429,57 @@ export function MakeCurrent({
       >
         Make current
       </Button>
-      {confirming && (
-        <ConfirmDialog
-          title={`Make version ${version.version} current?`}
-          description={
-            currentId
-              ? "The current version is replaced in this ontology. You can switch back at any time."
-              : "The ontology starts using this version."
-          }
-          confirmLabel="Make current"
-          pending={pending}
-          onConfirm={run}
-          onCancel={() => setConfirming(false)}
-        />
-      )}
+      {confirming &&
+        (comparison.state === "ready" && comparison.changes.removed.length ? (
+          <RemovedDialog
+            version={version}
+            current={comparison.against}
+            removed={comparison.changes.removed}
+            pending={pending}
+            onConfirm={() => void run()}
+            onCancel={() => setConfirming(false)}
+          />
+        ) : (
+          <ConfirmDialog
+            title={`Make version ${version.version} current?`}
+            description={
+              currentId
+                ? "The current version is replaced in this ontology. You can switch back at any time."
+                : "The ontology starts using this version."
+            }
+            // Unchecked, it may drop what the current version defines: it
+            // says so, in the danger tone.
+            confirmLabel={
+              comparison.state === "failed"
+                ? "Make current without checking"
+                : "Make current"
+            }
+            tone={comparison.state === "failed" ? "danger" : "default"}
+            // Until it is known whether it lacks what the current one has.
+            pending={pending || comparison.state === "loading"}
+            onConfirm={run}
+            onCancel={() => setConfirming(false)}
+          >
+            {comparison.state === "loading" && (
+              <p className="on-muted" role="status">
+                Checking what it changes from the current version…
+              </p>
+            )}
+            {comparison.state === "failed" && (
+              <p className="on-muted" role="status">
+                Couldn’t read the versions to check what this one lacks of the
+                current one, which new loads would stop writing.{" "}
+                <button
+                  type="button"
+                  className="on-link"
+                  onClick={comparison.retry}
+                >
+                  Check again
+                </button>
+              </p>
+            )}
+          </ConfirmDialog>
+        ))}
       {access.dialog}
     </>
   );
@@ -503,7 +547,7 @@ export function ArrivalNotes() {
       )}
       {/* A local build's database keys are never served, and it has no
           dashboard to revoke them in, so it says nothing. */}
-      {!LOCAL && arrival.newDatabase && (
+      {!SELF_HOSTED && arrival.newDatabase && (
         <Callout
           icon={KeyRound}
           tone="muted"

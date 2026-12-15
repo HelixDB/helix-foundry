@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as wfe from "@/shared/wfe";
 
 // Settings › AI models as an owner first sees it: the Ollama card only in a
@@ -34,6 +34,19 @@ const BUNDLED: wfe.FoundryOllamaServer = {
     },
   ],
 };
+
+// The first import of the page transforms its whole module graph, which takes
+// seconds while the full suite runs. Done once here, outside any case's
+// timeout, each case's fresh render (`vi.resetModules()`) runs it warm.
+beforeAll(
+  () =>
+    Promise.all([
+      import("react-dom/server"),
+      import("react-router-dom"),
+      import("@/web/areas/workspace/ai"),
+    ]),
+  60_000,
+);
 
 async function render(
   local: boolean,
@@ -337,6 +350,58 @@ describe("the install default", () => {
     expect(cards(html)[0]).toBe("Install default (checked)");
     expect(html).toContain(`${summary} Sent to your Ollama server.`);
     expect(html).not.toContain("from .env");
+  });
+
+  it("says which providers beside the default Founder may also run on, while it is in force", async () => {
+    const CLAUDE = "FOUNDRY_AI_KIND_ANTHROPIC" as const,
+      OPENAI = "FOUNDRY_AI_KIND_OPENAI" as const;
+    const beside: wfe.FoundryAi = {
+      default: { kind: CLAUDE, label: "Claude" },
+      offered: OFFERED,
+      agentModels: [
+        { id: "claude-sonnet-5-5", default: true, kind: CLAUDE },
+        { id: "gpt-6.1-sol", kind: OPENAI },
+      ],
+    };
+    const ALSO = "Founder can also run on OpenAI’s models.";
+    // Self-hosted, the card also says where those turns send the work.
+    const SENT =
+      "Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off.";
+    expect(await render(false, beside)).toContain(
+      `Runs on hosted providers through us, pay for what you use. ${ALSO}`,
+    );
+    expect(await render(true, beside)).toContain(
+      `Claude, from .env. ${ALSO} Sent to Anthropic under your API key. ${SENT}`,
+    );
+    // A found default's summary names them already.
+    const found = await render(true, {
+      ...beside,
+      detected: { summary: "Using Claude: two keys." },
+    });
+    expect(found).toContain(
+      `Using Claude: two keys. Sent to Anthropic under your API key. ${SENT}`,
+    );
+    expect(found).not.toContain(ALSO);
+    // Hosted, Helix's line already covers every provider it runs on.
+    expect(await render(false, beside)).not.toContain(SENT);
+    // On the workspace's own key, Founder offers that provider's alone.
+    expect(
+      await render(false, {
+        ...beside,
+        active: {
+          id: "c",
+          kind: CLAUDE,
+          provider: { anthropic: {} },
+          models: Object.fromEntries(
+            ["draft", "ask", "extract", "verify"].map((r) => [
+              r,
+              { name: "claude-sonnet-5-5", table: {} },
+            ]),
+          ),
+        },
+        agentModels: [{ id: "claude-sonnet-5-5", default: true, kind: CLAUDE }],
+      }),
+    ).not.toContain(ALSO);
   });
 
   it("says what a local install looked for when it found none", async () => {

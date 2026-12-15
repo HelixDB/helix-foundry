@@ -31,7 +31,9 @@ import { useWorkspace } from "../../ui";
 import { documentQueries } from "../documents/documents-api";
 import { formatBytes } from "../documents/model";
 import { dataPaths } from "../data/paths";
+import { modelVendor } from "../workspace/ai-api";
 import { initials } from "../workspace/people";
+import { VendorMark } from "../workspace/vendor-mark";
 import {
   eventText,
   isLiveRun,
@@ -42,7 +44,6 @@ import {
 import {
   STEP_STATUS,
   TargetMark,
-  VendorMark,
   nodeIcon,
   stepTitle,
   useOwners,
@@ -52,7 +53,6 @@ import {
   UNNAMED_TARGET,
   USE_TEXT,
   mentions,
-  modelVendor,
   nodeTargets,
   specTargets,
   stepUsage,

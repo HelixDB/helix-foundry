@@ -57,7 +57,7 @@ type Deps struct {
 }
 
 type syncQueue interface {
-	ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration) (*model.ConnectorSync, error)
+	ClaimConnectorSync(ctx context.Context, workerID string, lease time.Duration, maxRunning int) (*model.ConnectorSync, error)
 	RenewConnectorSyncLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishConnectorSync(ctx context.Context, id, workerID string, outcome model.ConnectorSyncOutcome) error
 	RequeueConnectorSync(ctx context.Context, id, workerID string) error
@@ -135,7 +135,7 @@ const (
 	persistTimeout = 5 * time.Second
 )
 
-// Task runs queued connector syncs one at a time.
+// Task runs queued connector syncs, foundry.sync.concurrency at a time.
 type Task struct {
 	deps     Deps
 	cfg      config.SyncConfig
@@ -170,6 +170,15 @@ type Task struct {
 	// keepAccounts does nothing.
 	accounts accountQueue
 	broker   ports.ProviderAccounts
+	// slots holds one token per sync running (foundry.sync.concurrency), and
+	// running counts them, so Start waits for the last to record its end.
+	slots   chan struct{}
+	running sync.WaitGroup
+	// audit is the store's side of the audit log's retention, and
+	// auditRetention how long its events are kept (foundry.audit.retention;
+	// 0 for ever).
+	audit          auditSweeper
+	auditRetention time.Duration
 }
 
 func New(d Deps) (*Task, error) {
@@ -236,6 +245,8 @@ func New(d Deps) (*Task, error) {
 		snapshots: snapshots, documents: documents, jitter: rand.Float64, lag: syncLag, releaser: s, releaseKinds: s.ReleaserKinds(),
 		spacing:     model.EventSyncSpacing{After: ev.SyncAfter, PerMillionRows: ev.SyncAfterPerMillionRows},
 		persistWait: time.Second, accounts: d.DB, broker: d.Accounts,
+		slots: make(chan struct{}, d.Cfg.Foundry.Sync.Concurrency),
+		audit: d.DB, auditRetention: d.Cfg.Foundry.Audit.Retention,
 	}, nil
 }
 
@@ -245,13 +256,13 @@ func (t *Task) Start(ctx context.Context) error {
 	t.sweepTemp(ctx)
 	return t.worker.Run(ctx, Name, t.cfg.HTTP.Listen, t.deps.Health, t.deps.Logger, func(ctx context.Context) error {
 		// A sync can run for hours; the schedule and the accounts it keeps,
-		// the refreshes, the sweep and the purge tick beside it.
+		// the refreshes, the sweeps and the purge tick beside it.
 		var side sync.WaitGroup
 		for _, tick := range []struct {
 			every time.Duration
 			fn    func(context.Context)
 		}{{t.cfg.SchedulePoll, t.schedule}, {t.cfg.SchedulePoll, t.keepAccounts}, {t.cfg.RefreshPoll, t.refresh}, {t.cfg.RefreshPoll, t.reread}, {sweepEvery, t.sweep},
-			{sweepEvery, t.purgeEvents}, {sweepEvery, t.sweepGateway}, {releaseEvery, t.release}} {
+			{sweepEvery, t.purgeEvents}, {sweepEvery, t.sweepGateway}, {releaseEvery, t.release}, {auditSweepEvery, t.sweepAudit}} {
 			side.Add(1)
 			go func() {
 				defer side.Done()
@@ -260,6 +271,7 @@ func (t *Task) Start(ctx context.Context) error {
 		}
 		tasks.Tick(ctx, t.cfg.PollInterval, t.drain)
 		side.Wait()
+		t.running.Wait()
 		return nil
 	})
 }
@@ -291,12 +303,12 @@ func (t *Task) release(ctx context.Context) {
 	}
 }
 
-// sweepTemp removes the downloads, snapshot files and rendered pieces (the
-// events kind's) a killed container left behind: the scratch volume
-// outlives the container, and nothing else in the pod writes there, since it
-// runs one sync at a time.
+// sweepTemp removes the downloads, snapshot files, rendered pieces (the
+// events kind's) and Convex reads a killed container left behind: the
+// scratch volume outlives the container, and nothing else in the pod writes
+// there, and it runs before the worker claims its first sync.
 func (t *Task) sweepTemp(ctx context.Context) {
-	for _, pattern := range []string{"foundry-s3-*", "foundry-snapshot-*", "foundry-pieces-*"} {
+	for _, pattern := range []string{"foundry-s3-*", "foundry-snapshot-*", "foundry-pieces-*", "foundry-convex-*"} {
 		matches, _ := filepath.Glob(filepath.Join(t.tempDir, pattern)) // the patterns are well formed
 		for _, m := range matches {
 			if err := os.RemoveAll(m); err != nil {
@@ -306,18 +318,30 @@ func (t *Task) sweepTemp(ctx context.Context) {
 	}
 }
 
-// drain runs due syncs until none is left.
+// drain claims due syncs while a slot is free, each run in a slot of its
+// own, until none is due; the next tick claims again. A workspace runs at
+// most foundry.sync.max_running_per_workspace syncs of a class at once,
+// whichever workers run them (ClaimConnectorSync).
 func (t *Task) drain(ctx context.Context) {
 	for ctx.Err() == nil {
-		sync, err := t.queue.ClaimConnectorSync(ctx, t.workerID, t.cfg.Lease)
-		if err != nil {
-			log.From(ctx).Error("claim connector sync failed", "err", err)
+		select {
+		case t.slots <- struct{}{}:
+		case <-ctx.Done():
 			return
 		}
-		if sync == nil {
+		claimed, err := t.queue.ClaimConnectorSync(ctx, t.workerID, t.cfg.Lease, t.cfg.MaxRunningPerWorkspace)
+		if err != nil || claimed == nil {
+			<-t.slots
+			if err != nil {
+				log.From(ctx).Error("claim connector sync failed", "err", err)
+			}
 			return
 		}
-		t.process(ctx, sync)
+		t.running.Add(1)
+		go func() {
+			defer func() { <-t.slots; t.running.Done() }()
+			t.process(ctx, claimed)
+		}()
 	}
 }
 

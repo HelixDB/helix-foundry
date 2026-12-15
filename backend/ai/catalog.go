@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,13 +11,17 @@ import (
 )
 
 // Entry is one model the agent prices by table: its rates in nano-USD per
-// token, which the agent's meter charges and the settings page shows.
+// token, which the agent's meter charges and the settings page shows,
+// whether it reasons (its effort may be picked) and the most one of its
+// calls may write (0 where the row doesn't say).
 type Entry struct {
 	Kind      Kind   `json:"kind"`
 	Model     string `json:"model"`
 	Input     uint64 `json:"input"`
 	Output    uint64 `json:"output"`
 	CacheRead uint64 `json:"cache_read"`
+	Reasoning bool   `json:"reasoning"`
+	MaxOutput int    `json:"max_output"`
 }
 
 type catalogKey struct {
@@ -27,7 +32,11 @@ type catalogKey struct {
 // Catalog is the agent's price table (catalog.json, vendored with its
 // contract): a model priced "table" must be in it, or the agent refuses its
 // calls as unpriced. Saving such a model is refused first.
-type Catalog struct{ entries map[catalogKey]Entry }
+type Catalog struct {
+	entries map[catalogKey]Entry
+	// rows are the entries in the table's order.
+	rows []Entry
+}
 
 // ParseCatalog reads catalog.json, {"models": [...]}: entries each of a
 // known kind and a model with an output rate. Fields the Go side doesn't use
@@ -58,8 +67,24 @@ func ParseCatalog(raw []byte) (*Catalog, error) {
 			return nil, fmt.Errorf("ai catalog: %s %s is listed twice", e.Kind, e.Model)
 		}
 		c.entries[key] = e
+		c.rows = append(c.rows, e)
 	}
 	return c, nil
+}
+
+// Rows are kind's own rows, in the table's order: none for a kind priced
+// from another's (Azure OpenAI's deployments, named by their owner).
+func (c *Catalog) Rows(kind Kind) []Entry {
+	if c == nil {
+		return nil
+	}
+	var out []Entry
+	for _, e := range c.rows {
+		if e.Kind == kind {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 var vendoredCatalog = sync.OnceValues(func() (*Catalog, error) { return ParseCatalog(protoschemas.OntologyAgentCatalog) })
@@ -82,6 +107,20 @@ func rowsOf(kind Kind) Kind {
 	return kind
 }
 
+// BedrockProfile is the inference profile prefix a Bedrock model id starts
+// with (global., us., ...), or "" for a model called in its region.
+//
+//	BedrockProfile("global.anthropic.claude-opus-5-5") // "global."
+//	BedrockProfile("anthropic.claude-opus-5-5")        // ""
+func BedrockProfile(model string) string {
+	for _, prefix := range bedrockProfiles {
+		if strings.HasPrefix(model, prefix) {
+			return prefix
+		}
+	}
+	return ""
+}
+
 // Lookup is the entry for kind's model: on Azure OpenAI, the OpenAI model's.
 // On Bedrock, an inference profile's id with no row of its own is looked up
 // once more without its prefix, as the agent's catalog::find does.
@@ -99,6 +138,23 @@ func (c *Catalog) Lookup(kind Kind, model string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
+}
+
+// Dearest is the row of kind's that costs most, by its output rate, then
+// its input rate, then the first name; false for a kind with no rows. On
+// Azure OpenAI, the dearest OpenAI model's.
+func (c *Catalog) Dearest(kind Kind) (Entry, bool) {
+	kind = rowsOf(kind)
+	var out Entry
+	for key, e := range c.entries {
+		if key.kind != kind {
+			continue
+		}
+		if out.Model == "" || cmp.Or(cmp.Compare(out.Output, e.Output), cmp.Compare(out.Input, e.Input), cmp.Compare(e.Model, out.Model)) < 0 {
+			out = e
+		}
+	}
+	return out, out.Model != ""
 }
 
 // Unpriced are the roles whose model is priced by a catalog row the catalog

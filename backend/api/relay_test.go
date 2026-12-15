@@ -287,7 +287,8 @@ func (r *relayStore) CreateFoundrySlackRelayInstallState(_ context.Context, link
 	for _, l := range r.links {
 		if l.ID == linkID && l.RevokedAt == nil {
 			r.states[hash] = &slackState{SlackInstallState: model.SlackInstallState{StateHash: hash, WorkspaceID: l.WorkspaceID,
-				UserID: l.CreatedByUserID, Destination: model.SlackServesRelay{LinkID: linkID, LocalWorkspaceID: lws}, ReturnTo: l.ReturnTo(),
+				UserID: l.CreatedByUserID, Purpose: model.SlackStateInstall, Destination: model.SlackServesRelay{LinkID: linkID, LocalWorkspaceID: lws},
+				ReturnTo:  l.ReturnTo(),
 				ExpiresAt: time.Now().Add(ttl)}, ttl: ttl}
 			return nil
 		}

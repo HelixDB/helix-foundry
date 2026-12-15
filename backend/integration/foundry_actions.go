@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 
 	"github.com/helixdb/helix-foundry/backend/document"
@@ -58,6 +59,8 @@ const (
 	maxFoundryEditItemBytes  = 256
 	maxFoundryEditTOMLBytes  = 1 << 20
 	maxFoundryReviewIDBytes  = 256
+	// maxFoundryDecisionIDBytes is the longest decision id the backend lists or deletes.
+	maxFoundryDecisionIDBytes = 26
 	// A generation's answers: at most one per question, each naming options by label and
 	// words of 1 to 2000 characters, as agentquestion.Check takes them.
 	maxFoundryAnswers = 100
@@ -110,6 +113,8 @@ type FoundryActionAPI interface {
 	SetCurrentOntologyVersion(context.Context, *foundryv1.SetCurrentOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyVersionResponse, error)
 	CreateFoundryLoad(context.Context, *foundryv1.CreateFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	SetCurrentFoundryLoad(context.Context, *foundryv1.SetCurrentFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
+	CancelFoundryLoad(context.Context, *foundryv1.CancelFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
+	DeleteFoundryLoad(context.Context, *foundryv1.DeleteFoundryLoadRequest, ...grpc.CallOption) (*foundryv1.FoundryLoadResponse, error)
 	ReviseOntologyVersion(context.Context, *foundryv1.ReviseOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	AnswerOntologyGeneration(context.Context, *foundryv1.AnswerOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error)
 	// The document and set writes go through their ontology-scoped routes: each tool names the
@@ -125,6 +130,9 @@ type FoundryActionAPI interface {
 	MoveFoundryOntologyDocument(context.Context, *foundryv1.MoveFoundryOntologyDocumentRequest, ...grpc.CallOption) (
 		*foundryv1.FoundryDocumentReadsResponse, error)
 	SettleFoundryReview(context.Context, *foundryv1.SettleFoundryReviewRequest, ...grpc.CallOption) (*foundryv1.FoundryReviewDecisionResponse, error)
+	// remove_review_decision's delete; it reads the decision first, through Service.Foundry.
+	DeleteFoundryReviewDecision(context.Context, *foundryv1.DeleteFoundryReviewDecisionRequest, ...grpc.CallOption) (
+		*foundryv1.DeleteFoundryReviewDecisionResponse, error)
 	// Where a local install's Assistant runs, and its helpers (Service.AgentHosts).
 	UpdateFoundryAgentRuntime(context.Context, *foundryv1.UpdateFoundryAgentRuntimeRequest, ...grpc.CallOption) (*foundryv1.FoundryAgentRuntimeResponse, error)
 	CreateFoundryAgentHostPairing(context.Context, *foundryv1.CreateFoundryAgentHostPairingRequest, ...grpc.CallOption) (
@@ -171,7 +179,7 @@ type FoundryOperationOutput struct {
 	Operation    string `json:"operation"`
 	Target       string `json:"target"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
-	Result any `json:"result" jsonschema:"Untrusted result: what the operation made or changed: an ontology, sync, generation, version, load, document (with its reads), document set, review decision, the sample's data (add_sample_data: its connector, sync, document set and documents), dashboard, workflow, a workflow's run (run_workflow), or the Assistant's runtime or helper; a delete_dashboard or delete_workflow gives {deleted: true} with its dashboard_id or workflow_id."`
+	Result any `json:"result" jsonschema:"Untrusted result: what the operation made or changed: an ontology, sync, generation, version, load, document (with its reads), document set, review decision, the sample's data (add_sample_data: its connector, sync, document set and documents), dashboard, workflow, a workflow's run (run_workflow), or the Assistant's runtime or helper; a delete_dashboard or delete_workflow gives {deleted: true} with its dashboard_id or workflow_id; a remove_review_decision gives {removed: true, decision_id, effect, decision}."`
 }
 
 type CompleteFoundryUploadInput struct {
@@ -255,11 +263,17 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 			InputSchema: foundryOperationSchema(s, func(op string) bool { return offered(op) && person.Sink.Allows(op) }),
 			Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
 		}, func(ctx context.Context, identity *Identity, call *Call, input FoundryOperationInput) (PreparedForPersonOutput, int, error) {
-			recorded, err := s.prepareForPerson(ctx, identity, call, input, person.Sink)
+			recorded, operation, err := s.prepareForPerson(ctx, identity, call, input, person.Sink)
 			if err != nil {
 				return PreparedForPersonOutput{}, 0, err
 			}
-			return preparedForPerson(recorded), 1, nil
+			out := preparedForPerson(recorded)
+			// A note is for the person before they run it: one that ran at once is past it.
+			_, waiting := recorded.(AwaitingPerson)
+			if noted, ok := operation.(notedOperation); ok && waiting {
+				out.Note = noted.note(ctx, s)
+			}
+			return out, 1, nil
 		})
 		return
 	}
@@ -270,23 +284,11 @@ func (s *Service) AddFoundryActionTools(server *mcp.Server, identity *Identity) 
 		InputSchema: foundryOperationSchema(s, offered),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
 	}, s.PrepareFoundryOperation)
-	execute := &mcp.Tool{Name: toolExecuteFoundry,
-		Description: "Run the Foundry action " + toolPrepareFoundry + " prepared: the same operation, target and payload, with its confirmation. A confirmation runs once, and the action is never retried. " +
-			"A client that can ask the person asks them first, and runs it only on their yes.",
+	addFoundryTool(s, server, identity, &mcp.Tool{Name: toolExecuteFoundry,
+		Description: "Run the Foundry action " + toolPrepareFoundry + " prepared: the same operation, target and payload, with its confirmation. A confirmation runs once, and the action is never retried.",
 		InputSchema: executeOperationSchema(s, offered),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no},
-	}
-	foundryToolSpec[ExecuteFoundryInput, FoundryOperationOutput](s, execute)
-	mcp.AddTool(server, execute, func(ctx context.Context, req *mcp.CallToolRequest, input ExecuteFoundryInput) (*mcp.CallToolResult, FoundryOperationOutput, error) {
-		_ = decodeExact(req.Params.Arguments, &input)
-		// A client that can ask its person does first: the call answers with the ask, runs nothing
-		// and is no call of the action's; the client calls again with their answer, which runs it.
-		change := fmt.Sprintf("Run the Helix Foundry action %s on %s?", input.Operation, input.Target)
-		if ask, _ := PersonConfirms(req, ConfirmMessage(change, input.Payload)); ask != nil {
-			return ask, FoundryOperationOutput{}, nil
-		}
-		return callFoundryTool(ctx, s, identity, execute.Name, req, input, s.ExecuteFoundryOperation)
-	})
+	}, s.ExecuteFoundryOperation)
 	if member {
 		return
 	}
@@ -348,11 +350,33 @@ func (s *Service) PrepareFoundryOperation(
 	if err != nil {
 		return confirmationOutput{}, 0, FoundryError(err)
 	}
-	return confirmationOutput{
+	out := confirmationOutput{
 		ConfirmationID: prepared.ID, ConfirmationToken: prepared.Token, PayloadHash: payloadHash,
 		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano),
-	}, 1, nil
+	}
+	if noted, ok := operation.(notedOperation); ok {
+		out.Note = noted.note(ctx, s)
+	}
+	return out, 1, nil
 }
+
+// notedOperation is an operation whose confirmation tells the user something before they run
+// it: read when it is prepared, never when it runs.
+type notedOperation interface {
+	note(ctx context.Context, s *Service) string
+}
+
+// resolveReachNote is what preparing a resolve that chooses an entity says: how far it reaches.
+// Prepare reads nothing for it (it makes no call), so it names no count and can't tell which
+// of the two cases the review is: it states both, by the review's reason, which the agent read.
+const resolveReachNote = "A resolve that chooses an entity reaches past this review's document. " +
+	"Where the current load still asks about the name (the review's reason is unresolved, ambiguous, collision or identifier_conflict), " +
+	"it links the name to that entity at once in every document of that load that asks about it; " +
+	"where that load already links the name another way (any other reason), that load keeps its link and the choice applies from the next load. " +
+	"Either way it holds in later loads and in documents added later, wherever the name is written and nothing else links it. " +
+	"No decision links a name in one document alone: {resolve: {not_in_data: true}} settles this document only, and leaves the name unlinked there. " +
+	"A first name or a short name often means different entities in different documents: say so to the person before you execute. " +
+	"remove_review_decision removes the decision for later loads, but the current load keeps a link it already wrote until a new load."
 
 func (s *Service) ExecuteFoundryOperation(
 	ctx context.Context, identity *Identity, call *Call, input ExecuteFoundryInput,
@@ -384,11 +408,6 @@ func (s *Service) executeFoundry(
 	if input.ConfirmationID == "" || input.ConfirmationToken == "" {
 		return FoundryOperationOutput{}, 0, false, detailedToolError{code: errCodeInvalidArguments, message: "confirmation_id and confirmation_token are required"}
 	}
-	// A client that can ask its person asked them before this call ran (addExecuteTool); only
-	// their yes spends the confirmation.
-	if err := personAnswer(ctx); err != nil {
-		return FoundryOperationOutput{}, 0, false, err
-	}
 	err = s.Confirmations.Consume(ctx, ConfirmationBinding{
 		ID: input.ConfirmationID, Token: input.ConfirmationToken, Operation: foundryOperationPrefix + input.Operation,
 		Target: input.Target, Audience: s.ResourceURI,
@@ -407,8 +426,8 @@ func (s *Service) executeFoundry(
 // ValidateFoundryOperation parses an action's target and strict payload, then authorizes the
 // caller for it: a user by the WFE method's registry entry, a key by its grant on the project
 // of the ontology's database. create_ontology, create_event_source, add_sample_data, sync_connector,
-// generate_ontology, answer_generation_questions and settle_review are user-only. create_event_source is the one connector
-// an agent may make: an event source has no credential to pass through it. A create_ontology
+// generate_ontology, answer_generation_questions, settle_review and remove_review_decision are
+// user-only. create_event_source is the one connector an agent may make: an event source has no credential to pass through it. A create_ontology
 // on a new database is authorized for every call the website's wizard makes: CreateProject
 // when it makes the project, CreateTenant and CreateFoundryOntology; and it needs the Helix
 // subscription CreateTenant's gate requires. A user who manages nothing of the workspace
@@ -624,9 +643,9 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 	case "create_load":
 		var payload CreateLoadPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
-			return nil, invalid("create_load takes payload {version_id}")
+			return nil, invalid("create_load takes payload {version_id, staged}")
 		}
-		req := &foundryv1.CreateFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID}
+		req := &foundryv1.CreateFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, VersionId: payload.VersionID, Staged: payload.Staged}
 		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CreateFoundryLoad"); err != nil {
 			return nil, err
 		}
@@ -641,6 +660,26 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, err
 		}
 		return SetCurrentLoadOperation{payload: payload, req: req}, nil
+	case "cancel_load":
+		var payload CancelLoadPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) {
+			return nil, invalid("cancel_load takes payload {load_id}")
+		}
+		req := &foundryv1.CancelFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
+		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "CancelFoundryLoad"); err != nil {
+			return nil, err
+		}
+		return CancelLoadOperation{payload: payload, req: req}, nil
+	case "delete_load":
+		var payload DeleteLoadPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.LoadID}) {
+			return nil, invalid("delete_load takes payload {load_id}")
+		}
+		req := &foundryv1.DeleteFoundryLoadRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.LoadID}
+		if err := s.AuthorizeFoundry(ctx, identity, req, writeGrant, "DeleteFoundryLoad"); err != nil {
+			return nil, err
+		}
+		return DeleteLoadOperation{payload: payload, req: req}, nil
 	case "revise_version":
 		var payload ReviseVersionPayload
 		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.VersionID}) {
@@ -725,6 +764,30 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 			return nil, err
 		}
 		return SettleReviewOperation{payload: payload, Req: req}, nil
+	case "remove_review_decision":
+		var payload RemoveReviewDecisionPayload
+		if decodeStrict(raw, &payload) != nil || !ValidIDs([]string{payload.DecisionID}) || len(payload.DecisionID) > maxFoundryDecisionIDBytes {
+			return nil, invalid("remove_review_decision takes payload {decision_id}: a decision's id, as " + toolFoundryListReviewDecisions + " lists it")
+		}
+		req := &foundryv1.DeleteFoundryReviewDecisionRequest{WorkspaceId: workspaceID, OntologyId: ontologyID, Id: payload.DecisionID}
+		// As settling: only a person, who manages the ontology, removes a person's decision.
+		if err := s.AuthorizeFoundry(ctx, identity, req, foundryUserOnly, "DeleteFoundryReviewDecision", "ListFoundryReviewDecisions"); err != nil {
+			return nil, err
+		}
+		// The decision as it stands, read at prepare and again at execute: no withdraws, which
+		// are no saved decisions and can't be removed.
+		listed, err := s.Foundry.ListFoundryReviewDecisions(ctx, &foundryv1.ListFoundryReviewDecisionsRequest{
+			WorkspaceId: workspaceID, OntologyId: ontologyID, Ids: []string{payload.DecisionID}})
+		if err != nil {
+			return nil, FoundryError(err)
+		}
+		for _, d := range listed.GetDecisions() {
+			if d.GetId() == payload.DecisionID {
+				return RemoveReviewDecisionOperation{payload: payload, req: req, decision: FoundryReviewDecision(d)}, nil
+			}
+		}
+		return nil, detailedToolError{code: errCodeFailedPrecondition,
+			message: "this ontology holds no saved review decision with that id: list them with " + toolFoundryListReviewDecisions}
 	}
 	return nil, invalid("unsupported Foundry operation")
 }
@@ -1068,6 +1131,53 @@ type SetCurrentVersionOperation struct {
 }
 
 func (o SetCurrentVersionOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// maxNotedItems is how many items a note names; the rest it counts.
+const maxNotedItems = 30
+
+// note names what the version lacks that the expected current version defines, which new loads
+// stop writing once it is current, and says when making it current deletes review decisions
+// for good (ontologyagent.DropsDecisions): nothing when nothing is current, when either can't
+// be read or the two can't be compared (ontologyagent.VersionDefinitionChanges), or when it
+// lacks nothing.
+func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string {
+	if o.payload.ExpectedCurrentVersionID == "" || o.payload.ExpectedCurrentVersionID == o.payload.VersionID {
+		return ""
+	}
+	read := func(id string) *foundryv1.OntologyVersion {
+		response, err := s.Foundry.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{
+			WorkspaceId: o.req.GetWorkspaceId(), OntologyId: o.req.GetOntologyId(), Id: id,
+		})
+		if err != nil {
+			return nil
+		}
+		return response.GetVersion()
+	}
+	next, current := read(o.payload.VersionID), read(o.payload.ExpectedCurrentVersionID)
+	if next == nil || current == nil {
+		return ""
+	}
+	stored := storedVersion(next)
+	changes, ok := ontologyagent.VersionDefinitionChanges(storedVersion(current), stored)
+	if !ok || len(changes.Removed) == 0 {
+		return ""
+	}
+	removed := changes.Removed
+	things, them := "1 thing", "it"
+	if len(removed) > 1 {
+		things, them = fmt.Sprintf("%d things", len(removed)), "them"
+	}
+	decisions := ""
+	if ontologyagent.DropsDecisions(stored.Format, removed) {
+		decisions = fmt.Sprintf("Review decisions about the types and properties it lacks are deleted, and making version %d current again doesn't bring them back. ",
+			current.GetVersion())
+	}
+	return fmt.Sprintf("Version %d lacks %s that version %d, the current version, defines: %s. "+
+		"Once it is current, new loads no longer write %s. %sTell the user before they run it; to keep %s, keep version %d current "+
+		"(a new generation builds on the current version).",
+		next.GetVersion(), things, current.GetVersion(), ontologyagent.ItemsInWords(removed, maxNotedItems), them, decisions, them, current.GetVersion())
+}
+
 func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SetCurrentOntologyVersion(ctx, o.req)
 	if err != nil {
@@ -1078,6 +1188,9 @@ func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *
 
 type CreateLoadPayload struct {
 	VersionID string `json:"version_id"`
+	// Staged writes the load beside the current one, which keeps serving
+	// until set_current_load makes this one current.
+	Staged bool `json:"staged,omitempty"`
 }
 
 type CreateLoadOperation struct {
@@ -1107,6 +1220,42 @@ type SetCurrentLoadOperation struct {
 func (o SetCurrentLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
 func (o SetCurrentLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SetCurrentFoundryLoad(ctx, o.req)
+	if err != nil {
+		return nil, err
+	}
+	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
+}
+
+type CancelLoadPayload struct {
+	LoadID string `json:"load_id"`
+}
+
+type CancelLoadOperation struct {
+	payload CancelLoadPayload
+	req     *foundryv1.CancelFoundryLoadRequest
+}
+
+func (o CancelLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+func (o CancelLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
+	response, err := s.Actions.CancelFoundryLoad(ctx, o.req)
+	if err != nil {
+		return nil, err
+	}
+	return s.FoundryLoad(o.req.GetWorkspaceId(), o.req.GetOntologyId(), response.GetLoad()), nil
+}
+
+type DeleteLoadPayload struct {
+	LoadID string `json:"load_id"`
+}
+
+type DeleteLoadOperation struct {
+	payload DeleteLoadPayload
+	req     *foundryv1.DeleteFoundryLoadRequest
+}
+
+func (o DeleteLoadOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+func (o DeleteLoadOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
+	response, err := s.Actions.DeleteFoundryLoad(ctx, o.req)
 	if err != nil {
 		return nil, err
 	}
@@ -1333,10 +1482,103 @@ type SettleReviewOperation struct {
 }
 
 func (o SettleReviewOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// note says how far a resolve that chooses an entity reaches. It reads nothing: hosted's tests
+// assert a settle's prepare makes no call.
+func (o SettleReviewOperation) note(context.Context, *Service) string {
+	if o.payload.Decision.Resolve == nil || o.payload.Decision.Resolve.EntityKey == "" {
+		return ""
+	}
+	return resolveReachNote
+}
 func (o SettleReviewOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SettleFoundryReview(ctx, o.Req)
 	if err != nil {
 		return nil, err
 	}
 	return FoundryReviewDecision(response.GetDecision()), nil
+}
+
+type RemoveReviewDecisionPayload struct {
+	DecisionID string `json:"decision_id"`
+}
+
+// RemoveReviewDecisionOperation removes a saved review decision. Its confirmation binds the
+// decision's id alone: a choice changed under the same id since prepare is removed as it
+// stands, and decision is what validating read at execute, just before the delete.
+type RemoveReviewDecisionOperation struct {
+	payload  RemoveReviewDecisionPayload
+	req      *foundryv1.DeleteFoundryReviewDecisionRequest
+	decision FoundryReviewDecisionOutput
+}
+
+// RemovedReviewDecisionOutput is remove_review_decision's result.
+type RemovedReviewDecisionOutput struct {
+	Removed    bool   `json:"removed"`
+	DecisionID string `json:"decision_id"`
+	// Effect is removalEffect: read before the delete, so a forecast of what the store does.
+	Effect   string                      `json:"effect"`
+	Decision FoundryReviewDecisionOutput `json:"decision"`
+}
+
+func (o RemoveReviewDecisionOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+func (o RemoveReviewDecisionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
+	if _, err := s.Actions.DeleteFoundryReviewDecision(ctx, o.req); err != nil {
+		return nil, err
+	}
+	return RemovedReviewDecisionOutput{Removed: true, DecisionID: o.payload.DecisionID, Effect: removalEffect(o.decision), Decision: o.decision}, nil
+}
+
+// What removing a decision does to the ontology's current load (removalEffect), as
+// DeleteFoundryReviewDecision's store call decides it from the load's own copy.
+const (
+	// removalTakenBack: a release the load may have written, which it is sent a withdraw of.
+	removalTakenBack = "taken_back"
+	// removalValueWithdrawn: a value the load holds, sent to it no more.
+	removalValueWithdrawn = "value_withdrawn"
+	// removalKept: a resolve the load wrote or was made with, whose copy stays in its list.
+	removalKept = "kept_until_next_load"
+	// removalUnconfirmed: a resolve whose job failed before saying what it did.
+	removalUnconfirmed = "unconfirmed"
+	// removalListedAgain: a reject, whose claim people see again.
+	removalListedAgain = "listed_again"
+	// removalDropped: nothing of the decision is in the load.
+	removalDropped = "dropped"
+)
+
+// removalEffect is what removing d does to the current load, from what the list said became
+// of d there (its applied, absent while that load's list doesn't hold it). The store decides
+// under the ontology's lock, after this read, so it is a forecast: a job that ended in between
+// may have written what this calls dropped.
+func removalEffect(d FoundryReviewDecisionOutput) string {
+	status := ""
+	if d.Applied != nil {
+		status = d.Applied.Status
+	}
+	switch d.Kind {
+	case "release":
+		if d.Applied != nil && d.Applied.TakesBack {
+			return removalTakenBack
+		}
+	case "prop":
+		// Every load that holds the value stops being sent it; the current one only if it does.
+		if d.Applied != nil {
+			return removalValueWithdrawn
+		}
+	case "reject":
+		return removalListedAgain
+	case "resolve":
+		switch {
+		case d.Applied == nil, status == "pending", status == "refused":
+			// Not in the load's list, or a copy that wrote nothing: the store drops it.
+		case status == "unconfirmed":
+			// The store drops this copy too, but its failed job may have linked the name.
+			return removalUnconfirmed
+		default:
+			// Written, or read as the load was made: the copy stays, and every Extract of that
+			// load goes on sending the name's link with the documents that write it.
+			return removalKept
+		}
+	}
+	return removalDropped
 }

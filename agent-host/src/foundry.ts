@@ -6,11 +6,32 @@
 /** A runtime a helper runs: the CLI it drives. */
 export type Runtime = "claude_code" | "codex";
 
+/** A reasoning effort a turn may pick, as Foundry names it (backend model.FoundryAgentEffort): low to high. */
+export type Effort = "low" | "medium" | "high";
+
+/** Foundry's efforts, low to high: a CLI's others (minimal, xhigh, max, ...) aren't offered. */
+export const EFFORTS: readonly Effort[] = ["low", "medium", "high"];
+
+/**
+ * A model a signed-in CLI offers on its subscription, as Foundry is told it
+ * (backend agent.HostModel): its id as the CLI takes it, how to show it,
+ * the efforts it may be picked at (low to high; none when it takes no
+ * effort), and whether a turn that picks no model runs on it.
+ */
+export type Model = {
+  id: string;
+  label: string;
+  efforts: Effort[];
+  default?: boolean;
+};
+
 /**
  * What a runtime's CLI is signed in to, as the helper last found it
  * (backend agent.HostAccount): on a subscription when it names one, or
  * some other way; signed out; or unknown, when its CLI didn't start. Codex
- * says its version too: Foundry runs none older than its floor.
+ * says its version too: Foundry runs none older than its floor. A signed-in
+ * CLI lists the models a turn may pick (none when it couldn't list them:
+ * Foundry then offers no pick).
  */
 export type Account =
   | {
@@ -18,6 +39,7 @@ export type Account =
       state: "signed_in";
       subscription?: string;
       version?: string;
+      models?: Model[];
     }
   | { runtime: Runtime; state: "signed_out" | "unknown"; version?: string };
 
@@ -42,6 +64,10 @@ export type Turn = {
   resume?: string;
   /** The thread's earlier turns in words, for a CLI that lost its session. */
   history?: string;
+  /** The model its person picked, one of the account's models' ids: absent for the CLI's default. */
+  model?: string;
+  /** The effort its person picked, one the model takes: absent for the model's default. */
+  effort?: Effort;
 };
 
 /** How a turn ended, as Foundry takes it: a closed set. */

@@ -52,6 +52,13 @@ var methods = map[string]check{
 	directoryv1.DirectoryService_ListTenants_FullMethodName:              checkHandler,
 	directoryv1.DirectoryService_CreateTenant_FullMethodName:             checkHandler,
 	directoryv1.DirectoryService_ExecuteDatabaseReadQuery_FullMethodName: checkHandler,
+	// A team install's members; a standalone install's handlers refuse them.
+	directoryv1.DirectoryService_ListWorkspaceMembers_FullMethodName:      checkWorkspace,
+	directoryv1.DirectoryService_InviteWorkspaceMember_FullMethodName:     checkWorkspace,
+	directoryv1.DirectoryService_ListWorkspaceInvitations_FullMethodName:  checkWorkspace,
+	directoryv1.DirectoryService_RevokeWorkspaceInvitation_FullMethodName: checkWorkspace,
+	directoryv1.DirectoryService_RemoveWorkspaceMember_FullMethodName:     checkWorkspace,
+	directoryv1.DirectoryService_UpdateMemberRole_FullMethodName:          checkWorkspace,
 
 	foundry("ListConnectorKinds"): checkWorkspace,
 	foundry("TestConnector"):      checkWorkspace,
@@ -112,6 +119,10 @@ var methods = map[string]check{
 	// The ontology pages read the setting: on an install it is unavailable
 	// (no lookup provider, no plan sold), and turning it on stays refused.
 	foundry("GetFoundryEnrichment"): checkWorkspace,
+	// How the workspace's answers read: Settings › Answers, the ask worker
+	// and the MCP's instructions and answer cards.
+	foundry("GetFoundryAnswerSettings"):    checkWorkspace,
+	foundry("UpdateFoundryAnswerSettings"): checkWorkspace,
 	// An install brings its own model provider, and may have none until the
 	// owner chooses one.
 	foundry("GetFoundryAI"):    checkWorkspace,
@@ -127,12 +138,14 @@ var methods = map[string]check{
 	foundry("SetCurrentFoundryLoad"): checkOntology,
 	foundry("ReadFoundryGraph"):      checkOntology,
 	foundry("DeleteFoundryLoad"):     checkOntology,
+	foundry("CancelFoundryLoad"):     checkOntology,
 
 	foundry("AskFoundryQuestion"):        checkOntology,
 	foundry("ListFoundryQuestions"):      checkOntology,
 	foundry("GetFoundryQuestion"):        checkOntology,
 	foundry("ListFoundryQuestionEvents"): checkOntology,
 	foundry("CancelFoundryQuestion"):     checkOntology,
+	foundry("RateFoundryQuestion"):       checkOntology,
 
 	foundry("SettleFoundryReview"):         checkWorkspace,
 	foundry("BatchSettleFoundryReviews"):   checkWorkspace,
@@ -167,8 +180,11 @@ var methods = map[string]check{
 	foundry("CreateFoundryAgentHostPairing"): checkWorkspace,
 	foundry("RevokeFoundryAgentHost"):        checkWorkspace,
 	// Owners manage service credentials' source grants; grantees read their own.
-	foundry("GetMyFoundryAccess"):         checkWorkspace,
-	foundry("ListFoundryAccess"):          checkWorkspace,
+	foundry("GetMyFoundryAccess"): checkWorkspace,
+	foundry("ListFoundryAccess"):  checkWorkspace,
+	// The audit log: who changed what in the workspace.
+	foundry("ListFoundryAuditEvents"):     checkWorkspace,
+	foundry("ExportFoundryAuditEvents"):   checkWorkspace,
 	foundry("SetFoundryAccessGrants"):     checkWorkspace,
 	foundry("PreviewFoundryAccessChange"): checkWorkspace,
 	foundry("ListFoundrySourceAudiences"): checkWorkspace,

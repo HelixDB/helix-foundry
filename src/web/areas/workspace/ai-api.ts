@@ -1,9 +1,13 @@
 import catalog from "../../../../contract/ontology_agent/catalog.json";
 import {
   FOUNDRY_AI_NOT_CONFIGURED,
+  type AgentHelperRuntime,
   type AgentModelFailure,
   type AgentProbeDetail,
   type AgentProviderKind,
+  type FoundryAgentEffort,
+  type FoundryAgentHost,
+  type FoundryAgentModel,
   type FoundryAi,
   type FoundryAiCompatApi,
   type FoundryAiConfig,
@@ -97,25 +101,268 @@ export function inForce(ai: FoundryAi): InForce {
   return { source: "none" };
 }
 
+/** Whose model one is, as a mark Foundry has: its maker's logo. */
+export type Vendor = "claude" | "openai" | "cohere";
+
 /**
- * The model the workspace's questions run on (its `ask` model), which
- * Founder runs on too: the setting's, else the default's; undefined with
- * neither, or none named.
+ * Whose model one is, by its name, when Foundry has a mark for its maker:
+ * a Founder step's model as its turn recorded it carries no provider kind.
  *
  * @example
- * questionsModel({ default: { models: { ask: { name: "claude-sonnet-4-6" } } } }); // "claude-sonnet-4-6"
- * questionsModel({}); // undefined
+ * modelVendor("claude-sonnet-5-5"); // "claude"
+ * modelVendor("llama3.1"); // undefined
  */
-export function questionsModel(ai: FoundryAi): string | undefined {
-  const now = inForce(ai);
-  const models =
-    now.source === "workspace"
-      ? now.config.models
-      : now.source === "default"
-        ? now.default.models
-        : undefined;
-  return models?.ask?.name || undefined;
+export function modelVendor(model: string): Vendor | undefined {
+  if (/claude|anthropic/i.test(model)) return "claude";
+  if (/^(gpt|o\d|chatgpt)|openai/i.test(model)) return "openai";
+  if (/^command|cohere/i.test(model)) return "cohere";
+  return undefined;
 }
+
+/**
+ * What a Founder turn runs at with no effort picked: Foundry's worker runs
+ * Claude without thinking ("off") and the OpenAI wires sending low ("low"),
+ * the knob a Low pick sends, but in no pick's 8,192-token output room, not
+ * Low's 16,384, so a small-context server that passes the tool check runs
+ * it; a helper's CLI at its own default ("default"). The picker folds Low
+ * into no pick on those wires: its "Low · Default" is that 8k default.
+ */
+export type DefaultEffort = "off" | "low" | "default";
+
+/** A model a Founder message may pick, as the composer offers it. */
+export type FounderModel = {
+  // What SendAgentMessageRequest.model names.
+  id: string;
+  label: string;
+  vendor?: Vendor;
+  // The provider it runs on, by its card's title, where the list spans
+  // more than one: the default's, then each beside it (Helix's OpenAI
+  // beside its Claude).
+  provider?: string;
+  // The efforts it may be picked at, low to high; empty when it takes no
+  // pick (the backend refuses one).
+  efforts: FoundryAgentEffort[];
+  defaultEffort: DefaultEffort;
+  // What a token costs on it over the default model (input and output per
+  // million summed), where both are known and the default's isn't free.
+  price?: number;
+};
+
+/**
+ * The models a Founder message may pick and the one a message with no pick
+ * runs on (`default`; none where the helpers don't agree on one), exactly
+ * as the backend checks a pick: on Foundry's worker the setting's
+ * agentModels (missing while the setting can't run model work, or Founder
+ * is off), each on its own provider (its `kind`: on the default, the
+ * providers beside it too), which gives its mark, its price and how it runs
+ * with no effort picked, each provider's together; on a helper's, the
+ * models every online helper running that runtime lists, at the efforts
+ * every one of them takes, since any of them may take the turn. Undefined where none is offered: no picker, and the
+ * backend refuses any pick.
+ *
+ * @example
+ * founderChoices({ runtime: "api", ai: { default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "claude-sonnet-5-5", default: true }] } });
+ * // { models: [{ id: "claude-sonnet-5-5", label: "claude-sonnet-5-5", vendor: "claude", efforts: [], defaultEffort: "off", price: 1 }], default: "claude-sonnet-5-5" }
+ * founderChoices({ runtime: "api", ai: {} }); // undefined
+ */
+export function founderChoices(
+  from:
+    | { runtime: "api"; ai: FoundryAi }
+    | { runtime: AgentHelperRuntime; hosts: readonly FoundryAgentHost[] },
+): FounderChoices | undefined {
+  const offered: FoundryAgentModel[] =
+    from.runtime === "api"
+      ? from.ai.agentModels || []
+      : everyHelper(from.hosts, from.runtime);
+  // One per id.
+  const unique = offered.filter(
+    (m, i) => m.id && offered.findIndex((x) => x.id === m.id) === i,
+  );
+  if (!unique.length) return undefined;
+  const efforts = (m: FoundryAgentModel) =>
+    EFFORTS.filter((e) => (m.efforts || []).includes(e));
+  const chosen = unique.find((m) => m.default)?.id;
+  if (from.runtime !== "api") {
+    const vendor: Vendor = from.runtime === "codex" ? "openai" : "claude";
+    return {
+      models: unique.map(
+        (m): FounderModel => ({
+          id: m.id,
+          label: m.label || m.id,
+          vendor,
+          efforts: efforts(m),
+          defaultEffort: "default",
+        }),
+      ),
+      ...(chosen && { default: chosen }),
+    };
+  }
+  const ai = from.ai,
+    setting = ai.active?.kind ?? ai.default?.kind,
+    prices = ai.active ? ai.active.models : ai.default?.models;
+  // An offer's own provider (its `kind`: the setting's, or one beside the
+  // default's), else the setting's.
+  const kindOf = (m: FoundryAgentModel) =>
+    PROVIDER_KINDS.find((k) => k === m.kind) ??
+    PROVIDER_KINDS.find((k) => k === setting);
+  const vendor = (
+    kind: FoundryAiProviderKind | undefined,
+    id: string,
+  ): Vendor | undefined => {
+    switch (kind) {
+      case "FOUNDRY_AI_KIND_ANTHROPIC":
+        return "claude";
+      case "FOUNDRY_AI_KIND_OPENAI":
+      case "FOUNDRY_AI_KIND_AZURE_OPENAI":
+        return "openai";
+      case "FOUNDRY_AI_KIND_COHERE":
+        return "cohere";
+      case "FOUNDRY_AI_KIND_BEDROCK":
+        return modelVendor(id);
+      default:
+        // An Ollama or a custom server's model is the owner's to name.
+        return undefined;
+    }
+  };
+  // Dollars per million tokens, in and out summed: on the setting's own
+  // provider its price for its models (rates, free, or a row it is priced
+  // as), else the row; on a provider beside the default, its row.
+  const cost = (
+    kind: FoundryAiProviderKind | undefined,
+    id: string,
+  ): number | undefined => {
+    if (!kind) return undefined;
+    const own =
+      kind === setting
+        ? Object.values(prices || {}).find((m) => m?.name === id)
+        : undefined;
+    if (own?.free) return 0;
+    if (own?.rates)
+      return (
+        Number(own.rates.inputUsdPerMtok || 0) +
+        Number(own.rates.outputUsdPerMtok || 0)
+      );
+    const row = pricedRow(kind, own?.tableAs || id);
+    return row && (row.input + row.output) / 1000;
+  };
+  const byDefault = unique.find((m) => m.default),
+    base = byDefault && cost(kindOf(byDefault), byDefault.id);
+  // Each provider's models together, the default model's first: the list
+  // names its provider only where it has more than one.
+  const first = byDefault && kindOf(byDefault),
+    kinds = [...new Set(unique.map(kindOf))].sort(
+      (a, b) => Number(b === first) - Number(a === first),
+    ),
+    several = kinds.length > 1;
+  return {
+    models: kinds.flatMap((k) =>
+      unique
+        .filter((m) => kindOf(m) === k)
+        .map((m): FounderModel => {
+          const c = cost(k, m.id),
+            v = vendor(k, m.id);
+          return {
+            id: m.id,
+            label: m.label || m.id,
+            ...(v && { vendor: v }),
+            ...(several && k && { provider: PROVIDERS[k].title }),
+            efforts: efforts(m),
+            defaultEffort: k === "FOUNDRY_AI_KIND_ANTHROPIC" ? "off" : "low",
+            ...(!!base && c !== undefined && { price: c / base }),
+          };
+        }),
+    ),
+    ...(chosen && { default: chosen }),
+  };
+}
+
+/**
+ * The models every online helper that runs runtime lists for it (the
+ * newest's order), each at the efforts all of them take and the default
+ * only where all of them flag it; none while any of them lists none (a
+ * helper too old to list them takes no pick).
+ */
+function everyHelper(
+  hosts: readonly FoundryAgentHost[],
+  runtime: AgentHelperRuntime,
+): FoundryAgentModel[] {
+  const lists = hosts
+    .filter((h) => h.online && (h.runtimes || []).includes(runtime))
+    .map((h) => h.accounts?.find((a) => a.runtime === runtime)?.models || []);
+  const [newest, ...rest] = lists;
+  if (!newest || lists.some((l) => !l.length)) return [];
+  return newest.flatMap((m) => {
+    const same = rest.map((l) => l.find((x) => x.id === m.id));
+    if (same.some((x) => !x)) return [];
+    return [
+      {
+        ...m,
+        efforts: (m.efforts || []).filter((e) =>
+          same.every((x) => x!.efforts?.includes(e)),
+        ),
+        default: !!m.default && same.every((x) => x!.default),
+      },
+    ];
+  });
+}
+
+/**
+ * What the default's card says of the providers beside it that Founder may
+ * also run on (Helix's OpenAI beside its Claude, or a local install's second
+ * key): the kinds of the setting's agentModels other than the default's,
+ * while the default is in force; "" for none, or on the workspace's own
+ * provider, which offers only its own models.
+ *
+ * @example
+ * founderAlso({ default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "claude-sonnet-5-5", kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, { id: "gpt-6.1-sol", kind: "FOUNDRY_AI_KIND_OPENAI" }] });
+ * // "Founder can also run on OpenAI’s models."
+ * founderAlso({ default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" } }); // ""
+ */
+export function founderAlso(ai: FoundryAi): string {
+  const beside = besideDefault(ai);
+  return beside.length
+    ? `Founder can also run on ${new Intl.ListFormat("en").format(beside.map((k) => `${PROVIDERS[k].title}’s`))} models.`
+    : "";
+}
+
+/**
+ * Where Founder's turns on the providers beside the default send the work,
+ * for a self-hosted default's card, whose own line names the default's
+ * provider only; "" as founderAlso is.
+ *
+ * @example
+ * founderAlsoDisclosure({ default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, agentModels: [{ id: "gpt-6.1-sol", kind: "FOUNDRY_AI_KIND_OPENAI" }] });
+ * // "Founder’s turns on OpenAI’s models: Sent to OpenAI under your API key, with response storage off."
+ * founderAlsoDisclosure({ active: { id: "ai-1", kind: "FOUNDRY_AI_KIND_ANTHROPIC" }, default: { kind: "FOUNDRY_AI_KIND_ANTHROPIC" } }); // ""
+ */
+export function founderAlsoDisclosure(ai: FoundryAi): string {
+  return besideDefault(ai)
+    .map(
+      (k) =>
+        `Founder’s turns on ${PROVIDERS[k].title}’s models: ${disclosure(k)}`,
+    )
+    .join(" ");
+}
+
+/** The kinds of agentModels other than the default's, while it is in force. */
+function besideDefault(ai: FoundryAi): FoundryAiProviderKind[] {
+  if (ai.active || !ai.default) return [];
+  return PROVIDER_KINDS.filter(
+    (k) =>
+      k !== ai.default?.kind &&
+      (ai.agentModels || []).some((m) => m.kind === k),
+  );
+}
+
+/** What founderChoices answers. */
+export type FounderChoices = { models: FounderModel[]; default?: string };
+
+/** The efforts a pick may name, low to high. */
+export const EFFORTS: readonly FoundryAgentEffort[] = [
+  "FOUNDRY_AGENT_EFFORT_LOW",
+  "FOUNDRY_AGENT_EFFORT_MEDIUM",
+  "FOUNDRY_AGENT_EFFORT_HIGH",
+];
 
 /**
  * Whether the setting is the workspace's own key while, hosted, the
@@ -417,8 +664,23 @@ export const FAILURE_COPY: Record<
   private_host: () => "The endpoint resolves to a private address.",
 };
 
+/**
+ * The checks whose detail says the whole of why a test failed, whatever
+ * failure it came with (the contract pairs none with one): WHOLE_DETAIL_COPY
+ * words them, and the others PROBE_DETAIL_COPY.
+ */
+type WholeDetail =
+  | "key_auth_disabled"
+  | "network_restricted"
+  | "api_unsupported"
+  | "output_too_large"
+  | "tpm_too_low";
+
 /** What a failed test's check saw, after its failure; nothing for `none`. */
-export const PROBE_DETAIL_COPY: Record<AgentProbeDetail, string> = {
+export const PROBE_DETAIL_COPY: Record<
+  Exclude<AgentProbeDetail, WholeDetail>,
+  string
+> = {
   tools_rejected: "It refused a request with Foundry’s tools.",
   tool_call_missing: "It answered without calling the tool it was asked to.",
   schema_rejected: "It refused the answer’s JSON schema.",
@@ -427,6 +689,39 @@ export const PROBE_DETAIL_COPY: Record<AgentProbeDetail, string> = {
   context_too_small: "Its context window is too small for Foundry’s tasks.",
   unpriced: "Helix has no price for it, so nothing was sent.",
   none: "",
+};
+
+/**
+ * A failed test whose check says the whole of why, in place of its
+ * failure's line, which would misread it (a key, a retry, a prompt's
+ * length). `model` is the failed task's. The resource's own refusals
+ * (key_auth_disabled, network_restricted) are every task's.
+ */
+export const WHOLE_DETAIL_COPY: Record<
+  WholeDetail,
+  (p: { model?: string }) => string
+> = {
+  key_auth_disabled: () =>
+    "This Azure resource accepts only Microsoft Entra ID sign-in. Turn on key access in the resource (disableLocalAuth set to false), or use one that takes keys.",
+  network_restricted: () =>
+    "The resource’s network rules refuse Foundry’s calls: public network access is off, or only a private endpoint reaches it. Allow Foundry’s calls in its Networking settings, or use a resource open to them.",
+  api_unsupported: ({ model }) =>
+    `${model ?? "One of the models chosen"} doesn’t serve the API Foundry calls (on Azure, the v1 API at /openai/v1). Use the resource’s own endpoint and a chat model’s deployment.`,
+  output_too_large: ({ model }) =>
+    `${model ?? "One of the models chosen"} won’t write answers as long as Foundry’s tasks need, even with the length lowered. Choose a model that writes longer answers.`,
+  tpm_too_low: ({ model }) =>
+    `${model ?? "One of the models chosen"} has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal).`,
+};
+
+/**
+ * A failed test on Azure OpenAI, whose fix is in its resource: these lines
+ * replace FAILURE_COPY's. `host` is the resource's.
+ */
+export const AZURE_FAILURE_COPY: Partial<
+  Record<AgentModelFailure, (p: { host: string }) => string>
+> = {
+  auth: ({ host }) =>
+    `Azure refused the key for ${host}: use key 1 or 2 of this resource.`,
 };
 
 // ---------------------------------------------------------------- Cohere
@@ -633,7 +928,7 @@ export const OLLAMA_FAILURE_COPY: Partial<
       bundled:
         "Foundry couldn’t reach the bundled Ollama or run the model on it. Start it with docker compose --profile ollama up -d. If it is running, the model may need more memory than Docker has: try a smaller model or window, or give Docker more memory.",
       host: `Foundry couldn’t reach Ollama on this computer or run the model on it. Check that it is running; ${OLLAMA_LINUX_HOST} If it is running, the model may need more memory than this computer has: try a smaller model or window.`,
-      other: `Foundry couldn’t reach the Ollama server at ${hostOf(url) || url} or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.`,
+      other: `Foundry couldn’t reach the Ollama server${url ? ` at ${hostOf(url) || url}` : ""} or run the model on it, after retries. Check that it is running and that this computer can reach it. If so, the model may need more memory than the server has: try a smaller model or window.`,
     })[ollamaServer(url)],
   timeout: () =>
     "The test ran out of time. On a CPU a model can take minutes to answer: try a smaller model, or a server with a GPU.",
@@ -668,34 +963,121 @@ export const roleModels = (m?: FoundryAiModels) =>
     string
   >;
 
+// Failures of the key, the account or the provider, not of one task's
+// model, so a failed test names no task for them.
+const ACCOUNT_FAILURES = new Set<AgentModelFailure | undefined>([
+  "auth",
+  "quota",
+  "unavailable",
+  "timeout",
+  "private_host",
+  undefined,
+]);
+
+/** The tasks a test checks, as a failed test names them: ROLES, and titles. */
+export const TEST_TASKS: Record<FoundryAiRole | "title", string> = {
+  ...ROLES,
+  title: "Titles",
+};
+
 /**
- * Why a save's test failed, in a line: the failure, then what its check
- * saw. A failure this site doesn't know is still a failed test.
+ * Why a save's test failed, in a line: the task whose check failed (when
+ * the tasks don't all use one model, and the failure is that model's, not
+ * the key's, the provider's or the resource's), the failure, then what its
+ * check saw; or, for a check that says the whole of why
+ * (WHOLE_DETAIL_COPY, OLLAMA_DETAIL_COPY), that alone. A failure this
+ * site doesn't know is still a failed test. What the provider said is the
+ * config's probeMessage, which the page shows under this.
  *
  * @example
  * testFailureText({ id: "c", label: "Claude", probeFailure: "unsupported", probeDetail: "tools_rejected", models: { draft: { name: "claude-x" }, ask: { name: "claude-x" }, extract: { name: "claude-x" }, verify: { name: "claude-x" } } });
  * // "claude-x can’t do what Foundry needs (tool calls or structured answers). It refused a request with Foundry’s tools."
+ * testFailureText({ id: "c", label: "OpenAI", probeRole: "ask", probeFailure: "not_found", models: { draft: { name: "gpt-a" }, ask: { name: "gpt-b" } } });
+ * // "Questions: OpenAI has no model gpt-b."
+ * testFailureText({ id: "c", label: "Azure OpenAI", probeRole: "extract", probeFailure: "rate_limited", probeDetail: "tpm_too_low", models: { draft: { name: "gpt-a" }, extract: { name: "gpt-b" } } });
+ * // "Reading documents: gpt-b has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal)."
  */
 export function testFailureText(c: FoundryAiConfig): string {
-  const names = [...new Set(Object.values(roleModels(c.models)))];
-  const model = names.length === 1 && names[0] ? names[0] : undefined,
+  const models = roleModels(c.models),
+    role = known(TEST_TASKS, c.probeRole);
+  const names = [...new Set(Object.values(models))];
+  // The failed task's model, else the one every task uses.
+  const model =
+      (role && role !== "title" && models[role]) ||
+      (names.length === 1 && names[0]) ||
+      undefined,
     label = c.label || "The provider";
   const failure = known(FAILURE_COPY, c.probeFailure),
-    detail = known(PROBE_DETAIL_COPY, c.probeDetail);
-  // An Ollama server's own lines, where it has them.
+    detail = known(PROBE_DETAIL_COPY, c.probeDetail),
+    whole = known(WHOLE_DETAIL_COPY, c.probeDetail);
+  // A failure of the key, the provider or the resource is every task's.
+  const task =
+    role &&
+    names.length > 1 &&
+    !ACCOUNT_FAILURES.has(failure) &&
+    whole !== "key_auth_disabled" &&
+    whole !== "network_restricted"
+      ? `${TEST_TASKS[role]}: `
+      : "";
+  // An Ollama server's own lines, where it has them. A deployment's default
+  // names its kind and no provider.
+  const kind = providerKind(c.provider) ?? c.kind;
   const ollama =
-    providerKind(c.provider) === "FOUNDRY_AI_KIND_OLLAMA"
+    kind === "FOUNDRY_AI_KIND_OLLAMA"
       ? { model, url: c.provider?.ollama?.baseUrl || "" }
       : undefined;
-  const whole = ollama && detail && OLLAMA_DETAIL_COPY[detail]?.(ollama);
-  if (whole) return whole;
+  const azure =
+    kind === "FOUNDRY_AI_KIND_AZURE_OPENAI"
+      ? { host: hostOf(c.provider?.azureOpenai?.endpoint) || "the resource" }
+      : undefined;
+  // A check that says the whole of why: that, not its failure's line.
+  const own =
+    (ollama && detail && OLLAMA_DETAIL_COPY[detail]?.(ollama)) ||
+    (whole && WHOLE_DETAIL_COPY[whole]({ model }));
+  if (own) return task + own;
   const why = failure
     ? ((ollama && OLLAMA_FAILURE_COPY[failure]?.(ollama)) ??
+      (azure && AZURE_FAILURE_COPY[failure]?.(azure)) ??
       FAILURE_COPY[failure]({ label, model }))
     : "The test failed.";
   const saw = detail ? PROBE_DETAIL_COPY[detail] : "";
   // A model's name starts a line as it is written.
-  return saw ? `${why} ${saw}` : why;
+  return task + (saw ? `${why} ${saw}` : why);
+}
+
+/** How long a test runs before the page says why it may be waiting. */
+export const TEST_WAIT_MS = 60_000;
+
+/**
+ * Why a test still running may be taking long, once TEST_WAIT_MS have
+ * passed since its save (the WFE says when a setting was saved, not when
+ * its test started, so time queued behind another test counts too, and
+ * the line says so). A provider's API may be limiting its calls (429s),
+ * which the test waits out and retries; an Ollama model on this computer
+ * may simply be slow, and a compatible server either. Undefined before
+ * then, or when it isn't running.
+ *
+ * @example
+ * testWait({ id: "c", label: "Azure OpenAI", provider: { azureOpenai: {} }, probeState: "FOUNDRY_AI_PROBE_STATE_RUNNING", createdAt: "2026-01-01T00:00:00Z" }, Date.parse("2026-01-01T00:03:10Z"));
+ * // "Still testing 3 minutes after the save. Azure OpenAI may be limiting its calls (429), so the test waits and tries again before it gives up."
+ */
+export function testWait(c: FoundryAiConfig, now: number): string | undefined {
+  const ran = now - Date.parse(c.createdAt || "");
+  if (
+    c.probeState !== "FOUNDRY_AI_PROBE_STATE_RUNNING" ||
+    !(ran >= TEST_WAIT_MS)
+  )
+    return undefined;
+  const min = Math.floor(ran / 60_000);
+  const since = `Still testing ${min} minute${min === 1 ? "" : "s"} after the save.`;
+  switch (providerKind(c.provider)) {
+    case "FOUNDRY_AI_KIND_OLLAMA":
+      return `${since} A model on this computer can take minutes to load and answer each of the test’s calls; the test waits for it.`;
+    case "FOUNDRY_AI_KIND_OPENAI_COMPATIBLE":
+      return `${since} The server may be slow to answer, or limiting its calls (429); the test waits for it and tries again before it gives up.`;
+    default:
+      return `${since} ${c.label || "The provider"} may be limiting its calls (429), so the test waits and tries again before it gives up.`;
+  }
 }
 
 /**
@@ -800,11 +1182,22 @@ export function pricedRow(
   const rows = pricedModels(kind);
   const own = rows.find((r) => r.model === model);
   if (own || kind !== "FOUNDRY_AI_KIND_BEDROCK") return own;
-  const prefix = BEDROCK_PROFILES.find((p) => model.startsWith(p));
-  return prefix === undefined
-    ? undefined
-    : rows.find((r) => r.model === model.slice(prefix.length));
+  const prefix = bedrockProfile(model);
+  return prefix
+    ? rows.find((r) => r.model === model.slice(prefix.length))
+    : undefined;
 }
+
+/**
+ * The inference profile a Bedrock model id starts with (global., us., ...),
+ * or "" for a model called in its region, as the backend's BedrockProfile.
+ *
+ * @example
+ * bedrockProfile("global.anthropic.claude-opus-5-5"); // "global."
+ * bedrockProfile("anthropic.claude-opus-5-5"); // ""
+ */
+export const bedrockProfile = (model: string) =>
+  BEDROCK_PROFILES.find((p) => model.startsWith(p)) ?? "";
 
 /**
  * A row's price per million tokens, in and out. The table is nano-dollars
@@ -1041,33 +1434,102 @@ const AZURE_HOSTS = [
 ];
 
 /**
+ * Why a URL is no Azure OpenAI resource's endpoint, as the WFE classes it
+ * (ai.parseAzure; backend/ai/testdata/azure_endpoints.json is both sides'
+ * table): no https URL with a host (a user, a port but 443), an API
+ * Management gateway, a serverless model endpoint, Azure Government or
+ * China, or another host.
+ */
+export type AzureRefusal =
+  | "shape"
+  | "gateway"
+  | "serverless"
+  | "sovereign"
+  | "other";
+
+/** What an Azure endpoint field makes of a URL. */
+export type AzureTarget =
+  | { endpoint: string; deployment?: string }
+  | { refusal: AzureRefusal };
+
+/**
+ * A URL Azure's portals show for a resource as the WFE reads it: its
+ * endpoint (with or without /openai/v1 or /openai), a Target URI
+ * (/openai/deployments/<d>/..., /openai/responses) with its api-version, a
+ * Foundry project's (/api/projects/<p>) or its /models endpoint. On an
+ * Azure OpenAI host, over https (assumed when no scheme is typed), maybe at
+ * port 443 and with no user, it is the resource's endpoint,
+ * https://<host>/openai/v1, whatever its path, query or fragment, with the
+ * deployment its path names when that is a valid name.
+ *
+ * @example
+ * azureTarget("https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview");
+ * // { endpoint: "https://acme.openai.azure.com/openai/v1", deployment: "gpt-4o" }
+ * azureTarget("https://acme.azure-api.net"); // { refusal: "gateway" }
+ */
+export function azureTarget(raw: string): AzureTarget {
+  const typed = raw.trim();
+  const u = parse(typed && !typed.includes("://") ? `https://${typed}` : typed);
+  if (
+    !u ||
+    u.protocol !== "https:" ||
+    !u.hostname ||
+    u.username ||
+    u.password ||
+    u.port
+  )
+    return { refusal: "shape" };
+  const host = u.hostname;
+  const suffixed = (...xs: string[]) =>
+    xs.some((s) => host.endsWith(s) && host.length > s.length);
+  if (suffixed(".azure-api.net")) return { refusal: "gateway" };
+  if (suffixed(".models.ai.azure.com", ".inference.ml.azure.com"))
+    return { refusal: "serverless" };
+  if (suffixed(".azure.us", ".azure.cn")) return { refusal: "sovereign" };
+  if (!suffixed(...AZURE_HOSTS)) return { refusal: "other" };
+  const named = u.pathname.match(/\/openai\/deployments\/([^/]+)/)?.[1];
+  const deployment = named && decode(named);
+  return {
+    endpoint: `https://${host}/openai/v1`,
+    ...(deployment &&
+      /^[A-Za-z0-9._-]{1,64}$/.test(deployment) && { deployment }),
+  };
+}
+
+const decode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * An Azure OpenAI endpoint as the WFE stores it (https://<host>/openai/v1),
- * or undefined when it isn't one.
+ * or undefined when it isn't one ({@link azureTarget}).
  *
  * @example
  * azureEndpoint("https://Acme.openai.azure.com/"); // "https://acme.openai.azure.com/openai/v1"
  * azureEndpoint("https://acme.example.com"); // undefined
  */
 export function azureEndpoint(raw: string): string | undefined {
-  const u = parse(raw);
-  if (
-    !u ||
-    u.protocol !== "https:" ||
-    u.port ||
-    u.username ||
-    u.password ||
-    u.search ||
-    u.hash ||
-    !AZURE_HOSTS.some(
-      (s) => u.hostname.endsWith(s) && u.hostname.length > s.length,
-    )
-  )
-    return undefined;
-  const p = u.pathname.replace(/\/+$/, "");
-  return p === "" || p === "/openai/v1"
-    ? `https://${u.hostname}/openai/v1`
-    : undefined;
+  const t = azureTarget(raw);
+  return "endpoint" in t ? t.endpoint : undefined;
 }
+
+/** Why each refused Azure endpoint can't be one, for its field. */
+export const AZURE_REFUSAL_COPY: Record<AzureRefusal, string> = {
+  shape:
+    "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+  gateway:
+    "This is an API Management gateway (azure-api.net): Foundry can’t send its subscription key. Use the Azure OpenAI resource’s own endpoint, like https://<resource>.openai.azure.com.",
+  serverless:
+    "This is a serverless model endpoint, not an Azure OpenAI resource. Deploy the model in an Azure OpenAI or Foundry resource and use its endpoint, like https://<resource>.openai.azure.com.",
+  sovereign:
+    "This is Azure Government or Azure China, which Foundry doesn’t call yet. Use a resource in Azure’s commercial cloud, like https://<resource>.openai.azure.com.",
+  other:
+    "Use an Azure OpenAI resource’s endpoint, like https://<resource>.openai.azure.com.",
+};
 
 /**
  * A model server's base URL as the WFE stores it (lowercase host, no
@@ -1174,10 +1636,10 @@ export function endpointProblem(
     case "FOUNDRY_AI_KIND_OPENAI":
     case "FOUNDRY_AI_KIND_COHERE":
       return undefined;
-    case "FOUNDRY_AI_KIND_AZURE_OPENAI":
-      return azureEndpoint(value)
-        ? undefined
-        : "Use the resource’s endpoint, like https://<resource>.openai.azure.com.";
+    case "FOUNDRY_AI_KIND_AZURE_OPENAI": {
+      const t = azureTarget(value);
+      return "refusal" in t ? AZURE_REFUSAL_COPY[t.refusal] : undefined;
+    }
     case "FOUNDRY_AI_KIND_BEDROCK":
       return REGION.test(value.trim())
         ? undefined

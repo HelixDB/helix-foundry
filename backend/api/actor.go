@@ -74,12 +74,27 @@ func actorFromMetadata(ctx context.Context) (ports.Actor, error) {
 // credential beside a user or outside MCP and grantee calls, and a grantee
 // that is not exactly one user or credential of one workspace, without
 // scopes or a send token. A grantee is admitted by Foundry's grants alone,
-// so one that claimed anything more is a front end's mistake.
+// so one that claimed anything more is a front end's mistake. Its via only
+// attributes, but one that can't be true is refused too: on an event
+// source's sender, an automation run without VIA_AUTOMATION or the reverse,
+// and VIA_MCP, which only a local install's own MCP sets (hosted names MCP
+// callers by SOURCE_MCP).
 func checkActor(a ports.Actor) error {
+	switch {
+	case a.Via != ports.ViaUnspecified && a.Source == ports.SourceEventSource:
+		return errors.New("an event source's sender comes through nothing")
+	case (a.Via == ports.ViaAutomation) != (a.AutomationRunID != ""):
+		return errors.New("an automation run is named exactly when the call is a step of one")
+	case a.Via == ports.ViaMCP:
+		return errors.New("an MCP caller is named by its source")
+	}
 	if a.ServiceCredentialID != "" && (a.UserID != "" || (a.Source != ports.SourceMCP && a.Source != ports.SourceGrantee)) {
 		return errors.New("the call's actor names a service credential where none may be")
 	}
 	if a.Source != ports.SourceGrantee {
+		if a.SendsToSources {
+			return errors.New("only a grantee sends to API sources by its grants")
+		}
 		return nil
 	}
 	readAny := a.QueryRead.All() || len(a.QueryRead.Projects()) > 0
@@ -91,6 +106,8 @@ func checkActor(a ports.Actor) error {
 		return errors.New("a grantee is exactly one user or service credential")
 	case a.EventSourceTokenID != "" || readAny || writeAny:
 		return errors.New("a grantee carries no query scope or send token")
+	case a.SendsToSources && a.ServiceCredentialID == "":
+		return errors.New("only a service credential's grantee sends to API sources")
 	}
 	return nil
 }
@@ -109,10 +126,28 @@ var actorSourceFromProto = map[foundryv1.Source]ports.Source{
 	foundryv1.Source_SOURCE_GRANTEE:      ports.SourceGrantee,
 }
 
+var actorViaToProto = map[ports.Via]foundryv1.Via{
+	ports.ViaUnspecified: foundryv1.Via_VIA_UNSPECIFIED,
+	ports.ViaFounder:     foundryv1.Via_VIA_FOUNDER,
+	ports.ViaSlack:       foundryv1.Via_VIA_SLACK,
+	ports.ViaAutomation:  foundryv1.Via_VIA_AUTOMATION,
+	ports.ViaMCP:         foundryv1.Via_VIA_MCP,
+}
+
+// actorViaFromProto reads a via; one this release doesn't know reads as
+// none, since it only attributes.
+var actorViaFromProto = map[foundryv1.Via]ports.Via{
+	foundryv1.Via_VIA_FOUNDER:    ports.ViaFounder,
+	foundryv1.Via_VIA_SLACK:      ports.ViaSlack,
+	foundryv1.Via_VIA_AUTOMATION: ports.ViaAutomation,
+	foundryv1.Via_VIA_MCP:        ports.ViaMCP,
+}
+
 func actorToProto(a ports.Actor) *foundryv1.Actor {
 	return &foundryv1.Actor{
 		Source: actorSourceToProto[a.Source], UserId: a.UserID, EventSourceTokenId: a.EventSourceTokenID, WorkspaceId: a.WorkspaceID,
 		QueryRead: scopeToProto(a.QueryRead), QueryWrite: scopeToProto(a.QueryWrite), ServiceCredentialId: a.ServiceCredentialID,
+		SendsToSources: a.SendsToSources, Via: actorViaToProto[a.Via], AutomationRunId: a.AutomationRunID,
 	}
 }
 
@@ -125,6 +160,7 @@ func actorFromProto(pa *foundryv1.Actor) (ports.Actor, bool) {
 	return ports.Actor{
 		Source: source, UserID: pa.GetUserId(), EventSourceTokenID: pa.GetEventSourceTokenId(), WorkspaceID: pa.GetWorkspaceId(),
 		QueryRead: scopeFromProto(pa.GetQueryRead()), QueryWrite: scopeFromProto(pa.GetQueryWrite()), ServiceCredentialID: pa.GetServiceCredentialId(),
+		SendsToSources: pa.GetSendsToSources(), Via: actorViaFromProto[pa.GetVia()], AutomationRunID: pa.GetAutomationRunId(),
 	}, true
 }
 

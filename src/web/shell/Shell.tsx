@@ -393,14 +393,21 @@ export function Shell({
   // What a compose asked the dock's new thread to start with, until the
   // dock is next opened or closed another way.
   const [dockSeed, setDockSeed] = useState<DockSeed | null>(null);
+  // Whether the reader opened the dock showing, which then takes the focus;
+  // one kept open (a page that loads with it, or one gone to from Founder's
+  // page) leaves it where the reader put it.
+  const [dockAsked, setDockAsked] = useState(false);
   // Used once: a dock that mounts again (back from Founder's page, or
   // between column and drawer) keeps its thread and starts empty.
   useEffect(() => {
-    if (!dockOpen) setDockSeed(null);
+    if (dockOpen) return;
+    setDockSeed(null);
+    setDockAsked(false);
   }, [dockOpen]);
   const opening = useCallback(
     (from: AssistantFrom) => {
       if (dockOpen) return;
+      setDockAsked(true);
       trackEvent("agent_dock_opened", { from });
       dockOpener.current =
         document.activeElement instanceof HTMLElement
@@ -595,7 +602,11 @@ export function Shell({
               <aside className="hf-assistant" aria-label="Founder">
                 <ChromeBoundary name="Founder" fallback={dockFailed}>
                   <Suspense fallback={dockLoading}>
-                    <AgentDock onClose={closeDock} seed={dockSeed} />
+                    <AgentDock
+                      onClose={closeDock}
+                      seed={dockSeed}
+                      opened={dockAsked ? "asked" : "kept"}
+                    />
                   </Suspense>
                 </ChromeBoundary>
               </aside>
@@ -614,6 +625,7 @@ export function Shell({
                       onClose={closeDock}
                       onNavigate={closeDock}
                       seed={dockSeed}
+                      opened={dockAsked ? "asked" : "kept"}
                     />
                   </Suspense>
                 </ChromeBoundary>

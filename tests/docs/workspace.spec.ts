@@ -152,8 +152,9 @@ test("workspace: a new workspace's first steps, and upgrading it", async ({
   page,
 }) => {
   await signInToNewWorkspace(page);
-  // Get started's two cards: Set up with your agent (a prompt to copy for
-  // the user's own agent) and Set up here, with the sample's link under them.
+  // Get started's two cards: Set up here, then Set up with your agent (a
+  // prompt to copy for the user's own agent), with the sample's link under
+  // them.
   await expect(page.getByRole("button", { name: "Copy prompt" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Set up here" })).toBeVisible();
   await shot(page, "start-here", "onboarding");

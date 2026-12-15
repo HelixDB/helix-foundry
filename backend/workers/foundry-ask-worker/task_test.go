@@ -149,6 +149,10 @@ type memStore struct {
 	appendErr error
 	// acquireErr fails every boost.
 	acquireErr error
+	// releaseErr fails giving a question's reservation back; releases counts
+	// the reservations given back.
+	releaseErr error
+	releases   int
 	events     []json.RawMessage
 	settled    []model.FoundryQuestionOutcome
 	acquired   []model.FoundryLoadBoost
@@ -170,14 +174,35 @@ type memStore struct {
 	slack   bool
 	sharing map[string][]model.FoundrySourceSharing
 	// botScopes are the scopes of the workspace's Slack bot, by its key;
-	// botErr fails reading them.
-	botScopes map[string]model.SlackBotScope
-	botErr    error
+	// botErr fails reading them, and onBotScope runs first at each read (a
+	// key's access being read), when set.
+	botScopes  map[string]model.SlackBotScope
+	botErr     error
+	onBotScope func()
+	// answerSettings are each workspace's answer settings (none: the
+	// defaults); answerErr fails reading them.
+	answerSettings map[string]model.FoundryAnswerSettings
+	answerErr      error
+}
+
+func (s *memStore) GetFoundryAnswerSettings(_ context.Context, workspaceID string) (model.FoundryAnswerSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answerErr != nil {
+		return model.FoundryAnswerSettings{}, s.answerErr
+	}
+	if settings, ok := s.answerSettings[workspaceID]; ok {
+		return settings, nil
+	}
+	return model.FoundryAnswerSettings{WorkspaceID: workspaceID}, nil
 }
 
 func (s *memStore) FoundrySlackBotScope(_ context.Context, _, credentialID string) (model.SlackBotScope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.onBotScope != nil {
+		s.onBotScope()
+	}
 	if s.botErr != nil {
 		return nil, s.botErr
 	}
@@ -351,8 +376,10 @@ func (s *memStore) FoundryTeamsOf(_ context.Context, _, userID string) ([]string
 	return s.teams[userID], nil
 }
 
+// ListFoundryQuestionHistory answers a slice of its own, as the store does:
+// the runner drops turns from what it is given.
 func (s *memStore) ListFoundryQuestionHistory(context.Context, *model.FoundryQuestion, int) ([]*model.FoundryQuestion, error) {
-	return s.history, nil
+	return slices.Clone(s.history), nil
 }
 
 func (s *memStore) AppendFoundryQuestionEvents(_ context.Context, _, workerID string, events []json.RawMessage) error {
@@ -372,6 +399,20 @@ func (s *memStore) AppendFoundryQuestionEvents(_ context.Context, _, workerID st
 	if s.appends == s.cancelAfter {
 		s.cancelled = true
 	}
+	return nil
+}
+
+func (s *memStore) ReleaseFoundryQuestionReservation(_ context.Context, _, workerID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.cancelled || workerID != "w1":
+		return foundrystore.ErrNotFound
+	case s.releaseErr != nil:
+		return s.releaseErr
+	}
+	s.releases++
+	s.log = append(s.log, "release")
 	return nil
 }
 
@@ -631,6 +672,32 @@ func answer(result string) func(string, agentv1.Agent_AskServer) error {
 	}
 }
 
+// stoppedAfter is an agent that sends the first n of askEvents, waits until
+// the worker stored them, then has the worker stop (stop cancels the
+// context process runs under) and ends as a cancelled call does.
+func stoppedAfter(h *harness, stop func(), n int) func(string, agentv1.Agent_AskServer) error {
+	return func(_ string, stream agentv1.Agent_AskServer) error {
+		for _, e := range askEvents[:n] {
+			if err := stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_EventJson{EventJson: e}}); err != nil {
+				return err
+			}
+		}
+		for stored := 0; stored < n; {
+			select {
+			case <-stream.Context().Done():
+				return stream.Context().Err()
+			case <-time.After(time.Millisecond):
+			}
+			h.store.mu.Lock()
+			stored = len(h.store.events)
+			h.store.mu.Unlock()
+		}
+		stop()
+		<-stream.Context().Done()
+		return stream.Context().Err()
+	}
+}
+
 func (h *harness) run(t *testing.T, q *model.FoundryQuestion) []model.FoundryQuestionOutcome {
 	t.Helper()
 	h.task.process(context.Background(), q)
@@ -712,7 +779,7 @@ func TestAnswer(t *testing.T) {
 			t.Fatalf("question = %+v", req)
 		case len(req.History) != 1 || req.History[0] != (ontologyagent.AskTurn{Question: "Who are our customers?", Answer: "Acme signed [c1].\n\n- Globex [c2]"}):
 			t.Fatalf("history = %+v", req.History)
-		case req.Limits != (ontologyagent.AskLimits{MaxUSD: 0.5, MaxSteps: 20, MaxWallSecs: 240, Read: ontologyagent.AskReadLimits{WallMS: 5000, ScanEntities: 20000}}):
+		case req.Limits != (ontologyagent.AskLimits{MaxUSD: 0.5, MaxSteps: 20, MaxWallSecs: 240, MaxReads: 12, Read: ontologyagent.AskReadLimits{WallMS: 5000, ScanEntities: 20000}}):
 			t.Fatalf("limits = %+v", req.Limits)
 		case !strings.HasPrefix(req.Helix.URL, "http://127.0.0.1:") || req.Helix.Token == "" || req.Helix.TimeoutSecs != 30:
 			t.Fatalf("helix = %+v", req.Helix)
@@ -1143,7 +1210,25 @@ func TestRetries(t *testing.T) {
 		h := newHarness(t)
 		h.agent.ask = failing(codes.ResourceExhausted, 0)
 		settled := h.run(t, question(2))
-		if len(settled) != 1 || settled[0].RetryAt == nil || !settled[0].Uncounted {
+		if len(settled) != 1 || settled[0].RetryAt == nil || !settled[0].Uncounted || settled[0].Spend.USDMicros != 0 {
+			t.Fatalf("settled %+v", settled)
+		}
+	})
+
+	// An agent that turned the call away after it began is charged its cap,
+	// so its attempt is counted: only an attempt charged nothing is given back.
+	t.Run("counts a busy agent's attempt that began", func(t *testing.T) {
+		h := newHarness(t)
+		h.agent.ask = failing(codes.ResourceExhausted, 2)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 500_000 {
+			t.Fatalf("settled %+v", settled)
+		}
+		h = newHarness(t)
+		h.agent.ask = failing(codes.ResourceExhausted, 2)
+		settled = h.run(t, question(2))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || !strings.Contains(settled[0].Error, "gave up after 2 attempts") ||
+			settled[0].Spend.USDMicros != 500_000 {
 			t.Fatalf("settled %+v", settled)
 		}
 	})
@@ -1207,18 +1292,94 @@ func TestRetries(t *testing.T) {
 		}
 	})
 
-	// A worker that stops gives the question back, its attempt uncounted.
+	// A worker that stops before the agent began gives the question back, its
+	// attempt uncounted and charged nothing, whatever attempt it was.
 	t.Run("gives a stopping worker's attempt back", func(t *testing.T) {
+		for _, n := range []int{1, 2} {
+			h := newHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			h.agent.ask = stoppedAfter(h, cancel, 0)
+			h.task.process(ctx, question(n))
+			if len(h.store.settled) != 1 || h.store.settled[0].RetryAt == nil || !h.store.settled[0].Uncounted || h.store.settled[0].Spend.USDMicros != 0 {
+				t.Fatalf("attempt %d: settled %+v", n, h.store.settled)
+			}
+		}
+	})
+
+	// One it stops after the agent began is charged its cap, as any attempt
+	// that stopped before its result, so it is counted: max_attempts bounds
+	// how often a question is charged a cap.
+	t.Run("counts a stopping worker's attempt that began, charged its cap", func(t *testing.T) {
 		h := newHarness(t)
 		ctx, cancel := context.WithCancel(context.Background())
-		h.agent.ask = func(_ string, stream agentv1.Agent_AskServer) error {
-			cancel()
-			<-stream.Context().Done()
-			return stream.Context().Err()
-		}
+		h.agent.ask = stoppedAfter(h, cancel, 2)
 		h.task.process(ctx, question(1))
-		if len(h.store.settled) != 1 || h.store.settled[0].RetryAt == nil || !h.store.settled[0].Uncounted {
-			t.Fatalf("settled %+v", h.store.settled)
+		settled := h.store.settled
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 500_000 ||
+			settled[0].Error != "the question stopped before an answer; Helix will retry" || len(h.store.events) != 2 {
+			t.Fatalf("settled %+v with %d events", settled, len(h.store.events))
+		}
+	})
+
+	t.Run("fails a question stopped on its last attempt", func(t *testing.T) {
+		h := newHarness(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.agent.ask = stoppedAfter(h, cancel, 2)
+		h.task.process(ctx, question(2))
+		settled := h.store.settled
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].RetryAt != nil ||
+			settled[0].Error != "the question stopped before an answer; Helix will retry (gave up after 2 attempts)" || settled[0].Spend.USDMicros != 500_000 {
+			t.Fatalf("settled %+v", settled)
+		}
+	})
+
+	// A result whose asker's access couldn't be read again isn't kept, and
+	// the attempt is retried: it began, so it is counted and charged what its
+	// result says it spent, not its cap, also when the worker stops meanwhile.
+	t.Run("counts an attempt whose result wasn't kept, charged what it spent", func(t *testing.T) {
+		for name, stops := range map[string]bool{"while the worker runs": false, "while the worker stops": true} {
+			h, q := granteeHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			answerIt := h.agent.ask
+			h.agent.ask = func(req string, stream agentv1.Agent_AskServer) error {
+				// The next read of its access, after the answer, fails.
+				h.store.mu.Lock()
+				h.store.botErr = errors.New("connection reset")
+				if stops {
+					h.store.onBotScope = cancel
+				}
+				h.store.mu.Unlock()
+				return answerIt(req, stream)
+			}
+			h.task.process(ctx, q)
+			cancel()
+			settled := h.store.settled
+			if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Result != nil ||
+				settled[0].Error != "could not read your access; Helix will retry" || settled[0].Spend.USDMicros != 31_000 {
+				t.Fatalf("%s: settled %+v", name, settled)
+			}
+		}
+	})
+
+	// A result alone says the attempt began, whatever events came before it:
+	// one the agent sent no event of, not kept while the worker stops, is
+	// still counted and charged what it spent, never given back with a charge
+	// (which the store refuses).
+	t.Run("counts an attempt whose result came with no event", func(t *testing.T) {
+		h, q := granteeHarness(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.agent.ask = func(_ string, stream agentv1.Agent_AskServer) error {
+			h.store.mu.Lock()
+			h.store.botErr, h.store.onBotScope = errors.New("connection reset"), cancel
+			h.store.mu.Unlock()
+			return stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_ResultJson{ResultJson: answeredResult}})
+		}
+		h.task.process(ctx, q)
+		cancel()
+		settled := h.store.settled
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Result != nil ||
+			settled[0].Spend.USDMicros != 31_000 || len(h.store.events) != 0 {
+			t.Fatalf("settled %+v with %d events", settled, len(h.store.events))
 		}
 	})
 }
@@ -1351,6 +1512,25 @@ func withOwnKey(t *testing.T, h *harness) {
 	h.store.aiConfig = c
 }
 
+// withFreeModel makes the workspace's setting its owner's OpenAI-compatible
+// server, its ask model priced free and its drafts at rates, as an owner on
+// their own hardware saves it, and has the agent call that kind.
+func withFreeModel(t *testing.T, h *harness) {
+	t.Helper()
+	settings, err := json.Marshal(ai.Settings{
+		Provider: ai.Compatible{BaseURL: "https://models.example.com/v1", API: ai.CompatChatCompletions, MaxCallsInFlight: ai.DefaultCallsInFlight},
+		Models: ai.Roles{
+			Draft: ai.Model{Name: "llama-4", Price: ai.PriceRates{Input: 270, Output: 850}}, Ask: ai.Model{Name: "qwen3-32b", Price: ai.PriceFree{}},
+			Extract: ai.Model{Name: "qwen3-32b", Price: ai.PriceFree{}}, Verify: ai.Model{Name: "qwen3-32b", Price: ai.PriceFree{}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.aiConfig = &model.FoundryAIConfig{ID: "cfg-free", WorkspaceID: "ws-1", Kind: string(ai.KindCompatible), Settings: settings}
+	h.agent.info.Providers = append(h.agent.info.Providers, string(ai.KindCompatible))
+}
+
 // runLogged runs an attempt of q with every log line of it captured.
 func (h *harness) runLogged(t *testing.T, q *model.FoundryQuestion) ([]model.FoundryQuestionOutcome, string) {
 	t.Helper()
@@ -1452,6 +1632,182 @@ func TestModelKeys(t *testing.T) {
 		settled = h.run(t, question(1))
 		if len(settled) != 1 || settled[0].RetryAt == nil || !strings.Contains(settled[0].Error, "can't call this AI provider") || len(h.agent.calls()) != 0 {
 			t.Fatalf("settled %+v, %d calls", settled, len(h.agent.calls()))
+		}
+	})
+}
+
+// A question on a model priced free spends nothing, so it is charged nothing:
+// its attempt gives the cap the claim reserved back as it starts (a lease it
+// loses, or a cancel, then charges nothing), an attempt that began and
+// stopped before its result is charged no cap, and a stop at its limits names
+// no dollars. A priced model keeps its reservation and its cap.
+func TestFreeModels(t *testing.T) {
+	failing := func(events int) func(string, agentv1.Agent_AskServer) error {
+		return func(_ string, stream agentv1.Agent_AskServer) error {
+			for _, e := range askEvents[:events] {
+				if err := stream.Send(&agentv1.AskEvent{Kind: &agentv1.AskEvent_EventJson{EventJson: e}}); err != nil {
+					return err
+				}
+			}
+			return status.Error(codes.Unavailable, "no")
+		}
+	}
+
+	t.Run("gives the reservation back before asking", func(t *testing.T) {
+		h := newHarness(t)
+		withFreeModel(t, h)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered || h.store.releases != 1 {
+			t.Fatalf("settled %+v, %d releases", settled, h.store.releases)
+		}
+		if len(h.store.log) == 0 || h.store.log[0] != "release" {
+			t.Fatalf("log %v: the reservation goes back before anything else", h.store.log)
+		}
+		priced := newHarness(t)
+		if settled := priced.run(t, question(1)); len(settled) != 1 || priced.store.releases != 0 {
+			t.Fatalf("priced: settled %+v, %d releases", settled, priced.store.releases)
+		}
+	})
+
+	t.Run("charges a stopped attempt nothing", func(t *testing.T) {
+		h := newHarness(t)
+		withFreeModel(t, h)
+		h.agent.ask = failing(2)
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Uncounted || settled[0].Spend.USDMicros != 0 || len(h.store.events) != 2 {
+			t.Fatalf("settled %+v, %d events", settled, len(h.store.events))
+		}
+		// Its last attempt fails it, still charged nothing.
+		h = newHarness(t)
+		withFreeModel(t, h)
+		h.agent.ask = failing(2)
+		settled = h.run(t, question(2))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].Spend.USDMicros != 0 {
+			t.Fatalf("last attempt: settled %+v", settled)
+		}
+		// A priced model's stopped attempt is still charged its cap.
+		priced := newHarness(t)
+		priced.agent.ask = failing(2)
+		if settled := priced.run(t, question(1)); len(settled) != 1 || settled[0].Spend.USDMicros != 500_000 {
+			t.Fatalf("priced: settled %+v", settled)
+		}
+	})
+
+	t.Run("names no dollars at its limits", func(t *testing.T) {
+		const free = `{"status":"budget_exhausted","queries":[],"usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0}}`
+		h := newHarness(t)
+		withFreeModel(t, h)
+		h.agent.ask = answer(free)
+		settled := h.run(t, question(1))
+		const want = "the question reached its limit of 20 steps or 240 seconds, or the model's context window, before an answer; ask something narrower"
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionFailed || settled[0].Error != want || settled[0].Spend.USDMicros != 0 {
+			t.Fatalf("settled %+v", settled)
+		}
+	})
+
+	// A lease lost before the reservation went back stops the attempt before
+	// the agent is asked; a release that fails otherwise is logged, and the
+	// settle gives the reservation back.
+	t.Run("stops when giving the reservation back finds the lease gone", func(t *testing.T) {
+		h := newHarness(t)
+		withFreeModel(t, h)
+		h.store.cancelled = true
+		if settled := h.run(t, question(1)); len(settled) != 0 || len(h.agent.calls()) != 0 {
+			t.Fatalf("settled %+v, asked %d times", settled, len(h.agent.calls()))
+		}
+		h = newHarness(t)
+		withFreeModel(t, h)
+		h.store.releaseErr = errors.New("connection reset")
+		settled, logged := h.runLogged(t, question(1))
+		if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered ||
+			!strings.Contains(logged, "release a free question's reservation failed") {
+			t.Fatalf("settled %+v, logged %s", settled, logged)
+		}
+	})
+}
+
+// The workspace's answer style is read at each attempt and sent only when
+// it changes something: a workspace that never set one asks as before.
+func TestAnswerStyle(t *testing.T) {
+	style := func(t *testing.T, language string, length model.AnswerLength, instruction string) model.AnswerStyle {
+		t.Helper()
+		s, err := model.NewAnswerStyle(language, length, instruction)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	sentStyle := func(t *testing.T, request string) json.RawMessage {
+		t.Helper()
+		var req struct {
+			Style json.RawMessage `json:"style"`
+		}
+		if err := json.Unmarshal([]byte(request), &req); err != nil {
+			t.Fatal(err)
+		}
+		return req.Style
+	}
+
+	t.Run("sends none for a workspace without one, or whose row is the defaults", func(t *testing.T) {
+		for name, settings := range map[string]map[string]model.FoundryAnswerSettings{
+			"no row":              nil,
+			"a row of defaults":   {"ws-1": {WorkspaceID: "ws-1", CompactWidgets: true, UpdatedByUserID: "user-ada"}},
+			"another workspace's": {"ws-2": {WorkspaceID: "ws-2", Style: style(t, "fr", model.AnswerShort, "Bref.")}},
+		} {
+			h := newHarness(t)
+			h.store.answerSettings = settings
+			if settled := h.run(t, question(1)); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+				t.Fatalf("%s: settled %+v", name, settled)
+			}
+			calls := h.agent.calls()
+			if len(calls) != 1 || strings.Contains(calls[0], `"style"`) {
+				t.Fatalf("%s: sent %v", name, calls)
+			}
+		}
+	})
+
+	t.Run("sends the workspace's style, as it is at each attempt", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.answerSettings = map[string]model.FoundryAnswerSettings{"ws-1": {WorkspaceID: "ws-1",
+			Style: style(t, "pt-br", model.AnswerShort, "Lead with the figure.")}}
+		answer := h.agent.ask
+		h.agent.ask = func(req string, stream agentv1.Agent_AskServer) error {
+			// The first attempt stops; an admin changes the style before the next.
+			h.store.mu.Lock()
+			h.store.answerSettings["ws-1"] = model.FoundryAnswerSettings{WorkspaceID: "ws-1", Style: style(t, "", model.AnswerDetailed, "")}
+			h.store.mu.Unlock()
+			h.agent.mu.Lock()
+			h.agent.ask = answer
+			h.agent.mu.Unlock()
+			return status.Error(codes.Unavailable, "no")
+		}
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil {
+			t.Fatalf("settled %+v", settled)
+		}
+		h.run(t, question(2))
+		calls := h.agent.calls()
+		if len(calls) != 2 {
+			t.Fatalf("%d calls", len(calls))
+		}
+		if got := string(sentStyle(t, calls[0])); got != `{"language":"pt-BR","length":"short","instruction":"Lead with the figure."}` {
+			t.Errorf("first attempt's style %s", got)
+		}
+		if got := string(sentStyle(t, calls[1])); got != `{"length":"detailed"}` {
+			t.Errorf("second attempt's style %s", got)
+		}
+	})
+
+	t.Run("retries an attempt whose style it couldn't read, before calling the agent", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.answerErr = errors.New("connection reset")
+		settled := h.run(t, question(1))
+		if len(settled) != 1 || settled[0].RetryAt == nil || settled[0].Spend.USDMicros != 0 ||
+			settled[0].Error != "could not read the workspace's answer settings; Helix will retry" {
+			t.Fatalf("settled %+v", settled)
+		}
+		if calls := h.agent.calls(); len(calls) != 0 {
+			t.Fatalf("the agent was called: %v", calls)
 		}
 	})
 }

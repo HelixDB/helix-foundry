@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/helixdb/helix-foundry/backend/access"
@@ -31,6 +32,93 @@ const (
 // Live reports a question not yet ended.
 func (s FoundryQuestionStatus) Live() bool {
 	return s == FoundryQuestionQueued || s == FoundryQuestionRunning
+}
+
+// Rateable reports a question whose answer a person may grade: one that
+// ended answered or cannot_answer.
+func (s FoundryQuestionStatus) Rateable() bool {
+	return s == FoundryQuestionAnswered || s == FoundryQuestionCannotAnswer
+}
+
+// FoundryQuestionOrigin is where a question was asked: a closed set, kept
+// as foundry_questions.origin. The zero value is unknown: a question asked
+// before origins were kept, or by a caller of no known kind.
+type FoundryQuestionOrigin uint8
+
+const (
+	// FoundryQuestionOriginUnknown is a question asked before origins were
+	// kept, or by no known caller.
+	FoundryQuestionOriginUnknown FoundryQuestionOrigin = iota
+	// FoundryQuestionOriginWeb is a person on Foundry's site
+	// (ports.SourceUser).
+	FoundryQuestionOriginWeb
+	// FoundryQuestionOriginMCP is an agent through the Helix MCP or its HTTP
+	// API (ports.SourceMCP).
+	FoundryQuestionOriginMCP
+	// FoundryQuestionOriginGrantee is a caller Foundry admitted by its source
+	// grants (ports.SourceGrantee), through whichever front end.
+	FoundryQuestionOriginGrantee
+	// FoundryQuestionOriginFounder is a Founder turn a person started, on the
+	// site or in Slack.
+	FoundryQuestionOriginFounder
+	// FoundryQuestionOriginAutomation is an automation's Founder step.
+	FoundryQuestionOriginAutomation
+)
+
+var foundryQuestionOrigins = [...]string{
+	FoundryQuestionOriginUnknown:    "unknown",
+	FoundryQuestionOriginWeb:        "web",
+	FoundryQuestionOriginMCP:        "mcp",
+	FoundryQuestionOriginGrantee:    "grantee",
+	FoundryQuestionOriginFounder:    "founder",
+	FoundryQuestionOriginAutomation: "automation",
+}
+
+// String is the origin as its column keeps it.
+func (o FoundryQuestionOrigin) String() string {
+	if int(o) < len(foundryQuestionOrigins) {
+		return foundryQuestionOrigins[o]
+	}
+	return fmt.Sprintf("FoundryQuestionOrigin(%d)", uint8(o))
+}
+
+// ParseFoundryQuestionOrigin reads an origin as its column keeps it,
+// refusing any other.
+func ParseFoundryQuestionOrigin(s string) (FoundryQuestionOrigin, error) {
+	for o, name := range foundryQuestionOrigins {
+		if name == s {
+			return FoundryQuestionOrigin(o), nil
+		}
+	}
+	return 0, fmt.Errorf("unknown foundry question origin %q", s)
+}
+
+// QuestionGrade is a person's grade of an answer, 1 (poor) to 5 (excellent).
+// Only NewQuestionGrade makes one, so a grade is always in range; the zero
+// QuestionGrade is no grade and is never stored.
+type QuestionGrade struct{ n int32 }
+
+// NewQuestionGrade is n as a grade, or an error when n is not 1 to 5.
+func NewQuestionGrade(n int32) (QuestionGrade, error) {
+	if n < 1 || n > 5 {
+		return QuestionGrade{}, fmt.Errorf("a rating is 1 to 5, not %d", n)
+	}
+	return QuestionGrade{n: n}, nil
+}
+
+// Int is the grade as a number, 1 to 5.
+func (g QuestionGrade) Int() int32 { return g.n }
+
+// FoundryQuestionRating is one person's grade of one question's answer:
+// there is one per person per question, and rating again replaces it.
+type FoundryQuestionRating struct {
+	QuestionID string
+	UserID     string
+	Grade      QuestionGrade
+	// Note is what the person said was right or wrong; empty for none.
+	Note string
+	// RatedAt is when they last rated it; the store sets it.
+	RatedAt time.Time
 }
 
 // FoundryQuestion is one question asked of one load of an ontology.
@@ -69,6 +157,9 @@ type FoundryQuestion struct {
 	// LastSeq is the seq of its newest event; 0 before any.
 	LastSeq       int
 	AskedByUserID *string
+	// Origin is where it was asked; the API sets it from its caller, and
+	// Founder's worker marks its own turns' (SetFoundryQuestionOrigin).
+	Origin FoundryQuestionOrigin
 	// Grantee is who asked through source grants, set only for such a
 	// question: the question is that principal's own, and runs as its.
 	Grantee *access.Principal
@@ -106,6 +197,22 @@ type FoundryQuestionLimits struct {
 	// of them can spend it all: they bound a question with a Grantee.
 	GranteePerHour   int
 	GranteeCapMicros int64
+	// Unmetered, when set, says whether a workspace's questions run on a
+	// model priced free now (ai.Resolver.AskFree): they are charged nothing,
+	// so the month's money (CapMicros, GranteeCapMicros) holds none of them
+	// back, only the counts. It is asked only of a question the money would
+	// hold back; an error reads as metered.
+	Unmetered func(ctx context.Context, workspaceID string) (bool, error)
+}
+
+// HeldByMoney says whether the month's money holds back a question of
+// workspaceID that over says passes it: not on a model priced free.
+func (l FoundryQuestionLimits) HeldByMoney(ctx context.Context, workspaceID string, over bool) bool {
+	if !over || l.Unmetered == nil {
+		return over
+	}
+	free, err := l.Unmetered(ctx, workspaceID)
+	return err != nil || !free
 }
 
 // FoundryQuestionSpend is what a workspace's questions charged to one month spent,
@@ -134,9 +241,10 @@ type FoundryQuestionClaim struct {
 }
 
 // FoundryQuestionOutcome ends an attempt. A non-nil RetryAt requeues the
-// question (Uncounted gives its attempt back); otherwise Status is answered
-// or cannot_answer, with Result, or failed, with Error. Spend adds to what
-// earlier attempts spent.
+// question; otherwise Status is answered or cannot_answer, with Result, or
+// failed, with Error. Spend adds to what earlier attempts were charged.
+// Uncounted gives a retry's attempt back: only an attempt the agent never
+// began, which is charged nothing, so every charged attempt is counted.
 type FoundryQuestionOutcome struct {
 	Status    FoundryQuestionStatus
 	RetryAt   *time.Time
@@ -153,6 +261,8 @@ func (o FoundryQuestionOutcome) Validate() error {
 		return fmt.Errorf("a retried question is queued, not %s", o.Status)
 	case o.RetryAt == nil && o.Uncounted:
 		return fmt.Errorf("only a retry gives its attempt back")
+	case o.Uncounted && o.Spend.USDMicros > 0:
+		return fmt.Errorf("an attempt given back is charged nothing")
 	case o.RetryAt != nil:
 	case o.Status == FoundryQuestionAnswered || o.Status == FoundryQuestionCannotAnswer:
 		if len(o.Result) == 0 {

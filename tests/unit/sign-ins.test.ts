@@ -557,6 +557,34 @@ describe("widening a signed-in connector", () => {
     ).toBe(false);
   });
 
+  it("is a Google Drive folder not read before, or every folder", () => {
+    const was = { google: { driveFolders: { folderIds: ["f1", "f2"] } } };
+    expect(
+      widensReach(was, { google: { driveFolders: { folderIds: ["f2"] } } }),
+    ).toBe(false);
+    expect(
+      widensReach(was, {
+        google: { driveFolders: { folderIds: ["f1", "f3"] } },
+      }),
+    ).toBe(true);
+    expect(widensReach(was, { google: { eventDays: 30 } })).toBe(true);
+    // From every file, any folders narrow it.
+    expect(
+      widensReach(
+        { google: {} },
+        { google: { driveFolders: { folderIds: ["f1"] } } },
+      ),
+    ).toBe(false);
+    expect(
+      widenRefusal({
+        kind: "google",
+        account: { connectedBy: "Ada Lovelace" },
+      }),
+    ).toBe(
+      "Only Ada Lovelace, whose Google access it reads with, can add Drive folders or read every one. You can remove some.",
+    );
+  });
+
   it("is never another kind's settings", () => {
     expect(
       widensReach(

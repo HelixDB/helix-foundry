@@ -17,6 +17,7 @@ import type {
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
   ListConnectorsResponse,
+  SyncConnectorRequest,
   SyncedTable,
   TestConnectorResponse,
 } from "../../src/shared/wfe";
@@ -46,6 +47,7 @@ import {
   GITHUB_APP_INSTALL_URL,
   MAX_ROWS_PER_TABLE,
   addSlackFeedMessage,
+  amazonSecretPair,
   discover,
   documentStreams,
   hint,
@@ -215,7 +217,8 @@ const SIGN_IN_KINDS: readonly ConnectorKindName[] = PROD_STAMP
  * (both prepared), as the WFE's widensReach decides: GitHub's repositories
  * (none named where some were, or one not named before, case aside; from
  * every repository any list narrows it), PostHog's project changed (its
- * region is US Cloud, fixed). No other kind's settings reach further.
+ * region is US Cloud, fixed), Google's Drive folders as GitHub's
+ * repositories (by id). No other kind's settings reach further.
  */
 export function widensReach(
   was: ConnectorConfig,
@@ -233,6 +236,15 @@ export function widensReach(
   if ("posthog" in now) {
     const before = "posthog" in was ? was.posthog : {};
     return (before.projectId || "") !== (now.posthog.projectId || "");
+  }
+  if ("google" in now) {
+    const before = "google" in was ? was.google.driveFolders : undefined,
+      after = now.google.driveFolders;
+    if (!after) return !!before;
+    if (!before) return false;
+    return (after.folderIds || []).some(
+      (id) => !(before.folderIds || []).includes(id),
+    );
   }
   return false;
 }
@@ -253,8 +265,12 @@ type StoredSync = {
   error: string;
   rowsSynced: number;
   createdAt: string;
-  // How long it takes, from createdAt; queued for the first quarter.
+  // How long it takes, from createdAt (or from the end of the sync it
+  // follows); queued for the first quarter.
   runMs: number;
+  // A follow-up's: the live sync it was asked after. It stays queued until
+  // that sync ends, however it ends, and its clock starts there.
+  follows?: string;
   // Whether a person started it (Sync now, an API source's text field
   // change), whose documents it writes even into a paused set
   // (./documents.ts writeConnectorDocuments).
@@ -449,19 +465,26 @@ const live = (s: StoredSync) =>
   s.status === "CONNECTOR_SYNC_STATUS_QUEUED" ||
   s.status === "CONNECTOR_SYNC_STATUS_RUNNING";
 
-// Moves a sync along the clock; a finished sync writes its tables.
+// Moves a sync along the clock; a finished sync writes its tables. A
+// follow-up's clock starts once the sync it follows ends.
 function advance(s: StoredSync) {
   if (!live(s)) return;
-  const age = Date.now() - Date.parse(s.createdAt),
+  const followed = s.follows && syncs.find((x) => x.id === s.follows);
+  if (followed) advance(followed);
+  if (followed && live(followed)) return;
+  const from = Date.parse(
+      followed ? followed.finishedAt || s.createdAt : s.createdAt,
+    ),
+    age = Date.now() - from,
     queuedMs = s.runMs / 4;
   if (age < queuedMs) return;
   if (!s.startedAt) {
     s.status = "CONNECTOR_SYNC_STATUS_RUNNING";
     s.attempts = 1;
-    s.startedAt = new Date(Date.parse(s.createdAt) + queuedMs).toISOString();
+    s.startedAt = new Date(from + queuedMs).toISOString();
   }
   if (age < s.runMs) return;
-  s.finishedAt = new Date(Date.parse(s.createdAt) + s.runMs).toISOString();
+  s.finishedAt = new Date(from + s.runMs).toISOString();
   const c = connectors.get(s.connectorId);
   if (!c) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
@@ -666,6 +689,7 @@ const secretFields: Partial<Record<string, string>> = {
   slack: "botToken",
   google: "serviceAccountKey",
   bigquery: "serviceAccountKey",
+  google_ads: "credentialsJson",
   snowflake: "privateKey",
   salesforce: "consumerSecret",
   atlassian: "apiToken",
@@ -717,6 +741,40 @@ function responseConfig(
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
   if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
+  if ("sevdesk" in settings) return { sevdesk: { apiKey: "" } };
+  if ("convex" in settings)
+    return { convex: { apiKey: "", tables: [], ...settings.convex } };
+  if ("shopify" in settings)
+    return {
+      shopify: {
+        shop: settings.shopify.shop || "",
+        clientId: settings.shopify.clientId || "",
+        apiKey: "",
+      },
+    };
+  if ("klaviyo" in settings)
+    return {
+      klaviyo: {
+        apiKey: "",
+        historyStart: "",
+        eventMetricIds: [],
+        segmentIds: [],
+        conversionMetricId: "",
+        predictiveAnalytics: false,
+        ...settings.klaviyo,
+      },
+    };
+  if ("googleAds" in settings)
+    return { googleAds: { credentialsJson: "", ...settings.googleAds } };
+  if ("amazonSeller" in settings)
+    return {
+      amazonSeller: {
+        marketplaceIds: [],
+        ...settings.amazonSeller,
+        clientSecret: "",
+        refreshToken: "",
+      },
+    };
   if ("salesforce" in settings)
     return {
       salesforce: {
@@ -764,6 +822,14 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("metaAds" in settings)
+    return {
+      metaAds: {
+        apiKey: "",
+        adAccountIds: settings.metaAds.adAccountIds || [],
+        historyStart: settings.metaAds.historyStart || "",
+      },
+    };
   if ("powerbi" in settings)
     return {
       powerbi: {
@@ -791,6 +857,9 @@ function responseConfig(
         serviceAccountKey: "",
         subject: settings.google.subject || "",
         eventDays: settings.google.eventDays || 0,
+        ...(settings.google.driveFolders
+          ? { driveFolders: settings.google.driveFolders }
+          : {}),
       },
     };
   if ("oracle" in settings)
@@ -1661,7 +1730,7 @@ export const dataRoutes: MockRoute[] = [
               "ACCOUNT_OWNER_ONLY",
               c.kind === "posthog"
                 ? `Only ${connectedBy(c, c.account)} can change its project: ${c.name} reads with their ${kindName(c.kind)} access`
-                : `Only ${connectedBy(c, c.account)} can add repositories, or read every one: ${c.name} reads with their ${kindName(c.kind)} access. You can narrow them`,
+                : `Only ${connectedBy(c, c.account)} can ${c.kind === "google" ? "add Drive folders" : "add repositories"}, or read every one: ${c.name} reads with their ${kindName(c.kind)} access. You can narrow them`,
             );
           const tested = testSource(c.workspaceId, config, true);
           if ("status" in tested) return tested;
@@ -1688,6 +1757,10 @@ export const dataRoutes: MockRoute[] = [
             // As S3: a role stores no password, so moving to one drops it.
             kept = !!part.password && !part.password.password;
             if (kept) part.password.password = c.source.secret;
+          } else if (c.kind === "amazon_seller") {
+            // Both blank keep the stored pair; one alone is refused.
+            kept = !part.clientSecret && !part.refreshToken;
+            if (kept) Object.assign(part, amazonSecretPair(c.source.secret));
           } else if (c.kind === "databricks") {
             // The secret sits in the auth the request chose: an OAuth
             // secret or a token.
@@ -1712,11 +1785,13 @@ export const dataRoutes: MockRoute[] = [
           // to the server it was entered for (a database's host, port, TLS
           // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
-          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA).
+          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA, a Convex deployment,
+          // a Shopify store and its app's Client ID, an Amazon seller's region and app).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([
               s.workspaceUrl,
+              s.deploymentUrl,
               s.oauth?.clientId,
               !!s.token,
               s.host,
@@ -1728,6 +1803,7 @@ export const dataRoutes: MockRoute[] = [
               s.account,
               s.myDomain,
               s.consumerKey,
+              s.shop,
               s.siteUrl,
               s.tenantId,
               s.clientId,
@@ -1826,14 +1902,35 @@ export const dataRoutes: MockRoute[] = [
           c.workspaceId,
           `${kind.displayName} connectors need Foundry Pro`,
         );
+      const { followUp } = (req.body ?? {}) as SyncConnectorRequest;
+      if (c.account?.broken)
+        return refusedFor("ACCOUNT_NEEDS_SIGN_IN", brokenMessage(c));
+      if (c.kind === "events" && followUp)
+        return fail(
+          "FAILED_PRECONDITION",
+          "an API source syncs when pieces arrive; it takes no follow-up sync",
+        );
       if (c.kind === "events" && !holdsBatches(c.id))
         return fail(
           "FAILED_PRECONDITION",
           "an API source syncs when pieces arrive; send some first",
         );
-      if (c.account?.broken)
-        return refusedFor("ACCOUNT_NEEDS_SIGN_IN", brokenMessage(c));
-      if (syncsOf(c.id).some(live))
+      // A follow-up is the one sync that reads the source no earlier than
+      // the request: the live sync while it has never started, else the
+      // follow-up every request shares, queued until the live sync ends.
+      // The mock reads every table on every sync, so `full` changes nothing.
+      const liveSyncs = syncsOf(c.id).filter(live),
+        current = liveSyncs.find(
+          (s) => !s.follows || !liveSyncs.some((x) => x.id === s.follows),
+        );
+      if (followUp && current) {
+        const next = !current.startedAt
+          ? current
+          : (liveSyncs.find((s) => s.follows === current.id) ??
+            Object.assign(queueSync(c, true), { follows: current.id }));
+        return ok({ sync: toSync(next) } satisfies ConnectorSyncResponse);
+      }
+      if (current)
         return fail(
           "ALREADY_EXISTS",
           "a sync of this connector is already queued or running",

@@ -95,7 +95,8 @@ func TestABotsTurnReadsAsItsKeyAndOnlyProposes(t *testing.T) {
 	_, err := h.runner.Run(context.Background(), turn)
 	require.NoError(t, err)
 
-	assert.Equal(t, []ports.Actor{{Source: ports.SourceGrantee, ServiceCredentialID: botKey, WorkspaceID: ws}}, h.host.actors, "it acts as its key")
+	assert.Equal(t, []ports.Actor{{Source: ports.SourceGrantee, ServiceCredentialID: botKey, WorkspaceID: ws, Via: ports.ViaSlack}}, h.host.actors,
+		"it acts as its key, through Slack")
 	require.Len(t, h.host.confirms, 1)
 	assert.IsType(t, integration.ConfirmByAdmin{}, h.host.confirms[0])
 	var offered []string
@@ -158,7 +159,8 @@ func TestAWorkspaceBotReadsTheWholeViewAndOnlyProposes(t *testing.T) {
 	_, err := h.runner.Run(context.Background(), turn)
 	require.NoError(t, err)
 
-	assert.Equal(t, []ports.Actor{{Source: ports.SourceGrantee, ServiceCredentialID: botKey, WorkspaceID: ws}}, h.host.actors, "it acts as its key")
+	assert.Equal(t, []ports.Actor{{Source: ports.SourceGrantee, ServiceCredentialID: botKey, WorkspaceID: ws, Via: ports.ViaSlack}}, h.host.actors,
+		"it acts as its key, through Slack")
 	var offered []string
 	for _, tool := range h.model.requests[0].Tools {
 		offered = append(offered, tool.Name)
@@ -329,7 +331,9 @@ func TestEachReachOffersItsTools(t *testing.T) {
 	assert.Equal(t, BotTools, ReachBotWorkspace.tools(), "the whole workspace's bot reads and proposes as one of its sources does")
 	want := maps.Clone(GranteeTools)
 	want[toolPrepare] = true
+	delete(want, toolSlackSearch)
 	assert.Equal(t, want, BotTools)
+	assert.False(t, BotTools[toolSlackSearch], "the bot is no one person, whose Slack it could search")
 	for name := range BotTools {
 		assert.True(t, Tools[name], name)
 	}
@@ -477,7 +481,8 @@ func TestAProposalIsReviewedAsTheApprover(t *testing.T) {
 	assert.JSONEq(t, `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3}}`, string(reviewed.Display))
 	assert.Empty(t, reviewed.SpecHash)
 	assert.Equal(t, "act1", reviewed.Action.ID)
-	assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: approver, WorkspaceID: ws}}, h.host.actors, "as the approver")
+	assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: approver, WorkspaceID: ws, Via: ports.ViaSlack}}, h.host.actors,
+		"as the approver, through Slack")
 	assert.Equal(t, []integration.ConfirmMode{integration.ConfirmByCaller{}}, h.host.confirms)
 	assert.Zero(t, h.backend.loads)
 	assert.Equal(t, model.FoundryAgentActionPrepared, h.db.actions[0].Status)

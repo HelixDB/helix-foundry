@@ -62,6 +62,9 @@ type foundryStore struct {
 	resumeErr error
 	// listErr fails every list, as a database outage does.
 	listErr error
+	// tokenMisses is how many client token lookups miss, as a request racing
+	// the same token's commit does.
+	tokenMisses int
 }
 
 // listPage is how the fake lists answer a page token and an outage.
@@ -648,7 +651,18 @@ func (s *foundryStore) ListFoundryLoadJobs(_ context.Context, loadIDs []string, 
 }
 
 // CreateFoundryLoad queues a load job and its load; a live delete gives way.
+// A staged load needs a current load and no other pending.
 func (s *foundryStore) CreateFoundryLoad(ctx context.Context, job *foundrymodel.FoundryGraphJob) error {
+	if job.Origin == foundrymodel.FoundryLoadStaged {
+		if s.ontologies[job.OntologyID].CurrentLoadID == nil {
+			return foundrystore.FoundryLoadStagedNoCurrent
+		}
+		for _, l := range s.loads {
+			if l.OntologyID == job.OntologyID && l.Origin == foundrymodel.FoundryLoadStaged && (l.Status == foundrymodel.FoundryLoadWriting || l.Status.Servable()) {
+				return foundrystore.FoundryLoadStagedPending
+			}
+		}
+	}
 	live, err := s.GetActiveFoundryGraphJob(ctx, job.OntologyID)
 	switch {
 	case err == nil && live.Kind != foundrymodel.FoundryGraphJobDelete:
@@ -667,9 +681,13 @@ func (s *foundryStore) CreateFoundryLoad(ctx context.Context, job *foundrymodel.
 			version = v.Version
 		}
 	}
+	origin := job.Origin
+	if origin == "" {
+		origin = foundrymodel.FoundryLoadByUser
+	}
 	s.loads = append(s.loads, &foundrymodel.FoundryLoad{
 		ID: job.LoadID, WorkspaceID: job.WorkspaceID, OntologyID: job.OntologyID, VersionID: job.VersionID, Version: version,
-		Status: foundrymodel.FoundryLoadWriting, CreatedAt: time.Now(),
+		Status: foundrymodel.FoundryLoadWriting, CreatedAt: time.Now(), Origin: origin,
 	})
 	copied := *job
 	copied.Status, copied.CreatedAt = foundrymodel.FoundryGraphJobQueued, time.Now()
@@ -696,6 +714,9 @@ func (s *foundryStore) SetCurrentFoundryLoad(_ context.Context, _, ontologyID, l
 		return false, foundrystore.FoundryLoadNotServable
 	}
 	s.ontologies[ontologyID].CurrentLoadID = &loadID
+	if l.Origin == foundrymodel.FoundryLoadStaged {
+		l.Origin = foundrymodel.FoundryLoadByUser
+	}
 	s.completions = append(s.completions, extract)
 	return false, nil
 }
@@ -717,7 +738,33 @@ func (s *foundryStore) DeleteFoundryLoad(ctx context.Context, _, ontologyID, loa
 	return nil
 }
 
+// CancelFoundryLoad stands for the store's: the live load job is cancelled,
+// its load deleting and a delete queued; a second cancel changes nothing.
+func (s *foundryStore) CancelFoundryLoad(ctx context.Context, _, ontologyID, loadID, deleteJobID string) error {
+	l := s.load(loadID)
+	o := s.ontologies[ontologyID]
+	live, liveErr := s.GetActiveFoundryGraphJob(ctx, ontologyID)
+	switch {
+	case l == nil || l.OntologyID != ontologyID || l.Status == foundrymodel.FoundryLoadDeleted:
+		return foundrystore.ErrNotFound
+	case o.CurrentLoadID != nil && *o.CurrentLoadID == loadID:
+		return foundrystore.FoundryLoadCurrentNotCancellable
+	case l.Status == foundrymodel.FoundryLoadDeleting:
+		return nil
+	case liveErr != nil || live.LoadID != loadID:
+		return foundrystore.FoundryLoadNotWriting
+	}
+	live.Status = foundrymodel.FoundryGraphJobCancelled
+	l.Status = foundrymodel.FoundryLoadDeleting
+	s.deletesQueued = append(s.deletesQueued, deleteJobID)
+	return nil
+}
+
 func (s *foundryStore) GetFoundryGraphJobByClientToken(_ context.Context, ontologyID, token string) (*foundrymodel.FoundryGraphJob, error) {
+	if s.tokenMisses > 0 {
+		s.tokenMisses--
+		return nil, foundrystore.ErrNotFound
+	}
 	for _, j := range s.jobs {
 		if j.OntologyID == ontologyID && j.ClientToken != nil && *j.ClientToken == token {
 			return j, nil
@@ -1845,6 +1892,72 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		}
 	})
 
+	// A staged load is written beside the current load: it needs one and no
+	// other pending, and its client token replays only as it was asked for
+	// while the load shows how.
+	t.Run("stages a load beside the current one", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		stage := func(token string, staged bool) (*foundryv1.FoundryLoadResponse, error) {
+			return s.CreateFoundryLoad(ports.WithActor(ctx, person), &foundryv1.CreateFoundryLoadRequest{
+				WorkspaceId: "ws-1", OntologyId: "ont-1", VersionId: "v-done", ClientToken: token, Staged: staged,
+			})
+		}
+		if _, err := stage("s-0", true); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("staged without a current load: %v", err)
+		}
+		first, err := load(s, "v-done", "u-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stage("u-1", true); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("a user's load being written, replayed staged: %v", err)
+		}
+		ended(store, first.GetLoad().GetId(), foundrymodel.FoundryLoadReady, true)
+		if again, err := stage("u-1", true); err != nil || again.GetLoad().GetId() != first.GetLoad().GetId() {
+			t.Fatalf("a user's load written, replayed staged: (%+v, %v)", again, err)
+		}
+		// A user's load that failed was never staged (a staged one that fails
+		// stays staged).
+		failed, err := load(s, "v-done", "u-2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended(store, failed.GetLoad().GetId(), foundrymodel.FoundryLoadFailed, false)
+		if _, err := stage("u-2", true); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("a user's failed load, replayed staged: %v", err)
+		}
+
+		resp, err := stage("s-1", true)
+		if err != nil || resp.GetLoad().GetOrigin() != "staged" || resp.GetLoad().GetCurrent() {
+			t.Fatalf("staged = (%+v, %v)", resp, err)
+		}
+		stagedID := resp.GetLoad().GetId()
+		if _, err := stage("s-1", false); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("a staged load replayed unstaged: %v", err)
+		}
+		if again, err := stage("s-1", true); err != nil || again.GetLoad().GetId() != stagedID {
+			t.Fatalf("replay = (%+v, %v)", again, err)
+		}
+		// The same click racing the first's commit misses its token, then is
+		// refused as a second staged load: it replays the first all the same.
+		store.tokenMisses = 1
+		if again, err := stage("s-1", true); err != nil || again.GetLoad().GetId() != stagedID {
+			t.Fatalf("raced replay = (%+v, %v)", again, err)
+		}
+		ended(store, stagedID, foundrymodel.FoundryLoadReady, false)
+		if _, err := stage("s-2", true); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("a second staged load: %v", err)
+		}
+		if _, err := s.SetCurrentFoundryLoad(ctx, &foundryv1.SetCurrentFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: stagedID}); err != nil {
+			t.Fatal(err)
+		}
+		// Made current, it is a user's load: a replay without staged returns it.
+		if again, err := stage("s-1", false); err != nil || again.GetLoad().GetId() != stagedID || again.GetLoad().GetOrigin() != "user" {
+			t.Fatalf("a promoted load replayed = (%+v, %v)", again, err)
+		}
+	})
+
 	// A new load is what the user waits for; a delete in progress gives way to it.
 	t.Run("queues a load in place of a live delete", func(t *testing.T) {
 		s, store, _ := foundryService(t)
@@ -2303,6 +2416,48 @@ func TestFoundryLoadRPCs(t *testing.T) {
 			}
 		}
 		if _, err := s.DeleteFoundryLoad(ctx, &foundryv1.DeleteFoundryLoadRequest{WorkspaceId: "ws-2", OntologyId: "ont-1", Id: "x"}); status.Code(err) != codes.NotFound {
+			t.Fatalf("another workspace's ontology: %v", err)
+		}
+	})
+
+	// Cancelling a load being written stops its job and deletes what it
+	// wrote; the current load keeps serving. A second cancel returns it
+	// again, and a load no job writes is refused.
+	t.Run("cancels a load being written", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		store.versions = append(store.versions, draft("done"))
+		first, _ := load(s, "v-done", "load-1")
+		ended(store, first.GetLoad().GetId(), foundrymodel.FoundryLoadReady, true)
+		second, _ := load(s, "v-done", "load-2")
+		cancel := func(id string) (*foundryv1.FoundryLoadResponse, error) {
+			return s.CancelFoundryLoad(ctx, &foundryv1.CancelFoundryLoadRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		}
+		if _, err := cancel(first.GetLoad().GetId()); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "current load") {
+			t.Fatalf("cancel the current load: %v", err)
+		}
+		for range 2 {
+			resp, err := cancel(second.GetLoad().GetId())
+			if err != nil || resp.GetLoad().GetStatus() != "deleting" || resp.GetLoad().GetCurrent() {
+				t.Fatalf("cancel = (%+v, %v)", resp, err)
+			}
+		}
+		if len(store.deletesQueued) != 1 || store.deletesQueued[0] == "" {
+			t.Fatalf("deletes queued = %v", store.deletesQueued)
+		}
+		if got := *store.ontologies["ont-1"].CurrentLoadID; got != first.GetLoad().GetId() {
+			t.Fatalf("current load = %s, want %s", got, first.GetLoad().GetId())
+		}
+		third, _ := load(s, "v-done", "load-3")
+		ended(store, third.GetLoad().GetId(), foundrymodel.FoundryLoadReady, false)
+		if _, err := cancel(third.GetLoad().GetId()); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "being written") {
+			t.Fatalf("cancel a finished load: %v", err)
+		}
+		for id, code := range map[string]codes.Code{"missing": codes.NotFound, "": codes.InvalidArgument} {
+			if _, err := cancel(id); status.Code(err) != code {
+				t.Fatalf("%q: %v, want %s", id, err, code)
+			}
+		}
+		if _, err := s.CancelFoundryLoad(ctx, &foundryv1.CancelFoundryLoadRequest{WorkspaceId: "ws-2", OntologyId: "ont-1", Id: "x"}); status.Code(err) != codes.NotFound {
 			t.Fatalf("another workspace's ontology: %v", err)
 		}
 	})

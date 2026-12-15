@@ -11,7 +11,7 @@ import {
   Shapes,
   Sparkles,
 } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
 import type {
   FoundryCompanyResearch,
@@ -959,10 +959,9 @@ export function NewOntologyPage() {
             title={title}
             subtitle="Foundry turns your data into an ontology: a graph you can ask questions of."
           />
+          {/* The user's own data first: those who start there create an
+              ontology of their own far more often than everyone else. */}
           <div className="on-start-cards">
-            <section className="on-card on-start-card">
-              <AgentSetup />
-            </section>
             <section className="on-card on-start-card">
               <div className="on-card-text">
                 <strong>Set up here</strong>
@@ -984,15 +983,25 @@ export function NewOntologyPage() {
                 Set up here
               </Button>
             </section>
+            {/* A team install offers its people no MCP to set up through. */}
+            {!TEAM && (
+              <section className="on-card on-start-card">
+                <AgentSetup />
+              </section>
+            )}
           </div>
-          <p className="on-start-sample">
-            <Link
-              to={paths.sampleTour()}
-              onClick={() => trackEvent("sample_clicked")}
-            >
-              Or look around a sample company first
-            </Link>
-          </p>
+          {/* Only where the build has the sample's database (a team
+              install has none). */}
+          {SAMPLE.database.host && (
+            <p className="on-start-sample">
+              <Link
+                to={paths.sampleTour()}
+                onClick={() => trackEvent("sample_clicked")}
+              >
+                Or look around a sample company first
+              </Link>
+            </p>
+          )}
           {connecting}
         </Page>
       </SignInReturn.Provider>
@@ -1240,7 +1249,7 @@ function BillingCallout({
             >
               {action}
             </a>
-            {lapsed && !LOCAL && (
+            {lapsed && !SELF_HOSTED && (
               <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>
                 Create a new Foundry workspace
               </Button>
@@ -1395,7 +1404,9 @@ function DatabasePanel({
             text={
               LOCAL
                 ? "Create one here: it is kept in the Helix that runs with Foundry on this computer."
-                : "Create one here: it goes on Helix’s shared cluster."
+                : TEAM
+                  ? "Create one here: it is kept in the Helix that runs with this Foundry."
+                  : "Create one here: it goes on Helix’s shared cluster."
             }
             action={
               <Button onClick={() => onPick(null)}>Create a database</Button>
@@ -1464,7 +1475,9 @@ function DatabasePanel({
                 : ""}
               {LOCAL
                 ? "It is kept in the Helix that runs with Foundry on this computer."
-                : "It goes on Helix’s shared cluster and uses your workspace’s Helix plan."}
+                : TEAM
+                  ? "It is kept in the Helix that runs with this Foundry."
+                  : "It goes on Helix’s shared cluster and uses your workspace’s Helix plan."}
             </small>
           </label>
         </div>

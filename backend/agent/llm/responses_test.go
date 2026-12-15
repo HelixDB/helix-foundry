@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -80,7 +81,7 @@ func TestResponsesStreamsTextCallsReasoningAndUsage(t *testing.T) {
 		writeOpenAISSE(w, responsesStream...)
 	}))
 	defer server.Close()
-	m := newResponses(responsesOpenAI, server.URL+"/v1", "sk-oa", "gpt-6.1-sol", true, 0, local, nil, option.WithMaxRetries(0))
+	m := newResponses(responsesOpenAI, server.URL+"/v1", "sk-oa", "gpt-6.1-sol", shared.ReasoningEffortLow, 0, local, nil, option.WithMaxRetries(0))
 	chunks, err := collect(t, m, Request{System: "You are the Assistant.", MaxOutput: 8192, Tools: []Tool{listTool}, Messages: transcript(m.writer)})
 	require.NoError(t, err)
 	assert.Equal(t, []Chunk{
@@ -124,7 +125,7 @@ func TestResponsesStreamsTextCallsReasoningAndUsage(t *testing.T) {
 
 // The same prefix keys the same cache, and another prefix another.
 func TestResponsesCacheKeyFollowsThePrefix(t *testing.T) {
-	m := newResponses(responsesOpenAI, "https://api.openai.com/v1", "k", "m", false, 0, local, nil)
+	m := newResponses(responsesOpenAI, "https://api.openai.com/v1", "k", "m", "", 0, local, nil)
 	key := func(system string) string {
 		p, err := m.params(Request{System: system, Tools: []Tool{listTool}, MaxOutput: 1})
 		require.NoError(t, err)
@@ -145,7 +146,7 @@ func TestResponsesAzureAndCompatibleAuthorize(t *testing.T) {
 		writeOpenAISSE(w, responsesStream...)
 	}))
 	defer server.Close()
-	azure := newResponses(responsesAzure, server.URL+"/openai/v1", "az-key", "sol-deployment", true, 0, local, nil, option.WithMaxRetries(0))
+	azure := newResponses(responsesAzure, server.URL+"/openai/v1", "az-key", "sol-deployment", shared.ReasoningEffortLow, 0, local, nil, option.WithMaxRetries(0))
 	request := Request{System: "s", MaxOutput: 10, Messages: transcript(azure.writer)}
 
 	chunks, err := collect(t, azure, request)
@@ -157,12 +158,12 @@ func TestResponsesAzureAndCompatibleAuthorize(t *testing.T) {
 	assert.Contains(t, chunks, Chunk(Reasoning{Writer: azure.writer, Signature: "rs_2", Redacted: "gAAA-next"}))
 	assert.Len(t, got.body["input"], 5, "Azure's own reasoning goes back to it")
 
-	keyless := newResponses(responsesCompatible, server.URL+"/v1", "", "local-model", false, 0, local, nil, option.WithMaxRetries(0))
+	keyless := newResponses(responsesCompatible, server.URL+"/v1", "", "local-model", "", 0, local, nil, option.WithMaxRetries(0))
 	_, err = collect(t, keyless, request)
 	require.NoError(t, err)
 	assert.Empty(t, got.header.Get("Authorization"), "a server without a key is sent none")
 	assert.Len(t, got.body["input"], 4, "another host's reasoning never goes back")
-	keyed := newResponses(responsesCompatible, server.URL+"/v1", "local-key", "local-model", false, 0, local, nil, option.WithMaxRetries(0))
+	keyed := newResponses(responsesCompatible, server.URL+"/v1", "local-key", "local-model", "", 0, local, nil, option.WithMaxRetries(0))
 	_, err = collect(t, keyed, request)
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer local-key", got.header.Get("Authorization"))
@@ -172,17 +173,17 @@ func TestResponsesAzureAndCompatibleAuthorize(t *testing.T) {
 // it reasons: never to another resource or server of its kind, another
 // model, or a setting without the knob, which would refuse it.
 func TestResponsesReasoningGoesBackToItsWriterOnly(t *testing.T) {
-	wrote := newResponses(responsesAzure, "https://a.openai.azure.com/openai/v1", "k", "sol", true, 0, local, nil)
+	wrote := newResponses(responsesAzure, "https://a.openai.azure.com/openai/v1", "k", "sol", shared.ReasoningEffortLow, 0, local, nil)
 	sent := func(m *responsesModel) int {
 		p, err := m.params(Request{System: "s", MaxOutput: 10, Messages: transcript(wrote.writer)})
 		require.NoError(t, err)
 		return len(p.Input.OfInputItemList)
 	}
 	assert.Equal(t, 5, sent(wrote))
-	assert.Equal(t, 4, sent(newResponses(responsesAzure, "https://b.openai.azure.com/openai/v1", "k", "sol", true, 0, local, nil)), "another resource")
-	assert.Equal(t, 4, sent(newResponses(responsesAzure, "https://a.openai.azure.com/openai/v1", "k", "luna", true, 0, local, nil)), "another model")
-	assert.Equal(t, 4, sent(newResponses(responsesAzure, "https://a.openai.azure.com/openai/v1", "k", "sol", false, 0, local, nil)), "no reasoning knob")
-	assert.Equal(t, 4, sent(newResponses(responsesCompatible, "https://a.openai.azure.com/openai/v1", "k", "sol", true, 0, local, nil)), "another kind")
+	assert.Equal(t, 4, sent(newResponses(responsesAzure, "https://b.openai.azure.com/openai/v1", "k", "sol", shared.ReasoningEffortLow, 0, local, nil)), "another resource")
+	assert.Equal(t, 4, sent(newResponses(responsesAzure, "https://a.openai.azure.com/openai/v1", "k", "luna", shared.ReasoningEffortLow, 0, local, nil)), "another model")
+	assert.Equal(t, 4, sent(newResponses(responsesAzure, "https://a.openai.azure.com/openai/v1", "k", "sol", "", 0, local, nil)), "no reasoning knob")
+	assert.Equal(t, 4, sent(newResponses(responsesCompatible, "https://a.openai.azure.com/openai/v1", "k", "sol", shared.ReasoningEffortLow, 0, local, nil)), "another kind")
 }
 
 func TestResponsesStops(t *testing.T) {
@@ -209,7 +210,7 @@ func TestResponsesStops(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeOpenAISSE(w, c.events...) }))
 			defer server.Close()
-			m := newResponses(responsesOpenAI, server.URL, "k", "m", false, 0, local, nil, option.WithMaxRetries(0))
+			m := newResponses(responsesOpenAI, server.URL, "k", "m", "", 0, local, nil, option.WithMaxRetries(0))
 			chunks, err := collect(t, m, Request{System: "s", MaxOutput: 10})
 			require.NoError(t, err)
 			assert.Equal(t, Stop{Reason: c.want}, chunks[len(chunks)-1])
@@ -243,7 +244,7 @@ func TestResponsesFailures(t *testing.T) {
 				writeOpenAISSE(w, c.events...)
 			}))
 			defer server.Close()
-			m := newResponses(responsesOpenAI, server.URL, "sk-SECRET-KEY", "m", false, 0, local, nil, option.WithMaxRetries(0))
+			m := newResponses(responsesOpenAI, server.URL, "sk-SECRET-KEY", "m", "", 0, local, nil, option.WithMaxRetries(0))
 			_, err := collect(t, m, Request{System: "s", MaxOutput: 10})
 			var e *Error
 			require.True(t, errors.As(err, &e), "%v", err)
@@ -264,7 +265,7 @@ func TestResponsesRetriesAnUnavailableCall(t *testing.T) {
 		writeOpenAISSE(w, responsesStream...)
 	}))
 	defer server.Close()
-	m := newResponses(responsesOpenAI, server.URL, "k", "m", false, 0, local, nil)
+	m := newResponses(responsesOpenAI, server.URL, "k", "m", "", 0, local, nil)
 	_, err := collect(t, m, Request{System: "s", MaxOutput: 10})
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, calls.Load())

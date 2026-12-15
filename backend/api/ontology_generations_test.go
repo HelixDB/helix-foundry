@@ -14,6 +14,8 @@ import (
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -49,6 +51,18 @@ type generationStore struct {
 	// the documents each set holds that are read as text.
 	files []*foundrymodel.FoundryDocument
 	text  map[string]int
+	// ahead is what CountOntologyGenerationsAhead answers, or aheadErr;
+	// counted are the generations it was asked of, lanes the lane of each.
+	ahead    int
+	aheadErr error
+	counted  []string
+	lanes    []foundrymodel.OntologyGenerationLane
+}
+
+func (s *generationStore) CountOntologyGenerationsAhead(_ context.Context, gen *foundrymodel.OntologyGeneration, lane foundrymodel.OntologyGenerationLane) (int, error) {
+	s.counted = append(s.counted, gen.ID)
+	s.lanes = append(s.lanes, lane)
+	return s.ahead, s.aheadErr
 }
 
 func (s *generationStore) ListReadFoundryTableDocuments(_ context.Context, workspaceID string, setIDs []string) ([]*foundrymodel.FoundryDocument, error) {
@@ -118,6 +132,14 @@ func (s *generationStore) EnqueueOntologyGeneration(_ context.Context, gen *foun
 	}
 	if s.live(gen.OntologyID) != nil {
 		return foundrystore.ErrConflict
+	}
+	// A continue takes its stopped generation's state, once.
+	if from := gen.Input.ContinueFrom; from != "" {
+		i := slices.IndexFunc(s.generations, func(g *foundrymodel.OntologyGeneration) bool { return g.ID == from && g.Continuable })
+		if i < 0 {
+			return foundrystore.ErrNotContinuable
+		}
+		s.generations[i].Continuable = false
 	}
 	copied := *gen
 	copied.Status, copied.CreatedAt, copied.NextAttemptAt = foundrymodel.OntologyGenerationQueued, time.Now(), time.Now()
@@ -194,6 +216,76 @@ func (w *titleWriter) Title(_ context.Context, in *foundryreadv1.TitleRequest, _
 func titleModel(text string, err error) (*ontologygen.Titler, *titleWriter) {
 	w := &titleWriter{text: text, err: err}
 	return ontologygen.NewTitler(w, slog.New(slog.DiscardHandler)), w
+}
+
+// Only the read of one generation says how many the worker takes before it,
+// and only while it is queued: a list, the answer to queuing it and a
+// generation that started say nothing of the queue.
+func TestGetOntologyGenerationSaysWhatIsAhead(t *testing.T) {
+	ctx := context.Background()
+	queued := func(t *testing.T) (*Service, *generationStore, *foundryv1.OntologyGeneration) {
+		t.Helper()
+		s, store := generationService(t, 50)
+		resp, err := s.GenerateOntology(ports.WithActor(ctx, person), &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Goal: "customer billing health"})
+		require.NoError(t, err)
+		return s, store, resp.GetGeneration()
+	}
+	get := func(t *testing.T, s *Service, id string) *foundryv1.OntologyGeneration {
+		t.Helper()
+		got, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		require.NoError(t, err)
+		return got.GetGeneration()
+	}
+
+	t.Run("a queued one read alone", func(t *testing.T) {
+		s, store, gen := queued(t)
+		store.ahead = 3
+		assert.Nil(t, gen.QueueAhead, "queuing it says nothing of the queue")
+		assert.Empty(t, store.counted)
+
+		got := get(t, s, gen.GetId())
+		require.NotNil(t, got.QueueAhead)
+		assert.Equal(t, int32(3), got.GetQueueAhead())
+		assert.Equal(t, []string{gen.GetId()}, store.counted)
+
+		store.ahead = 0
+		got = get(t, s, gen.GetId())
+		require.NotNil(t, got.QueueAhead, "none ahead is said, as 0")
+		assert.Equal(t, int32(0), got.GetQueueAhead())
+
+		listed, err := s.ListOntologyGenerations(ctx, &foundryv1.ListOntologyGenerationsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		require.NoError(t, err)
+		require.Len(t, listed.GetGenerations(), 1)
+		assert.Nil(t, listed.GetGenerations()[0].QueueAhead, "a list counts nothing")
+		assert.Len(t, store.counted, 2)
+	})
+	t.Run("not once it started or ended", func(t *testing.T) {
+		for _, state := range []foundrymodel.OntologyGenerationStatus{foundrymodel.OntologyGenerationRunning, foundrymodel.OntologyGenerationNeedsInput,
+			foundrymodel.OntologyGenerationSucceeded, foundrymodel.OntologyGenerationFailed, foundrymodel.OntologyGenerationCancelled} {
+			s, store, gen := queued(t)
+			store.ahead = 3
+			store.generations[0].Status = state
+			assert.Nil(t, get(t, s, gen.GetId()).QueueAhead, state)
+			assert.Empty(t, store.counted, state)
+		}
+	})
+	t.Run("counts in the lane whose claim takes it", func(t *testing.T) {
+		s, store, gen := queued(t)
+		get(t, s, gen.GetId())
+		s.deps.Cfg.Foundry.Ontology.RevisionLane = true
+		get(t, s, gen.GetId())
+		store.generations[0].Input.Revise = &foundrymodel.OntologyRevision{}
+		get(t, s, gen.GetId())
+		assert.Equal(t, []foundrymodel.OntologyGenerationLane{foundrymodel.OntologyAnyLane, foundrymodel.OntologyDraftLane, foundrymodel.OntologyRevisionLane}, store.lanes,
+			"one lane for both, else a draft's or a revision's own")
+	})
+	t.Run("a count that fails leaves it unsaid", func(t *testing.T) {
+		s, store, gen := queued(t)
+		store.aheadErr = errors.New("the database is away")
+		got := get(t, s, gen.GetId())
+		assert.Equal(t, gen.GetId(), got.GetId(), "the generation is still read")
+		assert.Nil(t, got.QueueAhead)
+	})
 }
 
 func TestFoundryOntologyGenerationRPCs(t *testing.T) {
@@ -1073,4 +1165,113 @@ func TestFoundryFileReadProto(t *testing.T) {
 			t.Errorf("%s: read = %v", status, got)
 		}
 	}
+}
+
+// A stopped-early draft goes on from its turn: a new generation reading
+// what it read, toward its goal, under its title, once.
+func TestGenerateOntologyContinue(t *testing.T) {
+	ctx := context.Background()
+	generate := func(s *Service, req *foundryv1.GenerateOntologyRequest) (*foundryv1.OntologyGeneration, error) {
+		resp, err := s.GenerateOntology(ports.WithActor(ctx, person), req)
+		return resp.GetGeneration(), err
+	}
+	goal, title, failed := "customer billing health", "Customer billing health", "failed"
+	finished := time.Now()
+	stopped := func() *foundrymodel.OntologyGeneration {
+		return &foundrymodel.OntologyGeneration{ID: "gen-stopped", WorkspaceID: "ws-1", OntologyID: "ont-1", Goal: &goal, Title: &title,
+			Status: foundrymodel.OntologyGenerationSucceeded, Continuable: true, FinishedAt: &finished,
+			Input: foundrymodel.OntologyGenerationInput{Tables: []foundrymodel.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "customers", SyncID: "sync-1"}},
+				DocumentSetIDs: []string{"set-general"}},
+			Progress: &foundrymodel.OntologyGenerationProgress{Phase: foundrymodel.GenerationWriting, Steps: 120, MaxSteps: 200, USD: 3.5, MaxUSD: 10,
+				ElapsedSecs: 2400, MaxWallSecs: 2400, TablesRead: 1, Tables: 1, Continues: 2, MaxContinues: 2,
+				Stopped: foundrymodel.GenerationStopWall, UpdatedAt: finished}}
+	}
+	continueOf := func(id string) *foundryv1.GenerateOntologyRequest {
+		return &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", ContinueGenerationId: id}
+	}
+
+	t.Run("shows a stopped-early draft's progress, continuable", func(t *testing.T) {
+		s, store := generationService(t, 50)
+		store.generations = []*foundrymodel.OntologyGeneration{stopped()}
+		got, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "gen-stopped"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := got.GetGeneration()
+		p := g.GetProgress()
+		if !g.GetContinuable() || p.GetPhase() != foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_WRITING || p.GetSteps() != 120 ||
+			p.GetMaxSteps() != 200 || p.GetUsd() != 3.5 || p.GetMaxUsd() != 10 || p.GetElapsedSecs() != 2400 || p.GetTablesRead() != 1 ||
+			p.GetContinues() != 2 || p.GetStopped() != foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_WALL || !p.GetUpdatedAt().AsTime().Equal(finished) {
+			t.Fatalf("generation = %+v", g)
+		}
+		// Its JSON is the website's: enums by name, numbers as numbers.
+		raw, err := protojson.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"stopped":"ONTOLOGY_GENERATION_STOP_WALL"`) || !strings.Contains(string(raw), `"elapsedSecs":2400`) {
+			t.Fatalf("json = %s", raw)
+		}
+	})
+
+	t.Run("queues a continue of what it read", func(t *testing.T) {
+		s, store := generationService(t, 50)
+		store.generations = []*foundrymodel.OntologyGeneration{stopped()}
+		gen, err := generate(s, continueOf("gen-stopped"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued := store.generations[1]
+		if gen.GetContinuedFromGenerationId() != "gen-stopped" || gen.GetGoal() != goal || gen.GetTitle() != title || gen.GetRequestedByUserId() != "user-1" ||
+			len(gen.GetTables()) != 1 || queued.Input.Tables[0].SyncID != "sync-1" || strings.Join(gen.GetDocumentSetIds(), ",") != "set-general" ||
+			gen.GetStatus() != foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED {
+			t.Fatalf("generation = %+v", gen)
+		}
+		// Once: the state went with the first continue.
+		queued.Status = foundrymodel.OntologyGenerationSucceeded
+		if _, err := generate(s, continueOf("gen-stopped")); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("a second continue = %v", err)
+		}
+	})
+
+	t.Run("refuses what it can't continue", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			change func(*foundryv1.GenerateOntologyRequest, *generationStore)
+			code   codes.Code
+		}{
+			"a goal":     {func(r *foundryv1.GenerateOntologyRequest, _ *generationStore) { r.Goal = "other" }, codes.InvalidArgument},
+			"connectors": {func(r *foundryv1.GenerateOntologyRequest, _ *generationStore) { r.ConnectorIds = []string{"conn-1"} }, codes.InvalidArgument},
+			"sets": {func(r *foundryv1.GenerateOntologyRequest, _ *generationStore) {
+				r.DocumentSetIds = []string{"set-general"}
+			}, codes.InvalidArgument},
+			"no connectors": {func(r *foundryv1.GenerateOntologyRequest, _ *generationStore) { r.NoConnectors = true }, codes.InvalidArgument},
+			"a sample": {func(r *foundryv1.GenerateOntologyRequest, _ *generationStore) {
+				r.Sample = sample.Acme
+				r.ConnectorIds = []string{"c"}
+				r.DocumentSetIds = []string{"s"}
+			}, codes.InvalidArgument},
+			"no such one":       {func(r *foundryv1.GenerateOntologyRequest, _ *generationStore) { r.ContinueGenerationId = "nope" }, codes.NotFound},
+			"one that finished": {func(_ *foundryv1.GenerateOntologyRequest, st *generationStore) { st.generations[0].Continuable = false }, codes.FailedPrecondition},
+			"a failed one": {func(_ *foundryv1.GenerateOntologyRequest, st *generationStore) {
+				st.generations[0].Continuable, st.generations[0].Status, st.generations[0].Error = false, foundrymodel.OntologyGenerationFailed, &failed
+			}, codes.FailedPrecondition},
+			"a live one": {func(_ *foundryv1.GenerateOntologyRequest, st *generationStore) {
+				st.generations = append(st.generations, &foundrymodel.OntologyGeneration{ID: "gen-live", OntologyID: "ont-1", Status: foundrymodel.OntologyGenerationRunning})
+			}, codes.AlreadyExists},
+			"over the hour's cap": {func(_ *foundryv1.GenerateOntologyRequest, st *generationStore) {
+				st.enqueueErr = foundrystore.ErrLimitExceeded
+			}, codes.ResourceExhausted},
+			"taken meanwhile": {func(_ *foundryv1.GenerateOntologyRequest, st *generationStore) {
+				st.enqueueErr = foundrystore.ErrNotContinuable
+			}, codes.FailedPrecondition},
+		} {
+			s, store := generationService(t, 50)
+			store.generations = []*foundrymodel.OntologyGeneration{stopped()}
+			req := continueOf("gen-stopped")
+			tc.change(req, store)
+			if _, err := generate(s, req); status.Code(err) != tc.code {
+				t.Errorf("%s: GenerateOntology = %v, want %s", name, err, tc.code)
+			}
+		}
+	})
 }

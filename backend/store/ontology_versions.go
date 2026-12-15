@@ -40,13 +40,14 @@ func (s *mysqlDB) CreateOntologyVersion(ctx context.Context, v *model.OntologyVe
 // writers. Every new version has a scope, which keeps only live sets of the
 // workspace, in the order given and once each: a set deleted since it was
 // picked holds nothing, and an id a revision's routes made up names none.
-// v.DocumentSetIDs is set to what is stored.
+// v.DocumentSetIDs is set to what is stored. A version of no known format,
+// or without a scope, is ErrInvalidOutcome: it is refused whenever it is sent.
 func insertOntologyVersion(ctx context.Context, tx *sql.Tx, v *model.OntologyVersion) error {
 	if v.Format != model.OntologyFormatFoundryV1 && v.Format != model.OntologyFormatAgentBundle {
-		return fmt.Errorf("ontology version %s has format %q", v.ID, v.Format)
+		return invalidOutcome("ontology version %s has format %q", v.ID, v.Format)
 	}
 	if v.DocumentSetIDs == nil {
-		return fmt.Errorf("ontology version %s has no document scope", v.ID)
+		return invalidOutcome("ontology version %s has no document scope", v.ID)
 	}
 	var live string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM foundry_ontologies WHERE id=? AND workspace_id=? AND deleted_at IS NULL FOR UPDATE`, v.OntologyID, v.WorkspaceID).Scan(&live); err != nil {

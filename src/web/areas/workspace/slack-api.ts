@@ -7,21 +7,29 @@ import type {
   FoundrySlackLinkRefusal,
   FoundrySlackLinkResponse,
   FoundrySlackResponse,
+  FoundrySlackConversationType,
+  FoundrySlackUserSearch,
+  FoundrySlackUserSearchResponse,
+  FinishFoundrySlackUserSearchRequest,
   ListFoundrySlackLinksResponse,
   UpdateFoundrySlackRequest,
   PreviewFoundrySlackLinkResponse,
   StartFoundrySlackInstallRequest,
   StartFoundrySlackInstallResponse,
+  StartFoundrySlackUserSearchResponse,
 } from "../../../shared/wfe";
 import { trackBeforeLeaving, trackEvent } from "../../analytics";
 import { api, ApiError } from "../../api";
+import { SLACK_RETURN_TTL_MS } from "./slack-return";
 
 // Connectors › Slack's WFE calls and words: Helix's own Slack app, Helix
 // Foundry, which answers people in one Slack workspace as Founder, each
 // linked Slack user as their own Foundry user. Owners and admins add it by
 // Slack's OAuth and disconnect it; each person links their own Slack
-// account from the one-time link the app sends them. A local install does
-// the same through Helix's relay (./relay-api.ts).
+// account from the one-time link the app sends them, and, where Helix
+// offers it, signs in to Slack for Founder's live search of their Slack
+// (hosted only). A local install does the rest through Helix's relay
+// (./relay-api.ts).
 
 const path = (ws: string) =>
   `/v1/workspaces/${encodeURIComponent(ws)}/foundry/slack`;
@@ -47,6 +55,14 @@ export const SLACK_REASONS = [
   "FOUNDRY_SLACK_LINK_EXPIRED",
   "FOUNDRY_SLACK_LINK_REFUSED",
   "FOUNDRY_SLACK_BOT_HOSTED_ONLY",
+  // A member's own Slack sign-in for Founder's search.
+  "FOUNDRY_SLACK_USER_SEARCH_DISABLED",
+  "FOUNDRY_SLACK_APP_NOT_INSTALLED",
+  "FOUNDRY_SLACK_CONNECT_EXPIRED",
+  "FOUNDRY_SLACK_CONNECT_TEAM",
+  "FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER",
+  "FOUNDRY_SLACK_USER_TAKEN",
+  "FOUNDRY_SLACK_LINKED_ELSEWHERE",
   // A local install's Slack, through Helix's relay.
   "FOUNDRY_SLACK_LOCAL_ONLY",
   "FOUNDRY_SLACK_OWNER_LINK",
@@ -627,4 +643,312 @@ export function linkRefusalText(
     default:
       return "This Slack account’s email isn’t your Foundry email. Sign in to Foundry as the person the Slack account is.";
   }
+}
+
+// ---------------------------------------------------------------- search
+
+/** A kind of Slack conversation a member's sign-in lets Founder search. */
+export type SlackConversation = "public" | "private" | "group" | "direct";
+
+const CONVERSATIONS: Record<
+  Exclude<
+    FoundrySlackConversationType,
+    "FOUNDRY_SLACK_CONVERSATION_TYPE_UNSPECIFIED"
+  >,
+  SlackConversation
+> = {
+  FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL: "public",
+  FOUNDRY_SLACK_CONVERSATION_TYPE_PRIVATE_CHANNEL: "private",
+  FOUNDRY_SLACK_CONVERSATION_TYPE_GROUP_DM: "group",
+  FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE: "direct",
+};
+
+/** Each kind of conversation as the page says it, in Slack's order. */
+export const CONVERSATION_WORDS: Record<SlackConversation, string> = {
+  public: "public channels",
+  private: "private channels you’re in",
+  group: "group messages",
+  direct: "direct messages",
+};
+
+/**
+ * The caller's own Slack sign-in for Founder's search, as Founder in Slack
+ * shows it: not offered and not signed in (the panel hides), offered
+ * (Connect your Slack), or signed in, whether or not it is still offered
+ * (a sign-in kept while the flag is off shows, to be removed).
+ */
+export type SlackSearchView =
+  | { kind: "unavailable" }
+  | { kind: "available" }
+  | {
+      kind: "connected";
+      available: boolean;
+      slackUserId: string;
+      slackName: string;
+      conversations: SlackConversation[];
+      connectedAt: string;
+    };
+
+/**
+ * The view from the WFE's answer: the kinds of conversation it names that
+ * this build knows, each once, in Slack's order.
+ *
+ * @example
+ * slackSearchView({ available: true }); // { kind: "available" }
+ * slackSearchView({ connected: true, slackUserId: "U0ADA", conversationTypes: ["FOUNDRY_SLACK_CONVERSATION_TYPE_DIRECT_MESSAGE", "FOUNDRY_SLACK_CONVERSATION_TYPE_PUBLIC_CHANNEL"] }).conversations; // ["public", "direct"]
+ * slackSearchView(undefined); // { kind: "unavailable" }
+ */
+export function slackSearchView(
+  s: FoundrySlackUserSearch | undefined,
+): SlackSearchView {
+  if (!s?.connected)
+    return { kind: s?.available ? "available" : "unavailable" };
+  const granted = new Set(
+    (s.conversationTypes || []).flatMap((t) =>
+      Object.hasOwn(CONVERSATIONS, t)
+        ? [CONVERSATIONS[t as keyof typeof CONVERSATIONS]]
+        : [],
+    ),
+  );
+  return {
+    kind: "connected",
+    available: !!s.available,
+    slackUserId: s.slackUserId || "",
+    slackName: s.slackName || "",
+    conversations: (
+      Object.keys(CONVERSATION_WORDS) as SlackConversation[]
+    ).filter((c) => granted.has(c)),
+    connectedAt: s.connectedAt || "",
+  };
+}
+
+const searchPath = (ws: string) => path(ws) + "/user-search";
+
+/**
+ * The caller's sign-in, under the workspace's Slack key, so what changes
+ * the Slack (a link removed, the app disconnected) reads it again. A
+ * refusal of the route (foundry.slack off, or a WFE without it) reads as
+ * unavailable, and the panel hides; a session that ended still signs out.
+ */
+export const slackSearchQuery = (ws: string) => ({
+  queryKey: [...slackKey(ws), "user-search"],
+  queryFn: async (): Promise<SlackSearchView> => {
+    try {
+      return slackSearchView(
+        (await api<FoundrySlackUserSearchResponse>(searchPath(ws))).search,
+      );
+    } catch (e) {
+      if (e instanceof ApiError && e.status !== 401)
+        return { kind: "unavailable" };
+      throw e;
+    }
+  },
+});
+
+/** Where Start keeps the workspace a sign-in is for, in this tab. */
+const CONNECT_KEY = "foundry.slack.connect.v1";
+/** Workspace ids, as the WFE and the mock make them. */
+const WORKSPACE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The workspace this tab started a Slack sign-in for, while it is fresh
+ * (a state lives ten minutes): /slack/connected finishes it there, since
+ * Slack's return names no workspace. Null for none, an old one, or one
+ * this build can't read.
+ *
+ * @example
+ * slackConnectWorkspace(sessionStorage); // "ws_acme"
+ */
+export function slackConnectWorkspace(
+  storage: Storage | null,
+  now = Date.now(),
+): string | null {
+  try {
+    const kept: unknown = JSON.parse(storage?.getItem(CONNECT_KEY) || "null");
+    if (!kept || typeof kept !== "object") return null;
+    const { workspaceId, at } = kept as Record<string, unknown>;
+    return typeof workspaceId === "string" &&
+      WORKSPACE_ID.test(workspaceId) &&
+      typeof at === "number" &&
+      at <= now &&
+      now - at <= SLACK_RETURN_TTL_MS
+      ? workspaceId
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Forgets the sign-in this tab started: finished, refused or abandoned. */
+export function clearSlackConnect(storage: Storage | null) {
+  try {
+    storage?.removeItem(CONNECT_KEY);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}
+
+/**
+ * Starts the caller's Slack sign-in for Founder's search: Slack's page to
+ * send the browser to, an http(s) address only, which returns to
+ * /slack/connected. The workspace is kept in `storage` first (without it
+ * the sign-in couldn't finish, so it doesn't start), and the event goes
+ * before the page leaves.
+ */
+export async function startSlackSearch(
+  ws: string,
+  storage: Storage | null,
+  now = Date.now(),
+): Promise<string> {
+  const { authorizeUrl } = await api<StartFoundrySlackUserSearchResponse>(
+    searchPath(ws) + ":start",
+    {},
+  );
+  let url: URL;
+  try {
+    url = new URL(authorizeUrl || "");
+  } catch {
+    throw new Error("Slack’s page didn’t come back. Try again.");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw new Error("Slack’s page didn’t come back. Try again.");
+  try {
+    if (!storage) throw new Error("no storage");
+    storage.setItem(CONNECT_KEY, JSON.stringify({ workspaceId: ws, at: now }));
+  } catch {
+    throw new Error(
+      "This browser blocks what the sign-in keeps in this tab. Allow site data for Foundry, then connect again.",
+    );
+  }
+  await trackBeforeLeaving("slack_search_connect_started");
+  return url.toString();
+}
+
+/** Why a Slack sign-in failed, in a word for analytics. */
+export type SlackConnectFailure =
+  | "cancelled"
+  | "expired"
+  | "refused"
+  | "team"
+  | "not_a_member"
+  | "scopes"
+  | "user_taken"
+  | "linked_elsewhere"
+  | "not_installed"
+  | "agent_disabled"
+  | "unavailable"
+  | "error";
+
+/**
+ * Why a sign-in's start or finish was refused, in a word.
+ *
+ * @example
+ * connectFailure(new ApiError("taken", 400, 9, [{ reason: "FOUNDRY_SLACK_USER_TAKEN" }])); // "user_taken"
+ * connectFailure(new TypeError("Failed to fetch")); // "error"
+ */
+export function connectFailure(error: unknown): SlackConnectFailure {
+  switch (slackReason(error)) {
+    case "FOUNDRY_SLACK_CANCELLED":
+      return "cancelled";
+    case "FOUNDRY_SLACK_CONNECT_EXPIRED":
+      return "expired";
+    case "FOUNDRY_SLACK_REFUSED":
+      return "refused";
+    case "FOUNDRY_SLACK_CONNECT_TEAM":
+      return "team";
+    case "FOUNDRY_SLACK_CONNECT_NOT_A_MEMBER":
+      return "not_a_member";
+    case "FOUNDRY_SLACK_SCOPES":
+      return "scopes";
+    case "FOUNDRY_SLACK_USER_TAKEN":
+      return "user_taken";
+    case "FOUNDRY_SLACK_LINKED_ELSEWHERE":
+      return "linked_elsewhere";
+    case "FOUNDRY_SLACK_APP_NOT_INSTALLED":
+      return "not_installed";
+    case "FOUNDRY_AGENT_DISABLED":
+      return "agent_disabled";
+    case "FOUNDRY_SLACK_USER_SEARCH_DISABLED":
+    case "FOUNDRY_SLACK_DISABLED":
+      return "unavailable";
+    default:
+      return "error";
+  }
+}
+
+/** Reports a failed sign-in's reason, once, as the page shows it. */
+export const connectFailed = (reason: SlackConnectFailure) =>
+  trackEvent("slack_search_connect_failed", { reason });
+
+/**
+ * Finishes the caller's sign-in with what Slack returned: the sign-in, or
+ * the refusal thrown as it came (reported first: Slack's error as the
+ * person's cancel or Slack's refusal, never the WFE's FOUNDRY_SLACK_CANCELLED
+ * that spending its state answers).
+ */
+export async function finishSlackSearch(
+  ws: string,
+  answer: FinishFoundrySlackUserSearchRequest,
+): Promise<SlackSearchView> {
+  try {
+    const { search } = await api<FoundrySlackUserSearchResponse>(
+      searchPath(ws) + ":finish",
+      answer,
+    );
+    const view = slackSearchView(search);
+    trackEvent("slack_search_connected", {
+      conversations:
+        view.kind === "connected" && view.conversations.length === 4
+          ? "all"
+          : "some",
+    });
+    return view;
+  } catch (e) {
+    connectFailed(
+      "error" in answer
+        ? slackReturnFailure(answer.error) === "cancelled"
+          ? "cancelled"
+          : "refused"
+        : connectFailure(e),
+    );
+    throw e;
+  }
+}
+
+/**
+ * What /slack/connected says of a return that carried no code, in words of
+ * its own: Slack's `error` is never shown, since anyone can send a link
+ * with any text in it.
+ *
+ * @example
+ * slackConnectCopy("access_denied").title; // "Your Slack wasn’t connected"
+ * slackConnectCopy("invalid_scope").title; // "Slack didn’t connect your account"
+ */
+export const slackConnectCopy = (
+  error: string,
+): { title: string; text: string } =>
+  slackReturnFailure(error) === "cancelled"
+    ? {
+        title: "Your Slack wasn’t connected",
+        text: "Signing in to Slack was cancelled. Connect it again from Founder in Slack whenever you’re ready.",
+      }
+    : {
+        title: "Slack didn’t connect your account",
+        text: "Slack didn’t finish the sign-in. Connect your Slack again from Founder in Slack.",
+      };
+
+/**
+ * Removes the caller's sign-in: Helix asks Slack to revoke it and deletes
+ * it either way, keeping their link.
+ */
+export async function disconnectSlackSearch(
+  ws: string,
+): Promise<SlackSearchView> {
+  const { search } = await api<FoundrySlackUserSearchResponse>(
+    searchPath(ws),
+    undefined,
+    "DELETE",
+  );
+  trackEvent("slack_search_disconnected");
+  return slackSearchView(search);
 }

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, TEAM } from "../../../shared/deployment";
 import {
   Button,
   Dialog,
@@ -155,9 +155,12 @@ export function WorkspaceSwitcher({
         <MenuItem icon={LayoutGrid} to={paths.workspaces()}>
           All workspaces
         </MenuItem>
-        <MenuItem icon={Plus} onSelect={() => setCreating(true)}>
-          Create workspace
-        </MenuItem>
+        {/* A team install has its one workspace. */}
+        {!TEAM && (
+          <MenuItem icon={Plus} onSelect={() => setCreating(true)}>
+            Create workspace
+          </MenuItem>
+        )}
       </DropdownMenu>
       {creating && (
         <CreateWorkspaceDialog

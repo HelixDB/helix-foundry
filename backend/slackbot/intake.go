@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/helixdb/helix-foundry/backend/agent"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
@@ -404,6 +405,11 @@ func (b *Bot) message(ctx context.Context, c claim, m said) (model.SlackIntakeOu
 		ClientToken: hex.EncodeToString(sum[:]), Surface: foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK,
 		PageContext: &foundryv1.FoundryAgentPageContext{TimeZone: u.TZ}, ReadOnly: readOnly,
 	}
+	if person != "" {
+		// Only they read a direct message with the app (a shortcut's
+		// answer included); a channel thread's answer posts to the channel.
+		req.SlackUserId, req.SlackPrivate = person, inDM(m.at.ChannelID)
+	}
 	if thread != nil {
 		req.ThreadId = thread.AgentThreadID
 	}
@@ -574,7 +580,8 @@ func (b *Bot) busy(ctx context.Context, c claim, m said, thread *model.SlackThre
 // session opens principal's Session in the install's workspace: a linked
 // person's (ConfirmByCaller), or the install's bot's, a grantee session of
 // its key (ConfirmByAdmin; the bot only calls Founder's API with it, so it
-// holds no proposal sink). A person who is no longer a member
+// holds no proposal sink). Either's calls are attributed to Slack
+// (agent.ViaSlack). A person who is no longer a member
 // (PermissionDenied) is unlinked, as slackUser, and told so; a bot whose
 // key the host refuses tells slackUser bot mode is off; a workspace gone
 // (NotFound) revokes the install, whose sweep tells Slack. done is true for
@@ -594,7 +601,7 @@ func (b *Bot) session(ctx context.Context, c claim, principal model.FoundryAgent
 	default:
 		return integration.Session{}, false, fmt.Errorf("a session for %T", principal)
 	}
-	s, err := b.sessions.Session(ctx, actor, confirm)
+	s, err := b.sessions.Session(ctx, agent.ViaSlack.Attribute(actor), confirm)
 	_, isBot := principal.(model.AgentBot)
 	switch status.Code(err) {
 	case codes.OK:

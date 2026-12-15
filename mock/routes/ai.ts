@@ -2,6 +2,7 @@ import type {
   AgentModelFailure,
   AgentProbeDetail,
   AgentProviderKind,
+  FoundryAgentModel,
   FoundryAi,
   FoundryAiAssistantCheck,
   FoundryAiConfig,
@@ -26,11 +27,14 @@ import {
   PROVIDERS,
   ROLE_IDS,
   azureEndpoint,
+  EFFORTS,
   baseUrl,
+  bedrockProfile,
   canReuseKey,
   contextProblem,
   endpointProblem,
   ollamaServer,
+  pricedModels,
   pricedRow,
   privateHost,
   providerKind,
@@ -80,13 +84,24 @@ import { isFoundryPro, proRequired } from "./billing";
 // ".internal" resolves to a private address and one ending in ".invalid"
 // to nothing. Its key is optional, and kept only for the same base URL.
 // Its test ends `aiProbeMs` (1500) after it was saved, half of that queued
-// and half running, read when the setting is read:
+// and half running, read when the setting is read. A failure names the task
+// whose check failed (`probeRole`: a model's marker fails the first task
+// whose model holds it, anything else drafting's, the first check) and, for
+// Azure OpenAI, what Azure said (`probeMessage`, in its words):
 // - a custom server whose host ends in ".invalid" (only a local API saves
 //   one): unavailable, as a server that isn't running;
-// - a key containing "bad": auth;
+// - Azure, a key containing "entra": auth, its check key_auth_disabled (a
+//   resource that takes only Entra ID sign-in);
+// - Azure, an endpoint whose host contains "private": permission (Azure's
+//   403), its check network_restricted (public access off);
+// - a key containing "bad": auth (Azure's 401);
 // - a model (an Azure deployment) containing "notools": unsupported, its
 //   check tools_rejected;
 // - a model (an Azure deployment) containing "missing": not_found;
+// - an Azure deployment containing "noresponses": unsupported, its check
+//   api_unsupported; one containing "smallout": context_too_long, its check
+//   output_too_large; one containing "lowtpm": rate_limited, its check
+//   tpm_too_low;
 // - `aiProbeOutcome: "timeout"`: timeout;
 // - Ollama, with a model containing "short" (one whose own window is under
 //   a task's: the save refuses a window under drafting's 65536 tokens):
@@ -111,10 +126,24 @@ import { isFoundryPro, proRequired } from "./billing";
 // local API whose default is Ollama's qwen3.5:4b, from the bundled server),
 // `aiDefaultNamed: true` (a local API whose .env names its default,
 // FOUNDRY_AI_PROVIDER: no `detected`, and DetectFoundryAIDefault refused),
-// `aiDetect: "anthropic" | "ollama" | "none"` (what DetectFoundryAIDefault
-// finds from then on, as `aiDefault` and `aiDefaultKind` set it: a key
-// given, or a model pulled, since the install started; unset, it finds
-// what it found), `ollamaBundled: false` (the bundled Ollama isn't
+// `aiDefaultProblem: "<why>"` (a local API whose .env names a default it
+// can't use: none, as `aiDefaultNamed`, and `defaultProblem` says why),
+// `aiExtraProblem: "<why>"` (a local API whose .env names an extra beside
+// its default it can't use: the default runs without it, and
+// `defaultProblem` says why),
+// `aiDefaultTestFailure: {probeRole, probeFailure, probeDetail?,
+// probeMessage?}` (a local API whose .env's default failed its test as it
+// started: the default says why, and still runs),
+// `aiDetect: "anthropic" | "both" | "ollama" | "none"` (what
+// DetectFoundryAIDefault finds from then on, as `aiDefault`,
+// `aiDefaultKind` and `aiDefaultExtra` set it: a key given, or a model
+// pulled, since the install started; "both" is an ANTHROPIC_API_KEY and an
+// OPENAI_API_KEY, Claude the default and OpenAI beside it; unset, it finds
+// what it found), `aiDefaultExtra` (whether the default has OpenAI beside
+// it, the extra provider Founder may also run on, as the backend's
+// foundry.ai.extra.openai: on hosted, Helix's, unless false; off locally
+// unless true, an install's .env naming one, or detection found both
+// keys), `ollamaBundled: false` (the bundled Ollama isn't
 // running) and `aiKinds`, the kinds offered (Claude, OpenAI, Azure OpenAI,
 // custom OpenAI-compatible servers, Amazon Bedrock and Cohere, and in a
 // local API Ollama, which is never offered hosted).
@@ -132,7 +161,16 @@ type Knobs = {
   aiDefault?: boolean;
   aiDefaultKind?: "ollama";
   aiDefaultNamed?: boolean;
-  aiDetect?: "anthropic" | "ollama" | "none";
+  aiDefaultProblem?: string;
+  aiExtraProblem?: string;
+  aiDefaultTestFailure?: {
+    probeRole: string;
+    probeFailure: string;
+    probeDetail?: string;
+    probeMessage?: string;
+  };
+  aiDetect?: "anthropic" | "both" | "ollama" | "none";
+  aiDefaultExtra?: boolean;
   ollamaBundled?: boolean;
   aiKinds?: FoundryAiProviderKind[];
 };
@@ -154,6 +192,9 @@ type Config = {
   check: Check;
   failure?: AgentModelFailure;
   detail?: AgentProbeDetail;
+  // The task whose check failed, and what its provider said.
+  role?: FoundryAiRole;
+  message?: string;
   createdBy: string;
   createdAt: number;
 };
@@ -171,7 +212,9 @@ const state = {
   // each DetectFoundryAIDefault.
   detectedAt: Date.now(),
 };
-const PER_HOUR = 10;
+// Saves a workspace may test an hour: a local API's key and spend are its
+// owner's own (foundry.yaml's ai.probe.per_hour).
+const PER_HOUR = LOCAL_TOKEN ? 120 : 10;
 const MAX_KEY = 512;
 const COMPAT = "FOUNDRY_AI_KIND_OPENAI_COMPATIBLE";
 
@@ -184,7 +227,11 @@ onReset(() => {
   delete knobs.aiDefault;
   delete knobs.aiDefaultKind;
   delete knobs.aiDefaultNamed;
+  delete knobs.aiDefaultProblem;
+  delete knobs.aiExtraProblem;
+  delete knobs.aiDefaultTestFailure;
   delete knobs.aiDetect;
+  delete knobs.aiDefaultExtra;
   delete knobs.ollamaBundled;
   delete knobs.aiKinds;
 });
@@ -231,11 +278,33 @@ const free = (names: Record<FoundryAiRole, string>): FoundryAiModels =>
     ROLE_IDS.map((r) => [r, { name: names[r], free: {} }]),
   ) as FoundryAiModels;
 
-/** The deployment's provider: Helix's Claude hosted, the install's locally. */
+/**
+ * The deployment's provider: Helix's Claude hosted, the install's locally;
+ * with OpenAI beside it (`extra`, aiDefaultExtra) where it has one.
+ */
 function deploymentDefault():
+  | {
+      kind: FoundryAiProviderKind;
+      models: Record<FoundryAiRole, string>;
+      extra?: "FOUNDRY_AI_KIND_OPENAI";
+    }
+  | undefined {
+  const def = baseDefault();
+  return def &&
+    def.kind !== "FOUNDRY_AI_KIND_OPENAI" &&
+    (knobs.aiDefaultExtra ?? !LOCAL_TOKEN)
+    ? { ...def, extra: "FOUNDRY_AI_KIND_OPENAI" as const }
+    : def;
+}
+
+/** The deployment's provider alone. */
+function baseDefault():
   | { kind: FoundryAiProviderKind; models: Record<FoundryAiRole, string> }
   | undefined {
-  if (LOCAL_TOKEN && !(knobs.aiDefault ?? !!process.env.MOCK_AI_DEFAULT))
+  if (
+    LOCAL_TOKEN &&
+    (problem() || !(knobs.aiDefault ?? !!process.env.MOCK_AI_DEFAULT))
+  )
     return undefined;
   // Its Ollama's model for every task.
   if (LOCAL_TOKEN && knobs.aiDefaultKind === "ollama")
@@ -251,20 +320,23 @@ function deploymentDefault():
   };
 }
 
+/** Why a local API's named default can't be used; empty when it can. */
+const problem = () => (LOCAL_TOKEN && knobs.aiDefaultProblem) || "";
+
 /**
  * How a local API that names no default found the one it has, or that it
  * found none, in the backend's words; undefined hosted or where its .env
  * names it.
  */
 function detected(): FoundryAi["detected"] {
-  if (!LOCAL_TOKEN || knobs.aiDefaultNamed) return undefined;
+  if (!LOCAL_TOKEN || knobs.aiDefaultNamed || problem()) return undefined;
   const kind = deploymentDefault()?.kind;
   return {
     summary:
       kind === "FOUNDRY_AI_KIND_OLLAMA"
         ? `Using ${OLLAMA_MODEL} from the bundled Ollama: the most capable model it has that calls tools.`
         : kind
-          ? "Using Claude: Foundry was started with an ANTHROPIC_API_KEY."
+          ? `Using Claude: Foundry was started with an ANTHROPIC_API_KEY.${deploymentDefault()?.extra ? " Founder also offers OpenAI's models: Foundry was started with an OPENAI_API_KEY." : ""}`
           : "No AI provider was found. Foundry looks for an ANTHROPIC_API_KEY or OPENAI_API_KEY where it was started, a model that calls tools in Ollama, and a model LM Studio serves on this computer.",
     detectedAt: new Date(state.detectedAt).toISOString(),
   };
@@ -403,31 +475,9 @@ function advance(ws: string) {
       continue;
     }
     const at = c.createdAt + probeMs(),
-      names = Object.values(c.models).map((m) => m.name);
-    const failed: [AgentModelFailure, AgentProbeDetail] | undefined =
-      c.kind === COMPAT && label(c.kind, c.provider).endsWith(".invalid")
-        ? ["unavailable", "none"]
-        : c.key?.includes("bad")
-          ? ["auth", "none"]
-          : names.some((n) => n.includes("notools"))
-            ? ["unsupported", "tools_rejected"]
-            : names.some((n) => n.includes("missing"))
-              ? ["not_found", "none"]
-              : knobs.aiProbeOutcome === "timeout"
-                ? ["timeout", "none"]
-                : c.provider.ollama && names.some((n) => n.includes("short"))
-                  ? ["unsupported", "context_too_small"]
-                  : c.provider.ollama &&
-                      names.some((n) => n.includes("changed"))
-                    ? ["model_changed", "none"]
-                    : undefined;
+      failed = outcome(c);
     if (failed) {
-      Object.assign(c, {
-        probe: "failed",
-        failure: failed[0],
-        detail: failed[1],
-        key: null,
-      });
+      Object.assign(c, { probe: "failed", ...failed, key: null });
       continue;
     }
     const newest = ofWorkspace(state.configs, ws).at(-1),
@@ -447,6 +497,97 @@ function advance(ws: string) {
       at,
     });
   }
+}
+
+type Failed = Pick<Config, "failure" | "detail" | "role" | "message">;
+
+/**
+ * How a config's test ends, by its markers, the first that applies; none
+ * passes. A model's marker fails the first task (draft, ask, extract,
+ * verify) whose model holds it, anything else the first check, drafting's.
+ */
+function outcome(c: Config): Failed | undefined {
+  // A saved Azure endpoint is normalized, so it parses.
+  const azure = c.kind === "FOUNDRY_AI_KIND_AZURE_OPENAI",
+    host = azure
+      ? new URL(c.provider.azureOpenai?.endpoint ?? "").hostname
+      : "";
+  const fail = (
+    failure: AgentModelFailure,
+    detail: AgentProbeDetail = "none",
+    message = "",
+    role: FoundryAiRole = "draft",
+  ): Failed => ({ failure, detail, message, role });
+  // The first task whose model holds the marker fails, saying `message`.
+  const byModel = (
+    marker: string,
+    failure: AgentModelFailure,
+    detail: AgentProbeDetail,
+    message: (name: string) => string = () => "",
+  ) => {
+    const r = ROLE_IDS.find((r) => c.models[r].name.includes(marker));
+    return r && fail(failure, detail, message(c.models[r].name), r);
+  };
+  if (c.kind === COMPAT && label(c.kind, c.provider).endsWith(".invalid"))
+    return fail("unavailable");
+  if (azure && c.key?.includes("entra"))
+    return fail(
+      "auth",
+      "key_auth_disabled",
+      "Key based authentication is disabled for this resource.",
+    );
+  if (azure && host.includes("private"))
+    return fail(
+      "permission",
+      "network_restricted",
+      "Public access is disabled. Please configure private endpoint.",
+    );
+  if (c.key?.includes("bad"))
+    return fail(
+      "auth",
+      "none",
+      azure
+        ? "Access denied due to invalid subscription key or wrong API endpoint. Make sure to provide a valid key for an active subscription and use a correct regional API endpoint for your resource."
+        : "",
+    );
+  const model =
+    byModel("notools", "unsupported", "tools_rejected") ??
+    byModel("missing", "not_found", "none", (name) =>
+      azure
+        ? `The API deployment ${name} for this resource does not exist.`
+        : "",
+    );
+  if (model) return model;
+  const deployment =
+    azure &&
+    (byModel(
+      "noresponses",
+      "unsupported",
+      "api_unsupported",
+      () =>
+        "The responses operation does not work with the specified model. Please choose different model and try again.",
+    ) ??
+      byModel(
+        "smallout",
+        "context_too_long",
+        "output_too_large",
+        () =>
+          "max_tokens is too large: 32768. This model supports at most 16384 completion tokens, whereas you provided 32768.",
+      ) ??
+      byModel(
+        "lowtpm",
+        "rate_limited",
+        "tpm_too_low",
+        () =>
+          "Requests to the Responses Operation under Azure OpenAI API version v1 have exceeded token rate limit of your current OpenAI S0 pricing tier.",
+      ));
+  if (deployment) return deployment;
+  if (knobs.aiProbeOutcome === "timeout") return fail("timeout");
+  if (!c.provider.ollama) return undefined;
+  return (
+    byModel("short", "unsupported", "context_too_small") ??
+    byModel("changed", "model_changed", "none")
+  );
 }
 
 const find = (configId: string) => state.configs.find((c) => c.id === configId);
@@ -479,6 +620,8 @@ function configView(c: Config, owner = true): FoundryAiConfig {
     probeState: PROBE[c.probe],
     probeFailure: c.failure || "",
     probeDetail: c.detail || "",
+    probeRole: c.role || "",
+    probeMessage: c.message || "",
     createdAt: new Date(c.createdAt).toISOString(),
     createdByName: user ? displayName(user) : "",
     label: label(c.kind, c.provider),
@@ -538,6 +681,7 @@ function view(ws: string, owner = true): FoundryAi {
             ? free(def.models)
             : table(def.models),
         label: PROVIDERS[def.kind].label,
+        ...(LOCAL_TOKEN ? knobs.aiDefaultTestFailure : undefined),
       },
     }),
     ...(pending && { pending: configView(pending, owner) }),
@@ -553,7 +697,100 @@ function view(ws: string, owner = true): FoundryAi {
     privateHostsAllowed: !!LOCAL_TOKEN,
     proRequired: !LOCAL_TOKEN && !isFoundryPro(ws),
     ...(found && { detected: found }),
+    agentModels: agentModels(ws),
+    ...(problem() && { defaultProblem: problem() }),
+    // An extra the .env's default runs without, as the backend says it.
+    ...(!problem() &&
+      LOCAL_TOKEN &&
+      knobs.aiExtraProblem &&
+      deploymentDefault() && { defaultProblem: knobs.aiExtraProblem }),
   };
+}
+
+/**
+ * The models Founder's own worker offers a message on the setting in
+ * force, as the backend's llm.Offers: the ask model first (the default),
+ * the setting's others, then on Claude, OpenAI and Bedrock the price
+ * table's other rows of the kind (Bedrock's under the ask model's
+ * inference profile); then, on the default, the price table's rows of the
+ * provider beside it (aiDefaultExtra: OpenAI's), each with its `kind`. A
+ * model takes Low, Medium and High where the row it is priced by reasons
+ * and its kind's wire takes an effort (Claude, OpenAI, Azure OpenAI and a
+ * custom server; the mock's probes never opt out). None
+ * while the setting can't run model work, or Founder is off
+ * (`agentEnabled` false, ./agent.ts's knob).
+ */
+export function agentModels(ws: string): FoundryAgentModel[] {
+  if (
+    (config as typeof config & { agentEnabled?: boolean }).agentEnabled ===
+    false
+  )
+    return [];
+  if (aiRefusal(ws)) return [];
+  const c = active(ws),
+    def = deploymentDefault()!;
+  const kind = c?.kind ?? def.kind,
+    setting: Record<FoundryAiRole, { name: string } & FoundryAiPrice> =
+      c?.models ??
+      (Object.fromEntries(
+        ROLE_IDS.map((r) => [
+          r,
+          kind === "FOUNDRY_AI_KIND_OLLAMA"
+            ? { name: def.models[r], free: {} }
+            : { name: def.models[r], table: {} },
+        ]),
+      ) as Record<FoundryAiRole, { name: string } & FoundryAiPrice>);
+  const ask = setting.ask.name;
+  const named: ({ name: string } & FoundryAiPrice)[] = [
+    setting.ask,
+    ...ROLE_IDS.map((r) => setting[r]),
+    ...(kind === "FOUNDRY_AI_KIND_ANTHROPIC" ||
+    kind === "FOUNDRY_AI_KIND_OPENAI" ||
+    kind === "FOUNDRY_AI_KIND_BEDROCK"
+      ? pricedModels(kind)
+          .filter(
+            (r) =>
+              kind !== "FOUNDRY_AI_KIND_BEDROCK" ||
+              bedrockProfile(r.model) === bedrockProfile(ask),
+          )
+          .map((r) => ({ name: r.model, table: {} as Record<string, never> }))
+      : []),
+  ];
+  const picks =
+    kind === "FOUNDRY_AI_KIND_ANTHROPIC" ||
+    kind === "FOUNDRY_AI_KIND_OPENAI" ||
+    kind === "FOUNDRY_AI_KIND_AZURE_OPENAI" ||
+    kind === COMPAT;
+  // Then, on the default, the rows of the provider beside it, run on it:
+  // efforts by its row alone, its wire (OpenAI's) taking one.
+  const beside = c ? undefined : def.extra;
+  const offers = [
+    ...named.map((m) => ({ m, kind, picks })),
+    ...(beside
+      ? pricedModels(beside).map((r) => ({
+          m: { name: r.model, table: {} as Record<string, never> },
+          kind: beside,
+          picks: true,
+        }))
+      : []),
+  ];
+  return offers
+    .filter((o, i) => offers.findIndex((x) => x.m.name === o.m.name) === i)
+    .map(({ m, kind, picks }) => {
+      const row =
+        "table" in m
+          ? pricedRow(kind, m.name)
+          : "tableAs" in m
+            ? pricedRow(kind, m.tableAs)
+            : undefined;
+      return {
+        id: m.name,
+        label: m.name,
+        ...(picks && row?.reasoning && { efforts: [...EFFORTS] }),
+        ...(m.name === ask && { default: true }),
+        kind,
+      };
+    });
 }
 
 /** FailedPrecondition with the ErrorInfo the WFE's foundryPrecondition adds. */
@@ -590,6 +827,18 @@ export function aiSource(ws: string): "workspace" | "default" | "none" {
 /** The model in force for a task, or undefined while none is set up. */
 export function aiModel(ws: string, role: FoundryAiRole): string | undefined {
   return active(ws)?.models[role].name ?? deploymentDefault()?.models[role];
+}
+
+/**
+ * Whether the workspace's questions run on a model priced free, as the
+ * WFE's AskFree reads it: its own setting's ask model, else the default
+ * (Ollama's is free); false without a provider.
+ */
+export function aiAskFree(ws: string): boolean {
+  const c = active(ws);
+  return c
+    ? "free" in c.models.ask
+    : deploymentDefault()?.kind === "FOUNDRY_AI_KIND_OLLAMA";
 }
 
 /** The provider in force as failure copy names it: "Claude" for the house. */
@@ -981,7 +1230,7 @@ export const aiRoutes: MockRoute[] = [
           "FAILED_PRECONDITION",
           "only a local install looks for its default AI provider",
         );
-      if (knobs.aiDefaultNamed)
+      if (knobs.aiDefaultNamed || problem())
         return fail(
           "FAILED_PRECONDITION",
           "this install names its default AI provider (FOUNDRY_AI_PROVIDER)",
@@ -990,6 +1239,7 @@ export const aiRoutes: MockRoute[] = [
         knobs.aiDefault = knobs.aiDetect !== "none";
         if (knobs.aiDetect === "ollama") knobs.aiDefaultKind = "ollama";
         else delete knobs.aiDefaultKind;
+        knobs.aiDefaultExtra = knobs.aiDetect === "both";
       }
       state.detectedAt = Date.now();
       return ok({ ai: view(m.workspaceId) });

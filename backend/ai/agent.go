@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -68,8 +69,8 @@ func (r Resolved) Title() ontologyagent.TitleModels {
 
 func (r Resolved) endpoint() ontologyagent.Endpoint { return r.Settings.endpoint(r.CallTimeout) }
 
-// spec is role's model m as r runs it: its reasoning knob as the probe
-// found it took, and for Ollama what its probe read of the model. The
+// spec is role's model m as r runs it: its reasoning knob and output
+// bound as the probe found it took them, and for Ollama what its probe read of the model. The
 // probe reports one model's digest and context window, so they pin a
 // setting that runs one model for every role: its runs send the digest as
 // their revision (a model pulled again since fails model_changed) and
@@ -78,6 +79,11 @@ func (r Resolved) endpoint() ontologyagent.Endpoint { return r.Settings.endpoint
 // whatever the server has, in the window the owner chose.
 func (r Resolved) spec(role Role, m Model) ontologyagent.ModelSpec {
 	spec := r.Settings.spec(m, r.Report.Reasoning(role), "")
+	// The output bound the probe found the model takes, under any of the
+	// kind's own (Cohere's).
+	if most := r.Report.MaxOutputTokens(role); most > 0 && (spec.MaxOutputTokens == 0 || most < spec.MaxOutputTokens) {
+		spec.MaxOutputTokens = most
+	}
 	tested := r.Report.Ollama
 	if _, ok := r.Settings.Provider.(Ollama); !ok || tested == nil || !r.Settings.Models.oneModel() {
 		return spec
@@ -181,13 +187,24 @@ func (p ProbeReport) Usable() error {
 	return nil
 }
 
-// ReportOf is what a probe found, as probe_report keeps it: per check its
-// role, outcome, reasoning and time, and Ollama's digest and context
-// window; never a model's text.
-func ReportOf(r ontologyagent.ProbeResult) ProbeReport {
+// ReportOf is what a probe of key found, as probe_report keeps it: per
+// check its role, outcome, reasoning, output bound and time, what the
+// provider said of a failure, and Ollama's digest and context window; never
+// a model's text. A provider's message that holds the key is dropped, and
+// one past ontologyagent.MaxProviderMessage characters is cut there, after
+// that check: cut first, a key across the cut would be kept in part.
+func ReportOf(r ontologyagent.ProbeResult, key ontologyagent.ModelKey) ProbeReport {
 	out := ProbeReport{Checks: make([]ProbeCheck, 0, len(r.Checks))}
 	for _, c := range r.Checks {
-		out.Checks = append(out.Checks, ProbeCheck{Role: string(c.Role), Passed: c.Passed, Reasoning: c.Reasoning, Seconds: c.Seconds})
+		said := []rune(c.ProviderMessage)
+		if !key.IsZero() && strings.Contains(c.ProviderMessage, key.Reveal()) {
+			said = nil
+		}
+		said = said[:min(len(said), ontologyagent.MaxProviderMessage)]
+		out.Checks = append(out.Checks, ProbeCheck{
+			Role: string(c.Role), Passed: c.Passed, Reasoning: c.Reasoning, Seconds: c.Seconds,
+			MaxOutputTokens: c.MaxOutputTokens, ProviderMessage: strings.TrimSpace(string(said)),
+		})
 	}
 	if o := r.Ollama; o != nil {
 		out.Ollama = &OllamaReport{Digest: o.Digest, ContextLength: uint32(min(o.ContextLength, math.MaxUint32))}

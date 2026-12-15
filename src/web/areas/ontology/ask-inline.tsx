@@ -9,6 +9,7 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
 import { QuestionCard } from "./ask";
+import { AnswerRating } from "./answer-rating";
 import { answerCopy, answerView, questionView } from "./ask-model";
 import { withLoad } from "./model";
 import { ontologyQueries, questionQueries } from "./queries";
@@ -54,14 +55,20 @@ export default function InlineQuestion({
     enabled: !!o && !shut,
   });
   const q = question.data?.question;
-  // The answer's words to copy, once it answered.
-  const copy = useMemo(() => {
+  // The answer's words to copy, once it answered, and whether it ended with
+  // an answer or saying it can't, which the reader grades.
+  const { copy, graded } = useMemo(() => {
     const view = q && questionView(q);
-    return view?.kind === "answered"
-      ? answerCopy(
-          answerView(view.result.answer.blocks, view.result.citations).blocks,
-        )
-      : "";
+    return {
+      copy:
+        view?.kind === "answered"
+          ? answerCopy(
+              answerView(view.result.answer.blocks, view.result.citations)
+                .blocks,
+            )
+          : "",
+      graded: view?.kind === "answered" || view?.kind === "cannot_answer",
+    };
   }, [q]);
   const failed = ontology.error ?? question.error,
     gone = failed instanceof ApiError && failed.status === 404;
@@ -109,6 +116,7 @@ export default function InlineQuestion({
           avatar={false}
           compact={compact}
         />
+        {graded && <AnswerRating ontologyId={ontologyId} q={q} />}
       </InOntology>
       <div className="ak-inline-foot">
         <ButtonLink

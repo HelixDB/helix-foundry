@@ -49,8 +49,10 @@ type accessStore struct {
 	// restricted are each workspace's restricted members.
 	restricted map[string][]string
 	teams      []foundrymodel.FoundryTeam
-	// workflowsOff are the principals whose Workflows permission is off.
+	// workflowsOff are the principals whose Workflows permission is off,
+	// syncsOn those whose Syncs permission is on.
 	workflowsOff []access.Principal
+	syncsOn      []access.Principal
 	// sharing is what sources share with each reader, by email ("agent" for
 	// no one), audiences the sources' permissions as owners see them, and
 	// sourcePeople the sources' accounts, by email.
@@ -96,6 +98,20 @@ func (s *accessStore) SetFoundryAccessWorkflows(_ context.Context, _ string, p a
 	s.workflowsOff = slices.DeleteFunc(s.workflowsOff, func(x access.Principal) bool { return x == p })
 	if !on {
 		s.workflowsOff = append(s.workflowsOff, p)
+	}
+	return nil
+}
+
+func (s *accessStore) ListFoundryAccessSyncsOn(_ context.Context, _ string, principals []access.Principal) ([]access.Principal, error) {
+	return slices.DeleteFunc(slices.Clone(s.syncsOn), func(p access.Principal) bool {
+		return len(principals) > 0 && !slices.Contains(principals, p)
+	}), nil
+}
+
+func (s *accessStore) SetFoundryAccessSyncs(_ context.Context, _ string, p access.Principal, on bool, _ *string) error {
+	s.syncsOn = slices.DeleteFunc(s.syncsOn, func(x access.Principal) bool { return x == p })
+	if on {
+		s.syncsOn = append(s.syncsOn, p)
 	}
 	return nil
 }
@@ -408,7 +424,7 @@ func TestGranteeRulesReadTheirRequest(t *testing.T) {
 				t.Errorf("%s admits a grantee to an ontology it doesn't name", m.Name())
 			}
 			fallthrough
-		case access.Workspace:
+		case access.Workspace, access.Sources:
 			if fields.ByName("workspace_id") == nil {
 				t.Errorf("%s admits a grantee to a workspace it doesn't name", m.Name())
 			}
@@ -628,6 +644,10 @@ func TestGranteeAnswers(t *testing.T) {
 		stored := store.questions[len(store.questions)-1]
 		if stored.Grantee == nil || *stored.Grantee != agentKey || stored.LoadID != "load-1" || stored.AskedByUserID != nil {
 			t.Fatalf("stored %+v", stored)
+		}
+		if host := store.questions[len(store.questions)-2]; stored.Origin != foundrymodel.FoundryQuestionOriginGrantee ||
+			host.Origin != foundrymodel.FoundryQuestionOriginWeb {
+			t.Fatalf("origins: the grantee's %s, the host's caller's %s", stored.Origin, host.Origin)
 		}
 		for name, req := range map[string]*foundryv1.AskFoundryQuestionRequest{
 			"another load":      {LoadId: "load-0", ClientToken: "agent-2"},

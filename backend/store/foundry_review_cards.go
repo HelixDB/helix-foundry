@@ -286,15 +286,17 @@ WHERE load_id=? AND dirty_at=?`, min(open, foundryReviewCountCap-1), open >= fou
 }
 
 // ClearFoundryReviewLoads clears what belongs to at most limit loads that
-// are no longer live (deleted, or neither current nor written by a job):
-// their cards, documents and owed rows, then their advice, a chunk a
-// statement and outside any ontology's lock, then their row. A load deleted, or gone, loses its spot
-// checks too. It reports how many loads it cleared.
+// are no longer live (deleted, or neither current, nor staged and waiting to
+// be made current, nor written by a job): their cards, documents and owed
+// rows, then their advice, a chunk a statement and outside any ontology's
+// lock, then their row. A load deleted, or gone, loses its spot checks too.
+// It reports how many loads it cleared.
 func (s *mysqlDB) ClearFoundryReviewLoads(ctx context.Context, limit int) (int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.load_id FROM foundry_review_loads r
 LEFT JOIN foundry_ontologies o ON o.id=r.ontology_id
 WHERE o.id IS NULL OR o.deleted_at IS NOT NULL OR NOT (o.current_load_id <=> r.load_id OR EXISTS (
-  SELECT 1 FROM foundry_load_jobs j WHERE j.load_id=r.load_id AND j.status IN ('queued', 'running') AND j.kind <> 'delete'))
+  SELECT 1 FROM foundry_load_jobs j WHERE j.load_id=r.load_id AND j.status IN ('queued', 'running') AND j.kind <> 'delete') OR EXISTS (
+  SELECT 1 FROM foundry_loads l WHERE l.id=r.load_id AND l.origin='staged' AND l.status IN ('writing', 'ready', 'partial')))
 LIMIT ?`, limit)
 	if err != nil {
 		return 0, err
@@ -615,21 +617,36 @@ func foundryReviewIndexed(r string) string {
 }
 
 // ListFoundryReviewSummaries is what each live ontology of the workspace with
-// a current load asks a person to decide, read from foundry_review_loads
-// alone. A load is indexing until its index is first whole
-// (foundryReviewIndexed).
-func (s *mysqlDB) ListFoundryReviewSummaries(ctx context.Context, workspaceID string) ([]model.FoundryReviewSummary, error) {
+// a current load asks a person to decide (Ontologies), and what each staged
+// load waiting to be made current would (Staged), read from
+// foundry_review_loads alone. A load is indexing until its index is first
+// whole (foundryReviewIndexed), and a staged load while it is written.
+func (s *mysqlDB) ListFoundryReviewSummaries(ctx context.Context, workspaceID string) (model.FoundryReviewSummaries, error) {
+	var out model.FoundryReviewSummaries
+	scan := func(r rowScanner) (model.FoundryReviewSummary, error) {
+		var s model.FoundryReviewSummary
+		return s, r.Scan(&s.OntologyID, &s.LoadID, &s.Open, &s.More, &s.Indexing)
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT o.id, o.current_load_id, COALESCE(r.open_cards, 0), COALESCE(r.more_cards, FALSE),
   NOT COALESCE(`+foundryReviewIndexed("r")+`, FALSE)
 FROM foundry_ontologies o LEFT JOIN foundry_review_loads r ON r.load_id=o.current_load_id
 WHERE o.workspace_id=? AND o.deleted_at IS NULL AND o.current_load_id IS NOT NULL ORDER BY o.id`, workspaceID)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	return scanAll(rows, func(r rowScanner) (model.FoundryReviewSummary, error) {
-		var s model.FoundryReviewSummary
-		return s, r.Scan(&s.OntologyID, &s.LoadID, &s.Open, &s.More, &s.Indexing)
-	})
+	if out.Ontologies, err = scanAll(rows, scan); err != nil {
+		return out, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT o.id, l.id, COALESCE(r.open_cards, 0), COALESCE(r.more_cards, FALSE),
+  l.status='writing' OR NOT COALESCE(`+foundryReviewIndexed("r")+`, FALSE)
+FROM foundry_ontologies o JOIN foundry_loads l ON l.ontology_id=o.id AND l.origin='staged' AND l.status IN ('writing', 'ready', 'partial')
+LEFT JOIN foundry_review_loads r ON r.load_id=l.id
+WHERE o.workspace_id=? AND o.deleted_at IS NULL ORDER BY o.id, l.created_at, l.id`, workspaceID)
+	if err != nil {
+		return out, err
+	}
+	out.Staged, err = scanAll(rows, scan)
+	return out, err
 }
 
 // FoundryReviewIndexing reports whether load loadID's index isn't whole

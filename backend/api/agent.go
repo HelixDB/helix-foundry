@@ -19,7 +19,9 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	foundryagent "github.com/helixdb/helix-foundry/backend/agent"
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/automation"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
@@ -42,7 +44,25 @@ const (
 	agentThreadTurns = 100
 	// agentEventsPage is how many events one poll returns.
 	agentEventsPage = 200
+	// maxAgentModelChars bounds a picked model's name, as its column does.
+	maxAgentModelChars = 128
 )
+
+// agentEfforts are the efforts a message may pick, as the API names them
+// and the store keeps them; UNSPECIFIED is no pick.
+var agentEfforts = map[foundryv1.FoundryAgentEffort]foundrymodel.FoundryAgentEffort{
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_UNSPECIFIED: foundrymodel.FoundryAgentEffortDefault,
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW:         foundrymodel.FoundryAgentEffortLow,
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM:      foundrymodel.FoundryAgentEffortMedium,
+	foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH:        foundrymodel.FoundryAgentEffortHigh,
+}
+
+// llmEfforts are the efforts the model calls take, as the API names them.
+var llmEfforts = map[llm.Effort]foundryv1.FoundryAgentEffort{
+	llm.EffortLow:    foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_LOW,
+	llm.EffortMedium: foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_MEDIUM,
+	llm.EffortHigh:   foundryv1.FoundryAgentEffort_FOUNDRY_AGENT_EFFORT_HIGH,
+}
 
 // agentIDPattern is an id a page context may name.
 var agentIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -115,6 +135,8 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentQueueFull: "FOUNDRY_AGENT_QUEUE_FULL",
 		// An edit of a turn that no longer waits held.
 		foundrymodel.FoundryAgentTurnNotHeld: "FOUNDRY_AGENT_TURN_NOT_HELD",
+		// A channel's turn in a thread that searched someone's own Slack.
+		foundrymodel.FoundryAgentSlackSearched: "FOUNDRY_AGENT_THREAD_SLACK_SEARCHED",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {
 		return status.Error(codes.ResourceExhausted, r.Detail), true
@@ -184,6 +206,28 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	}
 	// A turn that only reads and asks only narrows it too.
 	t.ReadOnly = req.GetReadOnly()
+	// The pick changes no setting, so anyone who sends picks: checked
+	// against what the thread's runtime offers once it is known.
+	effort, ok := agentEfforts[req.GetEffort()]
+	switch {
+	case !ok:
+		return nil, status.Error(codes.InvalidArgument, "effort is unspecified, low, medium or high")
+	case len(req.GetModel()) > maxAgentModelChars || !utf8.ValidString(req.GetModel()):
+		return nil, status.Errorf(codes.InvalidArgument, "model is a model's id, at most %d characters", maxAgentModelChars)
+	}
+	t.Model, t.Effort = req.GetModel(), effort
+	// Who in Slack asked reaches only the caller's own Slack token, which
+	// Founder's search opens only while that Slack user's full link names
+	// the turn's person (agent.offeredSlackSearch).
+	switch slackUser := req.GetSlackUserId(); {
+	case slackUser == "" && req.GetSlackPrivate():
+		return nil, status.Error(codes.InvalidArgument, "slack_private comes with slack_user_id")
+	case slackUser == "":
+	case t.Surface != foundrymodel.FoundryAgentSurfaceSlack || !foundrymodel.ValidSlackID(slackUser):
+		return nil, status.Error(codes.InvalidArgument, "slack_user_id is a Slack user's id, on a Slack turn only")
+	default:
+		t.Slack = &foundrymodel.FoundryAgentTurnSlack{UserID: slackUser, Private: req.GetSlackPrivate()}
+	}
 	var first json.RawMessage
 	// answered is the turn the answers answer.
 	var answered *foundrymodel.FoundryAgentTurn
@@ -226,10 +270,10 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Error(codes.InvalidArgument, "text or answers is required")
 	}
 	// The same client token is the same turn: its kind, where it is read,
-	// whether it only reads, and what it says.
+	// whether it only reads, what it says, and what it picked.
 	same := func(other *foundrymodel.FoundryAgentTurn) bool {
-		return other.Kind == t.Kind && other.Surface == t.Surface && other.ReadOnly == t.ReadOnly && other.Input == t.Input &&
-			reflect.DeepEqual(other.Answers, t.Answers)
+		return other.Kind == t.Kind && other.Surface == t.Surface && other.ReadOnly == t.ReadOnly && reflect.DeepEqual(other.Slack, t.Slack) &&
+			other.Input == t.Input && reflect.DeepEqual(other.Answers, t.Answers) && other.Model == t.Model && other.Effort == t.Effort
 	}
 	existing, err := s.deps.DB.GetFoundryAgentTurnByClientToken(ctx, ws, principal, token)
 	switch {
@@ -247,7 +291,7 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "look up the message: %v", err)
 	}
-	runtime, err := s.agentThreadRuntime(ctx, ws, principal, req.GetThreadId())
+	runtime, leaves, err := s.agentThreadRuntime(ctx, ws, principal, req.GetThreadId())
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +300,11 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		if err := s.requireAI(ctx, ws); err != nil {
 			return nil, err
 		}
+	}
+	t.LeavesHelper = leaves
+	// A thread that leaves its helper runs the pick on Foundry's worker.
+	if err := s.agentPick(ctx, ws, runtime, t); err != nil {
+		return nil, err
 	}
 	// sent: the answers reached a relayed generation before the turn is
 	// queued. Only a person who is no grantee gets here (a grantee's are
@@ -327,6 +376,37 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Errorf(codes.Internal, "read the message: %v", err)
 	}
 	return s.agentTurnResponse(ctx, stored)
+}
+
+// agentPick refuses a message's pick its thread's runtime doesn't offer
+// (INVALID_ARGUMENT): on Foundry's worker, a model and effort the
+// workspace's AI setting offers Founder (llm.Offers, as FoundryAI.agent_models
+// lists them), which the worker checks again when it runs; on a helper's,
+// one of its account's models. No pick passes.
+func (s *Service) agentPick(ctx context.Context, workspaceID string, runtime foundrymodel.FoundryAgentRuntime, t *foundrymodel.FoundryAgentTurn) error {
+	if t.Model == "" && t.Effort == foundrymodel.FoundryAgentEffortDefault {
+		return nil
+	}
+	if runtime.Subscription() {
+		return s.agentHostPick(ctx, runtime, t)
+	}
+	resolved, err := (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}).Choice(ctx, workspaceID)
+	if err != nil {
+		return status.Errorf(codes.Unavailable, "read the AI setting: %v", err)
+	}
+	if _, err := llm.Offered(resolved, s.deps.AI.Catalog, foundryagent.PickOf(t)); err != nil {
+		return status.Errorf(codes.InvalidArgument, "the workspace's AI setting doesn't offer Founder that model and effort: %v", err)
+	}
+	return nil
+}
+
+// agentModelToProto is an offer as FoundryAI.agent_models lists it.
+func agentModelToProto(o llm.Offer) *foundryv1.FoundryAgentModel {
+	out := &foundryv1.FoundryAgentModel{Id: o.Model.Name, Label: o.Model.Name, Default: o.Default, Kind: kindToProto[o.Kind]}
+	for _, e := range o.Efforts {
+		out.Efforts = append(out.Efforts, llmEfforts[e])
+	}
+	return out
 }
 
 // agentMessageText is a message's text as it is stored, trimmed: at most
@@ -681,7 +761,7 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 	// and its run ends before a send would sweep it up as unknown.
 	ctx = context.WithoutCancel(ctx)
 	runCtx, cancel := context.WithTimeout(ctx, foundrymodel.FoundryAgentExecutingFor-agentRunMargin)
-	end := foundryagent.RunAction(runCtx, sessions, s.deps.ConnectorKeys, a)
+	end := foundryagent.RunAction(runCtx, sessions, s.deps.ConnectorKeys, a, foundryagent.CallerVia(ctx))
 	cancel()
 	if end.Status == foundrymodel.FoundryAgentActionSucceeded && (a.Operation == "create_workflow" || a.Operation == "update_workflow") {
 		end = s.approveOnClick(ctx, ws, userID, a.Payload, end)
@@ -690,10 +770,13 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 		ID: id.New(), WorkspaceID: ws, ThreadID: a.ThreadID, Principal: foundrymodel.AgentPerson{UserID: userID}, Kind: foundrymodel.FoundryAgentTurnActionResult, Input: a.ID,
 		MaxUSDMicros: s.deps.Cfg.Foundry.Agent.MaxMicros(),
 	}
-	if !s.agentContinues(ctx, ws, a.ThreadID) {
+	switch continues, leaves := s.agentContinues(ctx, ws, a.ThreadID); {
+	case !continues:
 		// No helper would take it: the click ends, and the thread waits for
 		// the person's next message.
 		continuation = nil
+	case leaves:
+		continuation.LeavesHelper = true
 	}
 	first, err := foundryagent.MarshalEvent(foundryagent.ActionResult{ActionID: a.ID, Operation: a.Operation, Status: string(end.Status), Result: end.Result, Error: end.Error})
 	if err != nil {
@@ -722,19 +805,25 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 }
 
 // agentContinues reports whether a click's thread goes on from it: always
-// on Foundry's worker; on a helper's runtime only while a helper that runs
-// it is online, since a turn queued for none (the helper just revoked, or
-// stopped) would only wait. A failed read goes on, as before helpers.
-func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID string) bool {
+// on Foundry's worker; on a helper's runtime while a helper that runs it is
+// online, or when the thread goes on on Foundry's worker (agentLeavesHelper:
+// leaves, and the continuation moves it as it is queued), since a turn queued
+// for no helper (the helper just revoked, or stopped) would only wait. A
+// failed read of the thread goes on, as before helpers.
+func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID string) (continues, leaves bool) {
 	thread, err := s.deps.DB.GetFoundryAgentThread(ctx, workspaceID, threadID)
 	if err != nil || !thread.Runtime.Subscription() {
-		return true
+		return true, false
 	}
 	if s.deps.AgentHosts == nil {
-		return false
+		return false, false
 	}
-	online, err := s.deps.AgentHosts.AgentRuntimeOnline(ctx, thread.Runtime)
-	return err != nil || online
+	if online, err := s.deps.AgentHosts.AgentRuntimeOnline(ctx, thread.Runtime); err != nil || online {
+		return true, false
+	}
+	leaves, err = s.agentLeavesHelper(ctx, workspaceID)
+	leaves = err == nil && leaves
+	return leaves, leaves
 }
 
 // approveOnClick approves the automation a create or an edit the person just
@@ -743,7 +832,9 @@ func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID stri
 // site is. An edit whose payload carries no spec (a new name or description)
 // showed no steps, so it approves nothing: the automation's approval stays as
 // it was. Saved but not approved (what it names is gone, its steps no longer
-// the card's), the action still succeeded, and says why.
+// the card's), the action still succeeded, and says why. An approval is
+// recorded in the audit log as ApproveFoundryAutomation's is, by the person
+// who clicked: the hook sees only the click (founder_action_executed).
 func (s *Service) approveOnClick(ctx context.Context, workspaceID, userID string, payload json.RawMessage,
 	end foundrymodel.FoundryAgentActionEnd) foundrymodel.FoundryAgentActionEnd {
 	var card struct {
@@ -771,9 +862,14 @@ func (s *Service) approveOnClick(ctx context.Context, workspaceID, userID string
 		end.Error = "it was saved, but its approval can't be read: approve it on its page in Foundry"
 		return end
 	}
-	if _, err := s.approveAutomation(ctx, workspaceID, userID, ran.Result.ID, ran.Result.Revision, &shown); err != nil {
+	a, err := s.approveAutomation(ctx, workspaceID, userID, ran.Result.ID, ran.Result.Revision, &shown)
+	if err != nil {
 		end.Error = "it was saved, but not approved (" + status.Convert(err).Message() + "): approve it on its page in Foundry"
+		return end
 	}
+	s.auditInProcess(ctx, foundryv1.FoundryService_ApproveFoundryAutomation_FullMethodName,
+		&foundryv1.ApproveFoundryAutomationRequest{WorkspaceId: workspaceID, Id: a.ID, ExpectedRevision: ran.Result.Revision},
+		&foundryv1.FoundryAutomationResponse{Automation: automationToProto(a, automationCaller{userID: userID, site: true}, false)})
 	return end
 }
 
@@ -820,7 +916,7 @@ func (s *Service) RefreshFoundryAgentAction(ctx context.Context, req *foundryv1.
 		return nil, status.Errorf(codes.Internal, "read the action's payload: %v", err)
 	}
 	sink := &refreshSink{s: s, action: a, userID: userID}
-	session, err := sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: a.WorkspaceID},
+	session, err := sessions.Session(ctx, foundryagent.CallerVia(ctx).Attribute(ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: a.WorkspaceID}),
 		integration.ConfirmByPerson{Sink: sink})
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "open your session: %v", err)
@@ -907,6 +1003,12 @@ func agentTurnToProto(t *foundrymodel.FoundryAgentTurn) *foundryv1.FoundryAgentT
 	}
 	if t.Surface == foundrymodel.FoundryAgentSurfaceSlack {
 		out.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
+	}
+	out.Model = t.Model
+	for proto, effort := range agentEfforts {
+		if effort == t.Effort {
+			out.Effort = proto
+		}
 	}
 	switch t.Kind {
 	case foundrymodel.FoundryAgentTurnMessage:

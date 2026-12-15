@@ -16,10 +16,20 @@ const FoundryReviewQuarantine = 8
 // whether the index is still being built (its count is then too low).
 type FoundryReviewSummary struct {
 	OntologyID string
-	LoadID     string
-	Open       int
-	More       bool
-	Indexing   bool
+	// LoadID is the current load, or the staged load in
+	// FoundryReviewSummaries.Staged.
+	LoadID   string
+	Open     int
+	More     bool
+	Indexing bool
+}
+
+// FoundryReviewSummaries is what the workspace's live ontologies ask a
+// person to decide: of each current load (Ontologies), and of each staged
+// load still pending (Staged, whose writing load reads as indexing).
+type FoundryReviewSummaries struct {
+	Ontologies []FoundryReviewSummary
+	Staged     []FoundryReviewSummary
 }
 
 // FoundryReviewOwed is one document of a load whose cards are owed a

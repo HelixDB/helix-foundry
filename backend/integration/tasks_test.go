@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,12 @@ type jobsBackend struct {
 	reads      int
 	cancelled  []string
 	synced     int
+}
+
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*jobsBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
 }
 
 var jobCreated = timestamppb.New(time.Date(2026, 11, 24, 9, 30, 0, 0, time.UTC))
@@ -147,7 +154,7 @@ func TestAskHandsALiveQuestionToATask(t *testing.T) {
 	b := newJobsBackend()
 	w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
 	started := time.Now()
-	answer := w.tool(toolFoundryAsk, askArgs, nil)
+	answer := w.tool(toolFoundryAsk, askArgs)
 	assert.Less(t, time.Since(started), 250*time.Millisecond, "the call didn't wait")
 	assert.Equal(t, "task", answer["resultType"])
 	assert.Equal(t, "q.workspace-1.ontology-1.question-1", answer["taskId"])
@@ -185,14 +192,14 @@ func TestAskWaitsWithoutTasksAndAnswersAnEndedQuestionAtOnce(t *testing.T) {
 	b := newJobsBackend()
 	w := newWire(t, jobsService(b), jobsIdentity(), map[string]any{})
 	started := time.Now()
-	result := w.tool(toolFoundryAsk, askArgs, nil)
+	result := w.tool(toolFoundryAsk, askArgs)
 	assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond, "the call waited")
 	assert.NotEqual(t, "task", result["resultType"])
 	assert.Equal(t, "queued", result["structuredContent"].(map[string]any)["status"])
 
 	b.set(func() { b.question.Status = "answered" })
 	w.caps = tasksClient
-	result = w.tool(toolFoundryAsk, askArgs, nil)
+	result = w.tool(toolFoundryAsk, askArgs)
 	assert.Equal(t, "complete", result["resultType"])
 	assert.Equal(t, "answered", result["structuredContent"].(map[string]any)["status"])
 }
@@ -238,7 +245,7 @@ func TestGetToolsHandTheirWaitToATask(t *testing.T) {
 		t.Run(c.tool, func(t *testing.T) {
 			b := newJobsBackend()
 			w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
-			answer := w.tool(c.tool, c.args, nil)
+			answer := w.tool(c.tool, c.args)
 			assert.Equal(t, "task", answer["resultType"])
 			assert.Equal(t, c.taskID, answer["taskId"])
 			assert.Equal(t, c.message, answer["statusMessage"])
@@ -258,11 +265,34 @@ func TestGetToolsHandTheirWaitToATask(t *testing.T) {
 					args[k] = v
 				}
 				delete(args, "wait")
-				assert.NotEqual(t, "task", w.tool(c.tool, args, nil)["resultType"], "a get not asked to wait answers at once")
+				assert.NotEqual(t, "task", w.tool(c.tool, args)["resultType"], "a get not asked to wait answers at once")
 				assert.Equal(t, 1, b.reads)
 			}
 		})
 	}
+}
+
+// get_question with include_outputs hands its wait to a task that keeps it: the task's result
+// carries the visuals' outputs, and cancelling it stops the question as any question's does.
+func TestAQuestionTaskKeepsIncludeOutputs(t *testing.T) {
+	b := newJobsBackend()
+	w := newWire(t, jobsService(b), jobsIdentity(), tasksClient)
+	answer := w.tool(toolFoundryGetQuestion, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "question_id": "question-1",
+		"include_outputs": true})
+	require.Equal(t, "task", answer["resultType"])
+	id := "o.workspace-1.ontology-1.question-1"
+	assert.Equal(t, id, answer["taskId"])
+
+	b.set(func() { b.question.Status, b.question.ResultJson = "answered", visualAnswer })
+	state := w.call("tasks/get", map[string]any{"taskId": id})
+	require.Equal(t, "completed", state["status"])
+	out := state["result"].(map[string]any)["structuredContent"].(map[string]any)
+	assert.Equal(t, map[string]any{"e2": map[string]any{"kind": "count", "count": "shown-output"}}, out["visual_outputs"])
+	plain := w.call("tasks/get", map[string]any{"taskId": "q.workspace-1.ontology-1.question-1"})
+	assert.NotContains(t, plain["result"].(map[string]any)["structuredContent"], "visual_outputs")
+
+	assert.Equal(t, "complete", w.call("tasks/cancel", map[string]any{"taskId": id})["resultType"])
+	assert.Equal(t, []string{"question-1"}, b.cancelled)
 }
 
 // tasks/get is the get tool's call, as the caller: a resource they can't read, or one that isn't
@@ -312,7 +342,7 @@ func TestTasksCancelStopsOnlyAQuestion(t *testing.T) {
 
 func TestTaskIDsReadBack(t *testing.T) {
 	for _, task := range []foundryTask{
-		questionTask{"w", "o", "q"}, generationTask{"w-1", "o_2", "g"}, loadTask{"w", "o", "l"}, syncTask{"w", "c", "s"},
+		questionTask{"w", "o", "q", false}, questionTask{"w", "o", "q", true}, generationTask{"w-1", "o_2", "g"}, loadTask{"w", "o", "l"}, syncTask{"w", "c", "s"},
 	} {
 		parsed, ok := parseTaskID(task.ID())
 		require.True(t, ok, task.ID())
@@ -328,7 +358,98 @@ func TestAnOverlongTaskIDIsWaitedOn(t *testing.T) {
 	w := newWire(t, jobsService(b), identity, tasksClient)
 	args := map[string]any{"workspace_id": "workspace-1", "ontology_id": long, "question": "How many?", "client_token": "token-1"}
 	started := time.Now()
-	result := w.tool(toolFoundryAsk, args, nil)
+	result := w.tool(toolFoundryAsk, args)
 	assert.NotEqual(t, "task", result["resultType"])
 	assert.GreaterOrEqual(t, time.Since(started), 250*time.Millisecond)
+}
+
+// JobWait bounds a client's wait for a generation, load or sync, never a question's or a
+// sign-in's: a local install's MCP waits on jobs longer while ask keeps its 25 s.
+func TestJobWaitBoundsOnlyTheJobsWaits(t *testing.T) {
+	cases := []struct {
+		tool string
+		args map[string]any
+		long bool
+	}{
+		{toolFoundryGetQuestion, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "question_id": "question-1"}, false},
+		{toolFoundryGetGeneration, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "generation_id": "generation-1", "wait": true}, true},
+		{toolFoundryGetLoad, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1", "wait": true}, true},
+		{toolFoundryGetSync, map[string]any{"workspace_id": "workspace-1", "connector_id": "connector-1", "sync_id": "sync-1", "wait": true}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.tool, func(t *testing.T) {
+			s := jobsService(newJobsBackend())
+			s.Wait, s.JobWait = 20*time.Millisecond, 400*time.Millisecond
+			w := newWire(t, s, jobsIdentity(), map[string]any{})
+			started := time.Now()
+			result := w.tool(c.tool, c.args)
+			took := time.Since(started)
+			assert.NotEqual(t, "task", result["resultType"])
+			if !c.long {
+				assert.Less(t, took, 300*time.Millisecond, "a question waits Wait")
+				return
+			}
+			assert.GreaterOrEqual(t, took, 350*time.Millisecond, "a job waits JobWait")
+		})
+	}
+	t.Run("unset, a job waits Wait", func(t *testing.T) {
+		s := jobsService(newJobsBackend())
+		s.Wait = 20 * time.Millisecond
+		w := newWire(t, s, jobsIdentity(), map[string]any{})
+		started := time.Now()
+		w.tool(toolFoundryGetLoad, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1", "wait": true})
+		assert.Less(t, time.Since(started), 300*time.Millisecond)
+	})
+}
+
+// The get tools of a generation, load or sync say how long they wait, in their descriptions and
+// wait arguments: 25 s, hosted Helix's text, unless JobWait (or Wait) sets another bound.
+func TestJobToolsSayTheirWait(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		wait, jobWait time.Duration
+		says          string
+	}{
+		{"hosted", 0, 0, "25 s"},
+		{"a local MCP", 0, 50 * time.Second, "50 s"},
+		{"Wait alone", 40 * time.Second, 0, "40 s"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Service{FoundryURL: "https://foundry.example", Wait: c.wait, JobWait: c.jobWait}
+			listed, err := connect(t, s, everyTool()).ListTools(context.Background(), nil)
+			require.NoError(t, err)
+			said := map[string]bool{}
+			for _, tool := range listed.Tools {
+				if tool.Name != toolFoundryGetGeneration && tool.Name != toolFoundryGetLoad && tool.Name != toolFoundryGetSync {
+					continue
+				}
+				said[tool.Name] = true
+				assert.Contains(t, tool.Description, "With wait, waits up to "+c.says+" while it runs")
+				// A draft or a load runs for minutes: an agent starts it and checks once when asked,
+				// as the onboarding prompts say. A sync is followed until it ends.
+				if tool.Name == toolFoundryGetSync {
+					assert.Contains(t, tool.Description, "call again until it ends")
+				} else {
+					assert.NotContains(t, tool.Description, "call again until it ends")
+					assert.Contains(t, tool.Description, "gives its url and stops, and checks once, with wait, when asked")
+				}
+				raw, err := json.Marshal(tool.InputSchema)
+				require.NoError(t, err)
+				var schema struct {
+					Properties map[string]struct {
+						Description string `json:"description"`
+					} `json:"properties"`
+				}
+				require.NoError(t, json.Unmarshal(raw, &schema))
+				assert.True(t, strings.HasPrefix(schema.Properties["wait"].Description, "Wait up to "+c.says+" while it is "), schema.Properties["wait"].Description)
+				if tool.Name == toolFoundryGetSync {
+					assert.Contains(t, schema.Properties["wait"].Description, "call again until it ends")
+				} else {
+					assert.Contains(t, schema.Properties["wait"].Description, "check once when asked, and don't keep calling it until it ends")
+				}
+				assert.NotContains(t, tool.Description+string(raw), "local install")
+			}
+			assert.Len(t, said, 3, "the three job tools are listed")
+		})
+	}
 }

@@ -342,6 +342,11 @@ func (r *routeRecorder) DeleteFoundryLoad(_ context.Context, req *foundryv1.Dele
 	return &foundryv1.FoundryLoadResponse{}, nil
 }
 
+func (r *routeRecorder) CancelFoundryLoad(_ context.Context, req *foundryv1.CancelFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
+	r.hit("CancelFoundryLoad", req, req.GetId())
+	return &foundryv1.FoundryLoadResponse{}, nil
+}
+
 func (r *routeRecorder) GetFoundryLoad(_ context.Context, req *foundryv1.GetFoundryLoadRequest) (*foundryv1.FoundryLoadResponse, error) {
 	r.hit("GetFoundryLoad", req, req.GetId())
 	return &foundryv1.FoundryLoadResponse{}, nil
@@ -374,6 +379,11 @@ func (r *routeRecorder) ListFoundryQuestionEvents(_ context.Context, req *foundr
 
 func (r *routeRecorder) CancelFoundryQuestion(_ context.Context, req *foundryv1.CancelFoundryQuestionRequest) (*foundryv1.FoundryQuestionResponse, error) {
 	r.hit("CancelFoundryQuestion", req, req.GetId())
+	return &foundryv1.FoundryQuestionResponse{}, nil
+}
+
+func (r *routeRecorder) RateFoundryQuestion(_ context.Context, req *foundryv1.RateFoundryQuestionRequest) (*foundryv1.FoundryQuestionResponse, error) {
+	r.hit("RateFoundryQuestion", req, fmt.Sprintf("%s %d %s", req.GetId(), req.GetRating(), req.GetNote()))
 	return &foundryv1.FoundryQuestionResponse{}, nil
 }
 
@@ -579,6 +589,7 @@ func TestFoundryRoutes(t *testing.T) {
 		{http.MethodGet, o + "/ont-1/loads/l-1", "", "GetFoundryLoad ws-1 ont-1 l-1"},
 		{http.MethodPost, o + "/ont-1/loads/l-1:set-current", `{}`, "SetCurrentFoundryLoad ws-1 ont-1 l-1"},
 		{http.MethodDelete, o + "/ont-1/loads/l-1", "", "DeleteFoundryLoad ws-1 ont-1 l-1"},
+		{http.MethodPost, o + "/ont-1/loads/l-1:cancel", `{}`, "CancelFoundryLoad ws-1 ont-1 l-1"},
 		{http.MethodPost, o + "/ont-1/loads/l-1:read", `{"readsJson":"[]"}`, "ReadFoundryGraph ws-1 ont-1 l-1 []"},
 		{http.MethodPost, o + "/ont-1/questions", `{"loadId":"l-1","threadId":"t-1","question":"who?","clientToken":"c"}`,
 			"AskFoundryQuestion ws-1 ont-1 l-1/t-1/who?"},
@@ -586,6 +597,7 @@ func TestFoundryRoutes(t *testing.T) {
 		{http.MethodGet, o + "/ont-1/questions?threadId=t-1&pageToken=p", "", "ListFoundryQuestions ws-1 ont-1 t-1/p"},
 		{http.MethodGet, o + "/ont-1/questions/q-1/events?afterSeq=7", "", "ListFoundryQuestionEvents ws-1 ont-1 q-1/7"},
 		{http.MethodPost, o + "/ont-1/questions/q-1:cancel", `{}`, "CancelFoundryQuestion ws-1 ont-1 q-1"},
+		{http.MethodPost, o + "/ont-1/questions/q-1:rate", `{"rating":4,"note":"close"}`, "RateFoundryQuestion ws-1 ont-1 q-1 4 close"},
 		{http.MethodPost, o + "/ont-1/loads/l-1:stop-enrichment", `{}`, "StopFoundryLoadEnrichment ws-1 ont-1 l-1"},
 		{http.MethodGet, "/v1/workspaces/ws-1/foundry/automation-suggestions?ontologyId=ont-1", "", "ListFoundryAutomationSuggestions ws-1 ont-1"},
 		{http.MethodPost, w + "/company-research", `{"domain":"acme.com"}`, "ResearchFoundryCompany ws-1 - acme.com"},

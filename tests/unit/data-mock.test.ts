@@ -6,7 +6,11 @@ import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
 import { layout, type Listed } from "../../mock/routes/data-files";
-import { documentStreams, keyHint } from "../../mock/routes/data-sources";
+import {
+  documentStreams,
+  keyHint,
+  syncTables,
+} from "../../mock/routes/data-sources";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Data routes behave as the WFE's connector and sync RPCs
@@ -155,6 +159,13 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "powerbi:true",
       "hubspot:true",
+      "convex:true",
+      "shopify:true",
+      "klaviyo:true",
+      "meta_ads:true",
+      "google_ads:true",
+      "amazon_seller:true",
+      "sevdesk:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -188,6 +199,13 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "powerbi:true",
       "hubspot:true",
+      "convex:false",
+      "shopify:true",
+      "klaviyo:true",
+      "meta_ads:true",
+      "google_ads:true",
+      "amazon_seller:true",
+      "sevdesk:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1120,6 +1138,1078 @@ describe("testing and creating", () => {
     ).not.toContain(key);
   });
 
+  it("checks Klaviyo's key and settings, fills Placed Order and says which tables wait for what", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // Built here, so no scanner takes the fixture for a real key.
+    const key = (word = "") => "pk_" + word + "a".repeat(20) + "4f2a";
+    for (const apiKey of ["", "sk_" + "a".repeat(20), "pk_short", "pk_a b"])
+      expect(test({ klaviyo: { apiKey } }).message).toBe(
+        "enter a Klaviyo private API key (pk_…)",
+      );
+    const tomorrow = new Date(Date.now() + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    for (const historyStart of [
+      "2011-12-31",
+      "June 2022",
+      "2022-02-30",
+      tomorrow,
+    ])
+      expect(test({ klaviyo: { apiKey: key(), historyStart } })).toEqual({
+        status: 400,
+        message:
+          "the history start must be a date from 2012-01-01 to today, like 2022-06-01",
+      });
+    expect(
+      test({ klaviyo: { apiKey: key(), eventMetricIds: ["a b"] } }).message,
+    ).toBe('"a b" is not a Klaviyo metric id');
+    expect(
+      test({ klaviyo: { apiKey: key(), segmentIds: ["x/y"] } }).message,
+    ).toBe('"x/y" is not a Klaviyo segment id');
+    expect(
+      test({
+        klaviyo: {
+          apiKey: key(),
+          segmentIds: Array.from({ length: 101 }, (_, i) => `S${i}`),
+        },
+      }).message,
+    ).toBe("choose at most 100 segments");
+    expect(test({ klaviyo: { apiKey: key("bad") } })).toEqual({
+      status: 400,
+      message:
+        "Klaviyo rejected this private API key; check it and enter it again",
+    });
+    expect(
+      test({ klaviyo: { apiKey: key(), eventMetricIds: ["NOPE"] } }).message,
+    ).toBe("Klaviyo has no metric NOPE; choose metrics this account has");
+    expect(
+      test({ klaviyo: { apiKey: key(), segmentIds: ["NOPE"] } }).message,
+    ).toBe("Klaviyo has no segment NOPE; choose segments this account has");
+
+    const all = tested({
+      klaviyo: {
+        apiKey: ` ${key()}\n`,
+        historyStart: "2022-06-01",
+        segmentIds: ["Xv7PqL", " Hn2TzM", "Xv7PqL"],
+      },
+    });
+    expect(all.config).toEqual({
+      klaviyo: {
+        apiKey: "",
+        historyStart: "2022-06-01",
+        eventMetricIds: ["UZf8Rk"],
+        segmentIds: ["Hn2TzM", "Xv7PqL"],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: false,
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toMatchObject({
+      profiles: "id",
+      list_members: "list_id+profile_id",
+      campaign_message_stats: "campaign_message_id+send_channel",
+      flow_message_daily: "flow_message_id+send_channel+date",
+      metric_daily: "metric_id+date",
+    });
+    expect(links(all, "events")).toEqual([
+      "metric_id>metrics.id",
+      "profile_id>profiles.id",
+      "attributed_campaign_message_id>campaign_messages.id",
+      "attributed_flow_message_id>flow_messages.id",
+    ]);
+    expect(
+      tested({ klaviyo: { apiKey: key("noprofiles") } }).discovery.unavailable,
+    ).toEqual([
+      "profiles: the key lacks Read access to Profiles (profiles:read)",
+      "list_members: the key lacks Read access to Profiles (profiles:read)",
+      "segment_members: the key lacks Read access to Profiles (profiles:read)",
+    ]);
+    const unordered = tested({ klaviyo: { apiKey: key("noorders") } });
+    expect(unordered.discovery.unavailable).toEqual([
+      "segment_members: choose the segments whose members to read in the connection's settings",
+      "campaign_message_stats: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+      "flow_message_daily: this account has no Placed Order metric; choose a conversion metric in the connection's settings",
+      "events: this account has no Placed Order metric; choose the metrics whose events to read in the connection's settings",
+    ]);
+    expect(unordered.config.klaviyo.eventMetricIds).toEqual([]);
+
+    const back = new Date();
+    back.setUTCFullYear(back.getUTCFullYear() - 2);
+    const c = create({ klaviyo: { apiKey: key(), predictiveAnalytics: true } });
+    expect(c.secretHint).toBe("pk…4f2a");
+    expect(c.config).toEqual({
+      klaviyo: {
+        apiKey: "",
+        historyStart: back.toISOString().slice(0, 10),
+        eventMetricIds: ["UZf8Rk"],
+        segmentIds: [],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: true,
+      },
+    });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).not.toContain("segment_members");
+    expect(read.tables!.map((t) => t.name)).toContain("campaign_message_stats");
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key());
+  });
+
+  it("checks a sevdesk token, lists its bookkeeping, and says what a token can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // 32 hexadecimal characters, a trigger word among them.
+    const token = (word = "") => word + "0".repeat(28 - word.length) + "4f2a";
+    for (const apiKey of [
+      "",
+      token().slice(0, -1),
+      token() + "0",
+      "g" + token().slice(1),
+    ])
+      expect(test({ sevdesk: { apiKey } })).toEqual({
+        status: 400,
+        message:
+          "a sevdesk API token is 32 hexadecimal characters; copy it from Erweiterungen › API",
+      });
+    expect(test({ sevdesk: { apiKey: token("bad") } })).toEqual({
+      status: 400,
+      message:
+        "sevdesk rejected the API token; copy the current one from Erweiterungen › API",
+    });
+    expect(test({ sevdesk: { apiKey: token("fee") } })).toEqual({
+      status: 400,
+      message:
+        "sevdesk refused API access; the API needs the Buchhaltung Pro tariff or higher",
+    });
+
+    const all = tested({ sevdesk: { apiKey: ` ${token().toUpperCase()}\n` } });
+    expect(all.config).toEqual({ sevdesk: { apiKey: "" } });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toEqual([
+      "contacts",
+      "contact_addresses",
+      "communication_ways",
+      "accounting_contacts",
+      "invoices",
+      "invoice_positions",
+      "credit_notes",
+      "credit_note_positions",
+      "orders",
+      "order_positions",
+      "vouchers",
+      "voucher_positions",
+      "check_accounts",
+      "check_account_transactions",
+      "transaction_bookings",
+      "accounts",
+      "accounting_types",
+      "parts",
+      "tags",
+      "tag_relations",
+    ]);
+    expect(keys(all)).toMatchObject({
+      contacts: "id",
+      accounts: "account_datev_id",
+    });
+    expect(links(all, "voucher_positions")).toEqual([
+      "voucher_id>vouchers.id",
+      "account_datev_id>accounts.account_datev_id",
+      "accounting_type_id>accounting_types.id",
+    ]);
+    expect(links(all, "credit_notes")).toEqual([
+      "contact_id>contacts.id",
+      "ref_src_invoice_id>invoices.id",
+    ]);
+
+    // Bookkeeping system 1.0: no accounts, so no link to them.
+    const legacy = tested({ sevdesk: { apiKey: token("decade") } });
+    expect(legacy.discovery.unavailable).toEqual([
+      "accounts: sevdesk serves booking accounts this way only on bookkeeping system 2.0",
+    ]);
+    expect(legacy.discovery.warnings).toEqual([
+      "this account still uses sevdesk's bookkeeping system 1.0; booking accounts come from accounting types",
+    ]);
+    expect(links(legacy, "voucher_positions")).toEqual([
+      "voucher_id>vouchers.id",
+      "accounting_type_id>accounting_types.id",
+    ]);
+    expect(
+      tested({ sevdesk: { apiKey: token("face") } }).discovery.unavailable,
+    ).toEqual([
+      "check_accounts: the sevdesk user this token belongs to may not read check accounts; use an administrator's API token",
+      "check_account_transactions: the sevdesk user this token belongs to may not read check account transactions; use an administrator's API token",
+      "transaction_bookings: the sevdesk user this token belongs to may not read transaction bookings; use an administrator's API token",
+    ]);
+    expect(
+      tested({ sevdesk: { apiKey: token("dead") } }).discovery.unavailable,
+    ).toEqual([
+      "transaction_bookings: sevdesk no longer serves /CheckAccountTransactionLog, which is not part of its published API",
+      "accounting_types: sevdesk no longer serves /AccountingType, which is not part of its published API",
+    ]);
+
+    const key = token();
+    const c = create({ sevdesk: { apiKey: key } });
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({ sevdesk: { apiKey: "" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "invoices")).toMatchObject({
+      rowCount: "1840",
+      primaryKey: ["id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key);
+  });
+
+  it("checks a Convex deployment and deploy key, lists its tables, and follows a change page with a truncate and a delete", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A production deploy key (built here, never written whole).
+    const key = (word = "") =>
+      ["prod:happy-otter-123", `eyJ${word}0b2tlbiI6ImFiYyJ94f2a`].join("|");
+    const url = "https://happy-otter-123.convex.cloud";
+    const example =
+      "enter the deployment's URL, such as https://happy-otter-123.convex.cloud";
+    for (const [deploymentUrl, message] of [
+      ["", example],
+      [`${url}/api`, example],
+      [`${url}?x=1`, example],
+      [`https://ada:pw@happy-otter-123.convex.cloud`, example],
+      [
+        "http://happy-otter-123.convex.cloud",
+        "Helix sends the deploy key over HTTPS only: enter the deployment's https:// URL",
+      ],
+      [
+        "https://happy-otter-123.convex.site",
+        "enter the deployment's URL, which ends in .convex.cloud (on its Settings page), not its HTTP actions URL (.convex.site)",
+      ],
+      [
+        "https://sad-cat-9.convex.cloud",
+        "this deploy key is for deployment happy-otter-123, not sad-cat-9; make one in sad-cat-9's settings",
+      ],
+    ])
+      expect(test({ convex: { deploymentUrl, apiKey: key() } })).toEqual({
+        status: 400,
+        message,
+      });
+    for (const apiKey of ["", "prod:x|has space", "k".repeat(4097)])
+      expect(test({ convex: { deploymentUrl: url, apiKey } })).toEqual({
+        status: 400,
+        message:
+          "enter a deploy key with the deployment:data:view permission, from the Deploy keys of the deployment's Settings",
+      });
+    expect(
+      test({
+        convex: { deploymentUrl: "https://127.0.0.1:3210", apiKey: key() },
+      }),
+    ).toEqual({
+      status: 400,
+      message:
+        "https://127.0.0.1:3210 is not on the public internet; Helix can only reach public deployments",
+    });
+    expect(
+      test({ convex: { deploymentUrl: url, apiKey: key("bad") } }).message,
+    ).toMatch(/^Convex rejected the deploy key \(.*\); make a new one/);
+    expect(
+      test({ convex: { deploymentUrl: url, apiKey: key("free") } }).message,
+    ).toContain("on its Pro plan only");
+    expect(
+      test({ convex: { deploymentUrl: url, apiKey: key("noread") } }).message,
+    ).toContain("make one with the deployment:data:view permission");
+
+    // A bare host is https; a self-hosted deployment's key names no deployment.
+    const all = tested({
+      convex: {
+        deploymentUrl: " Happy-Otter-123.convex.cloud ",
+        apiKey: ` ${key()}\n`,
+        tables: ["users", " messages", "users", "gone"],
+      },
+    });
+    expect(all.config).toEqual({
+      convex: {
+        deploymentUrl: url,
+        apiKey: "",
+        tables: ["users", "messages", "gone"],
+      },
+    });
+    expect(keys(all)).toEqual({
+      channels: "_id",
+      messages: "_id",
+      users: "_id",
+    });
+    expect(links(all, "messages")).toEqual([
+      "author>users._id",
+      "channel>channels._id",
+    ]);
+    expect(all.discovery.unavailable).toEqual([
+      "rateLimiter/rateLimits: a table of the rateLimiter component; Helix reads the app's own tables",
+      "gone: the deployment has no table gone; choose the tables again",
+    ]);
+    expect(
+      tested({
+        convex: {
+          deploymentUrl: "https://convex.example.com:8443",
+          apiKey: "convex-self-hosted|0123abcd",
+        },
+      }).config,
+    ).toEqual({
+      convex: {
+        deploymentUrl: "https://convex.example.com:8443",
+        apiKey: "",
+        tables: [],
+      },
+    });
+
+    // Free has no Convex.
+    expect(
+      call("POST", `${base(GLOBEX)}/connectors`, {
+        name: "Convex",
+        config: { convex: { deploymentUrl: url, apiKey: key() } },
+      }).body,
+    ).toMatchObject({
+      code: 9,
+      message: "Convex connectors need Foundry Pro",
+      details: [{ reason: "FOUNDRY_PRO_REQUIRED" }],
+    });
+
+    const c = create({
+      convex: {
+        deploymentUrl: url,
+        apiKey: key(),
+        tables: ["users", "messages"],
+      },
+    });
+    expect(c.secretHint).toBe("prod:happy-otter-123|…4f2a");
+    expect(c.config).toEqual({
+      convex: { deploymentUrl: url, apiKey: "", tables: ["users", "messages"] },
+    });
+    const rows = () =>
+      Object.fromEntries(
+        ok<{ connector: Connector }>(
+          call("GET", `${base()}/connectors/${c.id}`),
+        ).connector.tables!.map((t) => [t.name, t.rowCount]),
+      );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    expect(rows()).toEqual({ messages: "9830", users: "412" });
+    // The next sync's change page truncates messages and deletes a user.
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    expect(rows()).toEqual({ messages: "9612", users: "411" });
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key());
+  });
+
+  it("checks a Shopify store and its app, lists its tables, and says which scopes and approvals the app lacks", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A Client secret and an access token (built here, never written whole).
+    const secret = (word = "", prefix = "shpss") =>
+      [prefix, word + "x".repeat(28 - word.length) + "4f2a"].join("_");
+    const token = (word = "") => secret(word, "shp" + "at");
+    const app = (word = "", shop = "acme") => ({
+      shopify: { shop, clientId: "abc123", apiKey: secret(word) },
+    });
+    const domain =
+      "enter the store's myshopify.com domain, such as acme.myshopify.com (Settings › Domains), not a custom domain";
+    for (const shop of [
+      "",
+      "shop.acme.com",
+      "http://acme.myshopify.com",
+      "https://acme.myshopify.com:443",
+      "https://ada@acme.myshopify.com",
+      "admin.shopify.com/apps",
+      "-acme",
+    ])
+      expect(test(app("", shop))).toEqual({ status: 400, message: domain });
+    for (const [config, message] of [
+      [
+        { shop: "acme", clientId: "abc 123", apiKey: secret() },
+        "the Client ID has a space in it: copy it again from the app's Settings in the Dev Dashboard",
+      ],
+      [
+        { shop: "acme", clientId: "abc123", apiKey: " " },
+        "enter the app's Client secret",
+      ],
+      [
+        { shop: "acme" },
+        "enter the app's Client ID and secret, or a custom app's Admin API access token",
+      ],
+      [
+        { shop: "acme", apiKey: "shpss_x y" },
+        "the key has a space in it: copy it again",
+      ],
+      [
+        { shop: "acme", clientId: "abc123", apiKey: token() },
+        "this is an Admin API access token: leave Client ID empty, or enter the app's Client secret",
+      ],
+      [
+        { shop: "acme", apiKey: secret() },
+        "this is an app's Client secret: also enter the app's Client ID",
+      ],
+    ] as const)
+      expect(test({ shopify: config })).toEqual({ status: 400, message });
+    expect(test(app("bad"))).toEqual({
+      status: 400,
+      message:
+        "Shopify refused the Client ID or secret: copy both from the app's Settings in the Dev Dashboard",
+    });
+    expect(test({ shopify: { shop: "acme", apiKey: token("bad") } })).toEqual({
+      status: 400,
+      message:
+        "Shopify rejected the Admin API access token: it was revoked or the app was uninstalled",
+    });
+    expect(test(app("", "missing")).message).toBe(
+      "there is no Shopify store at missing.myshopify.com: check its myshopify.com domain",
+    );
+    expect(test(app("notinstalled")).message).toBe(
+      "install the app on acme.myshopify.com from the Dev Dashboard, then test again",
+    );
+    expect(test(app("nothing")).message).toContain(
+      "none of the access scopes Helix reads with",
+    );
+    expect(test(app("nobulk")).message).toContain(
+      "Settings › Access requests and click Enable bulk queries",
+    );
+
+    // A store's admin URL is its domain; the test sends no secret back.
+    const all = tested({
+      shopify: {
+        shop: " https://admin.shopify.com/store/Acme/orders ",
+        clientId: " abc123 ",
+        apiKey: ` ${secret()}\n`,
+      },
+    });
+    expect(all.config).toEqual({
+      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+    });
+    expect(all.discovery.unavailable ?? []).toEqual([]);
+    expect(all.discovery.warnings ?? []).toEqual([]);
+    expect(Object.keys(keys(all))).toEqual([
+      "shop",
+      "orders",
+      "order_lines",
+      "shipping_lines",
+      "order_transactions",
+      "refunds",
+      "fulfillments",
+      "refund_lines",
+      "returns",
+      "return_lines",
+      "customers",
+      "products",
+      "product_variants",
+      "inventory_items",
+      "inventory_levels",
+      "locations",
+      "discounts",
+      "payouts",
+      "balance_transactions",
+      "disputes",
+    ]);
+    expect(new Set(Object.values(keys(all)))).toEqual(new Set(["id"]));
+    expect(links(all, "order_lines")).toEqual([
+      "order_id>orders.id",
+      "product_id>products.id",
+      "variant_id>product_variants.id",
+    ]);
+    expect(links(all, "balance_transactions")).toEqual([
+      "order_id>orders.id",
+      "payout_id>payouts.id",
+      "order_transaction_id>order_transactions.id",
+    ]);
+    // A custom app's token needs no Client ID.
+    expect(
+      tested({ shopify: { shop: "acme.myshopify.com", apiKey: token() } })
+        .config,
+    ).toEqual({
+      shopify: { shop: "acme.myshopify.com", clientId: "", apiKey: "" },
+    });
+
+    const lacking = (word: string) =>
+      (tested(app(word)).discovery.unavailable as string[]).map(
+        (line) => line.split(": ")[0],
+      );
+    // Without read_all_orders the order tables are read, and the test warns
+    // that Shopify gives only 60 days of them.
+    expect(lacking("noall")).toEqual([]);
+    expect(tested(app("noall")).discovery.warnings).toEqual([
+      expect.stringContaining("only the orders of the last 60 days"),
+    ]);
+    expect(tested(app("noall-hidden")).discovery.warnings).toHaveLength(2);
+    expect(tested(app("noall-noprotected")).discovery.warnings ?? []).toEqual(
+      [],
+    );
+    expect(lacking("noscope")).toEqual([
+      "returns",
+      "return_lines",
+      "inventory_items",
+      "inventory_levels",
+      "payouts",
+      "balance_transactions",
+    ]);
+    expect(tested(app("noscope")).discovery.unavailable).toContain(
+      "payouts: the app lacks the read_shopify_payments_payouts scope: add it to the app's version in the Dev Dashboard, release it, and approve it on the store",
+    );
+    expect(lacking("noprotected")).toEqual([
+      "orders",
+      "order_lines",
+      "shipping_lines",
+      "order_transactions",
+      "refunds",
+      "fulfillments",
+      "refund_lines",
+      "returns",
+      "return_lines",
+      "customers",
+    ]);
+    expect(tested(app("nopayments")).discovery.unavailable).toEqual([
+      "payouts: the store doesn't use Shopify Payments",
+      "balance_transactions: the store doesn't use Shopify Payments",
+      "disputes: the store doesn't use Shopify Payments",
+    ]);
+    // A table it can't read takes the links to it away.
+    expect(links(tested(app("noprotected")), "balance_transactions")).toEqual([
+      "payout_id>payouts.id",
+    ]);
+
+    // Names it withholds are a warning, worded by the kind of app.
+    expect(tested(app("hidden")).discovery.warnings[0]).toContain(
+      "until it is approved for them",
+    );
+    expect(
+      tested({ shopify: { shop: "acme", apiKey: token("hidden") } }).discovery
+        .warnings[0],
+    ).toContain("a custom app made in the Shopify admin");
+    expect(tested(app("hidden-noprotected")).discovery.warnings ?? []).toEqual(
+      [],
+    );
+
+    // Every plan has Shopify.
+    const c = create(app(), "Shopify", GLOBEX);
+    expect(c.secretHint).toBe("shpss…4f2a");
+    expect(c.config).toEqual({
+      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+    });
+    syncOf(c.id, GLOBEX);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "orders")).toMatchObject({
+      rowCount: "1240",
+      primaryKey: ["id"],
+    });
+    expect(
+      JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
+    ).not.toContain(secret());
+  });
+
+  it("checks a Meta Ads token, its ad accounts and history start, and syncs every table on Free", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // A token of the right shape (built here, never written whole).
+    const token = (word = "") =>
+      "metaTest" + word + "0".repeat(28 - word.length) + "4f2a";
+    for (const apiKey of ["", "short", token().replace("0", "-")])
+      expect(test({ metaAds: { apiKey } })).toEqual({
+        status: 400,
+        message: "enter a Meta system user access token",
+      });
+    expect(
+      test({ metaAds: { apiKey: token(), adAccountIds: ["acme"] } }),
+    ).toEqual({
+      status: 400,
+      message:
+        'an ad account id is act_ and its digits, or the digits alone: "acme" is neither',
+    });
+    for (const [historyStart, message] of [
+      ["2022-6-1", "the history start is a date, YYYY-MM-DD"],
+      ["2022-02-30", "the history start is a date, YYYY-MM-DD"],
+      ["2009-12-31", "the history start is a day from 2010-01-01 to today"],
+      ["2026-10-19", "the history start is a day from 2010-01-01 to today"],
+    ])
+      expect(test({ metaAds: { apiKey: token(), historyStart } })).toEqual({
+        status: 400,
+        message,
+      });
+    expect(test({ metaAds: { apiKey: token("bad") } }).message).toBe(
+      "Meta rejected this access token (expired, revoked, or its system user was removed); generate a new one and enter it again",
+    );
+    expect(test({ metaAds: { apiKey: token("noperm") } }).message).toBe(
+      "this access token lacks the ads_read permission; generate a new system user token with ads_read",
+    );
+    expect(test({ metaAds: { apiKey: token("noaccount") } }).message).toBe(
+      "the system user is assigned no ad account; assign one in Business settings › Accounts › Ad accounts",
+    );
+    expect(
+      test({ metaAds: { apiKey: token(), adAccountIds: ["act_999"] } }).message,
+    ).toBe(
+      "the system user can't read ad account act_999; assign it the account with View performance or Full control in Business settings › Accounts › Ad accounts",
+    );
+
+    // Two years back by default, inside what Meta serves: no warning.
+    const fresh = tested({
+      metaAds: { apiKey: ` ${token()}\n`, adAccountIds: [] },
+    });
+    expect(fresh.config).toEqual({
+      metaAds: { apiKey: "", adAccountIds: [], historyStart: "2024-10-18" },
+    });
+    expect(fresh.discovery.warnings).toEqual([]);
+    expect(keys(fresh)).toEqual({
+      ad_accounts: "account_id",
+      campaigns: "campaign_id",
+      ad_sets: "ad_set_id",
+      ads: "ad_id",
+      ad_creatives: "creative_id",
+      ad_insights_daily: "ad_id+date",
+      ad_insights_age_gender_daily: "ad_id+date+age+gender",
+      ad_insights_country_daily: "ad_id+date+country",
+      ad_insights_placement_daily:
+        "ad_id+date+publisher_platform+platform_position",
+      ad_actions_daily: "ad_id+date+action_type",
+    });
+    expect(links(fresh, "ads")).toEqual([
+      "ad_set_id>ad_sets.ad_set_id",
+      "campaign_id>campaigns.campaign_id",
+      "creative_id>ad_creatives.creative_id",
+      "account_id>ad_accounts.account_id",
+    ]);
+    expect(links(fresh, "ad_insights_country_daily")).toEqual([
+      "ad_id>ads.ad_id",
+      "ad_set_id>ad_sets.ad_set_id",
+      "campaign_id>campaigns.campaign_id",
+      "account_id>ad_accounts.account_id",
+    ]);
+    // An older start warns of what Meta serves (37 months, to the first
+    // whole month), and a development tier app of its rate limit.
+    const old = tested({
+      metaAds: {
+        apiKey: token("devtier"),
+        adAccountIds: ["2345678901", " act_1234567890", "1234567890"],
+        historyStart: "2022-06-01",
+      },
+    });
+    expect(old.config).toEqual({
+      metaAds: {
+        apiKey: "",
+        adAccountIds: ["1234567890", "2345678901"],
+        historyStart: "2022-06-01",
+      },
+    });
+    expect(old.discovery.warnings).toEqual([
+      "Meta serves insights only from 2023-10-01 on, so Foundry never reads the days before it; each day Foundry reads stays once Meta no longer serves it",
+      "this app has Meta's development access tier, whose low rate limit makes large accounts sync slowly; ask for standard access in the app's Marketing API settings",
+    ]);
+
+    // On every plan: Globex, on Free, syncs it too.
+    const key = token();
+    const c = create(
+      {
+        metaAds: {
+          apiKey: key,
+          adAccountIds: ["act_1234567890"],
+          historyStart: "2023-01-01",
+        },
+      },
+      "Meta Ads",
+      GLOBEX,
+    );
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({
+      metaAds: {
+        apiKey: "",
+        adAccountIds: ["1234567890"],
+        historyStart: "2023-01-01",
+      },
+    });
+    syncOf(c.id, GLOBEX);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name).sort()).toEqual(
+      Object.keys(keys(fresh)).sort(),
+    );
+    expect(
+      read.tables!.find((t) => t.name === "ad_insights_daily"),
+    ).toMatchObject({ rowCount: "18420", primaryKey: ["ad_id", "date"] });
+    expect(
+      read
+        .tables!.find((t) => t.name === "ad_actions_daily")!
+        .columns!.map((col) => col.name)
+        .slice(-4),
+    ).toEqual([
+      "value_1d_click",
+      "value_7d_click",
+      "value_28d_click",
+      "value_1d_view",
+    ]);
+    expect(
+      JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
+    ).not.toContain(key);
+  });
+
+  it("checks a Google Ads credential, settles its accounts as google_ads.go does, and syncs its tables", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // An OAuth client's grant, built here, never a real one.
+    const user = (word = "") =>
+      JSON.stringify({
+        type: "authorized_user",
+        client_id: "48210-mock.apps.googleusercontent.com",
+        client_secret: "mock-client-" + word,
+        refresh_token: "mock-refresh-" + word,
+      });
+    const ads = (extra: object = {}) => ({
+      googleAds: { credentialsJson: user(), ...extra },
+    });
+    for (const credentialsJson of [
+      "",
+      "not json",
+      '{"type":"authorized_user","client_id":"x"}',
+    ])
+      expect(test({ googleAds: { credentialsJson } })).toEqual({
+        status: 400,
+        message:
+          "paste a service account's JSON key, or the OAuth client ID, client secret and refresh token (authorized-user JSON)",
+      });
+    expect(test(ads({ customerIds: ["123-456-789"] })).message).toBe(
+      'a Google Ads customer ID is 10 digits, such as 123-456-7890: "123-456-789" is not one',
+    );
+    expect(test(ads({ loginCustomerId: "mcc" })).message).toBe(
+      'a Google Ads customer ID is 10 digits, such as 123-456-7890: "mcc" is not one',
+    );
+    expect(
+      test(
+        ads({
+          customerIds: Array.from({ length: 51 }, (_, i) =>
+            String(1000000000 + i),
+          ),
+        }),
+      ).message,
+    ).toBe("choose at most 50 Google Ads accounts");
+    for (const historyStart of ["14/12/2024", "2025-02-30"])
+      expect(test(ads({ historyStart })).message).toBe(
+        "enter the first day of history as YYYY-MM-DD",
+      );
+    for (const historyStart of ["1999-12-31", "2999-01-01"])
+      expect(test(ads({ historyStart })).message).toBe(
+        "the first day of history must be between 2000-01-01 and today",
+      );
+
+    // The credential, by the header's words.
+    const rejected = call("POST", `${base()}/connectors:test`, {
+      config: ads({ credentialsJson: user("bad") }),
+    });
+    expect(refusal(rejected).message).toMatch(
+      /^Google rejected the refresh token: it was revoked, went unused for six months/,
+    );
+    expect(
+      test(ads({ credentialsJson: googleKey({ client_email: "bad@x.iam" }) }))
+        .message,
+    ).toBe(
+      "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+    );
+    expect(test(ads({ credentialsJson: user("apioff") })).message).toBe(
+      "enable the Google Ads API in the Google Cloud project of this credential (APIs & Services › Library › Google Ads API)",
+    );
+    expect(test(ads({ credentialsJson: user("testaccess") })).message).toBe(
+      "the Google Cloud project of this credential has Test access to the Google Ads API only; apply for Explorer access on its Google Ads API page in Cloud Console",
+    );
+    expect(test(ads({ credentialsJson: user("noaccounts") })).message).toBe(
+      "this Google account or service account is a user of no Google Ads account; add it under Admin › Access and security in Google Ads",
+    );
+
+    // The accounts: chosen ones checked, none chosen settled and stored.
+    expect(test(ads({ loginCustomerId: "777-777-7777" })).message).toBe(
+      "777-777-7777 is not an account this credential is a user of; use the manager account it was added to",
+    );
+    expect(test(ads({ customerIds: ["1111111111"] })).message).toBe(
+      "111-111-1111 is a manager account: set it as the login customer ID and choose the client accounts under it",
+    );
+    expect(test(ads({ customerIds: ["9999999999"] })).message).toBe(
+      "the credential can't read Google Ads account 999-999-9999; set the manager account (login customer ID) it reaches 999-999-9999 through, or add the credential to the account",
+    );
+    expect(
+      test(ads({ loginCustomerId: "1111111111", customerIds: ["2222222222"] }))
+        .message,
+    ).toBe(
+      "the credential can't reach Google Ads account 222-222-2222 through manager account 111-111-1111; check the account IDs and the login customer ID",
+    );
+    expect(
+      test(ads({ loginCustomerId: "1111111111", customerIds: ["5555555555"] }))
+        .message,
+    ).toBe(
+      "Google Ads account 555-555-5555 is cancelled or not set up; remove it from the accounts",
+    );
+    const twoYears = new Date();
+    twoYears.setUTCFullYear(twoYears.getUTCFullYear() - 2);
+    const direct = tested(ads());
+    expect(direct.config).toEqual({
+      googleAds: {
+        credentialsJson: "",
+        customerIds: ["2222222222"],
+        historyStart: twoYears.toISOString().slice(0, 10),
+      },
+    });
+    expect(direct.discovery.warnings ?? []).toEqual([]);
+    const managed = tested(
+      ads({ loginCustomerId: "111-111-1111", historyStart: "2000-01-01" }),
+    );
+    expect(managed.config.googleAds).toMatchObject({
+      loginCustomerId: "1111111111",
+      customerIds: ["3333333333", "4444444444"],
+    });
+    expect(managed.discovery.warnings).toEqual([
+      expect.stringMatching(
+        /^Google Ads keeps daily data for 37 months: days before \d{4}-\d{2}-\d{2} can't be read, and are kept only from earlier syncs$/,
+      ),
+    ]);
+    expect(
+      tested(ads({ credentialsJson: user("sandbox") })).discovery.warnings,
+    ).toEqual([
+      "Google Ads test accounts serve no ads, so their reports have no metrics",
+    ]);
+    expect(keys(direct)).toMatchObject({
+      customers: "customer_id",
+      ads: "ad_group_id+ad_id",
+      campaign_daily: "campaign_id+date",
+      search_terms_daily:
+        "ad_group_id+keyword_criterion_id+search_term+match_type+date",
+      pmax_search_terms_daily: "campaign_id+search_term+date",
+    });
+    expect(links(direct, "conversions_daily")).toEqual([
+      "customer_id>customers.customer_id",
+      "campaign_id>campaigns.campaign_id",
+      "conversion_action_id>conversion_actions.conversion_action_id",
+    ]);
+
+    // On Free too; the credential never comes back.
+    const secret = user("free-plan");
+    const c = create(ads({ credentialsJson: secret }), "Ads", GLOBEX);
+    expect(c.secretHint).toBe("OAuth client …8210");
+    expect(c.config).toEqual({
+      googleAds: {
+        credentialsJson: "",
+        customerIds: ["2222222222"],
+        historyStart: twoYears.toISOString().slice(0, 10),
+      },
+    });
+    expect(
+      create(ads({ credentialsJson: googleKey() }), "Ads key").secretHint,
+    ).toBe("foundry@acme-data.iam.gserviceaccount.com…9f3a");
+    syncOf(c.id, GLOBEX);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base(GLOBEX)}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name).sort()).toEqual([
+      "ad_group_daily",
+      "ad_groups",
+      "ads",
+      "campaign_daily",
+      "campaigns",
+      "conversion_actions",
+      "conversions_daily",
+      "customers",
+      "keywords",
+      "pmax_search_terms_daily",
+      "search_terms_daily",
+    ]);
+    expect(
+      JSON.stringify(call("GET", `${base(GLOBEX)}/connectors`).body),
+    ).not.toContain("free-plan");
+  });
+
+  it("checks an Amazon seller's app, says which roles it lacks, warns of a long first read, and keeps the secret pair only together", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // Built here, so no fixture is a whole credential.
+    const clientId = "amzn1.application-oa2-client." + "0123abcd",
+      secret = (word = "") => "amzn1.oa2-cs.v1." + word + "s3cr3t",
+      token = (word = "") => "Atzr|" + word + "IwEBIrefresh9f2a";
+    const seller = (extra: Record<string, unknown> = {}) => ({
+      amazonSeller: {
+        region: "eu",
+        clientId,
+        clientSecret: secret(),
+        refreshToken: token(),
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [
+        { region: "us" },
+        "choose the region you sell in: na (North America and Brazil), eu (Europe, Middle East, India and Africa) or fe (Far East)",
+      ],
+      [
+        { clientId: "amzn1.sp.solution.abc" },
+        "that is the app's ID; copy the LWA client identifier under View LWA credentials (amzn1.application-oa2-client.…)",
+      ],
+      [
+        { clientId: "" },
+        "enter the app's LWA client identifier (amzn1.application-oa2-client.…)",
+      ],
+      [
+        { marketplaceIds: ["ATVPDKIKX0DER"] },
+        '"ATVPDKIKX0DER" is not a marketplace of the eu region',
+      ],
+      [
+        { historyStart: "01/06/2022" },
+        "enter the history start as a date, YYYY-MM-DD",
+      ],
+      [
+        { historyStart: "2026-10-19" },
+        "the history start can't be in the future",
+      ],
+      [
+        { historyStart: "2014-12-31" },
+        "the history start can't be before 2015-01-01",
+      ],
+      [
+        { clientSecret: "", refreshToken: "" },
+        "enter the app's client secret and the refresh token",
+      ],
+      [
+        { refreshToken: "" },
+        "enter the client secret and the refresh token together: a change to either needs both",
+      ],
+      [
+        { clientSecret: "sk_live_x" },
+        "enter the app's LWA client secret (amzn1.oa2-cs.v1.…), under View LWA credentials",
+      ],
+      [
+        { refreshToken: "Atza|x" },
+        "enter the refresh token Seller Central shows when you authorize the app (Atzr|…)",
+      ],
+    ] as const)
+      expect(test(seller(extra))).toEqual({ status: 400, message });
+    expect(test(seller({ refreshToken: token("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Amazon rejected the refresh token; authorize the app again in Seller Central › Apps and Services › Develop Apps and enter the new token with the client secret",
+    });
+    expect(test(seller({ clientSecret: secret("expired") })).message).toBe(
+      "Amazon rejected the app's client id or secret. Amazon requires a new client secret every 180 days: rotate it under View LWA credentials and enter it here with the refresh token",
+    );
+    expect(test(seller({ marketplaceIds: ["A1805IZSGTT6HS"] })).message).toBe(
+      "the seller doesn't sell in marketplace A1805IZSGTT6HS (NL); choose another",
+    );
+
+    // Every marketplace of five: two years of reports outlast an attempt.
+    const all = tested(seller({ region: " EU " }));
+    expect(all.config).toEqual({
+      amazonSeller: {
+        region: "eu",
+        marketplaceIds: [],
+        clientId,
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "2024-10-18",
+      },
+    });
+    expect(keys(all)).toMatchObject({
+      order_items: "amazon_order_id+sku+line",
+      transactions: "transaction_id+line",
+      sales_traffic_asin_daily: "marketplace_id+date+asin",
+    });
+    expect(links(all, "transactions")).toEqual([
+      "financial_event_group_id>financial_event_groups.financial_event_group_id",
+    ]);
+    expect(all.discovery.warnings).toEqual([
+      "a full read asks Amazon for about 108 reports, which takes about 1.7 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
+    ]);
+    const lacking = tested(
+      seller({
+        refreshToken: token("nofinance"),
+        marketplaceIds: ["A1PA6795UKMFR9"],
+        historyStart: "2022-06-01",
+      }),
+    );
+    expect(lacking.discovery.unavailable).toEqual([
+      "transactions: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+      "financial_event_groups: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+      "settlement_lines: the app lacks the Finance and Accounting role: add it to the app in Seller Central, authorize the app again and enter the new refresh token",
+    ]);
+    expect(lacking.discovery.warnings).toEqual([
+      "Amazon serves sales and traffic for the last 2 years and settlement reports for the last 90 days, whatever the history start; orders older than 2 years come from Amazon's archived-orders report",
+      "a full read asks Amazon for about 137 reports, which takes about 2.2 hours at Amazon's pace of one a minute: longer than one 2-hour sync attempt, so it may never finish. Choose a later history start, or on a local install raise foundry.sync.timeout",
+    ]);
+
+    const c = create(seller({ marketplaceIds: ["A1PA6795UKMFR9"] }));
+    expect(c.secretHint).toBe("Atzr|…9f2a");
+    const patch = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { name: c.name, config });
+    // Both blank keep the pair; one alone is refused; another app's or
+    // region's settings take the pair again.
+    expect(
+      ok<{ connector: Connector }>(
+        patch(
+          seller({
+            marketplaceIds: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+            clientSecret: "",
+            refreshToken: "",
+          }),
+        ),
+      ).connector.config,
+    ).toMatchObject({
+      amazonSeller: {
+        marketplaceIds: ["A13V1IB3VIYZZH", "A1PA6795UKMFR9"],
+        clientSecret: "",
+      },
+    });
+    expect(refusal(patch(seller({ refreshToken: "" }))).message).toBe(
+      "enter the client secret and the refresh token together: a change to either needs both",
+    );
+    expect(
+      refusal(
+        patch(
+          seller({
+            region: "na",
+            clientSecret: "",
+            refreshToken: "",
+          }),
+        ),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toContain("sales_traffic_daily");
+    const listed = JSON.stringify(call("GET", `${base()}/connectors`).body);
+    expect(listed).not.toContain(secret());
+    expect(listed).not.toContain(token());
+  });
+
   it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {
     const test = (config: unknown) =>
       refusal(call("POST", `${base()}/connectors:test`, { config }));
@@ -1636,6 +2726,61 @@ describe("testing and creating", () => {
       status: 400,
       message:
         "Google has no user nobody@example.com, or the service account may not act as them; check the email",
+    });
+    // Drive folders, as google.go takes them: never empty, Drive ids only,
+    // at most 50; a folder the user can't read fails the test, saying which.
+    const folders = (folderIds: string[] | undefined) =>
+      test({
+        google: {
+          serviceAccountKey: googleKey(),
+          subject,
+          driveFolders: folderIds ? { folderIds } : {},
+        },
+      }).message;
+    for (const ids of [undefined, [], [" "]])
+      expect(folders(ids)).toBe(
+        ids?.length
+          ? 'a Drive folder is named by its id, the part of its link after /folders/: "" is not one'
+          : "choose at least one Drive folder, or leave the folders out to read every file the user can open",
+      );
+    expect(folders(["https://drive.google.com/drive/folders/1AbC"])).toBe(
+      'a Drive folder is named by its id, the part of its link after /folders/: "https://drive.google.com/drive/folders/1AbC" is not one',
+    );
+    expect(folders(Array.from({ length: 51 }, (_, i) => `f${i}`))).toBe(
+      "choose at most 50 Drive folders",
+    );
+    expect(folders(["1AbC", "1deniedXyz"])).toBe(
+      "this service account cannot read Drive folder 1deniedXyz as ada@example.com; check its id and that it is shared with them",
+    );
+    // A sync reads on without it: a folder gone since the test fails
+    // neither Drive's other folders nor Calendar and the Directory.
+    const synced = syncTables({
+      kind: "google",
+      settings: {
+        google: {
+          serviceAccountKey: "",
+          subject,
+          driveFolders: { folderIds: ["1AbC", "1deniedXyz"] },
+        },
+      },
+      secret: googleKey(),
+      workspaceId: "ws_acme",
+    });
+    expect("error" in synced ? synced.error : "").toBe("");
+    // Trimmed, each once, and given back.
+    const scoped = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: {
+          google: {
+            serviceAccountKey: googleKey(),
+            subject,
+            driveFolders: { folderIds: [" 1AbC ", "0ADrv", "1AbC"] },
+          },
+        },
+      }),
+    );
+    expect(scoped.config.google.driveFolders).toEqual({
+      folderIds: ["1AbC", "0ADrv"],
     });
   });
 
@@ -3547,6 +4692,66 @@ describe("syncs", () => {
       type: "uuid",
       nullable: true,
     });
+  });
+
+  // A publisher's last step (the backend's SyncConnectorRequest.follow_up):
+  // the one sync that reads the source no earlier than the request.
+  it("answers a follow-up request with the sync that reads after it, never ALREADY_EXISTS", () => {
+    const c = create(pg({ tables: ["orders"] }));
+    const followUp = () =>
+      ok<{ sync: ConnectorSync }>(
+        call("POST", `${base()}/connectors/${c.id}:sync`, {
+          full: true,
+          followUp: true,
+        }),
+      ).sync;
+    const get = (id: string) =>
+      ok<{ sync: ConnectorSync }>(
+        call("GET", `${base()}/connector-syncs/${id}`),
+      ).sync;
+    // None live: a new sync, which answers again while it has never started.
+    const first = followUp();
+    expect(first.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+    expect(followUp().id).toBe(first.id);
+    // Once it reads, one follow-up, which every later request shares, while
+    // a plain request is still refused.
+    vi.advanceTimersByTime(1000);
+    expect(get(first.id).status).toBe("CONNECTOR_SYNC_STATUS_RUNNING");
+    const next = followUp();
+    expect(next.id).not.toBe(first.id);
+    expect(followUp().id).toBe(next.id);
+    expect(
+      refusal(call("POST", `${base()}/connectors/${c.id}:sync`, {})).status,
+    ).toBe(409);
+    // It waits for the live sync, past its own clock, and its clock starts
+    // where that sync ended.
+    vi.advanceTimersByTime(1400);
+    const ended = get(first.id);
+    expect(ended.status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    expect(get(next.id)).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_QUEUED",
+      startedAt: null,
+    });
+    // Queued and never started, it is the sync a request now is answered.
+    expect(followUp().id).toBe(next.id);
+    vi.advanceTimersByTime(600);
+    expect(get(next.id)).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_RUNNING",
+      startedAt: new Date(Date.parse(ended.finishedAt!) + 600).toISOString(),
+    });
+    // Reading, it gets a follow-up of its own.
+    const third = followUp();
+    expect([first.id, next.id]).not.toContain(third.id);
+    vi.advanceTimersByTime(1800);
+    expect(get(next.id).status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    expect(get(third.id).status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
+    vi.advanceTimersByTime(2400);
+    expect(get(third.id).status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    expect(
+      ok<{ syncs: ConnectorSync[] }>(
+        call("GET", `${base()}/connectors/${c.id}/syncs`),
+      ).syncs.map((s) => s.id),
+    ).toEqual([third.id, next.id, first.id]);
   });
 
   it("gives API tables the column names found in their rows", () => {

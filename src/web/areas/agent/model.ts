@@ -22,6 +22,9 @@ import type {
   AgentStopReason,
   AgentHelperRuntime,
   AgentRuntime,
+  AgentSlackSearchSummary,
+  DefinitionItem,
+  FoundryAgentEffort,
   FoundryAgentHost,
   FoundryAgentRuntime,
   FoundryAgentTurn,
@@ -31,6 +34,7 @@ import type {
 } from "../../../shared/wfe";
 import { AGENT_REFUSALS } from "../../../shared/wfe";
 import { isRecord } from "../../../shared/json";
+import { isSlackPermalink } from "../../../shared/slack-permalink";
 import { ApiError } from "../../api";
 import { connectorLabel } from "../../kit/SourceLogo";
 import { formatDate, plural } from "../../kit/util";
@@ -40,10 +44,20 @@ import { dashboardPaths } from "../dashboards/paths";
 import { dataPaths } from "../data/paths";
 import { reviewCopy } from "../documents/model";
 import { aType, notInDataText } from "../reviews/choices";
+import { BLOCKING } from "../reviews/queue";
 import { entityId } from "../explore/model";
 import { LOAD_LIMITS } from "../ontology/model";
 import { ontologyPaths } from "../ontology/paths";
+import {
+  DEFINITION_KINDS,
+  itemsInWords,
+} from "../ontology/version-changes-model";
 import { workspacePaths } from "../workspace/paths";
+import {
+  EFFORTS,
+  type DefaultEffort,
+  type FounderChoices,
+} from "../workspace/ai-api";
 
 export type { AgentOperation };
 
@@ -51,7 +65,7 @@ export type { AgentOperation };
 // what an action's card offers, what page the person is on, and which links
 // in the model's text open the app. Everything the WFE sends is parsed
 // without trust: the model's text and a tool's output are shown as plain
-// text, and only in-app paths become links.
+// text, and only in-app paths and Slack message permalinks become links.
 
 /** The thread the dock shows, per workspace. */
 export const threadKey = (workspaceId: string) =>
@@ -235,7 +249,11 @@ export function messageQueue(
         : [],
     ),
     ...unseen.map(
-      (s): QueuedMessage => ({ kind: "sending", key: s.token, text: s.text }),
+      (s): QueuedMessage => ({
+        kind: "sending",
+        key: s.token,
+        text: s.text,
+      }),
     ),
   ];
 }
@@ -310,10 +328,14 @@ function urlContext(pathname: string, search: string): AgentPageContext | null {
 
 // ---------------------------------------------------------------- text
 
-/** A run of the model's text: plain, or an in-app link. */
+/**
+ * A run of the model's text: plain, an in-app link, or a Slack message's
+ * permalink (isSlackPermalink), which opens Slack.
+ */
 export type TextPart =
   | { kind: "text"; text: string }
-  | { kind: "link"; text: string; to: string };
+  | { kind: "link"; text: string; to: string }
+  | { kind: "slack"; text: string; href: string };
 
 // The pages a link may open, as their routes are, each id one segment
 // (SEG); nothing else is ever a link. /ontology/new and /ontology/sample,
@@ -330,7 +352,7 @@ const LINKABLE = new RegExp(
       // a backend before the rename, still name them so (inAppPath renames).
       `/(?:agents|workflows|automations)(?:/${SEG}(?:/runs/${SEG})?)?`,
       `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
-      "/settings(?:/(?:ai|members|access|billing|enrichment))?",
+      "/settings(?:/(?:ai|audit|members|access|billing|enrichment))?",
     ].join("|") +
     ")$",
 );
@@ -370,9 +392,10 @@ export function inAppPath(url: URL): string | undefined {
 /**
  * The model's text with the links that open this app made links: an
  * address on `origin`, or a path, to a page inAppPath allows, with only
- * what it keeps of the query. Any other address stays text, never a link,
- * so text can't send the person elsewhere (or leak what it read through an
- * address).
+ * what it keeps of the query; and a Slack message's permalink, exactly as
+ * the backend writes one (Founder cites what it searched in Slack). Any
+ * other address stays text, never a link, so text can't send the person
+ * elsewhere (or leak what it read through an address).
  *
  * @example
  * textParts("See /ontology/ont_1/loads/l_2.", "https://foundry.example");
@@ -389,11 +412,16 @@ export function textParts(text: string, origin: string): TextPart[] {
     const raw = m[0].replace(TRAILING, ""),
       start = m.index,
       url = URL.parse(raw, origin),
-      to = url && url.origin === origin ? inAppPath(url) : undefined;
-    if (!to) continue;
+      to = url && url.origin === origin ? inAppPath(url) : undefined,
+      slack = isSlackPermalink(raw);
+    if (!to && !slack) continue;
     if (start > from)
       parts.push({ kind: "text", text: text.slice(from, start) });
-    parts.push({ kind: "link", text: raw, to });
+    parts.push(
+      to
+        ? { kind: "link", text: raw, to }
+        : { kind: "slack", text: raw, href: raw },
+    );
     from = start + raw.length;
   }
   if (from < text.length) parts.push({ kind: "text", text: text.slice(from) });
@@ -601,6 +629,10 @@ export const NOT_RUN_TEXT: Record<AgentNotRunReason, string> = {
   length: "The reply reached its length limit while writing it.",
   input: "The model wrote its input in a form Foundry can’t read.",
   asked: "It came after the turn’s questions, which end the turn.",
+  searches:
+    "One message searches Slack at most 5 times, and this was past them.",
+  searched:
+    "It came after a Slack search, and nothing may keep what Slack returned, so Founder prepares nothing and asks the Analyst nothing in that message.",
 };
 const NOT_RUN = Object.keys(NOT_RUN_TEXT) as AgentNotRunReason[];
 
@@ -681,6 +713,9 @@ export type TurnStream = {
   complete: boolean;
   // Events that didn't parse.
   unreadable: number;
+  // The model its started event says it runs on: its pick's, else the
+  // setting's ask model, or a helper's CLI.
+  model?: string;
 };
 export const EMPTY_STREAM: TurnStream = {
   lastSeq: 0,
@@ -739,10 +774,15 @@ export function reduceTurnEvents(
         blocks: [...s.blocks, block],
       });
       switch (ev.type) {
-        case "started":
+        case "started": {
+          const on = ev.model ? { ...at, model: ev.model } : at;
           return ev.attempt > 1
-            ? add({ kind: "retry", attempt: ev.attempt })
-            : at;
+            ? {
+                ...on,
+                blocks: [...s.blocks, { kind: "retry", attempt: ev.attempt }],
+              }
+            : on;
+        }
         case "text":
           return ev.text.trim() ? add({ kind: "text", text: ev.text }) : at;
         case "tool_call":
@@ -886,6 +926,8 @@ export const STARTS_WORK: ReadonlySet<string> = new Set([
 
 /** The tool Founder asks its person with: shown as its questions, not a step. */
 export const ASK_PERSON = "helix_foundry_ask_person";
+/** Founder's live search of the person's Slack (backend agent.toolSlackSearch). */
+export const SLACK_SEARCH = "helix_foundry_slack_search";
 
 /**
  * A tool's step as the dock says it: while it runs, and once it ran. A tool
@@ -982,6 +1024,7 @@ export const TOOL_LABELS: Record<
     "Read a use case run",
   ],
   [ASK_PERSON]: ["Asking you", "Asked you"],
+  [SLACK_SEARCH]: ["Searching Slack", "Searched Slack"],
 };
 
 /** A tool's words while it runs and once it ran; its name for another. */
@@ -1048,9 +1091,75 @@ function stepDetail(step: AgentStep): string | undefined {
       return isRecord(i.tile) && typeof i.tile.title === "string"
         ? said(i.tile.title)
         : undefined;
+    case SLACK_SEARCH: {
+      const found =
+        step.result?.kind === "returned"
+          ? slackSearchSummary(step.result.output)
+          : undefined;
+      return found
+        ? slackSearchFound(found)
+        : typeof i.query === "string"
+          ? said(i.query)
+          : undefined;
+    }
     default:
       return undefined;
   }
+}
+
+/**
+ * A Slack search's output as the event keeps it (backend
+ * agent.SlackSearchSummary: how many it found, the channels by name, the
+ * permalinks), read without trust: a count that isn't a whole number
+ * reads as none, channels keep their non-empty names once each, and
+ * permalinks only those isSlackPermalink allows. Undefined for anything
+ * that isn't one.
+ *
+ * @example
+ * slackSearchSummary({ found: 2, channels: ["sales", ""], permalinks: ["https://acme.slack.com/archives/C0SALES01/p1", "https://evil.example/x"] });
+ * // { found: 2, channels: ["sales"], permalinks: ["https://acme.slack.com/archives/C0SALES01/p1"] }
+ * slackSearchSummary({ messages: [] }); // undefined
+ */
+export function slackSearchSummary(
+  output: unknown,
+): Required<AgentSlackSearchSummary> | undefined {
+  if (!isRecord(output) || !Number.isSafeInteger(output.found))
+    return undefined;
+  const strings = (v: unknown) =>
+    Array.isArray(v)
+      ? [
+          ...new Set(
+            v.flatMap((x) =>
+              typeof x === "string" && x.trim() ? [x.trim()] : [],
+            ),
+          ),
+        ]
+      : [];
+  return {
+    found: Math.max(0, output.found as number),
+    channels: strings(output.channels),
+    permalinks: strings(output.permalinks).filter(isSlackPermalink),
+  };
+}
+
+/**
+ * What a Slack search found, in a line: how many messages and the
+ * channels they are in (direct messages are none of them), the first
+ * three named.
+ *
+ * @example
+ * slackSearchFound({ found: 3, channels: ["sales", "#deals"], permalinks: [] }); // "3 messages in #sales, #deals"
+ * slackSearchFound({ found: 0, channels: [], permalinks: [] }); // "no messages"
+ */
+export function slackSearchFound(s: Required<AgentSlackSearchSummary>): string {
+  if (!s.found) return "no messages";
+  const names = s.channels.map((c) => (c.startsWith("#") ? c : `#${c}`));
+  return (
+    plural(s.found, "message") +
+    (names.length
+      ? ` in ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`
+      : "")
+  );
 }
 
 /**
@@ -1241,6 +1350,12 @@ function connectorRef(x: unknown): AgentConnectorRef | undefined {
         ...opt("sample", x.sample === true ? (true as const) : undefined),
       }
     : r;
+}
+function definitionItem(x: unknown): DefinitionItem | undefined {
+  if (!isRecord(x)) return undefined;
+  const kind = DEFINITION_KINDS.find((k) => k.kind === x.kind)?.kind,
+    name = str(x.name);
+  return kind && name ? { kind, name } : undefined;
 }
 function versionRef(x: unknown): AgentVersionRef | undefined {
   if (!isRecord(x)) return undefined;
@@ -1480,14 +1595,32 @@ const DISPLAYS: {
   set_current_version: (d) => {
     const ontology = ref(d.ontology),
       version = versionRef(d.version),
-      current = d.current === undefined ? null : versionRef(d.current);
-    if (!ontology || !version || current === undefined) return undefined;
-    return { ontology, version, ...opt("current", current ?? undefined) };
+      current = d.current === undefined ? null : versionRef(d.current),
+      removes = d.removes === undefined ? [] : list(d.removes, definitionItem);
+    if (!ontology || !version || current === undefined || !removes)
+      return undefined;
+    return {
+      ontology,
+      version,
+      ...opt("current", current ?? undefined),
+      ...opt("removes", removes.length ? removes : undefined),
+    };
   },
   create_load: (d) => {
     const ontology = ref(d.ontology),
       version = versionRef(d.version);
-    return ontology && version ? { ontology, version } : undefined;
+    return ontology && version
+      ? {
+          ontology,
+          version,
+          ...opt("staged", d.staged === true ? (true as const) : undefined),
+        }
+      : undefined;
+  },
+  delete_load: (d) => {
+    const ontology = ref(d.ontology),
+      load = loadRef(d.load);
+    return ontology && load ? { ontology, load } : undefined;
   },
   set_current_load: (d) => {
     const ontology = ref(d.ontology),
@@ -1719,6 +1852,9 @@ export type CardView = {
 const nameOf = (r: AgentRef) => r.name || r.id;
 const quoted = (r: AgentRef) => (r.name ? `“${r.name}”` : r.id);
 const vN = (v: AgentVersionRef) => (v.number ? `v${v.number}` : "a version");
+// How many items a set_current_version card names of what the version
+// drops; the rest it counts, as Slack's card (removedOnCard) does.
+const REMOVED_ON_CARD = 12;
 const listOf = (rs: AgentRef[]) => rs.map(nameOf).join(", ");
 // As the payload names them (generate_ontology's event_sources mode).
 const MODES: Record<string, string> = {
@@ -1788,6 +1924,21 @@ export function statementText(
  * normalized name (its quote is the sentence it was read in).
  */
 const reviewName = (r: AgentReview) => r.norm_name || r.quote || "this name";
+
+/**
+ * What linking a review's name to an entity does, by whether the load still
+ * asks about the name (`BLOCKING`): a link reaches every document that asks
+ * about it, never its own alone. The Slack card says the same
+ * (`backend/slack/cards.go` `linkDoes`).
+ *
+ * @example
+ * linkDoes("unresolved"); // "Links this name to it here and in other documents…"
+ * linkDoes("legal_form"); // "This load keeps its link; the choice applies from the next load…"
+ */
+export const linkDoes = (reason: string) =>
+  BLOCKING.has(reason)
+    ? "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads."
+    : "This load keeps its link; the choice applies from the next load, in other documents too where nothing else links the name.";
 
 /**
  * An entity a review names by its stored identity, as the card shows it: by
@@ -1906,26 +2057,48 @@ const VIEWS: {
     run: "Generate",
     target: nameOf(d.ontology),
   }),
-  set_current_version: (d) => ({
-    title: `Make ${vN(d.version)} current for ${quoted(d.ontology)}`,
+  set_current_version: (d) => {
+    const n = d.removes?.length ?? 0;
+    return {
+      title: `Make ${vN(d.version)} current for ${quoted(d.ontology)}`,
+      facts: [
+        { label: "Ontology", value: nameOf(d.ontology) },
+        { label: "Version", value: vN(d.version) },
+        { label: "Current now", value: d.current ? vN(d.current) : "None yet" },
+      ],
+      does: "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped.",
+      // What it lacks of the current version, as Slack's card words it.
+      ...opt(
+        "caution",
+        n
+          ? `It lacks ${n === 1 ? "1 thing" : `${n} things`} ${d.current ? vN(d.current) : "the current version"} defines, and new loads stop writing ${n === 1 ? "it" : "them"}: ${itemsInWords(d.removes ?? [], REMOVED_ON_CARD)}.`
+          : undefined,
+      ),
+      run: "Make current",
+      target: nameOf(d.ontology),
+    };
+  },
+  create_load: (d) => ({
+    title: `${d.staged ? "Stage" : "Load"} ${vN(d.version)} of ${quoted(d.ontology)}`,
     facts: [
       { label: "Ontology", value: nameOf(d.ontology) },
       { label: "Version", value: vN(d.version) },
-      { label: "Current now", value: d.current ? vN(d.current) : "None yet" },
     ],
-    does: "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped.",
-    run: "Make current",
+    does: d.staged
+      ? "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The current load keeps serving until this one is made current."
+      : "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
+    cost: LOAD_CAPS,
+    run: d.staged ? "Stage" : "Load",
     target: nameOf(d.ontology),
   }),
-  create_load: (d) => ({
-    title: `Load ${vN(d.version)} of ${quoted(d.ontology)}`,
+  delete_load: (d) => ({
+    title: `Delete ${d.load.version.number ? `the v${d.load.version.number} load` : "a load"} of ${quoted(d.ontology)}`,
     facts: [
       { label: "Ontology", value: nameOf(d.ontology) },
-      { label: "Version", value: vN(d.version) },
+      { label: "Load", value: loadText(d.load) },
     ],
-    does: "Writes this version’s tables and documents into the ontology’s database, beside its other loads. The newest load that finishes ready becomes current.",
-    cost: LOAD_CAPS,
-    run: "Load",
+    does: "Removes what this load wrote from the ontology’s database. The current load is not touched.",
+    run: "Delete",
     target: nameOf(d.ontology),
   }),
   set_current_load: (d) => ({
@@ -2044,7 +2217,7 @@ const VIEWS: {
     > = {
       link: {
         title: `Link “${name}” to ${linked?.text}`,
-        does: "The name is this entity in every load from the next one.",
+        does: linkDoes(r.reason),
         run: "Link",
       },
       not_in_data: {
@@ -2462,6 +2635,8 @@ export function resultLink(
     case "create_load":
     case "set_current_load":
       return on(o && made && ontologyPaths.load(o, made), "Open the load");
+    case "delete_load":
+      return on(o && ontologyPaths.loads(o), "Open the loads");
     case "add_sample_data":
       return on(o && ontologyPaths.ontology(o), "Open the ontology");
     case "sync_connector":
@@ -2588,10 +2763,44 @@ const helperRuntimeOf = (x: unknown): AgentHelperRuntime | undefined =>
   x === "claude_code" || x === "codex" ? x : undefined;
 
 /**
+ * A subscription chosen in Settings › AI models before any helper running it
+ * was online: saved on that helper's first hello, with whether the owner
+ * confirmed what Codex runs with. Kept per workspace in this browser's
+ * localStorage under `pendingSwitchKey`, so leaving or reloading the page
+ * keeps it until it is saved or cancelled.
+ */
+export type PendingSwitch = { to: AgentHelperRuntime; confirmCodex: boolean };
+
+export const pendingSwitchKey = (workspace: string) =>
+  `foundry.agent.switch.v1:${workspace}`;
+
+/**
+ * A kept switch, read without trust: anything but a helper's runtime is none.
+ *
+ * @example
+ * parsePendingSwitch('{"to":"codex","confirmCodex":true}'); // { to: "codex", confirmCodex: true }
+ * parsePendingSwitch('{"to":"api"}'); // undefined
+ * parsePendingSwitch("not json"); // undefined
+ */
+export function parsePendingSwitch(
+  raw: string | null,
+): PendingSwitch | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw ?? "");
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  const to = helperRuntimeOf(value.to);
+  return to && { to, confirmCodex: value.confirmCodex === true };
+}
+
+/**
  * The helper's package, as the backend's agent.PairCommand pins it: the
  * command that runs it, and the one that keeps it running at every login.
  */
-export const HELPER_PACKAGE = "@helixdb/foundry-agent-host@0.1.0";
+export const HELPER_PACKAGE = "@helixdb/foundry-agent-host@0.1.1";
 export const HELPER_COMMANDS = {
   run: `npx -y ${HELPER_PACKAGE} run`,
   install: `npx -y ${HELPER_PACKAGE} install`,
@@ -2745,14 +2954,19 @@ export type ThreadRuntime = {
 /**
  * Where a thread runs, and whether it can be sent to now: api always; a
  * helper's while a helper that runs it is online (the WFE refuses it
- * otherwise, FOUNDRY_AGENT_HOST_OFFLINE). `setting` is the workspace's,
- * read on a local install only; unknown (undefined) when it can't be read.
+ * otherwise, FOUNDRY_AGENT_HOST_OFFLINE). A thread started on a helper
+ * that isn't online goes on on the workspace's AI model once the
+ * workspace's own runtime is that again: the WFE moves it there as it
+ * sends. `setting` is the workspace's, read on a local install only;
+ * unknown (undefined) when it can't be read.
  *
  * @example
- * threadRuntime("claude_code", { runtime: "api", online: [] });
+ * threadRuntime("claude_code", { runtime: "claude_code", online: [] });
  * // { runtime: "claude_code", state: "unpaired" }
- * threadRuntime("claude_code", { runtime: "api", online: [], hosts: [{ id: "h", runtimes: ["claude_code"] }] });
+ * threadRuntime("claude_code", { runtime: "codex", online: [], hosts: [{ id: "h", runtimes: ["claude_code"] }] });
  * // { runtime: "claude_code", state: "stopped" }
+ * threadRuntime("claude_code", { runtime: "api", online: [] });
+ * // { runtime: "api", state: "ready" }: the workspace runs on its AI model again
  * threadRuntime(undefined, { runtime: "claude_code", online: ["claude_code"] });
  * // { runtime: "claude_code", state: "ready" }
  * threadRuntime(undefined, undefined); // { runtime: "api", state: "ready" }
@@ -2765,6 +2979,8 @@ export function threadRuntime(
   // Unread: not known to be offline, so the dock doesn't say it is.
   if (runtime === "api" || !setting || (setting.online || []).includes(runtime))
     return { runtime, state: "ready" };
+  if ((setting.runtime ?? "api") === "api")
+    return { runtime: "api", state: "ready" };
   const hosts = setting.hosts || [];
   // A helper running whose Codex is too old (updating it is what's
   // wanted), or didn't start and said no version (Foundry runs neither).
@@ -2794,6 +3010,113 @@ export function threadRuntime(
       : "unpaired",
   };
 }
+
+// ---------------------------------------------------------------- picks
+
+/**
+ * A Founder message's pick, as SendAgentMessageRequest sends it: a model
+ * its thread's runtime offers and an effort that model takes, each missing
+ * for none (the default model; the model's default effort).
+ */
+export type FounderPick = { model?: string; effort?: FoundryAgentEffort };
+
+/**
+ * pick as choices offer it now, as the backend checks it, so what is sent
+ * is never refused for being stale: a model they don't list drops the pick
+ * (the default runs), an effort its model doesn't take is dropped, and the
+ * default model, or the default effort where it is a level (low on the
+ * OpenAI wires, which the backend sends as Low's knob in no pick's 8,192
+ * room, not Low's 16,384), is no pick: the picker's "Low · Default" there
+ * is the default.
+ *
+ * @example
+ * const choices = { default: "a", models: [
+ *   { id: "a", label: "a", efforts: ["FOUNDRY_AGENT_EFFORT_HIGH"], defaultEffort: "off" },
+ *   { id: "b", label: "b", efforts: [], defaultEffort: "off" },
+ * ] } satisfies FounderChoices;
+ * offeredPick(choices, { model: "a", effort: "FOUNDRY_AGENT_EFFORT_HIGH" }); // { effort: "FOUNDRY_AGENT_EFFORT_HIGH" }
+ * offeredPick(choices, { model: "b", effort: "FOUNDRY_AGENT_EFFORT_HIGH" }); // { model: "b" }
+ * offeredPick(choices, { model: "gone" }); // {}
+ */
+export function offeredPick(
+  choices: FounderChoices,
+  pick?: FounderPick,
+): FounderPick {
+  const model = choices.models.find(
+    (m) => m.id === (pick?.model || choices.default),
+  );
+  if (!model) return {};
+  const effort =
+    pick?.effort &&
+    model.efforts.includes(pick.effort) &&
+    !(
+      model.defaultEffort === "low" &&
+      pick.effort === "FOUNDRY_AGENT_EFFORT_LOW"
+    )
+      ? pick.effort
+      : undefined;
+  return {
+    ...(model.id !== choices.default && { model: model.id }),
+    ...(effort && { effort }),
+  };
+}
+
+/**
+ * What a turn picked, as it echoes it: the thread's newest turn's is the
+ * composer's next.
+ *
+ * @example
+ * turnPick({ model: "gpt-6-astra", effort: "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" }); // { model: "gpt-6-astra" }
+ * turnPick(undefined); // {}
+ */
+export function turnPick(
+  turn?: Pick<FoundryAgentTurn, "model" | "effort">,
+): FounderPick {
+  return {
+    ...(turn?.model && { model: turn.model }),
+    ...(turn?.effort &&
+      turn.effort !== "FOUNDRY_AGENT_EFFORT_UNSPECIFIED" && {
+        effort: turn.effort,
+      }),
+  };
+}
+
+/** Where the last pick sent in a workspace is kept, for its new threads. */
+export const pickKey = (ws: string) => `foundry.founder.pick.v1:${ws}`;
+
+/**
+ * A kept pick as stored (pickKey), read without trust: anything but a
+ * model's id and an effort the contract names is no pick.
+ *
+ * @example
+ * parsePick('{"model":"gpt-6-astra","effort":"FOUNDRY_AGENT_EFFORT_HIGH"}'); // { model: "gpt-6-astra", effort: "FOUNDRY_AGENT_EFFORT_HIGH" }
+ * parsePick('{"effort":"max"}'); // {}
+ * parsePick("not json"); // {}
+ */
+export function parsePick(raw: string): FounderPick {
+  const x = parse(raw);
+  if (!isRecord(x)) return {};
+  const effort = EFFORTS.find((e) => e === x.effort);
+  return {
+    ...(typeof x.model === "string" && x.model && { model: x.model }),
+    ...(effort && { effort }),
+  };
+}
+
+/** An effort as the picker says it. */
+export const EFFORT_NAMES: Record<FoundryAgentEffort, string> = {
+  FOUNDRY_AGENT_EFFORT_UNSPECIFIED: "Default",
+  FOUNDRY_AGENT_EFFORT_LOW: "Low",
+  FOUNDRY_AGENT_EFFORT_MEDIUM: "Medium",
+  FOUNDRY_AGENT_EFFORT_HIGH: "High",
+};
+
+/** What no effort picked runs at, as the picker says it. */
+export const DEFAULT_EFFORT_NAMES: Record<DefaultEffort, string> = {
+  off: "Off",
+  low: "Low",
+  default: "Default",
+};
 
 // ---------------------------------------------------------------- refusals
 

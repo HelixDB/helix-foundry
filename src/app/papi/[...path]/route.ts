@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { authConfig, localConfig } from "@/server/config";
+import { authConfig, localConfig, teamConfig } from "@/server/config";
 import { csrfCookieName, expireCookie } from "@/server/cookies";
 import { handleLocalPapiRequest } from "@/server/local";
 import { errorResponse, handlePapiRequest } from "@/server/papi-handler";
@@ -9,7 +9,8 @@ import {
   type ResolvedSession,
 } from "@/server/session";
 import { withSessionHeaders } from "@/server/session-headers";
-import { LOCAL } from "@/shared/deployment";
+import { handleTeamPapiRequest } from "@/server/team";
+import { LOCAL, TEAM } from "@/shared/deployment";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,6 +28,12 @@ async function route(request: NextRequest, context: Context) {
           fetch,
         )
       : errorResponse(503, "MISCONFIGURED", "Local mode is not configured.");
+  }
+  if (TEAM) {
+    const team = teamConfig();
+    return team
+      ? handleTeamPapiRequest(request, (await context.params).path, team, fetch)
+      : errorResponse(503, "MISCONFIGURED", "This install is not configured.");
   }
   const config = authConfig();
   if (!config)

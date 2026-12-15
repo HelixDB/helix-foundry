@@ -24,6 +24,7 @@ import {
   loadActions,
   loadBadge,
   loadOptionLabel,
+  stagedLoad,
   loadVersion,
   versionLayout,
   withLoad,
@@ -702,6 +703,28 @@ describe("versioned loads", () => {
     expect(chooseLoad([], undefined, "gone")).toEqual({ kind: "none" });
   });
 
+  it("finds the staged load still waiting, never one made current or gone", () => {
+    expect(stagedLoad(undefined)).toBeUndefined();
+    expect(
+      stagedLoad([
+        load({ id: "a", current: true }),
+        load({ id: "b", origin: "staged", status: "failed" }),
+        load({ id: "c", origin: "staged", status: "deleting" }),
+      ]),
+    ).toBeUndefined();
+    for (const status of ["writing", "ready", "partial"] as const)
+      expect(
+        stagedLoad([
+          load({ id: "a", current: true }),
+          load({ id: "s", origin: "staged", status }),
+        ])?.id,
+      ).toBe("s");
+    // Made current, it is the person's load.
+    expect(
+      stagedLoad([load({ id: "s", origin: "user", current: true })]),
+    ).toBeUndefined();
+  });
+
   it("labels a load in a picker and says what may be done to it", () => {
     expect(loadOptionLabel(load({ current: true }))).toBe("Current · v3");
     expect(loadVersion({ version: "foundry-v12" })).toBe("v12");
@@ -731,39 +754,100 @@ describe("versioned loads", () => {
       ),
     ).toBe("v3 · writing, 2 of 5 documents");
     expect(loadOptionLabel(load({ status: "deleting" }))).toBe("v3 · deleting");
+    expect(
+      loadOptionLabel(
+        load({
+          origin: "staged",
+          status: "ready",
+          createdAt: "2026-10-18T12:00:00Z",
+        }),
+      ),
+    ).toMatch(/^v3 · staged · .+$/);
+    // A failed or discarded staged load isn't staged any more.
+    expect(
+      loadOptionLabel(load({ origin: "staged", status: "failed" })),
+    ).not.toMatch(/staged/);
+    expect(
+      loadOptionLabel(load({ origin: "staged", status: "deleting" })),
+    ).toBe("v3 · deleting");
     expect(isPickable(load({}))).toBe(true);
     expect(isPickable(load({ status: "deleting" }))).toBe(false);
     expect(loadActions(load({ current: true }))).toEqual({
       setCurrent: false,
       remove: false,
       retryDelete: false,
+      cancel: false,
     });
     expect(loadActions(load({}))).toEqual({
       setCurrent: true,
       remove: true,
       retryDelete: false,
+      cancel: false,
     });
     expect(loadActions(load({ status: "failed" }))).toEqual({
       setCurrent: false,
       remove: true,
       retryDelete: false,
+      cancel: false,
     });
-    expect(loadActions(load({ status: "writing" }))).toEqual({
+    // Only a load its load job is writing is cancelled, never the current one.
+    const writing = [{ id: "j", kind: "load", status: "running" }] as const;
+    expect(
+      loadActions(load({ status: "writing", jobs: [...writing] })),
+    ).toEqual({
       setCurrent: false,
       remove: false,
       retryDelete: false,
+      cancel: true,
     });
+    expect(
+      loadActions(
+        load({
+          status: "writing",
+          jobs: [{ id: "j", kind: "load", status: "queued" }],
+        }),
+      ).cancel,
+    ).toBe(true);
+    expect(loadActions(load({ status: "writing" })).cancel).toBe(false);
+    expect(
+      loadActions(
+        load({
+          status: "writing",
+          jobs: [{ id: "j", kind: "load", status: "failed" }],
+        }),
+      ).cancel,
+    ).toBe(false);
+    expect(
+      loadActions(
+        load({
+          status: "writing",
+          jobs: [{ id: "x", kind: "extract", status: "running" }],
+        }),
+      ).cancel,
+    ).toBe(false);
+    expect(
+      loadActions(
+        load({ status: "writing", current: true, jobs: [...writing] }),
+      ).cancel,
+    ).toBe(false);
+    expect(loadActions(load({ status: "deleting" })).cancel).toBe(false);
     expect(loadActions(load({ status: "delete_failed" }))).toEqual({
       setCurrent: false,
       remove: false,
       retryDelete: true,
+      cancel: false,
     });
     // A load whose extract is running is neither made current nor deleted.
     expect(
       loadActions(
         load({ jobs: [{ id: "x", kind: "extract", status: "running" }] }),
       ),
-    ).toEqual({ setCurrent: false, remove: false, retryDelete: false });
+    ).toEqual({
+      setCurrent: false,
+      remove: false,
+      retryDelete: false,
+      cancel: false,
+    });
     expect(loadBadge(load({ status: "partial" }))).toEqual({
       status: "stale",
       label: "Partial",

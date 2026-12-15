@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +20,13 @@ import (
 // file without root.
 func own() secretsLayout {
 	return secretsLayout{owner: ids{uid: os.Getuid(), gid: os.Getgid()}, readers: map[string]int{}}
+}
+
+func requirePOSIX(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("init-secrets sets POSIX ownership and file modes")
+	}
 }
 
 func noEnv(string) string { return "" }
@@ -47,6 +55,7 @@ func modeOf(t *testing.T, path string) fs.FileMode {
 // A new install gets four random secrets, in the forms their readers take,
 // readable only by their owner, and its directory can't be listed by others.
 func TestInitSecretsGenerates(t *testing.T) {
+	requirePOSIX(t)
 	dir := filepath.Join(t.TempDir(), "secrets")
 	var log bytes.Buffer
 	if err := initSecrets(dir, own(), noEnv, logged(&log)); err != nil {
@@ -85,6 +94,7 @@ func TestInitSecretsGenerates(t *testing.T) {
 // Running again, as every start does, keeps every secret as it was, and
 // never logs one.
 func TestInitSecretsKeeps(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	if err := initSecrets(dir, own(), noEnv, logged(&bytes.Buffer{})); err != nil {
 		t.Fatal(err)
@@ -121,6 +131,7 @@ func TestInitSecretsKeeps(t *testing.T) {
 // written, not new ones, so MySQL's password and the key that sealed its
 // credentials still match.
 func TestInitSecretsAdoptsVariables(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	env := map[string]string{
 		"FOUNDRY_LOCAL_TOKEN":    "token-0123456789abcdef0123456789abcdef",
@@ -144,6 +155,7 @@ func TestInitSecretsAdoptsVariables(t *testing.T) {
 
 // A file some other service reads is its group's too.
 func TestInitSecretsReaders(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	layout := own()
 	layout.readers[secretSiteToken] = os.Getgid()
@@ -171,6 +183,7 @@ func TestInitSecretsReaders(t *testing.T) {
 // An empty file is refused, never filled: it may be the key that sealed
 // the install's credentials.
 func TestInitSecretsRefusesAnEmptyFile(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, secretConnectorKey), []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -203,6 +216,7 @@ func TestInitSecretsCannotWrite(t *testing.T) {
 }
 
 func TestRunInitSecretsFlags(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	if err := runInitSecrets([]string{"--dir", dir, "--owner", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
 		"--reader", "mysql-password=" + strconv.Itoa(os.Getgid())}, noEnv, logged(&bytes.Buffer{})); err != nil {
@@ -229,11 +243,22 @@ func TestRunInitSecretsFlags(t *testing.T) {
 	}
 }
 
+func makeWritable(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		_ = os.Chmod(filepath.Join(dir, entry.Name()), 0o600)
+	}
+}
+
 // writeSecrets is a secrets directory as init-secrets writes it, with
 // known values.
 func writeSecrets(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	t.Cleanup(func() { makeWritable(dir) })
 	for file, v := range map[string]string{
 		secretSiteToken: siteToken + "\n", secretS3: "s3-from-file", secretMySQLPassword: "pw-from-file",
 		secretConnectorKey: base64.StdEncoding.EncodeToString(make([]byte, 32)),
@@ -245,11 +270,13 @@ func writeSecrets(t *testing.T) string {
 	return dir
 }
 
-// The compose file passes only the secrets directory and a DSN without a
-// password: every secret comes from the directory, the password into the
-// DSN.
+// The compose file passes the secrets directory, the store without its
+// secret key and a DSN without a password: every secret comes from the
+// directory, the password into the DSN.
 func TestSecretsDir(t *testing.T) {
 	t.Setenv("HELIX_DB_DSN", "helix@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true")
+	t.Setenv("HELIX_LOCAL__S3__ENDPOINT", "http://localhost:8333")
+	t.Setenv("HELIX_LOCAL__S3__ACCESS_KEY_ID", "foundry")
 	t.Setenv("HELIX_LOCAL__SECRETS_DIR", writeSecrets(t))
 	cfg, err := load("foundry.yaml")
 	if err != nil {
@@ -292,7 +319,11 @@ func TestSecretsDirMissing(t *testing.T) {
 			_ = os.Remove(filepath.Join(dir, secretSiteToken))
 			_ = os.WriteFile(filepath.Join(dir, secretSiteToken), []byte(" \n"), 0o400)
 		}, "site-token is empty"},
-		"an unreadable directory": {func(dir string) { _ = os.RemoveAll(dir); _ = os.WriteFile(dir, nil, 0o600) }, "local.secrets_dir"},
+		"an unreadable directory": {func(dir string) {
+			makeWritable(dir)
+			_ = os.RemoveAll(dir)
+			_ = os.WriteFile(dir, nil, 0o600)
+		}, "local.secrets_dir"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := writeSecrets(t)

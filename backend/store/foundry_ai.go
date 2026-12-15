@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"time"
@@ -50,8 +51,9 @@ func scanFoundryAIConfig(row rowScanner) (*model.FoundryAIConfig, error) {
 
 // CreateFoundryAIConfig queues c for its probe, as the workspace's pending
 // config: an older queued or running config is superseded and its key
-// dropped. ErrLimitExceeded once the workspace saved perHour configs in the
-// last hour; ErrNotFound for a workspace that is gone.
+// dropped, and the call's audit event is staged. ErrLimitExceeded once the
+// workspace saved perHour configs in the last hour; ErrNotFound for a
+// workspace that is gone.
 func (s *mysqlDB) CreateFoundryAIConfig(ctx context.Context, c *model.FoundryAIConfig, perHour int) error {
 	switch {
 	case perHour < 1:
@@ -81,11 +83,13 @@ WHERE workspace_id=? AND created_at >= NOW(6) - INTERVAL 1 HOUR`, c.WorkspaceID)
 WHERE workspace_id=? AND probe_state IN ('queued', 'running')`, c.WorkspaceID); err != nil {
 			return err
 		}
-		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_ai_configs
+		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_ai_configs
   (id, workspace_id, kind, settings, secret_ciphertext, secret_key_id, secret_hint, probe_state, created_by)
 VALUES (?, ?, ?, CAST(? AS JSON), ?, ?, ?, 'queued', ?)`,
-			c.ID, c.WorkspaceID, c.Kind, string(c.Settings), ciphertext, keyID, c.SecretHint, c.CreatedBy)
-		return err
+			c.ID, c.WorkspaceID, c.Kind, string(c.Settings), ciphertext, keyID, c.SecretHint, c.CreatedBy); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 }
 
@@ -274,8 +278,8 @@ SELECT ?, workspace_id, id, created_by FROM foundry_ai_configs WHERE id=?`, id.N
 
 // ActivateFoundryAIDefault makes the deployment's default the workspace's
 // setting, at once: no config is then active or pending, so every one drops
-// its key, and a pending one is superseded. ErrNotFound for a workspace
-// that is gone.
+// its key, and a pending one is superseded; the call's audit event is
+// staged with it. ErrNotFound for a workspace that is gone.
 func (s *mysqlDB) ActivateFoundryAIDefault(ctx context.Context, workspaceID, userID string) error {
 	if workspaceID == "" || userID == "" {
 		return fmt.Errorf("invalid foundry ai default activation")
@@ -289,7 +293,10 @@ func (s *mysqlDB) ActivateFoundryAIDefault(ctx context.Context, workspaceID, use
 VALUES (?, ?, NULL, ?)`, id.New(), workspaceID, userID); err != nil {
 			return err
 		}
-		return tx.dropFoundryAIConfigs(ctx, workspaceID)
+		if err := tx.dropFoundryAIConfigs(ctx, workspaceID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/dashboard"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -100,17 +101,30 @@ type EventSourceDisplay struct {
 }
 
 // SetCurrentVersionDisplay is set_current_version's: the version made
-// current in place of Current, nil when none is.
+// current in place of Current, nil when none is. Removes is what Current
+// defines and the version doesn't, which new loads stop writing
+// (ontologyagent.VersionDefinitionChanges), in kind order, then by name:
+// none when nothing is current, when either can't be read or the two can't
+// be compared, or when it lacks nothing.
 type SetCurrentVersionDisplay struct {
-	Ontology Ref         `json:"ontology"`
-	Version  VersionRef  `json:"version"`
-	Current  *VersionRef `json:"current,omitempty"`
+	Ontology Ref                            `json:"ontology"`
+	Version  VersionRef                     `json:"version"`
+	Current  *VersionRef                    `json:"current,omitempty"`
+	Removes  []ontologyagent.DefinitionItem `json:"removes,omitempty"`
 }
 
-// CreateLoadDisplay is create_load's: the version loaded.
+// CreateLoadDisplay is create_load's: the version loaded, and whether it is
+// staged beside the current load rather than made current by its end.
 type CreateLoadDisplay struct {
 	Ontology Ref        `json:"ontology"`
 	Version  VersionRef `json:"version"`
+	Staged   bool       `json:"staged,omitempty"`
+}
+
+// DeleteLoadDisplay is delete_load's: the load deleted.
+type DeleteLoadDisplay struct {
+	Ontology Ref     `json:"ontology"`
+	Load     LoadRef `json:"load"`
 }
 
 // SetCurrentLoadDisplay is set_current_load's: the load made current in
@@ -521,10 +535,22 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		out := SetCurrentVersionDisplay{Ontology: ontology, Version: version(p.VersionID)}
+		// Both read whole, for what the version lacks of the current one.
+		read := func(id string) (VersionRef, *model.OntologyVersion) {
+			v, err := c.DB.GetOntologyVersion(ctx, t.id, id)
+			if err != nil {
+				return VersionRef{ID: id}, nil
+			}
+			return VersionRef{ID: id, Number: v.Version}, v
+		}
+		ref, next := read(p.VersionID)
+		out := SetCurrentVersionDisplay{Ontology: ontology, Version: ref}
 		if p.ExpectedCurrentVersionID != "" {
-			current := version(p.ExpectedCurrentVersionID)
+			current, was := read(p.ExpectedCurrentVersionID)
 			out.Current = &current
+			if changes, ok := ontologyagent.VersionDefinitionChanges(was, next); ok {
+				out.Removes = changes.Removed
+			}
 		}
 		return out, nil
 	case "create_load":
@@ -532,7 +558,13 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		return CreateLoadDisplay{Ontology: ontology, Version: version(p.VersionID)}, nil
+		return CreateLoadDisplay{Ontology: ontology, Version: version(p.VersionID), Staged: p.Staged}, nil
+	case "delete_load":
+		var p integration.DeleteLoadPayload
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return DeleteLoadDisplay{Ontology: ontology, Load: load(p.LoadID)}, nil
 	case "set_current_load":
 		var p integration.SetCurrentLoadPayload
 		if err := decode(&p); err != nil {
@@ -674,8 +706,10 @@ func (c Cards) specDisplay(ctx context.Context, raw json.RawMessage) (SpecDispla
 
 // describeSettle reads the review settle_review decides as the person, and
 // refuses a decision it doesn't take: the review must be in the current
-// load, settled by that kind of decision, and, for an approval or a reject,
-// read as the statement the decision names.
+// load, settled by that kind of decision (none settles a table row's), and,
+// for an approval or a reject, read as the statement the decision names. An
+// approval of a statement that can't be approved (not_approvable) is refused
+// as the backend's settle refuses it; a reject of one is drawn.
 func (c Cards) describeSettle(ctx context.Context, ontology Ref, p integration.SettleReviewPayload) (any, error) {
 	refuse := func(why string) error { return status.Error(codes.FailedPrecondition, why) }
 	if c.Reviews == nil {
@@ -728,10 +762,15 @@ func (c Cards) describeSettle(ctx context.Context, ontology Ref, p integration.S
 	switch {
 	case review.Settle == "stale":
 		return nil, refuse("this review lacks what settling it reads, as a load from before decisions wrote it: a new load writes it again")
+	case review.Settle == "none" && review.Row != nil:
+		return nil, refuse("no decision settles a table row's review: it clears when the source's rows, its mapping, or the entity it waits for change")
 	case review.Settle == "none":
 		return nil, refuse("no decision settles this review")
 	case review.Settle != takes:
 		return nil, refuse("this review takes a " + review.Settle + " decision, as helix_foundry_list_reviews says")
+	case d.Release != nil && review.NotApprovable != "":
+		return nil, refuse("this statement can't be approved: another held statement shares its claim and place in the document, " +
+			"so none of them can be approved in this load. A reject rejects every statement of the claim at that place")
 	case hash != "" && hash != review.StatementHash:
 		return nil, refuse("the statement reads differently now: list the review again and decide on what it says")
 	}

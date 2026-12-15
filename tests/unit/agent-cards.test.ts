@@ -16,7 +16,7 @@ import {
   type AgentStep,
 } from "@/web/areas/agent/model";
 
-// Founder's cards (src/web/areas/agent/model.ts): each of the 27
+// Founder's cards (src/web/areas/agent/model.ts): each of the 28
 // operations' displays as the backend's display.go writes them (its
 // display_test.go's), read without trust, worded by its card, and where a
 // ran one opens; a connect step's form; a call a limit kept from running.
@@ -134,7 +134,44 @@ const DISPLAYS: [string, string, unknown][] = [
     "set_current_version",
     { ontology: ONT, version: { id: "ver1", number: 1 } },
   ],
+  [
+    "a version made current that drops what the current one defines",
+    "set_current_version",
+    {
+      ontology: ONT,
+      version: { id: "ver1", number: 1 },
+      current: { id: "ver2", number: 2 },
+      removes: [
+        { kind: "prop", name: "Person.country" },
+        { kind: "link", name: "worked_at" },
+        { kind: "enrichment", name: "people" },
+      ],
+    },
+  ],
   ["a load", "create_load", { ontology: ONT, version: { id: "gone" } }],
+  [
+    "a staged load",
+    "create_load",
+    { ontology: ONT, version: { id: "ver3", number: 3 }, staged: true },
+  ],
+  [
+    "a load deleted",
+    "delete_load",
+    {
+      ontology: ONT,
+      load: {
+        id: "load3",
+        version: { id: "ver3", number: 3 },
+        status: "ready",
+        created_at: "2026-11-01T09:00:00Z",
+      },
+    },
+  ],
+  [
+    "a load of no version deleted",
+    "delete_load",
+    { ontology: ONT, load: { id: "load3", version: { id: "" } } },
+  ],
   [
     "a load made current",
     "set_current_load",
@@ -577,6 +614,25 @@ describe("parseCard", () => {
       { ontology: ONT, version: { id: "v" }, current: { number: 2 } },
     ],
     [
+      "a removed item of a kind no version defines",
+      "set_current_version",
+      {
+        ontology: ONT,
+        version: { id: "v" },
+        removes: [{ kind: "table", name: "orders" }],
+      },
+    ],
+    [
+      "a removed item without its name",
+      "set_current_version",
+      { ontology: ONT, version: { id: "v" }, removes: [{ kind: "type" }] },
+    ],
+    [
+      "removed items that aren't a list",
+      "set_current_version",
+      { ontology: ONT, version: { id: "v" }, removes: { kind: "type" } },
+    ],
+    [
       "a current load that isn't one",
       "set_current_load",
       { ontology: ONT, load: { id: "l", version: { id: "v" } }, current: {} },
@@ -818,7 +874,26 @@ describe("cardView", () => {
         "Make current",
         "Sales graph",
       ],
+      [
+        "a version made current that drops what the current one defines",
+        "Make v1 current for “Sales graph”",
+        "Make current",
+        "Sales graph",
+      ],
       ["a load", "Load a version of “Sales graph”", "Load", "Sales graph"],
+      ["a staged load", "Stage v3 of “Sales graph”", "Stage", "Sales graph"],
+      [
+        "a load deleted",
+        "Delete the v3 load of “Sales graph”",
+        "Delete",
+        "Sales graph",
+      ],
+      [
+        "a load of no version deleted",
+        "Delete a load of “Sales graph”",
+        "Delete",
+        "Sales graph",
+      ],
       [
         "a load made current",
         "Make the v2 load current for “Sales graph”",
@@ -1330,6 +1405,50 @@ describe("cardView", () => {
     ).toMatchObject({ connectors: [{ id: "c9", name: "Acme Corp" }] });
   });
 
+  it("lists what a version made current drops, naming at most 12", () => {
+    expect(
+      of("a version made current that drops what the current one defines")
+        .caution,
+    ).toBe(
+      "It lacks 3 things v2 defines, and new loads stop writing them: the property Person.country, the link worked_at and the People enrichment item people.",
+    );
+    expect(of("a version made current").caution).toBeUndefined();
+    const rules = Array.from({ length: 14 }, (_, i) => ({
+      kind: "rule",
+      name: `r${String(i).padStart(2, "0")}`,
+    }));
+    expect(
+      view("set_current_version", {
+        ontology: ONT,
+        version: { id: "ver1" },
+        removes: rules,
+      }).caution,
+    ).toBe(
+      `It lacks 14 things the current version defines, and new loads stop writing them: ${rules
+        .slice(0, 12)
+        .map((r) => `the rule ${r.name}`)
+        .join(", ")} and 2 more.`,
+    );
+    expect(
+      view("set_current_version", {
+        ontology: ONT,
+        version: { id: "ver1" },
+        current: { id: "ver2", number: 2 },
+        removes: [{ kind: "type", name: "Shipment" }],
+      }).caution,
+    ).toBe(
+      "It lacks 1 thing v2 defines, and new loads stop writing it: the type Shipment.",
+    );
+    // An empty list is none.
+    expect(
+      parseCard("set_current_version", {
+        ontology: ONT,
+        version: { id: "ver1" },
+        removes: [],
+      })?.display,
+    ).toEqual({ ontology: ONT, version: { id: "ver1" } });
+  });
+
   it("says what running it costs, and what to check", () => {
     expect(of("a load").cost).toMatch(/at most \$\d+ for this load/);
     expect(of("a sync").cost).toBeUndefined();
@@ -1349,6 +1468,34 @@ describe("cardView", () => {
     );
     expect(of("a preview").does).toMatch(/saves nothing/);
     expect(of("the sample's draft").does).toMatch(/ready-made/);
+  });
+
+  it("says how far a link reaches, by whether the load still asks about the name", () => {
+    const link = (reason: string) =>
+      view("settle_review", {
+        ontology: ONT,
+        load_id: "load1",
+        review: { ...REVIEW, reason },
+        decision: { kind: "link", entity_key: "scus_1", candidate: true },
+      }).does;
+    // A name the load links to no one: every document asking about it, at once.
+    for (const reason of [
+      "unresolved",
+      "ambiguous",
+      "collision",
+      "identifier_conflict",
+    ])
+      expect(link(reason)).toBe(
+        "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads.",
+      );
+    expect(of("a link").does).toBe(link("unresolved"));
+    // One the load already links another way: the next load's.
+    for (const reason of ["adjudicated", "legal_form", "part_name", "own_name"])
+      expect(link(reason)).toBe(
+        "This load keeps its link; the choice applies from the next load, in other documents too where nothing else links the name.",
+      );
+    // Not in the data stays its own document's.
+    expect(of("no one").does).not.toMatch(/other documents/);
   });
 
   it("says values and statements in words", () => {
@@ -1421,6 +1568,11 @@ describe("resultLink", () => {
       "a load made current",
       ran("set_current_load", d("a load made current"), { id: "load5" }),
       { to: "/ontology/ont1/loads/load5", label: "Open the load" },
+    ],
+    [
+      "a load deleted",
+      ran("delete_load", d("a load deleted"), { id: "load3" }),
+      { to: "/ontology/ont1#loads", label: "Open the loads" },
     ],
     [
       "the sample",
@@ -1712,7 +1864,16 @@ describe("calls a limit kept from running", () => {
 
   it("words each reason for the person, never as the model was told", () => {
     expect(Object.keys(NOT_RUN_TEXT).sort()).toEqual(
-      ["asked", "asks", "calls", "input", "length", "time"].sort(),
+      [
+        "asked",
+        "asks",
+        "calls",
+        "input",
+        "length",
+        "searched",
+        "searches",
+        "time",
+      ].sort(),
     );
     for (const text of Object.values(NOT_RUN_TEXT)) {
       expect(text).toMatch(/\.$/);

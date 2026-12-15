@@ -10,13 +10,16 @@
 //   rate_limited  fails as a plan past its usage limit
 //   lost_session  can't resume (answers when started afresh)
 //   mcp_failed    can't start Foundry's MCP server
+//   mcp_starting  never finishes starting Foundry's MCP server
 //   crash         exits after initialize
 //   slow          writes forever, until stopped
 //   many_steps    calls a tool forever, until interrupted
 //   managed       a managed configuration turns the shell back on, over -c (config/read says so)
 //   managed_approval  a managed configuration sets approval_policy never, over the thread's
 //   broken_config exits at start, saying why on stderr
-// account/read answers FAKE_CODEX_ACCOUNT (JSON), --version FAKE_CODEX_VERSION.
+// account/read answers FAKE_CODEX_ACCOUNT (JSON), --version FAKE_CODEX_VERSION,
+// model/list FAKE_CODEX_MODELS (JSON v2 Model rows, two a page), else none,
+// and config/read config.toml's FAKE_CODEX_CONFIG (JSON) under the -c ones.
 import {
   appendFileSync,
   readFileSync,
@@ -44,9 +47,9 @@ if (scenario === "broken_config") {
   process.exit(1);
 }
 const config = argv.filter((_, i) => argv[i - 1] === "-c");
-/** The effective configuration, as config/read says it: the -c overrides, under a managed layer when one's played. */
+/** The effective configuration, as config/read says it: the -c overrides over config.toml's (FAKE_CODEX_CONFIG, JSON), under a managed layer when one's played. */
 const effective = () => {
-  const out = {};
+  const out = JSON.parse(process.env.FAKE_CODEX_CONFIG || "{}");
   for (const c of config) {
     const k = c.indexOf("=");
     const path = c.slice(0, k).split(".");
@@ -271,6 +274,15 @@ rl.on("line", async (line) => {
             '{"account":{"type":"chatgpt","email":"ada@example.com","planType":"plus"},"requiresOpenaiAuth":true}',
         ),
       );
+    case "model/list": {
+      // Two a page, as a cursor pages them: the helper reads every page.
+      const rows = JSON.parse(process.env.FAKE_CODEX_MODELS || "[]");
+      const from = Number(m.params?.cursor ?? 0);
+      return reply({
+        data: rows.slice(from, from + 2),
+        nextCursor: from + 2 < rows.length ? String(from + 2) : null,
+      });
+    }
     case "thread/resume":
       if (scenario === "lost_session")
         return fail(`no rollout found for thread id ${m.params.threadId}`);
@@ -288,6 +300,7 @@ rl.on("line", async (line) => {
         sandbox: { type: "readOnly", networkAccess: false },
         approvalsReviewer: m.params.approvalsReviewer,
       });
+      if (scenario === "mcp_starting") return;
       await delay(10);
       note("mcpServer/startupStatus/updated", {
         threadId: id,

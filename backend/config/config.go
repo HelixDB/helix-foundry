@@ -14,6 +14,7 @@ package config
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/netip"
@@ -55,7 +56,29 @@ type Host struct {
 	// change while it runs (it looks again as an owner opens Settings › AI
 	// models). Every resolve reads it. nil hosted.
 	DetectedAI *LiveAIDefault
+	// DefaultTest is set only by a local install whose foundry.ai.default
+	// names a provider: what testing that default once it started found,
+	// which every resolve of it reads. nil hosted.
+	DefaultTest *LiveAIReport
 }
+
+// LiveAIReport is what testing a default model provider found, as the ai
+// package's ProbeReport writes it in JSON: empty until a test ends, then
+// replaced by Store, and every reader sees the new one.
+type LiveAIReport struct {
+	v atomic.Pointer[[]byte]
+}
+
+// Load is the report last stored, or nil before any.
+func (l *LiveAIReport) Load() []byte {
+	if r := l.v.Load(); r != nil {
+		return *r
+	}
+	return nil
+}
+
+// Store makes report the one in force.
+func (l *LiveAIReport) Store(report []byte) { l.v.Store(&report) }
 
 // LiveAIDefault is a default model provider that may change while the
 // process runs: Store replaces it, and every reader sees the new one.
@@ -68,6 +91,9 @@ type DetectedAIDefault struct {
 	// Default is the provider found, read as foundry.ai.default is; its
 	// Provider is "" when none was.
 	Default AIDefault
+	// Extra are the other providers found with a key, read as
+	// foundry.ai.extra is: Founder's turns on Default may also run on them.
+	Extra map[string]AIExtra
 	// Summary says, for the owner, what is used and why, or what was looked
 	// for and how to set a provider up. It never holds a key.
 	Summary string
@@ -111,6 +137,29 @@ type Foundry struct {
 	Automations AutomationsConfig `koanf:"automations"`
 	Slack       SlackConfig       `koanf:"slack"`
 	Onboarding  OnboardingConfig  `koanf:"onboarding"`
+	Audit       AuditConfig       `koanf:"audit"`
+}
+
+// AuditConfig drives the workspace audit log (package audit,
+// foundry_audit_events): how long its events are kept. The sync worker
+// deletes older ones every hour, and every event of a deleted workspace
+// whatever its age.
+type AuditConfig struct {
+	// Retention is how long an event is kept; 0 keeps every one. Otherwise
+	// at least MinAuditRetention.
+	Retention time.Duration `koanf:"retention"`
+}
+
+// MinAuditRetention is the shortest retention foundry.audit.retention takes
+// besides 0: a month, so a Free workspace's 30 days of history always
+// holds.
+const MinAuditRetention = 720 * time.Hour
+
+func (a AuditConfig) validate() error {
+	if a.Retention < 0 || a.Retention > 0 && a.Retention < MinAuditRetention {
+		return fmt.Errorf("foundry.audit.retention is %s; it must be 0 (forever) or at least %s", a.Retention, MinAuditRetention)
+	}
+	return nil
 }
 
 // OnboardingConfig drives what helps a person set up their first
@@ -652,6 +701,12 @@ type GraphConfig struct {
 	// attempt with no renewal for Lease less HelixTimeoutSecs stops writing,
 	// so it must be at least twice HelixTimeoutSecs.
 	Lease time.Duration `koanf:"lease"`
+	// Concurrency is how many jobs one worker runs at once, of different
+	// ontologies; its sidecar's --max-concurrent-turns leaves room for them
+	// beside the drafts, and its work volume holds Concurrency times
+	// Agent.MaxWorkBytes. A deployment that runs a worker per pod keeps 1 and
+	// runs more jobs with more replicas.
+	Concurrency int `koanf:"concurrency"`
 	// Timeout bounds one attempt: downloads, Ingest and Extract.
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a job's attempts at a failure a retry may fix; the
@@ -685,8 +740,12 @@ type GraphConfig struct {
 	// brings it up to date queues a full load of the same snapshots, which is
 	// compared with it: drift is what applies left unlike a fresh load.
 	RebuildEvery time.Duration `koanf:"rebuild_every"`
-	// RetainLoads is how many loads an ontology keeps: the current one and
-	// the newest ready, partial or failed others. Older ones are deleted.
+	// RetainLoads is how many loads an ontology keeps: the current one; when
+	// it is at least 2, one ready or partial load to roll back to that holds
+	// no purged People enrichment profiles (at the end of the job that made a
+	// new load current, the one it replaced; at any other job's end, the
+	// newest); and the newest ready, partial or failed others. Older ones are
+	// deleted.
 	RetainLoads int `koanf:"retain_loads"`
 	// DeleteBatch is the most nodes or edges one request of a load's delete
 	// removes, 1 to 5,000.
@@ -743,6 +802,12 @@ type AskConfig struct {
 	MaxUSD      float64 `koanf:"max_usd"`
 	MaxSteps    int     `koanf:"max_steps"`
 	MaxWallSecs int     `koanf:"max_wall_secs"`
+	// MaxReads caps the reads of the graph one question makes (the agent's
+	// limits.max_reads, contract 4.39.0): each call of a tool that reads the
+	// graph counts one (find_entities, get_entity, query, helix_query and the
+	// others; search_sections and read_section don't count), so a question
+	// answers in a few reads rather than reading around it.
+	MaxReads int `koanf:"max_reads"`
 	// ReadWallMS and ReadScanEntities cap each read of the graph a question
 	// makes (the agent's limits.read: wall_ms and scan_entities): its wall
 	// time, in milliseconds, at most MaxWallSecs; and the matches a query may
@@ -809,8 +874,8 @@ func (a AskConfig) GranteeMonthlyMicros() int64 { return int64(math.Round(a.Gran
 
 func (a AskConfig) validate() error {
 	switch {
-	case a.MaxUSD <= 0 || a.MaxSteps < 1 || a.MaxWallSecs < 1:
-		return fmt.Errorf("foundry.ask max_usd, max_steps and max_wall_secs must be positive")
+	case a.MaxUSD <= 0 || a.MaxSteps < 1 || a.MaxWallSecs < 1 || a.MaxReads < 1:
+		return fmt.Errorf("foundry.ask max_usd, max_steps, max_wall_secs and max_reads must be positive")
 	case a.MaxWallSecs >= AskWallSecsLimit:
 		return fmt.Errorf("foundry.ask.max_wall_secs must be under %d, which the agent refuses", AskWallSecsLimit)
 	case a.ReadWallMS < 1 || a.ReadScanEntities < 1:
@@ -897,6 +962,22 @@ func (a AssistantConfig) validate() error {
 	return nil
 }
 
+// SlackUserSearch is foundry.slack.user_search: the Slack Web API method
+// Founder searches Slack with as each member (package slack's SearchAPI, by
+// its method's name), or off. A member's sign-in is to the method in force
+// when they connected, so changing it has them connect again.
+type SlackUserSearch string
+
+const (
+	// SlackUserSearchOff offers no member a Slack sign-in.
+	SlackUserSearchOff SlackUserSearch = ""
+	// SlackUserSearchLegacy is search.messages, which any app may call.
+	SlackUserSearchLegacy SlackUserSearch = "search.messages"
+	// SlackUserSearchRealtime is assistant.search.context, Slack's Real-time
+	// Search, which only an app Slack lists in its Marketplace may call.
+	SlackUserSearchRealtime SlackUserSearch = "assistant.search.context"
+)
+
 // SlackConfig is Helix's own Slack app, Helix Foundry (foundry.slack),
 // which brings the Assistant (foundry.agent) to Slack: owners and admins
 // install it into their Slack workspace by OAuth, people link their Slack
@@ -969,6 +1050,12 @@ type SlackConfig struct {
 	Relay SlackRelayConfig `koanf:"relay"`
 	// Bot bounds an install's shared bot (bot mode).
 	Bot SlackBotConfig `koanf:"bot"`
+	// UserSearch lets each workspace member connect their own Slack account
+	// to the install so Founder can search Slack as them, live, in their own
+	// threads (foundry.slack.user_search), and names the Slack method it
+	// searches with (slack.SearchAPI): off by default; a hosted
+	// deployment's only: a standalone install's Slack is Helix's relay.
+	UserSearch SlackUserSearch `koanf:"user_search"`
 }
 
 // SlackBotConfig bounds an install's shared bot, which a whole Slack
@@ -1196,7 +1283,13 @@ func (s SlackConfig) validate(roles Roles, local bool, agent AssistantConfig) er
 		if s.ReadsHistory() {
 			return fmt.Errorf("foundry.slack.feed.enabled and foundry.slack.follow.enabled need foundry.slack.enabled")
 		}
+		if s.UserSearch != SlackUserSearchOff {
+			return fmt.Errorf("foundry.slack.user_search needs foundry.slack.enabled")
+		}
 		return nil
+	}
+	if !slices.Contains([]SlackUserSearch{SlackUserSearchOff, SlackUserSearchLegacy, SlackUserSearchRealtime}, s.UserSearch) {
+		return fmt.Errorf("foundry.slack.user_search is %q, %q or empty (off): not %q", SlackUserSearchLegacy, SlackUserSearchRealtime, s.UserSearch)
 	}
 	if (roles.API || roles.SlackWorker) && !local {
 		for _, required := range []struct{ name, value string }{
@@ -1323,9 +1416,13 @@ type GraphAgentConfig struct {
 	// WorkDir is the volume the worker shares with the sidecar, which serves
 	// it read-only as --files-root.
 	WorkDir string `koanf:"work_dir"`
-	// MaxWorkBytes caps the snapshots one load unpacks into WorkDir; it stays
-	// below the volume's size.
+	// MaxWorkBytes caps the snapshots one load unpacks into WorkDir; the
+	// volume holds Concurrency times it.
 	MaxWorkBytes int64 `koanf:"max_work_bytes"`
+	// CacheKeepBytes is what the worker's snapshot cache keeps of files no
+	// load uses, for the next loads (ontologyagent.SnapshotCache.KeepBytes):
+	// every sync replaces its snapshots, so the old ones go past it.
+	CacheKeepBytes int64 `koanf:"cache_keep_bytes"`
 }
 
 // MonthBudget is the graph budget of the UTC calendar month now is in: what
@@ -1417,8 +1514,20 @@ type OntologyConfig struct {
 	// ask: each answer pays for another turn, which counts toward no hourly
 	// cap, so a turn that asks once the generation has had this many fails
 	// it.
-	MaxQuestionRounds int         `koanf:"max_question_rounds"`
-	Agent             AgentConfig `koanf:"agent"`
+	MaxQuestionRounds int `koanf:"max_question_rounds"`
+	// Concurrency is the drafts one worker runs at once, each holding one
+	// of the agent's turns (its --max-concurrent-turns, which must be at
+	// least this plus the graph worker's jobs at once plus two, for a
+	// revision and an enrichment measure). The drafts share one snapshot
+	// cache, which keeps every file an attempt reads until it ends.
+	Concurrency int `koanf:"concurrency"`
+	// RevisionLane runs revisions (an edit's preview or save) in a lane of
+	// their own, one at a time beside the drafts, so an edit never waits
+	// behind a draft; the agent then needs a turn for it. Off, drafts and
+	// revisions share the Concurrency slots, the one due longest first, as a
+	// hosted replica sized for one attempt at a time runs them.
+	RevisionLane bool        `koanf:"revision_lane"`
+	Agent        AgentConfig `koanf:"agent"`
 }
 
 // AnswerWait is AnswerDays as a duration.
@@ -1439,6 +1548,9 @@ type AgentConfig struct {
 	// MaxWorkBytes caps the snapshots one generation unpacks into WorkDir;
 	// it stays below the volume's size.
 	MaxWorkBytes int64 `koanf:"max_work_bytes"`
+	// CacheKeepBytes is what the worker's snapshot cache keeps of files no
+	// generation uses (ontologyagent.SnapshotCache.KeepBytes).
+	CacheKeepBytes int64 `koanf:"cache_keep_bytes"`
 }
 
 // AgentLimits are the caps the agent enforces on one turn.
@@ -1457,6 +1569,15 @@ type AIConfig struct {
 	// required; locally it is the install's own, and none while Provider is
 	// empty, so model work is refused until an owner chooses one.
 	Default AIDefault `koanf:"default"`
+	// Extra are providers beside Default, keyed by kind (anthropic or
+	// openai, never Default's own), each with the deployment's key for it:
+	// a Founder turn of a workspace on Default may run on any of their
+	// catalog models too, on that provider and key, priced by the catalog.
+	// Every other model call, and a workspace on its own provider, keeps
+	// to its one provider. Hosted, Helix's OpenAI key beside its Claude is
+	// foundry.ai.extra.openai.api_key, HELIX_FOUNDRY__AI__EXTRA__OPENAI__API_KEY
+	// in the environment. None is none.
+	Extra map[string]AIExtra `koanf:"extra"`
 	// Kinds are the provider kinds owners may choose: the rollout gate. A kind
 	// is added once the ontology-agent image implements it.
 	Kinds []string `koanf:"kinds"`
@@ -1482,6 +1603,12 @@ type AIDefault struct {
 	API           string   `koanf:"api"`
 	ContextTokens uint32   `koanf:"context_tokens"`
 	Models        AIModels `koanf:"models"`
+}
+
+// AIExtra is a provider beside the default (AIConfig.Extra): its kind is
+// its key in the map, and APIKey the key its calls send.
+type AIExtra struct {
+	APIKey string `koanf:"api_key"`
 }
 
 // AIModels names a model per task: drafting ontologies, answering
@@ -1522,8 +1649,9 @@ type AIProbe struct {
 // validate checks foundry.ai for a process that serves or makes model calls.
 // Hosted Foundry runs on Helix's Claude: an anthropic default naming every model,
 // public https endpoints only and no Ollama (a hosted Ollama would be a
-// public server with no key); the key is required where model calls are
-// made. Locally an empty provider is none. The kinds, endpoints and models
+// public server with no key); the key, and each extra's, is required where
+// model calls are made. Extras sit beside a default only. Locally an empty
+// provider is none. The kinds, endpoints and models
 // themselves are the ai package's to check when the process starts.
 func (a AIConfig) validate(local, modelCalls bool) error {
 	p := a.Probe
@@ -1543,6 +1671,8 @@ func (a AIConfig) validate(local, modelCalls bool) error {
 		return fmt.Errorf("foundry.ai.default has settings but no provider")
 	case d.Provider != "" && (models.Draft == "" || models.Ask == "" || models.Extract == "" || models.Verify == ""):
 		return fmt.Errorf("foundry.ai.default.models must name draft, ask, extract and verify")
+	case d.Provider == "" && len(a.Extra) > 0:
+		return fmt.Errorf("foundry.ai.extra sits beside foundry.ai.default, which names no provider (an install that finds its default finds its extras too)")
 	}
 	if local {
 		return nil
@@ -1556,6 +1686,11 @@ func (a AIConfig) validate(local, modelCalls bool) error {
 		return fmt.Errorf("foundry.ai.default.provider is %q; in cloud it must be anthropic, Helix's Claude", d.Provider)
 	case modelCalls && d.APIKey == "":
 		return fmt.Errorf("foundry.ai.default.api_key must be set where Foundry's workers or foundry-read run")
+	}
+	for _, kind := range slices.Sorted(maps.Keys(a.Extra)) {
+		if modelCalls && a.Extra[kind].APIKey == "" {
+			return fmt.Errorf("foundry.ai.extra.%s.api_key must be set where Foundry's workers or foundry-read run", kind)
+		}
 	}
 	return nil
 }
@@ -1586,9 +1721,16 @@ type SyncConfig struct {
 	// Lease is how long a claimed sync stays owned without a renewal.
 	Lease time.Duration `koanf:"lease"`
 	// Timeout bounds one attempt.
-	Timeout         time.Duration `koanf:"timeout"`
-	MaxAttempts     int           `koanf:"max_attempts"`
-	MaxRowsPerTable int64         `koanf:"max_rows_per_table"`
+	Timeout time.Duration `koanf:"timeout"`
+	// Concurrency is how many syncs one worker runs at once; its scratch
+	// volume holds that many syncs' downloads and snapshot files.
+	Concurrency int `koanf:"concurrency"`
+	// MaxRunningPerWorkspace is how many syncs of one workspace run at once
+	// across the workers, in each of two classes (event sources' syncs, and
+	// the rest), so a workspace with many connectors can't hold every worker.
+	MaxRunningPerWorkspace int   `koanf:"max_running_per_workspace"`
+	MaxAttempts            int   `koanf:"max_attempts"`
+	MaxRowsPerTable        int64 `koanf:"max_rows_per_table"`
 	// MaxTableBytes caps one table's snapshot, uncompressed, for every kind.
 	// At most MaxSnapshotBytes, so its gzip stays under S3's 5 GiB single PUT.
 	MaxTableBytes int64 `koanf:"max_table_bytes"`
@@ -2046,8 +2188,8 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and the pushed kinds, event sources and
 	// SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "sharepoint_server"}
-	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana")
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "shopify", "klaviyo", "meta_ads", "google_ads", "amazon_seller", "sevdesk", "sharepoint_server"}
+	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana", "convex")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
 			Every: 24 * time.Hour, Shortest: 24 * time.Hour, Capture: []string{"full"}, RefreshEvery: 24 * time.Hour}},
@@ -2234,7 +2376,7 @@ func (c *Config) Validate(roles Roles) error {
 	}
 	f := c.Foundry
 	for _, check := range []func() error{c.Billing.validate, f.Documents.validate, f.Connectors.validate, f.Sync.validateLimits, f.Events.Validate,
-		f.Reminders.Validate} {
+		f.Reminders.Validate, f.Audit.validate} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -2291,6 +2433,11 @@ func (c *Config) validateLocal() error {
 	if c.Foundry.Slack.ClientSecret != "" || c.Foundry.Slack.SigningSecret != "" {
 		return fmt.Errorf("local mode has no Slack app of its own: remove foundry.slack.client_secret and signing_secret")
 	}
+	// A person's Slack sign-in is to Helix's app, which an install reaches
+	// only through the relay, which carries no user token.
+	if c.Foundry.Slack.UserSearch != SlackUserSearchOff {
+		return fmt.Errorf("local mode has no Slack search as each person: remove foundry.slack.user_search")
+	}
 	return nil
 }
 
@@ -2341,6 +2488,8 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.connectors keys must be set when 'foundry-sync-worker' is in tasks")
 		case s.PollInterval <= 0 || s.Lease <= 0 || s.Timeout <= 0 || s.MaxAttempts < 1 || s.MaxRowsPerTable < 1:
 			return fmt.Errorf("foundry.sync poll_interval, lease, timeout, max_attempts and max_rows_per_table must be positive")
+		case s.Concurrency < 1 || s.MaxRunningPerWorkspace < 1:
+			return fmt.Errorf("foundry.sync concurrency and max_running_per_workspace must be positive")
 		case s.SchedulePoll <= 0 || s.ScheduleBatch < 1 || s.RefreshPoll <= 0 || s.ReplacedSnapshotGrace <= 0 || s.ChangeRetention <= 0:
 			return fmt.Errorf("foundry.sync schedule_poll, schedule_batch, refresh_poll, replaced_snapshot_grace and change_retention must be positive")
 		}
@@ -2373,8 +2522,8 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.ontology.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", o.Agent.Addr)
 		case limits.MaxUSD <= 0 || limits.MaxSteps < 1 || limits.MaxWallSecs < 1:
 			return fmt.Errorf("foundry.ontology.agent.limits must be positive")
-		case o.Agent.MaxWorkBytes <= 0:
-			return fmt.Errorf("foundry.ontology.agent.max_work_bytes must be positive")
+		case o.Agent.MaxWorkBytes <= 0 || o.Agent.CacheKeepBytes < 0:
+			return fmt.Errorf("foundry.ontology.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
 		case o.Timeout < time.Duration(limits.MaxWallSecs)*time.Second+AgentAttemptMargin:
 			return fmt.Errorf("foundry.ontology.timeout %s must be at least agent.limits.max_wall_secs %ds plus %s for downloads and the call's tail",
 				o.Timeout, limits.MaxWallSecs, AgentAttemptMargin)
@@ -2391,10 +2540,10 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.graph.agent addr and work_dir must be set when 'foundry-graph-worker' is in tasks")
 		case !loopback(g.Agent.Addr):
 			return fmt.Errorf("foundry.graph.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", g.Agent.Addr)
-		case g.Agent.MaxWorkBytes <= 0:
-			return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive")
-		case g.PollInterval <= 0 || g.Lease <= 0 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
-			return fmt.Errorf("foundry.graph poll_interval, lease, timeout, max_attempts and shutdown_drain must be positive")
+		case g.Agent.MaxWorkBytes <= 0 || g.Agent.CacheKeepBytes < 0:
+			return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
+		case g.PollInterval <= 0 || g.Lease <= 0 || g.Concurrency < 1 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
+			return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
 		case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
 			return fmt.Errorf("foundry.graph helix_timeout_secs, chunk_rows and documents_in_flight must be positive")
 		case g.Lease < 2*time.Duration(g.HelixTimeoutSecs)*time.Second:
@@ -2516,6 +2665,9 @@ func (c *Config) validateRoles(roles Roles) error {
 	if roles.OntologyWorker && f.Ontology.MaxQuestionRounds < 1 {
 		return fmt.Errorf("foundry.ontology.max_question_rounds must be positive")
 	}
+	if roles.OntologyWorker && f.Ontology.Concurrency < 1 {
+		return fmt.Errorf("foundry.ontology.concurrency must be positive")
+	}
 	if roles.EnrichmentWorker {
 		if f.Sync.DataBucket == "" {
 			return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-enrichment-worker' is in tasks")
@@ -2535,20 +2687,22 @@ func (c *Config) validateRoles(roles Roles) error {
 // environment over them.
 func Defaults() Config {
 	return Config{Foundry: Foundry{Sync: SyncConfig{
-		HTTP:                  ServiceHTTPConfig{Listen: ":8097"},
-		PollInterval:          5 * time.Second,
-		Lease:                 2 * time.Minute,
-		Timeout:               2 * time.Hour,
-		MaxAttempts:           3,
-		MaxRowsPerTable:       2_000_000,
-		MaxTableBytes:         2 << 30,
-		MaxSourceBytes:        2 << 30,
-		MaxConnectorBytes:     20 << 30,
-		SchedulePoll:          30 * time.Second,
-		ScheduleBatch:         100,
-		ReplacedSnapshotGrace: time.Hour,
-		ChangeRetention:       30 * 24 * time.Hour,
-		RefreshPoll:           30 * time.Second,
+		HTTP:                   ServiceHTTPConfig{Listen: ":8097"},
+		PollInterval:           5 * time.Second,
+		Lease:                  2 * time.Minute,
+		Timeout:                2 * time.Hour,
+		Concurrency:            1,
+		MaxRunningPerWorkspace: 1,
+		MaxAttempts:            3,
+		MaxRowsPerTable:        2_000_000,
+		MaxTableBytes:          2 << 30,
+		MaxSourceBytes:         2 << 30,
+		MaxConnectorBytes:      20 << 30,
+		SchedulePoll:           30 * time.Second,
+		ScheduleBatch:          100,
+		ReplacedSnapshotGrace:  time.Hour,
+		ChangeRetention:        30 * 24 * time.Hour,
+		RefreshPoll:            30 * time.Second,
 	}, Events: EventsConfig{
 		Endpoint: EventsEndpointConfig{
 			GRPC:         ServiceGRPCConfig{Listen: ":50069"},
@@ -2646,6 +2800,9 @@ func Defaults() Config {
 		// MaxQuestionRounds is 3: a draft rarely needs more, and a fourth
 		// ask means the goal is too thin to draft from.
 		MaxQuestionRounds: 3,
+		// Concurrency is 1: hosted, each replica's agent sidecar is sized for
+		// one draft at a time.
+		Concurrency: 1,
 		// Limits fit the 15m timeout with AgentAttemptMargin to spare; a
 		// deployment that lets turns run longer raises both.
 		Agent: AgentConfig{
@@ -2653,6 +2810,9 @@ func Defaults() Config {
 			WorkDir:      "/work",
 			Limits:       AgentLimits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 600},
 			MaxWorkBytes: 6 << 30,
+			// What one attempt may use: a retry finds its files, and the
+			// volume holds no more than an attempt's.
+			CacheKeepBytes: 6 << 30,
 		},
 	}, AI: AIConfig{
 		// Claude alone, unless a deployment offers more kinds once its
@@ -2681,11 +2841,12 @@ func Defaults() Config {
 		HTTP:              ServiceHTTPConfig{Listen: ":8099"},
 		PollInterval:      5 * time.Second,
 		Lease:             2 * time.Minute,
+		Concurrency:       1,
 		Timeout:           2 * time.Hour,
 		MaxAttempts:       5,
 		RetryBackoff:      2 * time.Minute,
 		ShutdownDrain:     90 * time.Second,
-		Agent:             GraphAgentConfig{Addr: "127.0.0.1:50051", WorkDir: "/work", MaxWorkBytes: 6 << 30},
+		Agent:             GraphAgentConfig{Addr: "127.0.0.1:50051", WorkDir: "/work", MaxWorkBytes: 6 << 30, CacheKeepBytes: 6 << 30},
 		HelixTimeoutSecs:  60,
 		ChunkRows:         1000,
 		DocumentsInFlight: 4,
@@ -2712,6 +2873,7 @@ func Defaults() Config {
 		MaxUSD:           0.5,
 		MaxSteps:         20,
 		MaxWallSecs:      240,
+		MaxReads:         12,
 		ReadWallMS:       5000,
 		ReadScanEntities: 20000,
 		MonthlyUSD:       30,
@@ -2745,6 +2907,8 @@ func Defaults() Config {
 		MaxAttempts:    5,
 	}, Onboarding: OnboardingConfig{
 		Research: CompanyResearchConfig{PerUserPerHour: 20, MonthlyUSD: 2},
+	}, Audit: AuditConfig{
+		Retention: 365 * 24 * time.Hour,
 	}, Reminders: RemindersConfig{
 		MaxNewPerHour:          300,
 		MaxNewPerClientPerHour: 5,

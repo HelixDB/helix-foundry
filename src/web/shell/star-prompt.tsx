@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Star } from "lucide-react";
-import { LOCAL } from "../../shared/deployment";
+import { LOCAL, TEAM } from "../../shared/deployment";
 import { STAR_REPOSITORY_URL, type StarCheck } from "../../shared/github-star";
 import { trackEvent } from "../analytics";
 import { Button } from "../kit";
@@ -9,7 +9,8 @@ import { Button } from "../kit";
 // asked in Analyst, a card asks for a star on GitHub, once a session until
 // it is answered or dismissed. A local build stars in place with the
 // install's GitHub token (/github-star, src/server/github-star.ts) and opens
-// the repository when it can't; the hosted site opens the repository.
+// the repository when it can't; the hosted site opens the repository. A team
+// install, a company's own, never asks.
 
 // Separate keys, so a count another tab writes can never undo a dismissal.
 const ASKED = "foundry.star-prompt.asked";
@@ -90,7 +91,7 @@ function idle() {
  * starred the repository already.
  */
 export async function recordQuestionAsked(): Promise<void> {
-  if (shownThisSession) return;
+  if (TEAM || shownThisSession) return;
   try {
     if (localStorage.getItem(DONE)) return;
     const asked = (Number(localStorage.getItem(ASKED)) || 0) + 1;

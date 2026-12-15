@@ -26,7 +26,12 @@ import { entityRef, type EntityRef } from "../../../shared/foundry-read";
 import { formatDate, plural } from "../../kit/util";
 import { sentence } from "../../api";
 import { entityId } from "../explore/model";
-import { normalizeName } from "../explore/naming";
+import {
+  keyText,
+  NO_NAMING,
+  normalizeName,
+  type Naming,
+} from "../explore/naming";
 import { refKey } from "../explore/rule-breaks";
 import { ENRICHMENT_SOURCE } from "./enrichment-fields";
 import { versionFormat } from "./format";
@@ -303,6 +308,9 @@ export function parseQuery(x: unknown): OntologyQuery | undefined {
       ids,
       ...(keys ? { keys } : {}),
       text: str(x.start.text) ?? null,
+      ...(x.start.text_match === "best" || x.start.text_match === "any"
+        ? { text_match: x.start.text_match }
+        : {}),
     },
     steps: steps as NonNullable<OntologyQuery["steps"]>,
     filters: filters as NonNullable<OntologyQuery["filters"]>,
@@ -1186,23 +1194,29 @@ export function citedEntities(citations: readonly AskCitation[]): EntityRef[] {
  * type's id being its normalized name ("ord 0000002"), a lookup by name, of
  * the entity's type or of every type, whose value normalizes to an
  * entity's id names that entity as the lookup wrote it ("ORD-0000002"); a
- * lookup of its type comes first. Anything else keeps its id: a keyed
- * type's key ("cus_1") until its page's name is read.
+ * lookup of its type comes first. Anything else keeps its id until its
+ * page's name is read: a keyed type's key as its values in words
+ * (keyText: "sAA 100|d2026-03-14" is "AA 100 · 2026-03-14"), a named type's
+ * normalized name as it is. A type is keyed as `naming` (the load's
+ * version's) declares it; a type it doesn't know is keyed when its id is a
+ * key's encoding and no normalized name ("sacme" could be either, and stays).
  *
  * @example
  * const known = knownOf(
  *   [{ callId: "a", tool: "find_entities", input: { type: "Order", by: "name", value: "ORD-0002" }, result: { kind: "recorded", summary: "1 Order found", evidenceId: "e1" } }],
  *   [],
- *   new Map([[refKey({ type: "Customer", id: "cus_1" }), "Ada Lovelace"]]),
+ *   new Map([[refKey({ type: "Customer", id: "scus_1" }), "Ada Lovelace"]]),
  * );
  * known.name({ type: "Order", id: "ord 0002" }); // "ORD-0002"
  * known.name({ type: "Order", id: "ord 0003" }); // "ord 0003"
- * known.name({ type: "Customer", id: "cus_1" }); // "Ada Lovelace"
+ * known.name({ type: "Customer", id: "scus_1" }); // "Ada Lovelace"
+ * known.name({ type: "Flight", id: "sAA 100|d2026-03-14" }); // "AA 100 · 2026-03-14"
  */
 export function knownOf(
   steps: readonly AskStep[],
   citations: readonly AskCitation[],
   named: ReadonlyMap<string, string> = new Map(),
+  naming: Naming = NO_NAMING,
 ): Known {
   const answered = steps.findLast(
     (s) => s.tool === "answer" && s.result?.kind === "ended",
@@ -1252,12 +1266,17 @@ export function knownOf(
         : [];
     }),
   );
+  const keyed = (r: EntityRef) => {
+    const t = naming.types.get(r.type);
+    return t ? t.key.length > 0 : normalizeName(r.id) !== r.id;
+  };
   return {
     entity: (h) => (typeof h === "string" ? handles.get(h) : undefined),
     name: (r) =>
       named.get(refKey(r)) ??
       names.get(refKey(r)) ??
       names.get(refKey({ type: "", id: r.id })) ??
+      (keyed(r) ? keyText(r.id) : undefined) ??
       r.id,
   };
 }
@@ -1606,7 +1625,10 @@ export function queryText(q: OntologyQuery): QueryText {
     (q.start.keys?.length
       ? ` (${q.start.keys.map((k) => (typeof k === "object" ? Object.values(k).join("/") : String(k))).join(", ")})`
       : "") +
-    (q.start.text ? ` matching ${JSON.stringify(q.start.text)}` : "") +
+    (q.start.text
+      ? ` matching ${JSON.stringify(q.start.text)}` +
+        (q.start.text_match === "best" ? " (best matches only)" : "")
+      : "") +
     whereClause(q.start.where);
   const path = (q.steps || []).reduce(
     (p, s, i) =>
@@ -2084,7 +2106,12 @@ export type Ended<S extends AskResult["status"]> = Extract<
 
 /** A question as the page shows it. */
 export type QuestionView =
+  // Queued while the month's money can't hold its reservation (metered).
   | { kind: "waiting" }
+  // Queued, and the backend's words why it waits: a workspace limit holds it
+  // back ("waiting: …", said without that prefix), or, with no attempt
+  // counted, an attempt was given back before the agent began.
+  | { kind: "held"; error: string }
   | { kind: "queued" }
   // An attempt failed (`error` says why) and the worker will try again.
   | { kind: "retrying"; error: string }
@@ -2100,10 +2127,15 @@ const micros = (s?: string) => Number(s || 0) || 0;
 
 /**
  * Whether the month's questions budget can't hold another question's
- * reservation: a queued question then waits.
+ * reservation: a queued question then waits. Never on an unmetered budget,
+ * whose questions are charged nothing.
+ *
+ * @example
+ * budgetFull({ monthlyUsdMicros: "1000000", spentUsdMicros: "900000", questionUsdMicros: "500000" }); // true
+ * budgetFull({ unmetered: true, monthlyUsdMicros: "0", questionUsdMicros: "500000" }); // false
  */
 export function budgetFull(b?: QuestionBudget | null): boolean {
-  if (!b) return false;
+  if (!b || b.unmetered) return false;
   return (
     micros(b.spentUsdMicros) +
       micros(b.reservedUsdMicros) +
@@ -2113,8 +2145,9 @@ export function budgetFull(b?: QuestionBudget | null): boolean {
 }
 
 /**
- * What a question's row says: queued (waiting for the month's budget, or
- * for another attempt after one failed), running, or how it ended. The
+ * What a question's row says: queued (held back by a limit, its `error`
+ * saying which; waiting for the month's budget, on a metered one; or for
+ * another attempt after one failed), running, or how it ended. The
  * engine's result decides an ended one's kind, so a budget stop the backend
  * records as failed shows as one, and a failure says the engine's reason:
  * a model failure but a refusal in the WFE's words, which say what failed
@@ -2128,14 +2161,18 @@ export function questionView(
 ): QuestionView {
   switch (q.status) {
     case "queued":
-      return (q.attempts || 0) > 0
-        ? {
-            kind: "retrying",
-            error: sentence(q.error || "the last attempt stopped"),
-          }
-        : budgetFull(budget)
-          ? { kind: "waiting" }
-          : { kind: "queued" };
+      // A limit that holds it back is why it waits now, after a retry too.
+      if ((q.attempts || 0) > 0 && !q.error?.startsWith("waiting: "))
+        return {
+          kind: "retrying",
+          error: sentence(q.error || "the last attempt stopped"),
+        };
+      if (q.error)
+        return {
+          kind: "held",
+          error: sentence(q.error.replace(/^waiting: /, "")),
+        };
+      return budgetFull(budget) ? { kind: "waiting" } : { kind: "queued" };
     case "running":
       return { kind: "running" };
     case "cancelled":

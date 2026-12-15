@@ -39,22 +39,38 @@ Data lives in the Compose volumes `mysql`, `storage`, `helix` and `work`, its se
 
 Drafting ontologies, reading documents and answering questions run on an AI provider. With none named, Foundry picks one as it starts, and looks again whenever **Settings › AI models** opens, so a model pulled or a server started later is used without a restart. It takes the first of:
 
-1. **Claude**, with the `ANTHROPIC_API_KEY` of the shell that ran `docker compose up` (Compose passes it to Foundry; it is never stored or logged).
-2. **OpenAI**, with that shell's `OPENAI_API_KEY`.
+1. **Claude**, with the `ANTHROPIC_API_KEY` in `local/.env` or the shell that ran `docker compose up` (Compose passes it to Foundry; it is never stored or logged). Put it in `local/.env` (`ANTHROPIC_API_KEY=sk-ant-…`) so every start finds it, whichever shell runs it; one the shell exports wins.
+2. **OpenAI**, with the `OPENAI_API_KEY` of `local/.env` or that shell.
 3. **Ollama**: the bundled one (below), else Ollama on this computer, with a model that calls tools and loads drafting's 65,536-token window; the most capable such model runs every task. Pull one first (`ollama pull qwen3.5:4b`).
 4. **LM Studio** on this computer serving a model, at `http://host.docker.internal:1234/v1`: the model it has loaded, on every task.
 
+With both `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, Claude is the default and OpenAI is Founder's extra: a Founder turn on the default may pick OpenAI's models too, run on that key. Nothing else runs on it.
+
 Otherwise none yet: data, connectors and Explore work, and drafting, uploading documents and asking wait for a provider, with a link to Settings › AI models. That page says which default was found and why ("Using qwen3.5:4b from Ollama on this computer"), and shows the power of the rest: Ollama (bundled, on this computer or another server, choosing among the models the server has, with their sizes, or one not pulled yet), Claude, OpenAI, Azure OpenAI, Amazon Bedrock or Cohere with a key, or an OpenAI-compatible server, each tested before Foundry uses it, or back to the install's default. A key entered there is stored sealed with the connector key, never in `.env`.
 
-To name the install's default instead, set `FOUNDRY_AI_PROVIDER` (in the shell or `local/.env`) and the fields its kind takes, then run `docker compose up -d` again; `none` is no provider and no search. An empty `FOUNDRY_AI_PROVIDER` passes none of the other `FOUNDRY_AI_*`. Switching provider, set each task's model (`FOUNDRY_AI_DRAFT_MODEL`, `FOUNDRY_AI_ASK_MODEL`, `FOUNDRY_AI_EXTRACT_MODEL` and `FOUNDRY_AI_VERIFY_MODEL`, each of which wins over `FOUNDRY_AI_MODEL`) to the new provider's, or delete them.
+To name the install's default instead, set `FOUNDRY_AI_PROVIDER` (in the shell or `local/.env`) and the fields its kind takes, then run `docker compose up -d` again; `none` is no provider and no search. An empty `FOUNDRY_AI_PROVIDER` passes none of the other `FOUNDRY_AI_*`. Switching provider, set each task's model (`FOUNDRY_AI_DRAFT_MODEL`, `FOUNDRY_AI_ASK_MODEL`, `FOUNDRY_AI_EXTRACT_MODEL` and `FOUNDRY_AI_VERIFY_MODEL`, each of which wins over `FOUNDRY_AI_MODEL`) to the new provider's, or delete them. Beside a named provider, `FOUNDRY_AI_EXTRA_ANTHROPIC_API_KEY` or `FOUNDRY_AI_EXTRA_OPENAI_API_KEY` is a Claude or OpenAI key for a kind the provider isn't, used only by Founder's turns on the default, which may then pick that provider's models too; one of the default's own kind, or a key too long, is left out: the provider still runs without it, and Settings › AI models and the log say why.
 
 - **Claude or OpenAI:** `anthropic` or `openai`, `FOUNDRY_AI_API_KEY`, and each task's model (Claude's are `claude-opus-5-5` to draft, `claude-sonnet-5-5` to ask and verify, `claude-haiku-5-5` to extract).
 - **Ollama:** `ollama`, `FOUNDRY_AI_BASE_URL` (`http://127.0.0.1:11434` for the bundled one, `http://host.docker.internal:11434` for this computer's) and `FOUNDRY_AI_MODEL`; `FOUNDRY_AI_CONTEXT_TOKENS` is the window it loads models with, 65,536 when empty, up to 1,048,576.
 - **An OpenAI-compatible server** (LM Studio, vLLM, Ollama's `/v1` or a gateway such as LiteLLM): `openai_compatible`, `FOUNDRY_AI_BASE_URL` including `/v1`, `FOUNDRY_AI_API` (`chat_completions`, which most servers speak and the default, or `responses`), `FOUNDRY_AI_MODEL` as the server names it, and `FOUNDRY_AI_API_KEY` if it takes one. Every task runs on that model, with no cost counted. The model must call tools and answer in structured JSON (vLLM needs `--enable-auto-tool-choice` and its model's `--tool-call-parser`); small local models may stop drafts early.
-- **Azure OpenAI:** `azure_openai`, `FOUNDRY_AI_ENDPOINT` (`https://<resource>.openai.azure.com`), `FOUNDRY_AI_API_KEY` and each task's deployment as its model.
+- **Azure OpenAI:** `azure_openai`, `FOUNDRY_AI_ENDPOINT`, `FOUNDRY_AI_API_KEY` (the resource's key 1 or 2) and each task's deployment as its model. Settings › AI models' Azure OpenAI card is the easier way: it reads the deployment from a pasted URL, prices each deployment as the model it runs, and says why a test failed in Azure's words. See [Azure OpenAI](#azure-openai) below.
 - **Amazon Bedrock:** `bedrock`, `FOUNDRY_AI_REGION`, a long-term Bedrock API key as `FOUNDRY_AI_API_KEY`, and a model or inference-profile ID that supports tool use per task. Claude through Bedrock's global inference profiles (`global.anthropic.claude-sonnet-5-5`) may run requests in any AWS commercial region; a geography's (`eu.anthropic.claude-sonnet-5-5`) stays within it, and GovCloud has none.
 
 **Review suggestions.** Where the review walk's rules can't suggest a choice (a name between candidates, a value documents disagree on), the verify model suggests one from the quotes, shown as "Founder's model · Not measured" for a person to take or not. It spends up to `FOUNDRY_REVIEW_ADVICE_MONTHLY_USD` (10) US dollars a month on the install's model and key; a local build doesn't show that spend, so your provider's console is where to see it. It never runs on Ollama or on a server taking one call at a time. `FOUNDRY_REVIEW_ADVICE=false` turns it off.
+
+### Azure OpenAI
+
+Use the Azure OpenAI card in Settings › AI models. Paste any of these from the Azure or Foundry portal into Endpoint, and Foundry calls the resource's v1 API, `https://<resource>.openai.azure.com/openai/v1`:
+
+- the resource's endpoint: `https://<resource>.openai.azure.com`, `https://<resource>.cognitiveservices.azure.com` or `https://<resource>.services.ai.azure.com`, with or without `/openai` or `/openai/v1`;
+- a deployment's Target URI, such as `https://<resource>.openai.azure.com/openai/deployments/<deployment>/chat/completions?api-version=...`, which also fills in the deployment;
+- a Foundry project's endpoint (`.../api/projects/<project>`) or `.../models`.
+
+It can't call an API Management gateway (`*.azure-api.net`), a serverless model endpoint (`*.models.ai.azure.com`, `*.inference.ml.azure.com`), or Azure Government or China (`*.azure.us`, `*.azure.cn`); the card says which. The resource must take keys (not Entra ID sign-in only) and accept calls from this computer's network.
+
+With `FOUNDRY_AI_PROVIDER=azure_openai`, a deployment named as a model in Helix's price table is priced as that model; any other deployment name is priced as the dearest OpenAI model in the table, so spending caps count high, never low: choose it in the card to price it as the model it runs. A default `.env` names that Foundry can't use (a wrong endpoint, a field its kind doesn't take) doesn't stop Foundry: it starts without a provider and Settings › AI models says why, naming the `.env` variable to fix. Foundry tests the `.env`'s default once as it starts: Settings › AI models says what failed and what the provider said (as does `docker compose logs foundry`), and drafts still run on it.
+
+An Azure resource can also be used as a custom OpenAI-compatible server: base URL `https://<resource>.openai.azure.com/openai/v1`, its key, and each deployment as the model. Price its models at the deployment's rates on the card; through `.env` (`openai_compatible`) its use counts no cost, so the spending caps never stop it.
 
 Cohere is chosen in Settings › AI models only, never as the install's default: Helix has no prices for its models, so each one's are entered there.
 
@@ -71,23 +87,57 @@ Foundry runs in Docker, so a server on this computer is `host.docker.internal`, 
 
 ## Questions
 
-Each read of the graph a question makes may run 30 s and read 100,000 matches into memory, and each of its Helix requests ends at 30 s; the whole question has 299 s, the most the ontology agent allows. That answers reads over a month of one type's rows (50,000 orders of a 300,000-order load took 6 to 8 s a read), where the hosted caps, the agent's own 5 s and 20,000, stop them. Higher caps don't answer everything: a read's time grows with every row of its type, not only the month's, so a larger load reaches them again, and no read counts the entities linked more than once (how many customers ordered twice, say), whatever the caps. A `helix_query` read, which the agent writes in Helix's own query language, runs inside Helix and only the Helix timeout and the question's time bound it.
+Each read of the graph a question makes may run 150 s and read 1,000,000 matches into memory, and each of its Helix requests ends at 150 s; the whole question has 299 s, the most the ontology agent allows. That answers reads over one type of a 500,000-entity load (50,000 orders of a 300,000-order load took 6 to 8 s a read), where the hosted caps, the agent's own 5 s and 20,000, stop them. Higher caps don't answer everything: a read's time grows with every row of its type, not only the month's, so a larger load reaches them again, and no read counts the entities linked more than once (how many customers ordered twice, say), whatever the caps. A `helix_query` read, which the agent writes in Helix's own query language, runs inside Helix and only the Helix timeout and the question's time bound it.
+
+On Ollama or an OpenAI-compatible server, whose models count no cost, a question costs nothing: none is charged, so the month's question budget never fills, and Ask and the MCP name no dollars (`list_questions` says `unmetered`). Questions are still bounded by their counts: 30 asked an hour and 2 running at once, a question over that waiting with an error that says which. A model priced in Settings › AI models (Claude, OpenAI and the other keyed kinds) is charged as hosted is, against the month's budget.
 
 A read stopped at a cap fails its step, which says which cap and its value, and the agent then reads narrower or answers that it can't:
 
-| The step says                                                                                                | Its setting                                                          |
-| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| `too slow: the read ran past limits.read.wall_ms, 30000 ms`                                                  | `foundry.ask.read_wall_ms`, in milliseconds, at most `max_wall_secs` |
-| `too broad: the query would read … matches into memory, more than limits.read.scan_entities, 100000, allows` | `foundry.ask.read_scan_entities`                                     |
-| `the store did not answer within 30s: each graph request ends at helix.timeout_secs`                         | `foundry.ask.helix_timeout_secs`                                     |
+| The step says                                                                                                 | Its setting                                                  |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `too slow: the read ran past limits.read.wall_ms, 150000 ms`                                                  | `FOUNDRY_ASK_READ_WALL_MS`, in milliseconds, at most 299,000 |
+| `too broad: the query would read … matches into memory, more than limits.read.scan_entities, 1000000, allows` | `FOUNDRY_ASK_READ_SCAN_ENTITIES`                             |
+| `the store did not answer within 150s: each graph request ends at helix.timeout_secs`                         | `FOUNDRY_ASK_HELIX_TIMEOUT_SECS`                             |
 
-To change one, add its variable to foundry's `environment` in `local/compose.yaml` (`HELIX_FOUNDRY__ASK__READ_WALL_MS`, `HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES`, `HELIX_FOUNDRY__ASK__HELIX_TIMEOUT_SECS`) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so raise both together. The question's lease, `foundry.ask.lease` (3 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 90 s, raise it too (`HELIX_FOUNDRY__ASK__LEASE`, such as `5m`). More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
+To change one, set its variable in `local/.env` (`local/.env.example` lists them) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so change both together. The question's lease, `FOUNDRY_ASK_LEASE` (5 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 150 s, raise it too. More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
+
+## Limits
+
+What an install spends and how much it runs at once are set in `local/.env` (`local/.env.example` lists each with its default); run `docker compose up -d` again after a change.
+
+**Spend**, in US dollars on the install's model key: `FOUNDRY_LOAD_MAX_USD` (20) one load; `FOUNDRY_MONTHLY_USD` (100) a month of loads and drafts; `FOUNDRY_DRAFT_MAX_USD` (10) one draft; `FOUNDRY_ASK_MAX_USD` (0.5) one question and `FOUNDRY_ASK_MONTHLY_USD` (30) a month of them; `FOUNDRY_ASSISTANT_MONTHLY_USD` (30) a month of the Assistant's turns; `FOUNDRY_WORKFLOWS_MONTHLY_USD` (20) a month of workflows' Assistant steps. A local build doesn't show spend: your provider's console does. A draft that stops short (its conversation too long, say) carries on by itself up to twice, within the same caps: $10, 200 steps and 40 minutes in all, which its page shows. Continue on a draft that stopped early starts it again with fresh ones.
+
+**At once:**
+
+| Variable                         | Default | What it is                                                                                                                                                                                                                                                      |
+| -------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FOUNDRY_LOADS_AT_ONCE`          | 3       | Loads at once, each of another ontology: a second load of one ontology waits for the first.                                                                                                                                                                     |
+| `FOUNDRY_LOAD_DOCUMENTS_AT_ONCE` | 12      | Documents one load reads at once. On a model server taking one call at a time (Ollama), lower it and loads.                                                                                                                                                     |
+| `FOUNDRY_AGENT_TURNS`            | 8       | The ontology agent's drafting turns and load calls at once: at least loads at once plus 4, for two drafts at once, a revision and an enrichment measure.                                                                                                        |
+| `FOUNDRY_SYNCS_AT_ONCE`          | 3       | Syncs at once, all of them of the one workspace if need be.                                                                                                                                                                                                     |
+| `FOUNDRY_MODEL_CALLS`            | 36      | Calls in flight to one model (its endpoint and key), shared by every load, draft and question: at least loads at once times documents at once, or loads beside each other read fewer. Your provider's rate limit (Azure's tokens a minute) is the real ceiling. |
+| `FOUNDRY_LOAD_TIMEOUT`           | 6h      | How long one attempt of a load may run before it is retried. Loads at once share one HelixDB, which writes one at a time.                                                                                                                                       |
+| `FOUNDRY_SYNC_TIMEOUT`           | 6h      | How long one attempt of a sync may run. A PostgreSQL table is read in one query, so a dropped connection (a Neon database suspending, say) restarts its read.                                                                                                   |
+
+A call the agent is too busy for is tried again about 10 s later, without counting against the load's attempts.
+
+**Sizes:** `FOUNDRY_WORK_MAX_BYTES` (100 GiB) is the tables one load or draft unpacks into the `work` volume. Loads share their files, as drafts share theirs, so a table several ontologies read is unpacked once. Files nothing uses stay for the next load or draft up to `FOUNDRY_WORK_KEEP_BYTES` (4 GiB each for loads and drafts), the least recently used going first: every sync replaces its tables' files, so the old ones never fill the disk. The volume holds what the loads and drafts running use, at most `FOUNDRY_WORK_MAX_BYTES` each, or those 4 GiB if more. `FOUNDRY_SYNC_MAX_ROWS` (100,000,000) and `FOUNDRY_SYNC_MAX_TABLE_BYTES` (4 GiB, the most a table may be) cap one synced table.
+
+A question makes at most 12 reads of the graph (searching and reading documents isn't counted) and 20 steps, then answers with what it read, so the agent can't keep reading a large load until the question's time runs out. Set them in `local/.env` (`local/.env.example`): `FOUNDRY_ASK_MAX_READS`, `FOUNDRY_ASK_MAX_STEPS` and `FOUNDRY_ASK_READ_SCAN_ENTITIES` (the matches a read may hold, above), then run `docker compose up -d` again; unset, each is `foundry.yaml`'s. The reads cap needs an `ontology-agent` that takes `limits.max_reads` (contract 4.39.0); an older one refuses every question while it is sent.
 
 ## Images
 
-`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.10, `foundry` 0.1.9 and `ontology-agent` 0.1.6, with HelixDB v0.0.22. `foundry` and `ontology-agent` are released as a pair, on one agent contract (4.38.0 for these). Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
+`docker compose up` pulls Foundry's release images: `foundry-site` 0.1.10, `foundry` 0.1.9 and `ontology-agent` 0.1.6, with HelixDB v0.0.22. `foundry` and `ontology-agent` are released as a pair, on one agent contract: the Foundry image workflow (`.github/workflows/foundry-image.yml`) releases a `foundry` only beside an agent that speaks the contract it was built with, and CI's required check (`.github/workflows/ci.yml`) checks the pair this file pins on every change to it. Each, and HelixDB, is pinned by its tag and digest, so a tag pushed again never changes what runs. To run the site and the backend built from this checkout instead, set `FOUNDRY_SITE_IMAGE=helix-foundry/site:local` and `FOUNDRY_IMAGE=helix-foundry/foundry:local` in `local/.env` and run `docker compose build` first: without both set, the build fails with `build tag cannot contain a digest`. A `FOUNDRY_*IMAGE` override runs as given, a plain tag too.
 
 Upgrading from HelixDB v0.0.16 (`foundry` 0.1.4 and earlier) changes the stored data, once, on the first start: HelixDB rewrites its label index and turns stored RFC 3339 strings into typed datetimes in the background (a property under a text or vector index keeps its strings), and Foundry then loads every ontology's current load again, so its datetimes are written as the new agent writes them. Date filters may miss until that reload finishes. An install can't go back to v0.0.16 or older images afterwards: back up the volumes first if you might need to.
+
+Upgrading from HelixDB v0.0.18 is one way. On its first start, HelixDB v0.0.22 moves the `helix` volume to storage version 8 (`docker compose logs helix` says `index storage admits dropped-generation entries`) and deletes the index queues already drained (`deleted drained index operation queues`, when it finds any). It rewrites no node or edge, so it is quick, and every ontology reads its loads as before, with no reload. v0.0.18 and older then refuse the volume (`Unsupported index storage version 8; this binary supports 7`) and restart until you stop them, so the only way back is a backup. Take it before you update this checkout, while `docker compose` still names v0.0.18:
+
+1. In the checkout you run now, run the **Back up** block in [Back up and restore](#back-up-and-restore). It stops the stack, archives all five volumes, `helix` with them, and starts the old images again.
+2. Update the checkout (`git pull`), then run `docker compose up -d --wait`. Compose pulls v0.0.22 and starts it on the volume.
+3. Check `docker compose logs helix` for `index storage admits dropped-generation entries` (and `deleted drained index operation queues` when it found any) and no `ERROR`.
+
+To go back, restore that backup with the checkout it came from (its `images.txt` lists v0.0.18). Never set `FOUNDRY_HELIX_IMAGE` to v0.0.18 or older on an upgraded volume.
 
 An older `FOUNDRY_IMAGE` or `FOUNDRY_AGENT_IMAGE` left in `local/.env` still starts, and then fails every draft, load and question with a contract mismatch (`the ontology agent speaks contract 4.35.0, not 4.38.0`). `foundry` checks this once at start and logs `ontology agent: speaks another contract` with both versions (`docker compose logs foundry`). Remove the override, or set both to one release's images, and run `docker compose up -d` again.
 
@@ -185,6 +235,45 @@ After a few questions, the site asks once whether you'd like to star helixdb/hel
 
 Foundry connects from inside Docker: a database on this machine is `host.docker.internal`. Private addresses are allowed.
 
+## Start a sync from your own pipeline
+
+When another job publishes into a database Foundry reads, sync after the publication commits instead of on a clock: a scheduled sync can start before it ends and read the previous state, which an ontology that refreshes by itself (`autoRefresh`) then loads. With the owner token loaded as in [Connect your agent](#connect-your-agent), and the IDs from `GET /v1/workspaces` and `GET /v1/workspaces/WORKSPACE_ID/foundry/connectors`, turn the connection's automatic syncs off once:
+
+```sh
+curl --fail-with-body -X PATCH http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/connectors/CONNECTOR_ID \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"syncEverySeconds":"-1"}'
+```
+
+Its `schedule.everySeconds` then reads `-1` (`0` returns to the default interval). Give the publisher a key of its own that may sync this connection and nothing else: create a [scoped credential](#scoped-credentials-for-agents), then grant it the connection with its Syncs permission:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_CONNECTOR","connectorId":"CONNECTOR_ID"}],"workflows":false,"syncs":true}'
+```
+
+Then make this the publisher's last step, with that key's token in `FOUNDRY_SYNC_TOKEN`, run only once its transaction has committed (a systemd `OnSuccess=` unit, a CI job's next step). `followUp` is never refused while a sync is queued or running: it answers the one sync that reads the database after the request, which is a new sync when none is live, the live sync while it has not started reading, or else a follow-up that is queued once the live sync ends, however it ends, and that every later request shares. The step waits for that sync to end:
+
+```sh
+api=http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry
+auth="Authorization: Bearer $FOUNDRY_SYNC_TOKEN"
+sync=$(curl --fail-with-body -sS -X POST "$api/connectors/CONNECTOR_ID:sync" \
+  -H "$auth" -H 'Content-Type: application/json' -d '{"full":true,"followUp":true}' | jq -r .sync.id)
+while :; do
+  status=$(curl -fsS "$api/connector-syncs/$sync" -H "$auth" | jq -r .sync.status)
+  case $status in
+    CONNECTOR_SYNC_STATUS_SUCCEEDED) break ;;
+    CONNECTOR_SYNC_STATUS_FAILED) echo "sync $sync failed" >&2; exit 1 ;;
+  esac
+  sleep 5
+done
+```
+
+A sync whose attempt failed stays `CONNECTOR_SYNC_STATUS_QUEUED` and retries by itself (its `attempts`, `error` and `nextAttemptAt` say why and when); `FAILED` is final. `"full":true` reads every table in full; without it, a sync reads only what changed where the connection can tell. Without `followUp`, a request while a sync is queued or running is refused with 409 (`ALREADY_EXISTS`). The key may start a sync of a connection its grants hold in full (a `KIND_CONNECTOR` or `KIND_WORKSPACE` target, on a connection that doesn't limit its items to their readers, as Slack does) and read that connection's syncs; any other connection's sync is 404, and the list of syncs is refused. The owner token may do the same without a key.
+
 ## Ports
 
 The site must stay on `http://localhost:3000` and the store on `http://localhost:8333`: the site refuses any other host, and documents upload to the address Foundry signs. To move them, edit `local/compose.yaml`:
@@ -202,23 +291,58 @@ Foundry's MCP and HTTP Ask are published on this computer's loopback, `127.0.0.1
 
 The local MCP is `http://localhost:8081/mcp`. It and HTTP Ask answer only for `localhost`, `127.0.0.1`, `::1`, `host.docker.internal` and the host of `HELIX_LOCAL__SITE_ORIGIN`. It supports Foundry end to end: discovery, connectors, documents, ontology generation and revision, loading, graph reads and Ask. API sources and cloud administration are unavailable locally. The site’s **Set up with your agent** prompt carries your workspace and current setup into the agent.
 
-Use the install’s existing owner token as a bearer. From the repository root, load it into the environment without printing it:
+Use the install’s owner token as a bearer, kept in the client’s own MCP settings, so a new terminal, a restart of the client or a reboot keeps the connection. Run these once, from the repository root; each reads the token from Foundry’s secrets volume without printing it. Then restart the client.
+
+**Claude Code** (every project, in `~/.claude.json`):
 
 ```sh
-export FOUNDRY_LOCAL_TOKEN="$(docker compose exec -T foundry cat /secrets/site-token)"
+claude mcp add --scope user --transport http foundry http://localhost:8081/mcp \
+  --header "Authorization: Bearer $(docker compose exec -T foundry cat /secrets/site-token)"
 ```
 
-Configure the MCP client to read `FOUNDRY_LOCAL_TOKEN` and send `Authorization: Bearer <token>`. The token acts as the owner of every local workspace. Keep it in the client’s environment, out of prompts and browser code. No OAuth sign-in is required. The API port is published only on loopback; tools run on this computer.
+**Codex** (`~/.codex/config.toml`):
+
+```sh
+cat >> ~/.codex/config.toml <<EOF
+
+[mcp_servers.foundry]
+url = "http://localhost:8081/mcp"
+http_headers = { Authorization = "Bearer $(docker compose exec -T foundry cat /secrets/site-token)" }
+EOF
+```
+
+**Claude Desktop** reaches a local MCP through a bridge (its Connectors can't reach this computer’s loopback). Copy the token (`docker compose exec -T foundry cat /secrets/site-token | pbcopy` on a Mac), then add this to `claude_desktop_config.json` (Settings › Developer › Edit Config), pasting the token after `Bearer `:
+
+```json
+{
+  "mcpServers": {
+    "foundry": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "http://localhost:8081/mcp",
+        "--header",
+        "Authorization:${FOUNDRY_AUTH}"
+      ],
+      "env": { "FOUNDRY_AUTH": "Bearer <token>" }
+    }
+  }
+}
+```
+
+The token is then stored in that client’s config file, in plain text, and acts as the owner of every local workspace: keep it out of prompts, shared dotfiles and browser code, and give an agent that needs less a [scoped credential](#scoped-credentials-for-agents) instead. It lasts as long as the install’s `secrets` volume. No OAuth sign-in is required. The API port is published only on loopback; tools run on this computer.
 
 Changes use `helix_foundry_prepare_operation` followed by `helix_foundry_execute_operation` after confirmation. The confirmation lasts five minutes, binds the exact operation and payload, and can be consumed once: one that has expired or doesn't match fails with `failed_precondition`, so prepare it again. After a lost response or an already-consumed confirmation, read the current state before retrying: token consumption does not prove the operation finished.
 
 ## Scoped credentials for agents
 
-Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install. Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
+Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install, except to start syncs of the connections it holds in full once its Syncs permission is on (`"syncs":true` with its grants; see [Start a sync from your own pipeline](#start-a-sync-from-your-own-pipeline)). Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
 
-With the owner token loaded as above, create a credential through the local REST API:
+Load the owner token into this shell, without printing it, then create a credential through the local REST API:
 
 ```sh
+export FOUNDRY_LOCAL_TOKEN="$(docker compose exec -T foundry cat /secrets/site-token)"
 curl --fail-with-body http://localhost:8081/v1/workspaces/WORKSPACE_ID/service-credentials \
   -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
   -H 'Content-Type: application/json' \
@@ -240,20 +364,75 @@ This replaces the credential's source grants; list every set it should retain. S
 
 List credentials with `GET /v1/workspaces/WORKSPACE_ID/service-credentials`. Revoke one with `DELETE /v1/workspaces/WORKSPACE_ID/service-credentials/CREDENTIAL_ID`, using the owner's bearer. Revocation, expiration and source-grant changes are checked on subsequent calls; removing every grant does not restore owner access. No restart is needed.
 
+## Reach the MCP from another container only
+
+To let an agent in another container on this machine call the MCP without reaching the site, the store or anything else of Foundry's, put a small proxy between them. Foundry's MCP answers only for the names above, so a container calling `pod:8081/mcp` is refused, and joining the `pod`'s network would also reach the store on 8333. The proxy forwards `/mcp` alone to the `pod`, as `localhost`, and answers 404 to everything else; the agent's network holds only the proxy. Bearers pass through unchanged, so the agent still needs one: give it a [scoped credential](#scoped-credentials-for-agents) rather than the owner token.
+
+Add a `compose.override.yaml` at the repository's root (Compose reads it beside `compose.yaml`, so run `docker compose` from the root; it needs Compose 2.23.1 or newer for `configs.content`):
+
+```yaml
+services:
+  mcp-proxy:
+    image: caddy:2-alpine
+    configs: [{ source: mcp-proxy, target: /etc/caddy/Caddyfile }]
+    networks: [default, foundry-mcp]
+    depends_on:
+      foundry: { condition: service_healthy }
+    restart: unless-stopped
+
+networks:
+  # The agent's side: no route out, and nothing on it but the proxy.
+  foundry-mcp:
+    name: foundry-mcp
+    internal: true
+
+configs:
+  mcp-proxy:
+    content: |
+      :8081 {
+        handle /mcp {
+          reverse_proxy pod:8081 {
+            header_up Host localhost
+          }
+        }
+        handle {
+          respond 404
+        }
+      }
+```
+
+Then `docker compose up -d --wait`. In the agent's own compose project, join it to that network and point it at the proxy:
+
+```yaml
+services:
+  agent:
+    image: your-agent
+    environment:
+      FOUNDRY_MCP_URL: http://mcp-proxy:8081/mcp
+      FOUNDRY_TOKEN: ${FOUNDRY_TOKEN} # a scoped credential
+    networks: [foundry-mcp]
+
+networks:
+  foundry-mcp:
+    external: true
+```
+
+An internal network has no route out: if the agent needs one (to reach its model, say), give it a second network of its own, never one Foundry's services are on. The MCP refuses a request whose `Origin` header names another host, as a browser's would; MCP clients outside a browser send none.
+
 ## The Assistant on your Claude or ChatGPT subscription
 
 Foundry's Assistant runs on the install's AI provider. It can instead run on the Claude Code or Codex you're signed in to on this computer, counting against your own Claude or ChatGPT plan's limits instead of the install's provider: a small helper, outside Docker (your CLIs' logins are this computer's), takes each turn and drives your own `claude` or `codex app-server`, with a token for that turn alone.
 
-1. In Foundry, Settings › AI models, choose your Claude subscription or your ChatGPT subscription (Codex). Codex runs with your own Codex setup (its MCP servers and plugins), so choosing it the first time says what it runs with, and you confirm that once. Then Pair a helper shows a one-time code, good for ten minutes, and the command that pairs a helper with it:
+1. In Foundry, Settings › AI models, choose your Claude subscription or your ChatGPT subscription (Codex). Codex runs with your own Codex setup (its MCP servers and plugins), so choosing it the first time says what it runs with, and you confirm that once. The choice applies once the page sees a helper running that CLI, on its first hello (this browser keeps the choice if you leave the page; come back to it to apply it); until then new threads run on the install's provider. Pair a helper shows a one-time code, good for ten minutes, and the command that pairs a helper with it:
 
    ```sh
-   npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_…
+   npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_…
    ```
 
    Run it here, with Node 24 and Claude Code (`claude`, then `/login`) or Codex 0.169.0 or later (`codex login`, with ChatGPT) installed and signed in. The helper keeps its token in `~/.config/helix-foundry/agent-host.json`, readable by you alone; Foundry keeps only its hash.
 
-2. `npx -y @helixdb/foundry-agent-host@0.1.0 install` keeps it running, now and at every login (a launchd agent on macOS, a systemd user unit on Linux), or `… run` runs it in a terminal. `… doctor` says what stands in the way.
-3. New threads of that workspace run on that CLI from then on; a thread keeps where it started. While no helper has called Foundry for 30 seconds, or its Codex is older than 0.169.0, the Assistant says so instead of sending.
+2. `npx -y @helixdb/foundry-agent-host@0.1.1 install` keeps it running, now and at every login (a launchd agent on macOS, a systemd user unit on Linux), or `… run` runs it in a terminal. `… doctor` says what stands in the way.
+3. New threads of that workspace run on that CLI from then on; a thread keeps where it started while its helper runs. While no helper has called Foundry for 30 seconds, or its Codex is older than 0.169.0, the Assistant says so instead of sending, and offers to run new threads on the install's provider in one click: once they do, a thread whose helper isn't running goes on there too, from its next message, and leaves its CLI session behind.
 
 Claude Code can call nothing but Foundry's tools. Codex runs with your own setup, its shell, sub-agents, web search and image viewer off, read-only, and the helper declines every command or file change it asks for, and any tool call of your servers that asks for approval; one that doesn't ask can run. A managed Codex configuration that turns any of that back on stops its turns. [The helper's README](../agent-host/README.md#codex) says exactly what holds, and how it was tested.
 
@@ -267,4 +446,4 @@ Use `POST http://localhost:8081/v1/ontologies/<ontology-id>/ask` with the same b
 
 A request waits up to 25 seconds. A terminal question returns 200; a pending question returns 202 and a relative `Location`. GET that location with the same bearer until `done` is true. Inspect `status`, including `cannot_answer`, `failed` and `cancelled`. Reuse the idempotency key after a lost POST response; it returns the original question and load. Disconnecting stops the wait, not the durable question.
 
-Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.
+Answers and citations use the same compact result as MCP, without query output rows; an integer past 2^53 comes as a string of its digits, which JSON numbers would round. GET the question with `?include_outputs=true` for the rows its answer's visuals showed, as recorded when it was answered (`visual_outputs`, up to 512 KiB). Posting a query of the answer to `/reads` again is a fresh read of the load as it is now, which later writes to that load (a sync applied in place, a document's extract) may have changed. See [the HTTP contract](../contract/foundry-integration.openapi.json) and [the Python tool example](../examples/ask_tool.py). Hosted, only the development stamp serves these routes for now, on `https://mcp.dev.helix-db.com`, with an existing service credential granted query-read access to the ontology’s project; `https://mcp.helix-db.com` doesn't serve them yet.

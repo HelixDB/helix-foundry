@@ -69,9 +69,16 @@ var foundryOperationDocs = []foundryOperationDoc{
 			"Ask the user, never answer for them: show each question with its options, the recommended one marked, and let them answer in their own words too. " +
 			"Every blocking question needs an answer unless use_defaults, which answers each question left out with its recommended answer (or leaves it to the agent); " +
 			"questions no one answers take those at the generation's answers_due_at."},
-	{name: "set_current_version", doc: "{version_id, expected_current_version_id}: the current version as you read it, empty when there is none."},
-	{name: "create_load", doc: "{version_id}."},
-	{name: "set_current_load", doc: "{load_id}."},
+	{name: "set_current_version", doc: "{version_id, expected_current_version_id}: the current version as you read it, empty when there is none. " +
+		"Its confirmation's note names what the version lacks that the current version defines, which new loads stop writing: tell the user before they run it."},
+	{name: "create_load", doc: "{version_id, staged}: staged (optional) writes the load beside the current load, which keeps serving: its end never makes it current. " +
+		"Read its reviews (" + toolFoundryListReviews + " with its load_id) and ask on it, then make it current with set_current_load or discard it with delete_load. " +
+		"A staged load needs a current load, and one staged load at a time: another is refused while one is writing, ready or partial."},
+	{name: "set_current_load", doc: "{load_id}: a ready or partial load, a staged one included, becomes the one the Explorer, Records and questions read."},
+	{name: "cancel_load", doc: "{load_id}: stops a load still being written (queued or writing), a staged one included, and deletes what it wrote so far; the current load and version stay as they are. " +
+		"The current load, or one no job is writing, is refused."},
+	{name: "delete_load", doc: "{load_id}: deletes a ready, partial or failed load that is not current, such as a staged load you won't make current, which frees the one staged slot. " +
+		"The current load, or one a job is writing (cancel_load stops that), is refused."},
 	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version. " +
 		"Only document routes (extraction.*), rules, constraints and the People enrichment item are edited; an existing type takes new identifiers and new props that People enrichment, a route or a mapping of the edits fills; " +
 		"an existing table mapping takes only new props bound to columns its table already has (put the type with the prop too); a new link is the one People enrichment states or one a route reads. " +
@@ -99,9 +106,23 @@ var foundryOperationDocs = []foundryOperationDoc{
 			"resolve {resolve: {entity_key}} with one of its candidates or {resolve: {not_in_data: true}}; " +
 			"prop {prop: {text|integer|number|boolean: value}} (an integer as a string of digits) or {prop: {null: true}} to remove the property; " +
 			"release {release: {statement_hash}} to approve the statement it holds back or {reject: {statement_hash}} to say it is wrong, with its statement_hash. " +
+			"A release of a review whose not_approvable is set is refused: with two_readings, a reject rejects every statement of its claim at its place, and none can be approved in this load. " +
+			"No decision settles a table row's review (row). " +
 			"A resolve, a release and a prop apply to the current load at once (" + toolFoundryListReviewDecisions + "'s applied says what became of each): " +
 			"a resolve that chooses an entity also links that name to it in every document of that load where the load would otherwise ask, " +
 			"and not_in_data applies to the review's document only; a resolve of a name the load already links another way applies from the next load. A reject is sent to no load."},
+	{name: "remove_review_decision",
+		doc: "{decision_id}: removes a saved review decision (an id " + toolFoundryListReviewDecisions + " lists, or a settle_review result's), so no later load reads it. Owners and admins only. " +
+			"What the current load does depends on the decision's kind and its applied there, and the result's effect says which, as read just before removing (" +
+			toolFoundryListReviewDecisions + " says what happened): " +
+			"taken_back, a release whose applied.takes_back is true: that load is sent the take-back at once and lists it as a withdraw; " +
+			"value_withdrawn, a prop that load holds: the property goes back to what its other statements give; " +
+			"kept_until_next_load, a resolve that load already applied: it stays applied there until a new load " +
+			"(a link stays linked wherever it was linked, and that load goes on linking the name in documents it reads later, uploads and documents read again; not_in_data stays settled in its document); " +
+			"unconfirmed, a resolve whose job failed before saying what it did: that load stops applying it, but the name may already be linked where the job reached; " +
+			"listed_again, a reject: people see its claim under Needs review again; " +
+			"dropped, anything that load has not written. A withdraw is not a saved decision, and is refused. " +
+			"The confirmation names the decision by its id alone, and the result's decision is the one removed. Removing is not undone: settle the review again."},
 	{name: "create_dashboard",
 		doc: "{name, description, spec}: a dashboard of the workspace, unpinned, which every member sees and reads as themselves; " +
 			"a name of 1 to 120 characters, a description of at most 1000, and a spec (none for no tiles yet). Preview each tile with " + toolFoundryPreviewDashboardTile + " first. " +

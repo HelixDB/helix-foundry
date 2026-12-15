@@ -11,7 +11,14 @@ tsconfig.json
 docs-media
 # The backend's render goldens, byte for byte
 tests/unit/__fixtures__/event-render
+# The backend's reminder schedule goldens, byte for byte
+tests/unit/__fixtures__/reminder-addresses.json
+tests/unit/__fixtures__/reminder-schedule.json
 # The Go module: gofmt formats it, and its testdata is byte for byte
 backend
 # The helper's build
 agent-host/dist
+# The Zapier app's build
+integrations/zapier/build
+# Helm's templates: Go templates that render YAML, not YAML
+deploy/chart/foundry/templates

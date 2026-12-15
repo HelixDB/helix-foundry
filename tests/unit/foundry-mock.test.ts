@@ -745,6 +745,190 @@ describe("mock ontologies", () => {
   });
 });
 
+describe("mock staged loads", () => {
+  // As the backend's staged loads (store/foundry_staged_loads_test.go):
+  // written beside the current load, never made current by their end.
+  const summary = async () =>
+    (await call("GET", "/v1/workspaces/ws_acme/foundry/review-summary")).body;
+  const loaded = async () => {
+    await call("POST", `${O}:set-current`, {
+      versionId: "ver_seed_3",
+      expectedCurrentVersionId: "ver_seed_1",
+    });
+    Object.assign(config, { loadStepMs: 100 });
+  };
+  const load = async (clientToken: string, staged?: boolean) =>
+    call("POST", `${O}/loads`, {
+      versionId: "ver_seed_3",
+      clientToken,
+      ...(staged === undefined ? {} : { staged }),
+    });
+  const loads = async () =>
+    (await call("GET", `${O}/loads`)).body.loads as {
+      id: string;
+      status: string;
+      current: boolean;
+      origin: string;
+    }[];
+
+  it("needs a current load, and stages one at a time", async () => {
+    await loaded();
+    expect(refusal(await load("s0", true))).toEqual([
+      400,
+      "a staged load keeps the current load serving; load the ontology first",
+    ]);
+    const first = (await load("u1")).body.load;
+    expect(first.origin).toBe("user");
+    vi.setSystemTime(Date.now() + 10_000);
+    const staged = (await load("s1", true)).body.load;
+    expect(staged).toMatchObject({ origin: "staged", status: "writing" });
+    // The same token, staged differently, while the load shows it.
+    expect(refusal(await load("s1"))).toEqual([
+      400,
+      "client_token was already used for a load staged differently",
+    ]);
+    expect((await load("s1", true)).body.load.id).toBe(staged.id);
+    // Another version is refused before anything else, as the backend's.
+    expect(
+      refusal(
+        await call("POST", `${O}/loads`, {
+          versionId: "ver_seed_1",
+          clientToken: "s1",
+          staged: true,
+        }),
+      ),
+    ).toEqual([400, "client_token was already used for another version"]);
+    vi.setSystemTime(Date.now() + 10_000);
+    // Its end never makes it current.
+    expect(
+      (await loads()).map((l) => [l.id, l.status, l.current, l.origin]),
+    ).toEqual([
+      [staged.id, "ready", false, "staged"],
+      [first.id, "ready", true, "user"],
+    ]);
+    expect(refusal(await load("s2", true))).toEqual([
+      400,
+      "a staged load is already waiting; make it current or discard it first",
+    ]);
+    // A person's load still goes ahead beside it.
+    expect((await load("u2")).status).toBe(200);
+  });
+
+  it("refuses a person's failed load replayed as staged", async () => {
+    await loaded();
+    Object.assign(config, { loadOutcome: "fail" });
+    await load("u1");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await loads())[0]).toMatchObject({
+      status: "failed",
+      origin: "user",
+    });
+    // A staged load that fails stays staged, so this one never was.
+    expect(refusal(await load("u1", true))).toEqual([
+      400,
+      "client_token was already used for a load staged differently",
+    ]);
+  });
+
+  it("reads a staged load's cards, then makes it the person's load", async () => {
+    await loaded();
+    const first = (await load("u1")).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    const staged = (await load("s1", true)).body.load;
+    // Being written: counted as indexing, its cards not served yet.
+    expect((await summary()).staged).toEqual([
+      {
+        ontologyId: "ont_acme_contracts",
+        loadId: staged.id,
+        open: 0,
+        indexing: true,
+      },
+    ]);
+    const cards = (loadId: string) =>
+      call(
+        "GET",
+        `${O}/review-cards?lane=FOUNDRY_REVIEW_LANE_DECIDE&loadId=${loadId}`,
+      );
+    expect(refusal(await cards(staged.id))).toEqual([
+      400,
+      "the load is not ready",
+    ]);
+    vi.setSystemTime(Date.now() + 10_000);
+    const ready = await summary();
+    expect(ready.staged).toEqual([
+      expect.objectContaining({ loadId: staged.id, indexing: false }),
+    ]);
+    expect(ready.ontologies).toContainEqual(
+      expect.objectContaining({
+        ontologyId: "ont_acme_contracts",
+        loadId: first.id,
+      }),
+    );
+    expect((await cards(staged.id)).body.loadId).toBe(staged.id);
+    expect((await cards(first.id)).body.loadId).toBe(first.id);
+    expect(refusal(await cards("load_missing"))).toEqual([
+      404,
+      "load not found",
+    ]);
+    // Made current, it is the person's load, and no longer staged.
+    const promoted = (
+      await call("POST", `${O}/loads/${staged.id}:set-current`, {})
+    ).body.load;
+    expect(promoted).toMatchObject({ current: true, origin: "user" });
+    expect((await summary()).staged).toEqual([]);
+    // The load it replaced is neither current nor staged: its cards aren't
+    // read.
+    expect(refusal(await cards(first.id))).toEqual([
+      400,
+      "only the current load's reviews, or a staged load's, can be read",
+    ]);
+  });
+
+  it("discards a staged load, keeping the current one serving", async () => {
+    await loaded();
+    const first = (await load("u1")).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    // Cancelled while it is written.
+    const writing = (await load("s1", true)).body.load;
+    expect(
+      (await call("POST", `${O}/loads/${writing.id}:cancel`, {})).body.load,
+    ).toMatchObject({ status: "deleting", origin: "staged" });
+    vi.setSystemTime(Date.now() + 10_000);
+    // Deleted once ready.
+    const ready = (await load("s2", true)).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    expect(
+      (await call("DELETE", `${O}/loads/${ready.id}`)).body.load.status,
+    ).toBe("deleting");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await loads()).map((l) => [l.id, l.current])).toEqual([
+      [first.id, true],
+    ]);
+    // Nothing waits: another may be staged.
+    expect((await load("s3", true)).status).toBe(200);
+  });
+
+  it("keeps a waiting staged load outside the loads retention keeps", async () => {
+    await loaded();
+    await load("u0");
+    vi.setSystemTime(Date.now() + 10_000);
+    const staged = (await load("s1", true)).body.load;
+    vi.setSystemTime(Date.now() + 10_000);
+    for (const t of ["u1", "u2", "u3", "u4", "u5", "u6"]) {
+      expect((await load(t)).status).toBe(200);
+      vi.setSystemTime(Date.now() + 10_000);
+    }
+    const kept = (await loads()).filter((l) => l.status !== "deleting");
+    // The five retention keeps, and the staged load beside them.
+    expect(kept).toHaveLength(6);
+    expect(kept.find((l) => l.id === staged.id)).toMatchObject({
+      status: "ready",
+      current: false,
+      origin: "staged",
+    });
+  });
+});
+
 describe("mock document sets", () => {
   it("starts Acme with General, and keeps names unique in the workspace", async () => {
     const list = async () =>
@@ -2022,6 +2206,12 @@ describe("mock documents and loads", () => {
       phase: "ingest",
       error: "the database is still indexing its data; Helix will retry",
     });
+    // Claimed again, the attempt that runs shows none of that error.
+    expect(await at(300)).toMatchObject({
+      status: "running",
+      phase: "ingest",
+      error: "",
+    });
     expect(await at(10_000)).toMatchObject({
       status: "succeeded",
       error: "",
@@ -2434,6 +2624,90 @@ describe("mock documents and loads", () => {
     expect((await call("GET", `${O}/loads/${a}`)).status).toBe(404);
   });
 
+  it("cancels a load being written as the WFE does: the current load keeps serving", async () => {
+    Object.assign(config, { loadStepMs: 100 });
+    await uploaded("contract.md", CONTRACT);
+    const start = async (token: string) =>
+      (
+        await call("POST", `${O}/loads`, {
+          versionId: "ver_seed_3",
+          clientToken: token,
+        })
+      ).body.load.id as string;
+    const a = await start("a");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await call("GET", `${O}/loads/${a}`)).body.load.current).toBe(true);
+
+    // Mid-write: part of b is in the database.
+    const b = await start("b");
+    vi.setSystemTime(Date.now() + 350);
+    expect((await call("GET", `${O}/loads/${b}`)).body.load.status).toBe(
+      "writing",
+    );
+    expect(
+      (await call("POST", `${O}/loads/${b}:cancel`, {}, "usr_alan")).status,
+    ).toBe(403);
+    const cancelled = await call("POST", `${O}/loads/${b}:cancel`, {});
+    expect(cancelled.body.load).toMatchObject({
+      id: b,
+      status: "deleting",
+      current: false,
+    });
+    const ontology = (await call("GET", O)).body.ontology;
+    expect(ontology.currentLoad.id).toBe(a);
+    expect(ontology.activeJob).toMatchObject({ kind: "delete", loadId: b });
+    const jobs = (await call("GET", `${O}/loads/${b}`)).body.load.jobs;
+    expect(jobs[1]).toMatchObject({
+      kind: "load",
+      status: "cancelled",
+      error: "the load was cancelled",
+    });
+    // A second cancel changes nothing; the current load is refused.
+    expect(
+      (await call("POST", `${O}/loads/${b}:cancel`, {})).body.load.status,
+    ).toBe("deleting");
+    expect(refusal(await call("POST", `${O}/loads/${a}:cancel`, {}))).toEqual([
+      400,
+      "the current load can't be cancelled; it keeps serving",
+    ]);
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await call("GET", `${O}/loads/${b}`)).status).toBe(404);
+    expect((await read("ten_acme_contracts", count("Customer"))).body).toEqual({
+      n: 64,
+    });
+    expect(refusal(await call("POST", `${O}/loads/${b}:cancel`, {}))).toEqual([
+      404,
+      "load not found",
+    ]);
+
+    // A queued load wrote nothing; it goes too.
+    const c = await start("c");
+    expect(
+      (await call("POST", `${O}/loads/${c}:cancel`, {})).body.load.status,
+    ).toBe("deleting");
+    vi.setSystemTime(Date.now() + 10_000);
+    expect((await call("GET", `${O}/loads/${c}`)).status).toBe(404);
+    expect((await call("GET", O)).body.ontology.currentLoad.id).toBe(a);
+
+    // A finished load, and one deleted after it ended, aren't written.
+    await start("d");
+    vi.setSystemTime(Date.now() + 10_000);
+    await call("GET", `${O}/loads`);
+    expect(refusal(await call("POST", `${O}/loads/${a}:cancel`, {}))).toEqual([
+      400,
+      "only a load being written can be cancelled",
+    ]);
+    await call("DELETE", `${O}/loads/${a}`);
+    expect(refusal(await call("POST", `${O}/loads/${a}:cancel`, {}))).toEqual([
+      400,
+      "this load is being deleted already",
+    ]);
+    expect(refusal(await call("POST", `${O}/loads/nope:cancel`, {}))).toEqual([
+      404,
+      "load not found",
+    ]);
+  });
+
   it("keeps the current load and the newest others, five in all", async () => {
     Object.assign(config, { loadStepMs: 50 });
     const ids: string[] = [];
@@ -2456,6 +2730,76 @@ describe("mock documents and loads", () => {
       ids.slice(1).reverse(),
     );
     expect(loads[0].current).toBe(true);
+  });
+
+  // Starts a load of version 3 and lets it end.
+  const runLoad = async (token: string) => {
+    const id = (
+      await call("POST", `${O}/loads`, {
+        versionId: "ver_seed_3",
+        clientToken: token,
+      })
+    ).body.load.id as string;
+    vi.setSystemTime(Date.now() + 5_000);
+    await call("GET", `${O}/loads`);
+    return id;
+  };
+
+  it("keeps a replaced load to roll back to past failed loads", async () => {
+    Object.assign(config, { loadStepMs: 50 });
+    const base = await runLoad("base");
+    Object.assign(config, { loadOutcome: "fail" });
+    const failed: string[] = [];
+    for (const token of ["f1", "f2", "f3", "f4"])
+      failed.push(await runLoad(token));
+
+    Object.assign(config, { loadOutcome: "succeed" });
+    const next = await runLoad("next");
+    const afterPromotion = (await call("GET", `${O}/loads`)).body.loads;
+    expect(afterPromotion).toHaveLength(5);
+    expect(afterPromotion[0]).toMatchObject({ id: next, current: true });
+    expect(
+      afterPromotion.find((l: { id: string }) => l.id === base),
+    ).toMatchObject({ status: "ready" });
+    expect((await call("GET", `${O}/loads/${failed[0]}`)).status).toBe(404);
+
+    // Another failed load still keeps the only non-current ready load.
+    Object.assign(config, { loadOutcome: "fail" });
+    await runLoad("f5");
+    expect((await call("GET", `${O}/loads/${base}`)).body.load.status).toBe(
+      "ready",
+    );
+    expect((await call("GET", `${O}/loads/${failed[1]}`)).status).toBe(404);
+
+    const rollback = await call("POST", `${O}/loads/${base}:set-current`, {});
+    expect(rollback.status).toBe(200);
+    expect(rollback.body.load.current).toBe(true);
+  });
+
+  it("keeps an older current load for rollback when a new load replaces it", async () => {
+    Object.assign(config, { loadStepMs: 50 });
+    const ids: string[] = [];
+    for (const token of ["1", "2", "3", "4", "5"])
+      ids.push(await runLoad(token));
+    expect(
+      (await call("POST", `${O}/loads/${ids[0]}:set-current`, {})).status,
+    ).toBe(200);
+
+    const sixth = await runLoad("6");
+    const loads = (await call("GET", `${O}/loads`)).body.loads;
+    expect(loads.map((l: { id: string }) => l.id)).toEqual([
+      sixth,
+      ids[4],
+      ids[3],
+      ids[2],
+      ids[0],
+    ]);
+    expect(loads[4]).toMatchObject({ id: ids[0], status: "ready" });
+    expect((await call("GET", `${O}/loads/${ids[1]}`)).status).toBe(404);
+
+    const rollback = await call("POST", `${O}/loads/${ids[0]}:set-current`, {});
+    expect(rollback.status).toBe(200);
+    expect(rollback.body.load.current).toBe(true);
   });
 
   it("lists a load's newest 20 jobs, with the count and spend of all", async () => {
@@ -3901,6 +4245,62 @@ describe("review decisions", () => {
     expect(reviews(next).filter((n) => n.props.reason === "conflict")).toEqual(
       [],
     );
+  });
+
+  it("refuses an approval of a statement whose place another shares, and takes its reject", async () => {
+    Object.assign(config, { documentHeld: "differs" });
+    await uploaded(
+      "variant.md",
+      Buffer.from("# Hedged deal\n\nGlobex Corporation may have signed.\n"),
+    );
+    const g = await loaded("first");
+    const rv = reviews(g).find((n) => n.props.reason === "low_confidence")!;
+    // Another review of its claim, at its place, states something else.
+    expect(
+      reviews(g).filter(
+        (n) =>
+          n.props.claim_key === rv.props.claim_key &&
+          n.props.start === rv.props.start &&
+          n.props.statement !== rv.props.statement,
+      ),
+    ).toHaveLength(1);
+    const statementHash = createHash("sha256")
+      .update(`signed_with\u001f${String(rv.props.statement)}`)
+      .digest("hex");
+    const settle = (decision: object) =>
+      call("POST", `${O}/reviews/${rv.props.review_key}:settle`, { decision });
+    // An approval names the place, not the statement: refused as the
+    // backend refuses it, in its words, and nothing is saved or sent.
+    expect(refusal(await settle({ release: { statementHash } }))).toEqual([
+      400,
+      "another held statement shares this one's claim and place in its document, and an approval names the place, not the statement: " +
+        "none of them can be approved in this load, and a reject rejects every statement of the claim at this place",
+    ]);
+    const batch = await call("POST", `${O}/reviews:batchSettle`, {
+      loadId: g.load,
+      items: [
+        {
+          reviewId: rv.props.review_key,
+          decision: { release: { statementHash } },
+        },
+      ],
+    });
+    expect(batch.body.results[0].refused).toMatchObject({
+      reason: "FOUNDRY_REVIEW_SETTLE_REFUSAL_REASON_INVALID",
+      message: expect.stringContaining("none of them can be approved"),
+    });
+    expect((await call("GET", `${O}/review-decisions`)).body.decisions).toEqual(
+      [],
+    );
+    // A reading that no longer reads as the person saw it is stale first.
+    expect(
+      refusal(await settle({ release: { statementHash: "0".repeat(64) } }))[1],
+    ).toMatch(/reads differently now/);
+    // A reject is taken: it rejects every statement of the claim there.
+    expect((await settle({ reject: { statementHash } })).status).toBe(200);
+    expect(
+      (await call("GET", `${O}/review-decisions`)).body.decisions,
+    ).toMatchObject([{ kind: "reject", claimKey: rv.props.claim_key }]);
   });
 
   it("ranks one link's approvals by when each was first approved, in place as in a new load", async () => {

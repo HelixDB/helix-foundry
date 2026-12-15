@@ -3,6 +3,13 @@
 // works anywhere but against the mock. WorkOS calls (JWKS, refresh, users,
 // logout) go to the mock too, through AuthKit's WORKOS_API_* settings.
 
+/**
+ * The reminders' secret, shared by the site and the mock's door
+ * (mock/reminders.ts): 64 lowercase hex digits, the form the site takes
+ * (`openssl rand -hex 32`), here "mock" over and over.
+ */
+export const MOCK_REMINDERS_SECRET = "6d6f636b".repeat(8);
+
 export type MockPorts = { mock: number; app: number };
 
 // DEV_MOCK_PORT and DEV_APP_PORT move pnpm dev:mock off the defaults, so
@@ -23,6 +30,36 @@ export const e2eLocalPorts: MockPorts = {
   mock: Number(process.env.E2E_LOCAL_MOCK_PORT) || 4111,
   app: Number(process.env.E2E_LOCAL_APP_PORT) || 3101,
 };
+
+// The team build's suite (tests/e2e/team) runs a third app and mock.
+export const e2eTeamPorts: MockPorts = {
+  mock: Number(process.env.E2E_TEAM_MOCK_PORT) || 4112,
+  app: Number(process.env.E2E_TEAM_APP_PORT) || 3102,
+};
+
+/**
+ * A team build (src/shared/deployment.ts) against the mock as its install's
+ * API (MOCK_TEAM): people sign in at the mock's identity provider, Ada's
+ * email being the install's owner.
+ */
+export function teamMockEnv({ mock, app }: MockPorts): Record<string, string> {
+  const mockOrigin = `http://127.0.0.1:${mock}`,
+    token = "mock-only-site-token-0123456789abcdef";
+  return {
+    NEXT_PUBLIC_APP_ENV: "mock",
+    NEXT_PUBLIC_FOUNDRY_MODE: "team",
+    HELIX_WFE_ORIGIN: mockOrigin,
+    FOUNDRY_ORIGIN: `http://localhost:${app}`,
+    FOUNDRY_LOCAL_TOKEN: token,
+    FOUNDRY_SSO_LABEL: "Sign in with Acme SSO",
+    MOCK_LOCAL_TOKEN: token,
+    MOCK_TEAM: "1",
+    MOCK_AI_DEFAULT: "anthropic",
+    MOCK_PORT: String(mock),
+    MOCK_ORIGIN: mockOrigin,
+    NEXT_TELEMETRY_DISABLED: "1",
+  };
+}
 
 /** A local build (src/shared/deployment.ts) against the mock as its API. */
 export function localMockEnv({ mock, app }: MockPorts): Record<string, string> {
@@ -66,8 +103,10 @@ export function mockEnv({ mock, app }: MockPorts): Record<string, string> {
     // Documentation addresses (RFC 5737), never a real stamp's.
     NEXT_PUBLIC_HELIX_EGRESS_IPS: "192.0.2.10,192.0.2.11",
     // Shared dashboards' snapshots come from the mock's stand-in for
-    // Foundry's door (src/server/share.ts).
+    // Foundry's door (src/server/share.ts), and the sign-in page's reminders
+    // go to it (mock/reminders.ts), with its secret.
     HELIX_INGEST_ORIGIN: mockOrigin,
+    FOUNDRY_REMINDERS_SECRET: MOCK_REMINDERS_SECRET,
     MOCK_PORT: String(mock),
     MOCK_ORIGIN: mockOrigin,
     NEXT_TELEMETRY_DISABLED: "1",

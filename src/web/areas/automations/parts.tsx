@@ -22,7 +22,7 @@ import type {
   FoundryAutomation,
 } from "../../../shared/wfe";
 import { SourceLogo, type Status } from "../../kit";
-import { LOCAL } from "../../../shared/deployment";
+import { LOCAL, SELF_HOSTED } from "../../../shared/deployment";
 import { useWorkspace } from "../../ui";
 import { membersQuery } from "../workspace/members";
 import {
@@ -40,7 +40,7 @@ import {
 } from "./model";
 import { automationPaths as paths } from "./paths";
 import { automationQueries, type useNames } from "./queries";
-import type { TargetKind, Vendor } from "./run-view";
+import type { TargetKind } from "./run-view";
 
 // What the automations' pages share: how an automation, a run and a step
 // show their state, each kind's icon, and the steps as they will run
@@ -230,7 +230,8 @@ const NEEDS: Record<Template["needs"][number], string> = {
  */
 export function Templates({ lists }: { lists: ReturnType<typeof useNames> }) {
   const { id: ws } = useWorkspace();
-  const email = useQuery(automationQueries.list(ws)).data?.email ?? !LOCAL;
+  const email =
+    useQuery(automationQueries.list(ws)).data?.email ?? !SELF_HOSTED;
   const has = {
     connector: !!lists.connectors.length,
     ontology: !!lists.ontologies.length,
@@ -316,26 +317,6 @@ export function TriggerMark({
   return (
     <span className="au-mark" style={{ width: 16, height: 16 }} aria-hidden>
       <Icon size={11} />
-    </span>
-  );
-}
-
-const VENDOR_MARKS: Record<Vendor, { src: string; name: string }> = {
-  claude: { src: "/providers/claude.svg", name: "Claude" },
-  openai: { src: "/providers/openai.svg", name: "OpenAI" },
-  cohere: { src: "/providers/cohere.svg", name: "Cohere" },
-};
-
-/** Whose model a Founder step runs on: its maker's mark, else Founder's. */
-export function VendorMark({ vendor }: { vendor?: Vendor }) {
-  const mark = vendor && VENDOR_MARKS[vendor];
-  return mark ? (
-    <span className="au-mark au-vendor" title={mark.name}>
-      <img src={mark.src} alt={mark.name} width={12} height={12} />
-    </span>
-  ) : (
-    <span className="au-mark" aria-hidden>
-      <Sparkles size={11} />
     </span>
   );
 }

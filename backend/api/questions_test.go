@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/helixdb/helix-foundry/backend/access"
 	"reflect"
 	"strings"
@@ -11,6 +13,8 @@ import (
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
+	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/config"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
@@ -31,6 +35,41 @@ type questionStore struct {
 	// spend is what SumFoundryQuestionSpend answers; spendSince what it was asked.
 	spend      foundrymodel.FoundryQuestionSpend
 	spendSince []string
+	// ratings are by question ID and user ID.
+	ratings map[[2]string]foundrymodel.FoundryQuestionRating
+	// aiConfig is the workspace's AI setting; nil is the deployment's default,
+	// and aiErr fails reading it.
+	aiConfig *foundrymodel.FoundryAIConfig
+	aiErr    error
+}
+
+func (s *questionStore) RateFoundryQuestion(_ context.Context, r foundrymodel.FoundryQuestionRating) (foundrymodel.FoundryQuestionRating, error) {
+	if s.ratings == nil {
+		s.ratings = map[[2]string]foundrymodel.FoundryQuestionRating{}
+	}
+	r.RatedAt = time.Now()
+	s.ratings[[2]string{r.QuestionID, r.UserID}] = r
+	return r, nil
+}
+
+func (s *questionStore) ListFoundryQuestionRatings(_ context.Context, userID string, questionIDs []string) (map[string]foundrymodel.FoundryQuestionRating, error) {
+	out := map[string]foundrymodel.FoundryQuestionRating{}
+	for _, id := range questionIDs {
+		if r, ok := s.ratings[[2]string{id, userID}]; ok {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+func (s *questionStore) GetActiveFoundryAIConfig(context.Context, string) (*foundrymodel.FoundryAIConfig, error) {
+	switch {
+	case s.aiErr != nil:
+		return nil, s.aiErr
+	case s.aiConfig == nil:
+		return nil, foundrystore.ErrNotFound
+	}
+	return s.aiConfig, nil
 }
 
 func (s *questionStore) SumFoundryQuestionSpend(_ context.Context, workspaceID string, since time.Time) (foundrymodel.FoundryQuestionSpend, error) {
@@ -170,7 +209,7 @@ func TestAskFoundryQuestion(t *testing.T) {
 			t.Fatalf("stored = %+v", stored)
 		}
 		limits := store.limits[0]
-		if limits.CapMicros != 30_000_000 || limits.PerHour != 30 || limits.Running != 2 || limits.Since.Day() != 1 {
+		if limits.CapMicros != 30_000_000 || limits.PerHour != 30 || limits.Running != 2 || limits.Since.Day() != 1 || limits.Unmetered == nil {
 			t.Fatalf("limits = %+v", limits)
 		}
 		again, err := ask(s, "c1", "Which customers signed?")
@@ -179,6 +218,31 @@ func TestAskFoundryQuestion(t *testing.T) {
 		}
 		if _, err := ask(s, "c1", "Something else?"); status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("token reused for another question: %v", err)
+		}
+	})
+
+	// Where a question was asked is the kind of caller that asked it: a person
+	// on the site, an agent on the MCP, a grantee; a caller of no known kind
+	// is unknown. Founder's worker marks its own afterwards.
+	t.Run("stores where it was asked", func(t *testing.T) {
+		s, store := questionService(t)
+		for i, c := range []struct {
+			actor ports.Actor
+			want  foundrymodel.FoundryQuestionOrigin
+		}{
+			{person, foundrymodel.FoundryQuestionOriginWeb},
+			{ports.Actor{Source: ports.SourceMCP, UserID: "user-1"}, foundrymodel.FoundryQuestionOriginMCP},
+			{ports.Actor{Source: ports.SourceEventSource}, foundrymodel.FoundryQuestionOriginUnknown},
+			{ports.Actor{}, foundrymodel.FoundryQuestionOriginUnknown},
+		} {
+			resp, err := s.AskFoundryQuestion(ports.WithActor(context.Background(), c.actor), &foundryv1.AskFoundryQuestionRequest{
+				WorkspaceId: "ws-1", OntologyId: "ont-1", Question: "Who?", ClientToken: fmt.Sprintf("o%d", i)})
+			if err != nil {
+				t.Fatalf("%+v: %v", c.actor, err)
+			}
+			if got := store.questions[i]; got.ID != resp.GetQuestion().GetId() || got.Origin != c.want {
+				t.Fatalf("%+v: stored %s, want %s", c.actor, got.Origin, c.want)
+			}
 		}
 	})
 
@@ -390,6 +454,58 @@ func TestFoundryQuestionReads(t *testing.T) {
 		}
 	})
 
+	// Questions on a model priced free cost nothing, which the budget says:
+	// a local default of a kind priced free, or an owner's setting whose ask
+	// model is priced free. Helix's Claude, a setting that prices its ask
+	// model, an install with no provider and a setting that can't be read are
+	// metered, and a question asked meanwhile is still refused without a
+	// provider.
+	t.Run("says whether the workspace's questions are unmetered", func(t *testing.T) {
+		s, store := questionService(t)
+		settings := func(ask ai.Price) *foundrymodel.FoundryAIConfig {
+			raw, err := json.Marshal(ai.Settings{
+				Provider: ai.Compatible{BaseURL: "https://models.example.com/v1", API: ai.CompatChatCompletions, MaxCallsInFlight: ai.DefaultCallsInFlight},
+				Models: ai.Roles{
+					Draft: ai.Model{Name: "m", Price: ai.PriceRates{Input: 1, Output: 2}}, Ask: ai.Model{Name: "m", Price: ask},
+					Extract: ai.Model{Name: "m", Price: ai.PriceFree{}}, Verify: ai.Model{Name: "m", Price: ai.PriceFree{}},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &foundrymodel.FoundryAIConfig{ID: "cfg-1", WorkspaceID: "ws-1", Kind: "openai_compatible", Settings: raw}
+		}
+		local := func(def config.AIDefault) *ai.Deployment {
+			cfg := aiConfig(modeLocal, true, "anthropic", "ollama", "openai_compatible")
+			cfg.Foundry.AI.Default = def
+			return deployment(t, cfg)
+		}
+		for name, tc := range map[string]struct {
+			deployment *ai.Deployment
+			config     *foundrymodel.FoundryAIConfig
+			err        error
+			want       bool
+		}{
+			"Helix's Claude": {deployment: hostedAI(t)},
+			"a local Ollama default": {deployment: local(config.AIDefault{
+				Provider: "ollama", BaseURL: "http://127.0.0.1:11434", Models: config.AIModels{Draft: "q", Ask: "q", Extract: "q", Verify: "q"},
+			}), want: true},
+			"an owner's ask model priced free": {deployment: hostedAI(t), config: settings(ai.PriceFree{}), want: true},
+			"an owner's ask model at rates":    {deployment: hostedAI(t), config: settings(ai.PriceRates{Input: 1, Output: 2})},
+			"a local install with no provider": {deployment: local(config.AIDefault{})},
+			"a setting that can't be read":     {deployment: hostedAI(t), err: errors.New("connection reset")},
+		} {
+			s.deps.AI, store.aiConfig, store.aiErr = tc.deployment, tc.config, tc.err
+			list, err := s.ListFoundryQuestions(ctx, &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if err != nil || list.GetBudget().GetUnmetered() != tc.want {
+				t.Fatalf("%s: budget = %+v, %v", name, list.GetBudget(), err)
+			}
+			if list.GetBudget().GetMonthlyUsdMicros() != 30_000_000 || list.GetBudget().GetMaxSteps() != 20 {
+				t.Fatalf("%s: the limits are the same either way: %+v", name, list.GetBudget())
+			}
+		}
+	})
+
 	// A page of answers leaves out their queries' outputs, up to 512 KiB
 	// each; the question itself keeps them for its visuals. A 3.10.0 result,
 	// with none, lists as stored.
@@ -488,6 +604,107 @@ func TestFoundryQuestionReads(t *testing.T) {
 		}
 		if _, err := cancel(""); status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("no id: %v", err)
+		}
+	})
+}
+
+func TestRateFoundryQuestion(t *testing.T) {
+	s, store := questionService(t)
+	ctx := ports.WithActor(context.Background(), person)
+	asked, err := ask(s, "c1", "How many customers?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := asked.GetQuestion().GetId()
+	if asked.GetQuestion().GetMyRating() != nil {
+		t.Fatalf("a new question is rated: %+v", asked.GetQuestion().GetMyRating())
+	}
+	rate := func(ctx context.Context, id string, rating int32, note string) (*foundryv1.FoundryQuestionResponse, error) {
+		return s.RateFoundryQuestion(ctx, &foundryv1.RateFoundryQuestionRequest{
+			WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id, Rating: rating, Note: note,
+		})
+	}
+
+	t.Run("refuses a question that hasn't been answered", func(t *testing.T) {
+		for _, st := range []foundrymodel.FoundryQuestionStatus{foundrymodel.FoundryQuestionQueued, foundrymodel.FoundryQuestionRunning,
+			foundrymodel.FoundryQuestionFailed, foundrymodel.FoundryQuestionCancelled} {
+			store.questions[0].Status = st
+			if _, err := rate(ctx, id, 4, ""); status.Code(err) != codes.FailedPrecondition {
+				t.Errorf("%s: %v", st, err)
+			}
+		}
+		if len(store.ratings) != 0 {
+			t.Fatalf("stored %v", store.ratings)
+		}
+	})
+
+	t.Run("refuses a rating out of range, a long note and a caller who is no person", func(t *testing.T) {
+		store.questions[0].Status = foundrymodel.FoundryQuestionAnswered
+		for _, n := range []int32{0, 6, -1} {
+			if _, err := rate(ctx, id, n, ""); status.Code(err) != codes.InvalidArgument {
+				t.Errorf("rating %d: %v", n, err)
+			}
+		}
+		if _, err := rate(ctx, id, 3, strings.Repeat("é", maxRatingNoteChars+1)); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("long note: %v", err)
+		}
+		if _, err := rate(ctx, id, 3, string([]byte{0xff})); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("invalid UTF-8: %v", err)
+		}
+		key := ports.WithActor(context.Background(), ports.Actor{Source: ports.SourceMCP, ServiceCredentialID: "key-1"})
+		if _, err := rate(key, id, 3, ""); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("a service key: %v", err)
+		}
+		if _, err := rate(ctx, "nope", 3, ""); status.Code(err) != codes.NotFound {
+			t.Errorf("unknown: %v", err)
+		}
+		if _, err := rate(ctx, "", 3, ""); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("no id: %v", err)
+		}
+		if _, err := s.RateFoundryQuestion(ctx, &foundryv1.RateFoundryQuestionRequest{
+			WorkspaceId: "ws-2", OntologyId: "ont-2", Id: id, Rating: 3,
+		}); status.Code(err) != codes.NotFound {
+			t.Errorf("another ontology: %v", err)
+		}
+		if len(store.ratings) != 0 {
+			t.Fatalf("stored %v", store.ratings)
+		}
+	})
+
+	t.Run("stores the caller's rating, replaces it, and returns it on get and list", func(t *testing.T) {
+		store.questions[0].Status = foundrymodel.FoundryQuestionAnswered
+		got, err := rate(ctx, id, 2, "  The total was wrong.  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := got.GetQuestion().GetMyRating(); r.GetRating() != 2 || r.GetNote() != "The total was wrong." || r.GetRatedAt() == nil ||
+			got.GetQuestion().GetId() != id {
+			t.Fatalf("rated = %+v", got.GetQuestion())
+		}
+		if _, err := rate(ctx, id, 5, ""); err != nil {
+			t.Fatal(err)
+		}
+		one, err := s.GetFoundryQuestion(ctx, &foundryv1.GetFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		if err != nil || one.GetQuestion().GetMyRating().GetRating() != 5 || one.GetQuestion().GetMyRating().GetNote() != "" {
+			t.Fatalf("get = (%+v, %v)", one, err)
+		}
+		list, err := s.ListFoundryQuestions(ctx, &foundryv1.ListFoundryQuestionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || len(list.GetQuestions()) != 1 || list.GetQuestions()[0].GetMyRating().GetRating() != 5 {
+			t.Fatalf("list = (%+v, %v)", list, err)
+		}
+		// Another person sees only their own rating, none here.
+		other := ports.WithActor(context.Background(), ports.Actor{Source: ports.SourceUser, UserID: "user-2"})
+		theirs, err := s.GetFoundryQuestion(other, &foundryv1.GetFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: id})
+		if err != nil || theirs.GetQuestion().GetMyRating() != nil {
+			t.Fatalf("another person's get = (%+v, %v)", theirs, err)
+		}
+		// A cannot_answer question is an answer too.
+		store.questions[0].Status = foundrymodel.FoundryQuestionCannotAnswer
+		if got, err := rate(other, id, 1, "It could have answered."); err != nil || got.GetQuestion().GetMyRating().GetRating() != 1 {
+			t.Fatalf("cannot_answer = (%+v, %v)", got, err)
+		}
+		if len(store.ratings) != 2 {
+			t.Fatalf("ratings = %v, want one per person", store.ratings)
 		}
 	})
 }

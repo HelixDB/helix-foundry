@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/pressly/goose/v3"
 
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	"github.com/helixdb/helix-foundry/backend/local/directory/migrations"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	foundrymigrations "github.com/helixdb/helix-foundry/backend/store/migrations"
 )
 
 // testSchema is the database the directory's tests run in, created afresh
@@ -65,6 +67,15 @@ func openSchema(rootDSN string) (*sql.DB, error) {
 	if _, err := p.Up(context.Background()); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// Foundry's tables beside the directory's, as an install has them: the
+	// directory writes the workspace's audit log.
+	foundry, err := goose.NewProvider(goose.DialectMySQL, db, foundrymigrations.FS)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := foundry.Up(context.Background()); err != nil {
+		return nil, fmt.Errorf("migrate foundry: %w", err)
+	}
 	return db, nil
 }
 
@@ -75,7 +86,8 @@ func needDB(t *testing.T) *directory.Store {
 	if testDB == nil {
 		t.Skip("no test MySQL: set HELIX_TEST_ROOT_DSN")
 	}
-	for _, table := range []string{"foundry_local_service_credentials", "tenants", "projects", "workspaces", "users"} {
+	for _, table := range []string{"foundry_audit_events", "foundry_local_service_credentials", "foundry_local_sessions", "foundry_local_invitations", "tenants", "projects",
+		"workspaces", "users"} {
 		if _, err := testDB.Exec("DELETE FROM " + table); err != nil {
 			t.Fatal(err)
 		}

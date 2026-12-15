@@ -15,13 +15,20 @@ import { Button, ButtonAnchor, Dialog, useTitle } from "./kit";
 import {
   chromeIntent,
   inAppBrowser,
+  isPhone,
   safariLink,
   type InAppBrowser,
 } from "./in-app-browser";
 import { PasswordSignIn } from "./password";
+import { Remind } from "./remind";
 import { whoamiQuery } from "./workspaces";
-import { LOCAL } from "../shared/deployment";
+import { LOCAL, SELF_HOSTED } from "../shared/deployment";
 import { parseReturnPath, signInPath } from "../shared/return-path";
+import {
+  isTeamSignInFailure,
+  type TeamSignInFailure,
+  type TeamSignInSettings,
+} from "../shared/team-sign-in";
 
 // Sign-in, outside the shell, with a provider or an email and password
 // (./password.tsx). Each provider is a full-page navigation to /auth/login,
@@ -32,6 +39,8 @@ import { parseReturnPath, signInPath } from "../shared/return-path";
 // built-in browser (./in-app-browser.ts), where Google refuses to sign in,
 // Continue with Google opens this page in the phone's browser with
 // ?start=google, which starts it there at once (GoogleInApp).
+// A phone is first asked for an email to remind its visitor to try Foundry
+// on a computer (./remind.tsx), with the ways to sign in under it.
 
 type Provider = { id: "github" | "google" | "microsoft"; label: string };
 const providers: Provider[] = [
@@ -235,8 +244,12 @@ export function SignInPage() {
     returnTo = parseReturnPath(params.get("return_to"));
   // An app's built-in browser can lose the sign-in on its way back.
   const [inApp] = useState(() =>
-    LOCAL ? null : inAppBrowser(navigator.userAgent),
+    SELF_HOSTED ? null : inAppBrowser(navigator.userAgent),
   );
+  // A phone, its own browser or an app's, is first asked for an email to
+  // remind its visitor to try Foundry on a computer (./remind.tsx): few
+  // phones sign in, and fewer go on. A local build has no door to keep one.
+  const [phone] = useState(() => !LOCAL && isPhone(navigator.userAgent));
   useEffect(() => {
     if (isSignInError(code)) trackEvent("sign_in_failed", { reason: code });
   }, [code]);
@@ -294,7 +307,7 @@ export function SignInPage() {
     <GatePage
       title="Sign in to Helix Foundry"
       lede="Use your Helix account, or continue to create one."
-      aside={LOCAL ? undefined : <Pitch />}
+      aside={SELF_HOSTED ? undefined : <Pitch />}
     >
       {error && (
         <div role="alert" className="hf-gate-alert">
@@ -302,6 +315,7 @@ export function SignInPage() {
           <span>{error.text}</span>
         </div>
       )}
+      {phone && <Remind inApp={inApp?.app ?? "none"} />}
       <div className="hf-gate-body">{providers.map(button)}</div>
       <PasswordSignIn returnTo={returnTo} disabled={!!pending} />
       {DEMO_URL && (
@@ -327,9 +341,122 @@ export function SignInPage() {
   );
 }
 
+// Why a team build's sign-in came back here (src/shared/team-sign-in.ts).
+const teamErrors: Record<TeamSignInFailure, { title: string; text: string }> = {
+  request: {
+    title: "Sign-in couldn’t start.",
+    text: "Try again from this page.",
+  },
+  unavailable: {
+    title: "Sign-in is unavailable right now.",
+    text: "Foundry couldn’t reach your company’s sign-in. Try again in a moment.",
+  },
+  not_configured: {
+    title: "Sign-in isn’t set up yet.",
+    text: "This Foundry is still waiting for its single sign-on secret. Ask whoever installed it to finish the setup.",
+  },
+  not_allowed: {
+    title: "This account can’t sign in here.",
+    text: "Your company’s sign-in worked, but this Foundry doesn’t let that account in. Ask one of its owners or admins to add you.",
+  },
+  exchange_failed: {
+    title: "Sign-in didn’t finish.",
+    text: "Your company’s sign-in didn’t confirm who you are. Try again.",
+  },
+  provider_unavailable: {
+    title: "Your company’s sign-in can’t be reached.",
+    text: "Foundry couldn’t read your identity provider’s settings. Try again in a moment, or ask whoever installed Foundry to check its single sign-on address.",
+  },
+  provider_error: {
+    title: "Sign-in was cancelled.",
+    text: "Your company’s sign-in didn’t sign you in. Try again.",
+  },
+  missing_code: {
+    title: "Sign-in didn’t finish.",
+    text: "The sign-in link came back incomplete. Try again.",
+  },
+  invalid_state: {
+    title: "Sign-in didn’t finish.",
+    text: "The sign-in link came back incomplete. Try again.",
+  },
+  missing_flow_cookie: {
+    title: "Sign-in didn’t finish.",
+    text: "This browser lost the sign-in it started: it took over 10 minutes, or the link opened in another browser. Try again.",
+  },
+  flow_cookie_invalid: {
+    title: "Sign-in ran out of time.",
+    text: "Start again: a sign-in lasts 10 minutes.",
+  },
+};
+
+/**
+ * The sign-in button's words, set when the install starts, and the API's
+ * words for why the last sign-in wasn't let in (GET /auth/team).
+ */
+const teamSettingsQuery = {
+  queryKey: ["team-sign-in"],
+  queryFn: async (): Promise<TeamSignInSettings> => {
+    const res = await fetch("/auth/team", { cache: "no-store" });
+    if (!res.ok) throw new Error("Sign-in settings unavailable");
+    return res.json();
+  },
+  staleTime: Infinity,
+};
+
+/**
+ * A team build's sign-in (src/shared/deployment.ts): one button, the
+ * company's single sign-on, a full-page navigation to /auth/login, which
+ * sends the browser to the identity provider (src/server/team.ts). It comes
+ * back here with ?error=<reason> when it failed.
+ */
+export function TeamSignInPage() {
+  const [params] = useSearchParams(),
+    [pending, setPending] = useState(false);
+  const code = params.get("error"),
+    error = isTeamSignInFailure(code) ? teamErrors[code] : undefined,
+    returnTo = parseReturnPath(params.get("return_to"));
+  const me = useQuery(whoamiQuery),
+    settings = useQuery(teamSettingsQuery);
+  if (me.data) return <Navigate to={returnTo || "/"} replace />;
+  const start = () => {
+    setPending(true);
+    const q = new URLSearchParams();
+    if (returnTo) q.set("return_to", returnTo);
+    window.location.assign(`/auth/login${q.size ? `?${q}` : ""}`);
+  };
+  return (
+    <GatePage
+      title="Sign in to Helix Foundry"
+      lede="Use your company’s single sign-on."
+    >
+      {error && (
+        <div role="alert" className="hf-gate-alert">
+          <strong>{error.title}</strong>
+          {/* The API's own words for a refusal, as they come (plain text). */}
+          <span>
+            {(code === "not_allowed" && settings.data?.refusal) || error.text}
+          </span>
+        </div>
+      )}
+      <div className="hf-gate-body">
+        <Button
+          size="lg"
+          variant="primary"
+          className="hf-provider-button"
+          pending={pending}
+          disabled={settings.isPending}
+          onClick={start}
+        >
+          {settings.data?.ssoLabel || "Sign in with SSO"}
+        </Button>
+      </div>
+    </GatePage>
+  );
+}
+
 /**
  * The stamp's public sample demo (next.config.ts): none yet, and never in a
- * local build, which hides the link.
+ * local or team build, which hides the link.
  */
 const DEMO_URL = process.env.NEXT_PUBLIC_FOUNDRY_DEMO_URL || "";
 

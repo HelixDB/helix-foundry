@@ -675,7 +675,13 @@ describe("mock questions", () => {
     expect(await status()).toEqual(["queued", "running", "running"]);
     const get = async (id: string) =>
       (await call("GET", `${Q}/${id}`)).body.question;
-    expect(await get(c.id)).toMatchObject({ attempts: 0, reservedMicros: "0" });
+    // It says which limit holds it back, in the backend's words.
+    expect(await get(c.id)).toMatchObject({
+      attempts: 0,
+      reservedMicros: "0",
+      error:
+        "waiting: 2 of the workspace's questions are running, the most at once",
+    });
     // A running question is charged what it reserved, and frees its place.
     const cancelled = (await call("POST", `${Q}/${a.id}:cancel`, {})).body
       .question;
@@ -707,6 +713,61 @@ describe("mock questions", () => {
       400,
       "the question already ended",
     ]);
+  });
+
+  it("rates an answer: one grade a person, replaced, checked as the backend checks it", async () => {
+    const { load } = await loaded();
+    Object.assign(config, { askStepMs: 60_000 });
+    const q = (await ask({ loadId: load })).body.question;
+    const rate = (body: unknown, userId?: string, id = q.id) =>
+      call("POST", `${Q}/${id}:rate`, body, userId);
+    // A question still running has no answer to rate.
+    expect(refusal(await rate({ rating: 4 }))).toEqual([
+      400,
+      "only an answer can be rated: the question hasn't been answered",
+    ]);
+    Object.assign(config, { askStepMs: 1 });
+    later(3_600_000);
+    for (const rating of [0, 6, 2.5, undefined])
+      expect(refusal(await rate({ rating }))).toEqual([
+        400,
+        `a rating is 1 to 5, not ${rating ?? 0}`,
+      ]);
+    expect(refusal(await rate({ rating: 3, note: "x".repeat(2001) }))).toEqual([
+      400,
+      "note is at most 2000 characters",
+    ]);
+    expect((await rate({ rating: 3 }, undefined, "q_missing")).status).toBe(
+      404,
+    );
+    // Each person's own, the note trimmed; a new one replaces it.
+    const rated = (await rate({ rating: 4, note: "  close  " })).body.question;
+    expect(rated.myRating).toEqual({
+      rating: 4,
+      note: "close",
+      ratedAt: expect.any(String),
+    });
+    expect(
+      (await rate({ rating: 2, note: "" })).body.question.myRating,
+    ).toMatchObject({ rating: 2, note: "" });
+    expect(
+      (await call("GET", `${Q}/${q.id}`)).body.question.myRating,
+    ).toMatchObject({ rating: 2 });
+    expect(
+      (await call("GET", Q)).body.questions.find((x: any) => x.id === q.id)
+        .myRating,
+    ).toMatchObject({ rating: 2 });
+    expect(
+      (await call("GET", `${Q}/${q.id}`, undefined, "usr_alan")).body.question
+        .myRating,
+    ).toBeNull();
+    // A cannot_answer is an answer too.
+    Object.assign(config, { askStepMs: 10, askOutcome: "cannot_answer" });
+    const cannot = (await ask({ loadId: load })).body.question;
+    later(10_000);
+    expect(
+      (await rate({ rating: 5 }, "usr_alan", cannot.id)).body.question.myRating,
+    ).toMatchObject({ rating: 5 });
   });
 
   it("refuses past 30 questions an hour", async () => {
@@ -741,7 +802,11 @@ describe("mock questions", () => {
     const get = async (id: string) =>
       (await call("GET", `${Q}/${id}`)).body.question;
     expect((await get(a.id)).status).toBe("running");
-    expect((await get(b.id)).status).toBe("queued");
+    expect(await get(b.id)).toMatchObject({
+      status: "queued",
+      error:
+        "waiting: this month's question budget can't hold it until running questions settle",
+    });
     expect((await call("GET", `${Q}/${b.id}/events`)).body.events).toEqual([]);
     // Once it settles, the month holds the next.
     later(10_000);
@@ -756,6 +821,80 @@ describe("mock questions", () => {
       status: "failed",
       error: SPENT[1],
       attempts: 0,
+    });
+  });
+
+  // A model priced free is charged nothing, as the worker charges it: the
+  // budget says unmetered, a running question reserves nothing (so a cancel
+  // charges nothing), its result spends $0, and a stop at its limits names
+  // no dollars.
+  it("charges nothing on a model priced free", async () => {
+    const { load } = await loaded();
+    Object.assign(config, { aiKinds: ["FOUNDRY_AI_KIND_OPENAI_COMPATIBLE"] });
+    const saved = await call("PUT", "/v1/workspaces/ws_acme/foundry/ai", {
+      provider: {
+        openaiCompatible: {
+          baseUrl: "https://llm.example.com/v1",
+          api: "FOUNDRY_AI_COMPAT_API_CHAT_COMPLETIONS",
+        },
+      },
+      models: {
+        draft: {
+          name: "qwen-big",
+          rates: { inputUsdPerMtok: "0.27", outputUsdPerMtok: "0.85" },
+        },
+        ask: { name: "qwen-big", free: {} },
+        extract: { name: "qwen-big", free: {} },
+        verify: { name: "qwen-big", free: {} },
+      },
+    });
+    expect(saved.status).toBe(200);
+    later(5_000);
+    expect((await call("GET", Q)).body.budget).toMatchObject({
+      unmetered: true,
+      maxSteps: 20,
+      maxWallSecs: 240,
+    });
+    Object.assign(config, { askStepMs: 100 });
+    const a = (await ask({ loadId: load })).body.question;
+    later(250);
+    const get = async (id: string) =>
+      (await call("GET", `${Q}/${id}`)).body.question;
+    expect(await get(a.id)).toMatchObject({
+      status: "running",
+      reservedMicros: "0",
+    });
+    expect(
+      (await call("POST", `${Q}/${a.id}:cancel`, {})).body.question,
+    ).toMatchObject({ status: "cancelled", usdMicros: "0" });
+    const b = (await ask({ loadId: load })).body.question;
+    later(10_000);
+    const answered = await fitsContract(b.id);
+    expect(answered).toMatchObject({ status: "answered", usdMicros: "0" });
+    expect(parseAskResult(answered.resultJson)?.usage.usd).toBe(0);
+    Object.assign(config, { askOutcome: "budget_exhausted", askStepMs: 10 });
+    const c = (await ask({ loadId: load })).body.question;
+    later(10_000);
+    expect(await fitsContract(c.id)).toMatchObject({
+      status: "failed",
+      usdMicros: "0",
+      error:
+        "the question reached its limit of 20 steps or 240 seconds, or the model's context window, before an answer; ask something narrower",
+    });
+    expect((await call("GET", Q)).body.budget).toMatchObject({
+      unmetered: true,
+      spentUsdMicros: "0",
+    });
+    // A month spent before still asks and runs: no money cap holds it.
+    Object.assign(config, {
+      askOutcome: "answered",
+      askSpentUsdMicros: 30_000_000,
+    });
+    const d = await ask({ loadId: load });
+    expect(d.status).toBe(200);
+    later(10_000);
+    expect(await get(d.body.question.id)).toMatchObject({
+      status: "answered",
     });
   });
 

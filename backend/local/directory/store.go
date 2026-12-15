@@ -39,13 +39,20 @@ const (
 	StatusDeleted  = "deleted"
 )
 
-// User is a row of users: the owner.
+// User is a row of users: the owner, or on a team install a person who
+// signed in with the identity provider (Issuer and Subject set).
 type User struct {
 	ID          string
 	Email       string
 	DisplayName string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Role is a team member's role; a standalone install doesn't read it.
+	Role      Role
+	Issuer    string
+	Subject   string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	// RemovedAt is when a team member was removed: they can't sign in.
+	RemovedAt *time.Time
 }
 
 // Workspace is a row of workspaces.
@@ -110,13 +117,19 @@ ON DUPLICATE KEY UPDATE id = id`, id.New(), OwnerEmail, ownerName)
 	return nil
 }
 
-const userColumns = `id, email, display_name, created_at, updated_at`
+const userColumns = `id, email, display_name, role, COALESCE(issuer, ''), COALESCE(subject, ''), created_at, updated_at, removed_at`
 
-func scanUser(row *sql.Row) (User, error) {
+func scanUser(row scanner) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.DisplayName, &u.CreatedAt, &u.UpdatedAt)
+	var role string
+	var removed sql.NullTime
+	err := row.Scan(&u.ID, &u.Email, &u.DisplayName, &role, &u.Issuer, &u.Subject, &u.CreatedAt, &u.UpdatedAt, &removed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, store.ErrNotFound
+	}
+	u.Role = Role(role)
+	if removed.Valid {
+		u.RemovedAt = &removed.Time
 	}
 	return u, err
 }

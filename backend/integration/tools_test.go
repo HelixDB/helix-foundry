@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -64,7 +66,7 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 	}
 	assert.Contains(t, local, `"enum":["create_ontology","add_sample_data","sync_connector",`)
 	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample}")
-	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks or sap_hana.")
+	assert.Contains(t, local, "s3, sqlserver, snowflake, bigquery, clickhouse, mongodb, oracle, redshift, databricks, sap_hana, convex, shopify, klaviyo, meta_ads, google_ads, amazon_seller or sevdesk.")
 	hosted := listed(&Service{FoundryURL: "https://foundry.example", Events: true})
 	for _, word := range words {
 		assert.Contains(t, hosted, word)
@@ -127,6 +129,7 @@ func TestEntryToolsSayWhatTheyAreFor(t *testing.T) {
 	assert.Contains(t, tools[toolFoundryListOntologies], "List the Foundry ontologies of one workspace, with their current version and load.")
 	assert.Contains(t, tools[toolFoundryReadGraph], "read from a load with its version's rules applied. 1 to 20 reads in one call")
 	assert.Contains(t, tools[toolFoundryAsk], "use it, in plain language, for questions about the user's customers")
+	assert.Contains(t, tools[toolFoundryAsk], "write each date in full (2026-03-14)")
 	assert.Contains(t, tools[toolFoundrySendPieces], "sent as JSON pieces (objects with an id) to a Foundry API source (a connector of kind events)")
 	// A send token sees the send tool alone, so its description names no other.
 	for name := range tools {
@@ -134,6 +137,82 @@ func TestEntryToolsSayWhatTheyAreFor(t *testing.T) {
 			assert.NotContains(t, tools[toolFoundrySendPieces], name)
 		}
 	}
+}
+
+// The Analyst reads "today" as the day a question was asked, or its valid_at day when it has
+// one (a follow-up takes its thread's), whatever its text states, and finds a document by its
+// sections' text, never by its name: the ask tool says so, its question field asks for dates in
+// full, and HTTP Ask's contract says both in the same words. valid_at's own field says nothing
+// of "today": the shared text does.
+func TestAskSaysWhatTodayMeans(t *testing.T) {
+	assert.Contains(t, askTodayText, `"today" in a question is the day it is asked, or its valid_at day when it has one`)
+	assert.Contains(t, askTodayText, "write each date in full (2026-03-14)")
+	assert.Contains(t, askTodayText, "A question about a later day may be declined.")
+	assert.Contains(t, askDocumentText, "quote its heading or a phrase from it, and name its document set")
+
+	listed, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryAsk })
+	require.GreaterOrEqual(t, i, 0)
+	ask := listed.Tools[i]
+	assert.Contains(t, ask.Description, askTodayText+" A follow-up is read the same way, as of its thread's valid_at day if it has one, whatever its thread said. "+askDocumentText)
+	// No lookup by a document's name is promised: the engine has none.
+	assert.NotContains(t, ask.Description, "by its title")
+	var input struct {
+		Properties map[string]struct{ Description string } `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(mustJSON(t, ask.InputSchema)), &input))
+	question := input.Properties["question"].Description
+	assert.Equal(t, "The question, in plain language, each date written in full (2026-03-14).", question)
+	assert.NotContains(t, input.Properties["valid_at"].Description, `"today"`)
+
+	var contract struct {
+		Paths map[string]map[string]struct {
+			Description string `json:"description"`
+			RequestBody struct {
+				Content map[string]struct {
+					Schema struct {
+						Properties map[string]struct{ Description string } `json:"properties"`
+					} `json:"schema"`
+				} `json:"content"`
+			} `json:"requestBody"`
+		} `json:"paths"`
+	}
+	raw, err := os.ReadFile("../../contract/foundry-integration.openapi.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &contract))
+	published := contract.Paths["/v1/ontologies/{ontologyId}/ask"]["post"]
+	// HTTP Ask has no thread, so it says nothing of a follow-up.
+	assert.Equal(t, askTodayText+" "+askDocumentText, published.Description)
+	body := published.RequestBody.Content["application/json"].Schema.Properties
+	assert.Equal(t, question, body["question"].Description, "the tool's own words")
+	assert.NotContains(t, body["valid_at"].Description, `"today"`)
+}
+
+// A generation's status, attempts and error mean something only together: answering its
+// questions queues it with attempts 0 again, and an attempt Helix stopped itself before its
+// turn began is given back, so the tool says a queued one with no error waits its turn and one with an error runs again.
+// It only describes, as Founder reads it too, and names no minutes: it serves revisions and
+// installs whose drafts take longer.
+func TestGenerationToolSaysWhatItsStatesMean(t *testing.T) {
+	listed, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	i := slices.IndexFunc(listed.Tools, func(tool *mcp.Tool) bool { return tool.Name == toolFoundryGetGeneration })
+	require.GreaterOrEqual(t, i, 0)
+	description := listed.Tools[i].Description
+	for _, text := range []string{
+		"Queued with attempts 0 and no error, it waits its turn, or to carry on after its questions were answered.",
+		"Queued or running with an error, its last attempt ended that way and Helix is running it again, a queued one at next_attempt_at.",
+		"Running with attempts above 1, an earlier attempt failed or stopped and it is running again.",
+		"relays them with",
+	} {
+		assert.Contains(t, description, text)
+	}
+	for _, text := range []string{"minutes", "ell the user"} {
+		assert.NotContains(t, description, text)
+	}
+	schema := mustJSON(t, listed.Tools[i].OutputSchema)
+	assert.Contains(t, schema, "While it is queued, when it is due to run: now or earlier while it waits its turn, later while it waits to run again after an attempt.")
 }
 
 // The default runner answers clients that read only content, not just those
@@ -165,6 +244,12 @@ func TestRunGivesAFailureItsStableCode(t *testing.T) {
 type connectorsBackend struct {
 	foundryv1.FoundryServiceClient
 	batches int
+}
+
+// GetFoundryAnswerSettings reads as a workspace that never set how its answers read.
+func (*connectorsBackend) GetFoundryAnswerSettings(context.Context, *foundryv1.GetFoundryAnswerSettingsRequest, ...grpc.CallOption) (
+	*foundryv1.FoundryAnswerSettingsResponse, error) {
+	return &foundryv1.FoundryAnswerSettingsResponse{Settings: &foundryv1.FoundryAnswerSettings{}}, nil
 }
 
 func (b *connectorsBackend) ListConnectors(context.Context, *foundryv1.ListConnectorsRequest, ...grpc.CallOption) (*foundryv1.ListConnectorsResponse, error) {
@@ -903,9 +988,30 @@ func TestGetLoadCountsWhatItMadeOfItsDocuments(t *testing.T) {
 		for _, says := range []string{
 			"This is not the number of open reviews", "stays counted until the load writes the decision",
 			"overlaps left_for_review", "a fact two documents state counts twice", "absence does not say nothing was left unread",
+			// Values written are evidence, also of values documents disagree on.
+			"It counts evidence, not the properties that hold a value", "the property holds no value (or keeps its table row's)",
+			"one prop_conflict review is left and, until a person chooses, the property holds no value (or keeps its table row's)", "helix_foundry_list_documents without set_id gives each document's value_conflicts and values_held_back",
+			"only the values that differ from the row's", "The set's part of values_written",
 		} {
 			assert.Contains(t, schema, says)
 		}
+		assert.NotContains(t, schema, "in conflict is a review, not a value written")
+		assert.Contains(t, tool.Description, "values_written: evidence, counted even where documents disagree and the property holds no value")
+	}
+	// A document's extraction says where its values went, and what each count is not.
+	for _, tool := range tools.Tools {
+		if tool.Name != toolFoundryListDocuments {
+			continue
+		}
+		schema := mustJSON(t, tool.OutputSchema)
+		for _, says := range []string{
+			`"values_held_back"`, `"value_conflicts"`, `"values_left_out"`, `"entities_created"`, "on the document committed second",
+			"it is not the number of conflicts still open", "see value_conflicts", "scored under the bar, or its passage doesn't name whose value it is",
+			"An entity an earlier document created is not counted", "leaves no review and is not counted",
+		} {
+			assert.Contains(t, schema, says)
+		}
+		assert.NotContains(t, schema, `"values_held":`, "held reads as stored: the field is values_held_back")
 	}
 }
 
@@ -921,6 +1027,11 @@ type versionBackend struct {
 
 func (b *versionBackend) GetOntologyVersion(context.Context, *foundryv1.GetOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyVersionResponse, error) {
 	return &foundryv1.OntologyVersionResponse{Version: b.version}, nil
+}
+
+// GetFoundryOntology answers with no current version, so get_version compares with nothing.
+func (b *versionBackend) GetFoundryOntology(context.Context, *foundryv1.GetFoundryOntologyRequest, ...grpc.CallOption) (*foundryv1.FoundryOntologyResponse, error) {
+	return &foundryv1.FoundryOntologyResponse{Ontology: &foundryv1.FoundryOntology{}}, nil
 }
 
 func (b *versionBackend) GetOntologyGeneration(_ context.Context, req *foundryv1.GetOntologyGenerationRequest, _ ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error) {
@@ -1118,8 +1229,9 @@ func mustJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
-// An empty workspace_id is the caller's only workspace, a user's as a key's, read only when a call
-// leaves it empty; a user of several is told to name one.
+// An empty workspace_id is the caller's only workspace, a user's as a key's, read once as the
+// caller connects (for its answer style) and then only when a call leaves it empty; a user of
+// several is told to name one.
 func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 	for name, only := range map[string]string{"one workspace": "workspace-1", "several": ""} {
 		t.Run(name, func(t *testing.T) {
@@ -1128,13 +1240,16 @@ func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 			identity := &Identity{User: true, HasPermission: func(Permission) bool { return true },
 				OnlyWorkspace: func(context.Context) string { reads++; return only },
 				Authorize: func(_ context.Context, req any, _ Grant, _ ...string) error {
-					asked = req.(*foundryv1.ListConnectorsRequest).GetWorkspaceId()
+					if r, ok := req.(*foundryv1.ListConnectorsRequest); ok {
+						asked = r.GetWorkspaceId()
+					}
 					return nil
 				}}
 			client := connect(t, &Service{Foundry: &connectorsBackend{}}, identity)
+			assert.Equal(t, 1, reads, "connecting reads it once, for its answer style")
 			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: toolFoundryListConnectors, Arguments: map[string]any{}})
 			require.NoError(t, err)
-			assert.Equal(t, 1, reads)
+			assert.Equal(t, 2, reads)
 			if only == "" {
 				require.True(t, result.IsError)
 				assert.Equal(t, errWorkspaceRequired.Error(), result.Content[0].(*mcp.TextContent).Text)
@@ -1149,7 +1264,7 @@ func TestAnEmptyWorkspaceIsTheCallersOnlyOne(t *testing.T) {
 				Arguments: map[string]any{"workspace_id": "workspace-2"}})
 			require.NoError(t, err)
 			assert.Equal(t, "workspace-2", asked)
-			assert.Equal(t, 1, reads)
+			assert.Equal(t, 2, reads)
 		})
 	}
 	// A key's own workspace comes before any membership read.
@@ -1268,6 +1383,258 @@ func TestGetLoadSaysWhatTheModelLeftUnread(t *testing.T) {
 		if tool.Name == toolFoundryGetLoad {
 			assert.Contains(t, mustJSON(t, tool.OutputSchema), "is not complete")
 		}
+	}
+}
+
+// A job's error is its last attempt's, and a claim from the queue clears it: the tools say when
+// an agent sees one, so a queued retry isn't read as a failure nor a running one as stuck, and
+// what each phase of a load job is, provisioning among them.
+func TestToolsSayWhatAJobsPhaseAndErrorMean(t *testing.T) {
+	tools, err := connect(t, &Service{}, reader()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	want := map[string]struct{ description, schema []string }{
+		toolFoundryGetLoad: {
+			description: []string{"A queued job with an error is waiting to try again", "a job claimed from the queue has none while its attempt runs"},
+			schema: []string{
+				"Absent while an attempt claimed from the queue runs and on a job that succeeded",
+				"running, preparing its attempt (usually under a second)", "an extract or resend starts here",
+				"A queued job keeps the phase its last attempt reached", "apply (brings its tables up to their newest sync in place)",
+			},
+		},
+		toolFoundryGetQuestion: {
+			description: []string{"A queued question with an error says why it waits"},
+			schema:      []string{"attempts can still be 0", "Absent while an attempt claimed from the queue runs."},
+		},
+		toolFoundryGetSync: {
+			schema: []string{"On a queued sync, why Helix waits to try again; absent while an attempt claimed from the queue runs."},
+		},
+		// A generation's attempts always leave a word: a queued one says why it waits, and a
+		// running one says so only when the attempt before it recorded nothing of its own.
+		toolFoundryGetGeneration: {
+			schema: []string{
+				"While it is queued, why its last attempt ended: Helix runs it again at next_attempt_at.",
+				"While it is running, set only when the attempt before it stopped without finishing.",
+				"How many attempts have started since it was created or last answered.",
+				"One Helix stopped itself, for a restart, is given back only when it stopped before the agent's turn began.",
+				"0 while it waits its turn.",
+			},
+		},
+	}
+	seen := 0
+	for _, tool := range tools.Tools {
+		says, ok := want[tool.Name]
+		if !ok {
+			continue
+		}
+		seen++
+		for _, text := range says.description {
+			assert.Contains(t, tool.Description, text, tool.Name)
+		}
+		schema := mustJSON(t, tool.OutputSchema)
+		for _, text := range says.schema {
+			assert.Contains(t, schema, text, tool.Name)
+		}
+		// A reclaimed running row may carry a note one day: nothing promises a running job none.
+		assert.NotContains(t, tool.Description+schema, "a running job has none", tool.Name)
+	}
+	assert.Equal(t, len(want), seen, "every tool was listed")
+}
+
+// questionsBackend answers list_questions with its questions.
+type questionsBackend struct {
+	foundryv1.FoundryServiceClient
+	questions []*foundryv1.FoundryQuestion
+	budget    *foundryv1.FoundryQuestionBudget
+}
+
+func (b *questionsBackend) ListFoundryQuestions(context.Context, *foundryv1.ListFoundryQuestionsRequest, ...grpc.CallOption) (*foundryv1.ListFoundryQuestionsResponse, error) {
+	return &foundryv1.ListFoundryQuestionsResponse{Questions: b.questions, Budget: b.budget}, nil
+}
+
+// On a model counted at no cost a question is charged nothing, so nothing says it costs money:
+// list_questions' budget leaves the month's money out and says unmetered, carrying the counts
+// and the steps and time a question may take, and a question charged nothing says 0 in its
+// usd_micros, which stays in the contract. A priced model's budget says its money as before. The tools that ask, list
+// and cancel name no dollar amount and qualify every charge by a priced model.
+func TestUnmeteredQuestionsSayNoMoney(t *testing.T) {
+	limits := func(unmetered bool) *foundryv1.FoundryQuestionBudget {
+		return &foundryv1.FoundryQuestionBudget{
+			MonthlyUsdMicros: 30_000_000, SpentUsdMicros: 1_250_000, ReservedUsdMicros: 500_000, QuestionUsdMicros: 500_000,
+			MaxSteps: 20, MaxWallSecs: 299, ConcurrentLimit: 2, HourlyLimit: 30, Unmetered: unmetered,
+		}
+	}
+	args := map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1"}
+	free := &questionsBackend{budget: limits(true), questions: []*foundryv1.FoundryQuestion{
+		{Id: "question-1", Status: "failed", Attempts: 2, Error: "the question stopped before an answer; Helix will retry (gave up after 2 attempts)"},
+		{Id: "question-2", Status: "queued", Error: "waiting: 2 of the workspace's questions are running, the most at once"},
+	}}
+	listed := called(t, &Service{Foundry: free}, toolFoundryListQuestions, args)
+	assert.Equal(t, map[string]any{
+		"unmetered": true, "max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
+	}, listed["budget"])
+	for _, q := range listed["questions"].([]any) {
+		assert.Equal(t, 0.0, q.(map[string]any)["usd_micros"], "a question charged nothing still says so")
+		assert.NotContains(t, q, "earlier_attempts_usd_micros")
+	}
+	assert.Equal(t, "waiting: 2 of the workspace's questions are running, the most at once", listed["questions"].([]any)[1].(map[string]any)["error"])
+
+	priced := called(t, &Service{Foundry: &questionsBackend{budget: limits(false)}}, toolFoundryListQuestions, args)
+	assert.Equal(t, map[string]any{
+		"monthly_usd_micros": 30_000_000.0, "spent_usd_micros": 1_250_000.0, "reserved_usd_micros": 500_000.0, "question_usd_micros": 500_000.0,
+		"max_steps": 20.0, "max_wall_secs": 299.0, "concurrent_limit": 2.0, "hourly_limit": 30.0,
+	}, priced["budget"], "a priced model's budget says its money, and a month spent nothing says 0")
+	nothingYet := limits(false)
+	nothingYet.SpentUsdMicros, nothingYet.ReservedUsdMicros = 0, 0
+	fresh := called(t, &Service{Foundry: &questionsBackend{budget: nothingYet}}, toolFoundryListQuestions, args)["budget"].(map[string]any)
+	assert.Equal(t, 0.0, fresh["spent_usd_micros"], "a priced month that spent nothing says so")
+
+	// The output schema says which fields go when unmetered, and the descriptions carry no dollars.
+	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	seen := 0
+	for _, tool := range tools.Tools {
+		switch tool.Name {
+		case toolFoundryAsk, toolFoundryListQuestions, toolFoundryCancelQuestion:
+		default:
+			continue
+		}
+		seen++
+		assert.NotContains(t, tool.Description, "$", tool.Name)
+		assert.NotContains(t, tool.Description, "spends no more of the workspace's question budget", tool.Name)
+		if tool.Name != toolFoundryListQuestions {
+			assert.Contains(t, strings.ToLower(tool.Description), "on a priced model", tool.Name)
+		}
+	}
+	assert.Equal(t, 3, seen)
+	for _, tool := range tools.Tools {
+		if tool.Name != toolFoundryListQuestions {
+			continue
+		}
+		schema := mustJSON(t, tool.OutputSchema)
+		for _, text := range []string{"unmetered", "max_steps", "max_wall_secs", "Absent when unmetered."} {
+			assert.Contains(t, schema, text)
+		}
+	}
+}
+
+// A question's usd_micros is what every attempt was charged, and its result's usage what the
+// attempt that answered spent: the output says the difference, what earlier attempts were
+// charged, so an agent need not take a stopped attempt's cap for the answer's cost. It is left
+// out when there is none to say, and where no result says what the last attempt spent.
+func TestQuestionSaysWhatEarlierAttemptsWereCharged(t *testing.T) {
+	result := func(status, usage string) string {
+		return `{"status":"` + status + `","queries":[]` + usage + `}`
+	}
+	for name, tc := range map[string]struct {
+		question *foundryv1.FoundryQuestion
+		want     int64
+	}{
+		"an attempt stopped at its cap, then the answer": {
+			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 2, UsdMicros: 1_218_903, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)}, 1_000_000},
+		"a failed question whose agent sent a result": {
+			&foundryv1.FoundryQuestion{Status: "failed", Attempts: 2, UsdMicros: 1_500_000, ResultJson: result("budget_exhausted", `,"usage":{"usd":0.5}`)}, 1_000_000},
+		"an earlier attempt whose own result wasn't kept": {
+			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 2, UsdMicros: 249_903, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)}, 31_000},
+		"one attempt": {
+			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 1, UsdMicros: 218_903, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)}, 0},
+		"a micro of rounding": {
+			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 1, UsdMicros: 218_904, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)}, 0},
+		"less than its result says": {
+			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 1, UsdMicros: 218_000, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)}, 0},
+		"queued again after a stopped attempt": {
+			&foundryv1.FoundryQuestion{Status: "queued", Attempts: 1, UsdMicros: 1_000_000}, 0},
+		"given up on after two caps, with no result": {
+			&foundryv1.FoundryQuestion{Status: "failed", Attempts: 2, UsdMicros: 2_000_000}, 0},
+		"a result without usage": {
+			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 2, UsdMicros: 1_218_903, ResultJson: result("answered", "")}, 0},
+		"a result that isn't an object": {
+			&foundryv1.FoundryQuestion{Status: "answered", Attempts: 2, UsdMicros: 1_218_903, ResultJson: `"opaque"`}, 0},
+	} {
+		out := FoundryQuestion(tc.question)
+		assert.Equal(t, tc.want, out.EarlierAttemptsUSDMicros, name)
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal([]byte(mustJSON(t, out)), &fields), name)
+		if tc.want == 0 {
+			assert.NotContains(t, fields, "earlier_attempts_usd_micros", name)
+		} else {
+			assert.Equal(t, float64(tc.want), fields["earlier_attempts_usd_micros"], name)
+		}
+		assert.Equal(t, float64(tc.question.GetUsdMicros()), fields["usd_micros"], name)
+		assert.Equal(t, float64(tc.question.GetAttempts()), fields["attempts"], name)
+	}
+
+	// A list leaves each answer out and keeps what its earlier attempts were charged.
+	backend := &questionsBackend{questions: []*foundryv1.FoundryQuestion{
+		{Id: "question-1", Status: "answered", Attempts: 2, UsdMicros: 1_218_903, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)},
+		{Id: "question-2", Status: "answered", Attempts: 1, UsdMicros: 218_903, ResultJson: result("answered", `,"usage":{"usd":0.218903}`)},
+	}}
+	listed := called(t, &Service{Foundry: backend}, toolFoundryListQuestions, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1"})
+	questions := listed["questions"].([]any)
+	require.Len(t, questions, 2)
+	first, second := questions[0].(map[string]any), questions[1].(map[string]any)
+	assert.Equal(t, 1_000_000.0, first["earlier_attempts_usd_micros"])
+	assert.NotContains(t, first, "result")
+	assert.NotContains(t, second, "earlier_attempts_usd_micros")
+
+	// The tools say the rule: what is counted, what is charged, and what the new field is.
+	tools, err := connect(t, &Service{}, everyTool()).ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	seen := 0
+	for _, tool := range tools.Tools {
+		schema := mustJSON(t, tool.OutputSchema)
+		switch tool.Name {
+		case toolFoundryAsk:
+			assert.Contains(t, tool.Description, "on a priced model, an attempt that stopped before its result is charged the question's cap")
+		case toolFoundryCancelQuestion:
+			assert.Contains(t, tool.Description, "a running question that is cancelled is charged its cap")
+		case toolFoundryGetQuestion:
+		default:
+			continue
+		}
+		seen++
+		for _, text := range []string{
+			"while it is queued, why it waits: why its last attempt stopped",
+			"only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted",
+			"is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd",
+			"earlier_attempts_usd_micros", "usd_micros less result.usage.usd", "Left out when none was charged, and when it has no result.",
+		} {
+			assert.Contains(t, schema, text, tool.Name)
+		}
+	}
+	assert.Equal(t, 3, seen, "ask, get_question and cancel_question were listed")
+
+	// The HTTP contract publishes the field, optional, as the tools return it.
+	var contract struct {
+		Components struct {
+			Schemas struct {
+				Question struct {
+					Required   []string `json:"required"`
+					Properties map[string]struct {
+						Type, Format, Description string
+					} `json:"properties"`
+				} `json:"Question"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	raw, err := os.ReadFile("../../contract/foundry-integration.openapi.json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &contract))
+	published := contract.Components.Schemas.Question
+	require.Contains(t, published.Properties, "earlier_attempts_usd_micros")
+	field := published.Properties["earlier_attempts_usd_micros"]
+	assert.Equal(t, "integer", field.Type)
+	assert.Equal(t, "int64", field.Format)
+	assert.NotContains(t, published.Required, "earlier_attempts_usd_micros")
+	// Its descriptions are the tools' own, so the two can't drift.
+	described := map[string]string{}
+	typ := reflect.TypeOf(FoundryQuestionOutput{})
+	for i := range typ.NumField() {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		described[name] = typ.Field(i).Tag.Get("jsonschema")
+	}
+	for _, name := range []string{"error", "attempts", "usd_micros", "earlier_attempts_usd_micros"} {
+		require.NotEmpty(t, described[name], name)
+		assert.Equal(t, described[name], published.Properties[name].Description, name)
 	}
 }
 

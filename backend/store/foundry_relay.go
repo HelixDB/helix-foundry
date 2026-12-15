@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -45,8 +46,9 @@ const maxRelayAcks = 2048
 // --- Links and codes ---
 
 // CreateFoundryRelayCode records a code the site gave c.UserID's browser to
-// link a local install to c.WorkspaceID, live for ttl; ErrConflict when its
-// hash is taken. The caller checks the member may link one.
+// link a local install to c.WorkspaceID, live for ttl, with the call's
+// audit event; ErrConflict when its hash is taken. The caller checks the
+// member may link one.
 func (s *mysqlDB) CreateFoundryRelayCode(ctx context.Context, c *model.RelayCode, ttl time.Duration) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -54,13 +56,18 @@ func (s *mysqlDB) CreateFoundryRelayCode(ctx context.Context, c *model.RelayCode
 	if ttl <= 0 {
 		return fmt.Errorf("a relay code has a lifetime")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO foundry_relay_codes (code_hash, workspace_id, user_id, code_challenge, redirect_uri, name, expires_at)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_relay_codes (code_hash, workspace_id, user_id, code_challenge, redirect_uri, name, expires_at)
 VALUES (?, ?, ?, ?, ?, ?, NOW(6) + INTERVAL ? MICROSECOND)`, c.CodeHash, c.WorkspaceID, c.UserID, c.CodeChallenge, c.RedirectURI, c.Name,
-		ttl.Microseconds())
-	if isDuplicateKey(err) {
-		return ErrConflict
-	}
-	return err
+			ttl.Microseconds())
+		switch {
+		case isDuplicateKey(err):
+			return ErrConflict
+		case err != nil:
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
 }
 
 // RedeemFoundryRelayCode spends the live code codeHash, once, for the PKCE
@@ -153,7 +160,7 @@ WHERE id=? AND revoked_at IS NULL AND (last_seen_at IS NULL OR last_seen_at < NO
 // uninstalls from Slack, as a disconnect does (RevokeFoundrySlackInstall):
 // their open deliveries expire unnoticed, their feed and what their calls
 // may name are deleted, and the installs the link started and hasn't
-// finished are forgotten.
+// finished are forgotten. The call's audit event is staged with it.
 func (s *mysqlDB) RevokeFoundryRelayLink(ctx context.Context, workspaceID, linkID string) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -169,7 +176,10 @@ func (s *mysqlDB) RevokeFoundryRelayLink(ctx context.Context, workspaceID, linkI
 				return err
 			}
 		}
-		return tx.clearFoundrySlackInstall(ctx, `SELECT id FROM foundry_slack_installs WHERE relay_link_id=?`, false, linkID)
+		if err := tx.clearFoundrySlackInstall(ctx, `SELECT id FROM foundry_slack_installs WHERE relay_link_id=?`, false, linkID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 }
 

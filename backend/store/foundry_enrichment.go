@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"time"
 )
@@ -106,6 +107,11 @@ func (s *mysqlDB) SetFoundryEnrichmentConsent(ctx context.Context, c *model.Foun
 		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_enrichment_consents
   (id, workspace_id, enabled, monthly_credit_cap, notice_version, user_id) VALUES (?, ?, ?, ?, ?, ?)`,
 			c.ID, c.WorkspaceID, c.Enabled, c.MonthlyCreditCap, c.NoticeVersion, c.UserID); err != nil {
+			return err
+		}
+		// Staged with the consent: whatever turning it off does below
+		// commits or rolls back with both.
+		if err := tx.stageAudit(ctx, audit.Ref{}); err != nil {
 			return err
 		}
 		if c.Enabled {

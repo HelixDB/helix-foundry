@@ -200,14 +200,20 @@ func (u *AutomationUses) DashboardOntologies(ctx context.Context, dashboardID st
 // withoutWorkflowRunArg is a call's input (JSON) without use_case_run_id:
 // input itself when it names none or isn't an object.
 func withoutWorkflowRunArg(input json.RawMessage) json.RawMessage {
+	return withoutArg(input, workflowRunField)
+}
+
+// withoutArg is a call's input (JSON) without field: input itself when it
+// names none or isn't an object.
+func withoutArg(input json.RawMessage, field string) json.RawMessage {
 	var args map[string]json.RawMessage
 	if json.Unmarshal(input, &args) != nil || args == nil {
 		return input
 	}
-	if _, ok := args[workflowRunField]; !ok {
+	if _, ok := args[field]; !ok {
 		return input
 	}
-	delete(args, workflowRunField)
+	delete(args, field)
 	out, err := json.Marshal(args)
 	if err != nil {
 		return input
@@ -218,19 +224,25 @@ func withoutWorkflowRunArg(input json.RawMessage) json.RawMessage {
 // withoutWorkflowRun is a tool's input schema (JSON) without use_case_run_id:
 // Foundry gives it, never the model.
 func withoutWorkflowRun(schema json.RawMessage) json.RawMessage {
+	return withoutProperty(schema, workflowRunField)
+}
+
+// withoutProperty is an object's schema (JSON) without its property field:
+// schema itself when it has none.
+func withoutProperty(schema json.RawMessage, field string) json.RawMessage {
 	var s map[string]any
 	if json.Unmarshal(schema, &s) != nil {
 		return schema
 	}
 	props, _ := s["properties"].(map[string]any)
-	if _, ok := props[workflowRunField]; !ok {
+	if _, ok := props[field]; !ok {
 		return schema
 	}
-	delete(props, workflowRunField)
+	delete(props, field)
 	if required, ok := s["required"].([]any); ok {
 		kept := required[:0]
 		for _, r := range required {
-			if r != workflowRunField {
+			if r != field {
 				kept = append(kept, r)
 			}
 		}

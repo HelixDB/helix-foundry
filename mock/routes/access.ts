@@ -167,6 +167,10 @@ const state = {
   // Principals whose Usage permission (workflows on the wire) is off, as
   // `${workspaceId}\u001f${principalKey}`; on for everyone else.
   workflowsOff: new Set<string>(),
+  // Service credentials whose Syncs permission is on, as
+  // `${workspaceId}\u001f${principalKey}`, in the order it was turned on;
+  // off for every other principal.
+  syncsOn: new Set<string>(),
 };
 const restrictedKey = (ws: string, userId: string) => `${ws}\u001f${userId}`;
 const restrict = (ws: string, userIds: string[]) =>
@@ -508,6 +512,7 @@ onReset(() => {
   portalReturns.clear();
   state.teams = [];
   state.workflowsOff = new Set();
+  state.syncsOn = new Set();
   state.restricted = new Set([restrictedKey("ws_acme", "usr_eve")]);
   state.grants = [
     {
@@ -1130,7 +1135,7 @@ const W = "/v1/workspaces/{workspaceId}/foundry",
   O = `${W}/ontologies/{ontologyId}`;
 /**
  * What each of Foundry's routes lets a grantee do (access.Rules); a route
- * not named refuses it. A grantee only reads, asks and cancels its own
+ * not named refuses it. A grantee only reads, asks, cancels and rates its own
  * questions, talks to Founder in its own threads (Founder only reads and
  * asks for it), and, with its Usage permission, reads use cases and
  * starts and finishes its own runs ("workflows": as "ontology", while the
@@ -1149,6 +1154,7 @@ const RULES: Record<string, Rule> = {
   [`GET ${O}/questions/{id}`]: "ontology",
   [`GET ${O}/questions/{id}/events`]: "ontology",
   [`POST ${O}/questions/{id}:cancel`]: "ontology",
+  [`POST ${O}/questions/{id}:rate`]: "ontology",
   [`GET ${W}/documents`]: "workspace",
   [`GET ${W}/documents/{id}:content`]: "workspace",
   [`GET ${O}/documents`]: "ontology",
@@ -1177,6 +1183,9 @@ const RULES: Record<string, Rule> = {
   [`POST ${W}/agent/turns/{id}:cancel`]: "workspace",
   // Slack: a grantee sees the install and links (and unlinks) its own Slack
   // account; its Slack turns are then read-only Founder, as here.
+  // How the workspace's answers read: a grantee reads them, and its
+  // answers follow them.
+  [`GET ${W}/answer-settings`]: "workspace",
   [`GET ${W}/slack`]: "workspace",
   [`POST ${W}/slack/links:preview`]: "workspace",
   [`POST ${W}/slack/links`]: "workspace",
@@ -1193,6 +1202,7 @@ const QUERY_GATED = new Set([
   `GET ${O}/questions/{id}`,
   `GET ${O}/questions/{id}/events`,
   `POST ${O}/questions/{id}:cancel`,
+  `POST ${O}/questions/{id}:rate`,
   `GET ${O}/review-decisions`,
 ]);
 const isFoundry = (path: string) =>
@@ -1397,8 +1407,9 @@ export const onKeyRevoked = (
 ) => keyRevoked.push(run);
 
 /**
- * Revokes a key, as the host does: its grants and Usage permission go with
- * it (DeleteFoundryAccessPrincipal), and so does a partner app's install.
+ * Revokes a key, as the host does: its grants and its Usage and Syncs
+ * permissions go with it (DeleteFoundryAccessPrincipal), and so does a
+ * partner app's install.
  */
 function revoke(c: StoredCredential) {
   c.revokedAt = now();
@@ -1410,9 +1421,9 @@ function revoke(c: StoredCredential) {
         g.principal.id === c.id
       ),
   );
-  state.workflowsOff.delete(
-    `${c.workspaceId}\u001f${principalKey({ kind: "KIND_SERVICE_CREDENTIAL", id: c.id })}`,
-  );
+  const key = `${c.workspaceId}\u001f${principalKey({ kind: "KIND_SERVICE_CREDENTIAL", id: c.id })}`;
+  state.workflowsOff.delete(key);
+  state.syncsOn.delete(key);
 }
 
 /**
@@ -1659,6 +1670,15 @@ export const accessRoutes: MockRoute[] = [
         p,
         r: readerOf(m.workspaceId, p, p.targets),
       }));
+      // The principals a permission's set names in this workspace.
+      const principalsIn = (keys: Set<string>) =>
+        [...keys]
+          .map((k) => k.split("\u001f"))
+          .filter(([ws]) => ws === m.workspaceId)
+          .map(([, key]) => {
+            const [kind, ...id] = key!.split(":");
+            return { kind, id: id.join(":") } as FoundryPrincipal;
+          });
       const ontologies: FoundryOntologyAccess[] = [
         ...currentInputs(m.workspaceId),
       ]
@@ -1685,13 +1705,8 @@ export const accessRoutes: MockRoute[] = [
           .map((k) => k.split("\u001f"))
           .filter(([ws]) => ws === m.workspaceId)
           .map(([, userId]) => userId!),
-        workflowsOff: [...state.workflowsOff]
-          .map((k) => k.split("\u001f"))
-          .filter(([ws]) => ws === m.workspaceId)
-          .map(([, key]) => {
-            const [kind, ...id] = key!.split(":");
-            return { kind, id: id.join(":") } as FoundryPrincipal;
-          }),
+        workflowsOff: principalsIn(state.workflowsOff),
+        syncsOn: principalsIn(state.syncsOn),
       } satisfies ListFoundryAccessResponse);
     },
   },
@@ -1709,6 +1724,11 @@ export const accessRoutes: MockRoute[] = [
           "name a principal: a user, a service credential or a team, and its id",
         );
       const principal: Principal = { kind: p.kind, id: p.id };
+      if (body.syncs && principal.kind !== "KIND_SERVICE_CREDENTIAL")
+        return fail(
+          "INVALID_ARGUMENT",
+          "only a service credential may have the Syncs permission",
+        );
       if ((body.targets || []).length > MAX_GRANTS)
         return fail(
           "INVALID_ARGUMENT",
@@ -1812,9 +1832,12 @@ export const accessRoutes: MockRoute[] = [
       const off = `${m.workspaceId}\u001f${principalKey(principal)}`;
       if (body.workflows === true) state.workflowsOff.delete(off);
       if (body.workflows === false) state.workflowsOff.add(off);
+      if (body.syncs === true) state.syncsOn.add(off);
+      if (body.syncs === false) state.syncsOn.delete(off);
       return ok({
         grants: grantsOf(m.workspaceId).filter(mine).map(grantOut),
         workflows: !state.workflowsOff.has(off),
+        syncs: state.syncsOn.has(off),
       } satisfies SetFoundryAccessGrantsResponse);
     },
   },

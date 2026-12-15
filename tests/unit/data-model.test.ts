@@ -7,6 +7,7 @@ import type {
   ListFoundryEventBatchesResponse,
 } from "@/shared/wfe";
 import {
+  AMAZON_MARKETPLACES,
   EVENT_CAPACITY_WARNING,
   EVENT_SET_DEFAULTS,
   KINDS,
@@ -16,6 +17,8 @@ import {
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
+  driveFolderIds,
+  driveFolders,
   cdcLine,
   cdcMethod,
   emptyForm,
@@ -60,6 +63,10 @@ import {
   setSpend,
   mongodbHost,
   mongodbSignIn,
+  amazonSummary,
+  convexHost,
+  shopifyStore,
+  googleAdsCustomer,
   parseCursorColumns,
   keyProject,
   parseKeyColumns,
@@ -124,6 +131,13 @@ describe("kinds and roles", () => {
       "microsoft365",
       "powerbi",
       "hubspot",
+      "convex",
+      "shopify",
+      "klaviyo",
+      "meta_ads",
+      "google_ads",
+      "amazon_seller",
+      "sevdesk",
       "events",
       "sharepoint_server",
     ]);
@@ -158,6 +172,20 @@ describe("kinds and roles", () => {
     expect(isDatabase("granola")).toBe(false);
     expect(isKnownKind("hubspot")).toBe(true);
     expect(isDatabase("hubspot")).toBe(false);
+    expect(isKnownKind("convex")).toBe(true);
+    expect(isDatabase("convex")).toBe(false);
+    expect(isKnownKind("shopify")).toBe(true);
+    expect(isDatabase("shopify")).toBe(false);
+    expect(isKnownKind("klaviyo")).toBe(true);
+    expect(isDatabase("klaviyo")).toBe(false);
+    expect(isKnownKind("meta_ads")).toBe(true);
+    expect(isDatabase("meta_ads")).toBe(false);
+    expect(isKnownKind("google_ads")).toBe(true);
+    expect(isDatabase("google_ads")).toBe(false);
+    expect(isKnownKind("amazon_seller")).toBe(true);
+    expect(isDatabase("amazon_seller")).toBe(false);
+    expect(isKnownKind("sevdesk")).toBe(true);
+    expect(isDatabase("sevdesk")).toBe(false);
     expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
@@ -180,6 +208,7 @@ describe("kinds and roles", () => {
       "databricks",
       "sap_hana",
       "powerbi",
+      "convex",
     ]);
   });
 
@@ -1317,6 +1346,7 @@ describe("credential forms", () => {
       serviceAccountKey: "",
       subject: "",
       eventDays: "90",
+      folders: null,
     });
   });
 
@@ -1349,6 +1379,7 @@ describe("credential forms", () => {
         serviceAccountKey: `\n${key}\n`,
         subject: " ada@example.com ",
         eventDays: "14",
+        folders: null,
       }),
     ).toEqual({
       google: {
@@ -1361,6 +1392,25 @@ describe("credential forms", () => {
       toConfig({ ...emptyForm("google"), eventDays: "" } as ConnectionForm),
     ).toEqual({
       google: { serviceAccountKey: "", subject: "", eventDays: 0 },
+    });
+    // Only these Drive folders: their ids, from ids or links; a blank list
+    // is still a scope, which the WFE refuses, never every file.
+    const scoped = (folders: string) =>
+      toConfig({ ...emptyForm("google"), folders } as ConnectionForm);
+    expect(
+      scoped(
+        "https://drive.google.com/drive/folders/1AbC?usp=sharing\n0ADrv1, 1AbC",
+      ),
+    ).toEqual({
+      google: {
+        serviceAccountKey: "",
+        subject: "",
+        eventDays: 90,
+        driveFolders: { folderIds: ["1AbC", "0ADrv1"] },
+      },
+    });
+    expect(scoped(" \n")).toMatchObject({
+      google: { driveFolders: { folderIds: [] } },
     });
   });
 
@@ -1636,6 +1686,23 @@ describe("credential forms", () => {
       emptyForm("databuddy"),
     );
     expect(databuddyWebsites(" , \n")).toEqual([]);
+  });
+
+  it("reads Drive folder ids from ids and links, each once", () => {
+    expect(
+      driveFolderIds(
+        [
+          "https://drive.google.com/drive/folders/1AbC_d-9?usp=sharing",
+          "https://drive.google.com/drive/u/0/folders/0ADrv1",
+          "https://drive.google.com/open?id=1Open",
+          " 1Bare ,1AbC_d-9",
+          "not a link",
+        ].join("\n"),
+      ),
+    ).toEqual(["1AbC_d-9", "0ADrv1", "1Open", "1Bare", "not", "a", "link"]);
+    expect(driveFolderIds(" , \n")).toEqual([]);
+    expect(driveFolders(null)).toEqual({});
+    expect(driveFolders("")).toEqual({ driveFolders: { folderIds: [] } });
     expect(hasCredential(emptyForm("databuddy"))).toBe(false);
     expect(
       hasCredential({
@@ -2108,6 +2175,496 @@ describe("credential forms", () => {
       sourceSummary(connector({ kind: "databricks", config: stored })),
     ).toBe("dbc-a1b2c3d4-e5f6.cloud.databricks.com · main");
     expect(configKind(stored)).toBe("databricks");
+  });
+
+  // Amazon's form sends its region, marketplaces, app and history start,
+  // and its secret pair trimmed; it comes back without the pair, and a
+  // region's marketplaces name its countries.
+  it("round-trips an Amazon seller form through its config", () => {
+    expect(emptyForm("amazon_seller")).toEqual({
+      kind: "amazon_seller",
+      region: "na",
+      marketplaces: [],
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+      historyStart: "",
+    });
+    const form = {
+      ...emptyForm("amazon_seller"),
+      region: "eu",
+      marketplaces: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+      clientId: " amzn1.application-oa2-client.abc ",
+      clientSecret: " amzn1.oa2-cs.v1.def ",
+      refreshToken: " Atzr|ghij\n",
+      historyStart: " 2022-06-01 ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      amazonSeller: {
+        region: "eu",
+        marketplaceIds: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+        clientId: "amzn1.application-oa2-client.abc",
+        clientSecret: "amzn1.oa2-cs.v1.def",
+        refreshToken: "Atzr|ghij",
+        historyStart: "2022-06-01",
+      },
+    });
+    const stored = {
+      amazonSeller: {
+        region: "eu",
+        marketplaceIds: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+        clientId: "amzn1.application-oa2-client.abc",
+        clientSecret: "",
+        refreshToken: "",
+        historyStart: "2022-06-01",
+      },
+    };
+    expect(formFromConfig("amazon_seller", stored)).toEqual({
+      ...emptyForm("amazon_seller"),
+      region: "eu",
+      marketplaces: ["A1PA6795UKMFR9", "A13V1IB3VIYZZH"],
+      clientId: "amzn1.application-oa2-client.abc",
+      historyStart: "2022-06-01",
+    });
+    expect(
+      formFromConfig("amazon_seller", { amazonSeller: { region: "xx" } }),
+    ).toEqual(emptyForm("amazon_seller"));
+    expect(hasCredential(emptyForm("amazon_seller"))).toBe(false);
+    expect(hasCredential({ ...form, refreshToken: "" } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe(
+      "the client secret and the refresh token",
+    );
+    expect(suggestedName(form)).toBe("Amazon Seller Central (EU)");
+    expect(
+      sourceSummary(connector({ kind: "amazon_seller", config: stored })),
+    ).toBe("EU · Germany, France");
+    expect(amazonSummary({ region: "na" })).toBe("NA · every marketplace");
+    expect(
+      amazonSummary({
+        region: "eu",
+        marketplaceIds: AMAZON_MARKETPLACES.eu.slice(0, 4).map(([id]) => id),
+      }),
+    ).toBe("EU · 4 marketplaces");
+    expect(amazonSummary({ marketplaceIds: ["X1"] })).toBe("X1");
+    expect(configKind(stored)).toBe("amazon_seller");
+  });
+
+  // Convex's form sends its deployment URL and deploy key trimmed, with the
+  // tables chosen; it comes back without the key, named by its deployment.
+  it("round-trips a Convex form through its config", () => {
+    expect(emptyForm("convex")).toEqual({
+      kind: "convex",
+      deploymentUrl: "",
+      apiKey: "",
+    });
+    const form = {
+      ...emptyForm("convex"),
+      deploymentUrl: " https://Happy-Otter-123.convex.cloud/ ",
+      apiKey: " prod:happy-otter-123|eyJ0b2tlbiI6ImFiYyJ9\n",
+    } as ConnectionForm;
+    expect(toConfig(form, ["users", "messages"])).toEqual({
+      convex: {
+        deploymentUrl: "https://Happy-Otter-123.convex.cloud/",
+        apiKey: "prod:happy-otter-123|eyJ0b2tlbiI6ImFiYyJ9",
+        tables: ["users", "messages"],
+      },
+    });
+    expect(toConfig(form)).toEqual({
+      convex: {
+        deploymentUrl: "https://Happy-Otter-123.convex.cloud/",
+        apiKey: "prod:happy-otter-123|eyJ0b2tlbiI6ImFiYyJ9",
+      },
+    });
+    const stored = {
+      convex: {
+        deploymentUrl: "https://happy-otter-123.convex.cloud",
+        apiKey: "",
+        tables: ["users"],
+      },
+    };
+    expect(formFromConfig("convex", stored)).toEqual({
+      ...emptyForm("convex"),
+      deploymentUrl: "https://happy-otter-123.convex.cloud",
+    });
+    expect(formFromConfig("convex", { convex: {} })).toEqual(
+      emptyForm("convex"),
+    );
+    expect(hasCredential(emptyForm("convex"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe("the deploy key");
+    expect(suggestedName(emptyForm("convex"))).toBe("Convex");
+    expect(suggestedName(form)).toBe("happy-otter-123 (Convex)");
+    expect(
+      suggestedName({
+        ...form,
+        deploymentUrl: "convex.example.com:8443",
+      } as ConnectionForm),
+    ).toBe("convex.example.com:8443 (Convex)");
+    expect(sourceSummary(connector({ kind: "convex", config: stored }))).toBe(
+      "happy-otter-123.convex.cloud",
+    );
+    expect(
+      sourceSummary(connector({ kind: "convex", config: { convex: {} } })),
+    ).toBe("");
+    expect(configKind(stored)).toBe("convex");
+    expect(convexHost(" https://Happy-Otter-123.convex.cloud/ ")).toBe(
+      "happy-otter-123.convex.cloud",
+    );
+    expect(convexHost("convex.example.com:8443/x")).toBe(
+      "convex.example.com:8443",
+    );
+    expect(convexHost("  ")).toBe("");
+  });
+
+  // Shopify's form sends its store, Client ID and secret (or a custom app's
+  // token) trimmed; it comes back without the secret, named by its store.
+  it("round-trips a Shopify form through its config", () => {
+    expect(emptyForm("shopify")).toEqual({
+      kind: "shopify",
+      shop: "",
+      clientId: "",
+      apiKey: "",
+    });
+    const form = {
+      ...emptyForm("shopify"),
+      shop: " https://admin.shopify.com/store/Acme ",
+      clientId: " abc123 ",
+      apiKey: " fake-client-secret-0000\n",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      shopify: {
+        shop: "https://admin.shopify.com/store/Acme",
+        clientId: "abc123",
+        apiKey: "fake-client-secret-0000",
+      },
+    });
+    const stored = {
+      shopify: { shop: "acme.myshopify.com", clientId: "abc123", apiKey: "" },
+    };
+    expect(formFromConfig("shopify", stored)).toEqual({
+      ...emptyForm("shopify"),
+      shop: "acme.myshopify.com",
+      clientId: "abc123",
+    });
+    expect(formFromConfig("shopify", { shopify: {} })).toEqual(
+      emptyForm("shopify"),
+    );
+    expect(hasCredential(emptyForm("shopify"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(credentialName(form)).toBe("the client secret");
+    expect(credentialName(emptyForm("shopify"))).toBe("the access token");
+    expect(suggestedName(emptyForm("shopify"))).toBe("Shopify");
+    expect(suggestedName(form)).toBe("acme (Shopify)");
+    expect(
+      suggestedName({ ...form, shop: "shop.acme.com" } as ConnectionForm),
+    ).toBe("Shopify");
+    expect(sourceSummary(connector({ kind: "shopify", config: stored }))).toBe(
+      "acme.myshopify.com",
+    );
+    expect(
+      sourceSummary(connector({ kind: "shopify", config: { shopify: {} } })),
+    ).toBe("");
+    expect(configKind(stored)).toBe("shopify");
+    expect(hasTableChoice("shopify")).toBe(false);
+  });
+
+  // A store's name comes from its name, its myshopify.com domain or a URL of
+  // it or its admin; anything else is no store.
+  it.each([
+    [" Acme ", "acme"],
+    ["acme.myshopify.com", "acme"],
+    ["https://acme.myshopify.com/admin", "acme"],
+    ["admin.shopify.com/store/acme/orders", "acme"],
+    ["https://admin.shopify.com/store/Acme-2", "acme-2"],
+    ["admin.shopify.com", ""],
+    ["http://acme.myshopify.com", ""],
+    ["shop.acme.com", ""],
+    ["-acme", ""],
+    ["user@acme.myshopify.com", ""],
+    ["", ""],
+  ])("reads the Shopify store in %j as %j", (typed, store) => {
+    expect(shopifyStore(typed)).toBe(store);
+  });
+
+  // Klaviyo's form sends its key trimmed, its history start, metric and
+  // segment ids from text and whether to read predictive analytics; it comes
+  // back without the key, summarised by its history start and segments.
+  it("round-trips a Klaviyo form through its config", () => {
+    expect(emptyForm("klaviyo")).toEqual({
+      kind: "klaviyo",
+      apiKey: "",
+      historyStart: "",
+      eventMetricIds: "",
+      segmentIds: "",
+      conversionMetricId: "",
+      predictiveAnalytics: false,
+    });
+    const form = {
+      ...emptyForm("klaviyo"),
+      apiKey: " pk_" + "Fake0".repeat(5) + "\n",
+      historyStart: " 2022-06-01 ",
+      eventMetricIds: "UZf8Rk\n WqA9yd, ",
+      segmentIds: "Xv7PqL",
+      conversionMetricId: " UZf8Rk ",
+      predictiveAnalytics: true,
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      klaviyo: {
+        apiKey: "pk_" + "Fake0".repeat(5),
+        historyStart: "2022-06-01",
+        eventMetricIds: ["UZf8Rk", "WqA9yd"],
+        segmentIds: ["Xv7PqL"],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: true,
+      },
+    });
+    expect(toConfig(emptyForm("klaviyo"))).toEqual({
+      klaviyo: {
+        apiKey: "",
+        historyStart: "",
+        eventMetricIds: [],
+        segmentIds: [],
+        conversionMetricId: "",
+        predictiveAnalytics: false,
+      },
+    });
+    const stored = {
+      klaviyo: {
+        apiKey: "",
+        historyStart: "2022-06-01",
+        eventMetricIds: ["UZf8Rk", "WqA9yd"],
+        segmentIds: ["Hn2TzM", "Xv7PqL"],
+        conversionMetricId: "UZf8Rk",
+        predictiveAnalytics: true,
+      },
+    };
+    expect(formFromConfig("klaviyo", stored)).toEqual({
+      ...emptyForm("klaviyo"),
+      historyStart: "2022-06-01",
+      eventMetricIds: "UZf8Rk\nWqA9yd",
+      segmentIds: "Hn2TzM\nXv7PqL",
+      conversionMetricId: "UZf8Rk",
+      predictiveAnalytics: true,
+    });
+    expect(formFromConfig("klaviyo", { klaviyo: {} })).toEqual(
+      emptyForm("klaviyo"),
+    );
+    expect(hasCredential(emptyForm("klaviyo"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(form)).toBe("Klaviyo");
+    expect(sourceSummary(connector({ kind: "klaviyo", config: stored }))).toBe(
+      "From 2022-06-01 · 2 segments",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "klaviyo",
+          config: { klaviyo: { segmentIds: ["Xv7PqL"] } },
+        }),
+      ),
+    ).toBe("1 segment");
+    expect(
+      sourceSummary(connector({ kind: "klaviyo", config: { klaviyo: {} } })),
+    ).toBe("");
+    expect(configKind(stored)).toBe("klaviyo");
+  });
+
+  // Meta Ads' form sends its token trimmed, its ad account ids split, and a
+  // history start only when one is typed; it comes back without the token,
+  // its accounts as digits under protojson's metaAds.
+  it("round-trips a Meta Ads form through its config", () => {
+    expect(emptyForm("meta_ads")).toEqual({
+      kind: "meta_ads",
+      apiKey: "",
+      adAccountIds: "",
+      historyStart: "",
+    });
+    const form = {
+      ...emptyForm("meta_ads"),
+      apiKey: " metaToken\n",
+      adAccountIds: "act_1234567890\n 2345678901, ",
+      historyStart: " 2022-06-01 ",
+    } as ConnectionForm;
+    expect(toConfig(form)).toEqual({
+      metaAds: {
+        apiKey: "metaToken",
+        adAccountIds: ["act_1234567890", "2345678901"],
+        historyStart: "2022-06-01",
+      },
+    });
+    expect(toConfig(emptyForm("meta_ads"))).toEqual({
+      metaAds: { apiKey: "", adAccountIds: [] },
+    });
+    const stored = {
+      metaAds: {
+        apiKey: "",
+        adAccountIds: ["1234567890", "2345678901"],
+        historyStart: "2022-06-01",
+      },
+    };
+    expect(formFromConfig("meta_ads", stored)).toEqual({
+      ...emptyForm("meta_ads"),
+      adAccountIds: "1234567890\n2345678901",
+      historyStart: "2022-06-01",
+    });
+    expect(formFromConfig("meta_ads", { metaAds: {} })).toEqual(
+      emptyForm("meta_ads"),
+    );
+    expect(hasCredential(emptyForm("meta_ads"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("meta_ads"))).toBe("Meta Ads");
+    expect(suggestedName(form)).toBe("Meta Ads");
+    expect(
+      suggestedName({
+        ...form,
+        adAccountIds: " 1234567890 ",
+      } as ConnectionForm),
+    ).toBe("Meta Ads act_1234567890");
+    expect(
+      suggestedName({ ...form, adAccountIds: "act_42" } as ConnectionForm),
+    ).toBe("Meta Ads act_42");
+    expect(sourceSummary(connector({ kind: "meta_ads", config: stored }))).toBe(
+      "act_1234567890, act_2345678901 · from 2022-06-01",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "meta_ads",
+          config: { metaAds: { adAccountIds: ["1", "2", "3"] } },
+        }),
+      ),
+    ).toBe("3 ad accounts");
+    expect(
+      sourceSummary(connector({ kind: "meta_ads", config: { metaAds: {} } })),
+    ).toBe("Every ad account");
+    expect(configKind(stored)).toBe("meta_ads");
+  });
+
+  // Google Ads' form sends a JSON key as pasted, or builds authorized-user
+  // JSON from an OAuth client's three parts; blank parts keep the stored
+  // credential. It comes back without the credential, its accounts shown
+  // as Google Ads shows them.
+  it("round-trips a Google Ads form through its config", () => {
+    expect(emptyForm("google_ads")).toEqual({
+      kind: "google_ads",
+      auth: "key",
+      credentialsJson: "",
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+      loginCustomerId: "",
+      customerIds: "",
+      historyStart: "",
+    });
+    expect(toConfig(emptyForm("google_ads"))).toEqual({ googleAds: {} });
+    const key = {
+      ...emptyForm("google_ads"),
+      credentialsJson: ' {"type": "service_account"}\n',
+      loginCustomerId: " 111-111-1111 ",
+      customerIds: "333-333-3333,\n444-444-4444",
+      historyStart: " 2025-01-01 ",
+    } as ConnectionForm;
+    expect(toConfig(key, ["ignored"])).toEqual({
+      googleAds: {
+        credentialsJson: '{"type": "service_account"}',
+        loginCustomerId: "111-111-1111",
+        customerIds: ["333-333-3333", "444-444-4444"],
+        historyStart: "2025-01-01",
+      },
+    });
+    const oauth = {
+      ...emptyForm("google_ads"),
+      auth: "oauth",
+      // Left over from the other mode: never sent.
+      credentialsJson: "{}",
+      clientId: " 48210-x.apps.googleusercontent.com ",
+      clientSecret: " client-part ",
+      refreshToken: " refresh-part ",
+    } as ConnectionForm;
+    expect(
+      JSON.parse(
+        (toConfig(oauth) as { googleAds: { credentialsJson: string } })
+          .googleAds.credentialsJson,
+      ),
+    ).toEqual({
+      type: "authorized_user",
+      client_id: "48210-x.apps.googleusercontent.com",
+      client_secret: "client-part",
+      refresh_token: "refresh-part",
+    });
+    const blank = {
+      ...oauth,
+      clientId: "",
+      clientSecret: "",
+      refreshToken: "",
+    };
+    expect(toConfig(blank)).toEqual({ googleAds: {} });
+    // A partial grant is never sent: blank parts would replace the stored
+    // credential with a broken one.
+    expect(
+      toConfig({ ...blank, clientSecret: "client-part" } as ConnectionForm),
+    ).toEqual({
+      googleAds: {},
+    });
+    expect(hasCredential(emptyForm("google_ads"))).toBe(false);
+    expect(hasCredential(key)).toBe(true);
+    expect(hasCredential(oauth)).toBe(true);
+    expect(
+      hasCredential({ ...oauth, refreshToken: " " } as ConnectionForm),
+    ).toBe(false);
+    expect(credentialName(key)).toBe("the JSON key");
+    expect(credentialName(oauth)).toBe("the client secret and refresh token");
+    const stored = {
+      googleAds: {
+        credentialsJson: "",
+        loginCustomerId: "1111111111",
+        customerIds: ["3333333333", "4444444444", "5555555555"],
+        historyStart: "2024-12-14",
+      },
+    };
+    const back = formFromConfig("google_ads", stored);
+    expect(back).toEqual({
+      ...emptyForm("google_ads"),
+      loginCustomerId: "111-111-1111",
+      customerIds: "333-333-3333\n444-444-4444\n555-555-5555",
+      historyStart: "2024-12-14",
+    });
+    expect(formFromConfig("google_ads", { googleAds: {} })).toEqual(
+      emptyForm("google_ads"),
+    );
+    // An edit opens on how the stored credential signs in, from its hint.
+    expect(
+      formFromConfig("google_ads", stored, "OAuth client …0042"),
+    ).toMatchObject({ auth: "oauth" });
+    expect(
+      formFromConfig(
+        "google_ads",
+        stored,
+        "ads-reader@x.iam.gserviceaccount.com",
+      ),
+    ).toMatchObject({ auth: "key" });
+    expect(suggestedName(back)).toBe("Google Ads");
+    expect(
+      suggestedName({ ...back, customerIds: "2222222222" } as ConnectionForm),
+    ).toBe("222-222-2222 (Google Ads)");
+    expect(
+      sourceSummary(connector({ kind: "google_ads", config: stored })),
+    ).toBe("3 accounts · through manager 111-111-1111");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "google_ads",
+          config: { googleAds: { customerIds: ["2222222222"] } },
+        }),
+      ),
+    ).toBe("222-222-2222");
+    expect(configKind(stored)).toBe("google_ads");
+    expect(configKey("google_ads")).toBe("googleAds");
+    expect(googleAdsCustomer("1234567890")).toBe("123-456-7890");
+    expect(googleAdsCustomer("12-34")).toBe("12-34");
   });
 
   // SAP HANA's form sends its endpoint, user and password, its schemas and
@@ -2670,6 +3227,37 @@ describe("credential forms", () => {
     ).toBe("…wxyz");
   });
 
+  it("sends a sevdesk API token, trimmed, and nothing else", () => {
+    const token = "0a1b".repeat(8);
+    expect(emptyForm("sevdesk")).toEqual({ kind: "sevdesk", apiKey: "" });
+    expect(toConfig({ kind: "sevdesk", apiKey: ` ${token}\n` })).toEqual({
+      sevdesk: { apiKey: token },
+    });
+    // A blank token on an edit keeps the stored one.
+    expect(toConfig(emptyForm("sevdesk"))).toEqual({
+      sevdesk: { apiKey: "" },
+    });
+    // The token never comes back, and sevdesk has no other setting.
+    expect(formFromConfig("sevdesk", { sevdesk: { apiKey: "" } })).toEqual(
+      emptyForm("sevdesk"),
+    );
+    expect(hasCredential(emptyForm("sevdesk"))).toBe(false);
+    expect(hasCredential({ kind: "sevdesk", apiKey: token })).toBe(true);
+    expect(suggestedName({ kind: "sevdesk", apiKey: token })).toBe("sevdesk");
+    // No sign-in: sevdesk offers third parties no OAuth.
+    expect(signInConfig({ kind: "sevdesk", apiKey: token })).toBeUndefined();
+    expect(configKind({ sevdesk: {} })).toBe("sevdesk");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "sevdesk",
+          config: { sevdesk: {} },
+          secretHint: "…0a1b",
+        }),
+      ),
+    ).toBe("…0a1b");
+  });
+
   it("sends an Atlassian site, account and token with the products on and their keys", () => {
     const empty = emptyForm("atlassian");
     // Both products start on.
@@ -3142,10 +3730,20 @@ describe("editing a stored connector", () => {
       serviceAccountKey: "",
       subject: "ada@example.com",
       eventDays: "14",
+      folders: null,
     });
     expect(formFromConfig("google", { google: {} })).toEqual(
       emptyForm("google"),
     );
+    // An edit keeps the folders, one per line; a scope stored empty stays one.
+    expect(
+      formFromConfig("google", {
+        google: { driveFolders: { folderIds: ["1AbC", "0ADrv1"] } },
+      }),
+    ).toMatchObject({ folders: "1AbC\n0ADrv1" });
+    expect(
+      formFromConfig("google", { google: { driveFolders: {} } }),
+    ).toMatchObject({ folders: "" });
     // Another kind's config is not this form's.
     expect(formFromConfig("granola", { calcom: { apiKey: "" } })).toEqual(
       emptyForm("granola"),
@@ -4001,8 +4599,18 @@ describe("signInConfig", () => {
         serviceAccountKey: "{}",
         subject: "admin@example.com",
         eventDays: "30",
+        folders: null,
       }),
     ).toEqual({ google: { eventDays: 30 } });
+    // Its Drive folders go with it.
+    expect(
+      signInConfig({
+        ...emptyForm("google"),
+        folders: "1AbC",
+      } as ConnectionForm),
+    ).toEqual({
+      google: { eventDays: 90, driveFolders: { folderIds: ["1AbC"] } },
+    });
     for (const kind of [
       "linear",
       "calcom",

@@ -35,13 +35,22 @@ var (
 	ErrNotServed = errors.New("ai: the ontology agent doesn't call this provider")
 )
 
-// Source is whose provider a call runs on.
+// Source is whose provider a call runs on, and so who fixes it when the
+// provider refuses its key, account or models.
 type Source int
 
 const (
-	// SourceDefault is the deployment's: Helix's Claude when hosted.
-	SourceDefault Source = iota
-	// SourceWorkspace is the provider the workspace's owner saved.
+	// SourceHelix is a hosted deployment's default, Helix's Claude: Helix's
+	// on-call fixes it.
+	SourceHelix Source = iota
+	// SourceInstall is a local install's default as local/.env sets it
+	// (foundry.ai.default): its owner fixes it there.
+	SourceInstall
+	// SourceFound is the default a local install that sets none found on
+	// its machine (ai/detect): its owner fixes it where it was found.
+	SourceFound
+	// SourceWorkspace is the provider the workspace's owner saved, in
+	// Settings › AI models.
 	SourceWorkspace
 )
 
@@ -52,8 +61,16 @@ type Resolved struct {
 	Key      ontologyagent.ModelKey
 	// ConfigID is the workspace's config; "" for the default.
 	ConfigID string
-	// Report is what the config's probe found; empty for the default.
+	// Report is what the config's probe found; for the default, what a
+	// local install's test of it at start found (Default.Report), if any.
 	Report ProbeReport
+	// Failed is the check of that test that failed first (Default.Failed),
+	// with what the provider said; nil for any other source, and when it
+	// passed, hasn't ended, or didn't run.
+	Failed *DefaultFailure
+	// Extras are the default's (Default.Extras), whose catalog models a
+	// Founder turn may run on too; none on a workspace's own provider.
+	Extras []Extra
 	// CallTimeout bounds each JSON or text call's attempt (foundry.ai.call_timeout).
 	CallTimeout time.Duration
 	// Rules are the deployment's for the provider's endpoint: a call dials
@@ -134,6 +151,12 @@ type ProbeCheck struct {
 	// model that refused it passed with it off.
 	Reasoning bool    `json:"reasoning"`
 	Seconds   float64 `json:"seconds"`
+	// MaxOutputTokens is the output bound a passed check found the model
+	// takes, where the probe had to lower the task's; 0 is the model's own.
+	MaxOutputTokens uint32 `json:"max_output_tokens,omitempty"`
+	// ProviderMessage is what the provider said of a failed check, never
+	// the key; "" when it said nothing.
+	ProviderMessage string `json:"provider_message,omitempty"`
 }
 
 // OllamaReport is the Ollama model's digest and context length at its probe.
@@ -151,6 +174,27 @@ func (p ProbeReport) Reasoning(role Role) bool {
 		}
 	}
 	return true
+}
+
+// MaxOutputTokens is the output bound role's passing check found its model
+// takes, or 0 where the task's own works (or no check passed).
+func (p ProbeReport) MaxOutputTokens(role Role) uint32 {
+	for _, c := range p.Checks {
+		if c.Role == string(role) && c.Passed {
+			return c.MaxOutputTokens
+		}
+	}
+	return 0
+}
+
+// Failed is the first check that failed, or nil when none did.
+func (p ProbeReport) Failed() *ProbeCheck {
+	for i := range p.Checks {
+		if !p.Checks[i].Passed {
+			return &p.Checks[i]
+		}
+	}
+	return nil
 }
 
 // ActiveConfigs reads a workspace's setting.
@@ -176,24 +220,84 @@ type Resolver struct {
 // Hosted, the owner's config runs only while the workspace is on a plan that
 // allows it (ErrProRequired), as saving it did.
 func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, error) {
+	out, c, err := r.choice(ctx, workspaceID)
+	if err != nil || c == nil {
+		return out, err
+	}
+	if out.Settings.Provider.Kind().Key() == KeyRefused {
+		return out, nil
+	}
+	switch {
+	case c.Secret == nil && out.Settings.Provider.Kind().Key() == KeyOptional:
+		return out, nil
+	case c.Secret == nil:
+		return Resolved{}, ErrKeyUnreadable
+	case r.Keyring == nil:
+		return Resolved{}, ErrNoKeyring
+	}
+	if out.Key, err = OpenKey(r.Keyring, c); err != nil {
+		return Resolved{}, ErrKeyUnreadable
+	}
+	return out, nil
+}
+
+// Choice is ws's provider as Resolve finds it, refusing as it does, but
+// with no key opened (a workspace's Key is left empty): what a caller reads
+// of the setting before any call, such as the models Founder offers a
+// message (Key is the default's own, which needs no opening).
+func (r *Resolver) Choice(ctx context.Context, workspaceID string) (Resolved, error) {
+	out, _, err := r.choice(ctx, workspaceID)
+	return out, err
+}
+
+// choice is Choice, with the workspace's config Resolve opens the key of;
+// nil for the default.
+func (r *Resolver) choice(ctx context.Context, workspaceID string) (Resolved, *model.FoundryAIConfig, error) {
 	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		c = nil
+	case err != nil:
+		return Resolved{}, nil, fmt.Errorf("read the workspace's AI setting: %w", err)
+	}
+	sold := false
+	if c != nil && !r.Deployment.Local {
+		if sold, err = r.Plans.Sold(ctx, workspaceID); err != nil {
+			return Resolved{}, nil, fmt.Errorf("read the workspace's Foundry plan: %w", err)
+		}
+	}
+	out, err := r.ChoiceOf(c, sold)
+	if err != nil || c == nil {
+		return out, nil, err
+	}
+	return out, c, nil
+}
+
+// ChoiceOf is Choice over what its caller already read, so a page that
+// shows the setting and the plan reads neither twice: c is the workspace's
+// active config (nil for none: the default), and sold whether its Foundry
+// plan lets it run on its own provider, which only a hosted workspace's
+// config needs (Plans.Sold; a local install sells no plan).
+func (r *Resolver) ChoiceOf(c *model.FoundryAIConfig, sold bool) (Resolved, error) {
+	if c == nil {
 		def := r.Deployment.Current()
 		if def == nil {
 			return Resolved{}, ErrNotConfigured
 		}
-		return Resolved{Source: SourceDefault, Settings: def.Settings, Key: def.Key, CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules}, nil
-	case err != nil:
-		return Resolved{}, fmt.Errorf("read the workspace's AI setting: %w", err)
-	}
-	if !r.Deployment.Local {
-		switch sold, err := r.Plans.Sold(ctx, workspaceID); {
-		case err != nil:
-			return Resolved{}, fmt.Errorf("read the workspace's Foundry plan: %w", err)
-		case !sold:
-			return Resolved{}, ErrProRequired
+		source := SourceHelix
+		switch {
+		case r.Deployment.Local && r.Deployment.Default != nil:
+			source = SourceInstall
+		case r.Deployment.Local:
+			source = SourceFound
 		}
+		return Resolved{
+			Source: source, Settings: def.Settings, Key: def.Key, Report: def.Report, Failed: def.Failed, Extras: def.Extras,
+			CallTimeout: r.Deployment.CallTimeout, Rules: r.Deployment.Rules,
+		}, nil
+	}
+	if !r.Deployment.Local && !sold {
+		return Resolved{}, ErrProRequired
 	}
 	settings, err := DecodeSettings(c.Settings)
 	if err != nil {
@@ -204,20 +308,6 @@ func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, e
 		if err := json.Unmarshal(c.ProbeReport, &out.Report); err != nil {
 			return Resolved{}, fmt.Errorf("%w: probe report: %v", ErrSettingsUnreadable, err)
 		}
-	}
-	if settings.Provider.Kind().Key() == KeyRefused {
-		return out, nil
-	}
-	switch {
-	case c.Secret == nil && settings.Provider.Kind().Key() == KeyOptional:
-		return out, nil
-	case c.Secret == nil:
-		return Resolved{}, ErrKeyUnreadable
-	case r.Keyring == nil:
-		return Resolved{}, ErrNoKeyring
-	}
-	if out.Key, err = OpenKey(r.Keyring, c); err != nil {
-		return Resolved{}, ErrKeyUnreadable
 	}
 	return out, nil
 }
@@ -263,4 +353,31 @@ func (r *Resolver) Usable(ctx context.Context, workspaceID string) error {
 		return ErrProRequired
 	}
 	return nil
+}
+
+// AskFree reports whether ws's questions run on a model priced free
+// (PriceFree): its owner's active config, else the deployment's default, as
+// Resolve picks; false with no provider. Like Usable it opens no key, and it
+// reads no plan: what a question costs, not whether it may run.
+//
+//	free, err := r.AskFree(ctx, "ws_1") // false on Helix's Claude
+func (r *Resolver) AskFree(ctx context.Context, workspaceID string) (bool, error) {
+	var settings Settings
+	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		def := r.Deployment.Current()
+		if def == nil {
+			return false, nil
+		}
+		settings = def.Settings
+	case err != nil:
+		return false, fmt.Errorf("read the workspace's AI setting: %w", err)
+	default:
+		if settings, err = DecodeSettings(c.Settings); err != nil {
+			return false, fmt.Errorf("%w: %v", ErrSettingsUnreadable, err)
+		}
+	}
+	_, free := settings.Models.Ask.Price.(PriceFree)
+	return free, nil
 }

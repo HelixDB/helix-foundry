@@ -25,7 +25,10 @@
 //   - Claude Code's own system prompt (the claude_code preset), with
 //     Foundry's instructions appended, as t3code appends its own;
 //   - an empty working directory of the thread's, at most max_steps model
-//     calls, and the thread's session resumed.
+//     calls, and the thread's session resumed;
+//   - the model and effort its person picked (Options.model, Options.effort),
+//     else the CLI's own: its thinking is the CLI's default for the model
+//     (adaptive where the model takes it), which effort guides.
 
 import {
   deleteSession,
@@ -36,7 +39,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { checkAccount } from "./account.ts";
+import { CLAUDE_DEFAULT, checkAccount } from "./account.ts";
 import type { Sessions } from "./config.ts";
 import type { End, Turn } from "./foundry.ts";
 import { promptText, type Cli, type Ran, type Reporter } from "./runtime.ts";
@@ -77,6 +80,27 @@ export function cliEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   };
 }
 
+/**
+ * What run and doctor say when env holds a key Claude Code signs in with
+ * ahead of the person's Claude subscription login (ANTHROPIC_API_KEY,
+ * ANTHROPIC_AUTH_TOKEN), so its turns bill that API account; undefined
+ * when it holds none. The helper still passes them on as they are
+ * (cliEnv): which sign-in Claude Code uses stays the person's choice.
+ *
+ * @example
+ * keyWarning({ ANTHROPIC_API_KEY: "sk-ant-…", HOME: "/home/ada" });
+ * // "ANTHROPIC_API_KEY is set here, so Claude Code signs in with it ahead of your Claude subscription: …"
+ * keyWarning({ ANTHROPIC_AUTH_TOKEN: "" }); // undefined: an empty one signs in with nothing
+ */
+export function keyWarning(env: NodeJS.ProcessEnv): string | undefined {
+  const keys = (["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const).filter(
+    (k) => !!env[k],
+  );
+  if (keys.length === 0) return undefined;
+  const [is, it] = keys.length === 1 ? ["is", "it"] : ["are", "them"];
+  return `${keys.join(" and ")} ${is} set here, so Claude Code signs in with ${it} ahead of your Claude subscription: Founder's turns bill that API account, not your plan. To run on your subscription, unset ${it} where the helper runs (env ${keys.map((k) => `-u ${k}`).join(" ")} …), or use install, whose service doesn't have ${it}.`;
+}
+
 /** The query's options for a turn: everything but its MCP server, which goes over the control channel. */
 export function claudeOptions(
   turn: Turn,
@@ -108,6 +132,11 @@ export function claudeOptions(
       append: turn.system,
     },
     maxTurns: turn.max_steps,
+    // Its default row is the CLI's own model: started without --model.
+    ...(turn.model && turn.model !== CLAUDE_DEFAULT
+      ? { model: turn.model }
+      : {}),
+    ...(turn.effort ? { effort: turn.effort } : {}),
     includePartialMessages: true,
     persistSession: true,
     ...(opts.resume && turn.resume ? { resume: turn.resume } : {}),

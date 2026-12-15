@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { compileTemplate, matchTemplate } from "../src/shared/route-template";
 import { fail, type MockReply, type Principal } from "./http";
+import { handleReminders, mockReminders } from "./reminders";
 import { handleSharedDashboard } from "./routes/dashboards";
 import { mockFeedback } from "./routes/feedback";
 import { routes } from "./routes";
@@ -24,9 +25,11 @@ import {
   slackLinkToken,
 } from "./routes/slack";
 import { slackFeedPost } from "./routes/data";
+import { handleTeam, teamPrincipal } from "./routes/team";
 import {
   LOCAL_TOKEN,
   SEED_EMAIL,
+  TEAM_MODE,
   applyConfig,
   config,
   db,
@@ -41,32 +44,41 @@ import { handleWorkos } from "./workos";
 // WorkOS endpoints AuthKit uses and a fake sign-in page. `pnpm dev:mock` and
 // `pnpm e2e` run it; it is never deployed.
 //
-// With MOCK_LOCAL_TOKEN it is a local build's API instead (mock/state.ts).
+// With MOCK_LOCAL_TOKEN it is a local build's API instead (mock/state.ts),
+// and with MOCK_TEAM too a team install's: its sign-in endpoints
+// (/v1/team/*), its identity provider's page (/mock/oidc/authorize) and its
+// people's routes (./routes/team.ts).
 //
 // Test hooks: POST /__mock/reset, GET /__mock/stats, and POST /__mock/config
 // with { refuseLocalToken, accessTokenTtlSeconds, allowedRegions, checkoutCardOnFile,
-// allowedEmails, ontologyStepMs, ontologyOutcome, agentStepMs, agentOutcome,
-// agentActionTtlMs, agentHosts, documentUploadFailures,
+// allowedEmails, ontologyStepMs, ontologyOutcome, ontologyStopsEarly, agentStepMs, agentOutcome,
+// agentActionTtlMs, agentHosts, agentModelsRefused, documentUploadFailures,
 // loadStepMs, loadOutcome, documentOutcome, helixGate,
 // ontologyDatabaseHidden, startingQueries, indexesPending, readErrors,
 // s3RoleAccess, legacyDocumentSets, enrichmentStepMs,
 // enrichmentOutcome, documentsPerStream, eventSyncMs, eventCaps,
 // eventSetAllowanceSpent, aiProbeMs, aiProbeOutcome, aiDefault,
-// aiDefaultKind, aiDefaultNamed, aiDetect, ollamaBundled, aiKinds,
-// memberQueryRead, invoiceOnlyCustomers, healEnabled, healRun, healDismiss,
+// aiDefaultKind, aiDefaultNamed, aiDetect, aiDefaultExtra, ollamaBundled,
+// aiKinds, memberQueryRead, invoiceOnlyCustomers, healEnabled, healRun, healDismiss,
 // healRowsMeasured, freshInstall, signIn, signInsRunOut, accountBroken,
 // rejectStoredKeys,
 // githubInstalled, directoryTeams, directoryEntitled, directoryIssues,
-// directorySyncMs, assessEnabled,
+// directorySyncMs, remindersPerHour, remindersPerClientPerHour, assessEnabled,
 // assessMs, assessOutcome, automationClockMs, automationStepMs,
 // automationRunsPerDay, automationsDisabled, automationAnswer,
 // automationCount, automationSuggestionsMs, automationSuggestionsOutcome,
 // automationSuggestionsAi, slackAvailable, slackInstallAllowed,
 // slackTeamTaken, slackEmailMismatch, slackFeedOff, slackScopesOld,
 // slackInstallerMember, slackEventsLimited, slackBackfillMs, slackLossyDays,
+// slackUserSearch, slackSearchApi, slackSearchScopes, slackSearchRevoked,
+// slackConnectUser,
 // relayAvailable, relayLinked, relayOnline, relayLinkOutcome,
 // partnerAppsAvailable, partnerAppInstalled, companyResearchMs,
-// companyResearchOutcome }.
+// companyResearchOutcome, auditScanWindow }.
+//
+// POST /v1/reminders and /v1/reminders/stop are Foundry's door's, not the
+// WFE's: the sign-in page's reminders (./reminders.ts), which the site's
+// server calls with the mock's secret. GET /__mock/reminders lists them.
 //
 // GET /__mock/password-resets lists the reset links WorkOS would have
 // emailed, oldest first: [{ email, token }] (./routes/auth.ts).
@@ -155,6 +167,9 @@ function readBody(req: IncomingMessage): Promise<string> {
 async function principal(req: IncomingMessage): Promise<Principal | null> {
   const [scheme, token] = (req.headers.authorization || "").split(" ");
   if (scheme !== "Bearer" || !token) return null;
+  // A team install's people call with their sessions; the site token is no
+  // one's.
+  if (TEAM_MODE) return teamPrincipal(token);
   if (LOCAL_TOKEN) {
     const owner = [...db.users.values()].find((u) => u.email === SEED_EMAIL);
     return token === LOCAL_TOKEN && !config.refuseLocalToken && owner
@@ -345,6 +360,11 @@ const server = createServer(async (req, res) => {
         res.end(JSON.stringify({ resets }));
         return;
       }
+      if (url.pathname === "/__mock/reminders" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ reminders: mockReminders() }));
+        return;
+      }
       if (url.pathname.startsWith("/__mock/agent/v1/")) {
         const reply = await asAgent(req, url, raw);
         res.writeHead(reply.status, { "Content-Type": "application/json" });
@@ -364,14 +384,16 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify({ stats, config }));
       return;
     }
+    if (handleTeam(req, res, url, raw)) return;
     if (await handleWorkos(req, res, url, raw)) return;
     if (handleBillingPage(req, res, url, raw)) return;
     if (handleConnectPage(req, res, url, raw)) return;
     if (handleDirectoryPage(req, res, url)) return;
     if (handleSlackPage(req, res, url, raw)) return;
     if (handleRelayPage(req, res, url, raw)) return;
-    // Foundry's door's (ingest.helix-db.com) public dashboard snapshots, not
-    // the WFE's.
+    // Foundry's door's reminder routes (ingest.helix-db.com), not the WFE's.
+    if (handleReminders(req, res, url, raw)) return;
+    // And its dashboards' public snapshots.
     if (handleSharedDashboard(req, res, url)) return;
     const reply = url.pathname.startsWith("/v1/")
       ? await wfe(req, url, raw)

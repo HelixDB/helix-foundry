@@ -7,7 +7,7 @@ import {
   FOUNDRY_LOAD,
   FOUNDRY_NODE_PREFIX,
 } from "../../../shared/foundry-labels";
-import { LOCAL } from "../../../shared/deployment";
+import { SELF_HOSTED } from "../../../shared/deployment";
 import type { FoundryLoad } from "../../../shared/wfe";
 import { ButtonLink, EmptyState, SkeletonText } from "../../kit";
 import { paths } from "../../paths";
@@ -123,7 +123,7 @@ function LoadExplorer({
   // A local build has no members or billing to send anyone to.
   const links = useMemo(
     () =>
-      LOCAL
+      SELF_HOSTED
         ? { load: paths.ontology(o) }
         : {
             members: `${DASHBOARD_URL}/${encodeURIComponent(slug)}/members`,

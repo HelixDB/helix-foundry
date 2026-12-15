@@ -17,3 +17,11 @@ const (
 	FoundrySlackRevokedThreads = foundrySlackRevokedThreads
 	FoundrySlackIdleThreads    = foundrySlackIdleThreads
 )
+
+// FoundryGraphJobClaim and FoundryRefreshAging are the graph job claim's
+// read and how long a refresh's job waits behind users' jobs, for the tests
+// that age a refresh and explain the claim's plan.
+const (
+	FoundryGraphJobClaim = foundryGraphJobClaim
+	FoundryRefreshAging  = foundryRefreshAging
+)

@@ -1048,9 +1048,11 @@ func TestConnectorSignIns(t *testing.T) {
 		c := f.store.rows[done.GetConnectorId()]
 		broken := ports.AccountMemberLeft
 		c.Account.Broken = &broken
-		_, err := f.s.SyncConnector(as("user-2"), &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: c.ID})
-		if reasonOf(err) != "ACCOUNT_NEEDS_SIGN_IN" || !strings.Contains(status.Convert(err).Message(), "the member who connected it left") {
-			t.Fatalf("SyncConnector = %v", err)
+		for _, followUp := range []bool{false, true} {
+			_, err := f.s.SyncConnector(as("user-2"), &foundryv1.SyncConnectorRequest{WorkspaceId: "ws-1", Id: c.ID, FollowUp: followUp})
+			if reasonOf(err) != "ACCOUNT_NEEDS_SIGN_IN" || !strings.Contains(status.Convert(err).Message(), "the member who connected it left") {
+				t.Fatalf("SyncConnector (follow-up %v) = %v", followUp, err)
+			}
 		}
 		resp, err := f.s.ListConnectors(as("user-2"), &foundryv1.ListConnectorsRequest{WorkspaceId: "ws-1", NeedsSignIn: true})
 		if err != nil {
@@ -1209,7 +1211,8 @@ func jsonEqual(t *testing.T, got json.RawMessage, want string) bool {
 }
 
 // Only the member whose access a signed-in connector reads with widens what
-// it reads: GitHub's repositories, PostHog's project and region. Every other
+// it reads: GitHub's repositories, PostHog's project and region, Google's
+// Drive folders. Every other
 // kind reads all its account can, whatever its settings.
 func TestSignedInWidening(t *testing.T) {
 	for _, tc := range []struct {
@@ -1226,6 +1229,11 @@ func TestSignedInWidening(t *testing.T) {
 		{"posthog", `{"region":"us","project_id":"1"}`, `{"region":"us"}`, true},
 		{"slack", `{"history_days":30}`, `{"history_days":365}`, false},
 		{"google", `{"event_days":30}`, `{"event_days":365}`, false},
+		{"google", `{"drive_folders":{"folder_ids":["f1","f2"]}}`, `{"drive_folders":{"folder_ids":["f2"]}}`, false},
+		{"google", `{}`, `{"drive_folders":{"folder_ids":["f1"]}}`, false},
+		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `{"drive_folders":{"folder_ids":["f1","f3"]}}`, true},
+		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `{}`, true},
+		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `[]`, true},
 		{"linear", `{}`, `{}`, false},
 	} {
 		if got := widening(tc.kind, json.RawMessage(tc.was), json.RawMessage(tc.now)) != ""; got != tc.widens {
