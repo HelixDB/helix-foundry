@@ -47,7 +47,7 @@ export type QuestionCard = {
   ontologyId?: string;
   finishedAt?: string;
   // Drawn compactly: the workspace's owners or admins turned compact answer
-  // cards on (Settings › Answers; the view's display, "compact"). The result,
+  // cards on (Settings › Threads’ Answers; the view's display, "compact"). The result,
   // or what is missing, first, and the rest one click away.
   compact?: true;
 };

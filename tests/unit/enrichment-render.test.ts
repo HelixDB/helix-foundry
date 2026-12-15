@@ -218,7 +218,7 @@ describe("the Enrich people form", () => {
     };
     const html = render(plain, "Person", on, settings);
     expect(html).toContain(NOTICE);
-    expect(html).toContain('href="/settings"');
+    expect(html).toContain('href="/settings#people-enrichment"');
     // Allowed, switched off, or before the setting is read: no note.
     expect(
       render(plain, "Person", on, { ...settings, enabled: true }),

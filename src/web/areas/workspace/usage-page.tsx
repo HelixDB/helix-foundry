@@ -32,7 +32,10 @@ const CapChart = lazy(() =>
  * (loads and questions; the others say their month's sum in words), and
  * each capped task's spend against its cap (usage.ts). Until the month is
  * read each chart holds its place empty; when it can't be read, the page
- * says so with Retry.
+ * says so with Retry, and a month the WFE sent without its days says so
+ * in the daily chart's place. The charts stay in the accessibility tree:
+ * recharts' keyboard layer focuses them (arrow keys move the tooltip), and
+ * each is named by its title.
  */
 export function UsagePage() {
   const { id } = useWorkspace(),
@@ -75,49 +78,59 @@ export function UsagePage() {
           </strong>
         }
       >
-        <ul className="wk-usage-legend" aria-label="Series">
-          {DAY_TASKS.map((t, i) => (
-            <li key={t.key}>
-              <i className={`wk-usage-swatch is-series-${i + 1}`} aria-hidden />
-              {t.label}
-            </li>
-          ))}
-        </ul>
-        {days.length ? (
-          <Suspense fallback={placeholder(DAILY_HEIGHT)}>
-            <div aria-hidden>
-              <DailySpendChart days={days} />
-            </div>
-          </Suspense>
+        {days.kind === "unsent" ? (
+          <p className="wk-note" role="status">
+            Helix doesn’t report spend by day here yet: the total above and the
+            caps below are this month’s.
+          </p>
         ) : (
-          placeholder(DAILY_HEIGHT)
-        )}
-        <table className="hf-sr-only">
-          <caption>AI spend by UTC day this month</caption>
-          <thead>
-            <tr>
-              <th scope="col">Day</th>
-              {DAY_TASKS.map((t) => (
-                <th key={t.key} scope="col">
+          <>
+            <ul className="wk-usage-legend" aria-label="Series">
+              {DAY_TASKS.map((t, i) => (
+                <li key={t.key}>
+                  <i
+                    className={`wk-usage-swatch is-series-${i + 1}`}
+                    aria-hidden
+                  />
                   {t.label}
-                </th>
+                </li>
               ))}
-              <th scope="col">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {days.map((d) => (
-              <tr key={d.day}>
-                <th scope="row">{d.label}</th>
-                {DAY_TASKS.map((t) => (
-                  <td key={t.key}>{formatUsd(d[t.key])}</td>
+            </ul>
+            {days.kind === "days" ? (
+              <Suspense fallback={placeholder(DAILY_HEIGHT)}>
+                <DailySpendChart days={days.days} />
+              </Suspense>
+            ) : (
+              placeholder(DAILY_HEIGHT)
+            )}
+            <table className="hf-sr-only">
+              <caption>AI spend by UTC day this month</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Day</th>
+                  {DAY_TASKS.map((t) => (
+                    <th key={t.key} scope="col">
+                      {t.label}
+                    </th>
+                  ))}
+                  <th scope="col">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(days.kind === "days" ? days.days : []).map((d) => (
+                  <tr key={d.day}>
+                    <th scope="row">{d.label}</th>
+                    {DAY_TASKS.map((t) => (
+                      <td key={t.key}>{formatUsd(d[t.key])}</td>
+                    ))}
+                    <td>{formatUsd(d.total)}</td>
+                  </tr>
                 ))}
-                <td>{formatUsd(d.total)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="wk-note">{daysNote(month)}</p>
+              </tbody>
+            </table>
+            <p className="wk-note">{daysNote(month)}</p>
+          </>
+        )}
       </Panel>
       <Panel
         title="Monthly caps"
@@ -130,9 +143,7 @@ export function UsagePage() {
       >
         {bars.length ? (
           <Suspense fallback={placeholder(capChartHeight(bars.length))}>
-            <div aria-hidden>
-              <CapChart bars={bars} />
-            </div>
+            <CapChart bars={bars} />
           </Suspense>
         ) : (
           placeholder(capChartHeight(TASKS.length))

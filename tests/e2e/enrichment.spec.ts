@@ -113,6 +113,22 @@ const detailValue = (page: Page, label: string) =>
     .filter({ has: page.getByRole("term").filter({ hasText: label }) })
     .getByRole("definition");
 
+test("a link to the setting opens General scrolled to People enrichment", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await signIn(page);
+  await page.goto("/settings#people-enrichment");
+  await expect(
+    page.getByRole("switch", { name: "Allow People enrichment" }),
+  ).toBeInViewport();
+  await expect(
+    page
+      .locator(".wk-settings")
+      .getByRole("heading", { name: "Workspace", exact: true }),
+  ).not.toBeInViewport();
+});
+
 test("the owner allows People enrichment with a cap; members read it; Free needs Pro", async ({
   page,
 }) => {
@@ -645,10 +661,11 @@ for (const [knob, text, why] of [
     ).toBeVisible();
     await expect(step(page)).toContainText(text);
     await expect(outcome(page)).toContainText(why);
-    // The cap's callout links the setting.
-    await expect(
-      outcome(page).getByRole("link", { name: "Credit cap" }),
-    ).toHaveCount(knob === "cap" ? 1 : 0);
+    // The cap's callout links the setting, on General.
+    const cap = outcome(page).getByRole("link", { name: "Credit cap" });
+    await expect(cap).toHaveCount(knob === "cap" ? 1 : 0);
+    if (knob === "cap")
+      await expect(cap).toHaveAttribute("href", "/settings#people-enrichment");
   });
 
 test("stops the lookups, and the load goes on with what was found", async ({

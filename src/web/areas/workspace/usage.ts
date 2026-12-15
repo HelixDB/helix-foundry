@@ -192,12 +192,23 @@ const DAY_MS = 86_400_000;
 const dayOf = (ms: number) => ms - (((ms % DAY_MS) + DAY_MS) % DAY_MS);
 
 /**
- * The month's days for the daily chart, oldest first: every UTC day from
- * the month's first through today (or the month's last, once it is over;
- * or the last day that spent, should the clock lag the WFE's), each with
- * what each of DAY_TASKS spent, 0 for none. A day outside the month, of a
- * task the chart doesn't stack, or that can't be read is left out; two
- * entries of one day and task add up. Empty until the month is read.
+ * The daily chart's days: `pending` until the month is read; `unsent` when
+ * the WFE sent no day while loads or questions spent this month (a WFE
+ * from before FoundryUsage.days: grpc-gateway leaves an empty list out, so
+ * a month that spent nothing reads as days of zeros); else `days`, every
+ * UTC day from the month's first through today (or the month's last, once
+ * it is over; or the last day that spent, should the clock lag the
+ * WFE's), oldest first, each with what each of DAY_TASKS spent, 0 for
+ * none. A day outside the month, of a task the chart doesn't stack, or
+ * that can't be read is left out; two entries of one day and task add up.
+ */
+export type DaysView =
+  | { kind: "pending" }
+  | { kind: "unsent" }
+  | { kind: "days"; days: UsageDay[] };
+
+/**
+ * The month's DaysView.
  *
  * @example
  * usageDays(
@@ -205,21 +216,29 @@ const dayOf = (ms: number) => ms - (((ms % DAY_MS) + DAY_MS) % DAY_MS);
  *     days: [{ day: "2026-12-02T00:00:00Z", task: "FOUNDRY_USAGE_TASK_QUESTIONS", spentUsdMicros: "250000" }] },
  *   new Date("2026-12-02T15:00:00Z"),
  * );
- * // [{ day: "2026-12-01", label: "Dec 1", loads: 0, questions: 0, total: 0 },
- * //  { day: "2026-12-02", label: "Dec 2", loads: 0, questions: 250000, total: 250000 }]
+ * // { kind: "days", days: [{ day: "2026-12-01", label: "Dec 1", loads: 0, questions: 0, total: 0 },
+ * //  { day: "2026-12-02", label: "Dec 2", loads: 0, questions: 250000, total: 250000 }] }
  */
 export function usageDays(
   usage: FoundryUsage | undefined,
   now: Date = new Date(),
-): UsageDay[] {
+): DaysView {
   const start = Date.parse(usage?.monthStart || "");
-  if (Number.isNaN(start)) return [];
+  if (!usage || Number.isNaN(start)) return { kind: "pending" };
+  if (
+    !usage.days?.length &&
+    DAY_TASKS.some(
+      (t) =>
+        Number(usage.tasks?.find((e) => e.task === t.task)?.spentUsdMicros) > 0,
+    )
+  )
+    return { kind: "unsent" };
   const first = dayOf(start),
-    resets = Date.parse(usage?.resetsAt || ""),
+    resets = Date.parse(usage.resetsAt || ""),
     // The month's last day: the day before it resets, else its 31st.
     last = dayOf((Number.isNaN(resets) ? first + 31 * DAY_MS : resets) - 1);
   const spent = new Map<number, Record<DayKey, number>>();
-  for (const d of usage?.days || []) {
+  for (const d of usage.days || []) {
     const at = dayOf(Date.parse(d.day || "")),
       key = DAY_TASKS.find((t) => t.task === d.task)?.key,
       micros = Math.max(0, Number(d.spentUsdMicros) || 0);
@@ -233,20 +252,24 @@ export function usageDays(
     Math.min(dayOf(now.getTime()), last),
     ...spent.keys(),
   );
-  return Array.from({ length: (end - first) / DAY_MS + 1 }, (_, i) => {
-    const at = first + i * DAY_MS,
-      row = spent.get(at) || { loads: 0, questions: 0 };
-    return {
-      day: new Date(at).toISOString().slice(0, 10),
-      label: new Date(at).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        timeZone: "UTC",
-      }),
-      ...row,
-      total: row.loads + row.questions,
-    };
-  });
+  const days = Array.from(
+    { length: (end - first) / DAY_MS + 1 },
+    (_, i): UsageDay => {
+      const at = first + i * DAY_MS,
+        row = spent.get(at) || { loads: 0, questions: 0 };
+      return {
+        day: new Date(at).toISOString().slice(0, 10),
+        label: new Date(at).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        }),
+        ...row,
+        total: row.loads + row.questions,
+      };
+    },
+  );
+  return { kind: "days", days };
 }
 
 /**

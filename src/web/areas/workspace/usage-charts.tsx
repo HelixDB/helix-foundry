@@ -27,8 +27,10 @@ import {
 // tooltip with exact values on every bar. Identity is never color alone:
 // the daily chart's legend (usage-page.tsx) names its series, and each
 // cap's bar is labelled with its value and how much is used. Colours are
-// usage.css's, from --hf-* tokens. The page carries a table of each chart
-// for screen readers.
+// usage.css's, from --hf-* tokens. Each chart keeps recharts' keyboard
+// layer (the surface takes focus, role application; arrow keys move the
+// tooltip), named by its aria-label; the page carries a table of each
+// chart for screen readers.
 
 const BAR = 20;
 
@@ -68,6 +70,7 @@ export function DailySpendChart({ days }: { days: UsageDay[] }) {
       <ResponsiveContainer width="100%" height={DAILY_HEIGHT}>
         <BarChart
           data={days}
+          aria-label="AI spend by UTC day: arrow keys move between days"
           margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
           barCategoryGap="20%"
         >
@@ -148,6 +151,7 @@ export function CapChart({ bars }: { bars: CapBar[] }) {
       <ResponsiveContainer width="100%" height={capChartHeight(bars.length)}>
         <BarChart
           data={bars}
+          aria-label="Spend against each monthly cap: arrow keys move between caps"
           layout="vertical"
           margin={{ top: 0, right: 12, bottom: 0, left: 0 }}
           barCategoryGap={CAP_ROW - 12}

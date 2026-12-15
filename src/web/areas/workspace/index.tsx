@@ -1,6 +1,7 @@
 // Workspace area: route components lazy-loaded by main.tsx.
 import "./workspace.css";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { FOUNDER, SELF_HOSTED, TEAM } from "../../../shared/deployment";
 import type { Workspace } from "../../../shared/wfe";
@@ -43,14 +44,23 @@ import { SETTINGS_GROUPS } from "./settings-pages";
 import { UsagePage } from "./usage-page";
 
 // /settings: the workspace itself, read-only (renaming and deleting stay in
-// the Helix dashboard), and hosted, People enrichment's setting.
+// the Helix dashboard), and hosted, People enrichment's setting, which
+// paths.peopleEnrichment() opens: scrolled to once the workspace above it
+// has its height.
 function GeneralTab() {
-  const { id, role } = useWorkspace();
+  const { id, role } = useWorkspace(),
+    { hash } = useLocation();
   const workspace = useQuery({
     queryKey: [id, "workspace"],
     queryFn: () => api<Workspace>(`/v1/workspaces/${encodeURIComponent(id)}`),
   });
   const w = workspace.data;
+  useEffect(() => {
+    if (hash === "#people-enrichment" && !workspace.isPending)
+      document
+        .getElementById("people-enrichment")
+        ?.scrollIntoView({ block: "start" });
+  }, [hash, workspace.isPending]);
   return (
     <>
       <Panel title="Workspace">
@@ -89,7 +99,11 @@ function GeneralTab() {
           .
         </p>
       )}
-      {!SELF_HOSTED && <EnrichmentTab />}
+      {!SELF_HOSTED && (
+        <div id="people-enrichment" className="wk-anchor">
+          <EnrichmentTab />
+        </div>
+      )}
     </>
   );
 }

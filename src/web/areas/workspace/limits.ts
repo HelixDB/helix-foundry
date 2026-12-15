@@ -102,7 +102,7 @@ export function limitGroups(
           label: "A PDF",
           value: bytes(l?.pdfDocumentMaxBytes),
           hint: l
-            ? `Read up to ${formatNumber(l.pdfMaxPages ?? 0)} pages`
+            ? `At most ${formatNumber(l.pdfMaxPages ?? 0)} pages: a longer one isn’t read`
             : undefined,
         },
         {

@@ -875,7 +875,7 @@ export function EnrichPeople({
         <p className="on-muted">
           People enrichment is off for this workspace, so loads apply no
           profiles. An owner can allow it in{" "}
-          <Link to={paths.settings()} className="on-link">
+          <Link to={paths.peopleEnrichment()} className="on-link">
             Settings
           </Link>
           .

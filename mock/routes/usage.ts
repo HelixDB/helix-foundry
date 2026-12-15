@@ -18,9 +18,9 @@ import { ASSESSMENTS_CAP_MICROS, assessmentSpend } from "./workflows";
 // settled spend and reservations (./questions.ts, $30, or prod's $15), and
 // review advice's (none: ../review-advice.ts is deterministic). Any member reads it.
 // Loads' and questions' spend also comes by UTC day (loads by their jobs'
-// creation, questions by when they were asked, what the month spent before
-// on its first day), and the response carries the backend's default fixed
-// limits (LIMITS).
+// creation, questions by their latest claim, the backend's charged_at, what
+// the month spent before on its first day), and the response carries the
+// backend's default fixed limits (LIMITS).
 //
 // `POST /__mock/config {"usageHistory": true}` (on under pnpm dev:mock, which
 // sets MOCK_DOCUMENT_FIXTURES) gives the month's days before today some

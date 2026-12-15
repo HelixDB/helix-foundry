@@ -105,6 +105,60 @@ test("Settings › Usage draws its charts once the month replaces the dashes, an
     .first()
     .hover();
   await expect(usage.locator(".wk-usage-tip")).toContainText("Total$0.17");
+  // Each chart is named and in the accessibility tree, so the keyboard's
+  // focus never lands on something hidden from screen readers.
+  for (const name of [
+    "AI spend by UTC day: arrow keys move between days",
+    "Spend against each monthly cap: arrow keys move between caps",
+  ]) {
+    const chart = page.getByRole("application", { name });
+    await chart.focus();
+    await expect(chart).toBeFocused();
+  }
+  await expect(usage.locator("[aria-hidden] .recharts-surface")).toHaveCount(0);
+});
+
+test("Settings › Usage says when the month came without its days", async ({
+  page,
+}) => {
+  await page.route("**/papi/v1/workspaces/*/foundry/usage", (route) =>
+    route.fulfill({
+      json: {
+        usage: {
+          monthStart: `${new Date().toISOString().slice(0, 7)}-01T00:00:00Z`,
+          totalUsdMicros: "17200000",
+          tasks: [
+            {
+              task: "FOUNDRY_USAGE_TASK_LOADS",
+              spentUsdMicros: "12400000",
+              capUsdMicros: "100000000",
+            },
+            {
+              task: "FOUNDRY_USAGE_TASK_QUESTIONS",
+              spentUsdMicros: "4800000",
+              capUsdMicros: "30000000",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await signIn(page);
+  await page.goto("/settings/usage");
+  const usage = page.locator(".wk-settings");
+  await expect(usage.locator(".wk-usage-total")).toHaveText("$17.20");
+  await expect(usage.getByRole("status")).toHaveText(
+    "Helix doesn’t report spend by day here yet: the total above and the caps below are this month’s.",
+  );
+  // No chart or table of zero days; the caps still show.
+  await expect(usage.locator(".wk-usage-legend")).toHaveCount(0);
+  await expect(
+    page.getByRole("table", { name: "AI spend by UTC day this month" }),
+  ).toHaveCount(0);
+  await expect(usage.locator(".wk-usage-cap-value")).toHaveText([
+    "$12.40 of $100.00 · 12% used",
+    "$4.80 of $30.00 · 16% used",
+  ]);
 });
 
 test("opens Settings from the account menu, its pages from the Settings panel", async ({

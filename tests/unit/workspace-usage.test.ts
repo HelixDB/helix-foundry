@@ -190,9 +190,15 @@ describe("usageDays", () => {
       task,
       spentUsdMicros: String(micros),
     }) as const;
+  // The days of a month the WFE sent them for.
+  const daysOf = (...args: Parameters<typeof usageDays>) => {
+    const view = usageDays(...args);
+    if (view.kind !== "days") throw new Error(`no days: ${view.kind}`);
+    return view.days;
+  };
 
   it("gives every day from the month's first through today, zeros filled, each task stacked", () => {
-    const days = usageDays(
+    const days = daysOf(
       {
         ...month,
         days: [
@@ -224,10 +230,10 @@ describe("usageDays", () => {
   });
 
   it("stops at the month's last day once it is over, and reaches a day the WFE spent on past a lagging clock", () => {
-    const over = usageDays(month, new Date("2027-02-10T00:00:00Z"));
+    const over = daysOf(month, new Date("2027-02-10T00:00:00Z"));
     expect(over).toHaveLength(31);
     expect(over.at(-1)?.day).toBe("2026-12-31");
-    const lagging = usageDays(
+    const lagging = daysOf(
       { ...month, days: [day("05", "FOUNDRY_USAGE_TASK_LOADS", 1)] },
       new Date("2026-11-30T12:00:00Z"),
     );
@@ -241,7 +247,7 @@ describe("usageDays", () => {
   });
 
   it("adds entries of one day, and leaves out other months, other tasks, bad days and negative spend", () => {
-    const days = usageDays(
+    const days = daysOf(
       {
         ...month,
         days: [
@@ -276,11 +282,11 @@ describe("usageDays", () => {
     ]);
   });
 
-  it("is empty until the month is read, and reads a month without its reset as 31 days", () => {
-    expect(usageDays(undefined)).toEqual([]);
-    expect(usageDays({})).toEqual([]);
-    expect(usageDays({ monthStart: "garbage" })).toEqual([]);
-    const noReset = usageDays(
+  it("is pending until the month is read, and reads a month without its reset as 31 days", () => {
+    expect(usageDays(undefined)).toEqual({ kind: "pending" });
+    expect(usageDays({})).toEqual({ kind: "pending" });
+    expect(usageDays({ monthStart: "garbage" })).toEqual({ kind: "pending" });
+    const noReset = daysOf(
       { monthStart: "2026-12-01T00:00:00Z" },
       new Date("2027-03-01T00:00:00Z"),
     );
@@ -288,8 +294,47 @@ describe("usageDays", () => {
     expect(noReset).toHaveLength(31);
     // A clock before the month still shows its first day.
     expect(
-      usageDays(month, new Date("2026-11-01T00:00:00Z")).map((d) => d.day),
+      daysOf(month, new Date("2026-11-01T00:00:00Z")).map((d) => d.day),
     ).toEqual(["2026-12-01"]);
+  });
+
+  it("says the days weren't sent when loads or questions spent without them, and zeros a month that spent nothing", () => {
+    const at = new Date("2026-12-02T08:00:00Z");
+    // A WFE before FoundryUsage.days: the month spent, no day says so.
+    for (const task of [
+      "FOUNDRY_USAGE_TASK_LOADS",
+      "FOUNDRY_USAGE_TASK_QUESTIONS",
+    ] as const)
+      for (const days of [undefined, []])
+        expect(
+          usageDays({ ...month, tasks: [entry(task, 12_400_000)], days }, at),
+        ).toEqual({ kind: "unsent" });
+    // Spend the chart doesn't stack, or none at all, is days of zeros
+    // (grpc-gateway leaves an empty list out).
+    for (const tasks of [
+      [entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 250_000)],
+      [
+        entry("FOUNDRY_USAGE_TASK_LOADS", 0),
+        entry("FOUNDRY_USAGE_TASK_QUESTIONS", 0),
+      ],
+      undefined,
+    ])
+      expect(
+        daysOf({ ...month, ...(tasks ? { tasks } : {}) }, at).map(
+          (d) => d.total,
+        ),
+      ).toEqual([0, 0]);
+    // Days sent: drawn, whatever the tasks say.
+    expect(
+      daysOf(
+        {
+          ...month,
+          tasks: [entry("FOUNDRY_USAGE_TASK_LOADS", 12_400_000)],
+          days: [day("02", "FOUNDRY_USAGE_TASK_LOADS", 12_400_000)],
+        },
+        at,
+      ).map((d) => d.loads),
+    ).toEqual([0, 12_400_000]);
   });
 });
 
@@ -491,7 +536,7 @@ describe("limitGroups", () => {
     });
     expect(groups[0]!.rows[0]!.hint).toBe("Part of Loads’ cap");
     expect(groups[1]!.rows.find((r) => r.label === "A PDF")?.hint).toBe(
-      "Read up to 150 pages",
+      "At most 150 pages: a longer one isn’t read",
     );
   });
 
