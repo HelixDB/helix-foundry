@@ -15,10 +15,12 @@ import { config, db, resetState } from "../../mock/state";
 // account in place of a key.
 
 const ACME = "ws_acme";
-const routes = [...dataRoutes, ...signInRoutes, ...workspaceRoutes].map((r) => ({
-  ...r,
-  c: compileTemplate(r.path),
-}));
+const routes = [...dataRoutes, ...signInRoutes, ...workspaceRoutes].map(
+  (r) => ({
+    ...r,
+    c: compileTemplate(r.path),
+  }),
+);
 process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI =
   "http://localhost:3100/login/callback";
 process.env.MOCK_ORIGIN = "http://127.0.0.1:4110";

@@ -25,9 +25,10 @@ import type { SettingsTab } from "./paths";
 // AI models and Observability are every build's; a team build adds
 // Members; hosted adds Access and Connected apps (where the build offers
 // them) and Billing & usage (Plan, Usage, Limits). Access and Connected
-// apps are owners' and admins' (`manage`), as is Security where the build
-// has no public dashboard links (it is then the audit log alone); every
-// other page is every role's. A grantee (a member restricted to what source
+// apps and Security (the audit log) are owners' and admins' (`manage`);
+// every other page is every role's. General holds the public dashboard
+// links switch (where the build has public links) and, hosted, People
+// enrichment. A grantee (a member restricted to what source
 // grants give) has Personal alone, and Threads only where it holds
 // Founder's auto-settle (its Answers section is the workspace's).
 
@@ -84,9 +85,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         tab: undefined,
         label: "General",
         icon: Building2,
-        terms: HOSTED
-          ? "workspace name region people enrichment profiles credits"
-          : "workspace name region",
+        terms: [
+          "workspace name region",
+          publicLinks && "public links dashboards sharing",
+          HOSTED && "people enrichment profiles credits",
+        ]
+          .filter(Boolean)
+          .join(" "),
       },
       ...(LOCAL
         ? []
@@ -109,16 +114,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
             },
           ]
         : []),
-      // Public dashboard links where the build has them, and the audit log
-      // (owners' and admins'): the audit log alone is theirs only.
+      // The audit log: owners' and admins'.
       {
         tab: "security",
         label: "Security",
         icon: ShieldCheck,
-        terms: publicLinks
-          ? "public links dashboards sharing audit log history events who changed export"
-          : "audit log history events who changed export",
-        ...(publicLinks ? {} : { manage: true as const }),
+        terms: "audit log history events who changed export",
+        manage: true,
       },
       ...(partnerApps
         ? [

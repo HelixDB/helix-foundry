@@ -43,7 +43,8 @@ import { SETTINGS_GROUPS } from "./settings-pages";
 import { UsagePage } from "./usage-page";
 
 // /settings: the workspace itself, read-only (renaming and deleting stay in
-// the Helix dashboard), and hosted, People enrichment's setting, which
+// the Helix dashboard), whether dashboards may be published at public links
+// (where the build has them), and hosted, People enrichment's setting, which
 // paths.peopleEnrichment() opens: scrolled to once the workspace above it
 // has its height.
 function GeneralTab() {
@@ -98,6 +99,7 @@ function GeneralTab() {
           .
         </p>
       )}
+      {publicLinks && <SharingTab />}
       {!SELF_HOSTED && (
         <div id="people-enrichment" className="wk-anchor">
           <EnrichmentTab />
@@ -129,19 +131,6 @@ function ThreadsTab() {
   );
 }
 
-// /settings/security: whether dashboards may be published at public links,
-// where the build has them, and the audit log, which tells a member it is
-// owners' and admins' only (where the build has no public links the page is
-// theirs alone).
-function SecurityTab() {
-  return (
-    <>
-      {publicLinks && <SharingTab />}
-      <AuditTab />
-    </>
-  );
-}
-
 // One Settings page: its title, the workspace's name under it, and the page.
 // The Settings panel beside the sidebar lists the pages (shell.ts).
 function SettingsPage({
@@ -169,7 +158,7 @@ function SettingsPage({
         ) : tab === "access" ? (
           <AccessTab />
         ) : tab === "security" ? (
-          <SecurityTab />
+          <AuditTab />
         ) : tab === "apps" ? (
           <PartnerAppsTab />
         ) : tab === "billing" ? (

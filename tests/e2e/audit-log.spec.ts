@@ -279,8 +279,11 @@ test("Free shows 30 days and no Export", async ({ page }) => {
 test("a member sees no log until made an admin", async ({ page }) => {
   await signIn(page, "alan@example.com");
   await page.goto("/settings");
-  // Security is his for its public links, but the log on it isn't.
-  await settingsPages(page).getByRole("link", { name: "Security" }).click();
+  // Security, the audit log, isn't in his Settings; a link to it says why.
+  await expect(
+    settingsPages(page).getByRole("link", { name: "Security" }),
+  ).toHaveCount(0);
+  await page.goto("/settings/security");
   await expect(
     page.getByText("Only owners and admins can see the audit log."),
   ).toBeVisible();

@@ -65,17 +65,14 @@ describe("Settings' groups", () => {
     ).toBe("billing");
   });
 
-  it("leaves owners' and admins' pages out for a member, Security kept where public links are", async () => {
+  it("leaves owners' and admins' pages out for a member", async () => {
     const m = await load({
       NEXT_PUBLIC_FOUNDRY_APPS: "1",
       NEXT_PUBLIC_HELIX_EVENTS_URL: "https://ingest.example.com",
     });
     expect(outline(m.settingsGroups("member", false))).toEqual([
       ["Personal", ["Appearance", "Threads"]],
-      [
-        "Workspace",
-        ["General", "Members", "Security", "AI models", "Observability"],
-      ],
+      ["Workspace", ["General", "Members", "AI models", "Observability"]],
       ["Billing & usage", ["Plan", "Usage", "Limits"]],
     ]);
     // Still pages of the build: a link to one opens it.
@@ -84,8 +81,10 @@ describe("Settings' groups", () => {
     );
   });
 
-  it("makes Security owners' and admins' where the build has no public links: it is the audit log alone", async () => {
-    const m = await load();
+  it("makes Security, the audit log, owners' and admins' in every build", async () => {
+    const m = await load({
+      NEXT_PUBLIC_HELIX_EVENTS_URL: "https://ingest.example.com",
+    });
     const security = m.SETTINGS_GROUPS.flatMap((g) => g.pages).find(
       (p) => p.tab === "security",
     );
