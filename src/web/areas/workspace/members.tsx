@@ -481,8 +481,7 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
   const target = `${ws(id)}/invitations/${encodeURIComponent(invitation.id)}`;
   // Only an owner resends or revokes an invitation that gives owner.
   const mayAct = role !== "owner" || mine === "owner";
-  const refresh = () =>
-    qc.invalidateQueries({ queryKey: [id, "invitations"] });
+  const refresh = () => qc.invalidateQueries({ queryKey: [id, "invitations"] });
   // A refusal (accepted, expired or gone meanwhile) reads the list again,
   // which says so: at once after a resend, with a toast; once the revoke's
   // confirm is closed, which says why itself (a toast would sit behind its

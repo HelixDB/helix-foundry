@@ -5,6 +5,7 @@ import type { Connector, ConnectorKind, ConnectorSignIn } from "@/shared/wfe";
 import type { MockReply } from "../../mock/http";
 import { dataRoutes } from "../../mock/routes/data";
 import { signInRoutes } from "../../mock/routes/sign-ins";
+import { workspaceRoutes } from "../../mock/routes/workspaces";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock's connector sign-ins follow the backend's rules (plan
@@ -14,7 +15,7 @@ import { config, db, resetState } from "../../mock/state";
 // account in place of a key.
 
 const ACME = "ws_acme";
-const routes = [...dataRoutes, ...signInRoutes].map((r) => ({
+const routes = [...dataRoutes, ...signInRoutes, ...workspaceRoutes].map((r) => ({
   ...r,
   c: compileTemplate(r.path),
 }));

@@ -1270,7 +1270,9 @@ onMemberLeft((ws, userId) =>
   state.automations
     .filter(
       (a) =>
-        a.workspaceId === ws && a.ownerUserId === userId && a.status === "active",
+        a.workspaceId === ws &&
+        a.ownerUserId === userId &&
+        a.status === "active",
     )
     .forEach((a) => pause(a, "owner_lost_access", "")),
 );
