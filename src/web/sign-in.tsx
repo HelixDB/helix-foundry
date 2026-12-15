@@ -8,7 +8,6 @@ import {
 } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Check } from "lucide-react";
 import { signInStarted, trackBeforeLeaving, trackEvent } from "./analytics";
 import { signOut } from "./api";
 import { Button, ButtonAnchor, Dialog, useTitle } from "./kit";
@@ -21,6 +20,7 @@ import {
 } from "./in-app-browser";
 import { PasswordSignIn } from "./password";
 import { Remind } from "./remind";
+import { SignInLanding } from "./sign-in-landing";
 import { whoamiQuery } from "./workspaces";
 import { LOCAL, SELF_HOSTED } from "../shared/deployment";
 import { parseReturnPath, signInPath } from "../shared/return-path";
@@ -39,8 +39,10 @@ import {
 // built-in browser (./in-app-browser.ts), where Google refuses to sign in,
 // Continue with Google opens this page in the phone's browser with
 // ?start=google, which starts it there at once (GoogleInApp).
-// A phone is first asked for an email to remind its visitor to try Foundry
-// on a computer (./remind.tsx), with the ways to sign in under it.
+// Hosted, the page is Foundry's front door (./sign-in-landing.tsx): what
+// Foundry is, a small demo and the ways to sign in in a phone's first
+// screen. Under the providers, a phone may leave an email to be reminded to
+// try Foundry on a computer (./remind.tsx).
 
 type Provider = { id: "github" | "google" | "microsoft"; label: string };
 const providers: Provider[] = [
@@ -198,27 +200,24 @@ export function SignedInAs({ email }: { email?: string }) {
 }
 
 // The narrow page every gate screen shares. `account` is the signed-in
-// user's email, for a page they may need to leave by signing out. `aside`
-// sits beside the card on a wide screen and under it on a phone.
+// user's email, for a page they may need to leave by signing out.
 export function GatePage({
   title,
   lede,
   wide,
   account,
-  aside,
   children,
 }: {
   title: string;
   lede?: ReactNode;
   wide?: boolean;
   account?: string;
-  aside?: ReactNode;
   children?: ReactNode;
 }) {
   useTitle(title);
   return (
     <div className="hf-app">
-      <main className={"hf-gate" + (aside ? " has-aside" : "")}>
+      <main className="hf-gate">
         <div className={"hf-gate-card" + (wide ? " is-wide" : "")}>
           <a href="/" className="hf-gate-brand" aria-label="Helix Foundry">
             <span className="hf-brand-name">
@@ -230,7 +229,6 @@ export function GatePage({
           {children}
           {account !== undefined && <SignedInAs email={account} />}
         </div>
-        {aside}
       </main>
     </div>
   );
@@ -246,9 +244,9 @@ export function SignInPage() {
   const [inApp] = useState(() =>
     SELF_HOSTED ? null : inAppBrowser(navigator.userAgent),
   );
-  // A phone, its own browser or an app's, is first asked for an email to
-  // remind its visitor to try Foundry on a computer (./remind.tsx): few
-  // phones sign in, and fewer go on. A local build has no door to keep one.
+  // A phone, its own browser or an app's, may leave an email to be reminded
+  // to try Foundry on a computer (./remind.tsx), under the providers. A
+  // local build has no door to keep one.
   const [phone] = useState(() => !LOCAL && isPhone(navigator.userAgent));
   useEffect(() => {
     if (isSignInError(code)) trackEvent("sign_in_failed", { reason: code });
@@ -294,6 +292,8 @@ export function SignInPage() {
       <Button
         key={p.id}
         size="lg"
+        // Google leads: most sign in with it.
+        variant={p.id === "google" ? "primary" : "secondary"}
         className="hf-provider-button"
         pending={pending === p.id}
         disabled={!!pending}
@@ -303,20 +303,16 @@ export function SignInPage() {
         <span>Continue with {p.label}</span>
       </Button>
     );
-  return (
-    <GatePage
-      title="Sign in to Helix Foundry"
-      lede="Use your Helix account, or continue to create one."
-      aside={SELF_HOSTED ? undefined : <Pitch />}
-    >
-      {error && (
-        <div role="alert" className="hf-gate-alert">
-          <strong>{error.title}</strong>
-          <span>{error.text}</span>
-        </div>
-      )}
-      {phone && <Remind inApp={inApp?.app ?? "none"} />}
+  const alert = error && (
+    <div role="alert" className="hf-gate-alert">
+      <strong>{error.title}</strong>
+      <span>{error.text}</span>
+    </div>
+  );
+  const ways = (
+    <>
       <div className="hf-gate-body">{providers.map(button)}</div>
+      {phone && <Remind inApp={inApp?.app ?? "none"} />}
       <PasswordSignIn returnTo={returnTo} disabled={!!pending} />
       {DEMO_URL && (
         <p className="hf-gate-fine">
@@ -337,8 +333,20 @@ export function SignInPage() {
         </p>
       )}
       <Terms />
-    </GatePage>
+    </>
   );
+  // A team's own install keeps the plain card: it needs no pitch.
+  if (SELF_HOSTED)
+    return (
+      <GatePage
+        title="Sign in to Helix Foundry"
+        lede="Use your Helix account, or continue to create one."
+      >
+        {alert}
+        {ways}
+      </GatePage>
+    );
+  return <SignInLanding alert={alert || undefined}>{ways}</SignInLanding>;
 }
 
 // Why a team build's sign-in came back here (src/shared/team-sign-in.ts).
@@ -532,6 +540,7 @@ function GoogleInApp({
       {browser && !disabled ? (
         <ButtonAnchor
           size="lg"
+          variant="primary"
           className="hf-provider-button"
           href={browser.href}
           onClick={() => {
@@ -544,6 +553,7 @@ function GoogleInApp({
       ) : (
         <Button
           size="lg"
+          variant="primary"
           className="hf-provider-button"
           disabled={disabled}
           onClick={() => setOpen(true)}
@@ -597,43 +607,6 @@ function GoogleInApp({
         </Dialog>
       )}
     </>
-  );
-}
-
-/** The Ask demo on Foundry's landing page (helix-website's `#foundry-ask`). */
-const ASK_DEMO_URL =
-  "https://www.helix-db.com/?utm_source=foundry&utm_medium=login&utm_campaign=pitch#foundry-ask";
-
-/** What Foundry is, in a line and three points, beside every hosted sign-in. */
-function Pitch() {
-  return (
-    <section className="hf-gate-pitch" aria-labelledby="sign-in-pitch">
-      <h2 id="sign-in-pitch" className="hf-gate-pitch-title">
-        Your company’s data as one graph your agents can query.
-      </h2>
-      <ul className="hf-gate-pitch-list">
-        <li>
-          <Check size={14} aria-hidden />
-          <span>Connect Postgres, Stripe, Linear, Slack, Notion and more.</span>
-        </li>
-        <li>
-          <Check size={14} aria-hidden />
-          <span>
-            Agents query it over MCP, and every answer cites its source.
-          </span>
-        </li>
-        <li>
-          <Check size={14} aria-hidden />
-          <span>
-            Open source: use it hosted, or run <code>docker compose up</code>.
-          </span>
-        </li>
-      </ul>
-      <a className="hf-gate-pitch-link" href={ASK_DEMO_URL}>
-        See it answer a question
-        <ArrowRight size={14} aria-hidden />
-      </a>
-    </section>
   );
 }
 
