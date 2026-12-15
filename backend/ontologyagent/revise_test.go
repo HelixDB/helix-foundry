@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestReviseUnaryClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := DecodeReviseResult(raw)
+	result, err := DecodeReviseResult(raw, ReviseEdits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,34 +85,110 @@ func TestReviseUnaryClient(t *testing.T) {
 func TestDecodeReviseResult(t *testing.T) {
 	d := ReviseDefinition{OntologyTOML: "ontology", MappingsTOML: "mappings", DraftJSON: `{}`, QuestionsJSON: `[]`}
 	raw, _ := json.Marshal(ReviseResult{Status: ReviseRevised, Definition: &d, Rules: &RuleCounts{Count: 2, Evaluated: 2}, Findings: []ReviseFinding{}, Cards: []ReviseCard{}})
-	if _, err := DecodeReviseResult(raw); err != nil {
+	if _, err := DecodeReviseResult(raw, ReviseEdits); err != nil {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{`{`, `{}`, `{"status":"other","findings":[],"cards":[]}`, `{"status":"refused","definition":{},"findings":[],"cards":[]}`, `{"status":"revised","rules":{"count":0,"evaluated":0},"findings":[],"cards":[]}`,
 		`{"status":"revised","rules":{"count":0,"evaluated":0},"definition":{"ontology_toml":"x","mappings_toml":"y","draft_json":"null","questions_json":"[]"},"findings":[],"cards":[]}`,
 		`{"status":"revised","rules":{"count":0,"evaluated":0},"definition":{"ontology_toml":"x","mappings_toml":"y","draft_json":"{}","questions_json":"{}"},"findings":[],"cards":[]}`, `{"status":"revised","rules":{"count":0,"evaluated":0},"definition":{"ontology_toml":"x","mappings_toml":"y","draft_json":"bad","questions_json":"[]"},"findings":[],"cards":[]}`} {
-		if _, err := DecodeReviseResult([]byte(raw)); err == nil {
+		if _, err := DecodeReviseResult([]byte(raw), ReviseEdits); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
 }
 
+// Edits are measured on every rule and constraint; a partition measures
+// nothing and carries its parent's counts, which may leave some unevaluated,
+// but never more evaluated than there are.
 func TestReviseRuleCounts(t *testing.T) {
 	for _, tc := range []struct {
-		name, counts string
-		ok           bool
+		name, counts     string
+		edits, partition bool
 	}{
-		{"missing", "null", false}, {"unevaluated", `{"count":2,"evaluated":1}`, false},
-		{"evaluated", `{"count":2,"evaluated":2}`, true}, {"empty", `{"count":0,"evaluated":0}`, true},
-		{"over count", `{"count":1,"evaluated":2}`, false}, {"negative", `{"count":-1,"evaluated":0}`, false},
+		{"missing", "null", false, false}, {"unevaluated", `{"count":2,"evaluated":1}`, false, true},
+		{"parent's", `{"count":6,"evaluated":5}`, false, true},
+		{"evaluated", `{"count":2,"evaluated":2}`, true, true}, {"empty", `{"count":0,"evaluated":0}`, true, true},
+		{"over count", `{"count":1,"evaluated":2}`, false, false}, {"more than counted", `{"count":5,"evaluated":6}`, false, false},
+		{"negative", `{"count":-1,"evaluated":0}`, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := `{"status":"revised","definition":{"ontology_toml":"x","mappings_toml":"y","draft_json":"{}","questions_json":"[]"},"findings":[],"cards":[],"rules":` + tc.counts + `}`
-			_, err := DecodeReviseResult([]byte(raw))
-			if (err == nil) != tc.ok {
-				t.Fatal(err)
+			for kind, ok := range map[ReviseKind]bool{ReviseEdits: tc.edits, RevisePartition: tc.partition} {
+				if _, err := DecodeReviseResult([]byte(raw), kind); (err == nil) != ok {
+					t.Fatalf("kind %d: %v", kind, err)
+				}
 			}
 		})
+	}
+	// A kind that is neither is refused, whatever the result.
+	if _, err := DecodeReviseResult([]byte(`{"status":"refused","findings":[],"cards":[]}`), 0); err == nil {
+		t.Fatal("accepted a result of no kind")
+	}
+}
+
+// A refused partition's findings each carry their boundary, kept through a
+// decode and an encode; the Go list is the contract's.
+func TestReviseBoundaries(t *testing.T) {
+	raw, err := os.ReadFile("testdata/revise-refused-split.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contracttest.Validate(t, contracttest.Schema(t, "revise_result.json"), raw); err != nil {
+		t.Fatal(err)
+	}
+	result, err := DecodeReviseResult(raw, RevisePartition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boundaries []ReviseBoundary
+	for _, f := range result.Findings {
+		if f.Boundary == nil || f.Code != ReviseValidation {
+			t.Fatalf("finding %+v", f)
+		}
+		boundaries = append(boundaries, *f.Boundary)
+	}
+	want := []ReviseBoundary{BoundaryEndNotExported, BoundaryEndNotExported, BoundaryEndNotExported, BoundaryMappingCreatesForeign,
+		BoundaryMappingResolvesHidden, BoundaryRouteSpansSubgraphs}
+	if !slices.Equal(boundaries, want) || result.Status != ReviseRefused {
+		t.Fatalf("boundaries = %v", boundaries)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after any
+	_ = json.Unmarshal(raw, &before)
+	_ = json.Unmarshal(encoded, &after)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("re-encoded = %s", encoded)
+	}
+	// The same result read as edits' keeps them too: a split version's
+	// edits are refused with boundaries as well.
+	if again, err := DecodeReviseResult(raw, ReviseEdits); err != nil || *again.Findings[5].Boundary != BoundaryRouteSpansSubgraphs {
+		t.Fatalf("as edits: %+v, %v", again, err)
+	}
+
+	// A finding without one, or with null, has none, and encodes without the key.
+	for _, finding := range []string{`{"code":"Lint","item_id":null,"message":"x"}`, `{"code":"Lint","boundary":null,"item_id":null,"message":"x"}`} {
+		result, err := DecodeReviseResult([]byte(`{"status":"refused","findings":[`+finding+`],"cards":[]}`), RevisePartition)
+		if err != nil || result.Findings[0].Boundary != nil {
+			t.Fatalf("%s: %+v, %v", finding, result, err)
+		}
+		if encoded, _ := json.Marshal(result.Findings[0]); strings.Contains(string(encoded), "boundary") {
+			t.Fatalf("encoded %s", encoded)
+		}
+	}
+	// A boundary the contract doesn't list is refused.
+	for _, boundary := range []string{`"crossing"`, `""`, `7`} {
+		raw := `{"status":"refused","findings":[{"code":"Validation","boundary":` + boundary + `,"item_id":null,"message":"x"}],"cards":[]}`
+		if _, err := DecodeReviseResult([]byte(raw), RevisePartition); err == nil {
+			t.Fatalf("accepted boundary %s", boundary)
+		}
+	}
+
+	listed := contracttest.Consts(t, "revise_result.json", "Boundary")
+	if len(listed) != 30 || fmt.Sprint(listed) != fmt.Sprint(reviseBoundaries) {
+		t.Fatalf("boundaries = %v, the contract lists %v", reviseBoundaries, listed)
 	}
 }
 
@@ -168,7 +245,7 @@ func TestEngineReviseExamples(t *testing.T) {
 			if err := contracttest.Validate(t, schema, raw); err != nil {
 				t.Fatal(err)
 			}
-			result, err := DecodeReviseResult(raw)
+			result, err := DecodeReviseResult(raw, ReviseEdits)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -221,7 +298,7 @@ func TestEngineReviseRequest(t *testing.T) {
 func TestReviseFindingCodes(t *testing.T) {
 	for _, code := range []ReviseFindingCode{ReviseEditNotAllowed, ReviseInvalidDefinition, ReviseInvalidEdit, ReviseValidation, ReviseEvaluation, ReviseLint, ReviseNoComparableLoad, ReviseBudget} {
 		raw, _ := json.Marshal(ReviseResult{Status: ReviseRefused, Findings: []ReviseFinding{{Code: code, Message: "<untrusted>"}}, Cards: []ReviseCard{}})
-		if _, err := DecodeReviseResult(raw); err != nil {
+		if _, err := DecodeReviseResult(raw, ReviseEdits); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -234,13 +311,13 @@ func TestReviseFindingCodes(t *testing.T) {
 		`{"status":"refused","findings":[` + budget + `],"cards":[` + card + `]}`,
 		`{"status":"revised","definition":{"ontology_toml":"x","mappings_toml":"","draft_json":"{}","questions_json":"[]"},"findings":[` + budget + `],"cards":[],"rules":{"count":0,"evaluated":0}}`,
 	} {
-		if _, err := DecodeReviseResult([]byte(raw)); err == nil {
+		if _, err := DecodeReviseResult([]byte(raw), ReviseEdits); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
 	for _, finding := range []string{`null`, `{}`, `{"code":"future","item_id":null,"message":"x"}`, `{"code":"Lint","message":"x"}`, `{"code":"Lint","item_id":null}`, `{"code":"Lint","item_id":7,"message":"x"}`, `{"code":7,"item_id":null,"message":"x"}`, `{"code":"Lint","item_id":null,"message":null}`} {
 		raw := `{"status":"refused","findings":[` + finding + `],"cards":[]}`
-		if _, err := DecodeReviseResult([]byte(raw)); err == nil {
+		if _, err := DecodeReviseResult([]byte(raw), ReviseEdits); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
@@ -249,19 +326,19 @@ func TestReviseFindingCodes(t *testing.T) {
 func TestReviseUnionAndCards(t *testing.T) {
 	for _, fields := range []string{`,"definition":null`, `,"definition":{}`, `,"rules":null`, `,"rules":{"count":0,"evaluated":0}`, `,"unknown":true`} {
 		raw := `{"status":"refused","findings":[],"cards":[]` + fields + `}`
-		if _, err := DecodeReviseResult([]byte(raw)); err == nil {
+		if _, err := DecodeReviseResult([]byte(raw), ReviseEdits); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
 	for _, card := range []string{`null`, `{}`, `{"item_id":"constraint.cycle","verdict":"warn","card":{}}`, `{"item":"constraint.cycle","verdict":"future","card":{}}`, `{"item":"constraint.cycle","verdict":"warn","card":null}`, `{"item":"constraint.cycle","verdict":"warn","card":[]}`} {
 		raw := `{"status":"refused","findings":[],"cards":[` + card + `]}`
-		if _, err := DecodeReviseResult([]byte(raw)); err == nil {
+		if _, err := DecodeReviseResult([]byte(raw), ReviseEdits); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
 	for _, counts := range []string{`{}`, `{"count":0}`, `{"evaluated":0}`, `{"count":null,"evaluated":0}`} {
 		raw := `{"status":"revised","definition":{"ontology_toml":"x","mappings_toml":"","draft_json":"{}","questions_json":"[]"},"findings":[],"cards":[],"rules":` + counts + `}`
-		if _, err := DecodeReviseResult([]byte(raw)); err == nil {
+		if _, err := DecodeReviseResult([]byte(raw), ReviseEdits); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
@@ -296,29 +373,37 @@ func TestReviseDefinitionFields(t *testing.T) {
 				delete(definition, name)
 			}
 			invalid, _ := json.Marshal(value)
-			if _, err := DecodeReviseResult(invalid); err == nil {
+			if _, err := DecodeReviseResult(invalid, ReviseEdits); err == nil {
 				t.Fatalf("accepted missing/null %s", name)
 			}
 		}
 	}
-	if _, err := DecodeReviseResult([]byte(`{"status":"refused","findings":[],"cards":[]} {}`)); err == nil {
+	if _, err := DecodeReviseResult([]byte(`{"status":"refused","findings":[],"cards":[]} {}`), ReviseEdits); err == nil {
 		t.Fatal("accepted trailing JSON")
 	}
 }
 
 func ExampleDecodeReviseResult() {
-	refused, _ := DecodeReviseResult([]byte(`{"status":"refused","findings":[{"code":"budget","item_id":null,"message":"Measuring needs more than its budget."}],"cards":[]}`))
+	refused, _ := DecodeReviseResult([]byte(`{"status":"refused","findings":[{"code":"budget","item_id":null,"message":"Measuring needs more than its budget."}],"cards":[]}`), ReviseEdits)
 	fmt.Println(refused.Status, refused.Findings[0].Code, refused.Definition == nil)
-	revised, _ := DecodeReviseResult([]byte(`{"status":"revised","definition":{"ontology_toml":"version = \"draft\"","mappings_toml":"","draft_json":"{}","questions_json":"[]"},` +
-		`"findings":[{"code":"no_comparable_load","item_id":null,"message":"No comparable load."}],` +
-		`"cards":[{"item":"constraint.cycle","verdict":"warn","card":{"unmeasured":"load"}}],"rules":{"count":1,"evaluated":1}}`))
+	revised, _ := DecodeReviseResult([]byte(`{"status":"revised","definition":{"ontology_toml":"version = \"draft\"","mappings_toml":"","draft_json":"{}","questions_json":"[]"},`+
+		`"findings":[{"code":"no_comparable_load","item_id":null,"message":"No comparable load."}],`+
+		`"cards":[{"item":"constraint.cycle","verdict":"warn","card":{"unmeasured":"load"}}],"rules":{"count":1,"evaluated":1}}`), ReviseEdits)
 	fmt.Println(revised.Status, revised.Cards[0].Verdict, *revised.Rules)
-	_, err := DecodeReviseResult([]byte(`{"status":"revised","findings":[],"cards":[]}`))
+	_, err := DecodeReviseResult([]byte(`{"status":"revised","findings":[],"cards":[]}`), ReviseEdits)
 	fmt.Println(err != nil)
+	// A split carries its parent's counts: read as a partition, a rule left
+	// unevaluated is no fault; read as edits, it is.
+	split := []byte(`{"status":"revised","definition":{"ontology_toml":"[subgraphs.core]","mappings_toml":"","draft_json":"{}","questions_json":"[]"},` +
+		`"findings":[],"cards":[],"rules":{"count":6,"evaluated":5}}`)
+	_, asPartition := DecodeReviseResult(split, RevisePartition)
+	_, asEdits := DecodeReviseResult(split, ReviseEdits)
+	fmt.Println(asPartition == nil, asEdits != nil)
 	// Output:
 	// refused budget true
 	// revised warn {1 1}
 	// true
+	// true true
 }
 
 // columnStore is a workspace with one connector of two synced tables, each
