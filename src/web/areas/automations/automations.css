@@ -46,14 +46,17 @@
   padding: 0;
   list-style: none;
 }
-/* An agent's row: its chevron, then its link over the rest. */
+/* An agent's row: its name with its status dot, then when it last ran. */
 .au-item {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  align-items: start;
+  gap: 1px;
   min-width: 0;
+  padding: 6px 10px;
   border-radius: var(--hf-radius);
   color: var(--hf-muted);
+  font-size: var(--hf-text-base);
+  line-height: 1.4;
+  text-decoration: none;
 }
 .au-item:hover {
   background: var(--hf-hover);
@@ -62,37 +65,6 @@
 .au-item.is-active {
   background: var(--hf-selected);
   color: var(--hf-text);
-}
-.au-item-toggle {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 30px;
-  padding: 0 0 0 4px;
-  border: 0;
-  border-radius: var(--hf-radius);
-  background: none;
-  color: var(--hf-muted);
-  cursor: pointer;
-}
-.au-item-toggle:hover {
-  color: var(--hf-text);
-}
-.au-item-toggle svg {
-  transition: transform 120ms ease;
-}
-.au-item-toggle[aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-.au-item-link {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-  padding: 6px 10px 6px 4px;
-  color: inherit;
-  font-size: var(--hf-text-base);
-  line-height: 1.4;
-  text-decoration: none;
 }
 .au-item-title {
   display: flex;
@@ -105,70 +77,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.au-item.is-active .au-item-title,
-.au-item-link[aria-current] .au-item-title {
+.au-item.is-active .au-item-title {
   font-weight: 550;
 }
-.au-item-link small {
+.au-item small {
   padding-left: 14px;
   overflow: hidden;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-/* Its runs, under it, in line with its name. */
-.au-item-runs {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
-  padding: 1px 0 4px 22px;
-}
-.au-item-runs ul {
-  width: 100%;
-}
-.au-run-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  padding: 4px 10px 4px 4px;
-  border-radius: var(--hf-radius);
-  color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
-  line-height: 1.4;
-  text-decoration: none;
-}
-.au-run-item:hover {
-  background: var(--hf-hover);
-  color: var(--hf-text);
-}
-.au-run-item.is-active {
-  background: var(--hf-selected);
-  color: var(--hf-text);
-  font-weight: 550;
-}
-.au-run-item-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.au-run-item small {
-  margin-left: auto;
-  flex: none;
-  color: var(--hf-muted);
-  font-size: var(--hf-text-xs);
-  font-weight: 400;
-}
-.au-runs-more {
-  margin: 2px 0 0;
-}
-.au-runs-note {
-  margin: 0;
-  padding: 2px 10px 6px 26px;
-  color: var(--hf-muted);
-  font-size: var(--hf-text-xs);
-  line-height: 1.45;
 }
 .au-note {
   margin: 0;

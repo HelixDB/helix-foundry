@@ -151,48 +151,25 @@ html {
   scrollbar-width: none;
 }
 .hf-sidebar-inner
-  :is(
-    .hf-nav-text,
-    .hf-nav-kbd,
-    .hf-switcher-text,
-    .hf-switcher-chevron,
-    .hf-user-text
-  ) {
+  :is(.hf-nav-text, .hf-nav-kbd, .hf-user-text, .hf-user-chevron) {
   opacity: 1;
 }
 .hf-sidebar-inner.is-rail
-  :is(
-    .hf-nav-text,
-    .hf-nav-kbd,
-    .hf-switcher-text,
-    .hf-switcher-chevron,
-    .hf-user-text
-  ) {
+  :is(.hf-nav-text, .hf-nav-kbd, .hf-user-text, .hf-user-chevron) {
   opacity: 0;
 }
-/* Leaving the rail, the names fade in once their rows have room; going to
-   it, they fade out at once. */
+/* Leaving the rail, the names fade in as their rows make room, slower than
+   the width moves and on an even curve (the sidebar's ease-out would show
+   them almost at once); going to it, they fade out at once. */
 .hf-shell.is-resizing
   .hf-sidebar-inner
-  :is(
-    .hf-nav-text,
-    .hf-nav-kbd,
-    .hf-switcher-text,
-    .hf-switcher-chevron,
-    .hf-user-text
-  ) {
-  transition: opacity calc(var(--hf-sidebar-motion) * 0.6) var(--hf-ease)
-    calc(var(--hf-sidebar-motion) * 0.4);
+  :is(.hf-nav-text, .hf-nav-kbd, .hf-user-text, .hf-user-chevron) {
+  transition: opacity calc(var(--hf-sidebar-motion) * 1.2) ease-in-out
+    calc(var(--hf-sidebar-motion) * 0.25);
 }
 .hf-shell.is-resizing
   .hf-sidebar-inner.is-rail
-  :is(
-    .hf-nav-text,
-    .hf-nav-kbd,
-    .hf-switcher-text,
-    .hf-switcher-chevron,
-    .hf-user-text
-  ) {
+  :is(.hf-nav-text, .hf-nav-kbd, .hf-user-text, .hf-user-chevron) {
   transition: opacity calc(var(--hf-sidebar-motion) * 0.4) var(--hf-ease);
 }
 /* What only the labelled sidebar holds (the section's content, the jobs)
@@ -200,8 +177,8 @@ html {
    rather than wrapping, and fades in with the names. */
 .hf-shell.is-resizing :is(.hf-sidebar-split, .hf-sidebar-cards) {
   min-width: calc(var(--hf-sidebar-width) - 1px);
-  animation: hf-side-fade calc(var(--hf-sidebar-motion) * 0.6) var(--hf-ease)
-    calc(var(--hf-sidebar-motion) * 0.4) backwards;
+  animation: hf-side-fade calc(var(--hf-sidebar-motion) * 1.2) ease-in-out
+    calc(var(--hf-sidebar-motion) * 0.25) backwards;
 }
 .hf-shell.is-resizing .hf-sidebar-cards {
   min-width: calc(var(--hf-sidebar-width) - 25px);
@@ -258,27 +235,6 @@ html {
   color: var(--hf-muted);
 }
 
-/* Workspace switcher */
-.hf-switcher,
-.hf-switcher-trigger {
-  width: 100%;
-}
-.hf-switcher-trigger {
-  flex: none;
-  gap: 9px;
-  height: 36px;
-  /* Its mark centred on the rail's line, as wide as the rail's rows. */
-  padding: 0 8px 0 3px;
-  overflow: hidden;
-  border: 1px solid var(--hf-border);
-  border-radius: var(--hf-radius);
-  background: var(--hf-raised);
-  box-shadow: var(--hf-shadow-1);
-  text-align: left;
-}
-.hf-switcher-trigger:hover {
-  border-color: var(--hf-border-strong);
-}
 .hf-ws-mark,
 .hf-avatar {
   flex: none;
@@ -298,17 +254,12 @@ html {
   color: var(--hf-on-ink);
   font-size: var(--hf-text-xs);
 }
-.hf-switcher {
-  margin-bottom: 6px;
-}
-.hf-switcher-text,
 .hf-user-text {
   display: grid;
   flex: 1;
   min-width: 0;
   line-height: 1.25;
 }
-.hf-switcher-text strong,
 .hf-user-text strong {
   overflow: hidden;
   color: var(--hf-text);
@@ -317,7 +268,6 @@ html {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hf-switcher-text small,
 .hf-user-text small {
   overflow: hidden;
   color: var(--hf-muted);
@@ -325,12 +275,9 @@ html {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hf-switcher-chevron {
+.hf-user-chevron {
   flex: none;
   color: var(--hf-faint);
-}
-.hf-switcher .hf-menu-popover {
-  min-width: max(240px, var(--hf-menu-trigger-width, 0px));
 }
 
 .hf-palette kbd {
@@ -478,12 +425,7 @@ html {
 }
 /* In the rail a name is cut by its row, not shortened: it fades as it goes. */
 .hf-sidebar-inner.is-rail
-  :is(
-    .hf-nav-text,
-    .hf-switcher-text strong,
-    .hf-user-text strong,
-    .hf-user-text small
-  ) {
+  :is(.hf-nav-text, .hf-user-text strong, .hf-user-text small) {
   text-overflow: clip;
 }
 .hf-nav-kbd {
@@ -506,10 +448,23 @@ html {
 .hf-nav-link.is-active > svg {
   color: var(--hf-accent-text);
 }
-/* New chat, under the workspace: Ask's page, the app's main one, so it
-   reads first, its icon in the accent. */
+/* New chat, under the mark: Ask's page, the app's main one, so it reads
+   first, as a button (raised and ringed, as the kit's secondary one), its
+   icon in the accent. */
 .hf-nav-link.hf-new-chat {
+  flex: none;
+  margin: 2px 0 8px;
+  /* A ring, not a border, so its icon stays on the rail's line. */
+  background: var(--hf-raised);
+  box-shadow:
+    inset 0 0 0 1px var(--hf-border-strong),
+    var(--hf-shadow-1);
   color: var(--hf-text);
+  font-weight: 600;
+}
+.hf-nav-link.hf-new-chat:hover,
+.hf-nav-link.hf-new-chat.is-active {
+  background: var(--hf-hover);
 }
 .hf-nav-link.hf-new-chat > svg,
 .hf-nav-link.hf-new-chat:hover > svg {

@@ -23,7 +23,6 @@ import {
 import { AccountMenu } from "../areas/workspace/account-menu";
 import { useWatchedJobs } from "../areas/ontology/use-watched-jobs";
 import { FeedbackButton } from "./feedback";
-import { WorkspaceSwitcher } from "../areas/workspace/switcher";
 import {
   activeSection,
   childActive,
@@ -392,7 +391,7 @@ function SectionSplit({
  * rail the names are hidden but still name each row (and show in its page
  * preview, else its tooltip, its title). A section's link previews its
  * page (usePagePreviews). Top to bottom: the mark, the drawer's close
- * button, the workspace, New chat (New thread without Founder: Ask's page,
+ * button, New chat, a button (New thread without Founder: Ask's page,
  * which has no link of its own; newChat), the sections, what the sidebar
  * shows under them (labelled only, sidebarBlocks: the open section's own
  * content, as Agents' list, then the threads, wherever the section has no
@@ -400,9 +399,10 @@ function SectionSplit({
  * sidebar has them beside the rail), then the foot, held to the bottom:
  * Founder's dock (a column's icon, as Founder's page wears the agent's;
  * first, as Founder's page has none, so the rows under it stay put),
- * Feedback, settings and the account. The command palette has no row: ⌘K
+ * Feedback, settings and the account, whose menu also switches workspace.
+ * The command palette has no row: ⌘K
  * (Shell.tsx) opens it, or the phone's bar. While the workspace is
- * onboarding it holds only the mark, the workspace, the way back to the
+ * onboarding it holds only the mark, the way back to the
  * onboarding, Feedback and the account; for a grantee, no Connectors or
  * settings, and only New chat, Dashboards, Ontologies and the Explorer.
  */
@@ -461,11 +461,6 @@ export function Sidebar({
         {!rail && close}
       </div>
       {rail && close}
-      <WorkspaceSwitcher
-        workspaces={workspaces}
-        current={current}
-        onSwitch={onSwitch}
-      />
       {!onboarding && (
         <Link
           to={chat.to}
@@ -544,7 +539,12 @@ export function Sidebar({
             />
           ))}
         <div className="hf-account-row">
-          <AccountMenu user={user} current={current} />
+          <AccountMenu
+            user={user}
+            current={current}
+            workspaces={workspaces}
+            onSwitch={onSwitch}
+          />
         </div>
       </div>
       {previews.card}

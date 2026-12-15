@@ -327,8 +327,9 @@ export function Shell({
       still || narrow || was.narrow || quiet ? null : sidebarMotion(was, form),
     );
   }
-  // The move ends when the sidebar's width and the section's sidebar have
-  // finished moving (read once the styles that start them apply), or, if
+  // The move ends when the sidebar's width, the section's sidebar and the
+  // names fading in with them have finished (read once the styles that start
+  // them apply; a skeleton's endless shimmer doesn't count), or, if
   // something keeps them from running, a while after it should have.
   const shellRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -345,7 +346,9 @@ export function Shell({
       ...el.querySelectorAll<HTMLElement>(
         ":scope > :is(.hf-sidebar, .hf-section-panel)",
       ),
-    ].flatMap((side) => side.getAnimations?.() ?? []);
+    ]
+      .flatMap((side) => side.getAnimations?.({ subtree: true }) ?? [])
+      .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
     void Promise.allSettled(moving.map((a) => a.finished)).then(end);
     const timer = setTimeout(end, SIDEBAR_MOTION_MS * 5);
     return () => {
