@@ -10,6 +10,7 @@
 //   rate_limited  fails as a plan past its usage limit
 //   lost_session  can't resume (answers when started afresh)
 //   mcp_failed    can't start Foundry's MCP server
+//   mcp_starting  never finishes starting Foundry's MCP server
 //   crash         exits after initialize
 //   slow          writes forever, until stopped
 //   many_steps    calls a tool forever, until interrupted
@@ -299,6 +300,7 @@ rl.on("line", async (line) => {
         sandbox: { type: "readOnly", networkAccess: false },
         approvalsReviewer: m.params.approvalsReviewer,
       });
+      if (scenario === "mcp_starting") return;
       await delay(10);
       note("mcpServer/startupStatus/updated", {
         threadId: id,
