@@ -50,26 +50,11 @@ test("signs in and returns to the page it came from", async ({ page }) => {
   expect((await mock.stats()).loginStarts).toBe(1);
 });
 
-test("says what Foundry is beside every sign-in", async ({ page }) => {
-  const pitch = page.getByRole("region", {
-    name: "Your company’s data as one graph your agents can query.",
-  });
+test("says what Foundry gives beside every sign-in", async ({ page }) => {
+  const pitch = page.getByRole("region", { name: "What you get" });
   await page.goto("/login");
   await expect(pitch).toBeVisible();
   await expect(pitch.getByRole("listitem")).toHaveCount(3);
-  const demo = new URL(
-    (await pitch
-      .getByRole("link", { name: "See it answer a question" })
-      .getAttribute("href")) ?? "",
-  );
-  expect(demo.origin + demo.pathname + demo.hash).toBe(
-    "https://www.helix-db.com/#foundry-ask",
-  );
-  expect(Object.fromEntries(demo.searchParams)).toEqual({
-    utm_source: "foundry",
-    utm_medium: "login",
-    utm_campaign: "pitch",
-  });
   // On a phone it sits under the sign-in, beside it on a wide screen.
   const google = page.getByRole("button", { name: "Continue with Google" });
   const boxes = async () => ({
@@ -100,7 +85,10 @@ test("shows what Foundry is and every way in on a phone's first screen", async (
   await page.setViewportSize({ width: 390, height: 664 });
   await page.goto("/login?return_to=%2Fontology%2Fnew");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Ask your company anything." }),
+    page.getByRole("heading", {
+      level: 1,
+      name: "Answers about your business, in seconds.",
+    }),
   ).toBeVisible();
   const demo = page.getByRole("figure", { name: /^Example: Postgres, Stripe/ });
   await expect(demo).toBeVisible();
@@ -126,12 +114,6 @@ test("shows what Foundry is and every way in on a phone's first screen", async (
     .getByRole("button", { name: "Continue with Google" })
     .boundingBox())!;
   expect(alert.y).toBeLessThan(google.y);
-  // Back to sign-in, from the foot of the page.
-  await page.goto("/login");
-  await page.getByRole("link", { name: "Back to sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Sign in to Helix Foundry" }),
-  ).toBeFocused();
 });
 
 test("stops and plays the demo", async ({ page }) => {

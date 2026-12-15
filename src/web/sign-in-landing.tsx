@@ -1,25 +1,20 @@
 import "./sign-in-landing.css";
 import type { ReactNode } from "react";
-import { ArrowRight, ArrowUp, Check } from "lucide-react";
-import { PLAN_PRICE } from "./areas/workspace/plan";
+import { Bot, Quote, Zap, type LucideIcon } from "lucide-react";
 import { SourceLogo, useTitle } from "./kit";
 import { SignInDemo } from "./sign-in-demo";
 
 // The hosted sign-in page as Foundry's front door (sign-in.tsx's
 // SignInPage): most of its visitors come from a link on X or LinkedIn, on a
-// phone, inside the app's own browser, and decide in seconds. So its first
-// phone screen says what Foundry is in a line, shows it in a small demo,
-// and holds the ways to sign in, which a returning user taps without
-// scrolling; what Foundry does, what it reads and what it costs follow
-// under it. On a wide screen the sign-in sits left, the demo and the rest
-// right. A failed sign-in's alert leads the sign-in, and on a phone takes
-// the demo's place, so it is read first.
+// phone, inside the app's own browser, and decide in seconds without
+// reading. So it leads with what they get, in a line, shows it in a small
+// demo, and holds the ways to sign in in the first phone screen, which a
+// returning user taps without scrolling; three short benefits and the
+// sources it reads follow. On a wide screen the sign-in sits left, the demo
+// and the rest right. A failed sign-in's alert leads the sign-in, and on a
+// phone takes the demo's place, so it is read first.
 
-/** The Ask demo on Foundry's landing page (helix-website's `#foundry-ask`). */
-const ASK_DEMO_URL =
-  "https://www.helix-db.com/?utm_source=foundry&utm_medium=login&utm_campaign=pitch#foundry-ask";
-
-/** The sources shown under "Works with": every one a kind Foundry has. */
+/** The sources shown: every one a kind Foundry has. */
 const SOURCES = [
   "postgres",
   "mysql",
@@ -35,20 +30,11 @@ const SOURCES = [
   "bigquery",
 ] as const;
 
-const steps = [
-  {
-    title: "Connect.",
-    text: "Add your databases, apps and documents: Postgres, Stripe, Slack, Notion, PDFs and more.",
-  },
-  {
-    title: "Review.",
-    text: "Say what you want to know. Foundry drafts the types, links and rules, and you check them.",
-  },
-  {
-    title: "Ask.",
-    text: "Ask in plain words, or let your agents query it over the Helix MCP. Every answer cites its sources.",
-  },
-] as const;
+const benefits: { icon: LucideIcon; text: string }[] = [
+  { icon: Zap, text: "No SQL, no dashboards, no digging." },
+  { icon: Quote, text: "Every answer links to its source." },
+  { icon: Bot, text: "Your AI agents can ask it too." },
+];
 
 export function SignInLanding({
   alert,
@@ -72,10 +58,11 @@ export function SignInLanding({
             </a>
             <span className="hf-signin-free">Free to start</span>
           </div>
-          <h1 className="hf-signin-title">Ask your company anything.</h1>
+          <h1 className="hf-signin-title">
+            Answers about your business, in seconds.
+          </h1>
           <p className="hf-signin-sub">
-            Your databases, apps and docs as one graph. Every answer names its
-            sources.
+            Across all your tools. Every answer shows its source.
           </p>
         </header>
         <SignInDemo />
@@ -85,42 +72,33 @@ export function SignInLanding({
           aria-labelledby="sign-in-title"
         >
           {alert}
-          <h2 id="sign-in-title" className="hf-signin-card-title" tabIndex={-1}>
+          <h2 id="sign-in-title" className="hf-sr-only">
             Sign in to Helix Foundry
           </h2>
-          <p className="hf-signin-card-lede">
-            New here? Continuing creates your account.
-          </p>
           {children}
         </section>
         <div className="hf-signin-more">
           <section className="hf-signin-pitch" aria-labelledby="sign-in-pitch">
-            <h2 id="sign-in-pitch" className="hf-signin-h2">
-              Your company’s data as one graph your agents can query.
+            <h2 id="sign-in-pitch" className="hf-sr-only">
+              What you get
             </h2>
-            <ol className="hf-signin-steps">
-              {steps.map((s, i) => (
-                <li key={s.title}>
-                  <span className="hf-signin-step-n" aria-hidden>
-                    {i + 1}
+            <ul className="hf-signin-benefits">
+              {benefits.map(({ icon: Icon, text }) => (
+                <li key={text}>
+                  <span className="hf-signin-benefit-icon">
+                    <Icon size={16} aria-hidden />
                   </span>
-                  <p>
-                    <strong>{s.title}</strong> {s.text}
-                  </p>
+                  {text}
                 </li>
               ))}
-            </ol>
-            <a className="hf-signin-link" href={ASK_DEMO_URL}>
-              See it answer a question
-              <ArrowRight size={14} aria-hidden />
-            </a>
+            </ul>
           </section>
           <section
             className="hf-signin-sources"
             aria-labelledby="sign-in-sources"
           >
             <h2 id="sign-in-sources" className="hf-signin-label">
-              Works with
+              Connects to the tools you already use
             </h2>
             <ul>
               {SOURCES.map((s) => (
@@ -129,60 +107,7 @@ export function SignInLanding({
                 </li>
               ))}
             </ul>
-            <p className="hf-signin-note">
-              And 25 more, plus PDF, Markdown, CSV and Parquet files.
-            </p>
           </section>
-          <ul className="hf-signin-facts">
-            <li>
-              <Check size={14} aria-hidden />
-              <span>
-                Every fact keeps its source: the row or quote it came from.
-              </span>
-            </li>
-            <li>
-              <Check size={14} aria-hidden />
-              <span>
-                A customer in your database, Stripe and a contract is one
-                entity.
-              </span>
-            </li>
-            <li>
-              <Check size={14} aria-hidden />
-              <span>
-                A match it isn’t sure of waits for a person to review.
-              </span>
-            </li>
-            <li>
-              <Check size={14} aria-hidden />
-              <span>
-                <a href="https://github.com/HelixDB/helix-foundry">
-                  Open source
-                </a>{" "}
-                under Apache 2.0: use it here, or run it yourself with{" "}
-                <code>docker compose up</code>.
-              </span>
-            </li>
-          </ul>
-          <p className="hf-signin-note">
-            Free to start. Pro is {PLAN_PRICE.pro} a month.
-          </p>
-          <a
-            className="hf-signin-back"
-            href="#sign-in"
-            onClick={(e) => {
-              e.preventDefault();
-              document
-                .getElementById("sign-in")
-                ?.scrollIntoView({ behavior: "smooth", block: "start" });
-              document
-                .getElementById("sign-in-title")
-                ?.focus({ preventScroll: true });
-            }}
-          >
-            <ArrowUp size={14} aria-hidden />
-            Back to sign in
-          </a>
         </div>
       </main>
     </div>
