@@ -106,7 +106,7 @@ module.exports = {
         required: true,
         dynamic: "sources.id.name",
         helpText:
-          "An API source this connection was approved for. Make one in Foundry under Data › Add data › From your agent.",
+          "An API source this connection was approved for. Make one in Foundry under Connectors › New connector › API source.",
       },
       {
         key: "piece_id",

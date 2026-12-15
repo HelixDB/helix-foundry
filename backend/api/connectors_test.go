@@ -30,6 +30,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/connector"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
+	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
 	"github.com/helixdb/helix-foundry/backend/ports"
 )
 
@@ -1266,6 +1267,98 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
 				t.Fatalf("kind = %+v", k)
+			}
+		}
+		// The default plans sell every kind, so none is left out.
+		if got, want := len(resp.GetKinds()), len(connector.KindNames()); got != want {
+			t.Fatalf("listed %d kinds, want every one of %d", got, want)
+		}
+	})
+}
+
+// A kind no plan of the deployment includes is left out of the list, since
+// no upgrade would unlock it; a kind only Pro includes stays, naming Pro.
+// A local or team install's one plan holds every kind, so it lists them all.
+func TestListConnectorKindsByPlans(t *testing.T) {
+	ctx := context.Background()
+	listed := func(t *testing.T, s *Service) map[string]*foundryv1.ConnectorKind {
+		t.Helper()
+		resp, err := s.ListConnectorKinds(ctx, &foundryv1.ListConnectorKindsRequest{WorkspaceId: "ws-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]*foundryv1.ConnectorKind{}
+		for _, k := range resp.GetKinds() {
+			kinds[k.GetKind()] = k
+		}
+		return kinds
+	}
+	catalogOf := func(t *testing.T, plans []config.PlanConfig) *foundryplan.Catalog {
+		t.Helper()
+		c, err := foundryplan.NewCatalog(plans, connector.KindNames())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	t.Run("leaves out a kind on no plan", func(t *testing.T) {
+		unsold := []string{"meta_ads", "google_ads", "amazon_seller"}
+		plans := config.DefaultPlans()
+		plans[1].AutumnPlanID, plans[2].AutumnPlanID = "foundry-pro", "foundry-max"
+		for i := range plans {
+			plans[i].Kinds = slices.DeleteFunc(slices.Clone(plans[i].Kinds), func(k string) bool { return slices.Contains(unsold, k) })
+		}
+		for _, p := range []*stubFoundryPlans{freePlan, proPlan, {status: foundryplan.Status{Plan: catalogOf(t, plans).Get("max")}}} {
+			s, _, _ := connectorService(t, "http://unused", p)
+			s.deps.Catalog = catalogOf(t, plans)
+			kinds := listed(t, s)
+			for _, k := range unsold {
+				if kinds[k] != nil {
+					t.Fatalf("%s listed as %+v, want left out", k, kinds[k])
+				}
+			}
+			if got, want := len(kinds), len(connector.KindNames())-len(unsold); got != want {
+				t.Fatalf("listed %d kinds, want %d", got, want)
+			}
+		}
+	})
+
+	t.Run("lists a kind on Pro only with its plan", func(t *testing.T) {
+		plans := config.DefaultPlans()
+		plans[1].AutumnPlanID, plans[2].AutumnPlanID = "foundry-pro", "foundry-max"
+		// Pro and Max share one list of kinds, so Max takes a copy.
+		plans[2].Kinds = slices.DeleteFunc(slices.Clone(plans[2].Kinds), func(k string) bool { return k == "convex" })
+		for _, tc := range []struct {
+			held      *stubFoundryPlans
+			available bool
+		}{{freePlan, false}, {proPlan, true}} {
+			s, _, _ := connectorService(t, "http://unused", tc.held)
+			s.deps.Catalog = catalogOf(t, plans)
+			k := listed(t, s)["convex"]
+			if k == nil || k.GetPlanCode() != "pro" || !k.GetRequiresPro() || k.GetAvailable() != tc.available {
+				t.Fatalf("convex = %+v, want pro, requires Pro, available %v", k, tc.available)
+			}
+		}
+	})
+
+	// The local and team installs' plan (cmd/foundry/foundry.yaml), which
+	// config's local mode requires to hold every kind of the default plans,
+	// and the default plans hold every kind there is.
+	t.Run("a local install's one plan lists every kind", func(t *testing.T) {
+		defaults := config.DefaultPlans()
+		every := defaults[len(defaults)-1].Kinds
+		for _, k := range connector.KindNames() {
+			if !slices.Contains(every, k) {
+				t.Fatalf("the default plans leave out %s", k)
+			}
+		}
+		s, _, _ := connectorService(t, "http://unused", nil)
+		s.deps.Catalog = catalogOf(t, []config.PlanConfig{{Code: "local", DisplayName: "Local", Kinds: slices.Clone(every)}})
+		kinds := listed(t, s)
+		for _, name := range connector.KindNames() {
+			if k := kinds[name]; k == nil || k.GetPlanCode() != "local" || k.GetRequiresPro() || !k.GetAvailable() {
+				t.Fatalf("%s = %+v, want listed on Local, available", name, k)
 			}
 		}
 	})
