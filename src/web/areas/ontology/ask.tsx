@@ -1330,6 +1330,8 @@ function Outcome({
 }) {
   const { id: o } = useOntology(),
     { grantee, role } = useWorkspace(),
+    // Drafting a version is Ontologies' to change (Settings › Roles).
+    drafts = useAreaAccess("ontologies") === "edit",
     readsPart = useReadsPart();
   switch (view.kind) {
     case "waiting":
@@ -1397,7 +1399,7 @@ function Outcome({
                 )}{" "}
                 {view.result.reason || "What it holds doesn’t say."}
                 {view.result.gap && <> It lacks: {view.result.gap}</>}
-                {!grantee && canManage(role) && (
+                {!grantee && canManage(role) && drafts && (
                   <span className="ak-draft">
                     {missing ? (
                       <GapDraft draft={missing} />

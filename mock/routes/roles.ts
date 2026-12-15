@@ -120,7 +120,8 @@ export const roleRoutes: MockRoute[] = [
         return fail("PERMISSION_DENIED", OWNERS);
       const body = (req.body ??
         {}) as Partial<SetFoundryRolePermissionsRequest>;
-      const levels: Stored["levels"] = {};
+      const levels: Stored["levels"] = {},
+        named = new Set<string>();
       for (const c of body.permissions || []) {
         const role = ROLES.find((r) => r.proto === c.role)?.key,
           area = AREAS.find((a) => a.proto === c.area)?.key,
@@ -130,8 +131,9 @@ export const roleRoutes: MockRoute[] = [
             "INVALID_ARGUMENT",
             `role ${c.role}, area ${c.area} and level ${c.level} must each be one Foundry knows`,
           );
-        if (levels[role]?.[area])
+        if (named.has(`${role} ${area}`))
           return fail("INVALID_ARGUMENT", `${role}s' ${area} is named twice`);
+        named.add(`${role} ${area}`);
         if (!choices(role, area).includes(level))
           return fail(
             "INVALID_ARGUMENT",
@@ -184,7 +186,9 @@ const admits = (level: (a: AreaKey) => Level, use: Use) =>
 
 /**
  * `route` refused, as the backend's checkRole refuses it, to an admin or
- * member whose role's levels don't admit its use.
+ * member whose role's levels don't admit its use. Its workspace is the
+ * path's, else the request's `workspaceId` (a body's, as the plan's
+ * checkout and Slack's install finish carry it, or the query's).
  */
 export function roled(route: MockRoute): MockRoute {
   const use = ROUTE_USES[`${route.method} ${route.path}`];
@@ -192,7 +196,10 @@ export function roled(route: MockRoute): MockRoute {
   return {
     ...route,
     handle: (req: MockRequest) => {
-      const workspaceId = req.params.workspaceId;
+      const workspaceId =
+        req.params.workspaceId ||
+        (typeof req.body?.workspaceId === "string" && req.body.workspaceId) ||
+        req.query.get("workspaceId");
       if (!workspaceId || !stored.has(workspaceId)) return route.handle(req);
       const m = membership(workspaceId, req.principal.user.id);
       if (isReply(m)) return route.handle(req);

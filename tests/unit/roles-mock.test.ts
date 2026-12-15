@@ -78,6 +78,11 @@ describe("mock roles", () => {
         cell("MEMBER", "DASHBOARDS", "HIDDEN"),
       ],
       [cell("UNSPECIFIED", "DASHBOARDS", "VIEW")],
+      // Named twice at its default, as the backend refuses it too.
+      [
+        cell("MEMBER", "DASHBOARDS", "EDIT"),
+        cell("MEMBER", "DASHBOARDS", "EDIT"),
+      ],
     ])
       expect((await call("PUT", R, { permissions })).status).toBe(400);
     const saved = await call("PUT", R, {
@@ -140,5 +145,24 @@ describe("mock roles", () => {
     expect((agents.body.automations || []).every((a: any) => !a.canEdit)).toBe(
       true,
     );
+  });
+
+  it("holds routes whose workspace is the body's, and Settings' flags", async () => {
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
+    const answers = () =>
+      call("GET", `${W}/answer-settings`, undefined, "usr_alan");
+    expect((await answers()).body.settings.canChange).toBe(true);
+    await call("PUT", R, {
+      permissions: [cell("ADMIN", "SETTINGS", "VIEW")],
+    });
+    expect((await answers()).body.settings.canChange).toBe(false);
+    const cancel = await call(
+      "POST",
+      "/v1/foundry/plan:cancel",
+      { workspaceId: "ws_acme" },
+      "usr_alan",
+    );
+    expect(cancel.status).toBe(403);
+    expect(reason(cancel)).toBe("FOUNDRY_ROLE_REFUSED");
   });
 });

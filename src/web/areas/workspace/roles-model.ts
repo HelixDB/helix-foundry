@@ -234,6 +234,38 @@ export function changes(before: Matrix, after: Matrix): string[] {
 export const isDefault = (m: Matrix) => changes(DEFAULTS, m).length === 0;
 
 /**
+ * How a page or a section's panel of `area` shows to `role` at `level`
+ * (AreaScope): as it is at Edit, and at a level that is the role's default
+ * (a member's View: the pages offer members no change already, and keep
+ * their reads, such as Show more and Retry); nothing (a panel) or "no
+ * access" (a page) at Hidden; and at a View below the default, an admin's
+ * Ontologies, Connectors and Usage pages and panels as a member's, and
+ * Settings' pages (not the audit log, whose filters only read, nor its
+ * panel) read-only as a whole. The Analyst's and Founder's own actions,
+ * Dashboards' and Agents' ask their level themselves.
+ *
+ * @example
+ * scopeOf("member", "settings", "view"); // "as-is": a member's default
+ * scopeOf("admin", "settings", "view"); // "read-only"
+ * scopeOf("admin", "connectors", "view"); // "as-member"
+ */
+export function scopeOf(
+  role: WorkspaceRole,
+  area: AreaKey | undefined,
+  level: Level,
+  at: { panel?: boolean; audit?: boolean } = {},
+): "as-is" | "none" | "no-access" | "read-only" | "as-member" {
+  if (!area || level === "edit") return "as-is";
+  if (level === "hidden") return at.panel ? "none" : "no-access";
+  if (role === "owner" || level === DEFAULTS[role][area]) return "as-is";
+  if (area === "settings") return at.audit || at.panel ? "as-is" : "read-only";
+  return role === "admin" &&
+    (area === "ontologies" || area === "connectors" || area === "usage")
+    ? "as-member"
+    : "as-is";
+}
+
+/**
  * The area a page belongs to, or undefined for one that belongs to none
  * (Personal settings, Slack's link pages, sign-in callbacks): its level
  * decides whether the page shows. / and /ask are Founder's in a build with

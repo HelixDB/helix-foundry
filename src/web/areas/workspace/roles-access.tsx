@@ -12,6 +12,7 @@ import {
   areaOfPath,
   levelOf,
   matrixOf,
+  scopeOf,
   type AreaKey,
   type Level,
 } from "./roles-model";
@@ -74,13 +75,13 @@ export function ViewOnly({ area }: { area: AreaKey }) {
 
 /**
  * `children` (a page, or a section's panel) as the user's level in `area`
- * allows: nothing but NoAccess where it is Hidden (a panel shows nothing),
- * and where it is View, an admin's pages and panels in Ontologies,
- * Connectors and Usage read the role as a member's (they offer members no
- * change), and Settings' pages (but the audit log, whose filters only
- * read) are disabled as a whole. Dashboards and Agents read what the API
- * answers each may do; the Analyst's and Founder's composers ask
- * useAreaAccess themselves.
+ * allows (scopeOf): nothing but NoAccess where it is Hidden (a panel shows
+ * nothing), and where it is a View below the role's default, an admin's
+ * pages and panels in Ontologies, Connectors and Usage read the role as a
+ * member's (they offer members no change), and Settings' pages (but the
+ * audit log, whose filters only read) are disabled as a whole. Dashboards
+ * and Agents read what the API answers each may do; the Analyst's and
+ * Founder's actions ask useAreaAccess themselves.
  */
 export function AreaScope({
   area,
@@ -96,22 +97,16 @@ export function AreaScope({
   children: ReactNode;
 }) {
   const ws = useWorkspace(),
-    level = useAreaAccess(area);
-  if (!area || level === "edit") return children;
-  if (level === "hidden") return panel ? null : <NoAccess area={area} />;
-  if (area === "settings")
-    return audit || panel ? (
-      children
-    ) : (
+    scope = scopeOf(ws.role, area, useAreaAccess(area), { panel, audit });
+  if (scope === "as-is") return children;
+  if (scope === "none") return null;
+  if (scope === "no-access") return <NoAccess area={area!} />;
+  if (scope === "read-only")
+    return (
       <fieldset disabled className="plain-fieldset">
         {children}
       </fieldset>
     );
-  if (
-    ws.role !== "admin" ||
-    !["ontologies", "connectors", "usage"].includes(area)
-  )
-    return children;
   return (
     <WorkspaceContext.Provider value={{ ...ws, role: "member" }}>
       {children}

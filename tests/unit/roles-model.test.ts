@@ -12,6 +12,7 @@ import {
   isDefault,
   levelOf,
   matrixOf,
+  scopeOf,
   toRequest,
   type Matrix,
 } from "@/web/areas/workspace/roles-model";
@@ -199,5 +200,38 @@ describe("roles model", () => {
     ]);
     for (const s of paletteSources) expect(PALETTE_AREAS[s.id]).toBeDefined();
     expect(ROLES.map((r) => r.key)).toEqual(["admin", "member"]);
+  });
+
+  it("leaves a role's default as it is, and narrows only below it", () => {
+    // With nothing stored a member's Settings is View: its pages keep their
+    // reads (Show more, Retry), as before Roles.
+    expect(scopeOf("member", "settings", DEFAULTS.member.settings)).toBe(
+      "as-is",
+    );
+    expect(scopeOf("member", "connectors", "view")).toBe("as-is");
+    expect(scopeOf("owner", "settings", "edit")).toBe("as-is");
+    expect(scopeOf("admin", undefined, "hidden")).toBe("as-is");
+    expect(scopeOf("admin", "settings", "view")).toBe("read-only");
+    expect(scopeOf("admin", "settings", "view", { audit: true })).toBe("as-is");
+    expect(scopeOf("admin", "settings", "view", { panel: true })).toBe("as-is");
+    expect(scopeOf("admin", "usage", "view")).toBe("as-member");
+    expect(scopeOf("admin", "dashboards", "view")).toBe("as-is");
+    expect(scopeOf("member", "dashboards", "hidden")).toBe("no-access");
+    expect(scopeOf("member", "dashboards", "hidden", { panel: true })).toBe(
+      "none",
+    );
+  });
+
+  it("scopes a section's panel by its section, not the page open", () => {
+    // Settings' panel on /settings/usage is Settings', so an admin with
+    // Usage at View keeps an admin's Settings pages there.
+    expect(areaOfPath("/settings/usage")).toBe("usage");
+    expect(areaOfSection("settings")).toBe("settings");
+    expect(
+      scopeOf("admin", areaOfSection("settings"), "edit", { panel: true }),
+    ).toBe("as-is");
+    expect(scopeOf("admin", "usage", "view", { panel: true })).toBe(
+      "as-member",
+    );
   });
 });

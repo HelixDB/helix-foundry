@@ -60,7 +60,11 @@ import {
 } from "./sidebar-width";
 import type { SectionId, SectionPanel } from "./types";
 import { AreaScope, useAreaLevels } from "../areas/workspace/roles-access";
-import { areaOfPath } from "../areas/workspace/roles-model";
+import {
+  areaOfPath,
+  areaOfSection,
+  type AreaKey,
+} from "../areas/workspace/roles-model";
 import { WidthHandle } from "./width-handle";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
@@ -141,6 +145,7 @@ function SidebarFallback() {
 // page panel's content left with its page).
 function PanelAside({
   panel,
+  area,
   back,
   motion,
   onNavigate,
@@ -149,6 +154,9 @@ function PanelAside({
   children,
 }: {
   panel: SectionPanel;
+  // The panel's section's area (Settings › Roles), never the open page's:
+  // Settings' panel is Settings' on its Usage page too.
+  area: AreaKey;
   back: { to: string; label: string };
   motion?: "entering" | "leaving";
   onNavigate?: () => void;
@@ -157,8 +165,7 @@ function PanelAside({
   // The width handle, beside the page.
   children?: ReactNode;
 }) {
-  const { pathname } = useLocation(),
-    page = panel.kind === "page",
+  const page = panel.kind === "page",
     leaving = motion === "leaving",
     Own = page ? panel.fallback : panel.component,
     Actions = panel.actions;
@@ -183,7 +190,7 @@ function PanelAside({
         {Actions && (
           <ChromeBoundary name={`${panel.title} actions`} fallback={null}>
             <Suspense fallback={null}>
-              <AreaScope area={areaOfPath(pathname)} panel>
+              <AreaScope area={area} panel>
                 <Actions onNavigate={onNavigate} />
               </AreaScope>
             </Suspense>
@@ -208,7 +215,7 @@ function PanelAside({
                 </div>
               }
             >
-              <AreaScope area={areaOfPath(pathname)} panel>
+              <AreaScope area={area} panel>
                 <Own onNavigate={onNavigate} />
               </AreaScope>
             </Suspense>
@@ -555,6 +562,7 @@ export function Shell({
               <PanelAside
                 key={form.beside ?? leaving}
                 panel={besidePanel}
+                area={areaOfSection((form.beside ?? leaving)!)}
                 back={back}
                 motion={
                   !form.beside
@@ -691,6 +699,7 @@ export function Shell({
                       <PanelAside
                         key={section}
                         panel={panel}
+                        area={areaOfSection(section!)}
                         back={back}
                         onNavigate={closeDrawer}
                         slotRef={setDrawerSlot}
