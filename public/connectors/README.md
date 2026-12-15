@@ -115,7 +115,10 @@ License: https://creativecommons.org/publicdomain/zero/1.0/
 
 Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.
 
-Amazon Seller Central has no logo file: Amazon's marks come under its trademark guidelines, which license them case by case (Simple Icons' `amazon` mark is CC0 as a file but not a trademark licence), so `src/web/kit/SourceLogo.tsx` draws Lucide's ShoppingCart icon for it.
+Amazon smile mark for Amazon Seller Central, from Wikimedia Commons' copy of Amazon's file (author Amazon.com, Inc., marked public domain there as a text logo): black "a" and the orange #f90 smile. `amazon-dark.svg` makes the black "a" white for the dark theme. Only the 2500px width and height were dropped and a title added; the artwork is unmodified.
+Source: https://commons.wikimedia.org/wiki/File:Amazon_icon.svg
+Brand guidelines: https://www.amazon.com/gp/help/customer/display.html?nodeId=201909000
+Used to name the integration (nominative use); the mark belongs to its owner.
 
 Microsoft 365 and SharePoint app icons from Microsoft's Fluent UI product icons, served by Microsoft's own CDN, unmodified: `microsoft365.svg` is `m365_48x1.svg` and `sharepoint.svg` is `sharepoint_48x1.svg`. Both read on either theme, so neither has a dark variant. They name the Microsoft service a connection reads.
 Source: https://res-1.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/m365_48x1.svg and .../sharepoint_48x1.svg
@@ -148,9 +151,8 @@ Source: https://www.convex.dev/resources/logos.zip (Logos/SVG/symbol-color.svg)
 Brand guidelines: https://www.convex.dev/brand
 Used to name the integration (nominative use); the mark belongs to its owner.
 
-Amazon RDS service icon from AWS's official Architecture Icons (release 07312026), the 16px size drawn for small sizes: the white database glyph on its purple #C925D1 tile. The tile is part of the icon, and the icon reads on both themes, so there is no dark variant. Only the px width and height, the unused xlink namespace and the title were changed; the tile and glyph are unmodified. It stands for RDS and Aurora.
-Source: https://aws.amazon.com/architecture/icons/ (Icon-package_07312026.zip, Architecture-Service-Icons_07312026/Arch_Databases/16/Arch_Amazon-RDS_16.svg)
-Terms: AWS Architecture Icons are offered for customers and partners to depict AWS services; see https://aws.amazon.com/architecture/icons/
+Amazon RDS service icon from AWS's official Architecture Icons, the 64px artwork supplied by the user: the white database glyph on the Database category's #C925D1 tile. The tile is part of the icon, and the icon reads on both themes, so there is no dark variant. Only the XML declaration, the px width and height and the unused xlink namespace were removed and the title set to "Amazon RDS"; the tile and glyph are unmodified. It stands for RDS and Aurora.
+Source: https://aws.amazon.com/architecture/icons/ (Arch_Database/64/Arch_Amazon-RDS_64.svg)
 Used to name the integration (nominative use); the mark belongs to its owner.
 
 Amazon Redshift service icon from the AWS Architecture Icons (package 07312026), Arch_Amazon-Redshift_16.svg, the size AWS draws for small use: its white glyph on the Analytics purple #8C4FFF tile, which reads on both themes, so it has no dark variant. Only the px width and height and the unused xlink namespace were removed; the tile and paths are unmodified.

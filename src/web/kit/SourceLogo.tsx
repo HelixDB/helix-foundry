@@ -3,7 +3,6 @@ import {
   Database,
   FileUp,
   Globe2,
-  ShoppingCart,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -43,6 +42,7 @@ const logoFiles: Record<string, string> = {
   atlassian: "atlassian",
   microsoft365: "microsoft365",
   sharepoint_server: "sharepoint",
+  amazon_seller: "amazon",
   shopify: "shopify",
   sap_hana: "sap",
   sevdesk: "sevdesk",
@@ -120,9 +120,6 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
-  // Amazon licenses its marks case by case (public/connectors/README.md):
-  // a cart stands for Seller Central.
-  amazon_seller: ShoppingCart,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -160,6 +157,7 @@ const darkLogos = new Set([
   "atlassian",
   "clickhouse",
   "klaviyo",
+  "amazon",
 ]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>
