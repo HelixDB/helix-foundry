@@ -42,6 +42,7 @@ import {
 import { ontologyById } from "./ontologies";
 import { storedQuestion } from "./questions";
 import { manages, queryReads } from "./workspaces";
+import { roleLevel } from "./roles";
 
 // Dashboards, as the backend serves them (backend/api/dashboards.go, its
 // spec backend/dashboard): tiles of typed queries over ontologies' loads,
@@ -348,13 +349,21 @@ export function endEnrichedShares(workspaceId: string) {
 function caller(req: MockRequest) {
   const m = membership(req.params.workspaceId!, req.principal.user.id);
   if (isReply(m)) return m;
-  return { m, grantee: !!req.grantee, manager: manages(m) };
+  // view: the role's level in Dashboards is View (Settings › Roles): it
+  // changes none, as the backend's dashboardCaller.
+  return {
+    m,
+    grantee: !!req.grantee,
+    manager: manages(m),
+    view: roleLevel(m, "dashboards") !== "edit",
+  };
 }
 type Caller = Exclude<ReturnType<typeof caller>, MockReply>;
 const isCaller = (x: Caller | MockReply): x is Caller => "m" in x;
 
 const mayEdit = (c: Caller, d: Stored) =>
   !c.grantee &&
+  !c.view &&
   (c.manager || (d.createdBy === c.m.userId && d.pinnedAt === null));
 
 function toDashboard(
@@ -386,10 +395,11 @@ function toDashboard(
       status: shareStatus(d, d.share),
     },
     canEdit: mayEdit(c, d),
-    canPin: !c.grantee && c.manager,
-    canPublish: block === "FOUNDRY_DASHBOARD_PUBLISH_BLOCK_UNSPECIFIED",
+    canPin: !c.grantee && !c.view && c.manager,
+    canPublish:
+      !c.view && block === "FOUNDRY_DASHBOARD_PUBLISH_BLOCK_UNSPECIFIED",
     canDelete: mayEdit(c, d) && (!d.share || c.manager),
-    canUnpublish: !c.grantee && c.manager && !!d.share,
+    canUnpublish: !c.grantee && !c.view && c.manager && !!d.share,
     publishBlock: block,
   };
 }
@@ -570,7 +580,7 @@ export const dashboardRoutes: MockRoute[] = [
         );
       return ok({
         dashboards: listed.map((d) => toDashboard(d, c, false)),
-        canCreate: !c.grantee,
+        canCreate: !c.grantee && !c.view,
       } satisfies ListDashboardsResponse);
     },
   },

@@ -39,6 +39,7 @@ import { DASHBOARD_URL, MembersTab } from "./members";
 import type { SettingsTab } from "./paths";
 import { ObservabilityPage } from "./observability";
 import { roleLabel } from "./people";
+import { RolesTab } from "./roles";
 import { SETTINGS_GROUPS } from "./settings-pages";
 import { UsagePage } from "./usage-page";
 
@@ -155,6 +156,8 @@ function SettingsPage({
           <AiTab />
         ) : tab === "members" ? (
           <MembersTab />
+        ) : tab === "roles" ? (
+          <RolesTab />
         ) : tab === "access" ? (
           <AccessTab />
         ) : tab === "security" ? (

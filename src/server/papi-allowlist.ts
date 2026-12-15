@@ -180,6 +180,19 @@ export const papiRoutes = [
     method: "PATCH",
     path: "/v1/workspaces/{workspaceId}/foundry/answer-settings",
   },
+  // Roles (Settings › Roles): what admins and members may do in each area.
+  // Every member reads it (the shell hides what it hides); owners set it.
+  // It changes no one's role: those stay in the Helix dashboard.
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/roles",
+  },
+  {
+    area: "workspace",
+    method: "PUT",
+    path: "/v1/workspaces/{workspaceId}/foundry/roles",
+  },
 
   // Data: connectors (kinds, test, create, read, edit, delete), their syncs
   // and synced tables (carried on the connector).

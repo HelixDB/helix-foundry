@@ -19,6 +19,7 @@ import { eventSourceRoutes } from "./event-sources";
 import { feedbackRoutes } from "./feedback";
 import { reviewCardRoutes } from "./review-cards";
 import { reviewRoutes } from "./reviews";
+import { roled, roleRoutes } from "./roles";
 import { signInRoutes } from "./sign-ins";
 import { partnerAppRoutes } from "./partner-apps";
 import { relayRoutes } from "./relay";
@@ -35,9 +36,9 @@ import { workspaceRoutes } from "./workspaces";
 // Every WFE route the mock serves. An area adds a module next to these
 // (e.g. ./connectors.ts exporting connectorRoutes) and spreads it in here.
 // Each route must also be on the /papi allowlist to be reachable from the app.
-// Foundry's routes run source grants' access check first (./access.ts), and
-// the changes ./audit.ts records are written to the audit log once they
-// succeed.
+// Foundry's routes run source grants' access check first (./access.ts), then
+// Settings › Roles' (./roles.ts), and the changes ./audit.ts records are
+// written to the audit log once they succeed.
 export const routes: MockRoute[] = [
   ...authRoutes,
   ...feedbackRoutes,
@@ -60,6 +61,7 @@ export const routes: MockRoute[] = [
   ...enrichmentRoutes,
   ...aiRoutes,
   ...answerSettingsRoutes,
+  ...roleRoutes,
   ...questionRoutes,
   ...whileOn([...agentRoutes, ...agentHostRoutes]),
   ...dashboardRoutes,
@@ -71,4 +73,4 @@ export const routes: MockRoute[] = [
   ...slackRoutes,
   ...relayRoutes,
   ...partnerAppRoutes,
-].map((route) => audited(guarded(route)));
+].map((route) => audited(guarded(roled(route))));

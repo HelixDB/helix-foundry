@@ -58,6 +58,7 @@ import {
   deleteAgentThread,
 } from "../agent/queries";
 import { readAccess } from "../workspace/access-model";
+import { useAreaAccess } from "../workspace/roles-access";
 import { AskThreads } from "./ask-threads";
 import { askOntologyId, threadsOf } from "./ask-model";
 import {
@@ -139,6 +140,9 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       q.state.data === "off" ? false : threadsPollMs(q.state.data?.threads),
   });
   const earlier = useEarlierQuestions(o);
+  // Founder at View (Settings › Roles): the threads only read, so nothing
+  // starts, moves, renames or deletes one.
+  const edit = useAreaAccess("founder") === "edit";
   const [menu, setMenu] = useState<(Row & { at: ContextMenuAt }) | null>(null);
   const [deleting, setDeleting] = useState<Row | null>(null);
   const [naming, setNaming] = useState<Naming | null>(null);
@@ -298,6 +302,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
       open={t.id === open}
       side={t.id === side}
       onNavigate={onNavigate}
+      edit={edit}
       onMenu={(at) => setMenu({ id: t.id, title: t.title, at })}
       onDrag={(e) => {
         if (!e) return void (setDragging(null), setOver(null));
@@ -316,27 +321,29 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
     <div className="ak-panel">
       <div className="ak-threads-head">
         <h2>Threads</h2>
-        <DropdownMenu
-          label="New…"
-          align="end"
-          triggerClassName="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
-          trigger={
-            <span className="ak-threads-new" title="New thread or group">
-              <Plus size={15} aria-hidden />
-            </span>
-          }
-        >
-          <MenuItem
-            icon={SquarePen}
-            to={link({ new: true })}
-            onSelect={onNavigate}
+        {edit && (
+          <DropdownMenu
+            label="New…"
+            align="end"
+            triggerClassName="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+            trigger={
+              <span className="ak-threads-new" title="New thread or group">
+                <Plus size={15} aria-hidden />
+              </span>
+            }
           >
-            New thread
-          </MenuItem>
-          <MenuItem icon={FolderPlus} onSelect={() => newGroup()}>
-            New group
-          </MenuItem>
-        </DropdownMenu>
+            <MenuItem
+              icon={SquarePen}
+              to={link({ new: true })}
+              onSelect={onNavigate}
+            >
+              New thread
+            </MenuItem>
+            <MenuItem icon={FolderPlus} onSelect={() => newGroup()}>
+              New group
+            </MenuItem>
+          </DropdownMenu>
+        )}
       </div>
       <nav className="ak-threads" aria-label="Threads">
         {threads.isPending ? (
@@ -393,6 +400,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
                     count={ts.length}
                     open={!closed.has(g.id)}
                     renaming={naming?.kind === "rename" && naming.id === g.id}
+                    edit={edit}
                     onToggle={() => toggle(g.id)}
                     onRename={() => setNaming({ kind: "rename", id: g.id })}
                     onRenamed={(v) =>
@@ -493,7 +501,7 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
           <MenuItem icon={LinkIcon} onSelect={() => copy(menu.id)}>
             Copy link
           </MenuItem>
-          {menuThread && menuPlace && (
+          {edit && menuThread && menuPlace && (
             <>
               <MenuSeparator />
               {menuPlace.kind === "pinned" ? (
@@ -564,14 +572,18 @@ export function FounderThreads({ onNavigate }: { onNavigate?: () => void }) {
               </MenuItem>
             </>
           )}
-          <MenuSeparator />
-          <MenuItem
-            icon={Trash2}
-            danger
-            onSelect={() => setDeleting({ id: menu.id, title: menu.title })}
-          >
-            Delete
-          </MenuItem>
+          {edit && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                icon={Trash2}
+                danger
+                onSelect={() => setDeleting({ id: menu.id, title: menu.title })}
+              >
+                Delete
+              </MenuItem>
+            </>
+          )}
         </ContextMenu>
       )}
       {deleting && (
@@ -595,6 +607,7 @@ function ThreadRow({
   now,
   open,
   side,
+  edit,
   onNavigate,
   onMenu,
   onDrag,
@@ -604,6 +617,8 @@ function ThreadRow({
   now: number;
   open: boolean;
   side: boolean;
+  // Founder at Edit: the row drags to move it.
+  edit: boolean;
   onNavigate?: () => void;
   onMenu: (at: ContextMenuAt) => void;
   // A drag starting (its event), or ending (null).
@@ -622,7 +637,7 @@ function ThreadRow({
         )}
         aria-current={open ? "page" : undefined}
         title={t.title}
-        draggable
+        draggable={edit}
         onDragStart={onDrag}
         onDragEnd={() => onDrag(null)}
         {...contextMenuTrigger(onMenu)}
@@ -653,6 +668,7 @@ function GroupHead({
   count,
   open,
   renaming,
+  edit,
   onToggle,
   onRename,
   onRenamed,
@@ -666,6 +682,8 @@ function GroupHead({
   onRename: () => void;
   onRenamed: (name: string | null) => void;
   onDelete: () => void;
+  // Founder at Edit: the group has its menu.
+  edit: boolean;
 }) {
   const [menu, setMenu] = useState<ContextMenuAt | null>(null);
   // Enter or Escape in the name gives the focus back to the row; leaving
@@ -707,21 +725,23 @@ function GroupHead({
         aria-expanded={open}
         title={g.name}
         onClick={onToggle}
-        {...contextMenuTrigger(setMenu)}
+        {...(edit ? contextMenuTrigger(setMenu) : {})}
       >
         <ChevronRight size={14} aria-hidden className="ak-chevron" />
         <span className="ak-folder-name">{g.name}</span>
         <span className="ak-folder-count">{count}</span>
       </button>
-      <DropdownMenu
-        label={`More actions for ${g.name}`}
-        align="end"
-        className="ak-folder-more"
-        triggerClassName="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
-        trigger={<MoreHorizontal size={14} aria-hidden />}
-      >
-        {items}
-      </DropdownMenu>
+      {edit && (
+        <DropdownMenu
+          label={`More actions for ${g.name}`}
+          align="end"
+          className="ak-folder-more"
+          triggerClassName="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+          trigger={<MoreHorizontal size={14} aria-hidden />}
+        >
+          {items}
+        </DropdownMenu>
+      )}
       {menu && (
         <ContextMenu
           label={`Group: ${g.name}`}

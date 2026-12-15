@@ -8,6 +8,7 @@ import {
   MessagesSquare,
   Palette,
   Ruler,
+  UserCog,
   ShieldCheck,
   Sparkles,
   Users,
@@ -25,7 +26,8 @@ import type { SettingsTab } from "./paths";
 // AI models and Observability are every build's; a team build adds
 // Members; hosted adds Access and Connected apps (where the build offers
 // them) and Billing & usage (Plan, Usage, Limits). Access and Connected
-// apps and Security (the audit log) are owners' and admins' (`manage`);
+// apps, Roles (a team or hosted build's) and Security (the audit log)
+// are owners' and admins' (`manage`);
 // every other page is every role's. General holds the public dashboard
 // links switch (where the build has public links) and, hosted, People
 // enrichment. A grantee (a member restricted to what source
@@ -101,6 +103,15 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
               label: "Members",
               icon: Users,
               terms: "people team invite",
+            },
+            // What admins and members may do in each area: owners set it,
+            // admins read it.
+            {
+              tab: "roles" as const,
+              label: "Roles",
+              icon: UserCog,
+              terms: "permissions hidden view edit areas admin member",
+              manage: true as const,
             },
           ]),
       ...(HOSTED

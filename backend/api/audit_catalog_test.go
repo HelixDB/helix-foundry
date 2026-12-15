@@ -69,7 +69,7 @@ func TestEveryMethodIsCatalogued(t *testing.T) {
 			t.Errorf("the audit catalog names %s, which no service serves", method)
 		}
 	}
-	if len(served) != 223 || len(entries()) != 116 {
+	if len(served) != 225 || len(entries()) != 117 {
 		t.Errorf("%d methods, %d recorded: update the counts with the catalog", len(served), len(entries()))
 	}
 }

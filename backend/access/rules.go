@@ -83,6 +83,10 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_CreateFoundryTeam_FullMethodName:          Deny,
 	foundryv1.FoundryService_UpdateFoundryTeam_FullMethodName:          Deny,
 	foundryv1.FoundryService_DeleteFoundryTeam_FullMethodName:          Deny,
+	// Role permissions: owners set them; a grantee, a restricted member,
+	// reads its workspace's, so its pages hide what its role's levels hide.
+	foundryv1.FoundryService_GetFoundryRolePermissions_FullMethodName: Workspace,
+	foundryv1.FoundryService_SetFoundryRolePermissions_FullMethodName: Deny,
 
 	// Ontologies, versions, generations and loads.
 	foundryv1.FoundryService_ListFoundryOntologies_FullMethodName:     Workspace,

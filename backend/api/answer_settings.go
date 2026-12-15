@@ -50,7 +50,7 @@ func (s *Service) GetFoundryAnswerSettings(ctx context.Context, req *foundryv1.G
 	if err != nil && !errors.Is(err, errAnswerSettingsManagers) {
 		return nil, err
 	}
-	return s.answerSettingsResponse(ctx, ws, err == nil)
+	return s.answerSettingsResponse(ctx, ws, err == nil && areaEditable(ctx, access.AreaSettings))
 }
 
 // UpdateFoundryAnswerSettings writes the whole of the workspace's answer

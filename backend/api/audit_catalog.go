@@ -342,6 +342,8 @@ var auditRecorded = map[string]auditEntry{
 		changed: []string{"name", "member_user_ids"}},
 	foundryv1.FoundryService_DeleteFoundryTeam_FullMethodName: {action: audit.ActionTeamDeleted, durability: inTx,
 		resource: audit.ResourceTypeTeam, id: rq("team_id"), name: readBefore},
+	foundryv1.FoundryService_SetFoundryRolePermissions_FullMethodName: {action: audit.ActionRolePermissionsSet, durability: afterSuccess,
+		resource: audit.ResourceTypeWorkspace, id: theWorkspace, count: rq("permissions")},
 
 	// Slack and its relay.
 	foundryv1.FoundryService_StartFoundrySlackInstall_FullMethodName: {action: audit.ActionSlackInstallStarted, durability: afterSuccess,
@@ -480,6 +482,7 @@ var auditSkipped = map[auditSkipReason][]string{
 		foundryv1.FoundryService_ListFoundryOllamaModels_FullMethodName,
 		foundryv1.FoundryService_ListFoundryAccess_FullMethodName,
 		foundryv1.FoundryService_GetMyFoundryAccess_FullMethodName,
+		foundryv1.FoundryService_GetFoundryRolePermissions_FullMethodName,
 		foundryv1.FoundryService_ListFoundrySourceAudiences_FullMethodName,
 		foundryv1.FoundryService_GetFoundrySlack_FullMethodName,
 		foundryv1.FoundryService_ListFoundrySlackLinks_FullMethodName,

@@ -21,6 +21,10 @@ import {
   type ShellWorkspace,
 } from "../ui";
 import { AccountMenu } from "../areas/workspace/account-menu";
+import { useAreaLevels } from "../areas/workspace/roles-access";
+import { areaOfPath, areaOfSection } from "../areas/workspace/roles-model";
+import { settingsGroups } from "../areas/workspace/settings-pages";
+import { paths } from "../paths";
 import { useWatchedJobs } from "../areas/ontology/use-watched-jobs";
 import { FeedbackButton } from "./feedback";
 import {
@@ -32,6 +36,7 @@ import {
   onboardingNav,
   primaryNav,
   secondaryNav,
+  sectionSidebars,
   sidebarBlocks,
   type NavItem,
 } from "./nav";
@@ -53,7 +58,7 @@ import {
   storedSectionOffset,
 } from "./section-offset";
 import { ariaAssistantShortcut, assistantShortcut } from "./shortcut";
-import type { SidebarSection } from "./types";
+import type { SectionId, SidebarSection } from "./types";
 
 // The generations and loads this browser started, followed from any page
 // (the Ontology area's), above Feedback: its code loads once there is one.
@@ -423,11 +428,33 @@ export function Sidebar({
   onSwitch: (id: string) => void;
 }) {
   const shell = useShell(),
-    { onboarding, grantee } = useWorkspace(),
+    { onboarding, grantee, role } = useWorkspace(),
     { pathname, search } = useLocation(),
+    // What the user's role has Hidden (Settings › Roles) has no link; where
+    // that is Settings' own pages, Settings opens Usage's pages where they
+    // show, else Appearance.
+    levels = useAreaLevels(),
+    shows = (id: SectionId) => levels(areaOfSection(id)) !== "hidden",
+    settingsTo = shows("settings")
+      ? paths.settings()
+      : settingsGroups(role, grantee)
+          .flatMap((g) => g.pages)
+          .map((p) => paths.settings(p.tab))
+          .find(
+            (to) => areaOfPath(to) && levels(areaOfPath(to)) !== "hidden",
+          ) || paths.settings("appearance"),
     shown = navSection(activeSection(pathname)),
     chat = newChat(pathname, search),
-    blocks = onboarding || rail ? [] : sidebarBlocks(pathname),
+    // Ask's threads only where the role has Ask, a section's own only
+    // where it has the section.
+    blocks =
+      onboarding || rail
+        ? []
+        : sidebarBlocks(pathname).filter((b) =>
+            b === sectionSidebars.ask
+              ? shows("ask")
+              : levels(areaOfPath(pathname)) !== "hidden",
+          ),
     hovers = useMedia("(hover: hover) and (pointer: fine)"),
     [previewsOn] = usePreviewsSetting(),
     previews = usePagePreviews(previewsOn && hovers && !onClose && !onboarding);
@@ -461,7 +488,7 @@ export function Sidebar({
         {!rail && close}
       </div>
       {rail && close}
-      {!onboarding && (
+      {!onboarding && shows("ask") && (
         <Link
           to={chat.to}
           className={cx("hf-nav-link hf-new-chat", chat.current && "is-active")}
@@ -478,7 +505,11 @@ export function Sidebar({
         className={cx("hf-nav", blocks.length > 0 && "has-section")}
       >
         <NavLinks
-          items={onboarding ? onboardingNav : grantee ? granteeNav : primaryNav}
+          items={
+            onboarding
+              ? onboardingNav
+              : (grantee ? granteeNav : primaryNav).filter((n) => shows(n.id))
+          }
           label="Workspace"
           rail={rail}
           onNavigate={onClose}
@@ -530,7 +561,7 @@ export function Sidebar({
           secondaryNav.map((n) => (
             <NavLink
               key={n.id}
-              n={n}
+              n={{ ...n, to: settingsTo }}
               active={shown === n.id}
               current={shown === n.id}
               rail={rail}

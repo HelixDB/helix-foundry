@@ -256,6 +256,7 @@ test("shows nothing of Helix's", async ({ page }) => {
     "Threads",
     "General",
     "Members",
+    "Roles",
     "Security",
     "AI models",
     "Observability",

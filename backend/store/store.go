@@ -379,6 +379,10 @@ type ReadStore interface {
 	// How the workspace's answers read (foundry_answer_settings.go)
 	GetFoundryAnswerSettings(ctx context.Context, workspaceID string) (model.FoundryAnswerSettings, error)
 
+	// What the workspace's admins and members may do in each area: every
+	// call of theirs reads it (foundry_role_permissions.go)
+	GetFoundryRolePermissions(ctx context.Context, workspaceID string) (model.FoundryRolePermissions, error)
+
 	// Automations and their runs (foundry_automations.go)
 	GetFoundryAutomation(ctx context.Context, workspaceID, id string) (*model.FoundryAutomation, error)
 	GetFoundryAutomationByClientToken(ctx context.Context, workspaceID, ownerUserID, clientToken string) (*model.FoundryAutomation, error)
@@ -818,6 +822,10 @@ type Store interface {
 	// How the workspace's answers read: an owner's or admin's change
 	// (foundry_answer_settings.go)
 	SetFoundryAnswerSettings(ctx context.Context, settings model.FoundryAnswerSettings) error
+
+	// What the workspace's admins and members may do in each area: an
+	// owner's change (foundry_role_permissions.go)
+	SetFoundryRolePermissions(ctx context.Context, workspaceID string, levels access.RolePermissions, byUserID string) error
 
 	// Automations: people's edits, approvals and runs by hand, and the
 	// foundry-automation-worker's fires and runs (foundry_automations.go)

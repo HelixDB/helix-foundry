@@ -1710,6 +1710,14 @@ const RECORDED: Record<
       ...(req.body?.models ? ["models"] : []),
     ],
   }),
+  [`PUT ${W}/roles`]: (req) => () => ({
+    action: "role_permissions_set",
+    resourceType: "workspace",
+    resourceId: req.params.workspaceId!,
+    count: Array.isArray(req.body?.permissions)
+      ? req.body.permissions.length
+      : 0,
+  }),
 };
 
 /**

@@ -227,6 +227,8 @@ describe("mock source grants", () => {
       `GET ${F}/review-summary`,
       // How the workspace's answers read, which its answers follow.
       `GET ${F}/answer-settings`,
+      // What its role may do, which the shell reads to show it.
+      `GET ${F}/roles`,
       // Slack: the install, and its own link.
       `GET ${F}/slack`,
       `POST ${F}/slack/links:preview`,

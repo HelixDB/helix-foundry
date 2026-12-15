@@ -752,8 +752,8 @@ export type FoundryAuditResourceType =
  * v1FoundryAuditAction: what a change did, one value per action in
  * contract/audit-actions.json, in its order; never renumbered or renamed.
  * UNSPECIFIED is an action this release doesn't know (a newer backend's):
- * its event is still listed. The last ten are system actions, a worker's
- * (actor kind SYSTEM); the rest are made through the API.
+ * its event is still listed. The ten before ROLE_PERMISSIONS_SET are system
+ * actions, a worker's (actor kind SYSTEM); the rest are made through the API.
  */
 export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
@@ -875,7 +875,8 @@ export type FoundryAuditAction =
   | "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED"
   | "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT"
   | "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED"
-  | "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED";
+  | "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+  | "FOUNDRY_AUDIT_ACTION_ROLE_PERMISSIONS_SET";
 
 /**
  * A system actor's id: its worker's key (foundry.proto's FoundryAuditWorker,
@@ -982,6 +983,57 @@ export type ListFoundryAuditEventsResponse = {
   nextPageToken?: string;
   scannedTo?: string;
   historyStartsAt?: string;
+};
+
+// ---------------------------------------------------------------- Workspace: roles
+
+// What a workspace's admins and members may do in each area (Settings ›
+// Roles; GET and PUT /v1/workspaces/{workspaceId}/foundry/roles). Owners
+// may do everything, and are no row. A level is never above its role's
+// default, which is what the role could do before Roles.
+export type FoundryRole =
+  | "FOUNDRY_ROLE_UNSPECIFIED"
+  | "FOUNDRY_ROLE_ADMIN"
+  | "FOUNDRY_ROLE_MEMBER";
+export type FoundryArea =
+  | "FOUNDRY_AREA_UNSPECIFIED"
+  | "FOUNDRY_AREA_ANALYST"
+  | "FOUNDRY_AREA_FOUNDER"
+  | "FOUNDRY_AREA_DASHBOARDS"
+  | "FOUNDRY_AREA_AGENTS"
+  | "FOUNDRY_AREA_ONTOLOGIES"
+  | "FOUNDRY_AREA_CONNECTORS"
+  | "FOUNDRY_AREA_USAGE"
+  | "FOUNDRY_AREA_SETTINGS";
+export type FoundryAreaLevel =
+  | "FOUNDRY_AREA_LEVEL_UNSPECIFIED"
+  | "FOUNDRY_AREA_LEVEL_HIDDEN"
+  | "FOUNDRY_AREA_LEVEL_VIEW"
+  | "FOUNDRY_AREA_LEVEL_EDIT";
+/** One cell: a role's level in an area, and its default (its ceiling). */
+export type FoundryRolePermission = {
+  role?: FoundryRole;
+  area?: FoundryArea;
+  level?: FoundryAreaLevel;
+  defaultLevel?: FoundryAreaLevel;
+};
+/** Every cell (admins' first), and whether the caller (an owner) may change them. */
+export type FoundryRolePermissions = {
+  permissions?: FoundryRolePermission[];
+  canChange?: boolean;
+  updatedByUserId?: string;
+  updatedAt?: string | null;
+};
+export type FoundryRolePermissionsResponse = {
+  permissions?: FoundryRolePermissions;
+};
+/** PUT's body: the cells to set; any left out are their defaults. */
+export type SetFoundryRolePermissionsRequest = {
+  permissions: {
+    role: FoundryRole;
+    area: FoundryArea;
+    level: FoundryAreaLevel;
+  }[];
 };
 
 // ---------------------------------------------------------------- Feedback

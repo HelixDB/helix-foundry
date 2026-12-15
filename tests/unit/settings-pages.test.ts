@@ -45,6 +45,7 @@ describe("Settings' groups", () => {
         [
           "General",
           "Members",
+          "Roles",
           "Access",
           "Security",
           "Connected apps",
@@ -117,7 +118,7 @@ describe("Settings' groups", () => {
     ]);
   });
 
-  it("gives a local build no Members, Access, plan, usage or limits", async () => {
+  it("gives a local build no Members, Roles, Access, plan, usage or limits", async () => {
     const m = await load({
       NEXT_PUBLIC_FOUNDRY_MODE: "local",
       NEXT_PUBLIC_FOUNDRY_ASSISTANT: "1",
@@ -170,6 +171,7 @@ describe("the palette's Settings", () => {
       ["Threads", "Settings › Personal", "/settings/threads"],
       ["General", "Settings › Workspace", "/settings"],
       ["Members", "Settings › Workspace", "/settings/members"],
+      ["Roles", "Settings › Workspace", "/settings/roles"],
       ["Security", "Settings › Workspace", "/settings/security"],
       ["AI models", "Settings › Workspace", "/settings/ai"],
       ["Observability", "Settings › Workspace", "/settings/observability"],

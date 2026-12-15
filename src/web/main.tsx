@@ -47,6 +47,8 @@ import {
 import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
 import { WorkspacePicker } from "./areas/workspace/picker";
 import { myAccessQuery } from "./areas/workspace/access-api";
+import { rolesQuery } from "./areas/workspace/roles-api";
+import { PageScope } from "./areas/workspace/roles-access";
 import { ontologyQueries } from "./areas/ontology/queries";
 import { captureCallback, tabStorage } from "./areas/data/sign-ins";
 import {
@@ -144,7 +146,10 @@ function WorkspaceApp({
 }) {
   const location = useLocation();
   const list = useQuery(ontologyQueries.list(current.id)),
-    access = useQuery({ ...myAccessQuery(current.id), enabled: !LOCAL });
+    access = useQuery({ ...myAccessQuery(current.id), enabled: !LOCAL }),
+    // What each role may do (Settings › Roles), before the shell shows a
+    // section the role has hidden; if it can't be read, the defaults.
+    roles = useQuery({ ...rolesQuery(current.id), enabled: !LOCAL });
   const grantee = !LOCAL && !!access.data?.grantee,
     // A grantee reads use cases only with its Usage permission.
     workflows = !grantee || !!access.data?.workflows,
@@ -158,7 +163,7 @@ function WorkspaceApp({
   useEffect(() => {
     if (onboarding) trackEvent("onboarding_shown");
   }, [onboarding, current.id]);
-  if (list.isPending || (!LOCAL && access.isPending))
+  if (list.isPending || (!LOCAL && (access.isPending || roles.isPending)))
     return (
       <div className="hf-center">
         <Loading />
@@ -196,11 +201,14 @@ function WorkspaceApp({
           <Suspense fallback={<RouteFallback />}>
             {/* Keyed by workspace: switching starts every page afresh. */}
             <div key={current.id} className="hf-route">
-              <WorkspaceRoutes
-                onboarding={onboarding}
-                grantee={grantee}
-                workflows={workflows}
-              />
+              {/* What the role has Hidden or at View (Settings › Roles). */}
+              <PageScope>
+                <WorkspaceRoutes
+                  onboarding={onboarding}
+                  grantee={grantee}
+                  workflows={workflows}
+                />
+              </PageScope>
             </div>
           </Suspense>
         </RouteErrorBoundary>
