@@ -1,15 +1,21 @@
 import type {
   CreateWorkspaceRequest,
   InviteWorkspaceMemberRequest,
+  ListWorkspaceInvitationsResponse,
   ListWorkspaceMembersResponse,
   ListWorkspacesResponse,
   ProjectAccess,
+  ResendWorkspaceInvitationResponse,
+  UpdateMemberRoleRequest,
+  UpdateMemberRoleResponse,
   Workspace,
+  WorkspaceInvitation,
   WorkspaceMember,
   WorkspaceRole,
 } from "../../src/shared/wfe";
-import { fail, id, now, ok, type MockRoute } from "../http";
+import { fail, id, now, ok, type MockReply, type MockRoute } from "../http";
 import {
+  LOCAL_TOKEN,
   TEAM_MODE,
   config,
   db,
@@ -19,25 +25,49 @@ import {
   onReset,
   type Membership,
 } from "../state";
-import { teamInvite } from "./team";
+import { directoryOfMember } from "./access";
+import {
+  teamInvitations,
+  teamInvite,
+  teamRemove,
+  teamRevoke,
+  teamUpdateRole,
+} from "./team";
 
 // The caller's workspaces, their members and invitations, as the WFE serves
 // them, with the Helix backend's slug and invitation rules.
 
-// Pending invitations, newest last. The WFE keeps them in WorkOS.
-export const invitations: {
+/**
+ * An invitation, as WorkOS keeps it for the WFE: pending until accepted or
+ * revoked, and expired once past `expiresAt` (hosted, 7 days after it was
+ * sent; a team install's never expire). A team install deletes the ones it
+ * revokes and the ones taken at a first sign-in.
+ */
+export type MockInvitation = {
   id: string;
   workspaceId: string;
   email: string;
   role: WorkspaceRole;
   invitedBy: string;
-}[] = [];
+  createdAt: string;
+  updatedAt?: string;
+  expiresAt?: string;
+  state: "pending" | "accepted" | "revoked";
+};
+// Every invitation, newest last.
+export const invitations: MockInvitation[] = [];
+/** "pending", "accepted", "revoked" or "expired": WorkOS's state now. */
+const stateOf = (i: MockInvitation) =>
+  i.state === "pending" && i.expiresAt && Date.parse(i.expiresAt) <= Date.now()
+    ? "expired"
+    : i.state;
+const INVITATION_TTL_MS = 7 * 86_400_000;
 
 // Alan is a plain member of Acme: he can read it but not manage it, and
 // queries its databases. `POST /__mock/config {"alanRole":
 // "WORKSPACE_ROLE_ADMIN"}` makes him an admin until the next reset, for what
-// admins (not owners) see: role changes stay in the dashboard, so the mock
-// has no route for one. `{"memberQueryRead": false}` takes his query access
+// admins (not owners) see; a role change through the API replaces it.
+// `{"memberQueryRead": false}` takes his query access
 // away: the WFE then sends his Ask and graph reads as a grantee
 // (./access.ts), and refuses his query-read.
 //
@@ -132,15 +162,31 @@ export const rawAccess = (m: Membership) => {
   return reaches(a.write) || reaches(a.queryRead) || reaches(a.queryWrite);
 };
 
-const ROLES = new Set<WorkspaceRole>([
+export const ROLES = new Set<WorkspaceRole>([
   "WORKSPACE_ROLE_OWNER",
   "WORKSPACE_ROLE_ADMIN",
   "WORKSPACE_ROLE_MEMBER",
 ]);
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const OWNER: WorkspaceRole = "WORKSPACE_ROLE_OWNER";
 
-function member(m: Membership): WorkspaceMember {
-  const user = db.users.get(m.userId)!;
+/** Changes a membership's role (a seeded one's may be a getter: replaced). */
+export function setRole(m: Membership, role: WorkspaceRole) {
+  const i = db.memberships.indexOf(m);
+  db.memberships[i] = {
+    id: m.id,
+    workspaceId: m.workspaceId,
+    userId: m.userId,
+    role,
+    createdAt: m.createdAt,
+  };
+  return db.memberships[i]!;
+}
+
+/** A member as the WFE (or a team install's directory) answers one. */
+export function member(m: Membership): WorkspaceMember {
+  const user = db.users.get(m.userId)!,
+    directory = TEAM_MODE ? undefined : directoryOfMember(m);
   return {
     // A team install names a member by their user id.
     id: TEAM_MODE ? m.userId : m.id,
@@ -154,6 +200,10 @@ function member(m: Membership): WorkspaceMember {
     },
     timestamps: { createdAt: m.createdAt, updatedAt: m.createdAt },
     projectAccess: projectAccess(m),
+    ...(directory && {
+      directoryProvider: directory.provider,
+      directoryRole: directory.roles && m.role !== OWNER,
+    }),
   };
 }
 
@@ -332,21 +382,267 @@ export const workspaceRoutes: MockRoute[] = [
         );
       if (
         invitations.some(
-          (i) => i.workspaceId === workspaceId && i.email === email,
+          (i) =>
+            i.workspaceId === workspaceId &&
+            i.email === email &&
+            stateOf(i) === "pending",
         )
       )
         return fail(
           "ALREADY_EXISTS",
           `a pending invitation already exists for ${email}`,
         );
+      const at = now();
       invitations.push({
         id: id("inv"),
         workspaceId,
         email,
         role: req.role,
         invitedBy: user.id,
+        createdAt: at,
+        expiresAt: new Date(Date.parse(at) + INVITATION_TTL_MS).toISOString(),
+        state: "pending",
       });
       return ok({});
     },
   },
+  ...memberRoutes(),
 ];
+
+// ---------------------------------------------------------------- people
+
+// Role changes, removal and pending invitations. Hosted, with the WFE's
+// rules (helix-hyperscale backend/server/service/wfe/members.go and backend
+// members.go): workspace.members.manage (owners and admins) for each, and
+// workspace.ownership.manage (owners) to give or take the owner role,
+// remove an owner, or resend or revoke an invitation that gives owner. The
+// last owner stays. A member Acme's directory manages (./access.ts) is
+// removed there, and keeps the role its groups give with
+// `{"directoryRoles": true}`. People may change or remove themselves. In a
+// team install (./team.ts), the install's rules; a local build has none.
+
+/** The WFE's authz gate refusing someone without the permission. */
+const needs = (permission: string) =>
+  fail("PERMISSION_DENIED", `permission ${permission} required`);
+const ownership = () =>
+  fail(
+    "PERMISSION_DENIED",
+    "workspace ownership management permission required",
+  );
+const notTeam = () => fail("FAILED_PRECONDITION", "local mode has one owner");
+const LOCAL_MODE = !!LOCAL_TOKEN && !TEAM_MODE;
+
+/** WorkOS's invitation as the WFE answers it. */
+const invitationOf = (i: MockInvitation): WorkspaceInvitation => ({
+  id: i.id,
+  workspaceId: i.workspaceId,
+  email: i.email,
+  role: i.role,
+  expiresAt: i.expiresAt,
+  timestamps: { createdAt: i.createdAt, updatedAt: i.updatedAt || i.createdAt },
+});
+
+/**
+ * The caller (a manager, hosted) and the invitation the path names in their
+ * workspace, or the WFE's refusal: invitations of other workspaces are
+ * NOT_FOUND, as unknown ones.
+ */
+function invitationFor(
+  params: Record<string, string>,
+  userId: string,
+): { caller: Membership; invitation: MockInvitation } | MockReply {
+  const caller = membership(params.workspaceId!, userId);
+  if (isReply(caller)) return caller;
+  if (!manages(caller)) return needs("workspace.members.manage");
+  const invitation = invitations.find(
+    (i) => i.id === params.invitationId && i.workspaceId === caller.workspaceId,
+  );
+  return invitation
+    ? { caller, invitation }
+    : fail("NOT_FOUND", "invitation not found");
+}
+
+function memberRoutes(): MockRoute[] {
+  return [
+    {
+      method: "PATCH",
+      path: "/v1/workspaces/{workspaceId}/members/{userId}",
+      handle: ({ params, body, principal: { user } }) => {
+        if (LOCAL_MODE) return notTeam();
+        const caller = membership(params.workspaceId!, user.id);
+        if (isReply(caller)) return caller;
+        const req = (body || {}) as Partial<UpdateMemberRoleRequest>;
+        if (TEAM_MODE) return teamUpdateRole(caller, params.userId!, req);
+        if (!manages(caller)) return needs("workspace.members.manage");
+        if (!req.role || req.role === "WORKSPACE_ROLE_UNSPECIFIED")
+          return fail("INVALID_ARGUMENT", "role is required");
+        if (!ROLES.has(req.role))
+          return fail("INVALID_ARGUMENT", "valid role is required");
+        const target = db.users.get(params.userId!);
+        if (!target) return fail("NOT_FOUND", "user not found");
+        if (req.role !== "WORKSPACE_ROLE_MEMBER" && req.projectAccess)
+          return fail(
+            "INVALID_ARGUMENT",
+            "owner and admin project access is derived and cannot be customized",
+          );
+        const existing = db.memberships.find(
+          (x) => x.workspaceId === caller.workspaceId && x.userId === target.id,
+        );
+        const directory = existing && directoryOfMember(existing);
+        if (
+          existing &&
+          existing.role !== req.role &&
+          existing.role !== OWNER &&
+          directory?.roles
+        )
+          return fail(
+            "FAILED_PRECONDITION",
+            `${displayName(target)}'s role comes from ${
+              directory.provider === "your directory"
+                ? "your directory's groups"
+                : `your ${directory.provider} groups`
+            }; change it there`,
+          );
+        const changesOwnership = existing
+          ? existing.role !== req.role &&
+            (existing.role === OWNER || req.role === OWNER)
+          : req.role === OWNER;
+        if (changesOwnership && caller.role !== OWNER) return ownership();
+        if (existing?.role === OWNER && req.role !== OWNER && owners(caller) <= 1)
+          return fail(
+            "FAILED_PRECONDITION",
+            "cannot demote the last workspace owner",
+          );
+        // An upsert, as the backend's: a user not in the workspace joins it.
+        const joined: Membership = {
+          id: id("mem"),
+          workspaceId: caller.workspaceId,
+          userId: target.id,
+          role: req.role,
+          createdAt: now(),
+        };
+        if (!existing) db.memberships.push(joined);
+        return ok({
+          member: member(existing ? setRole(existing, req.role) : joined),
+        } satisfies UpdateMemberRoleResponse);
+      },
+    },
+    {
+      method: "DELETE",
+      path: "/v1/workspaces/{workspaceId}/members/{userId}",
+      handle: ({ params, principal: { user } }) => {
+        if (LOCAL_MODE) return notTeam();
+        const caller = membership(params.workspaceId!, user.id);
+        if (isReply(caller)) return caller;
+        if (TEAM_MODE) return teamRemove(caller, params.userId!);
+        if (!manages(caller)) return needs("workspace.members.manage");
+        const target = db.memberships.find(
+          (x) =>
+            x.workspaceId === caller.workspaceId && x.userId === params.userId,
+        );
+        if (!target) return fail("NOT_FOUND", "membership not found");
+        const directory = directoryOfMember(target);
+        if (directory) {
+          const u = db.users.get(target.userId);
+          return fail(
+            "FAILED_PRECONDITION",
+            `${u ? displayName(u) : "This member"} is managed by ${directory.provider}; unassign them from Helix there`,
+          );
+        }
+        if (target.role === OWNER) {
+          if (caller.role !== OWNER) return ownership();
+          if (owners(caller) <= 1)
+            return fail(
+              "FAILED_PRECONDITION",
+              "cannot remove the last workspace owner",
+            );
+        }
+        db.memberships.splice(db.memberships.indexOf(target), 1);
+        return ok({});
+      },
+    },
+    {
+      method: "GET",
+      path: "/v1/workspaces/{workspaceId}/invitations",
+      handle: ({ params, query, principal: { user } }) => {
+        if (LOCAL_MODE) return notTeam();
+        const caller = membership(params.workspaceId!, user.id);
+        if (isReply(caller)) return caller;
+        if (TEAM_MODE) return teamInvitations(caller);
+        if (!manages(caller)) return needs("workspace.members.manage");
+        // One WorkOS page (50 by default, at most 100) of every state,
+        // answered with its pending ones only, so a page may hold fewer, or
+        // none, and still have a next; the token is an offset here.
+        const rawSize = query.get("page.size") || "0",
+          rawToken = query.get("page.token") || "0";
+        if (!/^\d+$/.test(rawSize) || !/^\d+$/.test(rawToken))
+          return fail("INVALID_ARGUMENT", "invalid page");
+        const size = Math.min(Number(rawSize) || 50, 100),
+          start = Number(rawToken);
+        const all = invitations.filter(
+          (i) => i.workspaceId === caller.workspaceId,
+        );
+        return ok({
+          invitations: all
+            .slice(start, start + size)
+            .filter((i) => stateOf(i) === "pending")
+            .map(invitationOf),
+          nextPageToken:
+            start + size < all.length ? String(start + size) : "",
+        } satisfies ListWorkspaceInvitationsResponse);
+      },
+    },
+    {
+      method: "DELETE",
+      path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}",
+      handle: ({ params, principal: { user } }) => {
+        if (LOCAL_MODE) return notTeam();
+        if (TEAM_MODE) {
+          const caller = membership(params.workspaceId!, user.id);
+          return isReply(caller)
+            ? caller
+            : teamRevoke(caller, params.invitationId!);
+        }
+        const found = invitationFor(params, user.id);
+        if (isReply(found)) return found;
+        const { caller, invitation } = found,
+          state = stateOf(invitation);
+        // Revoking a revoked one again succeeds, so a retry is safe.
+        if (state === "revoked") return ok({});
+        if (state !== "pending")
+          return fail("FAILED_PRECONDITION", `invitation is ${state}`);
+        if (invitation.role === OWNER && caller.role !== OWNER)
+          return ownership();
+        invitation.state = "revoked";
+        invitation.updatedAt = now();
+        return ok({});
+      },
+    },
+    {
+      method: "POST",
+      path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}:resend",
+      handle: ({ params, principal: { user } }) => {
+        // A team or local install sends no email.
+        if (LOCAL_TOKEN) return fail("NOT_FOUND", "Not Found");
+        const found = invitationFor(params, user.id);
+        if (isReply(found)) return found;
+        const { caller, invitation } = found,
+          state = stateOf(invitation);
+        if (state !== "pending")
+          return fail("FAILED_PRECONDITION", `invitation is ${state}`);
+        if (invitation.role === OWNER && caller.role !== OWNER)
+          return ownership();
+        invitation.updatedAt = now();
+        return ok({
+          invitation: invitationOf(invitation),
+        } satisfies ResendWorkspaceInvitationResponse);
+      },
+    },
+  ];
+}
+
+/** How many owners the caller's workspace has. */
+const owners = (caller: Membership) =>
+  db.memberships.filter(
+    (x) => x.workspaceId === caller.workspaceId && x.role === OWNER,
+  ).length;

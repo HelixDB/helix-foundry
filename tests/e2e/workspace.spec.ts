@@ -245,8 +245,16 @@ test("a member sees members and the plan read-only", async ({ page }) => {
     0,
   );
   await expect(page.locator(".wk-settings")).toContainText(
-    "Only owners and admins can invite people.",
+    "Only owners and admins invite people or change roles.",
   );
+  // No role, removal or invitation controls, and no pending invitations.
+  await expect(page.getByRole("combobox", { name: /^Role of / })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("button", { name: /^(Remove|Leave) / })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("Pending invitations")).toHaveCount(0);
   await page
     .getByRole("navigation", { name: "Settings pages" })
     .getByRole("link", { name: "Plan & billing" })
@@ -274,6 +282,14 @@ test("a member sees members and the plan read-only", async ({ page }) => {
     },
   );
   expect(invite.status()).toBe(403);
+  const role = await page.request.patch(
+    "/papi/v1/workspaces/ws_acme/members/usr_eve",
+    {
+      data: { role: "WORKSPACE_ROLE_ADMIN" },
+      headers: { origin: APP_ORIGIN, "x-helix-csrf": token },
+    },
+  );
+  expect(role.status()).toBe(403);
   for (const tier of ["FOUNDRY_TIER_PRO", "FOUNDRY_TIER_MAX"]) {
     const checkout = await page.request.post("/papi/v1/foundry/plan:checkout", {
       data: { workspaceId: "ws_acme", clientToken: "t", tier },
@@ -570,34 +586,204 @@ test("creates workspaces only in a region the WFE accepts", async ({
   );
 });
 
-test("never forwards role changes, removals or invitation management", async ({
+test("an owner changes roles, removes people, and resends and revokes invitations", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+
+  await choose(
+    page.getByRole("combobox", { name: "Role of Alan Turing" }),
+    "Admin",
+  );
+  await expect(toast(page, "Alan Turing is now an admin.")).toBeVisible();
+  await expect(members.getByRole("listitem").nth(1)).toContainText("Admin");
+
+  // Removing someone asks first.
+  await page.getByRole("button", { name: "Remove Eve Adler" }).click();
+  let confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
+  await expect(confirm).toContainText("Connections they signed in to");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("button", { name: "Remove Eve Adler" }).click();
+  confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
+  await confirm.getByRole("button", { name: "Remove" }).click();
+  await expect(toast(page, "Eve Adler was removed.")).toBeVisible();
+  await expect(members.getByRole("listitem")).toHaveCount(2);
+
+  // The only owner neither moves down nor leaves, and the row says why.
+  await expect(members.getByRole("listitem").first()).toContainText(
+    "You’re the only owner: make someone else an owner first.",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "Role of Ada Lovelace" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Leave Acme" })).toHaveCount(
+    0,
+  );
+
+  // Invite, then resend and revoke.
+  await expect(
+    page.getByText("None. An invitation shows here until it’s accepted."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Invite people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite to Acme" });
+  await dialog.getByLabel("Email").fill("grace@example.com");
+  await dialog.getByRole("button", { name: "Send invitation" }).click();
+  const pending = page.getByRole("list", { name: "Pending invitations" });
+  await expect(pending.getByRole("listitem")).toHaveCount(1);
+  await expect(pending).toContainText("grace@example.com");
+  await expect(pending).toContainText(/Member · Invited .+ · Expires .+/);
+  await pending
+    .getByRole("button", {
+      name: "Resend the invitation to grace@example.com",
+    })
+    .click();
+  await expect(
+    toast(page, "Invitation sent to grace@example.com again"),
+  ).toBeVisible();
+  await pending
+    .getByRole("button", { name: "Revoke grace@example.com" })
+    .click();
+  await page
+    .getByRole("dialog", {
+      name: "Revoke the invitation to grace@example.com?",
+    })
+    .getByRole("button", { name: "Revoke" })
+    .click();
+  await expect(
+    toast(page, "Invitation to grace@example.com revoked"),
+  ).toBeVisible();
+  await expect(pending).toHaveCount(0);
+
+  const changed = (await mock.stats()).requests.filter((r) =>
+    /^(PATCH|DELETE|POST) .*\/(members\/|invitations)/.test(r),
+  );
+  expect(changed).toEqual([
+    "PATCH /v1/workspaces/ws_acme/members/usr_alan 200",
+    "DELETE /v1/workspaces/ws_acme/members/usr_eve 200",
+    expect.stringMatching(
+      /^POST \/v1\/workspaces\/ws_acme\/invitations\/inv_\w+:resend 200$/,
+    ),
+    expect.stringMatching(
+      /^DELETE \/v1\/workspaces\/ws_acme\/invitations\/inv_\w+ 200$/,
+    ),
+  ]);
+});
+
+test("an admin manages members and admins, never an owner", async ({
+  page,
+}) => {
+  // Ada invites an owner, which only an owner resends or revokes.
+  await signIn(page);
+  await page.goto("/settings/members");
+  await page.getByRole("button", { name: "Invite people" }).click();
+  const dialog = page.getByRole("dialog", { name: "Invite to Acme" });
+  await dialog.getByLabel("Email").fill("kay@example.com");
+  await choose(dialog.getByLabel("Role"), "Owner");
+  await expect(dialog).toContainText("can delete the workspace");
+  await dialog.getByRole("button", { name: "Send invitation" }).click();
+  await expect(toast(page, "Invitation sent to kay@example.com")).toBeVisible();
+
+  await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
+  await page.context().clearCookies();
+  await signIn(page, "alan@example.com");
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem").first()).toContainText(
+    "Only an owner changes or removes an owner.",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "Role of Ada Lovelace" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Remove Ada Lovelace" }),
+  ).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Role of Eve Adler" }).click();
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveText([
+    "Member",
+    "Admin",
+  ]);
+  await page.keyboard.press("Escape");
+  const pending = page.getByRole("list", { name: "Pending invitations" });
+  await expect(pending).toContainText(
+    "Only an owner resends or revokes an owner’s invitation.",
+  );
+  await expect(pending.getByRole("button")).toHaveCount(0);
+
+  // Stepping down asks first, then the page is a member's.
+  await choose(
+    page.getByRole("combobox", { name: "Role of Alan Turing" }),
+    "Member",
+  );
+  await page
+    .getByRole("dialog", { name: "Make yourself a member?" })
+    .getByRole("button", { name: "Change my role" })
+    .click();
+  await expect(toast(page, "You’re now a member.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Invite people" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("combobox", { name: /^Role of / })).toHaveCount(
+    0,
+  );
+});
+
+test("an admin leaves the workspace", async ({ page }) => {
+  await mock.configure({ alanRole: "WORKSPACE_ROLE_ADMIN" });
+  await signIn(page, "alan@example.com");
+  await page.goto("/settings/members");
+  await page.getByRole("button", { name: "Leave Acme" }).click();
+  await page
+    .getByRole("dialog", { name: "Leave Acme?" })
+    .getByRole("button", { name: "Leave" })
+    .click();
+  // Alan is in no workspace now.
+  await expect(
+    page.getByRole("button", { name: "Create workspace" }),
+  ).toBeVisible();
+  expect(
+    (await mock.stats()).requests.filter((r) => r.startsWith("DELETE")),
+  ).toEqual(["DELETE /v1/workspaces/ws_acme/members/usr_alan 200"]);
+});
+
+test("leaves the people a directory manages to it", async ({ page }) => {
+  await mock.configure({ directoryTeams: true });
+  await signIn(page);
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem").nth(2)).toContainText(
+    "Managed by Okta: they’re removed there.",
+  );
+  await expect(
+    page.getByRole("button", { name: "Remove Eve Adler" }),
+  ).toHaveCount(0);
+  await choose(
+    page.getByRole("combobox", { name: "Role of Eve Adler" }),
+    "Admin",
+  );
+  await expect(toast(page, "Eve Adler is now an admin.")).toBeVisible();
+});
+
+test("forwards only the member routes it lists, with CSRF", async ({
   page,
 }) => {
   await signIn(page);
   const token = await csrfToken(page);
-  const headers = { origin: APP_ORIGIN, "x-helix-csrf": token };
-  const role = await page.request.patch(
+  const noCsrf = await page.request.delete(
     "/papi/v1/workspaces/ws_acme/members/usr_alan",
-    { data: { role: "WORKSPACE_ROLE_ADMIN" }, headers },
+    { headers: { origin: APP_ORIGIN } },
   );
-  expect(role.status()).toBe(404);
-  const remove = await page.request.delete(
-    "/papi/v1/workspaces/ws_acme/members/usr_alan",
-    { headers },
-  );
-  expect(remove.status()).toBe(404);
-  const pending = await page.request.get(
-    "/papi/v1/workspaces/ws_acme/invitations",
-  );
-  expect(pending.status()).toBe(404);
+  expect(noCsrf.status()).toBe(403);
   const members = await page.request.post(
     "/papi/v1/workspaces/ws_acme/members",
-    { data: {}, headers },
+    { data: {}, headers: { origin: APP_ORIGIN, "x-helix-csrf": token } },
   );
   expect(members.status()).toBe(405);
   expect(members.headers()["allow"]).toBe("GET");
   const reached = (await mock.stats()).requests.join("\n");
-  expect(reached).not.toMatch(
-    /PATCH|DELETE|invitations|POST \/v1\/workspaces\/ws_acme\/members /,
-  );
+  expect(reached).not.toMatch(/DELETE|POST \/v1\/workspaces\/ws_acme\/members /);
 });
+

@@ -469,7 +469,15 @@ export type AnalyticsEvents = {
   plan_cancelled: undefined;
   plan_resumed: undefined;
   billing_portal_opened: undefined;
-  workspace_member_invited: { role: "member" | "admin" };
+  // Settings › Members: an invitation sent (the role it gives), resent or
+  // revoked, a role changed (the role given), someone removed, and the
+  // signed-in user leaving.
+  workspace_member_invited: { role: "member" | "admin" | "owner" };
+  workspace_invitation_resent: undefined;
+  workspace_invitation_revoked: undefined;
+  workspace_member_role_changed: { role: "member" | "admin" | "owner" };
+  workspace_member_removed: undefined;
+  workspace_left: undefined;
   people_enrichment_enabled: undefined;
   people_enrichment_disabled: undefined;
   // Slack (areas/workspace/slack-api.ts): adding Helix's Slack app (leaving

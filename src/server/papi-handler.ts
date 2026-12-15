@@ -45,9 +45,6 @@ export type PapiDependencies = {
   wfeOrigin: string;
   csrfSecret: string;
   csrfCookie: string;
-  // A team build's: the allowlist also takes its own routes
-  // (teamPapiRoutes).
-  team?: boolean;
 };
 
 const REQUEST_HEADERS = new Set([
@@ -190,8 +187,8 @@ export async function handlePapiRequest(
   const csrfRoute = path === "/csrf";
   if (csrfRoute && method !== "GET")
     return new Response(null, { status: 405, headers: { Allow: "GET" } });
-  if (!csrfRoute && !findPapiRoute(method, path, deps.team)) {
-    const allow = allowedMethods(path, deps.team);
+  if (!csrfRoute && !findPapiRoute(method, path)) {
+    const allow = allowedMethods(path);
     return allow.length
       ? new Response(null, {
           status: 405,

@@ -468,7 +468,7 @@ describe("/papi in a team build", () => {
     );
   });
 
-  it("takes the team's own routes, with CSRF", async () => {
+  it("takes role changes and removal, with CSRF", async () => {
     const csrf = createCsrfToken(config.secret, teamSessionId(TOKEN));
     const { res, upstream } = await call("/v1/workspaces/ws_1/members/usr_2", {
       method: "DELETE",
@@ -479,7 +479,7 @@ describe("/papi in a team build", () => {
     expect(upstream.mock.calls[0]![1]!.method).toBe("DELETE");
   });
 
-  it("refuses the team's routes without a CSRF token", async () => {
+  it("refuses a removal without a CSRF token", async () => {
     const { res, upstream } = await call("/v1/workspaces/ws_1/members/usr_2", {
       method: "DELETE",
     });

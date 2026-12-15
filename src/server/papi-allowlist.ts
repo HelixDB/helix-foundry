@@ -14,10 +14,10 @@ import {
 // Adding a route: add one line in your area's section, then the matching
 // mock route under mock/routes/. tests/papi-allowlist.test.ts fails if a line
 // is not in the WFE contract. Do not add routes the UI does not call, and
-// never add sign-in, SSO management, role changes or member removal (they
-// stay in the dashboard). A connector's sign-in at its provider is not that
-// sign-in (see Data). Connecting a directory is the one exception to SSO
-// management (see Workspace): its roles from groups stay in the dashboard.
+// never add sign-in or SSO management (they stay in the dashboard). A
+// connector's sign-in at its provider is not that sign-in (see Data).
+// Connecting a directory is the one exception to SSO management (see
+// Workspace): its roles from groups stay in the dashboard.
 
 export type PapiArea =
   | "auth"
@@ -49,7 +49,10 @@ export const papiRoutes = [
   { area: "workspace", method: "GET", path: "/v1/workspaces" },
   { area: "workspace", method: "POST", path: "/v1/workspaces" },
   { area: "workspace", method: "GET", path: "/v1/workspaces/{id}" },
-  // Members (read-only) and inviting by email.
+  // Members (Settings › Members): the list, inviting by email, and, for
+  // owners and admins, role changes, removal and the pending invitations
+  // (resent and revoked). A team build's install serves the same paths
+  // (its directory) but no :resend.
   {
     area: "workspace",
     method: "GET",
@@ -59,6 +62,31 @@ export const papiRoutes = [
     area: "workspace",
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/members:invite",
+  },
+  {
+    area: "workspace",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/members/{userId}",
+  },
+  {
+    area: "workspace",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/members/{userId}",
+  },
+  {
+    area: "workspace",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/invitations",
+  },
+  {
+    area: "workspace",
+    method: "DELETE",
+    path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}",
+  },
+  {
+    area: "workspace",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}:resend",
   },
   // Directory sync (Settings › Access › Teams): its status, the WorkOS Admin
   // Portal link an owner connects a directory through, and a sync now. Its
@@ -1086,59 +1114,22 @@ export const papiRoutes = [
   },
 ] as const satisfies readonly PapiRoute[];
 
-// TEAM ONLY. A team install (src/shared/deployment.ts) manages its own
-// people, since it has no Helix dashboard: its owners and admins change roles,
-// remove people, and list and revoke the roles they gave by email. These are
-// the install's directory routes (contract/directory.swagger.json), never the
-// hosted WFE's, and /papi takes them only in a team build: the hosted rule
-// above (role changes and member removal stay in the dashboard) is unchanged.
-export const teamPapiRoutes = [
-  {
-    area: "workspace",
-    method: "PATCH",
-    path: "/v1/workspaces/{workspaceId}/members/{userId}",
-  },
-  {
-    area: "workspace",
-    method: "DELETE",
-    path: "/v1/workspaces/{workspaceId}/members/{userId}",
-  },
-  {
-    area: "workspace",
-    method: "GET",
-    path: "/v1/workspaces/{workspaceId}/invitations",
-  },
-  {
-    area: "workspace",
-    method: "DELETE",
-    path: "/v1/workspaces/{workspaceId}/invitations/{invitationId}",
-  },
-] as const satisfies readonly PapiRoute[];
-
 type Compiled = PapiRoute & { compiled: CompiledTemplate };
 const compile = (routes: readonly PapiRoute[]): readonly Compiled[] =>
   routes.map((r) => ({ ...r, compiled: compileTemplate(r.path) }));
-const compiled = compile(papiRoutes),
-  compiledTeam = [...compiled, ...compile(teamPapiRoutes)];
+const compiled = compile(papiRoutes);
 
-/**
- * The allowlisted route for `method` and `path`, if there is one: a team
- * build's (`team`) also takes teamPapiRoutes.
- */
-export function findPapiRoute(method: string, path: string, team = false) {
+/** The allowlisted route for `method` and `path`, if there is one. */
+export function findPapiRoute(method: string, path: string) {
   const m = method.toUpperCase();
-  return (team ? compiledTeam : compiled).find(
-    (r) => r.method === m && r.compiled.regex.test(path),
-  );
+  return compiled.find((r) => r.method === m && r.compiled.regex.test(path));
 }
 
 /** Every method allowed on `path`, for a 405's Allow header. */
-export function allowedMethods(path: string, team = false): HttpMethod[] {
+export function allowedMethods(path: string): HttpMethod[] {
   return [
     ...new Set(
-      (team ? compiledTeam : compiled)
-        .filter((r) => r.compiled.regex.test(path))
-        .map((r) => r.method),
+      compiled.filter((r) => r.compiled.regex.test(path)).map((r) => r.method),
     ),
   ].sort();
 }

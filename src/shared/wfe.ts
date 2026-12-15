@@ -207,7 +207,12 @@ export type ProjectAccess = {
   queryWrite?: ResourceScope;
 };
 
-/** v1WorkspaceMember */
+/**
+ * v1WorkspaceMember. `directoryProvider` names the directory managing the
+ * member ("Okta", or "your directory"), empty when none does: such a member
+ * is removed there. `directoryRole`: their role comes from its groups, so it
+ * can't be changed here.
+ */
 export type WorkspaceMember = {
   id?: string;
   workspaceId: string;
@@ -215,6 +220,8 @@ export type WorkspaceMember = {
   role?: WorkspaceRole;
   timestamps?: Timestamps;
   projectAccess?: ProjectAccess;
+  directoryProvider?: string;
+  directoryRole?: boolean;
 };
 
 /** v1WhoamiResponse: GET /v1/whoami. `workspaces` are the user's memberships. */
@@ -289,18 +296,21 @@ export type InviteWorkspaceMemberRequest = {
   role: WorkspaceRole;
 };
 
-// ---------------------------------------------------------------- Team members
+// ---------------------------------------------------------------- Members
 
-// A team install's own people routes (src/shared/deployment.ts; its
-// directory, contract/directory.swagger.json, in the WFE's shapes): hosted,
-// role changes, removal and invitations stay in the Helix dashboard. A team
-// install sends no email: an invitation is a role given to an email, which
+// Role changes, removal and pending invitations (Settings › Members). Each
+// needs workspace.members.manage (owners and admins); an owner's role, an
+// owner's removal and an invitation that gives owner also need
+// workspace.ownership.manage (owners). Hosted, these are the WFE's: its
+// invitations are WorkOS's, sent by email. In a team build they are the
+// install's directory's (contract/directory.swagger.json), in the same
+// shapes: an invitation is a role given to an email, sent nowhere, which
 // that person gets the first time they sign in with the company's SSO, and
 // inviting someone already in changes their role.
 
 /**
- * v1WorkspaceInvitation: a role waiting for an email's first sign-in.
- * `expiresAt` is empty: a team install's never expire.
+ * v1WorkspaceInvitation: a pending invitation. Hosted, it lapses at
+ * `expiresAt`; a team install's never expire (`expiresAt` empty).
  */
 export type WorkspaceInvitation = {
   id: string;
@@ -311,22 +321,50 @@ export type WorkspaceInvitation = {
   timestamps?: Timestamps;
 };
 
-/** GET /v1/workspaces/{workspaceId}/invitations: the pending ones. */
+/**
+ * v1ListWorkspaceInvitationsResponse: GET
+ * /v1/workspaces/{workspaceId}/invitations?page.size=&page.token=, the
+ * pending ones only. Hosted, a page is 50 by default and at most 100.
+ */
 export type ListWorkspaceInvitationsResponse = {
   invitations?: WorkspaceInvitation[];
   nextPageToken?: string;
 };
 
 /**
- * PATCH /v1/workspaces/{workspaceId}/members/{userId}. Owners set any role;
- * admins only admin or member, never on an owner. An owner the install names
- * (FAILED_PRECONDITION) and the last owner can't be moved down.
+ * WfeServiceUpdateMemberRoleBody: PATCH
+ * /v1/workspaces/{workspaceId}/members/{userId}. Owners set any role;
+ * admins only admin or member, never on an owner. The last owner can't be
+ * moved down (FAILED_PRECONDITION), nor, hosted, a member whose role comes
+ * from their directory's groups, nor, in a team install, oneself or an
+ * owner the install names. Hosted, `projectAccess` is a member's whole
+ * policy: left out, a role change gives the role's default.
  */
-export type UpdateMemberRoleRequest = { role: WorkspaceRole };
+export type UpdateMemberRoleRequest = {
+  role: WorkspaceRole;
+  projectAccess?: ProjectAccess;
+};
+/** v1UpdateMemberRoleResponse */
 export type UpdateMemberRoleResponse = { member?: WorkspaceMember };
-// DELETE /v1/workspaces/{workspaceId}/members/{userId} answers {}: the person
-// is signed out at once and can't sign in again until invited again. Owners'
-// rules as for a role change; no one removes themselves.
+// DELETE /v1/workspaces/{workspaceId}/members/{userId} answers {}, with the
+// owners' rules of a role change. Hosted, a member a directory manages is
+// removed there (FAILED_PRECONDITION), and people may remove themselves; a
+// team install's removed person is signed out at once and can't sign in
+// again until invited again, and no one removes themselves.
+
+// DELETE /v1/workspaces/{workspaceId}/invitations/{invitationId} answers {}:
+// revoking one already revoked too; hosted, an accepted or expired one is
+// FAILED_PRECONDITION ("invitation is accepted").
+
+/**
+ * v1ResendWorkspaceInvitationResponse: POST
+ * /v1/workspaces/{workspaceId}/invitations/{invitationId}:resend with `{}`
+ * (hosted only): the same invitation, emailed again. One no longer pending
+ * is FAILED_PRECONDITION.
+ */
+export type ResendWorkspaceInvitationResponse = {
+  invitation?: WorkspaceInvitation;
+};
 
 // ---------------------------------------------------------------- Directory sync
 

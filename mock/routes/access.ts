@@ -223,6 +223,7 @@ const knobs = config as typeof config & {
   directoryReadFailures?: number;
   directoryIssues?: DirectoryIssue[];
   directorySyncMs?: number;
+  directoryRoles?: boolean;
 };
 // Whether Acme's directory has been synced since the reset, when last, and
 // until when a sync asked for now runs.
@@ -381,7 +382,7 @@ function directoryOf(ws: string): WorkspaceDirectory {
       name: db.workspaces.get(ws)?.displayName || "",
       state: "DIRECTORY_STATE_LINKED",
     },
-    rolesFromDirectory: false,
+    rolesFromDirectory: !!knobs.directoryRoles,
     groups: ACME_GROUPS.map((g) => ({
       id: g.groupId,
       name: g.name,
@@ -396,6 +397,22 @@ function directoryOf(ws: string): WorkspaceDirectory {
     userCount: people.size,
     managedMemberCount: people.size,
   };
+}
+
+/**
+ * The directory managing a member, as the WFE names it, once Acme's Okta is
+ * synced: everyone its groups hold. Their roles come from those groups with
+ * `{"directoryRoles": true}` (owners keep theirs).
+ */
+export function directoryOfMember(
+  m: Membership,
+): { provider: string; roles: boolean } | undefined {
+  syncDirectoryIfAsked();
+  return m.workspaceId === "ws_acme" &&
+    directorySynced &&
+    ACME_GROUPS.some((g) => g.members.includes(m.userId))
+    ? { provider: "Okta", roles: !!knobs.directoryRoles }
+    : undefined;
 }
 
 const notEntitled = () =>
@@ -506,6 +523,7 @@ onReset(() => {
   delete knobs.directoryReadFailures;
   delete knobs.directoryIssues;
   delete knobs.directorySyncMs;
+  delete knobs.directoryRoles;
   directorySynced = false;
   directorySyncedAt = undefined;
   directoryPendingUntil = 0;

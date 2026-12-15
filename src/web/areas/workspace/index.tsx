@@ -32,7 +32,6 @@ import { RelayLinkPage } from "./relay-link";
 import { PartnerAppsTab } from "./partner-apps-tab";
 import { PartnerAuthorizePage } from "./partner-authorize";
 import { DASHBOARD_URL, MembersTab } from "./members";
-import { TeamMembersTab } from "./members-team";
 import type { SettingsTab } from "./paths";
 import { ObservabilityPage } from "./observability";
 import { roleLabel } from "./people";
@@ -115,11 +114,7 @@ function SettingsPage({
         ) : tab === "answers" ? (
           <AnswersTab />
         ) : tab === "members" ? (
-          TEAM ? (
-            <TeamMembersTab />
-          ) : (
-            <MembersTab />
-          )
+          <MembersTab />
         ) : tab === "access" ? (
           <AccessTab />
         ) : tab === "audit" ? (

@@ -201,12 +201,16 @@
     display: none;
   }
 }
-/* A team install's role select and Remove (members-team.tsx). */
+/* A member's role select and Remove, an invitation's Resend and Revoke
+   (members.tsx), and why some aren't offered. */
 .wk-member-actions {
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--hf-space-1);
+}
+.wk-member-text small.wk-member-why {
+  white-space: normal;
 }
 
 /* Access: agents, people and teams, each a row of the members list, and

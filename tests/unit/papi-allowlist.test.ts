@@ -4,7 +4,6 @@ import {
   allowedMethods,
   findPapiRoute,
   papiRoutes,
-  teamPapiRoutes,
 } from "@/server/papi-allowlist";
 import { routes as mockRoutes } from "../../mock/routes";
 
@@ -20,8 +19,8 @@ const read = (name: string) =>
 const foundry = read("foundry.swagger.json");
 const wfe = read("wfe.swagger.json");
 const swagger = { paths: { ...wfe, ...foundry } as Paths };
-// A standalone install's own directory: a team install's people routes are
-// its, never the hosted WFE's.
+// A standalone install's own directory, which serves a team build's people
+// routes at the WFE's paths.
 const directory = read("directory.swagger.json");
 
 describe("papi allowlist", () => {
@@ -57,15 +56,31 @@ describe("papi allowlist", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("never lets the hosted site reach sign-in, SSO, roles or member removal", () => {
+  it("never lets the site reach sign-in or SSO", () => {
     for (const r of papiRoutes) {
       expect(r.path).not.toMatch(/^\/v1\/auth\//);
       expect(r.path).not.toMatch(/\/sso/);
       expect(r.path).not.toMatch(/\/report-keys/);
-      expect(`${r.method} ${r.path}`).not.toMatch(
-        /^(PATCH|DELETE) .*\/members\//,
-      );
     }
+  });
+
+  // Members: role changes, removal and pending invitations, nothing of
+  // members' own invitations or SSO.
+  it("reaches members and invitations only as Settings › Members does", () => {
+    expect(
+      papiRoutes
+        .filter((r) => /\/(members|invitations)(\/|:|$)/.test(r.path))
+        .map((r) => `${r.method} ${r.path}`)
+        .sort(),
+    ).toEqual([
+      "DELETE /v1/workspaces/{workspaceId}/invitations/{invitationId}",
+      "DELETE /v1/workspaces/{workspaceId}/members/{userId}",
+      "GET /v1/workspaces/{workspaceId}/invitations",
+      "GET /v1/workspaces/{workspaceId}/members",
+      "PATCH /v1/workspaces/{workspaceId}/members/{userId}",
+      "POST /v1/workspaces/{workspaceId}/invitations/{invitationId}:resend",
+      "POST /v1/workspaces/{workspaceId}/members:invite",
+    ]);
   });
 
   // Agents' keys are listed, made and revoked to grant them sources; their
@@ -113,61 +128,49 @@ describe("papi allowlist", () => {
 
   it("is served by the mock, route for route", () => {
     const mock = new Set(mockRoutes.map((r) => `${r.method} ${r.path}`));
-    for (const r of [...papiRoutes, ...teamPapiRoutes])
+    for (const r of papiRoutes)
       expect(mock.has(`${r.method} ${r.path}`), `${r.method} ${r.path}`).toBe(
         true,
       );
   });
 
-  it("mocks only WFE, Foundry and a team install's routes", () => {
-    const team = new Set(teamPapiRoutes.map((r) => `${r.method} ${r.path}`));
+  it("mocks only WFE and Foundry routes", () => {
     for (const r of mockRoutes)
       expect(
-        Object.keys(
-          (team.has(`${r.method} ${r.path}`) ? directory : swagger.paths)[
-            r.path
-          ] || {},
-        ),
+        Object.keys(swagger.paths[r.path] || {}),
         `${r.method} ${r.path}`,
       ).toContain(r.method.toLowerCase());
   });
 });
 
-describe("a team build's own routes", () => {
-  it.each(teamPapiRoutes.map((r) => [r.method, r.path] as const))(
-    "%s %s is the install directory's, not the WFE's",
-    (method, path) => {
-      expect(Object.keys(directory[path] || {}), path).toContain(
-        method.toLowerCase(),
-      );
-      expect(Object.keys(wfe[path] || {})).not.toContain(method.toLowerCase());
-    },
-  );
-
-  it("adds only role changes, removal and invitations", () => {
-    expect(teamPapiRoutes.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
-      "DELETE /v1/workspaces/{workspaceId}/invitations/{invitationId}",
-      "DELETE /v1/workspaces/{workspaceId}/members/{userId}",
-      "GET /v1/workspaces/{workspaceId}/invitations",
-      "PATCH /v1/workspaces/{workspaceId}/members/{userId}",
-    ]);
-    for (const r of teamPapiRoutes) {
-      expect(r.path).not.toMatch(/^\/v1\/(auth|team)\//);
-      expect(r.path).not.toMatch(/\/sso/);
-    }
+// A team build takes the same allowlist: its install's directory serves the
+// people routes the Members page calls there, every one but :resend (a team
+// install sends no email).
+describe("a team build's people routes", () => {
+  it("are the install directory's too", () => {
+    const people = papiRoutes.filter(
+      (r) =>
+        /\/(members|invitations)(\/|:|$)/.test(r.path) &&
+        !r.path.endsWith(":resend"),
+    );
+    expect(people).toHaveLength(6);
+    for (const r of people)
+      expect(
+        Object.keys(directory[r.path] || {}),
+        `${r.method} ${r.path}`,
+      ).toContain(r.method.toLowerCase());
   });
 
-  it("takes them in a team build only", () => {
+  it("takes role changes and removal as the hosted site does", () => {
     const remove = "/v1/workspaces/ws_1/members/usr_1";
-    expect(findPapiRoute("DELETE", remove)).toBeUndefined();
-    expect(findPapiRoute("PATCH", remove)).toBeUndefined();
-    expect(findPapiRoute("DELETE", remove, true)?.path).toBe(
+    expect(findPapiRoute("DELETE", remove)?.path).toBe(
       "/v1/workspaces/{workspaceId}/members/{userId}",
     );
-    expect(findPapiRoute("GET", remove, true)).toBeUndefined();
-    expect(allowedMethods(remove)).toEqual([]);
-    expect(allowedMethods(remove, true)).toEqual(["DELETE", "PATCH"]);
-    // The hosted routes are a team build's too.
-    expect(findPapiRoute("GET", "/v1/whoami", true)?.path).toBe("/v1/whoami");
+    expect(findPapiRoute("GET", remove)).toBeUndefined();
+    expect(allowedMethods(remove)).toEqual(["DELETE", "PATCH"]);
+    expect(
+      findPapiRoute("POST", "/v1/workspaces/ws_1/invitations/inv_1:resend")
+        ?.path,
+    ).toBe("/v1/workspaces/{workspaceId}/invitations/{invitationId}:resend");
   });
 });
