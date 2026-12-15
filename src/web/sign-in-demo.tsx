@@ -21,11 +21,13 @@ const sources = [
 
 /** Each answer line and the sources its chip cites. */
 const answer = [
-  { text: "Brightmoor’s usage fell 32%", chip: "Postgres", cites: [0] },
+  { text: "Northstar’s usage fell 32%", chip: "Postgres", cites: [0] },
   { text: "An invoice is 21 days overdue", chip: "Stripe", cites: [1] },
   { text: "Its champion is leaving", chip: "Slack +1", cites: [2, 3] },
 ] as const;
 
+// The typing in sign-in-landing.css takes one step a character: keep its
+// steps() at this length.
 const QUESTION = "Which renewals are at risk?";
 
 // Rows of the graph's lane, in the drawing's units (viewBox 334 × 84).
@@ -33,7 +35,7 @@ const rowY = [12, 32, 52, 72];
 const HUB_Y = 42;
 
 export const DEMO_CAPTION =
-  "Example: Postgres, Stripe, Slack and documents join into one graph around a customer, Brightmoor. Asked “Which renewals are at risk?”, Foundry answers that Brightmoor’s usage fell 32%, an invoice is 21 days overdue and its champion is leaving, and cites a source for each.";
+  "Example: Postgres, Stripe, Slack and documents join into one graph around a customer, Northstar. Asked “Which renewals are at risk?”, Foundry answers that Northstar’s usage fell 32%, an invoice is 21 days overdue and its champion is leaving, and cites a source for each.";
 
 export function SignInDemo() {
   const id = useId(),
@@ -136,7 +138,7 @@ export function SignInDemo() {
           <g className="hf-demo-hub">
             <rect x={240} y={HUB_Y - 11} width={92} height={22} rx={11} />
             <text x={286} y={HUB_Y + 4} textAnchor="middle">
-              Brightmoor
+              Northstar
             </text>
           </g>
         </svg>
