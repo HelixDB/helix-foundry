@@ -143,7 +143,7 @@ func (s *Service) audit(ctx context.Context, req any, info *grpc.UnaryServerInfo
 		s.auditRefused(ctx, info.FullMethod, ev, err)
 		return resp, nil
 	}
-	s.appendAfter(ctx, ev)
+	appendAfter(ctx, s.deps.DB, ev)
 	return resp, nil
 }
 
@@ -179,7 +179,7 @@ func (s *Service) auditInProcess(ctx context.Context, method string, req, resp p
 		s.auditRefused(ctx, method, ev, err)
 		return
 	}
-	s.appendAfter(ctx, ev)
+	appendAfter(ctx, s.deps.DB, ev)
 }
 
 // auditRefused counts and logs a successful call's event that can't be
@@ -189,14 +189,19 @@ func (s *Service) auditRefused(ctx context.Context, method string, ev audit.Even
 	log.From(ctx).Error("audit: a call's event is invalid; it is not recorded", "method", method, "err", err, "event", auditEventJSON(ev))
 }
 
-// appendAfter writes ev once its call has succeeded: under the id a stage
-// gave it, which sets that row's resource, ontology and details again,
-// else as a new row. A failure is counted and logged with the event, never
-// the call's.
-func (s *Service) appendAfter(ctx context.Context, ev audit.Event) {
+// AuditLog is the audit log a change is written to: the store's.
+type AuditLog interface {
+	AppendFoundryAuditEvent(ctx context.Context, ev audit.Event) error
+}
+
+// appendAfter writes ev to db once its call has succeeded: under the id a
+// stage gave it, which sets that row's resource, ontology and details
+// again, else as a new row. A failure is counted and logged with the
+// event, never the call's.
+func appendAfter(ctx context.Context, db AuditLog, ev audit.Event) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditAppendTimeout)
 	defer cancel()
-	if err := s.deps.DB.AppendFoundryAuditEvent(ctx, ev); err != nil {
+	if err := db.AppendFoundryAuditEvent(ctx, ev); err != nil {
 		auditWrites.WithLabelValues(auditPathAfter, auditOutcomeFailed).Inc()
 		log.From(ctx).Error("audit: writing an event failed; the call succeeded, and the event follows", "err", err,
 			"event", auditEventJSON(ev))

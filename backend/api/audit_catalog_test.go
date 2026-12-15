@@ -328,8 +328,8 @@ func TestTxEntriesAreSecuritySet(t *testing.T) {
 	}
 }
 
-// Every action is recorded by some entry or is a worker's (System), never
-// both.
+// Every action is recorded by some entry, or is a worker's (System) or
+// only a host's (Host), and then no entry's.
 func TestEveryActionUsed(t *testing.T) {
 	used := map[audit.Action]bool{}
 	for _, e := range entries() {
@@ -339,7 +339,9 @@ func TestEveryActionUsed(t *testing.T) {
 		switch {
 		case a.System() && used[a]:
 			t.Errorf("%s is a worker's and an API entry's", a.Key())
-		case !a.System() && !used[a]:
+		case a.Host() && used[a]:
+			t.Errorf("%s is only a host's and an API entry's", a.Key())
+		case !a.System() && !a.Host() && !used[a]:
 			t.Errorf("no entry records %s", a.Key())
 		}
 	}

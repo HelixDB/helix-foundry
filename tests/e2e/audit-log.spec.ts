@@ -11,14 +11,14 @@ import {
 } from "./support/mock";
 
 // Settings › Audit log (src/web/areas/workspace/audit.tsx) against the
-// mock's log (mock/routes/audit.ts): Acme, on Pro, starts with 88 events
-// over 60 days (hosted, the directory's projects, databases, agent keys and
-// members are Helix's, not Foundry's). An owner pages, filters, searches (a narrow search stops at
+// mock's log (mock/routes/audit.ts): Acme, on Pro, starts with 95 events
+// over 60 days (hosted, projects and databases are Helix's, not Foundry's;
+// the WFE records members, invitations and agent keys). An owner pages, filters, searches (a narrow search stops at
 // its scan window and keeps searching), opens an event, sees a change she
 // makes, and exports CSV; a Free workspace sees 30 days and no Export; a
 // member sees neither the tab nor the log until made an admin.
 
-const SEEDED = 88;
+const SEEDED = 95;
 const W = "/v1/workspaces/ws_acme/foundry";
 
 const grid = (page: Page) => page.getByRole("grid", { name: "Audit log" });
@@ -182,13 +182,13 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
 
 test("a narrow search keeps searching window by window", async ({ page }) => {
   await signIn(page);
-  // 20 index entries a window: the ontology is the 84th newest of 88.
+  // 20 index entries a window: the ontology is the 91st newest of 95.
   await mock.configure({ auditScanWindow: 20 });
   await page.goto("/settings/audit?q=Customer+contracts");
   await expect(grid(page)).toContainText(/Nothing found back to /);
   const more = page.getByRole("button", { name: "Keep searching" }),
     searched = page.getByText(/^Searched back to /);
-  // Three more windows reach back 80 events; the last 8 hold it.
+  // Three more windows reach back 80 events; the last 15 hold it.
   for (let i = 0; i < 3; i++) {
     const before = await searched.innerText();
     await more.click();
@@ -203,6 +203,42 @@ test("a narrow search keeps searching window by window", async ({ page }) => {
   ]);
   // The log's end: nothing more to search.
   await expect(more).toHaveCount(0);
+});
+
+test("an invitation and an agent key made here show in the log", async ({
+  page,
+}) => {
+  await signIn(page);
+  await postToWfe(page, "/v1/workspaces/ws_acme/members:invite", {
+    email: "lin@example.com",
+    role: "WORKSPACE_ROLE_MEMBER",
+  });
+  await postToWfe(page, "/v1/workspaces/ws_acme/service-credentials", {
+    name: "Importer",
+    grants: [],
+  });
+  await openLog(page);
+  const [key, invite] = await rows(page).all();
+  expect((await cells(key!)).slice(1, 5)).toEqual([
+    "Ada Lovelace",
+    "Created an agent key",
+    expect.stringMatching(/^Importer/),
+    "Access",
+  ]);
+  expect((await cells(invite!)).slice(1, 5)).toEqual([
+    "Ada Lovelace",
+    "Invited a member",
+    expect.stringMatching(/^lin@example\.com/),
+    "Access",
+  ]);
+  // The seed's key update, which only the WFE records, reads in words.
+  await page.goto("/settings/audit?action=agent_key_updated");
+  await expect.poll(() => loaded(page)).toBe(1);
+  expect((await cells(rows(page).first())).slice(1, 4)).toEqual([
+    "Ada Lovelace",
+    "Updated an agent key",
+    expect.stringMatching(/^Support agent/),
+  ]);
 });
 
 test("a change shows first, and Export downloads the log as CSV", async ({
