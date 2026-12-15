@@ -204,23 +204,29 @@ export async function loadContract(page: Page) {
   ).toBeVisible({ timeout: 30_000 });
 }
 
+/** Founder's page's composer: a new chat's, or a thread's reply. */
+export const composer = (page: Page) =>
+  page.getByRole("main").getByRole("form", { name: "Message Founder" });
+
 /**
- * Asks `question` on Ask's page, as a new thread or a follow-up, and waits
+ * Sends `question` from Founder's page, which asks the Analyst, and waits
  * for its answer.
  */
-export async function ask(page: Page, question: string, followUp = false) {
-  const form = page.getByRole("form", {
-    name: followUp ? "Ask a follow-up" : "Ask a question",
-  });
-  await form.getByRole("textbox", { name: /^Question/ }).fill(question);
-  await form.getByRole("button", { name: "Ask", exact: true }).click();
+export async function ask(page: Page, question: string) {
+  const form = composer(page);
+  await form.getByRole("textbox", { name: "Message" }).fill(question);
+  await form.getByRole("button", { name: "Send", exact: true }).click();
   await answered(page, question);
 }
 
-/** Waits for the answer to `question` in the thread open. */
+/**
+ * Waits for the Analyst's answer to `question` on the page: in the thread
+ * open, or in place of a new chat's suggested question that one click asked.
+ */
 export const answered = (page: Page, question: string) =>
   expect(
     page
+      .getByRole("main")
       .getByRole("article", { name: `Question: ${question}` })
       .getByRole("region", { name: "Answer" }),
   ).toBeVisible({ timeout: 30_000 });
