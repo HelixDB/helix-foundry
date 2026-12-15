@@ -1,6 +1,7 @@
 import type { LocalConfig } from "./config";
 import { csrfCookieName } from "./cookies";
 import { errorResponse, handlePapiRequest } from "./papi-handler";
+import { hostAccepted } from "./team";
 
 // /papi in a local build (src/shared/deployment.ts). Every request with the
 // expected Host is the owner's: it is forwarded with the token the API shares
@@ -13,7 +14,7 @@ export async function handleLocalPapiRequest(
   config: LocalConfig,
   upstream: typeof fetch,
 ): Promise<Response> {
-  if (request.headers.get("host") !== new URL(config.origin).host)
+  if (!hostAccepted(request, config.origin))
     return errorResponse(
       403,
       "HOST_REJECTED",

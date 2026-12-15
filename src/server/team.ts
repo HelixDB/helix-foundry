@@ -490,7 +490,7 @@ export function onOrigin(request: Request, origin: string) {
 
 /** The Host the site answers: the one its origin names. */
 export const hostAccepted = (request: Request, origin: string) =>
-  request.headers.get("host") === new URL(origin).host;
+  request.headers.get("host")?.toLowerCase() === new URL(origin).host;
 
 /**
  * /papi in a team build: the session cookie's token as the bearer, the
