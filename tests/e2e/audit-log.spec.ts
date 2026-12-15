@@ -11,13 +11,14 @@ import {
 } from "./support/mock";
 
 // Settings › Audit log (src/web/areas/workspace/audit.tsx) against the
-// mock's log (mock/routes/audit.ts): Acme, on Pro, starts with 96 events
-// over 60 days. An owner pages, filters, searches (a narrow search stops at
+// mock's log (mock/routes/audit.ts): Acme, on Pro, starts with 88 events
+// over 60 days (hosted, the directory's projects, databases, agent keys and
+// members are Helix's, not Foundry's). An owner pages, filters, searches (a narrow search stops at
 // its scan window and keeps searching), opens an event, sees a change she
 // makes, and exports CSV; a Free workspace sees 30 days and no Export; a
 // member sees neither the tab nor the log until made an admin.
 
-const SEEDED = 96;
+const SEEDED = 88;
 const W = "/v1/workspaces/ws_acme/foundry";
 
 const grid = (page: Page) => page.getByRole("grid", { name: "Audit log" });
@@ -87,17 +88,17 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
   await expect.poll(() => column(page, 4)).not.toContain("Ontologies");
   expect(new Set(await column(page, 4))).toEqual(new Set(["Access"]));
 
-  // Action, within the area: Ada's revoked key, the one such event.
+  // Action, within the area: Ada's Finance team, the one such event.
   await choose(
     page.getByRole("combobox", { name: "Action", exact: true }),
-    "Revoked an agent key",
+    "Created a team",
   );
-  await expect(page).toHaveURL(/[?&]action=agent_key_revoked(&|$)/);
+  await expect(page).toHaveURL(/[?&]action=team_created(&|$)/);
   await expect.poll(() => loaded(page)).toBe(1);
   expect((await cells(rows(page).first())).slice(1, 4)).toEqual([
     "Ada Lovelace",
-    "Revoked an agent key",
-    expect.stringMatching(/^Old import script/),
+    "Created a team",
+    expect.stringMatching(/^Finance/),
   ]);
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/audit$/);
@@ -125,14 +126,14 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
   await expect(page).toHaveURL(/\/settings\/audit$/);
 
   // Dates: the days around eight days ago hold Founder's runtime change,
-  // not the revoked key (3 days) or the first project (59.8 days).
+  // not the export (5 days) or the first connection (59.5 days).
   await page.getByLabel("From", { exact: true }).fill(day(9.5));
   await page.getByLabel("To", { exact: true }).fill(day(6.5));
   await expect(page).toHaveURL(new RegExp(`from=${day(9.5)}&to=${day(6.5)}`));
   await expect(grid(page)).toContainText("Changed where Founder runs");
   const actions = await column(page, 2);
-  expect(actions).not.toContain("Revoked an agent key");
-  expect(actions).not.toContain("Created a project");
+  expect(actions).not.toContain("Exported the audit log");
+  expect(actions).not.toContain("Created a connection");
   expect(await loaded(page)).toBeLessThan(10);
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/audit$/);
@@ -181,13 +182,13 @@ test("an owner pages, filters and searches the log", async ({ page }) => {
 
 test("a narrow search keeps searching window by window", async ({ page }) => {
   await signIn(page);
-  // 20 index entries a window: the first project is the 95th newest.
+  // 20 index entries a window: the ontology is the 84th newest of 88.
   await mock.configure({ auditScanWindow: 20 });
-  await page.goto("/settings/audit?q=Production");
+  await page.goto("/settings/audit?q=Customer+contracts");
   await expect(grid(page)).toContainText(/Nothing found back to /);
   const more = page.getByRole("button", { name: "Keep searching" }),
     searched = page.getByText(/^Searched back to /);
-  // Three more windows reach back 80 events; the last 16 hold it.
+  // Three more windows reach back 80 events; the last 8 hold it.
   for (let i = 0; i < 3; i++) {
     const before = await searched.innerText();
     await more.click();
@@ -197,8 +198,8 @@ test("a narrow search keeps searching window by window", async ({ page }) => {
   await more.click();
   await expect.poll(() => loaded(page)).toBe(1);
   expect((await cells(rows(page).first())).slice(2, 4)).toEqual([
-    "Created a project",
-    expect.stringMatching(/^Production/),
+    "Created an ontology",
+    expect.stringMatching(/^Customer contracts/),
   ]);
   // The log's end: nothing more to search.
   await expect(more).toHaveCount(0);

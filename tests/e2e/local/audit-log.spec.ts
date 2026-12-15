@@ -44,6 +44,27 @@ test("the owner reads the whole log and exports JSON Lines", async ({
   await page.getByRole("button", { name: "Load more" }).click();
   await expect.poll(() => loaded(page)).toBe(SEEDED);
 
+  // The directory's changes are this install's to record: Ada's revoked
+  // agent key, and the first project by name.
+  await choose(
+    page.getByRole("combobox", { name: "Area", exact: true }),
+    "Access",
+  );
+  await choose(
+    page.getByRole("combobox", { name: "Action", exact: true }),
+    "Revoked an agent key",
+  );
+  await expect(page).toHaveURL(/[?&]action=agent_key_revoked(&|$)/);
+  await expect.poll(() => loaded(page)).toBe(1);
+  await expect(grid(page)).toContainText("Old import script");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page
+    .getByRole("searchbox", { name: "Search the audit log" })
+    .fill("Production");
+  await expect(grid(page)).toContainText("Created a project");
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/audit$/);
+
   // Changes made through Founder: Ada's, and the agent key's.
   await choose(
     page.getByRole("combobox", { name: "Source", exact: true }),

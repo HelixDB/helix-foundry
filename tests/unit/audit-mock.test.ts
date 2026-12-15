@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type * as wfe from "@/shared/wfe";
@@ -72,7 +80,10 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-14T12:00:00Z"));
   resetState();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("mock audit log", () => {
   it("serves Acme's seed newest first, 50 a page", async () => {
@@ -81,17 +92,17 @@ describe("mock audit log", () => {
     expect(first.nextPageToken).toBeTruthy();
     expect(first.historyStartsAt).toBeUndefined();
     const events = await all();
-    expect(events).toHaveLength(96);
+    // Hosted, the directory's 8 (DIRECTORY_ONLY) are Helix's, not Foundry's.
+    expect(events).toHaveLength(88);
     const ids = events.map((e) => e.id);
     expect(ids).toEqual([...ids].sort().reverse());
     expect(new Set(ids).size).toBe(ids.length);
     for (const e of events) expect(e.id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
     const times = events.map((e) => Date.parse(e.time!));
     expect(Math.min(...times)).toBeGreaterThan(Date.now() - 61 * DAY);
-    // Every area, actor kind and source shows.
+    // Every area but the directory's, every actor kind and source shows.
     expect(new Set(events.map((e) => e.area))).toEqual(
       new Set([
-        "FOUNDRY_AUDIT_AREA_WORKSPACE",
         "FOUNDRY_AUDIT_AREA_BILLING",
         "FOUNDRY_AUDIT_AREA_CONNECTORS",
         "FOUNDRY_AUDIT_AREA_DOCUMENTS",
@@ -154,7 +165,7 @@ describe("mock audit log", () => {
 
   it("filters by one value of each", async () => {
     const access = await all({ area: "FOUNDRY_AUDIT_AREA_ACCESS" });
-    expect(access.length).toBeGreaterThan(5);
+    expect(access.length).toBeGreaterThan(3);
     expect(access.every((e) => e.area === "FOUNDRY_AUDIT_AREA_ACCESS")).toBe(
       true,
     );
@@ -227,9 +238,6 @@ describe("mock audit log", () => {
           e.actor?.onBehalfOfUserId === "usr_alan" ||
           !!e.resource?.name?.includes("alan"),
       ).toBe(true);
-    expect(alan.some((e) => e.resource?.name === "alan@example.com")).toBe(
-      true,
-    );
     // LIKE's wildcards are text.
     expect(await all({ query: "%%" })).toEqual([]);
   });
@@ -352,12 +360,12 @@ describe("mock audit log", () => {
   it("exports up to a minute ago, recording its first page", async () => {
     const exported = (
       await list(
-        { area: "FOUNDRY_AUDIT_AREA_ACCESS", pageSize: "5" },
+        { area: "FOUNDRY_AUDIT_AREA_ACCESS", pageSize: "2" },
         "usr_ada",
         "audit-events:export",
       )
     ).body as Page;
-    expect(exported.events).toHaveLength(5);
+    expect(exported.events).toHaveLength(2);
     // Its own record is the log's newest, and too new for an export.
     const [newest] = ((await list()).body as Page).events!;
     expect(newest).toMatchObject({
@@ -373,7 +381,7 @@ describe("mock audit log", () => {
     const next = await list(
       {
         area: "FOUNDRY_AUDIT_AREA_ACCESS",
-        pageSize: "5",
+        pageSize: "2",
         pageToken: exported.nextPageToken!,
       },
       "usr_ada",
@@ -434,5 +442,55 @@ describe("mock audit log", () => {
       action: "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_CREATED",
       resource: { id: set.body.set.id, name: "Board" },
     });
+  });
+});
+
+describe("a local install's mock audit log", () => {
+  // A fresh load of the mock as a local build's API, warmed once outside a
+  // case's timeout.
+  beforeAll(() => import("../../mock/routes"), 60_000);
+
+  it("also holds the directory's changes", async () => {
+    vi.resetModules();
+    vi.stubEnv("MOCK_LOCAL_TOKEN", "local-token");
+    const fresh = await import("../../mock/routes");
+    const state = await import("../../mock/state");
+    state.resetState();
+    const route = fresh.routes
+      .map((r) => ({ ...r, c: compileTemplate(r.path) }))
+      .find(
+        (r) => r.method === "GET" && matchTemplate(r.c, `${W}/audit-events`),
+      )!;
+    const events: wfe.FoundryAuditEvent[] = [];
+    let pageToken = "";
+    do {
+      const query = new URLSearchParams(pageToken ? { pageToken } : {});
+      const r = (await route.handle({
+        method: "GET",
+        path: `${W}/audit-events`,
+        params: matchTemplate(route.c, `${W}/audit-events`) || {},
+        query,
+        body: undefined,
+        principal: { user: state.db.users.get("usr_ada")!, sessionId: "s" },
+      })) as MockReply & { body: Page };
+      expect(r.status).toBe(200);
+      events.push(...(r.body.events ?? []));
+      pageToken = r.body.nextPageToken ?? "";
+    } while (pageToken);
+    expect(events).toHaveLength(96);
+    expect(events.map((e) => e.action)).toEqual(
+      expect.arrayContaining([
+        "FOUNDRY_AUDIT_ACTION_PROJECT_CREATED",
+        "FOUNDRY_AUDIT_ACTION_DATABASE_CREATED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_KEY_CREATED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_KEY_REVOKED",
+        "FOUNDRY_AUDIT_ACTION_MEMBER_INVITED",
+        "FOUNDRY_AUDIT_ACTION_MEMBER_REMOVED",
+        "FOUNDRY_AUDIT_ACTION_MEMBER_ROLE_CHANGED",
+      ]),
+    );
+    expect(events.some((e) => e.resource?.name === "alan@example.com")).toBe(
+      true,
+    );
   });
 });

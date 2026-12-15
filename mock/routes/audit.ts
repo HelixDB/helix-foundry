@@ -11,7 +11,7 @@ import type {
   ListFoundryAuditEventsResponse,
 } from "../../src/shared/wfe";
 import { fail, ok, type MockRequest, type MockRoute } from "../http";
-import { config, isReply, membership, onReset } from "../state";
+import { LOCAL_TOKEN, config, isReply, membership, onReset } from "../state";
 import { isFoundryPro, proRequired } from "./billing";
 import { connectionName } from "./data";
 import { storedDashboard } from "./dashboards";
@@ -34,8 +34,11 @@ import { manages } from "./workspaces";
 // pages hold up to 1,000 events ending a minute ago, and its first page is
 // recorded itself.
 //
-// Acme starts with 96 events over the last 60 days (seedAcme): every
-// area, actor kind and source, Ada, Alan, Grace (a former member), the
+// Acme starts with 96 events over the last 60 days in a local or team
+// install's mock, 88 hosted, where the directory's 8 (projects, databases,
+// agent keys, members: DIRECTORY_ONLY) aren't Foundry's to record
+// (seedAcme): every area (hosted, all but Workspace), actor kind and
+// source, Ada, Alan, Grace (a former member), the
 // Support agent key, an automation's run, the scheduler's coalesced syncs and
 // the graph worker's ended loads, and one action a newer backend wrote,
 // which reads as UNSPECIFIED. A new workspace starts with none. A few of the
@@ -327,8 +330,27 @@ const run = (n: number): Actor => ({
 const ws = { resourceType: "workspace", resourceId: "ws_acme" } as const;
 
 /**
+ * The actions only a local or team install's directory records (the
+ * backend's DirectoryService entries). Hosted, workspaces, projects,
+ * databases, agent keys and members are the Helix WFE's and dashboard's,
+ * which Foundry's audit hook never sees, so hosted Acme holds none.
+ */
+const DIRECTORY_ONLY = new Set<string>([
+  "workspace_created",
+  "project_created",
+  "database_created",
+  "agent_key_created",
+  "agent_key_revoked",
+  "member_invited",
+  "invitation_revoked",
+  "member_removed",
+  "member_role_changed",
+]);
+
+/**
  * Acme's history: the hand-written changes below, newest last by days ago,
- * and the scheduler's syncs every other day.
+ * and the scheduler's syncs every other day; the directory's only in a
+ * local or team install's mock (DIRECTORY_ONLY).
  */
 function seedAcme() {
   const at = Date.now();
@@ -1210,7 +1232,9 @@ function seedAcme() {
       },
     ],
   ];
-  for (const [days, c] of changes) append("ws_acme", c, at - days * DAY);
+  for (const [days, c] of changes)
+    if (LOCAL_TOKEN || !DIRECTORY_ONLY.has(c.action))
+      append("ws_acme", c, at - days * DAY);
   // An action a newer backend wrote, which this release reads as UNSPECIFIED.
   insert("ws_acme", {
     id: ulid(at - 12 * DAY),
