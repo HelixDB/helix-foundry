@@ -151,8 +151,8 @@ Source: https://www.convex.dev/resources/logos.zip (Logos/SVG/symbol-color.svg)
 Brand guidelines: https://www.convex.dev/brand
 Used to name the integration (nominative use); the mark belongs to its owner.
 
-Amazon RDS service icon from AWS's official Architecture Icons, the 64px artwork supplied by the user: the white database glyph on the Database category's #C925D1 tile. The tile is part of the icon, and the icon reads on both themes, so there is no dark variant. Only the XML declaration, the px width and height and the unused xlink namespace were removed and the title set to "Amazon RDS"; the tile and glyph are unmodified. It stands for RDS and Aurora.
-Source: https://aws.amazon.com/architecture/icons/ (Arch_Database/64/Arch_Amazon-RDS_64.svg)
+Amazon RDS service icon from AWS's official Architecture Icons (release 07302021, Arch_Database/64/Arch_Amazon-RDS_64.svg, as the npm package aws-svg-icons 3.0.0-2021-07-30 vendors it): the white database glyph on the Database category's blue gradient (#2E27AD to #527FFF), the tile the AWS console still shows for Aurora and RDS (AWS's newer icon packages colour that category magenta). The tile is part of the icon, and the icon reads on both themes, so there is no dark variant. Only the XML declaration, Sketch comment and description, the px width and height and the unused xlink namespace were removed and the title set to "Amazon RDS"; the tile and glyph are unmodified. It stands for RDS and Aurora.
+Source: https://cdn.jsdelivr.net/npm/aws-svg-icons@3.0.0-2021-07-30/lib/Architecture-Service-Icons_07302021/Arch_Database/64/Arch_Amazon-RDS_64.svg
 Used to name the integration (nominative use); the mark belongs to its owner.
 
 Amazon Redshift service icon from the AWS Architecture Icons (package 07312026), Arch_Amazon-Redshift_16.svg, the size AWS draws for small use: its white glyph on the Analytics purple #8C4FFF tile, which reads on both themes, so it has no dark variant. Only the px width and height and the unused xlink namespace were removed; the tile and paths are unmodified.
