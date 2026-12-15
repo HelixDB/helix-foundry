@@ -256,7 +256,8 @@ func TestRelayedAnswersAreSentAsThePerson(t *testing.T) {
 		require.Len(t, sent.GetAnswers(), 2)
 		assert.Equal(t, []string{"Each person"}, sent.GetAnswers()[0].GetOptions())
 		assert.Equal(t, "90 days", sent.GetAnswers()[1].GetText())
-		assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: user, WorkspaceID: ws}}, h.host.actors, "as its person")
+		assert.Equal(t, []ports.Actor{{Source: ports.SourceUser, UserID: user, WorkspaceID: ws, Via: ports.ViaFounder}}, h.host.actors,
+			"as its person, through Founder")
 
 		// Every question answered leaves none to the agent.
 		h = workspaceHarness(t)

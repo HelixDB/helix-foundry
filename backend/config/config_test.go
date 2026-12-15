@@ -461,6 +461,41 @@ func TestFoundrySyncLimits(t *testing.T) {
 	}
 }
 
+// The audit log is kept a year hosted, for ever at 0, and never less than a
+// month otherwise; every process checks it, whatever its roles.
+func TestFoundryAuditRetention(t *testing.T) {
+	if got := Defaults().Foundry.Audit.Retention; got != 8760*time.Hour {
+		t.Fatalf("default retention = %s, want a year", got)
+	}
+	valid := Defaults()
+	valid.Foundry.AI.Default = helixClaude()
+	valid.Foundry.Connectors = ConnectorsConfig{CurrentKeyID: "k1", CurrentKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	for name, tc := range map[string]struct {
+		retention time.Duration
+		ok        bool
+	}{
+		"for ever":         {0, true},
+		"a month":          {MinAuditRetention, true},
+		"ten years":        {10 * 8760 * time.Hour, true},
+		"under a month":    {MinAuditRetention - time.Second, false},
+		"an hour":          {time.Hour, false},
+		"negative":         {-time.Hour, false},
+		"a negative month": {-MinAuditRetention, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := AuditConfig{Retention: tc.retention}
+			if err := a.validate(); (err == nil) != tc.ok {
+				t.Fatalf("validate() = %v, want ok %v", err, tc.ok)
+			}
+			c := valid
+			c.Foundry.Audit = a
+			if err := c.Validate(Roles{}); (err == nil) != tc.ok || err != nil && !contains(err.Error(), "foundry.audit.retention") {
+				t.Fatalf("Validate() = %v, want ok %v", err, tc.ok)
+			}
+		})
+	}
+}
+
 // A sign-in returns only to a callback the broker can match exactly.
 func TestFoundrySignInConfig(t *testing.T) {
 	for _, tc := range []struct {

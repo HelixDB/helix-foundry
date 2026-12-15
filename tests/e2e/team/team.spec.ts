@@ -256,6 +256,7 @@ test("shows nothing of Helix's", async ({ page }) => {
     "Appearance",
     "AI models",
     "Answers",
+    "Audit log",
     "Members",
   ]);
   await expect(page.getByText(/Helix dashboard/)).toHaveCount(0);

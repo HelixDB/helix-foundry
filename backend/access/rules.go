@@ -264,6 +264,9 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_CancelFoundryPro_FullMethodName:         Deny,
 	foundryv1.FoundryService_ResumeFoundryPro_FullMethodName:         Deny,
 	foundryv1.FoundryService_GetFoundryUsage_FullMethodName:          Deny,
+	// The audit log: owners and admins read and export it.
+	foundryv1.FoundryService_ListFoundryAuditEvents_FullMethodName:   Deny,
+	foundryv1.FoundryService_ExportFoundryAuditEvents_FullMethodName: Deny,
 
 	// Helix Foundry for Slack: owners and admins add, disconnect, set the
 	// bot's mode and list; a grantee sees the install and links, and

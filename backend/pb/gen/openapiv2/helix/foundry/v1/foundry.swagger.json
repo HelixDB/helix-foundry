@@ -1313,6 +1313,655 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/audit-events": {
+      "get": {
+        "summary": "Helix Foundry audit log: who changed what in the workspace, newest first",
+        "description": "One event per change made through Foundry's API (or a local install's\ndirectory), and per change a worker made on its own, filtered by the\nrequest. Owners and admins only. On Free, history starts 30 days ago\n(history_starts_at). A filtered page reads at most a window of the\nlog: one that stops short says how far back it searched (scanned_to)\nand resumes from there with next_page_token.",
+        "operationId": "FoundryService_ListFoundryAuditEvents",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListFoundryAuditEventsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "pageToken",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "pageSize",
+            "description": "List: 50 when unset, at most 100. Export: at most 1,000.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "actorKind",
+            "description": " - FOUNDRY_AUDIT_ACTOR_KIND_USER: A person.\n - FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY: A workspace agent key (a service credential).\n - FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION: An automation's run, for its owner.\n - FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM: A Foundry worker on its own.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED",
+              "FOUNDRY_AUDIT_ACTOR_KIND_USER",
+              "FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY",
+              "FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION",
+              "FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM"
+            ],
+            "default": "FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED"
+          },
+          {
+            "name": "actorId",
+            "description": "One actor of actor_kind: a user's, agent key's or automation's id, or a\nsystem worker's key.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "source",
+            "description": " - FOUNDRY_AUDIT_SOURCE_APP: The Foundry site, or a direct call with a user's session.\n - FOUNDRY_AUDIT_SOURCE_MCP: An agent through the Helix MCP.\n - FOUNDRY_AUDIT_SOURCE_FOUNDER: A Founder turn on the site.\n - FOUNDRY_AUDIT_SOURCE_SLACK: Founder in Slack.\n - FOUNDRY_AUDIT_SOURCE_API: A key's own API calls: a partner app, Zapier or an agent key.\n - FOUNDRY_AUDIT_SOURCE_AUTOMATION: An automation's run.\n - FOUNDRY_AUDIT_SOURCE_WORKER: A Foundry worker.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_SOURCE_UNSPECIFIED",
+              "FOUNDRY_AUDIT_SOURCE_APP",
+              "FOUNDRY_AUDIT_SOURCE_MCP",
+              "FOUNDRY_AUDIT_SOURCE_FOUNDER",
+              "FOUNDRY_AUDIT_SOURCE_SLACK",
+              "FOUNDRY_AUDIT_SOURCE_API",
+              "FOUNDRY_AUDIT_SOURCE_AUTOMATION",
+              "FOUNDRY_AUDIT_SOURCE_WORKER"
+            ],
+            "default": "FOUNDRY_AUDIT_SOURCE_UNSPECIFIED"
+          },
+          {
+            "name": "area",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_AREA_UNSPECIFIED",
+              "FOUNDRY_AUDIT_AREA_WORKSPACE",
+              "FOUNDRY_AUDIT_AREA_BILLING",
+              "FOUNDRY_AUDIT_AREA_CONNECTORS",
+              "FOUNDRY_AUDIT_AREA_DOCUMENTS",
+              "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+              "FOUNDRY_AUDIT_AREA_REVIEWS",
+              "FOUNDRY_AUDIT_AREA_ANALYST",
+              "FOUNDRY_AUDIT_AREA_FOUNDER",
+              "FOUNDRY_AUDIT_AREA_DASHBOARDS",
+              "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
+              "FOUNDRY_AUDIT_AREA_WORKFLOWS",
+              "FOUNDRY_AUDIT_AREA_ACCESS",
+              "FOUNDRY_AUDIT_AREA_SLACK",
+              "FOUNDRY_AUDIT_AREA_SETTINGS",
+              "FOUNDRY_AUDIT_AREA_AUDIT"
+            ],
+            "default": "FOUNDRY_AUDIT_AREA_UNSPECIFIED"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
+              "FOUNDRY_AUDIT_ACTION_PLAN_CHECKOUT_STARTED",
+              "FOUNDRY_AUDIT_ACTION_PLAN_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_PLAN_RESUMED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_CREATED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_DELETED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_STARTED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_STARTED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_AUTHORIZED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_FINISHED",
+              "FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_CREATED",
+              "FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOAD_STARTED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_RENAMED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DELETED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOADED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_MOVED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_CREATED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_DELETED",
+              "FOUNDRY_AUDIT_ACTION_DATA_LAYOUT_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_CREATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_DELETED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_CREATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_MADE_CURRENT",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_REVISION_STARTED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_STARTED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_ANSWERED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_SETTLED",
+              "FOUNDRY_AUDIT_ACTION_REVIEWS_SETTLED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_DECISION_DELETED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_LABEL_SAVED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_SPOT_CHECKS_DRAWN",
+              "FOUNDRY_AUDIT_ACTION_HEAL_FINDING_DISMISSED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_CREATED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_DELETED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_STARTED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_FINISHED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_ASSESSED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_STARTED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_MADE_CURRENT",
+              "FOUNDRY_AUDIT_ACTION_LOAD_DELETED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_ENRICHMENT_STOPPED",
+              "FOUNDRY_AUDIT_ACTION_QUESTION_ASKED",
+              "FOUNDRY_AUDIT_ACTION_QUESTION_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_QUESTION_RATED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_MESSAGE_SENT",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_THREAD_DELETED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_EDITED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_EXECUTED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_REFRESHED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_DISMISSED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_RUNTIME_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRING_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_CREATED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_DELETED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_PINNED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_VISUAL_ADDED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_PUBLISHED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_UNPUBLISHED",
+              "FOUNDRY_AUDIT_ACTION_PUBLIC_LINKS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_DELETED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_APPROVED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_PAUSED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RESUMED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_STARTED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_ENRICHMENT_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AI_SETTINGS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ANSWER_SETTINGS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ACCESS_GRANTS_SET",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_RESTRICTION_SET",
+              "FOUNDRY_AUDIT_ACTION_TEAM_CREATED",
+              "FOUNDRY_AUDIT_ACTION_TEAM_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_TEAM_DELETED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_INSTALL_STARTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_INSTALLED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_DISCONNECTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_SETTINGS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_LINK_CREATED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_LINK_DELETED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_ACCESS_SET",
+              "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_STARTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_CONNECTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_DISCONNECTED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINK_STARTED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINKED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_UNLINKED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINK_AUTHORIZED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINK_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_AUDIT_LOG_EXPORTED",
+              "FOUNDRY_AUDIT_ACTION_WORKSPACE_CREATED",
+              "FOUNDRY_AUDIT_ACTION_PROJECT_CREATED",
+              "FOUNDRY_AUDIT_ACTION_DATABASE_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_INVITED",
+              "FOUNDRY_AUDIT_ACTION_INVITATION_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_REMOVED",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_ROLE_CHANGED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNCS_SCHEDULED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_ACCOUNT_BROKEN",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_REFRESH_QUEUED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_ENDED",
+              "FOUNDRY_AUDIT_ACTION_GENERATION_ENDED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RETENTION_DELETED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
+              "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+            ],
+            "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
+          },
+          {
+            "name": "resourceType",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKSPACE",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_PROJECT",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DATABASE",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR_SIGN_IN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_EVENT_SOURCE_TOKEN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT_SET",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DATA_LAYOUT",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_VERSION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_GENERATION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_LOAD",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_DECISION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_LABEL",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_HEAL_FINDING",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_QUESTION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_THREAD",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_TURN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_ACTION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_HOST",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DASHBOARD",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_PRINCIPAL",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_MEMBER",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_TEAM",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_INVITATION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_KEY",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
+            ],
+            "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED"
+          },
+          {
+            "name": "resourceId",
+            "description": "One resource of resource_type.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "startTime",
+            "description": "Events at or after start_time and before end_time.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "endTime",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "query",
+            "description": "Free text, 2 to 100 characters: an event matches when its resource's\nname contains it, its resource id is it, its action's name contains it,\nor its actor is one of query_actor_ids.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "queryActorIds",
+            "description": "At most 50: the actors whose names match query, as the caller resolved\nthem (Foundry stores people by id only).",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/audit-events:export": {
+      "get": {
+        "summary": "The same filter, up to 1,000 a page, for a download: FAILED_PRECONDITION\nwith reason FOUNDRY_PRO_REQUIRED on Free. Never later than a minute ago,\nso an event whose transaction commits late is in the next export\nrather than missing. Its first page is itself recorded.",
+        "operationId": "FoundryService_ExportFoundryAuditEvents",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListFoundryAuditEventsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "pageToken",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "pageSize",
+            "description": "List: 50 when unset, at most 100. Export: at most 1,000.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "actorKind",
+            "description": " - FOUNDRY_AUDIT_ACTOR_KIND_USER: A person.\n - FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY: A workspace agent key (a service credential).\n - FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION: An automation's run, for its owner.\n - FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM: A Foundry worker on its own.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED",
+              "FOUNDRY_AUDIT_ACTOR_KIND_USER",
+              "FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY",
+              "FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION",
+              "FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM"
+            ],
+            "default": "FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED"
+          },
+          {
+            "name": "actorId",
+            "description": "One actor of actor_kind: a user's, agent key's or automation's id, or a\nsystem worker's key.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "source",
+            "description": " - FOUNDRY_AUDIT_SOURCE_APP: The Foundry site, or a direct call with a user's session.\n - FOUNDRY_AUDIT_SOURCE_MCP: An agent through the Helix MCP.\n - FOUNDRY_AUDIT_SOURCE_FOUNDER: A Founder turn on the site.\n - FOUNDRY_AUDIT_SOURCE_SLACK: Founder in Slack.\n - FOUNDRY_AUDIT_SOURCE_API: A key's own API calls: a partner app, Zapier or an agent key.\n - FOUNDRY_AUDIT_SOURCE_AUTOMATION: An automation's run.\n - FOUNDRY_AUDIT_SOURCE_WORKER: A Foundry worker.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_SOURCE_UNSPECIFIED",
+              "FOUNDRY_AUDIT_SOURCE_APP",
+              "FOUNDRY_AUDIT_SOURCE_MCP",
+              "FOUNDRY_AUDIT_SOURCE_FOUNDER",
+              "FOUNDRY_AUDIT_SOURCE_SLACK",
+              "FOUNDRY_AUDIT_SOURCE_API",
+              "FOUNDRY_AUDIT_SOURCE_AUTOMATION",
+              "FOUNDRY_AUDIT_SOURCE_WORKER"
+            ],
+            "default": "FOUNDRY_AUDIT_SOURCE_UNSPECIFIED"
+          },
+          {
+            "name": "area",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_AREA_UNSPECIFIED",
+              "FOUNDRY_AUDIT_AREA_WORKSPACE",
+              "FOUNDRY_AUDIT_AREA_BILLING",
+              "FOUNDRY_AUDIT_AREA_CONNECTORS",
+              "FOUNDRY_AUDIT_AREA_DOCUMENTS",
+              "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+              "FOUNDRY_AUDIT_AREA_REVIEWS",
+              "FOUNDRY_AUDIT_AREA_ANALYST",
+              "FOUNDRY_AUDIT_AREA_FOUNDER",
+              "FOUNDRY_AUDIT_AREA_DASHBOARDS",
+              "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
+              "FOUNDRY_AUDIT_AREA_WORKFLOWS",
+              "FOUNDRY_AUDIT_AREA_ACCESS",
+              "FOUNDRY_AUDIT_AREA_SLACK",
+              "FOUNDRY_AUDIT_AREA_SETTINGS",
+              "FOUNDRY_AUDIT_AREA_AUDIT"
+            ],
+            "default": "FOUNDRY_AUDIT_AREA_UNSPECIFIED"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
+              "FOUNDRY_AUDIT_ACTION_PLAN_CHECKOUT_STARTED",
+              "FOUNDRY_AUDIT_ACTION_PLAN_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_PLAN_RESUMED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_CREATED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_DELETED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_STARTED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_STARTED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_AUTHORIZED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_FINISHED",
+              "FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_CREATED",
+              "FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOAD_STARTED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_RENAMED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_DELETED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOADED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_MOVED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_CREATED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_DELETED",
+              "FOUNDRY_AUDIT_ACTION_DATA_LAYOUT_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_CREATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_DELETED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_CREATED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_MADE_CURRENT",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_REVISION_STARTED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_STARTED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_ANSWERED",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_SETTLED",
+              "FOUNDRY_AUDIT_ACTION_REVIEWS_SETTLED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_DECISION_DELETED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_LABEL_SAVED",
+              "FOUNDRY_AUDIT_ACTION_REVIEW_SPOT_CHECKS_DRAWN",
+              "FOUNDRY_AUDIT_ACTION_HEAL_FINDING_DISMISSED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_CREATED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_DELETED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_STARTED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_FINISHED",
+              "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_ASSESSED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_STARTED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_MADE_CURRENT",
+              "FOUNDRY_AUDIT_ACTION_LOAD_DELETED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_ENRICHMENT_STOPPED",
+              "FOUNDRY_AUDIT_ACTION_QUESTION_ASKED",
+              "FOUNDRY_AUDIT_ACTION_QUESTION_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_QUESTION_RATED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_MESSAGE_SENT",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_THREAD_DELETED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_EDITED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_EXECUTED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_REFRESHED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_DISMISSED",
+              "FOUNDRY_AUDIT_ACTION_FOUNDER_RUNTIME_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRING_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_CREATED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_DELETED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_PINNED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_VISUAL_ADDED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_PUBLISHED",
+              "FOUNDRY_AUDIT_ACTION_DASHBOARD_UNPUBLISHED",
+              "FOUNDRY_AUDIT_ACTION_PUBLIC_LINKS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_DELETED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_APPROVED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_PAUSED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RESUMED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_STARTED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_CANCELLED",
+              "FOUNDRY_AUDIT_ACTION_ENRICHMENT_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_AI_SETTINGS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ANSWER_SETTINGS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_ACCESS_GRANTS_SET",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_RESTRICTION_SET",
+              "FOUNDRY_AUDIT_ACTION_TEAM_CREATED",
+              "FOUNDRY_AUDIT_ACTION_TEAM_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_TEAM_DELETED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_INSTALL_STARTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_INSTALLED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_DISCONNECTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_SETTINGS_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_LINK_CREATED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_LINK_DELETED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_ACCESS_SET",
+              "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_STARTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_CONNECTED",
+              "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_DISCONNECTED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINK_STARTED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINKED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_UPDATED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_UNLINKED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINK_AUTHORIZED",
+              "FOUNDRY_AUDIT_ACTION_RELAY_LINK_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_AUDIT_LOG_EXPORTED",
+              "FOUNDRY_AUDIT_ACTION_WORKSPACE_CREATED",
+              "FOUNDRY_AUDIT_ACTION_PROJECT_CREATED",
+              "FOUNDRY_AUDIT_ACTION_DATABASE_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_CREATED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_KEY_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_INVITED",
+              "FOUNDRY_AUDIT_ACTION_INVITATION_REVOKED",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_REMOVED",
+              "FOUNDRY_AUDIT_ACTION_MEMBER_ROLE_CHANGED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNCS_SCHEDULED",
+              "FOUNDRY_AUDIT_ACTION_CONNECTOR_ACCOUNT_BROKEN",
+              "FOUNDRY_AUDIT_ACTION_ONTOLOGY_REFRESH_QUEUED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_ENDED",
+              "FOUNDRY_AUDIT_ACTION_GENERATION_ENDED",
+              "FOUNDRY_AUDIT_ACTION_LOAD_RETENTION_DELETED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
+              "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
+              "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
+              "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+            ],
+            "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED"
+          },
+          {
+            "name": "resourceType",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKSPACE",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_PROJECT",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DATABASE",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR_SIGN_IN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_EVENT_SOURCE_TOKEN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT_SET",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DATA_LAYOUT",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_VERSION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_GENERATION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_LOAD",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_DECISION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_LABEL",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_HEAL_FINDING",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_QUESTION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_THREAD",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_TURN",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_ACTION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_HOST",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_DASHBOARD",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_PRINCIPAL",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_MEMBER",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_TEAM",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_INVITATION",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_KEY",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
+              "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
+            ],
+            "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED"
+          },
+          {
+            "name": "resourceId",
+            "description": "One resource of resource_type.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "startTime",
+            "description": "Events at or after start_time and before end_time.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "endTime",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "query",
+            "description": "Free text, 2 to 100 characters: an event matches when its resource's\nname contains it, its resource id is it, its action's name contains it,\nor its actor is one of query_actor_ids.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "queryActorIds",
+            "description": "At most 50: the actors whose names match query, as the caller resolved\nthem (Foundry stores people by id only).",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/automation-suggestions": {
       "get": {
         "summary": "Suggestions for Founder, written for one ontology's current version:\nprompts of four kinds (2 questions, 2 dashboards, 2 changes to the\nontology and 4 workflows, in that order) that fill a composer for the\nperson to edit and send, never run: Founder's new chat shows each\nkind's first 2 as cards, the new workflow page the workflows. Founder\nwrites them once per version in one call, on the workspace's cheapest\ntask model (the AI setting's extraction model), charged to its monthly\nbudget. Each kind is filled to its count, in order, from: questions,\nthe version's competency questions, then the model's; dashboards and\nworkflows, the model's, then the competency questions'; changes to the\nontology, its open audit findings and the connections and document sets\nit doesn't read, then the model's; then fixed examples. So until\nFounder has written them (generating), and where it can't (no AI\nprovider, Founder off, its budget or the workspace's 20 writes an hour\nspent, a failure), every kind still has its count. Without a current\nversion, every kind is fixed examples. Workflows are left out where the\ndeployment has none. Any signed-in member may read them (a grantee may\nnot); an ontology the workspace hasn't is NOT_FOUND.",
@@ -11245,6 +11894,323 @@
         }
       }
     },
+    "v1FoundryAuditAction": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
+        "FOUNDRY_AUDIT_ACTION_PLAN_CHECKOUT_STARTED",
+        "FOUNDRY_AUDIT_ACTION_PLAN_CANCELLED",
+        "FOUNDRY_AUDIT_ACTION_PLAN_RESUMED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_CREATED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_DELETED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNC_STARTED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_STARTED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_AUTHORIZED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SIGN_IN_FINISHED",
+        "FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_CREATED",
+        "FOUNDRY_AUDIT_ACTION_EVENT_SOURCE_TOKEN_REVOKED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOAD_STARTED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_RENAMED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_DELETED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_UPLOADED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_MOVED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_CREATED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_DOCUMENT_SET_DELETED",
+        "FOUNDRY_AUDIT_ACTION_DATA_LAYOUT_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_CREATED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_DELETED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_CREATED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_VERSION_MADE_CURRENT",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_REVISION_STARTED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_STARTED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_ANSWERED",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_GENERATION_CANCELLED",
+        "FOUNDRY_AUDIT_ACTION_REVIEW_SETTLED",
+        "FOUNDRY_AUDIT_ACTION_REVIEWS_SETTLED",
+        "FOUNDRY_AUDIT_ACTION_REVIEW_DECISION_DELETED",
+        "FOUNDRY_AUDIT_ACTION_REVIEW_LABEL_SAVED",
+        "FOUNDRY_AUDIT_ACTION_REVIEW_SPOT_CHECKS_DRAWN",
+        "FOUNDRY_AUDIT_ACTION_HEAL_FINDING_DISMISSED",
+        "FOUNDRY_AUDIT_ACTION_WORKFLOW_CREATED",
+        "FOUNDRY_AUDIT_ACTION_WORKFLOW_DELETED",
+        "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_STARTED",
+        "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_FINISHED",
+        "FOUNDRY_AUDIT_ACTION_WORKFLOW_RUN_ASSESSED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_STARTED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_MADE_CURRENT",
+        "FOUNDRY_AUDIT_ACTION_LOAD_DELETED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_CANCELLED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_ENRICHMENT_STOPPED",
+        "FOUNDRY_AUDIT_ACTION_QUESTION_ASKED",
+        "FOUNDRY_AUDIT_ACTION_QUESTION_CANCELLED",
+        "FOUNDRY_AUDIT_ACTION_QUESTION_RATED",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_MESSAGE_SENT",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_THREAD_DELETED",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_CANCELLED",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_TURN_EDITED",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_EXECUTED",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_REFRESHED",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_ACTION_DISMISSED",
+        "FOUNDRY_AUDIT_ACTION_FOUNDER_RUNTIME_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRING_CREATED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_REVOKED",
+        "FOUNDRY_AUDIT_ACTION_DASHBOARD_CREATED",
+        "FOUNDRY_AUDIT_ACTION_DASHBOARD_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_DASHBOARD_DELETED",
+        "FOUNDRY_AUDIT_ACTION_DASHBOARD_PINNED",
+        "FOUNDRY_AUDIT_ACTION_DASHBOARD_VISUAL_ADDED",
+        "FOUNDRY_AUDIT_ACTION_DASHBOARD_PUBLISHED",
+        "FOUNDRY_AUDIT_ACTION_DASHBOARD_UNPUBLISHED",
+        "FOUNDRY_AUDIT_ACTION_PUBLIC_LINKS_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_CREATED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_DELETED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_APPROVED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_PAUSED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_RESUMED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_STARTED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_CANCELLED",
+        "FOUNDRY_AUDIT_ACTION_ENRICHMENT_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_AI_SETTINGS_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_ANSWER_SETTINGS_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_ACCESS_GRANTS_SET",
+        "FOUNDRY_AUDIT_ACTION_MEMBER_RESTRICTION_SET",
+        "FOUNDRY_AUDIT_ACTION_TEAM_CREATED",
+        "FOUNDRY_AUDIT_ACTION_TEAM_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_TEAM_DELETED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_INSTALL_STARTED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_INSTALLED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_DISCONNECTED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_SETTINGS_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_LINK_CREATED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_LINK_DELETED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_ACCESS_SET",
+        "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_STARTED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_CONNECTED",
+        "FOUNDRY_AUDIT_ACTION_SLACK_USER_SEARCH_DISCONNECTED",
+        "FOUNDRY_AUDIT_ACTION_RELAY_LINK_STARTED",
+        "FOUNDRY_AUDIT_ACTION_RELAY_LINKED",
+        "FOUNDRY_AUDIT_ACTION_RELAY_UPDATED",
+        "FOUNDRY_AUDIT_ACTION_RELAY_UNLINKED",
+        "FOUNDRY_AUDIT_ACTION_RELAY_LINK_AUTHORIZED",
+        "FOUNDRY_AUDIT_ACTION_RELAY_LINK_REVOKED",
+        "FOUNDRY_AUDIT_ACTION_AUDIT_LOG_EXPORTED",
+        "FOUNDRY_AUDIT_ACTION_WORKSPACE_CREATED",
+        "FOUNDRY_AUDIT_ACTION_PROJECT_CREATED",
+        "FOUNDRY_AUDIT_ACTION_DATABASE_CREATED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_KEY_CREATED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_KEY_REVOKED",
+        "FOUNDRY_AUDIT_ACTION_MEMBER_INVITED",
+        "FOUNDRY_AUDIT_ACTION_INVITATION_REVOKED",
+        "FOUNDRY_AUDIT_ACTION_MEMBER_REMOVED",
+        "FOUNDRY_AUDIT_ACTION_MEMBER_ROLE_CHANGED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_SYNCS_SCHEDULED",
+        "FOUNDRY_AUDIT_ACTION_CONNECTOR_ACCOUNT_BROKEN",
+        "FOUNDRY_AUDIT_ACTION_ONTOLOGY_REFRESH_QUEUED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_ENDED",
+        "FOUNDRY_AUDIT_ACTION_GENERATION_ENDED",
+        "FOUNDRY_AUDIT_ACTION_LOAD_RETENTION_DELETED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATION_RUN_TRIGGERED",
+        "FOUNDRY_AUDIT_ACTION_AUTOMATIONS_PAUSED_OWNER_LEFT",
+        "FOUNDRY_AUDIT_ACTION_SLACK_UNINSTALLED",
+        "FOUNDRY_AUDIT_ACTION_AGENT_HOST_PAIRED"
+      ],
+      "default": "FOUNDRY_AUDIT_ACTION_UNSPECIFIED",
+      "description": "FoundryAuditAction is what an audit event records: one value per kind of\nchange, named by its stored key (FOUNDRY_AUDIT_ACTION_ and the key in\ncapitals). Values are only ever added, never renumbered or renamed: a\nstored key outlives the release that wrote it. A key this release doesn't\nknow reads as UNSPECIFIED."
+    },
+    "v1FoundryAuditActor": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/v1FoundryAuditActorKind"
+        },
+        "id": {
+          "type": "string",
+          "description": "The user's, agent key's or automation's id, or the system worker's key\n(FoundryAuditWorker)."
+        },
+        "source": {
+          "$ref": "#/definitions/v1FoundryAuditSource"
+        },
+        "onBehalfOfUserId": {
+          "type": "string",
+          "description": "An automation's owner, or the person who asked for a system job."
+        },
+        "automationRunId": {
+          "type": "string",
+          "description": "The automation run the change was a step of."
+        }
+      },
+      "description": "FoundryAuditActor is who made a change and how it reached Foundry."
+    },
+    "v1FoundryAuditActorKind": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED",
+        "FOUNDRY_AUDIT_ACTOR_KIND_USER",
+        "FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY",
+        "FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION",
+        "FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM"
+      ],
+      "default": "FOUNDRY_AUDIT_ACTOR_KIND_UNSPECIFIED",
+      "description": "FoundryAuditActorKind is who made a change.\n\n - FOUNDRY_AUDIT_ACTOR_KIND_USER: A person.\n - FOUNDRY_AUDIT_ACTOR_KIND_AGENT_KEY: A workspace agent key (a service credential).\n - FOUNDRY_AUDIT_ACTOR_KIND_AUTOMATION: An automation's run, for its owner.\n - FOUNDRY_AUDIT_ACTOR_KIND_SYSTEM: A Foundry worker on its own."
+    },
+    "v1FoundryAuditArea": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AUDIT_AREA_UNSPECIFIED",
+        "FOUNDRY_AUDIT_AREA_WORKSPACE",
+        "FOUNDRY_AUDIT_AREA_BILLING",
+        "FOUNDRY_AUDIT_AREA_CONNECTORS",
+        "FOUNDRY_AUDIT_AREA_DOCUMENTS",
+        "FOUNDRY_AUDIT_AREA_ONTOLOGY",
+        "FOUNDRY_AUDIT_AREA_REVIEWS",
+        "FOUNDRY_AUDIT_AREA_ANALYST",
+        "FOUNDRY_AUDIT_AREA_FOUNDER",
+        "FOUNDRY_AUDIT_AREA_DASHBOARDS",
+        "FOUNDRY_AUDIT_AREA_AUTOMATIONS",
+        "FOUNDRY_AUDIT_AREA_WORKFLOWS",
+        "FOUNDRY_AUDIT_AREA_ACCESS",
+        "FOUNDRY_AUDIT_AREA_SLACK",
+        "FOUNDRY_AUDIT_AREA_SETTINGS",
+        "FOUNDRY_AUDIT_AREA_AUDIT"
+      ],
+      "default": "FOUNDRY_AUDIT_AREA_UNSPECIFIED",
+      "description": "FoundryAuditArea is the part of Foundry an action belongs to; each action\nhas exactly one."
+    },
+    "v1FoundryAuditEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it happened: its id's time."
+        },
+        "action": {
+          "$ref": "#/definitions/v1FoundryAuditAction",
+          "description": "UNSPECIFIED for an action this release doesn't know."
+        },
+        "area": {
+          "$ref": "#/definitions/v1FoundryAuditArea"
+        },
+        "actor": {
+          "$ref": "#/definitions/v1FoundryAuditActor"
+        },
+        "resource": {
+          "$ref": "#/definitions/v1FoundryAuditResource"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Allowlisted values of the change, by field path."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The fields the change set, by name; their values aren't kept."
+        },
+        "count": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many things a change covered (a batch's items, a grant's targets)."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 50 of the ids it covered, where a change covered several."
+        }
+      },
+      "description": "FoundryAuditEvent is one change. It keeps ids, names, a few allowlisted\nvalues and the names of the fields a change set: never a request's body,\ncontent or secret. People are kept by id; the caller names them."
+    },
+    "v1FoundryAuditResource": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/definitions/v1FoundryAuditResourceType"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Its name when the change was made; empty where it has none."
+        },
+        "ontologyId": {
+          "type": "string",
+          "description": "The ontology it belongs to, for links to its pages."
+        }
+      },
+      "description": "FoundryAuditResource is what a change was made to."
+    },
+    "v1FoundryAuditResourceType": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKSPACE",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_PROJECT",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_DATABASE",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_CONNECTOR_SIGN_IN",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_EVENT_SOURCE_TOKEN",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_DOCUMENT_SET",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_DATA_LAYOUT",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_VERSION",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_ONTOLOGY_GENERATION",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_LOAD",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_DECISION",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_REVIEW_LABEL",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_HEAL_FINDING",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_WORKFLOW_RUN",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_QUESTION",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_THREAD",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_TURN",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_ACTION",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_HOST",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_DASHBOARD",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_AUTOMATION",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_PRINCIPAL",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_MEMBER",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_TEAM",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_INVITATION",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_AGENT_KEY",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_INSTALL",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_SLACK_LINK",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY",
+        "FOUNDRY_AUDIT_RESOURCE_TYPE_RELAY_LINK"
+      ],
+      "default": "FOUNDRY_AUDIT_RESOURCE_TYPE_UNSPECIFIED",
+      "description": "FoundryAuditResourceType is the kind of thing an event changed. A\nworkspace-wide setting's resource is the workspace."
+    },
+    "v1FoundryAuditSource": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_AUDIT_SOURCE_UNSPECIFIED",
+        "FOUNDRY_AUDIT_SOURCE_APP",
+        "FOUNDRY_AUDIT_SOURCE_MCP",
+        "FOUNDRY_AUDIT_SOURCE_FOUNDER",
+        "FOUNDRY_AUDIT_SOURCE_SLACK",
+        "FOUNDRY_AUDIT_SOURCE_API",
+        "FOUNDRY_AUDIT_SOURCE_AUTOMATION",
+        "FOUNDRY_AUDIT_SOURCE_WORKER"
+      ],
+      "default": "FOUNDRY_AUDIT_SOURCE_UNSPECIFIED",
+      "description": "FoundryAuditSource is how a change reached Foundry. A user's is APP, MCP,\nFOUNDER or SLACK; an agent key's MCP, API, FOUNDER or SLACK; an\nautomation's AUTOMATION; a system event's WORKER.\n\n - FOUNDRY_AUDIT_SOURCE_APP: The Foundry site, or a direct call with a user's session.\n - FOUNDRY_AUDIT_SOURCE_MCP: An agent through the Helix MCP.\n - FOUNDRY_AUDIT_SOURCE_FOUNDER: A Founder turn on the site.\n - FOUNDRY_AUDIT_SOURCE_SLACK: Founder in Slack.\n - FOUNDRY_AUDIT_SOURCE_API: A key's own API calls: a partner app, Zapier or an agent key.\n - FOUNDRY_AUDIT_SOURCE_AUTOMATION: An automation's run.\n - FOUNDRY_AUDIT_SOURCE_WORKER: A Foundry worker."
+    },
     "v1FoundryAutomation": {
       "type": "object",
       "properties": {
@@ -16317,6 +17283,31 @@
         "lastSeq": {
           "type": "integer",
           "format": "int32"
+        }
+      }
+    },
+    "v1ListFoundryAuditEventsResponse": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryAuditEvent"
+          }
+        },
+        "nextPageToken": {
+          "type": "string"
+        },
+        "scannedTo": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Set when a filtered page stopped at its scan window: the log was\nsearched back to here, and next_page_token searches on."
+        },
+        "historyStartsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Set when the plan limits history (Free: 30 days)."
         }
       }
     },

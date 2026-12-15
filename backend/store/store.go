@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/gateway"
@@ -394,6 +395,9 @@ type ReadStore interface {
 
 	// Company research (foundry_company_research.go)
 	GetFoundryCompanyResearch(ctx context.Context, workspaceID, id string) (*model.FoundryCompanyResearch, error)
+
+	// The workspace's audit log (foundry_audit.go)
+	ListFoundryAuditEvents(ctx context.Context, q audit.Query) (audit.Page, error)
 }
 
 // Store is ReadStore plus every write.
@@ -847,6 +851,12 @@ type Store interface {
 	CheckFoundryCompanyResearchHour(ctx context.Context, userID string, perUserPerHour int) error
 	StartFoundryCompanyResearch(ctx context.Context, r *model.FoundryCompanyResearch, limits model.FoundryCompanyResearchLimits) error
 	FinishFoundryCompanyResearch(ctx context.Context, workspaceID, id string, result json.RawMessage, spend model.FoundryCompanyResearchSpend) error
+
+	// The workspace's audit log (foundry_audit.go): an event written once
+	// by its id, the retention sweep, and the purge of deleted workspaces'.
+	AppendFoundryAuditEvent(ctx context.Context, ev audit.Event) error
+	SweepFoundryAuditEvents(ctx context.Context, before time.Time, perWorkspace int) (int, error)
+	PurgeDeletedWorkspacesAudit(ctx context.Context, batch int) (int, error)
 }
 
 // mysqlDB is the MySQL Store. db is the pool, or the transaction inside

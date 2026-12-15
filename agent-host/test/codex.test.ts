@@ -475,6 +475,16 @@ describe("a turn on Codex", () => {
     assert.deepEqual(foundry.sent(claimPath("finish")), []);
   });
 
+  it("stops Codex at once when Foundry takes the turn back while its tools start", async () => {
+    env.FAKE_CODEX_SCENARIO = "mcp_starting";
+    foundry.lost.add(turn().claim_id);
+    const started = Date.now();
+    const outcome = await runTurn(codexTurn(), options({ renewMs: 50 }));
+    assert.equal(outcome, "stopped: turn_lost");
+    assert.ok(Date.now() - started < 10_000);
+    assert.deepEqual(foundry.sent(claimPath("finish")), []);
+  });
+
   it("runs a runtime the helper doesn't as not installed", async () => {
     await runTurn(turn({ runtime: "claude_code" }), options());
     assert.deepEqual(foundry.sent(claimPath("finish")), [

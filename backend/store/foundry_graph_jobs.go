@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -637,8 +638,9 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 // staged load replaces none: it waits, ready or partial, for a person). A
 // load job's load leaves writing once, at its first end: a later end of the
 // same job, merged meanwhile, changes nothing; its People enrichment step, if
-// still preparing or queued, ends with it. The caller holds the ontology's
-// lock.
+// still preparing or queued, ends with it. That end is recorded in the audit
+// log (load_ended, for whoever started the load) when the load isn't ready
+// or is a refresh's. The caller holds the ontology's lock.
 func (s *mysqlDB) endFoundryLoadWork(ctx context.Context, o *model.FoundryOntology, job *model.FoundryGraphJob,
 	outcome model.FoundryGraphJobOutcome) (string, error) {
 	// held are the sets with an allowance the job's budget stop left
@@ -682,16 +684,32 @@ SET status=IF(cancel_requested, 'cancelled', 'failed'), ended_at=NOW(6) WHERE lo
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return "", err
 		}
-		if o.DeletedAt != nil || load == model.FoundryLoadFailed {
-			return "", nil
-		}
-		if err := s.recordFoundryLoadSources(ctx, job.LoadID, job.Sources); err != nil {
-			return "", err
-		}
 		var origin string
 		var refreshes sql.NullString
 		if err := s.db.QueryRowContext(ctx, `SELECT origin, refreshes_load_id FROM foundry_loads WHERE id=?`, job.LoadID).
 			Scan(&origin, &refreshes); err != nil {
+			return "", err
+		}
+		// The audit log records a load that didn't end ready, and every
+		// refresh's end, which no person started.
+		if load != model.FoundryLoadReady || origin == string(model.FoundryLoadByRefresh) {
+			var requester string
+			if job.RequestedByUserID != nil {
+				requester = *job.RequestedByUserID
+			}
+			if err := appendSystemAudit(ctx, s.db, audit.Event{
+				WorkspaceID: o.WorkspaceID, Action: audit.ActionLoadEnded,
+				Actor:    audit.System{Worker: audit.WorkerGraph, OnBehalfOf: requester},
+				Resource: audit.Resource{Type: audit.ResourceTypeLoad, ID: job.LoadID}, OntologyID: o.ID,
+				Details: audit.Details{Fields: map[string]string{"status": string(load), "origin": origin}},
+			}); err != nil {
+				return "", err
+			}
+		}
+		if o.DeletedAt != nil || load == model.FoundryLoadFailed {
+			return "", nil
+		}
+		if err := s.recordFoundryLoadSources(ctx, job.LoadID, job.Sources); err != nil {
 			return "", err
 		}
 		if origin == string(model.FoundryLoadStaged) {

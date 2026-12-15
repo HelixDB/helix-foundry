@@ -193,11 +193,18 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 		}
 		// A team install's MCP and HTTP Ask take agents' keys only: a person's
 		// session is the site's, and their own agents' MCP is still to come.
-		if actor, _ := ports.ActorFrom(ctx); auth.Team() && actor.Source != ports.SourceGrantee {
+		actor, _ := ports.ActorFrom(ctx)
+		if auth.Team() && actor.Source != ports.SourceGrantee {
 			integration.WriteHTTPError(w, rejected("this install's MCP takes agent keys only"), newRequestID(w))
 			return
 		}
-		ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", bearer))
+		md := metadata.Pairs("authorization", bearer)
+		// The owner's calls (the site token's) say they came through here,
+		// for the audit log; an agent's key is its own caller.
+		if actor.Source == ports.SourceUser {
+			md.Set(ViaHeader, viaMCP)
+		}
+		ctx = metadata.NewOutgoingContext(ctx, md)
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	}))
 }

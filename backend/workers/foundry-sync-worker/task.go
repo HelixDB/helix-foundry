@@ -174,6 +174,11 @@ type Task struct {
 	// running counts them, so Start waits for the last to record its end.
 	slots   chan struct{}
 	running sync.WaitGroup
+	// audit is the store's side of the audit log's retention, and
+	// auditRetention how long its events are kept (foundry.audit.retention;
+	// 0 for ever).
+	audit          auditSweeper
+	auditRetention time.Duration
 }
 
 func New(d Deps) (*Task, error) {
@@ -241,6 +246,7 @@ func New(d Deps) (*Task, error) {
 		spacing:     model.EventSyncSpacing{After: ev.SyncAfter, PerMillionRows: ev.SyncAfterPerMillionRows},
 		persistWait: time.Second, accounts: d.DB, broker: d.Accounts,
 		slots: make(chan struct{}, d.Cfg.Foundry.Sync.Concurrency),
+		audit: d.DB, auditRetention: d.Cfg.Foundry.Audit.Retention,
 	}, nil
 }
 
@@ -250,13 +256,13 @@ func (t *Task) Start(ctx context.Context) error {
 	t.sweepTemp(ctx)
 	return t.worker.Run(ctx, Name, t.cfg.HTTP.Listen, t.deps.Health, t.deps.Logger, func(ctx context.Context) error {
 		// A sync can run for hours; the schedule and the accounts it keeps,
-		// the refreshes, the sweep and the purge tick beside it.
+		// the refreshes, the sweeps and the purge tick beside it.
 		var side sync.WaitGroup
 		for _, tick := range []struct {
 			every time.Duration
 			fn    func(context.Context)
 		}{{t.cfg.SchedulePoll, t.schedule}, {t.cfg.SchedulePoll, t.keepAccounts}, {t.cfg.RefreshPoll, t.refresh}, {t.cfg.RefreshPoll, t.reread}, {sweepEvery, t.sweep},
-			{sweepEvery, t.purgeEvents}, {sweepEvery, t.sweepGateway}, {releaseEvery, t.release}} {
+			{sweepEvery, t.purgeEvents}, {sweepEvery, t.sweepGateway}, {releaseEvery, t.release}, {auditSweepEvery, t.sweepAudit}} {
 			side.Add(1)
 			go func() {
 				defer side.Done()

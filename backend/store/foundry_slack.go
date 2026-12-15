@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/helixdb/helix-foundry/backend/audit"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -131,9 +132,9 @@ FROM foundry_slack_installs WHERE revoked_at IS NOT NULL AND uninstalled_at IS N
 // removed) takes them over (repointFoundrySlackFeeds); a relayed install's
 // feeds are its local install's.
 //
-// It returns the install as stored. Two workspaces installing one team at
-// once may deadlock on the team's gap lock: the loser runs again, and is
-// refused.
+// It returns the install as stored, and stages the call's audit event in
+// in's workspace. Two workspaces installing one team at once may deadlock
+// on the team's gap lock: the loser runs again, and is refused.
 func (s *mysqlDB) InstallFoundrySlack(ctx context.Context, in *model.SlackInstall,
 	seal func(installID string) (model.SlackSealedToken, error)) (*model.SlackInstall, bool, error) {
 	if err := in.Validate(); err != nil {
@@ -256,6 +257,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.WorkspaceID, relayLink, loc
 				return err
 			}
 		}
+		// The call's event is the workspace's, whose install it is.
+		if err := tx.stageAudit(ctx, audit.Ref{WorkspaceID: in.WorkspaceID, ID: in.WorkspaceID}); err != nil {
+			return err
+		}
 		out, err = scanFoundrySlackInstall(tx.db.QueryRowContext(ctx, "SELECT "+foundrySlackInstallColumns+` FROM foundry_slack_installs WHERE id=?`, id))
 		return err
 	}
@@ -274,7 +279,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.WorkspaceID, relayLink, loc
 // uninstalled (apps.uninstall succeeded), uninstalled with its token
 // deleted; else the token stays for the sweep (ListFoundrySlackUninstalls).
 // Its links, link tokens, open intake and replies are deleted; its threads'
-// Slack-born text is due for PurgeFoundrySlackThreads at once.
+// Slack-born text is due for PurgeFoundrySlackThreads at once. The call's
+// audit event is staged with it.
 func (s *mysqlDB) RevokeFoundrySlackInstall(ctx context.Context, workspaceID, installID string, uninstalled bool) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
@@ -287,7 +293,10 @@ WHERE id=? AND workspace_id=? AND revoked_at IS NULL`, uninstalled, installID, w
 				return err
 			}
 		}
-		return tx.clearFoundrySlackInstall(ctx, `SELECT ?`, false, installID)
+		if err := tx.clearFoundrySlackInstall(ctx, `SELECT ?`, false, installID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 }
 
@@ -315,7 +324,9 @@ WHERE id=? AND revoked_at IS NOT NULL AND uninstalled_at IS NULL`, installID); e
 // reinstall (Slack's event_time is whole seconds, so to the second) is
 // model.SlackUninstallStale and changes nothing more; else the install is
 // revoked and uninstalled, and its token, links, link tokens, open intake
-// and replies are deleted (model.SlackUninstallDone). No Slack call is made.
+// and replies are deleted (model.SlackUninstallDone), and the install's
+// workspace records it in its audit log, as the Slack worker's
+// (slack_uninstalled). No Slack call is made.
 func (s *mysqlDB) UninstallFoundrySlackTeam(ctx context.Context, teamID, intakeID, dedupeKey string, eventTime time.Time) (
 	model.SlackUninstallOutcome, error) {
 	if intakeID == "" || !model.ValidSlackDedupe(dedupeKey) {
@@ -354,7 +365,11 @@ VALUES (?, ?, ?, 'event', 'done', NOW(6))`, intakeID, live.ID, dedupeKey)
 			return err
 		}
 		outcome = model.SlackUninstallDone
-		return tx.clearFoundrySlackInstall(ctx, `SELECT ?`, false, live.ID)
+		if err := tx.clearFoundrySlackInstall(ctx, `SELECT ?`, false, live.ID); err != nil {
+			return err
+		}
+		return appendSystemAudit(ctx, tx.db, audit.Event{WorkspaceID: live.WorkspaceID, Action: audit.ActionSlackUninstalled,
+			Actor: audit.System{Worker: audit.WorkerSlack}, Resource: audit.Resource{Type: audit.ResourceTypeSlackInstall, ID: live.WorkspaceID}})
 	})
 	if err != nil {
 		return "", err
@@ -530,15 +545,17 @@ FROM foundry_slack_links WHERE install_id=? ORDER BY created_at, slack_user_id`,
 }
 
 // DeleteFoundrySlackLink unlinks the Slack user, deleting their user token
-// with the link it was kept under; ErrNotFound when they weren't linked.
+// with the link it was kept under and staging the call's audit event with
+// them; ErrNotFound when they weren't linked.
 func (s *mysqlDB) DeleteFoundrySlackLink(ctx context.Context, installID, slackUserID string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
-		tx := txDB.(*mysqlDB)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
 		if err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_slack_links WHERE install_id=? AND slack_user_id=?`, installID, slackUserID); err != nil {
 			return err
 		}
-		_, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_slack_user_tokens WHERE install_id=? AND slack_user_id=?`, installID, slackUserID)
-		return err
+		if _, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_slack_user_tokens WHERE install_id=? AND slack_user_id=?`, installID, slackUserID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
 	})
 }
 
@@ -595,8 +612,8 @@ WHERE k.token_hash=? AND k.used_at IS NULL AND k.expires_at > NOW(6)`, tokenHash
 // Slack user, or userID's full link, in the install: one Slack user acts as
 // one Foundry user, and one Foundry user has one Slack user of their own an
 // install (a local owner's read-only people act as them too). A user token
-// kept under a link it replaces is deleted with it. The caller checks who
-// userID is first.
+// kept under a link it replaces is deleted with it. The call's audit event is
+// staged naming the Slack user. The caller checks who userID is first.
 func (s *mysqlDB) LinkFoundrySlackUser(ctx context.Context, workspaceID, tokenHash, userID string) (*model.SlackLink, error) {
 	if userID == "" {
 		return nil, fmt.Errorf("a Slack link names its Foundry user")
@@ -630,6 +647,9 @@ WHERE k.token_hash=? AND k.used_at IS NULL AND k.expires_at > NOW(6) FOR UPDATE`
 				return err
 			}
 		}
+		if err := tx.stageAudit(ctx, audit.Ref{ID: slackUserID}); err != nil {
+			return err
+		}
 		out, err = tx.GetFoundrySlackLink(ctx, installID, slackUserID)
 		return err
 	})
@@ -639,8 +659,8 @@ WHERE k.token_hash=? AND k.used_at IS NULL AND k.expires_at > NOW(6) FOR UPDATE`
 // AllowFoundrySlackUser links the Slack user of the live install installID
 // (ErrNotFound otherwise) to userID, the local install's owner, read-only
 // (model.SlackReadAccess), and drops their access request, in one
-// transaction. A read link is replaced; a full link (the owner's own) is
-// never made read-only (ErrConflict).
+// transaction with the call's audit event. A read link is replaced; a full
+// link (the owner's own) is never made read-only (ErrConflict).
 func (s *mysqlDB) AllowFoundrySlackUser(ctx context.Context, installID, slackUserID, userID string) (*model.SlackLink, error) {
 	if installID == "" || !model.ValidSlackID(slackUserID) || userID == "" {
 		return nil, fmt.Errorf("an allowed Slack user names the install, the Slack user and the owner")
@@ -674,6 +694,9 @@ func (s *mysqlDB) AllowFoundrySlackUser(ctx context.Context, installID, slackUse
 				return err
 			}
 		}
+		if err := tx.stageAudit(ctx, audit.Ref{}); err != nil {
+			return err
+		}
 		out, err = tx.GetFoundrySlackLink(ctx, installID, slackUserID)
 		return err
 	})
@@ -693,8 +716,8 @@ func (s *mysqlDB) AllowFoundrySlackUser(ctx context.Context, installID, slackUse
 //   - a Slack user with no link is linked to t.UserID in full, and their
 //     access request dropped.
 //
-// The token replaces the member's earlier one. It returns the token as
-// stored.
+// The token replaces the member's earlier one. The call's audit event is
+// staged with it, naming the Slack user. It returns the token as stored.
 func (s *mysqlDB) ConnectFoundrySlackUser(ctx context.Context, workspaceID string, t *model.SlackUserToken) (*model.SlackUserToken, error) {
 	if err := t.Validate(); err != nil {
 		return nil, err
@@ -749,6 +772,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{t.InstallID, t.SlackUserID, t.UserID, t.Sla
 				return err
 			}
 		}
+		if err := tx.stageAudit(ctx, audit.Ref{ID: t.SlackUserID}); err != nil {
+			return err
+		}
 		out, err = tx.GetFoundrySlackUserToken(ctx, t.InstallID, t.UserID)
 		return err
 	})
@@ -794,10 +820,17 @@ func scanFoundrySlackUserToken(scanner rowScanner) (*model.SlackUserToken, error
 // keeping its link: only while the row still holds that very token (its
 // install, Foundry user, Slack user, key and sealed bytes, which a new
 // sign-in's seal never repeats), so a sign-in that replaced it meanwhile
-// stays. ErrNotFound when it is gone or was replaced.
+// stays. ErrNotFound when it is gone or was replaced. The call's audit
+// event, if it has one (a person disconnecting their Slack search), is
+// staged with the delete, naming the Slack user.
 func (s *mysqlDB) DeleteFoundrySlackUserToken(ctx context.Context, t *model.SlackUserToken) error {
-	return execOrNotFound(ctx, s.db, `DELETE FROM foundry_slack_user_tokens
-WHERE install_id=? AND user_id=? AND slack_user_id=? AND key_id=? AND token_sealed=?`, t.InstallID, t.UserID, t.SlackUserID, t.Token.KeyID, t.Token.Sealed)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_slack_user_tokens
+WHERE install_id=? AND user_id=? AND slack_user_id=? AND key_id=? AND token_sealed=?`, t.InstallID, t.UserID, t.SlackUserID, t.Token.KeyID, t.Token.Sealed); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{ID: t.SlackUserID})
+	})
 }
 
 // DeleteFoundrySlackUserTokens deletes the user tokens of the install's
@@ -863,10 +896,17 @@ WHERE install_id=? ORDER BY created_at, slack_user_id`, installID)
 	})
 }
 
-// DeleteFoundrySlackAccessRequest drops the Slack user's request, unanswered;
-// ErrNotFound when there was none.
+// DeleteFoundrySlackAccessRequest drops the Slack user's request, unanswered,
+// staging the call's audit event with it (an owner declining it); ErrNotFound
+// when there was none.
 func (s *mysqlDB) DeleteFoundrySlackAccessRequest(ctx context.Context, installID, slackUserID string) error {
-	return execOrNotFound(ctx, s.db, `DELETE FROM foundry_slack_access_requests WHERE install_id=? AND slack_user_id=?`, installID, slackUserID)
+	return s.inTx(ctx, func(tx *mysqlDB) error {
+		if err := execOrNotFound(ctx, tx.db, `DELETE FROM foundry_slack_access_requests WHERE install_id=? AND slack_user_id=?`,
+			installID, slackUserID); err != nil {
+			return err
+		}
+		return tx.stageAudit(ctx, audit.Ref{})
+	})
 }
 
 // --- Threads ---

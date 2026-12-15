@@ -4,6 +4,7 @@ import { agentRoutes, whileOn } from "./agent";
 import { agentHostRoutes } from "./agent-hosts";
 import { aiRoutes } from "./ai";
 import { answerSettingsRoutes } from "./answer-settings";
+import { auditRoutes, audited } from "./audit";
 import { authRoutes } from "./auth";
 import { automationRoutes } from "./automations";
 import { automationSuggestionRoutes } from "./automation-suggestions";
@@ -35,13 +36,16 @@ import { workspaceRoutes } from "./workspaces";
 // Every WFE route the mock serves. An area adds a module next to these
 // (e.g. ./connectors.ts exporting connectorRoutes) and spreads it in here.
 // Each route must also be on the /papi allowlist to be reachable from the app.
-// Foundry's routes run source grants' access check first (./access.ts).
+// Foundry's routes run source grants' access check first (./access.ts), and
+// the changes ./audit.ts records are written to the audit log once they
+// succeed.
 export const routes: MockRoute[] = [
   ...authRoutes,
   ...feedbackRoutes,
   ...workspaceRoutes,
   ...billingRoutes,
   ...usageRoutes,
+  ...auditRoutes,
   ...dataRoutes,
   ...signInRoutes,
   ...eventSourceRoutes,
@@ -69,4 +73,4 @@ export const routes: MockRoute[] = [
   ...relayRoutes,
   ...partnerAppRoutes,
   ...teamRoutes,
-].map(guarded);
+].map((route) => audited(guarded(route)));

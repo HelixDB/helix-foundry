@@ -43,10 +43,15 @@ func NewAgentSessions(auth *Authenticator, service *integration.Service, founder
 // Session opens the owner's tools in actor's workspace, and that workspace
 // alone: a call naming another is not found, though the owner has it, so a
 // turn reads and prepares only in its own. Any other user, or a workspace the
-// owner no longer has, is refused: an install has one person.
+// owner no longer has, is refused: an install has one person. Its calls say
+// what they came through (actor's Via, in ViaHeader), for the audit log.
 func (s *AgentSessions) Session(ctx context.Context, actor ports.Actor, confirm integration.ConfirmMode) (integration.Session, error) {
+	via, err := viaValue(actor)
+	if err != nil {
+		return integration.Session{}, status.Error(codes.InvalidArgument, err.Error())
+	}
 	if s.auth.team != nil {
-		return s.teamSession(ctx, actor, confirm)
+		return s.teamSession(ctx, actor, via, confirm)
 	}
 	owner, err := s.auth.directory.Owner(ctx)
 	switch {
@@ -67,8 +72,13 @@ func (s *AgentSessions) Session(ctx context.Context, actor ports.Actor, confirm 
 	// The owner, as the front end's gate makes them: what the confirmations bind.
 	ctx = ports.WithActor(ctx, ports.Actor{Source: ports.SourceUser, UserID: owner.ID, WorkspaceID: actor.WorkspaceID,
 		QueryRead: ports.AllProjects(), QueryWrite: ports.AllProjects()})
-	// Only the site token goes to gRPC, which checks it as it checks the site's.
-	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+s.siteToken))
+	// Only the site token goes to gRPC, which checks it as it checks the site's,
+	// with what the session came through.
+	md := metadata.Pairs("authorization", "Bearer "+s.siteToken)
+	if via != "" {
+		md.Set(ViaHeader, via)
+	}
+	ctx = metadata.NewOutgoingContext(ctx, md)
 	identity := ownerIdentity(s.auth, func(context.Context) string { return actor.WorkspaceID })
 	identity.Confirm = confirm
 	authorize := identity.Authorize
@@ -87,8 +97,8 @@ func (s *AgentSessions) Session(ctx context.Context, actor ports.Actor, confirm 
 // teamSession opens a team member's tools in actor's workspace, as their role
 // lets them: their calls go to the install's own gRPC with the internal token
 // and the member they act for, which the front end checks as it checks the
-// member's own. Anyone who isn't a member now is refused.
-func (s *AgentSessions) teamSession(ctx context.Context, actor ports.Actor, confirm integration.ConfirmMode) (integration.Session, error) {
+// member's own, and via. Anyone who isn't a member now is refused.
+func (s *AgentSessions) teamSession(ctx context.Context, actor ports.Actor, via string, confirm integration.ConfirmMode) (integration.Session, error) {
 	if actor.Source != ports.SourceUser || actor.UserID == "" {
 		return integration.Session{}, status.Error(codes.PermissionDenied, "Founder acts only for a member of this install")
 	}
@@ -109,7 +119,11 @@ func (s *AgentSessions) teamSession(ctx context.Context, actor ports.Actor, conf
 	member := actorFor(u)
 	member.WorkspaceID = actor.WorkspaceID
 	ctx = withRole(ports.WithActor(ctx, member), u.Role)
-	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+s.auth.team.Internal, ActAsHeader, u.ID))
+	md := metadata.Pairs("authorization", "Bearer "+s.auth.team.Internal, ActAsHeader, u.ID)
+	if via != "" {
+		md.Set(ViaHeader, via)
+	}
+	ctx = metadata.NewOutgoingContext(ctx, md)
 	identity := memberIdentity(s.auth, u.Role, func(context.Context) string { return actor.WorkspaceID })
 	identity.Confirm = confirm
 	authorize := identity.Authorize

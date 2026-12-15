@@ -238,6 +238,30 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	}
 }
 
+// An install keeps its audit log for ever unless its .env says otherwise,
+// and a retention Foundry refuses stops it before it starts.
+func TestAuditRetentionFromEnvironment(t *testing.T) {
+	secrets(t)
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.foundry().Foundry.Audit.Retention; got != 0 {
+		t.Fatalf("foundry.audit.retention = %s, want 0 (for ever)", got)
+	}
+	t.Setenv("HELIX_FOUNDRY__AUDIT__RETENTION", "2160h")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.foundry().Foundry.Audit.Retention; got != 2160*time.Hour {
+		t.Fatalf("foundry.audit.retention = %s, want 2160h", got)
+	}
+	t.Setenv("HELIX_FOUNDRY__AUDIT__RETENTION", "24h")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "foundry.audit.retention") {
+		t.Fatalf("a day's retention: err = %v", err)
+	}
+}
+
 // An install sets a question's reads and steps with HELIX_ variables; an
 // empty one (an override left blank) keeps foundry.yaml's value, and a cap
 // of 0 stops the install before it starts.

@@ -233,7 +233,7 @@ const approvedRunMargin = 15 * time.Second
 func (s *actionSink) runApproved(ctx context.Context, a *model.FoundryAgentAction, auto bool) (integration.Recorded, error) {
 	ctx = context.WithoutCancel(ctx)
 	runCtx, cancel := context.WithTimeout(ctx, model.FoundryAgentExecutingFor-approvedRunMargin)
-	end := RunAction(runCtx, s.sessions, s.keys, a)
+	end := RunAction(runCtx, s.sessions, s.keys, a, TurnVia(s.turn))
 	cancel()
 	if err := s.db.FinishFoundryAgentAction(ctx, a.ID, end, nil, nil); err != nil {
 		return nil, fmt.Errorf("record the approved action's end: %w", err)

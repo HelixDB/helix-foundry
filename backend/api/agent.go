@@ -761,7 +761,7 @@ func (s *Service) ExecuteFoundryAgentAction(ctx context.Context, req *foundryv1.
 	// and its run ends before a send would sweep it up as unknown.
 	ctx = context.WithoutCancel(ctx)
 	runCtx, cancel := context.WithTimeout(ctx, foundrymodel.FoundryAgentExecutingFor-agentRunMargin)
-	end := foundryagent.RunAction(runCtx, sessions, s.deps.ConnectorKeys, a)
+	end := foundryagent.RunAction(runCtx, sessions, s.deps.ConnectorKeys, a, foundryagent.CallerVia(ctx))
 	cancel()
 	if end.Status == foundrymodel.FoundryAgentActionSucceeded && (a.Operation == "create_workflow" || a.Operation == "update_workflow") {
 		end = s.approveOnClick(ctx, ws, userID, a.Payload, end)
@@ -832,7 +832,9 @@ func (s *Service) agentContinues(ctx context.Context, workspaceID, threadID stri
 // site is. An edit whose payload carries no spec (a new name or description)
 // showed no steps, so it approves nothing: the automation's approval stays as
 // it was. Saved but not approved (what it names is gone, its steps no longer
-// the card's), the action still succeeded, and says why.
+// the card's), the action still succeeded, and says why. An approval is
+// recorded in the audit log as ApproveFoundryAutomation's is, by the person
+// who clicked: the hook sees only the click (founder_action_executed).
 func (s *Service) approveOnClick(ctx context.Context, workspaceID, userID string, payload json.RawMessage,
 	end foundrymodel.FoundryAgentActionEnd) foundrymodel.FoundryAgentActionEnd {
 	var card struct {
@@ -860,9 +862,14 @@ func (s *Service) approveOnClick(ctx context.Context, workspaceID, userID string
 		end.Error = "it was saved, but its approval can't be read: approve it on its page in Foundry"
 		return end
 	}
-	if _, err := s.approveAutomation(ctx, workspaceID, userID, ran.Result.ID, ran.Result.Revision, &shown); err != nil {
+	a, err := s.approveAutomation(ctx, workspaceID, userID, ran.Result.ID, ran.Result.Revision, &shown)
+	if err != nil {
 		end.Error = "it was saved, but not approved (" + status.Convert(err).Message() + "): approve it on its page in Foundry"
+		return end
 	}
+	s.auditInProcess(ctx, foundryv1.FoundryService_ApproveFoundryAutomation_FullMethodName,
+		&foundryv1.ApproveFoundryAutomationRequest{WorkspaceId: workspaceID, Id: a.ID, ExpectedRevision: ran.Result.Revision},
+		&foundryv1.FoundryAutomationResponse{Automation: automationToProto(a, automationCaller{userID: userID, site: true}, false)})
 	return end
 }
 
@@ -909,7 +916,7 @@ func (s *Service) RefreshFoundryAgentAction(ctx context.Context, req *foundryv1.
 		return nil, status.Errorf(codes.Internal, "read the action's payload: %v", err)
 	}
 	sink := &refreshSink{s: s, action: a, userID: userID}
-	session, err := sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: a.WorkspaceID},
+	session, err := sessions.Session(ctx, foundryagent.CallerVia(ctx).Attribute(ports.Actor{Source: ports.SourceUser, UserID: userID, WorkspaceID: a.WorkspaceID}),
 		integration.ConfirmByPerson{Sink: sink})
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "open your session: %v", err)

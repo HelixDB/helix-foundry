@@ -223,6 +223,8 @@ var permissions = map[string][]permission{
 	foundry("RevokeFoundryAgentHost"):            {permAI},
 	foundry("GetMyFoundryAccess"):                {permRead},
 	foundry("ListFoundryAccess"):                 {permMembers},
+	foundry("ListFoundryAuditEvents"):            {permMembers},
+	foundry("ExportFoundryAuditEvents"):          {permMembers},
 	foundry("SetFoundryAccessGrants"):            {permMembers},
 	foundry("PreviewFoundryAccessChange"):        {permOntology},
 	foundry("ListFoundrySourceAudiences"):        {permMembers},

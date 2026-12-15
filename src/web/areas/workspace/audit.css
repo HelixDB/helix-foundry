@@ -1,0 +1,74 @@
+/* Settings › Audit log (audit.tsx): layout only; colors are the kit's
+   tokens. */
+
+/* A cell of two lines: a name, then a muted line (how, or what kind). */
+.wk-audit-cell {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+.wk-audit-cell > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-audit-cell small {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.wk-audit-cell a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--hf-border-strong);
+  text-underline-offset: 2px;
+}
+
+.wk-audit-foot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hf-space-1);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+
+/* An id in the event's dialog, with its copy button. */
+.wk-audit-id {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hf-space-05);
+  min-width: 0;
+  font-family: var(--hf-font-mono);
+  font-size: var(--hf-text-sm);
+}
+.wk-audit-id > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-audit-ids {
+  display: grid;
+  gap: var(--hf-space-05);
+  margin-top: var(--hf-space-2);
+}
+.wk-audit-ids ul {
+  display: grid;
+  gap: 2px;
+  max-height: 200px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+/* From and To: a native date field inside the kit's filter pill, as Ask's
+   As of is. */
+.wk-audit-day input {
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-base);
+}
