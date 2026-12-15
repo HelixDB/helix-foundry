@@ -11,6 +11,7 @@ export type SettingsTab =
   | "answers"
   | "audit"
   | "members"
+  | "roles"
   | "access"
   | "apps"
   | "billing"

@@ -10,6 +10,7 @@ import {
   Palette,
   ScrollText,
   Share2,
+  ShieldCheck,
   Sparkles,
   UserSearch,
   Users,
@@ -25,11 +26,12 @@ import type { SettingsTab } from "./paths";
 // one list the panel, the page's title and the command palette read. What a
 // build has is decided here, once: Appearance, General, AI models, Answers
 // and Observability are every build's; Threads is a Founder build's; a team
-// build adds Members; hosted adds Access, Connected apps (where the build
-// offers them), People enrichment, Plan & billing and Usage, and Sharing
-// where public dashboard links exist. Access and Connected apps are owners'
-// and admins' (`manage`); every other page is every role's. A grantee (a
-// member restricted to what source grants give) has Personal alone.
+// build adds Members and Roles; hosted adds Access, Connected apps (where
+// the build offers them), People enrichment, Plan & billing and Usage, and
+// Sharing where public dashboard links exist. Access, Roles and Connected
+// apps are owners' and admins' (`manage`); every other page is every
+// role's. A grantee (a member restricted to what source grants give) has
+// Personal alone.
 
 /** One page of Settings: `tab` undefined is General, /settings itself. */
 export type SettingsPage = {
@@ -91,6 +93,15 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
               label: "Members",
               icon: Users,
               terms: "people team invite",
+            },
+            // What admins and members may do in each area: owners set it,
+            // admins read it.
+            {
+              tab: "roles" as const,
+              label: "Roles",
+              icon: ShieldCheck,
+              terms: "permissions hidden view edit areas admin member",
+              manage: true as const,
             },
           ]),
       ...(HOSTED

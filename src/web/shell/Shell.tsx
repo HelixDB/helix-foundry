@@ -59,6 +59,8 @@ import {
   storedSidebarWidth,
 } from "./sidebar-width";
 import type { SectionId, SectionPanel } from "./types";
+import { AreaScope, useAreaLevels } from "../areas/workspace/roles-access";
+import { areaOfPath } from "../areas/workspace/roles-model";
 import { WidthHandle } from "./width-handle";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
@@ -155,7 +157,8 @@ function PanelAside({
   // The width handle, beside the page.
   children?: ReactNode;
 }) {
-  const page = panel.kind === "page",
+  const { pathname } = useLocation(),
+    page = panel.kind === "page",
     leaving = motion === "leaving",
     Own = page ? panel.fallback : panel.component,
     Actions = panel.actions;
@@ -180,7 +183,9 @@ function PanelAside({
         {Actions && (
           <ChromeBoundary name={`${panel.title} actions`} fallback={null}>
             <Suspense fallback={null}>
-              <Actions onNavigate={onNavigate} />
+              <AreaScope area={areaOfPath(pathname)} panel>
+                <Actions onNavigate={onNavigate} />
+              </AreaScope>
             </Suspense>
           </ChromeBoundary>
         )}
@@ -203,7 +208,9 @@ function PanelAside({
                 </div>
               }
             >
-              <Own onNavigate={onNavigate} />
+              <AreaScope area={areaOfPath(pathname)} panel>
+                <Own onNavigate={onNavigate} />
+              </AreaScope>
             </Suspense>
           </ChromeBoundary>
         )}
@@ -264,8 +271,15 @@ export function Shell({
       onboarding && section !== "settings"
         ? undefined
         : section && sectionPanels[section],
+    levels = useAreaLevels(),
+    // None where the user's role has the page's area Hidden (Settings ›
+    // Roles): the page says so.
     panel =
-      given && (!given.shows || given.shows(pathname)) ? given : undefined;
+      given &&
+      (!given.shows || given.shows(pathname)) &&
+      levels(areaOfPath(pathname)) !== "hidden"
+        ? given
+        : undefined;
   const [hiddenIn, setHiddenIn] = useState<SectionId | null>(null),
     panelOpen = !section || hiddenIn !== section;
   if (hiddenIn && hiddenIn !== section) setHiddenIn(null);
@@ -367,7 +381,8 @@ export function Shell({
         onReset={() => setWidthStored("")}
       />
     );
-  const assistant = FOUNDER && section !== "ask",
+  const assistant =
+      FOUNDER && section !== "ask" && levels("founder") !== "hidden",
     dockDrawer = useMedia(
       `(max-width: ${dockDrawerBelow(rail ? RAIL_WIDTH + (panelOpen ? width : 0) : width)}px)`,
     ),

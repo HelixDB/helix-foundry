@@ -36,6 +36,7 @@ import { TeamMembersTab } from "./members-team";
 import type { SettingsTab } from "./paths";
 import { ObservabilityPage } from "./observability";
 import { roleLabel } from "./people";
+import { RolesTab } from "./roles";
 import { SETTINGS_GROUPS } from "./settings-pages";
 import { UsagePage } from "./usage-page";
 
@@ -120,6 +121,8 @@ function SettingsPage({
           ) : (
             <MembersTab />
           )
+        ) : tab === "roles" ? (
+          <RolesTab />
         ) : tab === "access" ? (
           <AccessTab />
         ) : tab === "audit" ? (

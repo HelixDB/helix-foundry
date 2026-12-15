@@ -568,3 +568,23 @@
 .wk-pro-gate-action {
   flex: none;
 }
+
+/* Settings › Roles: an area per row, with what it holds under its name. */
+.wk-roles th[scope="row"] {
+  text-align: start;
+  color: var(--hf-text);
+  background: none;
+  font-size: var(--hf-text-sm);
+}
+.wk-roles th[scope="row"] small {
+  display: block;
+  margin-top: 2px;
+  color: var(--hf-muted);
+  font-weight: 400;
+}
+.wk-roles td {
+  min-width: 128px;
+}
+.wk-roles-fixed {
+  color: var(--hf-muted);
+}

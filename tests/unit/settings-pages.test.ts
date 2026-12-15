@@ -42,7 +42,15 @@ describe("Settings' groups", () => {
       ["Personal", ["Appearance", "Threads"]],
       [
         "Workspace",
-        ["General", "Members", "Access", "Sharing", "Connected apps"],
+        [
+          "General",
+          "Members",
+          "Roles",
+          "Access",
+          "Audit log",
+          "Sharing",
+          "Connected apps",
+        ],
       ],
       ["AI", ["AI models", "Answers", "People enrichment"]],
       ["Billing & usage", ["Plan & billing", "Usage", "Observability"]],
@@ -76,7 +84,7 @@ describe("Settings' groups", () => {
     expect(tabs).not.toContain("apps");
   });
 
-  it("gives a local build no Members, Access, People enrichment, plan or usage", async () => {
+  it("gives a local build no Members, Roles, Access, People enrichment, plan or usage", async () => {
     const m = await load({
       NEXT_PUBLIC_FOUNDRY_MODE: "local",
       NEXT_PUBLIC_FOUNDRY_ASSISTANT: "1",
@@ -85,7 +93,7 @@ describe("Settings' groups", () => {
     });
     expect(outline(m.settingsGroups("owner", false))).toEqual([
       ["Personal", ["Appearance", "Threads"]],
-      ["Workspace", ["General"]],
+      ["Workspace", ["General", "Audit log"]],
       ["AI", ["AI models", "Answers"]],
       ["Billing & usage", ["Observability"]],
     ]);
@@ -128,6 +136,8 @@ describe("the palette's Settings", () => {
       ["Appearance", "Settings › Personal", "/settings/appearance"],
       ["General", "Settings › Workspace", "/settings"],
       ["Members", "Settings › Workspace", "/settings/members"],
+      ["Roles", "Settings › Workspace", "/settings/roles"],
+      ["Audit log", "Settings › Workspace", "/settings/audit"],
       ["AI models", "Settings › AI", "/settings/ai"],
       ["Answers", "Settings › AI", "/settings/answers"],
       [

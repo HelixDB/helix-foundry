@@ -24,6 +24,12 @@ import { cx, useMedia } from "../kit";
 import { paths } from "../paths";
 import { useShell } from "./context";
 import { linkedSections, paletteSources } from "./nav";
+import { useAreaLevels } from "../areas/workspace/roles-access";
+import {
+  AREAS,
+  PALETTE_AREAS,
+  areaOfSection,
+} from "../areas/workspace/roles-model";
 import { readRecents, recordRecent, sectionIcon } from "./recents";
 import { shortcutKeys } from "./shortcut";
 import { fontOptions, useFont } from "./font";
@@ -70,7 +76,12 @@ export function CommandPalette({
     [theme, setTheme] = useTheme(),
     [font, setFont] = useFont(),
     small = useMedia("(max-width: 800px)"),
-    { assistant } = useShell();
+    { assistant } = useShell(),
+    // What the role has Hidden (Settings › Roles) isn't listed, and what it
+    // has at View offers no New.
+    levels = useAreaLevels(),
+    shows = (area: Parameters<typeof levels>[0]) => levels(area) !== "hidden",
+    edits = (area: Parameters<typeof levels>[0]) => levels(area) === "edit";
   const [query, setQuery] = useState(initialQuery),
     [active, setActive] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null),
@@ -96,6 +107,7 @@ export function CommandPalette({
   const results = useQueries({
     queries: paletteSources.map((s) => ({
       queryKey: [id, "palette", s.id],
+      enabled: shows(PALETTE_AREAS[s.id]),
       staleTime: 30000,
       queryFn: () => s.load(id),
     })),
@@ -118,16 +130,18 @@ export function CommandPalette({
           run: go(r.path),
         });
     // With no query, only the sections; typing also finds their sub-pages.
-    const pages = linkedSections.flatMap((n) => [
-      { title: n.label, to: n.to, icon: n.icon },
-      ...(q ? n.children(pathname) : [])
-        .filter((c) => c.to !== n.to)
-        .map((c) => ({
-          title: `${n.label} › ${c.label}`,
-          to: c.to,
-          icon: n.icon,
-        })),
-    ]);
+    const pages = linkedSections
+      .filter((n) => shows(areaOfSection(n.id)))
+      .flatMap((n) => [
+        { title: n.label, to: n.to, icon: n.icon },
+        ...(q ? n.children(pathname) : [])
+          .filter((c) => c.to !== n.to)
+          .map((c) => ({
+            title: `${n.label} › ${c.label}`,
+            to: c.to,
+            icon: n.icon,
+          })),
+      ]);
     const actions: (Entry & { terms: string })[] = [
       ...(assistant.available
         ? [
@@ -147,7 +161,7 @@ export function CommandPalette({
         : []),
       // Owners and admins connect data, make API sources (not in a local
       // build, which has no Helix MCP for them) and create ontologies.
-      ...(role !== "member"
+      ...(role !== "member" && edits("connectors")
         ? [
             {
               key: "action:add-data",
@@ -173,6 +187,10 @@ export function CommandPalette({
                     run: go(paths.newConnector("events")),
                   },
                 ]),
+          ]
+        : []),
+      ...(role !== "member" && edits("ontologies")
+        ? [
             {
               key: "action:new-ontology",
               group: "Actions",
@@ -247,6 +265,7 @@ export function CommandPalette({
         });
     if (q)
       paletteSources.forEach((s, i) => {
+        if (!shows(PALETTE_AREAS[s.id])) return;
         const ranked = (results[i]?.data || [])
           .map((x) => ({
             ...x,
@@ -283,6 +302,7 @@ export function CommandPalette({
     font,
     role,
     assistant,
+    AREAS.map((a) => levels(a.key)).join(),
   ]);
   useEffect(() => setActive(0), [q]);
   useEffect(() => {
