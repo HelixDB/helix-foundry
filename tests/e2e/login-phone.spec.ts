@@ -1,10 +1,11 @@
 import type { Page } from "@playwright/test";
 import { APP_ORIGIN, expect, mock, signIn, test } from "./support/mock";
 
-// The sign-in page on a phone (src/web/remind.tsx): before its ways to sign
-// in, it asks for an email to remind the visitor to try Foundry on a computer
-// (POST /remind, the mock's door in mock/reminders.ts). A computer is asked
-// for none.
+// The sign-in page on a phone (src/web/sign-in-landing.tsx, remind.tsx): its
+// first screen says what Foundry is, shows the demo and holds the ways to
+// sign in; under the providers it offers to remind the visitor by email to
+// try Foundry on a computer (POST /remind, the mock's door in
+// mock/reminders.ts). A computer is asked for none.
 
 const PHONE = { width: 390, height: 844 };
 const IPHONE =
@@ -21,7 +22,7 @@ const SENT =
 test.describe("on a phone", () => {
   test.use({ viewport: PHONE, userAgent: IPHONE, timezoneId: "Europe/London" });
 
-  test("asks for an email before its ways to sign in", async ({ page }) => {
+  test("offers a reminder under its ways to sign in", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     await page.goto("/login?return_to=%2Fontology%2Fnew");
@@ -39,7 +40,7 @@ test.describe("on a phone", () => {
       ["spellcheck", "false"],
     ])
       await expect(field).toHaveAttribute(name!, value!);
-    // Signing in is right under it, as it was.
+    // The providers come first, then the reminder, then email and password.
     const google = page.getByRole("button", { name: "Continue with Google" });
     const [formBox, googleBox, emailBox] = await Promise.all([
       form.boundingBox(),
@@ -49,8 +50,8 @@ test.describe("on a phone", () => {
         .getByLabel("Email")
         .boundingBox(),
     ]);
-    expect(formBox!.y).toBeLessThan(googleBox!.y);
-    expect(googleBox!.y).toBeLessThan(emailBox!.y);
+    expect(googleBox!.y).toBeLessThan(formBox!.y);
+    expect(formBox!.y).toBeLessThan(emailBox!.y);
     // Inside the phone's width, field and button on one line.
     expect(
       await page.evaluate(
@@ -153,7 +154,6 @@ test.describe("on a phone", () => {
       page.getByRole("button", { name: "Continue with Google" }),
     ).toBeVisible();
     await expect(remind(page)).toHaveCount(0);
-    await expect(page.getByText("or sign in on this phone")).toHaveCount(0);
   });
 
   test("stays over a failed sign-in's reason", async ({ page }) => {
@@ -188,15 +188,15 @@ test.describe("on a phone", () => {
 test.describe("in an app's built-in browser", () => {
   test.use({ viewport: PHONE, userAgent: X_ON_IPHONE });
 
-  test("asks for an email over Google's way out of the app", async ({
+  test("offers a reminder under Google's way out of the app", async ({
     page,
   }) => {
     await page.goto("/login?return_to=%2Fontology%2Fnew");
     const form = remind(page);
     await expect(form).toBeVisible();
     const google = page.getByRole("link", { name: "Continue with Google" });
-    expect((await form.boundingBox())!.y).toBeLessThan(
-      (await google.boundingBox())!.y,
+    expect((await google.boundingBox())!.y).toBeLessThan(
+      (await form.boundingBox())!.y,
     );
     await form
       .getByRole("textbox", { name: "Your email" })

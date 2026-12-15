@@ -1,0 +1,593 @@
+/* The hosted sign-in page as Foundry's front door (sign-in-landing.tsx).
+   A phone, the page most of its visitors see, is one column: the line, the
+   demo and the ways to sign in fill its first screen, what Foundry does
+   follows. From 1024px the sign-in sits left of the demo and the rest. */
+/* A faint warmth across the top of the page, from the brand's orange. */
+.hf-signin-page {
+  position: relative;
+  isolation: isolate;
+  overflow-x: clip;
+}
+.hf-signin-page::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 420px;
+  background: radial-gradient(
+    50% 100% at 50% 0%,
+    color-mix(in srgb, var(--hf-accent) 10%, transparent),
+    transparent
+  );
+  pointer-events: none;
+}
+.hf-signin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 12px var(--hf-space-2) var(--hf-space-5);
+}
+/* The line */
+.hf-signin-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-2);
+  min-height: 24px;
+}
+.hf-signin-brand {
+  display: inline-flex;
+  color: var(--hf-text);
+  text-decoration: none;
+}
+.hf-signin-brand .hf-brand-name {
+  font-size: 18px;
+}
+.hf-signin-free {
+  padding: 2px 8px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-raised);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  line-height: 16px;
+  white-space: nowrap;
+}
+/* Two lines on a phone: the size follows the column, so the longer line
+   ("business, in seconds.", 22 characters at Helix Mono's width) fits. */
+.hf-signin-title {
+  margin: 18px 0 0;
+  color: var(--hf-text);
+  font-family: var(--hf-font-display);
+  font-size: min(26px, calc((100vw - 32px) / 14));
+  font-weight: 400;
+  letter-spacing: -0.6px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.hf-signin-sub {
+  margin: 6px 0 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+/* The demo (sign-in-demo.tsx): a card on a faint dot grid. Its chat's
+   type follows the card's width, so it reads the same at every size. */
+.hf-demo {
+  position: relative;
+  container-type: inline-size;
+  margin: var(--hf-space-2) 0 0;
+  padding: 12px 12px 10px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background-color: var(--hf-raised);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--hf-border) 70%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 12px 12px;
+  background-position: 6px 6px;
+  box-shadow: var(--hf-shadow-1);
+}
+.hf-demo-graph {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.hf-demo-graph text {
+  font-family: var(--hf-font-mono);
+}
+.hf-demo-src {
+  fill: transparent;
+}
+.hf-demo-tile {
+  fill: var(--hf-logo-bg);
+  stroke: var(--hf-border);
+}
+.hf-demo-icon {
+  color: var(--hf-muted);
+}
+.hf-demo-src-name {
+  fill: var(--hf-text-2);
+  font-size: 10.5px;
+}
+.hf-demo-edge,
+.hf-demo-link {
+  fill: none;
+  stroke: var(--hf-border-strong);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+.hf-demo-rec rect {
+  fill: var(--hf-raised);
+  stroke: var(--hf-border);
+}
+.hf-demo-rec text {
+  fill: var(--hf-text-2);
+  font-size: 10px;
+}
+.hf-demo-hub rect {
+  fill: var(--hf-accent-soft);
+  stroke: var(--hf-accent-border);
+}
+.hf-demo-hub text {
+  fill: var(--hf-accent-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.hf-demo-rec,
+.hf-demo-hub {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.hf-demo-chat {
+  display: grid;
+  gap: 0.3em;
+  margin-top: 10px;
+  font-size: clamp(12px, 3.5cqi, 17px);
+}
+.hf-demo-q,
+.hf-demo-line {
+  margin: 0;
+  color: var(--hf-text);
+  line-height: 1.6;
+}
+.hf-demo-q {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.hf-demo-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.4em;
+  height: 1.4em;
+  border: 1px solid var(--hf-accent-border);
+  border-radius: 50%;
+  background: var(--hf-accent-soft);
+  color: var(--hf-accent-text);
+}
+.hf-demo-avatar svg {
+  width: 0.8em;
+  height: 0.8em;
+}
+.hf-demo-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.5em;
+  padding-left: 1.9em;
+}
+/* The Analyst's citation chip (.ak-chip), in the chat's units. */
+.hf-demo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  height: 1.55em;
+  padding: 0 0.5em;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+  font-size: 0.9em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.hf-demo-chip img,
+.hf-demo-chip svg {
+  width: 1em;
+  height: 1em;
+}
+/* "Example" and Stop, in the graph's empty corner over its hub. */
+.hf-demo-foot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+}
+
+/* The ways to sign in */
+.hf-signin-card {
+  margin-top: 20px;
+  scroll-margin-top: var(--hf-space-2);
+}
+.hf-signin .hf-gate-alert {
+  margin: 0 0 var(--hf-space-2);
+}
+.hf-signin .hf-gate-body {
+  gap: 8px;
+  margin-top: 12px;
+}
+.hf-signin .hf-gate-or + .hf-gate-body {
+  margin-top: 12px;
+}
+.hf-signin .hf-provider-button {
+  height: 44px;
+}
+.hf-signin .hf-provider-button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.hf-signin .hf-remind {
+  margin-top: 12px;
+}
+
+/* What Foundry does, reads and costs */
+.hf-signin-more {
+  display: grid;
+  gap: var(--hf-space-5);
+  margin-top: var(--hf-space-6);
+}
+/* What you get: a line each, after a soft icon tile. */
+.hf-signin-benefits {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hf-signin-benefits li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  line-height: 1.4;
+}
+.hf-signin-benefit-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--hf-accent-border);
+  border-radius: var(--hf-radius);
+  background: var(--hf-accent-soft);
+  color: var(--hf-accent-text);
+}
+.hf-signin-label {
+  margin: 0;
+  color: var(--hf-muted);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-base);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+/* Two even rows of six on a phone, one of twelve when wide. */
+.hf-signin-sources ul {
+  display: grid;
+  grid-template-columns: repeat(6, max-content);
+  justify-content: space-between;
+  gap: 10px 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A failed sign-in on a phone: the alert takes the demo's place. */
+@media (max-width: 1023px) {
+  .hf-signin.has-error .hf-demo {
+    display: none;
+  }
+}
+@media (min-width: 600px) {
+  .hf-signin {
+    max-width: 460px;
+    padding-top: var(--hf-space-5);
+  }
+}
+/* Wide: sign-in left; the demo, then the rest, right. */
+@media (min-width: 1024px) {
+  .hf-signin {
+    max-width: 1160px;
+    grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      "hero demo"
+      "signin demo"
+      "signin more";
+    align-items: start;
+    column-gap: clamp(56px, 6vw, 96px);
+    padding: 56px 40px 72px;
+  }
+  .hf-signin-page::before {
+    height: 600px;
+  }
+  .hf-signin-hero {
+    grid-area: hero;
+  }
+  .hf-demo {
+    grid-area: demo;
+    margin-top: 0;
+    padding: 20px 20px 16px;
+  }
+  .hf-demo-foot {
+    top: 10px;
+    right: 10px;
+  }
+  .hf-signin-card {
+    grid-area: signin;
+    margin-top: var(--hf-space-5);
+  }
+  .hf-signin-more {
+    grid-area: more;
+    margin-top: var(--hf-space-5);
+  }
+  .hf-signin-title {
+    margin-top: var(--hf-space-5);
+    font-size: 30px;
+    line-height: 1.2;
+  }
+  .hf-signin-sub {
+    margin-top: 12px;
+    font-size: var(--hf-text-lg);
+  }
+}
+/* One row of twelve once the column holds it, scrollbar or not. */
+@media (min-width: 1100px) {
+  .hf-signin-sources ul {
+    grid-template-columns: repeat(12, max-content);
+    justify-content: start;
+  }
+}
+
+/* The demo's motion, only where the reader allows it. Each part runs an
+   8 s loop two and a half times and so ends on its half, the finished
+   frame the markup draws: 1 s is 12.5%. The sources' edges draw, the
+   records pop, their links draw to the customer, the question types, the
+   answer's lines rise and each chip in turn lights what it cites; it holds, fades
+   and starts again. Stop, or the hub's last loop ending, shows that frame
+   at once (data-still). */
+@media (prefers-reduced-motion: no-preference) {
+  .hf-demo-stage {
+    --hf-demo-run: 8s var(--hf-ease);
+  }
+  .hf-demo-src {
+    animation: hf-demo-lit-bg 8s linear calc(var(--lit) * 350ms) 2.5 both;
+  }
+  .hf-demo-edge {
+    animation:
+      hf-demo-edge var(--hf-demo-run) calc(var(--i) * 50ms) 2.5 both,
+      hf-demo-lit-line 8s linear calc(var(--lit) * 350ms) 2.5 both;
+  }
+  .hf-demo-rec {
+    animation: hf-demo-rec var(--hf-demo-run) calc(var(--i) * 40ms) 2.5 both;
+  }
+  .hf-demo-rec rect {
+    animation: hf-demo-lit-rec 8s linear calc(var(--lit) * 350ms) 2.5 both;
+  }
+  .hf-demo-link {
+    animation:
+      hf-demo-link var(--hf-demo-run) calc(var(--i) * 40ms) 2.5 both,
+      hf-demo-lit-line 8s linear calc(var(--lit) * 350ms) 2.5 both;
+  }
+  .hf-demo-hub {
+    animation: hf-demo-hub var(--hf-demo-run) 0s 2.5 both;
+  }
+  .hf-demo-avatar {
+    animation: hf-demo-avatar var(--hf-demo-run) 0s 2.5 both;
+  }
+  .hf-demo-q-text {
+    animation: hf-demo-ask 8s linear 0s 2.5 both;
+  }
+  .hf-demo-line {
+    animation: hf-demo-line var(--hf-demo-run) calc(var(--i) * 120ms) 2.5 both;
+  }
+  .hf-demo-chip {
+    animation: hf-demo-chip var(--hf-demo-run) calc(var(--i) * 350ms) 2.5 both;
+  }
+  [data-still] .hf-demo-stage,
+  [data-still] .hf-demo-stage * {
+    animation: none !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-demo-toggle {
+    display: none;
+  }
+}
+@keyframes hf-demo-edge {
+  0%,
+  2.5% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  10%,
+  85% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  91%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+@keyframes hf-demo-rec {
+  0%,
+  8.75% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  12.5%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  91%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes hf-demo-link {
+  0%,
+  11% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  16%,
+  85% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  91%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+@keyframes hf-demo-hub {
+  0%,
+  15% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  19%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  91%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes hf-demo-avatar {
+  0%,
+  16% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  18.5%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  91%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+/* Typed: one step a character of the question's 27. */
+@keyframes hf-demo-ask {
+  0%,
+  17.5% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 1;
+    animation-timing-function: steps(27, end);
+  }
+  23.75%,
+  85% {
+    clip-path: inset(0);
+    opacity: 1;
+  }
+  91%,
+  100% {
+    clip-path: inset(0);
+    opacity: 0;
+  }
+}
+@keyframes hf-demo-line {
+  0%,
+  25% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  29%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  91%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes hf-demo-chip {
+  0%,
+  28% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  31%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* A chip lights the source, edge, record and link it cites. */
+@keyframes hf-demo-lit-bg {
+  0%,
+  28%,
+  40%,
+  100% {
+    fill: transparent;
+  }
+  31%,
+  35% {
+    fill: var(--hf-accent-soft);
+  }
+}
+@keyframes hf-demo-lit-line {
+  0%,
+  28%,
+  40%,
+  100% {
+    stroke: var(--hf-border-strong);
+  }
+  31%,
+  35% {
+    stroke: var(--hf-accent);
+  }
+}
+@keyframes hf-demo-lit-rec {
+  0%,
+  28%,
+  40%,
+  100% {
+    fill: var(--hf-raised);
+    stroke: var(--hf-border);
+  }
+  31%,
+  35% {
+    fill: var(--hf-accent-soft);
+    stroke: var(--hf-accent);
+  }
+}
