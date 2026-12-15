@@ -155,8 +155,8 @@ Amazon RDS service icon from AWS's official Architecture Icons (release 07302021
 Source: https://cdn.jsdelivr.net/npm/aws-svg-icons@3.0.0-2021-07-30/lib/Architecture-Service-Icons_07302021/Arch_Database/64/Arch_Amazon-RDS_64.svg
 Used to name the integration (nominative use); the mark belongs to its owner.
 
-Amazon Redshift service icon from the AWS Architecture Icons (package 07312026), Arch_Amazon-Redshift_16.svg, the size AWS draws for small use: its white glyph on the Analytics purple #8C4FFF tile, which reads on both themes, so it has no dark variant. Only the px width and height and the unused xlink namespace were removed; the tile and paths are unmodified.
-Source: https://aws.amazon.com/architecture/icons/ (Architecture-Service-Icons_07312026/Arch_Analytics/16/Arch_Amazon-Redshift_16.svg)
+Amazon Redshift service icon from AWS's official Architecture Icons (release 07302021, Arch_Analytics/Arch_64/Arch_Amazon-Redshift_64.svg, as the npm package aws-svg-icons 3.0.0-2021-07-30 vendors it): the white glyph on the Analytics category's purple gradient, the tile the AWS console shows for Redshift (AWS's newer icon packages make it a flat #8C4FFF). The tile is part of the icon, and the icon reads on both themes, so there is no dark variant. Only the XML declaration, Sketch comment and description, the px width and height and the unused xlink namespace were removed and the title set to "Amazon Redshift"; the tile and glyph are unmodified.
+Source: https://cdn.jsdelivr.net/npm/aws-svg-icons@3.0.0-2021-07-30/lib/Architecture-Service-Icons_07302021/Arch_Analytics/Arch_64/Arch_Amazon-Redshift_64.svg
 Used to name the integration (nominative use); the mark belongs to its owner.
 
 Oracle mark from Simple Icons 13.21.0 (CC0), using Oracle's red #F80000. Simple Icons dropped it in 14.0.0, so 13.21.0 is the last release that has it. The only change is that #F80000 is set as the path's fill. It reads on both themes, so there is no dark variant.
