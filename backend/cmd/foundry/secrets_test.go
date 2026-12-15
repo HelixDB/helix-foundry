@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +20,13 @@ import (
 // file without root.
 func own() secretsLayout {
 	return secretsLayout{owner: ids{uid: os.Getuid(), gid: os.Getgid()}, readers: map[string]int{}}
+}
+
+func requirePOSIX(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("init-secrets sets POSIX ownership and file modes")
+	}
 }
 
 func noEnv(string) string { return "" }
@@ -47,6 +55,7 @@ func modeOf(t *testing.T, path string) fs.FileMode {
 // A new install gets four random secrets, in the forms their readers take,
 // readable only by their owner, and its directory can't be listed by others.
 func TestInitSecretsGenerates(t *testing.T) {
+	requirePOSIX(t)
 	dir := filepath.Join(t.TempDir(), "secrets")
 	var log bytes.Buffer
 	if err := initSecrets(dir, own(), noEnv, logged(&log)); err != nil {
@@ -85,6 +94,7 @@ func TestInitSecretsGenerates(t *testing.T) {
 // Running again, as every start does, keeps every secret as it was, and
 // never logs one.
 func TestInitSecretsKeeps(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	if err := initSecrets(dir, own(), noEnv, logged(&bytes.Buffer{})); err != nil {
 		t.Fatal(err)
@@ -121,6 +131,7 @@ func TestInitSecretsKeeps(t *testing.T) {
 // written, not new ones, so MySQL's password and the key that sealed its
 // credentials still match.
 func TestInitSecretsAdoptsVariables(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	env := map[string]string{
 		"FOUNDRY_LOCAL_TOKEN":    "token-0123456789abcdef0123456789abcdef",
@@ -144,6 +155,7 @@ func TestInitSecretsAdoptsVariables(t *testing.T) {
 
 // A file some other service reads is its group's too.
 func TestInitSecretsReaders(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	layout := own()
 	layout.readers[secretSiteToken] = os.Getgid()
@@ -171,6 +183,7 @@ func TestInitSecretsReaders(t *testing.T) {
 // An empty file is refused, never filled: it may be the key that sealed
 // the install's credentials.
 func TestInitSecretsRefusesAnEmptyFile(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, secretConnectorKey), []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -203,6 +216,7 @@ func TestInitSecretsCannotWrite(t *testing.T) {
 }
 
 func TestRunInitSecretsFlags(t *testing.T) {
+	requirePOSIX(t)
 	dir := t.TempDir()
 	if err := runInitSecrets([]string{"--dir", dir, "--owner", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
 		"--reader", "mysql-password=" + strconv.Itoa(os.Getgid())}, noEnv, logged(&bytes.Buffer{})); err != nil {
