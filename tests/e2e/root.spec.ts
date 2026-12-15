@@ -1,15 +1,15 @@
 import { expect, signIn, test } from "./support/mock";
 
-// The hosted site's / (src/proxy.ts): the landing page on helix-website for
-// a visitor who isn't signed in, and the app, on Ask, for anyone with a
-// session.
+// The hosted site's / (src/app/(app)/page.tsx): sign-in, Foundry's front
+// door, for a visitor who isn't signed in, and the app, on Ask, for anyone
+// with a session.
 
-test("sends a visitor to the landing page, and the signed in to the app", async ({
+test("sends a visitor to sign-in, and the signed in to the app", async ({
   page,
 }) => {
   const out = await page.request.get("/?utm_source=x", { maxRedirects: 0 });
   expect(out.status()).toBe(307);
-  expect(out.headers().location).toBe("https://www.helix-db.com/?utm_source=x");
+  expect(out.headers().location).toBe("/login?utm_source=x");
 
   await signIn(page);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
@@ -22,10 +22,10 @@ test("sends a visitor to the landing page, and the signed in to the app", async 
   await page.goto("/");
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
 
-  // Signed out, it is the landing page again.
+  // Signed out, it is sign-in again.
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   const again = await page.request.get("/", { maxRedirects: 0 });
-  expect(again.headers().location).toBe("https://www.helix-db.com/");
+  expect(again.headers().location).toBe("/login");
 });

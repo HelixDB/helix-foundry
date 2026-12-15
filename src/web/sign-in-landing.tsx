@@ -51,11 +51,15 @@ export function SignInLanding({
       <main className={"hf-signin" + (alert ? " has-error" : "")}>
         <header className="hf-signin-hero">
           <div className="hf-signin-top">
-            <a href="/" className="hf-signin-brand" aria-label="Helix Foundry">
+            <span
+              className="hf-signin-brand"
+              role="img"
+              aria-label="Helix Foundry"
+            >
               <span className="hf-brand-name">
                 helix<span>foundry</span>
               </span>
-            </a>
+            </span>
             <span className="hf-signin-free">Free to start</span>
           </div>
           <h1 className="hf-signin-title">
