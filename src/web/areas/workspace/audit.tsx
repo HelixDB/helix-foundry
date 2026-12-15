@@ -149,8 +149,12 @@ function AuditLog() {
     now = useNow(60_000);
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => readFilters(params), [params]);
-  const update = (next: AuditFilters) =>
-    setParams(writeFilters(next), { replace: true });
+  // Each change reads the filters from the URL as it is when it applies,
+  // so one made before the page re-renders (right after Clear) keeps it.
+  const update = (change: (current: AuditFilters) => AuditFilters) =>
+    setParams((prev) => writeFilters(change(readFilters(prev))), {
+      replace: true,
+    });
   // The search box, sent 300 ms after typing stops; a change made
   // elsewhere (Clear, Back) shows in it.
   const [text, setText] = useState(filters.q),
@@ -162,7 +166,7 @@ function AuditLog() {
     if (text === filters.q) return;
     const t = setTimeout(() => {
       sent.current = text;
-      update({ ...filters, q: text });
+      update((f) => ({ ...f, q: text }));
     }, 300);
     return () => clearTimeout(t);
     // `update` is a new function each render; the text and filters decide.
@@ -325,7 +329,7 @@ function AuditLog() {
                 variant="ghost"
                 onClick={() => {
                   setText((sent.current = ""));
-                  update({ q: "" });
+                  update(() => ({ q: "" }));
                 }}
               >
                 Clear
@@ -364,9 +368,9 @@ function AuditLog() {
           label="Area"
           value={filters.area ? auditKey("area", filters.area) : ""}
           onChange={(v) =>
-            update(
+            update((f) =>
               withArea(
-                filters,
+                f,
                 AREAS.find((a) => auditKey("area", a) === v),
               ),
             )
@@ -382,19 +386,19 @@ function AuditLog() {
         <FilterSelect
           label="Action"
           value={filters.action ? auditKey("action", filters.action) : ""}
-          onChange={(v) => update(withParam(filters, "action", v))}
+          onChange={(v) => update((f) => withParam(f, "action", v))}
           options={actionOptions(filters.area)}
         />
         <FilterSelect
           label="Actor"
           value={actor ? `${auditKey("kind", actor.kind)}:${actor.id}` : ""}
-          onChange={(v) => update(withParam(filters, "actor", v))}
+          onChange={(v) => update((f) => withParam(f, "actor", v))}
           options={actorOptions(names, actor)}
         />
         <FilterSelect
           label="Source"
           value={filters.source ? auditKey("source", filters.source) : ""}
-          onChange={(v) => update(withParam(filters, "source", v))}
+          onChange={(v) => update((f) => withParam(f, "source", v))}
           options={[
             { value: "", label: "Any source" },
             ...SOURCES.map((s) => ({
@@ -406,7 +410,7 @@ function AuditLog() {
         <FilterSelect
           label="Resource"
           value={resource ? auditKey("resource", resource.type) : ""}
-          onChange={(v) => update(withParam(filters, "resource", v))}
+          onChange={(v) => update((f) => withParam(f, "resource", v))}
           options={[
             { value: "", label: "Any resource" },
             ...RESOURCE_TYPES.map((t) => ({
@@ -423,7 +427,7 @@ function AuditLog() {
             value={filters.from || ""}
             min={historyStarts?.slice(0, 10)}
             max={filters.to}
-            onChange={(e) => update({ ...filters, from: e.target.value })}
+            onChange={(e) => update((f) => ({ ...f, from: e.target.value }))}
           />
         </label>
         <label className="hf-filter-select wk-audit-day">
@@ -433,7 +437,7 @@ function AuditLog() {
             aria-label="To"
             value={filters.to || ""}
             min={filters.from}
-            onChange={(e) => update({ ...filters, to: e.target.value })}
+            onChange={(e) => update((f) => ({ ...f, to: e.target.value }))}
           />
         </label>
         {resource?.id && (
@@ -444,7 +448,7 @@ function AuditLog() {
             aria-label={`Remove filter: only ${onlyResource}`}
             title="Remove this filter"
             onClick={() =>
-              update({ ...filters, resource: { type: resource.type } })
+              update((f) => ({ ...f, resource: { type: resource.type } }))
             }
           >
             Only {onlyResource}
@@ -508,7 +512,7 @@ function AuditLog() {
           onClose={() => setOpen(undefined)}
           onFilter={(next) => {
             setOpen(undefined);
-            update(next(filters));
+            update(next);
           }}
         />
       )}
