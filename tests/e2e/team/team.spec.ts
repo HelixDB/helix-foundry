@@ -250,13 +250,15 @@ test("shows nothing of Helix's", async ({ page }) => {
   await page.goto("/settings");
   await signIn(page, "ada@example.com");
   await expect(page).toHaveURL(/\/settings$/);
-  const tabs = page.getByRole("tablist", { name: "Settings" });
-  await expect(tabs.getByRole("tab")).toHaveText([
-    "General",
+  const settings = page.getByRole("navigation", { name: "Settings pages" });
+  await expect(settings.getByRole("link")).toHaveText([
     "Appearance",
+    "Threads",
+    "General",
+    "Members",
     "AI models",
     "Answers",
-    "Members",
+    "Observability",
   ]);
   await expect(page.getByText(/Helix dashboard/)).toHaveCount(0);
   await page.goto("/settings/billing");
@@ -269,12 +271,12 @@ test("shows nothing of Helix's", async ({ page }) => {
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  // The account menu names no plan or usage.
+  // The account menu is Settings and Sign out.
   await page.getByRole("button", { name: "Account" }).click();
-  await expect(
-    page.getByRole("menuitem", { name: /Plan & billing/ }),
-  ).toHaveCount(0);
-  await expect(page.getByRole("menuitem", { name: "Members" })).toBeVisible();
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
+    "Settings",
+    "Sign out",
+  ]);
   await page.keyboard.press("Escape");
 
   // No Slack: Slack's app is Helix's.

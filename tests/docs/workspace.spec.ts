@@ -116,7 +116,7 @@ test("workspace: settings, members and Pro", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Settings" }),
+    page.getByRole("heading", { level: 1, name: "General" }),
   ).toBeVisible();
   await shot(page, "workspace", "settings");
   await page.goto("/settings/members");
@@ -201,8 +201,9 @@ test("workspace: video", async ({ browser }) => {
   );
   await caption(page, "Invite the people you work with from Settings");
   await click(page.getByRole("button", { name: "Account" }));
-  await click(page.getByRole("menuitem", { name: /^Plan & billing/ }));
-  await click(page.getByRole("tab", { name: "Members" }));
+  await click(page.getByRole("menuitem", { name: "Settings" }));
+  const settings = page.getByRole("navigation", { name: "Settings pages" });
+  await click(settings.getByRole("link", { name: "Members" }));
   await click(page.getByRole("button", { name: "Invite people" }));
   const invite = page.getByRole("dialog", { name: "Invite to Globex" });
   await type(invite.getByLabel("Email"), "alan@example.com");
@@ -212,7 +213,7 @@ test("workspace: video", async ({ browser }) => {
     page,
     "Every plan has every connector; paid plans sync more often",
   );
-  await click(page.getByRole("tab", { name: "Plan & billing" }));
+  await click(settings.getByRole("link", { name: "Plan & billing" }));
   await page.waitForTimeout(1800);
   await click(page.getByRole("button", { name: "Upgrade", exact: true }));
   await caption(

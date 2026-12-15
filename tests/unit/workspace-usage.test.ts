@@ -11,7 +11,7 @@ import type { MockReply } from "../../mock/http";
 import { routes } from "../../mock/routes";
 import { config, db, resetState } from "../../mock/state";
 
-// The account menu's Usage section: the month's AI spend by task against
+// Settings › Usage: the month's AI spend by task against
 // each cap, read from the WFE's GetFoundryUsage, and the mock's route.
 
 const entry = (

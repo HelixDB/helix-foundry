@@ -6,11 +6,12 @@ import type {
 import { api } from "../../api";
 import { formatUsd } from "../documents/model";
 
-// The workspace's AI spend this month by task, for the account menu
-// (the backend's GetFoundryUsage): the UTC calendar month the caps
-// count, each task's spend against its cap, spend on the workspace's own
-// model key included. Drafts record tokens, not dollars, and titles no
-// spend, so neither has a row. Read when the menu opens, kept briefly: work spends while it is open.
+// The workspace's AI spend this month by task, for Settings › Usage and
+// Observability (the backend's GetFoundryUsage): the UTC calendar month the
+// caps count, each task's spend against its cap, spend on the workspace's
+// own model key included. Drafts record tokens, not dollars, and titles no
+// spend, so neither has a row. Kept briefly: work spends while a page is
+// open.
 
 export const usageKey = (workspaceId: string) => [workspaceId, "foundry-usage"];
 export const usageQuery = (workspaceId: string) => ({
@@ -25,7 +26,7 @@ export const usageQuery = (workspaceId: string) => ({
 });
 
 /**
- * The tasks the menu shows, in order, with what each one's spend is. API
+ * The tasks Usage shows, in order, with what each one's spend is. API
  * sources' spend is part of loads'.
  */
 const TASKS: readonly {
@@ -88,14 +89,14 @@ export type UsageRow = {
   held?: string;
 };
 
-/** The menu's Usage section: the month's total, its reset and the rows. */
+/** Usage's page: the month's total, its reset and the rows. */
 export type UsageView = { total: string; resets: string; rows: UsageRow[] };
 
 const PLACEHOLDER = "—";
 
 /**
- * The Usage section of `usage`. Until it is read (or when it can't be),
- * every task shows a dash and an empty bar, so the open menu keeps its
+ * The Usage page of `usage`. Until it is read (or when it can't be),
+ * every task shows a dash and an empty bar, so the page keeps its
  * height. A task the WFE doesn't send, or one this page doesn't know, has
  * no row.
  *

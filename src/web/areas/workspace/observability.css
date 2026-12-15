@@ -1,0 +1,81 @@
+/* Settings › Observability (observability.tsx): a row of figures, drawn as
+   the agents' run figures (automations.css au-stat), then sections. */
+.wk-obs-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--hf-space-1);
+  margin: 0;
+}
+.wk-obs-stat {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-surface);
+}
+.wk-obs-stat dt {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.wk-obs-stat dd {
+  margin: 0;
+}
+.wk-obs-value {
+  color: var(--hf-text);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.wk-obs-note {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Each ontology: its name and database, then its last load's badge. */
+.wk-obs-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wk-obs-list li + li {
+  border-top: 1px solid var(--hf-border);
+}
+.wk-obs-row {
+  display: flex;
+  align-items: center;
+  gap: var(--hf-space-2);
+  padding: 10px var(--hf-space-2);
+  color: var(--hf-text);
+  text-decoration: none;
+}
+.wk-obs-row:hover {
+  background: var(--hf-hover);
+}
+.wk-obs-row:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.wk-obs-name {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  font-weight: 500;
+}
+.wk-obs-name small {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-obs-name small:empty {
+  display: none;
+}

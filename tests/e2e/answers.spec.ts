@@ -8,7 +8,7 @@ test("an owner saves how answers read, and it is kept", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings/answers");
   await expect(
-    page.getByRole("tab", { name: "Answers", selected: true }),
+    page.getByRole("heading", { level: 1, name: "Answers" }),
   ).toBeVisible();
   await expect(page.getByText(/agents’ through the Helix MCP\./)).toBeVisible();
   const save = page.getByRole("button", { name: "Save", exact: true });

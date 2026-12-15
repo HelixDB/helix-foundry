@@ -11,8 +11,9 @@ import {
   test,
 } from "./support/mock";
 
-// The workspace area: settings (general, members and invitations, plan and
-// billing) and the account menu. Ada owns Acme, which is on Foundry
+// The workspace area: settings (the Settings panel, general, members and
+// invitations, plan and billing, usage, observability) and the account
+// menu. Ada owns Acme, which is on Foundry
 // Pro; Alan and Eve are members of it. Upgrades start from a new, Free workspace;
 // switches between Pro and Max start from Acme.
 
@@ -30,7 +31,7 @@ function checkoutTiers(page: Page) {
   return tiers;
 }
 
-test("the account menu's usage fits once its numbers replace the dashes", async ({
+test("Settings › Usage fits once its numbers replace the dashes", async ({
   page,
 }) => {
   // WebKit kept a grid track at the dash's width when only the text changed;
@@ -60,71 +61,119 @@ test("the account menu's usage fits once its numbers replace the dashes", async 
     });
   });
   await signIn(page);
-  await page.getByRole("button", { name: "Account" }).click();
-  const menu = page.getByRole("menu"),
-    usage = menu.locator(".wk-usage");
-  await expect(usage.locator(".wk-usage-total")).toContainText("—");
+  await page.goto("/settings/usage");
+  const usage = page.locator(".wk-settings");
+  await expect(usage.locator(".wk-usage-total")).toHaveText("—");
   answer();
-  await expect(usage.locator(".wk-usage-total")).toContainText("$0.17");
-  await expect(usage.locator(".wk-usage-row")).toHaveText([
-    "Loads$0.13 of $100.00",
-    "Questions$0.04",
+  await expect(usage.locator(".wk-usage-total")).toHaveText("$0.17");
+  await expect(usage.locator(".wk-usage-amount")).toHaveText([
+    "$0.13 of $100.00",
+    "$0.04",
   ]);
-  expect(await menu.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  await expect(
+    usage.getByRole("meter", { name: "Loads of its cap" }),
+  ).toHaveAttribute("aria-valuenow", "0");
+  expect(await usage.evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
 });
 
-test("shows the workspace and opens settings from the account menu", async ({
+test("opens Settings from the account menu, its pages from the Settings panel", async ({
   page,
 }) => {
   await signIn(page);
   await page.getByRole("button", { name: "Account" }).click();
-  // The menu names the plan beside Plan & billing.
-  await expect(
-    page.getByRole("menuitem", { name: "Plan & billing" }),
-  ).toContainText("Pro");
-  // It shows this month's AI spend by task, each against its cap.
-  const usage = page.getByRole("menu").locator(".wk-usage");
-  await expect(usage).toContainText("This month");
-  await expect(usage.locator(".wk-usage-row")).toHaveText([
-    /^Loads<?\$[\d.]+ of \$100\.00$/,
-    /^API sources<?\$[\d.]+ of \$20\.00$/,
-    /^Questions<?\$[\d.]+ of \$30\.00$/,
-    /^Run assessments<?\$[\d.]+ of \$20\.00$/,
-    /^Review suggestions<?\$[\d.]+ of \$10\.00$/,
-  ]);
+  // The menu is who you are, Settings and Sign out: the plan, members,
+  // usage and the theme are Settings' pages.
+  const menu = page.getByRole("menu");
+  await expect(menu).toContainText("Owner · Acme");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Settings" }),
+    page.getByRole("heading", { level: 1, name: "General" }),
   ).toBeVisible();
-  await expect(page.getByRole("tab", { name: "General" })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  const panel = page.getByRole("navigation", { name: "Settings pages" });
+  await expect(panel.getByRole("heading")).toHaveText([
+    "Personal",
+    "Workspace",
+    "AI",
+    "Billing & usage",
+  ]);
+  await expect(panel.getByRole("link", { name: "General" })).toHaveAttribute(
+    "aria-current",
+    "page",
   );
-  const facts = page.getByRole("tabpanel");
+  const facts = page.locator(".wk-settings");
   await expect(facts).toContainText("Acme");
   await expect(facts).toContainText("acme");
   // Created in the stamp's default region, one the WFE accepts.
   await expect(facts).toContainText("us-east-2");
   await expect(facts).toContainText("Owner");
 
-  // Tabs are pages: the URL follows, and reloading keeps the tab.
-  await page.getByRole("tab", { name: "Plan & billing" }).click();
+  // Each is a page: the URL follows, and reloading keeps it.
+  await panel.getByRole("link", { name: "Plan & billing" }).click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
   await page.reload();
   await expect(
-    page.getByRole("tab", { name: "Plan & billing" }),
-  ).toHaveAttribute("aria-selected", "true");
+    page.getByRole("heading", { level: 1, name: "Plan & billing" }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("link", { name: "Plan & billing" }),
+  ).toHaveAttribute("aria-current", "page");
+
+  // Usage: this month's AI spend by task, each against its cap.
+  await panel.getByRole("link", { name: "Usage" }).click();
+  await expect(page).toHaveURL(/\/settings\/usage$/);
+  await expect(page.locator(".wk-usage-name")).toHaveText([
+    /^Loads/,
+    /^API sources/,
+    /^Questions/,
+    /^Run assessments/,
+    /^Review suggestions/,
+  ]);
+  await expect(page.locator(".wk-usage-amount")).toHaveText([
+    /^<?\$[\d.]+ of \$100\.00$/,
+    /^<?\$[\d.]+ of \$20\.00$/,
+    /^<?\$[\d.]+ of \$30\.00$/,
+    /^<?\$[\d.]+ of \$20\.00$/,
+    /^<?\$[\d.]+ of \$10\.00$/,
+  ]);
+
+  // Observability: the workspace at a glance.
+  await panel.getByRole("link", { name: "Observability" }).click();
+  await expect(page).toHaveURL(/\/settings\/observability$/);
+  await expect(page.locator(".wk-obs-stat dt")).toContainText([
+    "Ontologies",
+    "Dashboards",
+    "AI spend",
+  ]);
+  await expect(page.locator(".wk-obs-row")).not.toHaveCount(0);
+
   await page.goto("/settings/nowhere");
   await expect(
     page.getByRole("heading", { name: "We couldn’t find that page" }),
   ).toBeVisible();
 });
 
+test("keeps Access and Connected apps from a member's Settings panel", async ({
+  page,
+}) => {
+  await signIn(page, "alan@example.com");
+  await page.goto("/settings");
+  const panel = page.getByRole("navigation", { name: "Settings pages" });
+  await expect(panel.getByRole("link", { name: "Members" })).toBeVisible();
+  await expect(panel.getByRole("link", { name: "Access" })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Connected apps" })).toHaveCount(
+    0,
+  );
+});
+
 test("lists members and invites people by email", async ({ page }) => {
   await signIn(page);
-  await page.getByRole("button", { name: "Account" }).click();
-  await page.getByRole("menuitem", { name: "Members" }).click();
+  await page.goto("/settings");
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("link", { name: "Members" })
+    .click();
   await expect(page).toHaveURL(/\/settings\/members$/);
   const members = page.getByRole("list", { name: "Members" });
   await expect(members.getByRole("listitem")).toHaveCount(3);
@@ -185,10 +234,13 @@ test("a member sees members and the plan read-only", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Invite people" })).toHaveCount(
     0,
   );
-  await expect(page.getByRole("tabpanel")).toContainText(
+  await expect(page.locator(".wk-settings")).toContainText(
     "Only owners and admins can invite people.",
   );
-  await page.getByRole("tab", { name: "Plan & billing" }).click();
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("link", { name: "Plan & billing" })
+    .click();
   await expect(
     page.getByRole("heading", { name: /Foundry Pro/ }),
   ).toContainText("Active");
@@ -199,7 +251,7 @@ test("a member sees members and the plan read-only", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Manage billing" }),
   ).toHaveCount(0);
-  await expect(page.getByRole("tabpanel")).toContainText(
+  await expect(page.locator(".wk-settings")).toContainText(
     "Only owners and admins can change the plan.",
   );
   // And the WFE refuses them, through the BFF, all the same.
@@ -272,7 +324,7 @@ test("upgrades to Pro through checkout, cancels and resumes", async ({
     page.getByRole("heading", { name: /Foundry Pro/ }),
   ).toContainText("Active");
   await expect(toast(page, "Globex is on Foundry Pro")).toBeVisible();
-  await expect(page.getByRole("tabpanel")).toContainText("Renews on");
+  await expect(page.locator(".wk-settings")).toContainText("Renews on");
   await expect(page.getByRole("region", { name: "Foundry Pro" })).toContainText(
     "Current plan",
   );
@@ -338,13 +390,9 @@ test("buys Max through checkout and shows it wherever the plan shows", async ({
   ).not.toContainText("Current plan");
   expect(tiers).toEqual(["FOUNDRY_TIER_MAX"]);
 
-  // The account menu names Max too, and the user, whom the mock names from
-  // their email.
+  // The account menu names the user, whom the mock names from their email.
   await page.getByRole("button", { name: "Account" }).click();
   await expect(page.getByRole("menu")).toContainText("Grace");
-  await expect(
-    page.getByRole("menuitem", { name: "Plan & billing" }),
-  ).toContainText("Max");
 });
 
 test("switches Pro to Max and back, and cancels and resumes Max", async ({

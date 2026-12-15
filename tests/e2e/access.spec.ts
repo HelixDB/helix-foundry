@@ -409,12 +409,19 @@ test("a restricted member sees only what their sources cover", async ({
     await as.goto(path);
     await expect(as, path).toHaveURL(/\/ask(\/|\?|$)|\/ontology\/ont_/);
   }
+  // Her Settings is Personal alone (her theme and threads), opening on
+  // Appearance.
   await as.getByRole("button", { name: "Account" }).click();
-  await expect(as.getByRole("menuitem", { name: "Settings" })).toHaveCount(0);
+  await expect(as.getByRole("menu").getByRole("menuitem")).toHaveText([
+    "Settings",
+    "Slack",
+    "Sign out",
+  ]);
+  await as.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(as).toHaveURL(/\/settings\/appearance$/);
   await expect(
-    as.getByRole("menuitem", { name: "Plan & billing" }),
-  ).toHaveCount(0);
-  await as.keyboard.press("Escape");
+    as.getByRole("navigation", { name: "Settings pages" }).getByRole("heading"),
+  ).toHaveText(["Personal"]);
 
   // Nothing she did asked for what the WFE refuses her, or read the
   // database.

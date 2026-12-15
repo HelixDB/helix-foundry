@@ -1,12 +1,75 @@
 /* Workspace area (prefix wk-, as helix-foundry's workspace area): Settings
-   (general, AI models, members, plan and billing) and the Pro gate. */
+   (its panel, general, AI models, members, plan and billing) and the Pro
+   gate. */
 /* Settings */
-/* The page header already spaces its tabs from the content. */
-.wk-settings.hf-tab-panel {
+.wk-settings {
   display: grid;
   gap: var(--hf-space-2);
   max-width: 890px;
-  padding-top: 0;
+}
+/* The Settings panel beside the sidebar (settings-panel.tsx): its groups,
+   each under a small label, and their pages, as the Connectors panel's
+   rows (data.css dp-link). */
+.wk-side {
+  display: grid;
+  gap: var(--hf-space-1);
+  padding: 8px;
+}
+.wk-side-group h3 {
+  margin: 0;
+  padding: 6px 10px 4px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-family: var(--hf-font-mono);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.wk-side-group ul {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wk-side-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+  text-decoration: none;
+}
+.wk-side-link svg {
+  flex: none;
+  color: var(--hf-muted);
+}
+.wk-side-link span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-side-link:hover {
+  background: var(--hf-hover);
+  color: var(--hf-text);
+}
+.wk-side-link[aria-current] {
+  background: var(--hf-selected);
+  color: var(--hf-text);
+  font-weight: 600;
+}
+.wk-side-link[aria-current] svg {
+  color: var(--hf-text);
+}
+.wk-side-link:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
 }
 .wk-pad {
   display: grid;
