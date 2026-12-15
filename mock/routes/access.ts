@@ -63,7 +63,13 @@ import { loadPropDecisions, servableLoad } from "./loads";
 import { ontologyById, workspaceOntologies } from "./ontologies";
 import { sourceId } from "./ontology-agent";
 import { ontologyVersion, versionInputs, versionScope } from "./ontology";
-import { manages, memberDirectory, queryReads, rawAccess } from "./workspaces";
+import {
+  manages,
+  memberDirectory,
+  onMemberLeft,
+  queryReads,
+  rawAccess,
+} from "./workspaces";
 
 // Foundry's source grants (backend/access, backend/api/access*.go) and the
 // WFE's agents' keys (service credentials), with the backend's rules and
@@ -416,6 +422,27 @@ function directoryOfMember(
 }
 
 memberDirectory.of = directoryOfMember;
+
+// A member who leaves takes what grants gave them: their own grants and
+// their teams (RemoveFoundryAccessMember). Their restriction stays, so one
+// let back in is still restricted, with no grants.
+onMemberLeft((ws, userId) => {
+  state.grants = state.grants.filter(
+    (g) =>
+      !(
+        g.workspaceId === ws &&
+        g.principal.kind === "KIND_USER" &&
+        g.principal.id === userId
+      ),
+  );
+  for (const t of state.teams.filter((t) => t.workspaceId === ws)) {
+    t.memberUserIds = t.memberUserIds.filter((u) => u !== userId);
+    if (t.directory)
+      t.directory.leftOutUserIds = t.directory.leftOutUserIds.filter(
+        (u) => u !== userId,
+      );
+  }
+});
 
 const notEntitled = () =>
   fail(

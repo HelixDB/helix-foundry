@@ -191,6 +191,18 @@ export const memberDirectory: {
   of: (m: Membership) => { provider: string; roles: boolean } | undefined;
 } = { of: () => undefined };
 
+// What else ends with a hosted membership (the backend's
+// workspacemember.Remove, whether removed or leaving): Foundry's grants and
+// teams of the member (./access.ts; a restriction stays), the connector
+// accounts they signed in (./data.ts, member_left) and the automations they
+// own (./automations.ts, paused owner_lost_access). Those modules register
+// it, as ./access.ts sets memberDirectory.
+const memberLeft: ((workspaceId: string, userId: string) => void)[] = [];
+/** Registers what runs whenever a member leaves or is removed (hosted). */
+export const onMemberLeft = (
+  run: (workspaceId: string, userId: string) => void,
+) => void memberLeft.push(run);
+
 /** A member as the WFE (or a team install's directory) answers one. */
 export function member(m: Membership): WorkspaceMember {
   const user = db.users.get(m.userId)!,
@@ -570,6 +582,7 @@ function memberRoutes(): MockRoute[] {
             );
         }
         db.memberships.splice(db.memberships.indexOf(target), 1);
+        for (const run of memberLeft) run(target.workspaceId, target.userId);
         return ok({});
       },
     },

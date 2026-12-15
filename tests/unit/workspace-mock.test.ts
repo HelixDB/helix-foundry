@@ -317,6 +317,36 @@ describe("role changes and removal", () => {
     );
   });
 
+  it("takes what grants gave a removed member, keeping their restriction", async () => {
+    const ACCESS = "/v1/workspaces/ws_acme/foundry/access";
+    expect(
+      (
+        await call("POST", `${ACCESS}/teams`, "usr_ada", {
+          name: "Support",
+          memberUserIds: ["usr_eve", "usr_alan"],
+        })
+      ).status,
+    ).toBe(200);
+    const access = async () => body(await call("GET", ACCESS, "usr_ada"));
+    const held = (a: any) =>
+      a.grants.filter((g: any) => g.principal.id === "usr_eve");
+    expect(held(await access())).toHaveLength(1);
+    expect((await remove("usr_ada", "usr_eve")).status).toBe(200);
+    let after = await access();
+    expect(held(after)).toEqual([]);
+    expect(after.teams.map((t: any) => t.memberUserIds)).toEqual([
+      ["usr_alan"],
+    ]);
+    expect(after.restrictedUserIds).toEqual(["usr_eve"]);
+    // Let back in, she is still restricted, with nothing granted.
+    expect(
+      (await patch("usr_ada", "usr_eve", "WORKSPACE_ROLE_MEMBER")).status,
+    ).toBe(200);
+    after = await access();
+    expect(held(after)).toEqual([]);
+    expect(after.restrictedUserIds).toEqual(["usr_eve"]);
+  });
+
   it("adds a user not in the workspace, as the backend's upsert does", async () => {
     db.users.set("usr_kay", { ...user("usr_alan"), id: "usr_kay" });
     expect(

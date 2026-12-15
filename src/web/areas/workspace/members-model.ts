@@ -12,7 +12,8 @@ import type { WorkspaceRole } from "../../ui";
 // - the last owner is never moved down or removed;
 // - hosted, a member a directory manages (`directoryProvider`) is removed
 //   there, and one whose role comes from its groups (`directoryRole`) keeps
-//   that role; people may change or remove themselves;
+//   that role; owners and admins may change or remove themselves (a
+//   member, without workspace.members.manage, can't even leave);
 // - a team install lets no one change or remove themselves.
 //
 // The API still refuses what the page can't know: a team install's owners

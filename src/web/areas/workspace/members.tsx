@@ -45,8 +45,8 @@ import { initials, roleLabel } from "./people";
 // Settings › Members: who is in the workspace. Owners and admins invite
 // people, change roles, remove people (members-model.ts says whom) and
 // resend or revoke pending invitations; members read the list. Hosted, the
-// WFE sends an invitation from WorkOS by email, and people may change their
-// own role or leave. A team build (src/shared/deployment.ts) has no Helix
+// WFE sends an invitation from WorkOS by email, and owners and admins may
+// change their own role or leave (a member may do neither). A team build (src/shared/deployment.ts) has no Helix
 // dashboard or email: an invitation is a role given to an email, which that
 // person gets the first time they sign in with the company's SSO, and no
 // one changes themselves.
@@ -291,22 +291,45 @@ function MemberRow({
     { owners, team: TEAM },
   );
   const [pending, setPending] = useState(false),
-    [confirm, setConfirm] = useState<Confirm | null>(null);
+    [confirm, setConfirm] = useState<Confirm | null>(null),
+    // A refusal of what the open confirm asked, said in it.
+    [error, setError] = useState("");
   const target = `${ws(id)}/members/${encodeURIComponent(user?.id || "")}`;
+  const refresh = () => qc.invalidateQueries({ queryKey: [id, "members"] });
   // Runs a change, then reads the list again, and the signed-in user's own
-  // role when it was theirs; a refusal is a toast.
+  // role when it was theirs. A refusal is said in the confirm that asked
+  // (a toast would sit behind its backdrop), which reads the list again
+  // once closed, since the row may have changed meanwhile; without one it
+  // is a toast, and the list is read again at once.
   const run = async (call: () => Promise<string>) => {
     setPending(true);
+    setError("");
     try {
       const done = await call();
       setConfirm(null);
       notify(done);
     } catch (err) {
-      notify(sentence((err as Error).message), true);
+      const why = sentence((err as Error).message);
+      if (confirm) setError(why);
+      else {
+        notify(why, true);
+        void refresh();
+      }
     } finally {
       setPending(false);
     }
   };
+  const close = () => {
+    setConfirm(null);
+    if (!error) return;
+    setError("");
+    void refresh();
+  };
+  const refusal = error && (
+    <p role="alert" className="hf-form-error">
+      {error}
+    </p>
+  );
   const changeRole = (next: WorkspaceRole) =>
     run(async () => {
       await api<UpdateMemberRoleResponse>(
@@ -316,7 +339,7 @@ function MemberRow({
       );
       trackEvent("workspace_member_role_changed", { role: next });
       await Promise.all([
-        qc.invalidateQueries({ queryKey: [id, "members"] }),
+        refresh(),
         self && qc.invalidateQueries({ queryKey: ["whoami"] }),
       ]);
       return self
@@ -336,7 +359,7 @@ function MemberRow({
         return `You left ${workspace}.`;
       }
       trackEvent("workspace_member_removed");
-      await qc.invalidateQueries({ queryKey: [id, "members"] });
+      await refresh();
       return `${display} was removed.`;
     });
   const manage = actions.kind === "manage" ? actions : null;
@@ -406,9 +429,11 @@ function MemberRow({
             confirmLabel="Leave"
             tone="danger"
             pending={pending}
-            onCancel={() => setConfirm(null)}
+            onCancel={close}
             onConfirm={remove}
-          />
+          >
+            {refusal}
+          </ConfirmDialog>
         ) : (
           <ConfirmDialog
             title={`Remove ${display}?`}
@@ -416,9 +441,12 @@ function MemberRow({
             confirmLabel="Remove"
             tone="danger"
             pending={pending}
-            onCancel={() => setConfirm(null)}
+            replayBlock
+            onCancel={close}
             onConfirm={remove}
-          />
+          >
+            {refusal}
+          </ConfirmDialog>
         ))}
       {confirm?.kind === "role" && (
         <ConfirmDialog
@@ -431,9 +459,11 @@ function MemberRow({
           confirmLabel="Change my role"
           tone="danger"
           pending={pending}
-          onCancel={() => setConfirm(null)}
+          onCancel={close}
           onConfirm={() => changeRole(confirm.role)}
-        />
+        >
+          {refusal}
+        </ConfirmDialog>
       )}
     </li>
   );
@@ -443,25 +473,37 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
   const { id, notify, role: mine } = useWorkspace(),
     qc = useQueryClient();
   const [pending, setPending] = useState<"resend" | "revoke" | null>(null),
-    [revoking, setRevoking] = useState(false);
+    [revoking, setRevoking] = useState(false),
+    // A refusal of the revoke the open confirm asked, said in it.
+    [error, setError] = useState("");
   const email = invitation.email || "Unknown email",
     role = roleOf(invitation);
   const target = `${ws(id)}/invitations/${encodeURIComponent(invitation.id)}`;
   // Only an owner resends or revokes an invitation that gives owner.
   const mayAct = role !== "owner" || mine === "owner";
+  const refresh = () =>
+    qc.invalidateQueries({ queryKey: [id, "invitations"] });
+  // A refusal (accepted, expired or gone meanwhile) reads the list again,
+  // which says so: at once after a resend, with a toast; once the revoke's
+  // confirm is closed, which says why itself (a toast would sit behind its
+  // backdrop).
   const run = async (
     kind: "resend" | "revoke",
     call: () => Promise<string>,
   ) => {
     setPending(kind);
+    setError("");
     try {
       const done = await call();
       setRevoking(false);
       notify(done);
     } catch (err) {
-      notify(sentence((err as Error).message), true);
-      // Accepted, expired or gone meanwhile: the list says so.
-      await qc.invalidateQueries({ queryKey: [id, "invitations"] });
+      const why = sentence((err as Error).message);
+      if (kind === "revoke") setError(why);
+      else {
+        notify(why, true);
+        await refresh();
+      }
     } finally {
       setPending(null);
     }
@@ -496,7 +538,7 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
                     {},
                   );
                   trackEvent("workspace_invitation_resent");
-                  await qc.invalidateQueries({ queryKey: [id, "invitations"] });
+                  await refresh();
                   return `Invitation sent to ${email} again`;
                 })
               }
@@ -522,16 +564,28 @@ function InvitationRow({ invitation }: { invitation: WorkspaceInvitation }) {
           confirmLabel="Revoke"
           tone="danger"
           pending={pending === "revoke"}
-          onCancel={() => setRevoking(false)}
+          replayBlock
+          onCancel={() => {
+            setRevoking(false);
+            if (!error) return;
+            setError("");
+            void refresh();
+          }}
           onConfirm={() =>
             run("revoke", async () => {
               await api(target, undefined, "DELETE");
               trackEvent("workspace_invitation_revoked");
-              await qc.invalidateQueries({ queryKey: [id, "invitations"] });
+              await refresh();
               return COPY.revoked(email);
             })
           }
-        />
+        >
+          {error && (
+            <p role="alert" className="hf-form-error">
+              {error}
+            </p>
+          )}
+        </ConfirmDialog>
       )}
     </li>
   );

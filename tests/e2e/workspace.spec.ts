@@ -671,6 +671,36 @@ test("an owner changes roles, removes people, and resends and revokes invitation
   ]);
 });
 
+test("says in the confirm why a removal was refused, then reads the list again", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings/members");
+  const members = page.getByRole("list", { name: "Members" });
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+  // Someone else removes Eve meanwhile.
+  const token = await csrfToken(page);
+  const gone = await page.request.delete(
+    "/papi/v1/workspaces/ws_acme/members/usr_eve",
+    { headers: { origin: APP_ORIGIN, "x-helix-csrf": token } },
+  );
+  expect(gone.status()).toBe(200);
+
+  await page.getByRole("button", { name: "Remove Eve Adler" }).click();
+  const confirm = page.getByRole("dialog", { name: "Remove Eve Adler?" });
+  // It names a person, so session replay leaves it out.
+  await expect(confirm).toHaveAttribute("data-replay-block", "true");
+  await confirm.getByRole("button", { name: "Remove" }).click();
+  await expect(confirm.getByRole("alert")).toHaveText("Membership not found.");
+  await expect(confirm.getByRole("button", { name: "Remove" })).toBeEnabled();
+  await expect(members.getByRole("listitem")).toHaveCount(3);
+  // Closing it reads the list again, without her.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(members.getByRole("listitem")).toHaveCount(2);
+  await expect(members).not.toContainText("Eve Adler");
+});
+
 test("an admin manages members and admins, never an owner", async ({
   page,
 }) => {

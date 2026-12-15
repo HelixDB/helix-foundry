@@ -71,7 +71,7 @@ import {
   WORKFLOW_CAPS,
   type AutomationRef,
 } from "./workflows";
-import { manages } from "./workspaces";
+import { manages, onMemberLeft } from "./workspaces";
 
 // Automations, as the backend's API, store and foundry-automation-worker
 // run them (backend/api/automations.go, store/foundry_automations.go,
@@ -1263,6 +1263,17 @@ function pause(a: StoredAutomation, why: AutomationPausedReason, by: string) {
     updatedAt: now(),
   });
 }
+
+// A member who leaves pauses the active automations they own, which run as
+// them (PauseFoundryAutomationsOf).
+onMemberLeft((ws, userId) =>
+  state.automations
+    .filter(
+      (a) =>
+        a.workspaceId === ws && a.ownerUserId === userId && a.status === "active",
+    )
+    .forEach((a) => pause(a, "owner_lost_access", "")),
+);
 
 /** Makes it active as it is (the backend's activate): no pause, no failures, its schedule's first time, its cursor now. */
 function activate(a: StoredAutomation, approved: boolean) {
