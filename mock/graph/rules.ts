@@ -1758,17 +1758,26 @@ type GroupValue = string | number | boolean | null;
 const DAY = 86_400_000;
 
 /**
- * Whether `zone` is one the engine's chrono-tz names: Intl takes it, and a
- * canonical id is written in its own case (chrono-tz's names are
+ * Whether `zone` is one the engine's chrono-tz names: an IANA id in its own
+ * shape (segments of letters, digits, `_`, `+` and `-`, each starting with a
+ * capital: never an offset such as `+02:00`, which Intl takes since ES2024),
+ * that Intl takes, and in its own case when canonical (chrono-tz's names are
  * case-sensitive; Intl's aren't). An alias Intl resolves to another id
- * (`US/Eastern`) is taken as written.
+ * (`US/Eastern`) is taken as written; one in the wrong case whose segments
+ * still start with capitals (`Us/Eastern`) is taken too, which the engine
+ * refuses: Intl gives no alias's own case.
  *
  * @example
  * ianaZone("Europe/Berlin"); // true
+ * ianaZone("US/Eastern"); // true
  * ianaZone("europe/berlin"); // false
+ * ianaZone("us/eastern"); // false
+ * ianaZone("+02:00"); // false
  * ianaZone("Mars/Olympus"); // false
  */
 export function ianaZone(zone: string): boolean {
+  if (!/^[A-Z][A-Za-z0-9_+-]*(\/[A-Z][A-Za-z0-9_+-]*)*$/.test(zone))
+    return false;
   let resolved: string;
   try {
     resolved = new Intl.DateTimeFormat("en-US", {

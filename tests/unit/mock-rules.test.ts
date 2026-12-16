@@ -11,6 +11,7 @@ import {
   answer,
   compile,
   evaluate,
+  ianaZone,
   readsOf,
   sweepViolations,
 } from "../../mock/graph/rules";
@@ -97,6 +98,21 @@ const entity = (m: Model, r: typeof acme, errors = {}) => {
 };
 
 describe("mock rules", () => {
+  it("takes a time zone only as chrono-tz names it", () => {
+    for (const zone of ["Europe/Berlin", "UTC", "US/Eastern", "Etc/GMT+2"])
+      expect(ianaZone(zone), zone).toBe(true);
+    for (const zone of [
+      "europe/berlin",
+      "utc",
+      "us/eastern",
+      "+02:00",
+      "-05:00",
+      "Mars/Olympus",
+      "",
+    ])
+      expect(ianaZone(zone), zone).toBe(false);
+  });
+
   it("derives through declarations and rules, never a self-loop", () => {
     const { model } = load();
     const soho_ = entity(model, soho);
@@ -988,6 +1004,21 @@ key = ["deal_id"]
         },
         "/return/aggregate/group_by/time_zone",
       ],
+      ...["+02:00", "us/eastern", "-0500"].map(
+        (zone) =>
+          [
+            {
+              group_count: {
+                at: 0,
+                prop: "closed_at",
+                bucket: "hour_of_day",
+                time_zone: zone,
+                limit: 24,
+              },
+            },
+            "/return/group_count/time_zone",
+          ] as const,
+      ),
     ] as const)
       expect(answer(ret), JSON.stringify(ret)).toMatchObject({
         error: { code: "invalid", pointer },

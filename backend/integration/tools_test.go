@@ -1707,3 +1707,22 @@ func TestTheReadGuideFitsOneResultPerKind(t *testing.T) {
 	assert.Equal(t, errCodeInvalidArguments, refused.code)
 	assert.Contains(t, refused.message, "query")
 }
+
+// The guide's notes say what read_request.json leaves out to fit Ask's prompt: every bucket
+// the schema takes, the zone, the cyclic labels and limits, DST and UTC's reach.
+func TestTheReadGuideSaysEveryBucketAndTheTimeZone(t *testing.T) {
+	var request struct {
+		Defs map[string]struct {
+			Enum []string `json:"enum"`
+		} `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal(protoschemas.OntologyAgentReadRequest, &request))
+	buckets := request.Defs["Bucket"].Enum
+	require.Contains(t, buckets, "hour_of_day")
+	for _, bucket := range buckets {
+		assert.Contains(t, readGuideNotes, bucket)
+	}
+	for _, said := range []string{"time_zone", "IANA", `"00:00"`, `"Mon"`, "24 or 7", "falls back", "stay UTC"} {
+		assert.Contains(t, readGuideNotes, said)
+	}
+}
