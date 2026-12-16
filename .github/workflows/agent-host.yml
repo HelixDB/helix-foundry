@@ -12,7 +12,10 @@
 #                      a token that may publish the package's scope.
 name: Agent host
 on:
+  # Pushes only to the integration and release branches: a pull request's
+  # commits run once, on pull_request.
   push:
+    branches: [dev, main, "local-[0-9]*"]
     paths:
       - agent-host/**
       - backend/agent/**

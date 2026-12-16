@@ -1,10 +1,15 @@
-# The backend's fast checks, on every change so they can be a required
-# check: build, vet, gofmt, golangci-lint and generated code. backend.yml
-# runs its tests and builds its image on changes to backend/.
+# The backend's fast checks, on every pull request (with no paths filter, so
+# they can be a required check): build, vet, gofmt, golangci-lint and
+# generated code. backend.yml runs its tests and builds its image on changes
+# to backend/.
 name: Backend check
 on:
+  # Pushes only to the integration and release branches: a pull request's
+  # commits run once, on pull_request. Any other branch can be run by hand.
   push:
+    branches: [dev, main, "local-[0-9]*"]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to the same pull request cancels the run it replaces.

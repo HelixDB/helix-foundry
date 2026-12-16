@@ -1,5 +1,12 @@
 name: CI
-on: [push, pull_request]
+on:
+  # Pull requests run on pull_request; pushes only to the integration and
+  # release branches (local-<version>), so a pull request's commits don't run
+  # twice. Any other branch can be run by hand.
+  push:
+    branches: [dev, main, "local-[0-9]*"]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push to the same pull request cancels the run it replaces.
@@ -47,11 +54,12 @@ jobs:
       # org.opencontainers.image.revision. The agent is asked over gRPC
       # (cmd/foundry's TestPinnedAgentContract): its images carry no label
       # naming it. Here, in the required check, so a wrong pair can't merge;
-      # a push that starts a branch leaves it to the branch's pull request.
+      # a push that starts a branch, or a run by hand, leaves it to the
+      # branch's pull request.
       # foundry-image.yml checks a release's agent before publishing.
       - name: Choose the pinned pair to check
         id: pair
-        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
