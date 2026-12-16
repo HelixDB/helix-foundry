@@ -31,6 +31,12 @@ local:
     site_url: "https://foundry.helix-db.com"
   # The public helix-db image: one database every ontology's loads share.
   helix_url: "http://helix:8080"
+  # No mail here: email is off until local.mail.host is set (local/.env's
+  # FOUNDRY_SMTP_*, the chart's mail values): then the install emails what a
+  # person asked to be told of (a first draft's end, an agent's runs) through
+  # that SMTP server, over STARTTLS unless local.mail.tls is tls or none. Its
+  # password never goes in this file: local.secrets_dir's smtp-password or
+  # local.aws_secrets.smtp_password.
   # No s3 here: the compose file and the chart's local mode name their store
   # (HELIX_LOCAL__S3__ENDPOINT, HELIX_LOCAL__S3__ACCESS_KEY_ID), and with none
   # it is AWS S3 itself, as a team install's is.

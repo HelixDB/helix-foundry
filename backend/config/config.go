@@ -47,6 +47,10 @@ type Host struct {
 	// every model provider kind, Ollama included, open to the owner, and a
 	// HelixDB that checks no gateway key.
 	Local bool
+	// LocalMail is set by a standalone install that sends email through its
+	// own SMTP server (local.mail). A hosted deployment leaves it unset: its
+	// host sends mail. SendsMail reads it.
+	LocalMail bool
 	// GatewayKey is the bearer token Foundry's graph queries send to the
 	// databases' gateway. Without one they are refused, unless Local, which
 	// sends none.
@@ -61,6 +65,13 @@ type Host struct {
 	// which every resolve of it reads. nil hosted.
 	DefaultTest *LiveAIReport
 }
+
+// SendsMail reports whether Foundry emails people here: hosted, the host
+// sends mail; a standalone install, only once its owner set up SMTP
+// (LocalMail). The API's say of it (an agent's notify step emails, a first
+// draft's email) and the workers that queue and send emails all read this
+// one value, so they never disagree.
+func (h Host) SendsMail() bool { return !h.Local || h.LocalMail }
 
 // LiveAIReport is what testing a default model provider found, as the ai
 // package's ProbeReport writes it in JSON: empty until a test ends, then

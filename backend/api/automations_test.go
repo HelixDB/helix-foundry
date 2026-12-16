@@ -684,6 +684,10 @@ func TestRunAutomationNowAndItsRuns(t *testing.T) {
 	list, err = s.ListFoundryAutomations(site("user-ada"), &foundryv1.ListFoundryAutomationsRequest{WorkspaceId: "ws-1"})
 	require.NoError(t, err)
 	require.False(t, list.GetEmail(), "an install sends no email")
+	s.deps.Cfg.Host.LocalMail = true
+	list, err = s.ListFoundryAutomations(site("user-ada"), &foundryv1.ListFoundryAutomationsRequest{WorkspaceId: "ws-1"})
+	require.NoError(t, err)
+	require.True(t, list.GetEmail(), "an install with local.mail emails")
 }
 
 // A list counts each automation's runs of the days asked, by the days of

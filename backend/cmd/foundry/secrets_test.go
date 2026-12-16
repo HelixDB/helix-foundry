@@ -101,6 +101,9 @@ func TestInitSecretsKeeps(t *testing.T) {
 	}
 	before := map[string]string{}
 	for _, s := range installSecrets {
+		if s.make == nil {
+			continue
+		}
 		before[s.file] = readSecret(t, dir, s.file)
 	}
 	var log bytes.Buffer
@@ -144,6 +147,9 @@ func TestInitSecretsAdoptsVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range installSecrets {
+		if s.make == nil {
+			continue
+		}
 		if got := readSecret(t, dir, s.file); got != strings.TrimSpace(env[s.env]) {
 			t.Fatalf("%s = %q", s.file, got)
 		}
@@ -342,4 +348,78 @@ func TestSecretsDirMissing(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+// The SMTP password is the owner's to give: none is written until
+// FOUNDRY_SMTP_PASSWORD is set, then it is foundry's alone, replaced when the
+// variable changes (a rotated password) and kept when it is unset. foundry
+// reads it for local.mail with a username, and never without one.
+func TestSMTPPasswordSecret(t *testing.T) {
+	requirePOSIX(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, secretSMTPPassword)
+	if err := initSecrets(dir, own(), noEnv, logged(&bytes.Buffer{})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("an SMTP password nobody gave: %v", err)
+	}
+	given := func(v string) func(string) string {
+		return func(k string) string {
+			if k == "FOUNDRY_SMTP_PASSWORD" {
+				return v
+			}
+			return ""
+		}
+	}
+	var log bytes.Buffer
+	for _, v := range []string{"first-password", "rotated-password"} {
+		if err := initSecrets(dir, own(), given(v), logged(&log)); err != nil {
+			t.Fatal(err)
+		}
+		if got := readSecret(t, dir, secretSMTPPassword); got != v {
+			t.Fatalf("smtp-password = %q, want %q", got, v)
+		}
+		if m := modeOf(t, path); m != 0o400 {
+			t.Fatalf("mode %o", m)
+		}
+	}
+	if err := initSecrets(dir, own(), noEnv, logged(&log)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSecret(t, dir, secretSMTPPassword); got != "rotated-password" {
+		t.Fatalf("unset, it changed to %q", got)
+	}
+	if strings.Contains(log.String(), "first-password") || strings.Contains(log.String(), "rotated-password") {
+		t.Fatalf("logged the password: %s", log.String())
+	}
+
+	c := &Config{Local: LocalConfig{SecretsDir: dir}}
+	c.Local.SiteToken, c.Local.S3.AccessKeyID, c.Local.AWSSecrets.ConnectorKey = "set", "", "elsewhere"
+	if err := c.fillSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Local.Mail.Password != "" {
+		t.Fatal("read a password for local.mail without a username")
+	}
+	c.Local.Mail.Username = "foundry"
+	if err := c.fillSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Local.Mail.Password != "rotated-password" {
+		t.Fatalf("password = %q", c.Local.Mail.Password)
+	}
+	// Given elsewhere, the file isn't read; and a directory without one
+	// leaves it to local.mail's validation to say where it goes.
+	c.Local.Mail.Password, c.Local.AWSSecrets.SMTPPassword = "", "smtp"
+	if err := c.fillSecrets(); err != nil || c.Local.Mail.Password != "" {
+		t.Fatalf("with local.aws_secrets.smtp_password: %q, %v", c.Local.Mail.Password, err)
+	}
+	c.Local.AWSSecrets.SMTPPassword = ""
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.fillSecrets(); err != nil || c.Local.Mail.Password != "" {
+		t.Fatalf("without the file: %q, %v", c.Local.Mail.Password, err)
+	}
 }
