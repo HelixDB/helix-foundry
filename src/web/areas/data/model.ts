@@ -26,6 +26,8 @@ import type {
   MongoDBConnectorConfig,
   GranolaConnectorConfig,
   KlaviyoConnectorConfig,
+  NotionConnectorConfig,
+  NotionPages,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
   RedshiftConnectorConfig,
@@ -1895,6 +1897,9 @@ export type ConnectionForm =
   | {
       kind: "notion";
       token: string;
+      // Only the rows of the tables chosen in the pages table and its
+      // documents, not every page shared with the integration.
+      tablesOnly: boolean;
     }
   | {
       kind: "google";
@@ -2231,7 +2236,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         noticeVersion: 0,
       };
     case "notion":
-      return { kind, token: "" };
+      return { kind, token: "", tablesOnly: false };
     case "google":
       return {
         kind,
@@ -2587,6 +2592,13 @@ export function formFromConfig(
         transcripts: !!(config as { granola: GranolaConnectorConfig }).granola
           .transcripts,
       };
+    case "notion":
+      return {
+        ...form,
+        tablesOnly:
+          (config as { notion: NotionConnectorConfig }).notion.pages ===
+          "NOTION_PAGES_SELECTED_TABLES",
+      };
     case "slack": {
       const sl = (config as { slack: SlackConnectorConfig }).slack;
       return {
@@ -2882,6 +2894,19 @@ export function driveFolderIds(text: string): string[] {
         entry,
     );
   return [...new Set(ids)];
+}
+
+/**
+ * A Notion config's pages from a form's: none (every shared page) unless
+ * it keeps them to the tables chosen.
+ *
+ * @example
+ * notionPages({ tablesOnly: true }); // { pages: "NOTION_PAGES_SELECTED_TABLES" }
+ */
+export function notionPages(form: { tablesOnly: boolean }): {
+  pages?: NotionPages;
+} {
+  return form.tablesOnly ? { pages: "NOTION_PAGES_SELECTED_TABLES" } : {};
 }
 
 /**
@@ -3231,7 +3256,7 @@ export function toConfig(
           : { slack: { historyDays } };
     }
     case "notion":
-      return { notion: { token: form.token.trim() } };
+      return { notion: { token: form.token.trim(), ...notionPages(form) } };
     case "google":
       return {
         google: {
@@ -3638,7 +3663,7 @@ export function signInConfig(
     case "linear":
       return { linear: {} };
     case "notion":
-      return { notion: {} };
+      return { notion: notionPages(form) };
     case "calcom":
       return { calcom: {} };
     case "stripe":

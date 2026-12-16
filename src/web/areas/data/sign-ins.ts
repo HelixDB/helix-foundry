@@ -507,7 +507,8 @@ export function widensRepos(was: readonly string[], now: readonly string[]) {
  * repositories (widensRepos); PostHog's project changed, which reads
  * another project with the member's access (its region is US Cloud,
  * fixed); Google's Drive folders, as GitHub's repositories (by id, as
- * Drive's ids are). No other kind's settings reach further.
+ * Drive's ids are); Notion's pages, every shared one where they were kept
+ * to its tables. No other kind's settings reach further.
  */
 export function widensReach(
   was: ConnectorConfig | null | undefined,
@@ -531,6 +532,14 @@ export function widensReach(
       (id) => !(before.folderIds || []).includes(id),
     );
   }
+  if ("notion" in now) {
+    const scoped = (c: { pages?: string } | undefined) =>
+      c?.pages === "NOTION_PAGES_SELECTED_TABLES";
+    return (
+      scoped(was && "notion" in was ? was.notion : undefined) &&
+      !scoped(now.notion)
+    );
+  }
   return false;
 }
 
@@ -541,6 +550,8 @@ export function widenRefusal(c: Pick<Connector, "kind" | "account">) {
     provider = providerName(c.kind);
   if (c.kind === "posthog")
     return `Only ${who}, whose ${provider} access it reads with, can change its project.`;
+  if (c.kind === "notion")
+    return `Only ${who}, whose ${provider} access it reads with, can read every page shared with it.`;
   return c.kind === "google"
     ? `Only ${who}, whose ${provider} access it reads with, can add Drive folders or read every one. You can remove some.`
     : `Only ${who}, whose ${provider} access it reads with, can add repositories or read every one. You can remove some.`;

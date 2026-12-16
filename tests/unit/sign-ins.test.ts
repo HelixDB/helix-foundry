@@ -585,6 +585,23 @@ describe("widening a signed-in connector", () => {
     );
   });
 
+  it("is reading every Notion page where it kept them to its tables", () => {
+    const scoped = {
+      notion: { pages: "NOTION_PAGES_SELECTED_TABLES" as const },
+    };
+    expect(widensReach(scoped, { notion: {} })).toBe(true);
+    expect(widensReach(scoped, scoped)).toBe(false);
+    expect(widensReach({ notion: {} }, scoped)).toBe(false);
+    expect(
+      widenRefusal({
+        kind: "notion",
+        account: { connectedBy: "Ada Lovelace" },
+      }),
+    ).toBe(
+      "Only Ada Lovelace, whose Notion access it reads with, can read every page shared with it.",
+    );
+  });
+
   it("is never another kind's settings", () => {
     expect(
       widensReach(

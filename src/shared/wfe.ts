@@ -1104,11 +1104,22 @@ export type SlackConnectorConfig = {
     }
   | { helixApp: SlackAppCredential; botToken?: never }
 );
-/** v1NotionConnectorConfig: an internal integration's secret (ntn_… or secret_…). */
+/**
+ * v1NotionConnectorConfig: an internal integration's secret (ntn_… or
+ * secret_…), and the pages its pages table and documents hold.
+ */
 export type NotionConnectorConfig = {
   // Write-only.
   token?: string;
+  // Unset (or NOTION_PAGES_UNSPECIFIED) is every page shared with the
+  // integration; NOTION_PAGES_SELECTED_TABLES only the rows of the tables
+  // the connection reads.
+  pages?: NotionPages;
 };
+/** v1NotionPages: the pages a Notion connection's pages table holds. */
+export type NotionPages =
+  | "NOTION_PAGES_UNSPECIFIED"
+  | "NOTION_PAGES_SELECTED_TABLES";
 /**
  * v1GoogleWorkspaceConnectorConfig: Drive, Calendar and the Directory, read
  * as one Workspace user through a service account with domain-wide

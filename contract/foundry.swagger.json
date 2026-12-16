@@ -9473,7 +9473,7 @@
         "NULL_VALUE"
       ],
       "default": "NULL_VALUE",
-      "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
+      "description": "Represents a JSON `null`.\n\n`NullValue` is a sentinel, using an enum with only one value to represent\nthe null value for the `Value` type union.\n\nA field of type `NullValue` with any value other than `0` is considered\ninvalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`\nset as a JSON `null` regardless of the integer value, and so will round trip\nto a `0` value.\n\n - NULL_VALUE: Null value."
     },
     "rpcStatus": {
       "type": "object",
@@ -17893,9 +17893,22 @@
         "token": {
           "type": "string",
           "description": "Internal integration secret (ntn_… or secret_…); write-only."
+        },
+        "pages": {
+          "$ref": "#/definitions/v1NotionPages",
+          "description": "The pages the pages table and its documents hold; unset is every page\nshared with the integration."
         }
       },
       "description": "NotionConnectorConfig reads the pages and databases shared with a Notion\nintegration."
+    },
+    "v1NotionPages": {
+      "type": "string",
+      "enum": [
+        "NOTION_PAGES_UNSPECIFIED",
+        "NOTION_PAGES_SELECTED_TABLES"
+      ],
+      "default": "NOTION_PAGES_UNSPECIFIED",
+      "description": "NotionPages are the pages a Notion connector's pages table and documents\nhold.\n\n - NOTION_PAGES_UNSPECIFIED: Every page shared with the integration.\n - NOTION_PAGES_SELECTED_TABLES: Only the rows of the data sources whose tables the connection reads:\nno other page, and none of a data source left out."
     },
     "v1OntologyEdit": {
       "type": "object",

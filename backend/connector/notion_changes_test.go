@@ -535,6 +535,55 @@ func TestNotionChanges(t *testing.T) {
 			t.Fatalf("resets = %v, changes = %q, offers = %q", w.resets, w.log, w.offers)
 		}
 	})
+	// A connector that keeps its pages to its tables reads no other page.
+	scoped := Source{Secret: notionTestSecret, Settings: json.RawMessage(`{"pages":"tables"}`)}
+	accounts := []Table{{Name: "pages"}, {Name: "customer_accounts"}}
+	t.Run("keeps the pages to the rows of the tables it reads when its settings say so", func(t *testing.T) {
+		e := workspace(t, map[string]notionEdit{"row_1": {edited: after, source: "ds_1", properties: notionAccountValues},
+			"row_2": {edited: after, source: "ds_2", properties: title("Bigger deal")},
+			"pg_2":  {edited: after, properties: title("New")}})
+		w := newNotionChanges()
+		_, err := e.kind(nil).Changes(ctx, scoped, accounts, cursorOf(t, e, func(c *notionCursor) {
+			c.Tables = []string{"pages", "customer_accounts"}
+		}), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asked, want := e.took(), []string{"search data sources", "search trash descending", "query ds_1 since 2026-01-08T00:00:00Z whole", "markdown row_1"}; !slices.Equal(asked, want) {
+			t.Fatalf("requests = %q\nwant %q", asked, want)
+		}
+		if !slices.Equal(w.log, []string{"upsert customer_accounts row_1", "upsert pages row_1"}) || len(w.resets) != 0 {
+			t.Fatalf("changes = %q, resets = %v", w.log, w.resets)
+		}
+	})
+	t.Run("reads the titles of a table it reads in full for its pages when it keeps them to its tables", func(t *testing.T) {
+		e := workspace(t, map[string]notionEdit{"row_1": {edited: after, source: "ds_1", properties: notionAccountValues}})
+		w := newNotionChanges()
+		_, err := e.kind(nil).Changes(ctx, scoped, accounts, cursorOf(t, e, func(c *notionCursor) {
+			c.Tables = []string{"pages", "customer_accounts"}
+			c.Sources["ds_1"] = notionSourceCursor{Table: "customer_accounts", Schema: "0123456789abcdef"}
+		}), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asked, want := e.took(), []string{"search data sources", "search trash descending", "query ds_1 since 2026-01-08T00:00:00Z title", "markdown row_1"}; !slices.Equal(asked, want) {
+			t.Fatalf("requests = %q\nwant %q", asked, want)
+		}
+		if !slices.Equal(w.resets, []string{"customer_accounts"}) || !slices.Equal(w.log, []string{"upsert pages row_1"}) {
+			t.Fatalf("resets = %v, changes = %q", w.resets, w.log)
+		}
+	})
+	t.Run("resets the pages table when it keeps them to its tables and the tables it reads changed", func(t *testing.T) {
+		e := workspace(t, nil)
+		w := newNotionChanges()
+		_, err := e.kind(nil).Changes(ctx, scoped, accounts, cursorOf(t, e, nil), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(w.resets, []string{"pages"}) || len(w.log) != 0 {
+			t.Fatalf("resets = %v, changes = %q", w.resets, w.log)
+		}
+	})
 	t.Run("reads nothing when every table is reset", func(t *testing.T) {
 		e := workspace(t, nil)
 		w := newNotionChanges()

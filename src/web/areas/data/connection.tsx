@@ -328,6 +328,14 @@ function details(
         mono: !!config.google.driveFolders,
       },
     );
+  if (config && "notion" in config)
+    items.push({
+      label: "Pages",
+      value:
+        config.notion.pages === "NOTION_PAGES_SELECTED_TABLES"
+          ? "Only the rows of the tables chosen"
+          : "Every shared page",
+    });
   if (config && "github" in config) {
     const g = config.github;
     items.push(

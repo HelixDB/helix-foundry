@@ -278,6 +278,52 @@ test("connects Notion, shows its databases' first rows, and keeps its pages as d
   expect(await page.content()).not.toContain(secret);
 });
 
+test("keeps a Notion connection's pages to the tables chosen, and reads every page again once that is off", async ({
+  page,
+}) => {
+  const patches: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && /\/connectors\/conn_\w+$/.test(r.url()))
+      patches.push(r.postData() || "");
+  });
+  await signIn(page);
+  await page.goto("/data?add=notion");
+  await chooseKeyForm(addData(page));
+  const only = addData(page).getByRole("checkbox", {
+    name: /Only pages of the tables chosen/,
+  });
+  await expect(only).not.toBeChecked();
+  await only.check();
+  await addData(page)
+    .getByLabel("Integration secret")
+    .fill("ntn_e2eScopedSecret0123456789QRST");
+  await runTest(page);
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(detail(page, "Pages")).toHaveText(
+    "Only the rows of the tables chosen",
+  );
+  // The mock's pages are none of its databases' rows: no documents.
+  await expect(set(page, "Pages")).toContainText("0 documents");
+
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Notion" });
+  const editOnly = edit.getByRole("checkbox", {
+    name: /Only pages of the tables chosen/,
+  });
+  await expect(editOnly).toBeChecked();
+  await editOnly.uncheck();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(detail(page, "Pages")).toHaveText("Every shared page");
+  expect(patches.map((p) => JSON.parse(p))).toEqual([
+    { config: { notion: { token: "" } } },
+  ]);
+});
+
 test("connects Google Workspace, keeps its stored key on an edit, and keeps its Docs and transcripts as documents", async ({
   page,
 }) => {

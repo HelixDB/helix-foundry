@@ -137,10 +137,13 @@ var notionTypes = map[string]string{
 	"unique_id": "",
 }
 
-// notionPagesStream is every shared page's Markdown, kept on the pages table.
+// notionPagesStream is every shared page's Markdown, kept on the pages
+// table; a connector scoped to its tables (NotionPagesTables) keeps only
+// their rows'.
 var notionPagesStream = Stream{Name: "pages", Table: "pages", Title: "Pages", Format: Markdown,
 	Description: "Each Notion page shared with the integration, database rows included, as Markdown: its title and " +
-		"page id, then the page's content as Notion exports it."}
+		"page id, then the page's content as Notion exports it. A connection that keeps its pages to its tables " +
+		"holds only the rows of the databases chosen."}
 
 type notionKind struct {
 	base string
@@ -160,10 +163,37 @@ func (k *notionKind) Prepare(src Source) (json.RawMessage, error) {
 	if !src.SignIn && !notionSecretRE.MatchString(strings.TrimSpace(src.Secret)) {
 		return nil, invalid("enter a Notion integration secret (ntn_…)")
 	}
-	if err := emptySettings(src.Settings); err != nil {
-		return nil, err
+	var s NotionSettings
+	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&s); err != nil {
+		return nil, invalid("this connector takes only its key and which pages to read")
 	}
-	return json.RawMessage(`{}`), nil
+	switch s.Pages {
+	case "", NotionPagesTables:
+	default:
+		return nil, invalid("read every page shared with the integration, or only the rows of the tables chosen")
+	}
+	return json.Marshal(s)
+}
+
+// NotionSettings are a Notion connector's settings.
+type NotionSettings struct {
+	// Pages are the pages the pages table and its documents hold: "" every
+	// page shared with the integration, NotionPagesTables only the rows of
+	// the data sources whose tables the connector reads.
+	Pages string `json:"pages,omitempty"`
+}
+
+// NotionPagesTables scopes a Notion connector's pages to the rows of the
+// data sources whose tables it reads.
+const NotionPagesTables = "tables"
+
+// notionTablesOnly is whether a Notion connector's settings keep its pages
+// to the rows of the tables it reads. Settings Prepare stored always read.
+func notionTablesOnly(raw json.RawMessage) bool {
+	var s NotionSettings
+	return json.Unmarshal(orEmpty(raw), &s) == nil && s.Pages == NotionPagesTables
 }
 
 // Streams are the pages, always.
@@ -308,7 +338,9 @@ func (k *notionKind) SyncDocuments(ctx context.Context, src Source, table Table,
 // a query of its rows. The pages table is the rows of every shared data
 // source, from those queries (of their titles alone where the table isn't
 // read), and every other page from a search, which Notion doesn't promise
-// is complete; one Markdown read per page whose document is wanted. A table
+// is complete; one Markdown read per page whose document is wanted. A
+// connector that keeps its pages to its tables (NotionPagesTables) holds
+// only the rows of the data sources it reads, and searches no page. A table
 // names its data source only by the name Discover gave it, so the pass
 // names the data sources its sync's Discover listed the same way, or, past
 // notionListingFresh, searches them again; a data source renamed in
@@ -344,10 +376,11 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 			return written, refused(nil, "Notion no longer shares the database of table %s with this integration; try again", table.Name)
 		}
 	}
+	tablesOnly := notionTablesOnly(src.Settings)
 	queried := map[string]bool{}
 	for _, s := range sources {
 		i, ok := read[s.table.Name]
-		if !ok && pages == nil {
+		if !ok && (pages == nil || tablesOnly) {
 			continue
 		}
 		queried[s.id] = true
@@ -375,8 +408,11 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 			return written, err
 		}
 	}
-	if pages == nil {
+	switch {
+	case pages == nil:
 		return written, nil
+	case tablesOnly:
+		return written, c.offer(ctx, pages, docs)
 	}
 	return written, c.pages(ctx, pages, queried, docs)
 }

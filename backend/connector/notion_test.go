@@ -179,7 +179,7 @@ func TestNotionConnector(t *testing.T) {
 			notionInvalid(t, err, "enter a Notion integration secret (ntn_…)")
 		})
 	}
-	t.Run("takes an ntn_ or a secret_ secret and no settings", func(t *testing.T) {
+	t.Run("takes an ntn_ or a secret_ secret and which pages to read", func(t *testing.T) {
 		kind := notionKindAt(t, "http://unused")
 		for _, secret := range []string{" " + notionTestSecret + "\n", "secret_0123456789abcdefABCDEF"} {
 			for _, raw := range []string{"", "null", "{}"} {
@@ -189,9 +189,19 @@ func TestNotionConnector(t *testing.T) {
 				}
 			}
 		}
+		for _, raw := range []string{`{"pages":""}`, `{"pages":"tables"}`} {
+			settings, err := kind.Prepare(Source{Secret: notionTestSecret, Settings: json.RawMessage(raw)})
+			if want := strings.Replace(raw, `{"pages":""}`, `{}`, 1); err != nil || string(settings) != want {
+				t.Errorf("Prepare(%s) = (%s, %v), want %s", raw, settings, err, want)
+			}
+		}
 		for _, raw := range []string{`{"token":"ntn_abc"}`, `[]`} {
 			_, err := kind.Prepare(Source{Secret: notionTestSecret, Settings: json.RawMessage(raw)})
-			notionInvalid(t, err, "this connector takes no settings besides its key")
+			notionInvalid(t, err, "this connector takes only its key and which pages to read")
+		}
+		for _, raw := range []string{`{"pages":"all"}`, `{"pages":"roots"}`} {
+			_, err := kind.Prepare(Source{Secret: notionTestSecret, Settings: json.RawMessage(raw)})
+			notionInvalid(t, err, "read every page shared with the integration, or only the rows of the tables chosen")
 		}
 	})
 	t.Run("hints at a secret by its prefix and last four characters", func(t *testing.T) {
@@ -1667,6 +1677,46 @@ func TestNotionSync(t *testing.T) {
 		if fmt.Sprint(counts) != "map[accounts:1 deals:1 pages:3 users:3]" || fmt.Sprint(searches) != "map[data_source:1 page:1]" || queries != 2 ||
 			!slices.Equal(tableNames(Discovery{Tables: written}), []string{"users", "pages", "accounts", "deals"}) || len(written[3].Columns) != 4 {
 			t.Fatalf("rows = %v, searches = %v, written = %v", counts, searches, written)
+		}
+	})
+	t.Run("keeps the pages to the rows of the tables it reads when its settings say so", func(t *testing.T) {
+		var mu sync.Mutex
+		searches := map[string]int{}
+		queried := map[string]int{}
+		sources := []string{notionTestSource("ds_1", "Accounts", "2026-01-01T00:00:00.000Z", `{}`), notionTestSource("ds_2", "Deals", "2026-01-02T00:00:00.000Z", `{}`)}
+		rows := func(id string) func(*http.Request) (int, string) {
+			return func(r *http.Request) (int, string) {
+				mu.Lock()
+				queried[r.URL.Path]++
+				mu.Unlock()
+				return http.StatusOK, notionResults(notionTestRow(id, "2026-01-05T09:00:00.000Z", `{}`))
+			}
+		}
+		kind := notionAt(t, notionShared(t, nil, nil, notionRoutes{
+			"/v1/search": func(r *http.Request) (int, string) {
+				filter, _ := notionBody(t, r)["filter"].(map[string]any)
+				object, _ := filter["value"].(string)
+				mu.Lock()
+				searches[object]++
+				mu.Unlock()
+				if object == "page" {
+					return http.StatusOK, notionResults(notionTestPage("pg_1", "Roadmap", "2026-01-06T10:00:00.000Z", notionWorkspace))
+				}
+				return http.StatusOK, notionResults(sources...)
+			},
+			"/v1/data_sources/ds_1/query": rows("row_1"), "/v1/data_sources/ds_2/query": rows("row_2"),
+		}))
+		scoped := Source{Secret: notionTestSecret, Settings: json.RawMessage(`{"pages":"tables"}`)}
+		pages, accounts := &rowSink{}, &rowSink{}
+		_, err := kind.SyncPass(ctx, scoped, []Table{{Name: "pages"}, {Name: "accounts"}},
+			map[string]RowWriter{"pages": pages, "accounts": accounts}, noDocuments{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Neither the shared page nor the rows of Deals, which isn't read: no search of pages, no query of ds_2.
+		if len(pages.rows) != 1 || pages.rows[0]["page_id"] != "row_1" || len(accounts.rows) != 1 ||
+			fmt.Sprint(searches) != "map[data_source:1]" || fmt.Sprint(queried) != "map[/v1/data_sources/ds_1/query:1]" {
+			t.Fatalf("pages = %v, accounts = %v, searches = %v, queried = %v", pages.rows, accounts.rows, searches, queried)
 		}
 	})
 }

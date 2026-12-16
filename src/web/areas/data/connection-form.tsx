@@ -132,7 +132,7 @@ import {
 // returns to /connect/callback. A connector that signs in has no
 // credential to edit, and only the member whose access it reads with may
 // widen it (widensReach: GitHub's repositories, PostHog's project, Google's
-// Drive folders).
+// Drive folders, Notion's pages).
 
 // Kinds whose credential is one API key: its field's label and placeholder.
 const keyFields: Record<
@@ -846,6 +846,30 @@ export function ConnectionForm({
               onChange={(e) => update("token", e.target.value)}
             />
           </label>
+        )}
+        {form.kind === "notion" && (
+          <div className="span2 selection-row">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={form.tablesOnly}
+                onChange={(e) =>
+                  change({ tablesOnly: e.target.checked } as Partial<Form>)
+                }
+              />
+              <span>
+                Only pages of the tables chosen
+                <small>
+                  Keeps Pages to the rows of the databases you choose, and no
+                  other page. Leave it off to read{" "}
+                  {noKey
+                    ? "every page you chose in Notion"
+                    : "every page shared with the integration"}
+                  .
+                </small>
+              </span>
+            </label>
+          </div>
         )}
         {form.kind === "google" && (
           <>

@@ -890,6 +890,27 @@ func TestKeyOnlyConnectorConfigs(t *testing.T) {
 	}
 }
 
+// A Notion connector that keeps its pages to its tables stores and shows so.
+func TestNotionPagesSetting(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(key string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{Token: key,
+			Pages: foundryv1.NotionPages_NOTION_PAGES_SELECTED_TABLES}}}
+	}
+	kind, src, _, err := sourceFromProto(catalog, config("ntn_0123456789abcdef4f2a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"pages":"tables"}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("notion", settings)
+	if err != nil || !proto.Equal(got, config("")) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+}
+
 // An API source's description and text field reach the kind only when the
 // request carries them, so an update that leaves one out stores nothing over
 // it; "" is carried, and clears it.

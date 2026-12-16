@@ -23,6 +23,7 @@ import type {
   MongoDBConnectorConfig,
   ConvexConnectorConfig,
   KlaviyoConnectorConfig,
+  NotionConnectorConfig,
   MetaAdsConnectorConfig,
   GoogleAdsConnectorConfig,
   AmazonSellerConnectorConfig,
@@ -3759,11 +3760,16 @@ export function documentStreams(
             ),
       },
     ];
+  // Kept to its tables, a connection reads no page but the databases'
+  // rows, and the mock's pages are none of theirs.
   if ("notion" in s)
     return [
       {
         stream: notionStream,
-        documents: notionPages.map((p) => ({
+        documents: (s.notion.pages === "NOTION_PAGES_SELECTED_TABLES"
+          ? []
+          : notionPages
+        ).map((p) => ({
           externalId: p.id,
           // notion.go's version: "2|", the page's last edit in RFC 3339
           // (Go's, no trailing zeros) and the week of its weekly re-read,
@@ -9873,11 +9879,17 @@ export function prepare(
       };
     }
     case "notion": {
-      if (signIn) return signedIn(kind, { notion: {} }, workspaceId);
+      // notion.go's NotionSettings: every shared page, or only the rows of
+      // the tables chosen.
+      const notion: NotionConnectorConfig =
+        raw.pages === "NOTION_PAGES_SELECTED_TABLES"
+          ? { pages: "NOTION_PAGES_SELECTED_TABLES" }
+          : {};
+      if (signIn) return signedIn(kind, { notion }, workspaceId);
       const token = String(raw.token || "").trim();
       if (!/^(ntn|secret)_[A-Za-z0-9]+$/.test(token))
         return invalid("enter a Notion integration secret (ntn_…)");
-      return { kind, settings: { notion: {} }, secret: token, workspaceId };
+      return { kind, settings: { notion }, secret: token, workspaceId };
     }
     case "google": {
       // Drive folders, as google.go's googleFolderIDs takes them: set, even

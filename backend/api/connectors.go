@@ -408,7 +408,8 @@ func (s *Service) signedInSettings(ctx context.Context, kind connector.Kind, cur
 //   - PostHog: another project of what the member can see (signed in, it
 //     reads one region only);
 //   - Google Workspace: a Drive folder current doesn't name, or none named
-//     (every file) where current names some.
+//     (every file) where current names some;
+//   - Notion: every shared page where current keeps them to its tables.
 //
 // Every other kind reads all its account can, whatever its settings.
 func widening(kind string, current, settings json.RawMessage) string {
@@ -446,6 +447,12 @@ func widening(kind string, current, settings json.RawMessage) string {
 			if !slices.Contains(was.Folders.IDs, id) {
 				return widens
 			}
+		}
+	case "notion":
+		var was, now connector.NotionSettings
+		if json.Unmarshal(current, &was) != nil || json.Unmarshal(settings, &now) != nil ||
+			was.Pages == connector.NotionPagesTables && now.Pages != connector.NotionPagesTables {
+			return "read every page shared with it"
 		}
 	case "posthog":
 		const widens = "change the PostHog project it reads"
@@ -673,7 +680,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		}
 		name, settings, secret = foundrymodel.ConnectorKindSlack, slack, strings.TrimSpace(sl.GetBotToken())
 	case *foundryv1.ConnectorConfig_Notion:
-		name, settings, secret = "notion", struct{}{}, strings.TrimSpace(k.Notion.GetToken())
+		notion := connector.NotionSettings{}
+		if k.Notion.GetPages() == foundryv1.NotionPages_NOTION_PAGES_SELECTED_TABLES {
+			notion.Pages = connector.NotionPagesTables
+		}
+		name, settings, secret = "notion", notion, strings.TrimSpace(k.Notion.GetToken())
 	case *foundryv1.ConnectorConfig_Google:
 		g := k.Google
 		name, secret = "google", strings.TrimSpace(g.GetServiceAccountKey())
@@ -920,7 +931,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Slack{Slack: out}}, nil
 	case "notion":
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{}}}, nil
+		var n connector.NotionSettings
+		if err := json.Unmarshal(settings, &n); err != nil {
+			return nil, err
+		}
+		out := &foundryv1.NotionConnectorConfig{}
+		if n.Pages == connector.NotionPagesTables {
+			out.Pages = foundryv1.NotionPages_NOTION_PAGES_SELECTED_TABLES
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: out}}, nil
 	case "google":
 		var g connector.GoogleSettings
 		if err := json.Unmarshal(settings, &g); err != nil {

@@ -1340,7 +1340,11 @@ describe("credential forms", () => {
       historyDays: "90",
       noticeVersion: 0,
     });
-    expect(emptyForm("notion")).toEqual({ kind: "notion", token: "" });
+    expect(emptyForm("notion")).toEqual({
+      kind: "notion",
+      token: "",
+      tablesOnly: false,
+    });
     expect(emptyForm("google")).toEqual({
       kind: "google",
       serviceAccountKey: "",
@@ -1369,8 +1373,15 @@ describe("credential forms", () => {
         historyDays: "",
       } as ConnectionForm),
     ).toEqual({ slack: { botToken: "xoxb-1", historyDays: 0 } });
-    expect(toConfig({ kind: "notion", token: "\tntn_1 " })).toEqual({
+    expect(
+      toConfig({ kind: "notion", token: "\tntn_1 ", tablesOnly: false }),
+    ).toEqual({
       notion: { token: "ntn_1" },
+    });
+    expect(
+      toConfig({ kind: "notion", token: "ntn_1", tablesOnly: true }),
+    ).toEqual({
+      notion: { token: "ntn_1", pages: "NOTION_PAGES_SELECTED_TABLES" },
     });
     const key = '{"type": "service_account", "client_email": "sa@p.iam"}';
     expect(
@@ -1426,6 +1437,15 @@ describe("credential forms", () => {
     expect(
       toConfig(formFromConfig("notion", { notion: { token: "" } })),
     ).toEqual({ notion: { token: "" } });
+    expect(
+      toConfig(
+        formFromConfig("notion", {
+          notion: { token: "", pages: "NOTION_PAGES_SELECTED_TABLES" },
+        }),
+      ),
+    ).toEqual({
+      notion: { token: "", pages: "NOTION_PAGES_SELECTED_TABLES" },
+    });
     expect(
       toConfig({
         ...formFromConfig("google", {
@@ -3551,8 +3571,12 @@ describe("credential forms", () => {
         botToken: "xoxb-1",
       } as ConnectionForm),
     ).toBe(true);
-    expect(hasCredential({ kind: "notion", token: " " })).toBe(false);
-    expect(hasCredential({ kind: "notion", token: "ntn_1" })).toBe(true);
+    expect(
+      hasCredential({ kind: "notion", token: " ", tablesOnly: false }),
+    ).toBe(false);
+    expect(
+      hasCredential({ kind: "notion", token: "ntn_1", tablesOnly: false }),
+    ).toBe(true);
     // An edit's Google form holds the subject, never the key.
     expect(
       hasCredential({
@@ -4619,8 +4643,15 @@ describe("signInConfig", () => {
       "hubspot",
     ] as const)
       expect(signInConfig({ kind, apiKey: "secret" })).toEqual({ [kind]: {} });
-    expect(signInConfig({ kind: "notion", token: "ntn_1" })).toEqual({
+    expect(
+      signInConfig({ kind: "notion", token: "ntn_1", tablesOnly: false }),
+    ).toEqual({
       notion: {},
+    });
+    expect(
+      signInConfig({ kind: "notion", token: "", tablesOnly: true }),
+    ).toEqual({
+      notion: { pages: "NOTION_PAGES_SELECTED_TABLES" },
     });
   });
 

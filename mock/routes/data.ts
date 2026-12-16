@@ -246,6 +246,12 @@ export function widensReach(
       (id) => !(before.folderIds || []).includes(id),
     );
   }
+  if ("notion" in now)
+    return (
+      "notion" in was &&
+      was.notion.pages === "NOTION_PAGES_SELECTED_TABLES" &&
+      now.notion.pages !== "NOTION_PAGES_SELECTED_TABLES"
+    );
   return false;
 }
 /**
@@ -813,7 +819,13 @@ function responseConfig(
       : {
           slack: { botToken: "", historyDays: settings.slack.historyDays || 0 },
         };
-  if ("notion" in settings) return { notion: { token: "" } };
+  if ("notion" in settings)
+    return {
+      notion: {
+        token: "",
+        ...(settings.notion.pages ? { pages: settings.notion.pages } : {}),
+      },
+    };
   if ("databuddy" in settings)
     return {
       databuddy: {

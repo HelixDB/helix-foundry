@@ -1177,6 +1177,8 @@ func TestStartEveryKind(t *testing.T) {
 	}{
 		{"slack", &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Slack{Slack: &foundryv1.SlackConnectorConfig{}}}, `{"history_days":90}`},
 		{"notion", &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{}}}, `{}`},
+		{"notion", &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{
+			Pages: foundryv1.NotionPages_NOTION_PAGES_SELECTED_TABLES}}}, `{"pages":"tables"}`},
 		{"posthog", &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Posthog{Posthog: &foundryv1.PostHogConnectorConfig{}}},
 			`{"region":"us","event_days":30}`},
 		{"posthog", &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Posthog{Posthog: &foundryv1.PostHogConnectorConfig{Region: "us",
@@ -1212,7 +1214,7 @@ func jsonEqual(t *testing.T, got json.RawMessage, want string) bool {
 
 // Only the member whose access a signed-in connector reads with widens what
 // it reads: GitHub's repositories, PostHog's project and region, Google's
-// Drive folders. Every other
+// Drive folders, Notion's pages past its tables. Every other
 // kind reads all its account can, whatever its settings.
 func TestSignedInWidening(t *testing.T) {
 	for _, tc := range []struct {
@@ -1234,6 +1236,9 @@ func TestSignedInWidening(t *testing.T) {
 		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `{"drive_folders":{"folder_ids":["f1","f3"]}}`, true},
 		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `{}`, true},
 		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `[]`, true},
+		{"notion", `{}`, `{"pages":"tables"}`, false},
+		{"notion", `{"pages":"tables"}`, `{"pages":"tables"}`, false},
+		{"notion", `{"pages":"tables"}`, `{}`, true},
 		{"linear", `{}`, `{}`, false},
 	} {
 		if got := widening(tc.kind, json.RawMessage(tc.was), json.RawMessage(tc.now)) != ""; got != tc.widens {

@@ -48,6 +48,26 @@ type notionSourceCursor struct {
 // start: timeCursor's, to the minute Notion keeps an edit's time to.
 func notionSince(start time.Time) time.Time { return timeCursor(start).Truncate(time.Minute) }
 
+// notionSourceTables are the data sources' tables among names (all but
+// users and pages), sorted.
+func notionSourceTables(names []string) []string {
+	return slices.Sorted(func(yield func(string) bool) {
+		for _, name := range names {
+			if name != "users" && name != "pages" && !yield(name) {
+				return
+			}
+		}
+	})
+}
+
+func notionTableNames(tables []Table) []string {
+	names := make([]string, 0, len(tables))
+	for _, t := range tables {
+		names = append(names, t.Name)
+	}
+	return names
+}
+
 func notionCursorOf(since, full time.Time, trashed []string, tables []Table, sources []notionSource) (json.RawMessage, error) {
 	c := notionCursor{Since: since, Full: full, Tables: []string{}, Sources: make(map[string]notionSourceCursor, len(sources)), Trashed: trashed}
 	for _, t := range tables {
@@ -100,6 +120,11 @@ func (k *notionKind) Start(ctx context.Context, src Source, tables []Table) (Sta
 //  5. The other pages a search lists, newest edit first, back to
 //     notionSearchLag before the cursor.
 //
+// A connector that keeps its pages to its tables (NotionPagesTables) skips
+// 5, and its pages table takes the rows of each table it reads, followed or
+// reset; it is reset itself when the tables read are not the cursor's, as
+// a table chosen or left out adds or takes away its rows.
+//
 // A search Notion cuts at its result limit before it reaches back expires
 // the cursor, so the syncer reads in full.
 //
@@ -137,6 +162,7 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		}
 	}
 	sources := notionSources(listed)
+	tablesOnly := notionTablesOnly(src.Settings)
 	pages := false
 	followed := map[string]string{} // the data sources' tables this read follows, by data source id
 	for _, t := range tables {
@@ -148,6 +174,8 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		switch {
 		case !slices.Contains(prev.Tables, t.Name):
 			w.Reset(t.Name, "the table has no change cursor yet")
+		case t.Name == "pages" && tablesOnly && !slices.Equal(notionSourceTables(prev.Tables), notionSourceTables(notionTableNames(tables))):
+			w.Reset(t.Name, "the tables its pages come from changed")
 		case t.Name == "pages":
 			pages = true
 		case i < 0:
@@ -251,10 +279,14 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		}
 		return w.Upsert("pages", p.row())
 	}
+	read := map[string]bool{} // the tables this read takes, followed or reset
+	for _, t := range tables {
+		read[t.Name] = true
+	}
 	queried := map[string]bool{}
 	for _, s := range sources {
 		table, whole := followed[s.id]
-		if !whole && !pages {
+		if !whole && (!pages || tablesOnly && !read[s.table.Name]) {
 			continue
 		}
 		queried[s.id] = true
@@ -281,7 +313,7 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 			return nil, err
 		}
 	}
-	if !pages {
+	if !pages || tablesOnly {
 		return done()
 	}
 	listedPages := map[string]bool{}
