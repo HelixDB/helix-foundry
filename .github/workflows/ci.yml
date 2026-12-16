@@ -104,12 +104,48 @@ jobs:
           healthy || { docker logs agent; exit 1; }
           go test -count=1 -run '^TestPinnedAgentContract$' -v ./cmd/foundry/
           docker rm -f agent
+  # Whether the e2e runs: always on a push or a run by hand. On a pull request,
+  # unless every file it changes is in a tree the e2e neither builds nor reads:
+  # backend/ (but for backend/sample/, which the mock serves, and
+  # backend/integration/apps/, which mcp-apps.spec.ts loads), agent-host/,
+  # integrations/ and deploy/. It fails closed: a diff that can't be read, or
+  # names no file, runs the e2e.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      site: ${{ steps.diff.outputs.site }}
+    steps:
+      # The pull request's merge commit and its parents, the first the base.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          run() { echo "$1"; echo "site=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [[ "$EVENT" == pull_request ]] || run "Not a pull request: the e2e runs"
+          # --no-renames: a file moved out of the site lists its old path too.
+          files=$(git diff --no-renames --name-only HEAD^1 HEAD) || run "::warning::The pull request's changes can't be read: the e2e runs"
+          [[ -n "$files" ]] || run "The pull request changes no file: the e2e runs"
+          while IFS= read -r file; do
+            if [[ ! "$file" =~ ^(backend|agent-host|integrations|deploy)/ || "$file" =~ ^backend/(sample|integration/apps)/ ]]; then
+              run "The e2e reads $file: it runs"
+            fi
+          done <<< "$files"
+          echo "No file the e2e builds or reads changed: it is skipped"
+          echo "site=false" >> "$GITHUB_OUTPUT"
   # The suite runs serially within one server set (playwright.config.ts: the
   # mock WFE holds one shared state), so it is split across machines instead:
   # each shard starts its own mock and app servers and runs an equal share of
   # the tests (fullyParallel shards by test, not by file).
   e2e-shard:
     name: e2e (shard ${{ matrix.shard }}/8)
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -157,10 +193,19 @@ jobs:
             playwright-report
             test-results
           retention-days: 7
-  # The required `e2e` check: green only when every shard is.
+  # The required `e2e` check: green when every shard is, or when `changes`
+  # succeeded and found nothing the e2e reads (the shards skipped). A failed
+  # or cancelled `changes` is red, never a skip.
   e2e:
-    needs: e2e-shard
+    needs: [changes, e2e-shard]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.e2e-shard.result }}" = success
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          SITE: ${{ needs.changes.outputs.site }}
+          SHARDS: ${{ needs.e2e-shard.result }}
+        run: |
+          set -euo pipefail
+          [[ "$CHANGES" == success ]] || { echo "changes: $CHANGES" >&2; exit 1; }
+          [[ "$SHARDS" == success || ( "$SHARDS" == skipped && "$SITE" == false ) ]] || { echo "e2e shards: $SHARDS (site: $SITE)" >&2; exit 1; }
