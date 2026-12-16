@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	localmail "github.com/helixdb/helix-foundry/backend/local/mail"
-	"github.com/helixdb/helix-foundry/backend/model"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // smtpMail is a self-hosted install's mail in front of a real SMTP server:
