@@ -577,7 +577,10 @@ export function SampleTour() {
   // The load against its usual time, by the minute.
   const now = useNow(loaded ? 600_000 : 15_000),
     wait = sampleLoadWait(load?.createdAt, now);
-  const suggestions = useMemo(() => askSuggestions(version), [version]);
+  const suggestions = useMemo(
+    () => askSuggestions(version).map((s) => s.question),
+    [version],
+  );
   // A question asked while the load runs waits in this browser, so the tour
   // asks it even if the reader left and came back.
   const heldKey = heldQuestionKey(id);

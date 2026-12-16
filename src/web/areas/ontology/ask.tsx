@@ -237,7 +237,10 @@ export function AskPage() {
     ...ontologyQueries.version(ws, o, load?.versionId || ""),
     enabled: !!load?.versionId && list.data !== undefined && !threads.length,
   }).data?.version;
-  const suggestions = useMemo(() => askSuggestions(version), [version]);
+  const suggestions = useMemo(
+    () => askSuggestions(version).map((s) => s.question),
+    [version],
+  );
   useTitle(view.kind === "thread" ? undefined : PAGE);
   const setThread = (id: string) =>
     setParams(

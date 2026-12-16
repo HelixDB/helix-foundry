@@ -1157,6 +1157,7 @@ describe("jobs", () => {
     "undeclared_relation",
     "undeclared_property",
     "absent",
+    "not_opened",
   ])("reports only the known gap kind %s", async (kind) => {
     const a = await load();
     a.jobStarted({ job: "question" }, "q_kind");

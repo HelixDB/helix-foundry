@@ -3209,6 +3209,11 @@ export type FoundryOntology = {
   refreshDueAt?: string | null;
   // Why an owed refresh waits: "busy" (a job is live); empty otherwise.
   refreshWaiting?: string;
+  // Whether a question of a version with subgraphs may choose where it reads
+  // (AskQuestionRequest.scope): the deployment's
+  // foundry.ontology.split_subgraphs. Off (or missing), every question reads
+  // every subgraph, and a pick is FAILED_PRECONDITION.
+  subgraphScopes?: boolean;
 };
 
 /**
@@ -4109,7 +4114,10 @@ export type ReadFoundryGraphResponse = { resultJson?: string };
 // questions than it may and the month can hold it, and streams events the
 // page polls by `afterSeq`; its result is the engine's JSON as stored.
 // Questions of one thread share `threadId` (the first question's id), and
-// the worker sends the thread's last five answers as history.
+// the worker sends the thread's last five answers as history. On a version
+// with subgraphs, a question sent no `scope` reads where its thread last
+// did (the worker resolves it at each attempt; ask-model.ts threadScope
+// mirrors it), and every question reads them all while choosing them is off.
 
 /** v1FoundryQuestion.status: the backend's lifecycle, not the engine's result status. */
 export type QuestionStatus =
@@ -4119,6 +4127,18 @@ export type QuestionStatus =
   | "cannot_answer"
   | "failed"
   | "cancelled";
+
+/**
+ * v1FoundryQuestionScope: where a question of a version with subgraphs
+ * reads, one of three. `auto`: the Analyst routes, opening the subgraphs the
+ * question needs and widening on a miss. `pick`: only these subgraphs (and
+ * those they use), 1 to 16 of the version's, each once. `all`: every
+ * subgraph. A version without subgraphs reads everything whatever is sent.
+ */
+export type FoundryQuestionScope =
+  | { auto: Record<string, never> }
+  | { pick: { subgraphs: string[] } }
+  | { all: Record<string, never> };
 
 /** v1FoundryQuestion */
 export type FoundryQuestion = {
@@ -4164,6 +4184,9 @@ export type FoundryQuestion = {
   // The signed-in person's own rating of its answer; missing until they rate
   // it.
   myRating?: QuestionRating | null;
+  // The scope it was asked with, as sent; missing when none was, so it read
+  // where its thread did. Where it read is its result's `scope`.
+  scope?: FoundryQuestionScope | null;
 };
 
 /**
@@ -4228,6 +4251,13 @@ export type AskQuestionRequest = {
   // INVALID_ARGUMENT for a day that isn't one, is later, or isn't its thread's;
   // FAILED_PRECONDITION for anyone who reads the load through grants.
   validAt?: string;
+  // Where it reads, on a version with subgraphs. Missing keeps the thread's
+  // (a new thread routes); a sent `auto` starts routing afresh. A pick names
+  // subgraphs of the asked load's version: FAILED_PRECONDITION where
+  // choosing them is off (FoundryOntology.subgraphScopes), INVALID_ARGUMENT
+  // on a version without subgraphs, for a name it lacks, and from one who
+  // reads part of the load through grants.
+  scope?: FoundryQuestionScope;
 };
 
 /**
@@ -4576,13 +4606,54 @@ export type AskUsage = {
  */
 export type AskLimit = "spend" | "steps" | "wall_time" | "context";
 
-/** Contract 4.7.0's classification of why a question cannot be answered. */
+/**
+ * Contract 4.7.0's classification of why a question cannot be answered;
+ * `not_opened` (4.48.0): not found in what it read, only of a version with
+ * subgraphs asked to route or to read only some.
+ */
 export type CannotAnswerKind =
   | "uncovered"
   | "after_as_of"
   | "undeclared_relation"
   | "undeclared_property"
-  | "absent";
+  | "absent"
+  | "not_opened";
+
+/**
+ * Why a routed question opened a subgraph (ask_result.json RouteBy): every
+ * other subgraph uses it (`base`), the request's start hints named it, it
+ * holds the focused entity's type, the model opened it from the index
+ * (`route`), or after a search of every type found something there
+ * (`widen`).
+ */
+export type AskRouteBy = "base" | "start" | "focus" | "route" | "widen";
+/** Why a question asked to read only some subgraphs read one (PinBy). */
+export type AskPinBy = "base" | "pinned";
+/** Why a question asked of every subgraph read one (AllBy). */
+export type AskAllBy = "base" | "all";
+
+/**
+ * Where a question of a version with subgraphs read (ask_result.json
+ * ScopeRecord, contract 4.48.0), by the scope it was asked with: what it
+ * opened and why, each mode's reasons its own, and what it never opened.
+ * `opened` lists the base first, by name, then the rest in the order they
+ * were opened; `unopened` is in name order; together they are every
+ * subgraph the asker reads, each once. `ignored`: start hints that named no
+ * subgraph the asker reads, as written.
+ */
+export type AskScopeRecord =
+  | {
+      mode: "route";
+      opened: { subgraph: string; by: AskRouteBy }[];
+      unopened: string[];
+      ignored: string[];
+    }
+  | {
+      mode: "only";
+      opened: { subgraph: string; by: AskPinBy }[];
+      unopened: string[];
+    }
+  | { mode: "all"; opened: { subgraph: string; by: AskAllBy }[] };
 
 /**
  * The end of an Ask (ask_result.json), by `status`: an answer with its
@@ -4619,6 +4690,10 @@ export type AskResult = (
     output?: QueryOutput | null;
   }[];
   usage: AskUsage;
+  // Where it read, on every outcome of a question of a version with
+  // subgraphs (contract 4.48.0); missing for a version without them and
+  // from an earlier contract.
+  scope?: AskScopeRecord;
 };
 export type AskResultStatus = AskResult["status"];
 

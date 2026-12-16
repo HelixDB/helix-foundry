@@ -1,14 +1,21 @@
 import type {
+  AskAllBy,
   AskBlock,
   AskCitation,
   AskEvent,
   AskFailure,
   AskLimit,
+  AskPinBy,
+  AskQuestionRequest,
   AskResult,
+  AskRouteBy,
+  AskScopeRecord,
   AskVisual,
   CannotAnswerKind,
   CitationTarget,
+  FoundryLoad,
   FoundryQuestion,
+  FoundryQuestionScope,
   ListQuestionEventsResponse,
   OntologyQuery,
   OntologyVersion,
@@ -40,6 +47,7 @@ import { refKey } from "../explore/rule-breaks";
 import { ENRICHMENT_SOURCE } from "./enrichment-fields";
 import { versionFormat } from "./format";
 import {
+  type AgentBundle,
   MAX_GOAL,
   agentGraph,
   byDegree,
@@ -49,6 +57,8 @@ import {
   withLoad,
 } from "./model";
 import { ontologyPaths } from "./paths";
+import * as subgraphs from "./subgraphs";
+import { andList } from "../documents/model";
 import { isRecord } from "../../../shared/json";
 
 // The Ask panel's logic: a question's events
@@ -690,6 +700,87 @@ const FAILURES = new Set<AskFailure>([
   "store_failed",
 ]);
 
+// Each mode's keys, in name order, and the reasons its opens may give.
+const SCOPE_KEYS = {
+  route: "ignored,mode,opened,unopened",
+  only: "mode,opened,unopened",
+  all: "mode,opened",
+} as const;
+const ROUTE_BY = new Set<AskRouteBy>([
+  "base",
+  "start",
+  "focus",
+  "route",
+  "widen",
+]);
+const PIN_BY = new Set<AskPinBy>(["base", "pinned"]);
+const ALL_BY = new Set<AskAllBy>(["base", "all"]);
+
+/**
+ * A result's `scope` (where a question of a version with subgraphs read,
+ * contract 4.48.0) as a record, or null when it isn't one: an unknown mode,
+ * a key its mode doesn't have or a missing one, a subgraph that isn't a
+ * subgraph's name, or a reason that isn't one of its mode's. It reads as the
+ * ask worker's decoder does (ontologyagent.DecodeAskScopeRecord), so the
+ * scope a thread inherits here is the worker's (threadScope); any malformed
+ * piece is no record, so no Tags.
+ *
+ * @example
+ * parseScopeRecord({ mode: "only", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "pinned" }], unopened: ["usage"] }); // the record
+ * parseScopeRecord({ mode: "only", opened: [{ subgraph: "billing", by: "widen" }], unopened: [] }); // null: a pick never widens
+ * parseScopeRecord({ mode: "all", opened: [], unopened: [] }); // null: all leaves nothing unopened
+ * parseScopeRecord(undefined); // null
+ */
+export function parseScopeRecord(x: unknown): AskScopeRecord | null {
+  if (!isRecord(x)) return null;
+  const mode = x.mode;
+  if (mode !== "route" && mode !== "only" && mode !== "all") return null;
+  if (Object.keys(x).sort().join() !== SCOPE_KEYS[mode]) return null;
+  const valid = (n: unknown): n is string =>
+    typeof n === "string" && subgraphs.subgraphName(n) !== null;
+  const names = (v: unknown): string[] | null =>
+    Array.isArray(v) && v.every(valid) ? [...v] : null;
+  const opened = <B extends string>(
+    reasons: ReadonlySet<B>,
+  ): { subgraph: string; by: B }[] | null =>
+    Array.isArray(x.opened) &&
+    x.opened.every(
+      (o) =>
+        isRecord(o) &&
+        Object.keys(o).sort().join() === "by,subgraph" &&
+        valid(o.subgraph) &&
+        reasons.has(o.by as B),
+    )
+      ? (x.opened as { subgraph: string; by: B }[]).map((o) => ({
+          subgraph: o.subgraph,
+          by: o.by,
+        }))
+      : null;
+  switch (mode) {
+    case "route": {
+      const open = opened(ROUTE_BY),
+        unopened = names(x.unopened),
+        ignored =
+          Array.isArray(x.ignored) &&
+          x.ignored.every((h) => typeof h === "string")
+            ? (x.ignored as string[])
+            : null;
+      return open && unopened && ignored
+        ? { mode, opened: open, unopened, ignored: [...ignored] }
+        : null;
+    }
+    case "only": {
+      const open = opened(PIN_BY),
+        unopened = names(x.unopened);
+      return open && unopened ? { mode, opened: open, unopened } : null;
+    }
+    case "all": {
+      const open = opened(ALL_BY);
+      return open && { mode, opened: open };
+    }
+  }
+}
+
 /**
  * A question's result JSON as an AskResult, or undefined when it isn't one
  * (an unknown status, a failure without a known reason). Blocks, citations,
@@ -697,7 +788,7 @@ const FAILURES = new Set<AskFailure>([
  * that doesn't (parseOutput); usage it lacks is 0. A visual's `after` then
  * indexes the blocks kept: one after a block left out follows the block
  * before it, or the first when none is. A result of an earlier contract has
- * no outputs or visuals.
+ * no outputs or visuals. Its `scope` is kept when parseScopeRecord reads it.
  */
 export function parseAskResult(resultJson: string): AskResult | undefined {
   const x = json(resultJson);
@@ -716,6 +807,7 @@ export function parseAskResult(resultJson: string): AskResult | undefined {
       : [];
   });
   const u = isRecord(x.usage) ? x.usage : {};
+  const scope = parseScopeRecord(x.scope);
   const common = {
     queries,
     usage: {
@@ -725,6 +817,7 @@ export function parseAskResult(resultJson: string): AskResult | undefined {
       output: num(u.output) ?? 0,
       usd: num(u.usd) ?? 0,
     },
+    ...(scope && { scope }),
   };
   switch (x.status) {
     case "answered": {
@@ -805,6 +898,8 @@ export const CANNOT_ANSWER_LABELS: Record<CannotAnswerKind, string> = {
   undeclared_relation: "Relationship not defined",
   undeclared_property: "Property not defined",
   absent: "Entity not found in the sources",
+  // A version with subgraphs: notFoundIn says where it looked.
+  not_opened: "Not found in what it read",
 };
 
 /**
@@ -1114,6 +1209,9 @@ export const TOOL_LABELS: Record<string, string> = {
   changes: "Read the changes",
   search_sections: "Searched documents",
   read_section: "Read a document section",
+  // A version with subgraphs' cards, opened for its reads: stepHeading
+  // says which, and whether at the start or to widen.
+  open_subgraphs: "Opened subgraphs",
   // The call, not its outcome: a refused answer is answered again.
   answer: "Answer",
   cannot_answer: "Can’t answer",
@@ -1166,19 +1264,38 @@ export const isEnding = (tool: string) =>
 
 /**
  * A step's heading: what its tool does (a search without a type searched
- * every type), or, for the call that ended the question, how it ended.
+ * every type), or, for the call that ended the question, how it ended. An
+ * `open_subgraphs` step names what it opened: the engine's own open at the
+ * start (its call id is `open_subgraphs`) started there, and a model's open
+ * widened when the question's `record` says one of its subgraphs was opened
+ * by `widen` (after a search of every type found something there).
  *
  * @example
  * stepHeading({ callId: "a", tool: "answer", input: {}, result: { kind: "ended", summary: "answer: ended the question" } }); // "Answered"
  * stepHeading({ callId: "b", tool: "answer", input: {} }); // "Answer"
  * stepHeading({ callId: "c", tool: "find_entities", input: { by: "text", value: "Acme" } }); // "Searched every type"
+ * stepHeading({ callId: "open_subgraphs", tool: "open_subgraphs", input: { subgraphs: ["billing"], reason: "start" } }); // "Started in billing"
+ * stepHeading({ callId: "d", tool: "open_subgraphs", input: { subgraphs: ["usage"], reason: "Usage per account." } }); // "Opened usage"
  */
-export function stepHeading(step: AskStep): string {
+export function stepHeading(step: AskStep, record?: AskScopeRecord): string {
   if (
     step.tool === "find_entities" &&
     !str(isRecord(step.input) ? step.input.type : undefined)
   )
     return "Searched every type";
+  if (step.tool === "open_subgraphs") {
+    const i = isRecord(step.input) ? step.input : {};
+    const names = (Array.isArray(i.subgraphs) ? i.subgraphs : []).filter(
+      (n): n is string => typeof n === "string" && !!n,
+    );
+    if (!names.length) return toolLabel(step.tool);
+    const said = andList(names);
+    if (step.callId === "open_subgraphs") return `Started in ${said}`;
+    const widened =
+      record?.mode === "route" &&
+      record.opened.some((o) => o.by === "widen" && names.includes(o.subgraph));
+    return widened ? `Widened to ${said}` : `Opened ${said}`;
+  }
   if (step.result?.kind !== "ended") return toolLabel(step.tool);
   return step.tool === "cannot_answer" ? "Couldn’t answer" : "Answered";
 }
@@ -1487,6 +1604,12 @@ export function stepInput(step: AskStep, known: Known): string | undefined {
         ? undefined
         : `At most ${plural(limit, "result")}`;
     }
+    case "open_subgraphs":
+      // Why the model opened them; the engine's own open at the start says
+      // "start", which its heading says already.
+      return step.callId === "open_subgraphs"
+        ? undefined
+        : str(i.reason)?.trim() || undefined;
     case "evidence":
       return `For ${targetText(i, known)}`;
     case "history_of":
@@ -1579,6 +1702,7 @@ export function resultLabel(
       : ((
           {
             load_profile: "The overview of the load",
+            open_subgraphs: "The subgraphs opened",
             describe_type: "The type read",
             find_entities: "The search",
             get_entity: "The entity read",
@@ -2383,23 +2507,66 @@ export function threadsOf(questions: readonly FoundryQuestion[]): Thread[] {
 }
 
 /**
+ * A question a new thread may start from, and on a version with subgraphs
+ * the subgraph whose competency questions it is (shown as its Tag).
+ */
+export type AskSuggestion = { question: string; subgraph?: string };
+
+/**
  * Up to four questions a new thread may start from: an agent draft's
  * competency questions, the ones it was drafted to answer, each once. None
- * for a Definition v1 or a version not read.
+ * for a Definition v1 or a version not read. On a version with subgraphs
+ * they follow the scope `choice`: routed (auto), one of each subgraph's in
+ * turn, in name order; picked, one of each picked subgraph's in turn; each
+ * with its subgraph, the questions a subgraph's view of the draft holds
+ * (subgraphs.viewBundle). Asked of every subgraph, with no choice (a page
+ * without the scope control), or on a version without subgraphs, the
+ * draft's own, with none.
  *
  * @example
  * askSuggestions({ id: "v1", format: "ONTOLOGY_FORMAT_FOUNDRY_V1" }); // []
  * askSuggestions(undefined); // []
  */
-export function askSuggestions(v?: OntologyVersion | null): string[] {
+export function askSuggestions(
+  v?: OntologyVersion | null,
+  choice?: ScopeChoice,
+): AskSuggestion[] {
   if (!v || versionFormat(v) !== "agent_bundle") return [];
-  return [
-    ...new Set(
-      readAgentBundle(v.definition)
-        .competency.map((c) => c.question.trim())
-        .filter(Boolean),
-    ),
-  ].slice(0, 4);
+  const bundle = readAgentBundle(v.definition),
+    layout = bundle.layout;
+  const asked = (b: AgentBundle) =>
+    b.competency.map((c) => c.question.trim()).filter(Boolean);
+  if (layout.kind === "whole" || !choice || choice.kind === "all")
+    return [...new Set(asked(bundle))]
+      .slice(0, 4)
+      .map((question) => ({ question }));
+  const lists = (
+    choice.kind === "pick"
+      ? choice.subgraphs
+      : layout.subgraphs.map((s) => s.name)
+  ).flatMap((raw) => {
+    const name = subgraphs.subgraphName(raw);
+    return name && layout.subgraphs.some((s) => s.name === name)
+      ? [
+          {
+            subgraph: name as string,
+            questions: asked(subgraphs.viewBundle(bundle, name)),
+          },
+        ]
+      : [];
+  });
+  // Round by round: each subgraph's next question, then a question once,
+  // with the first subgraph that offered it.
+  const rounds = Math.max(0, ...lists.map((l) => l.questions.length));
+  const inTurn = Array.from({ length: rounds }, (_, r) =>
+    lists.flatMap(({ subgraph, questions }) => {
+      const question = questions[r];
+      return question === undefined ? [] : [{ question, subgraph }];
+    }),
+  ).flat();
+  return inTurn
+    .filter((s, i) => inTurn.findIndex((t) => t.question === s.question) === i)
+    .slice(0, 4);
 }
 
 /**
@@ -2419,7 +2586,7 @@ export function startQuestions(
   v?: OntologyVersion | null,
 ): { source: "competency" | "schema"; questions: string[] } | undefined {
   if (!v) return undefined;
-  const competency = askSuggestions(v);
+  const competency = askSuggestions(v).map((s) => s.question);
   if (competency.length) return { source: "competency", questions: competency };
   const graph =
       versionFormat(v) === "agent_bundle"
@@ -2446,6 +2613,326 @@ export function startQuestions(
       ]),
     ].slice(0, 4),
   };
+}
+
+// ---------------------------------------------------------------- scopes
+
+/**
+ * Where a question of a version with subgraphs reads, as the Analyst's
+ * control holds it: routed (auto), only some subgraphs (the UI picks one; a
+ * thread an agent asked through the MCP may hold several), or all.
+ */
+export type ScopeChoice =
+  | { kind: "auto" }
+  | { kind: "pick"; subgraphs: readonly [string, ...string[]] }
+  | { kind: "all" };
+
+/**
+ * The scope a question was sent (FoundryQuestion.scope) as a choice, or
+ * undefined when it was sent none, or what it holds isn't one scope (a pick
+ * without a name among them).
+ *
+ * @example
+ * questionScope({ id: "q1", scope: { pick: { subgraphs: ["billing"] } } }); // { kind: "pick", subgraphs: ["billing"] }
+ * questionScope({ id: "q2" }); // undefined: it read where its thread did
+ */
+export function questionScope(
+  q: Pick<FoundryQuestion, "scope">,
+): ScopeChoice | undefined {
+  const scope: unknown = q.scope;
+  if (!isRecord(scope) || Object.keys(scope).length !== 1) return undefined;
+  if (isRecord(scope.auto)) return { kind: "auto" };
+  if (isRecord(scope.all)) return { kind: "all" };
+  const pick = isRecord(scope.pick) ? scope.pick.subgraphs : undefined;
+  const [first, ...rest] = Array.isArray(pick)
+    ? pick.filter((n): n is string => typeof n === "string" && !!n)
+    : [];
+  return first === undefined
+    ? undefined
+    : { kind: "pick", subgraphs: [first, ...rest] };
+}
+
+/**
+ * What the next question of a thread reads when its control isn't changed
+ * (it is sent no scope), as the ask worker resolves it (resolveScope, the
+ * build spec's rows 1 and 3 to 6): the control's initial value. `questions`
+ * are the thread's, in any order; `split` the subgraphs of the version the
+ * next question reads (the load's), empty for a version without them, which
+ * reads everything (null: no control); `partial` that the asker reads part
+ * of the load through grants, who is never offered a pick.
+ *
+ * The newest question that was sent a scope, or whose result recorded one
+ * parseScopeRecord reads, decides (others, queued or from before scopes,
+ * are skipped): all stays all; a pick stays that pick while the version has
+ * every name it names and the asker may pick, else routes (from them); auto
+ * or a recorded route routes. With no such question, it routes. Choosing
+ * subgraphs being off (rule 2: every question reads all) is the control's
+ * to hide, so isn't asked here.
+ *
+ * @example
+ * threadScope([], ["billing", "core"]); // { kind: "auto" }
+ * threadScope([{ id: "q1", createdAt: "2026-12-01T10:00:00Z", scope: { all: {} } }], ["billing", "core"]); // { kind: "all" }
+ * threadScope([{ id: "q1", scope: { all: {} } }], []); // null: a version without subgraphs
+ */
+export function threadScope(
+  questions: readonly FoundryQuestion[],
+  split: readonly string[],
+  partial = false,
+): ScopeChoice | null {
+  if (!split.length) return null;
+  // As the worker's pickOf: the names the version still has, each once.
+  const pickOf = (names: readonly string[]): ScopeChoice => {
+    const [first, ...rest] = [
+      ...new Set(names.filter((n) => split.includes(n))),
+    ];
+    return partial || first === undefined || rest.length + 1 < names.length
+      ? { kind: "auto" }
+      : { kind: "pick", subgraphs: [first, ...rest] };
+  };
+  return (
+    [...questions]
+      // Newest first, as the worker reads them: by (createdAt, id).
+      .sort(
+        (a, b) =>
+          (b.createdAt || "").localeCompare(a.createdAt || "") ||
+          b.id.localeCompare(a.id),
+      )
+      .map((q): ScopeChoice | undefined => {
+        const sent = questionScope(q);
+        if (sent) return sent.kind === "pick" ? pickOf(sent.subgraphs) : sent;
+        const result = q.resultJson ? json(q.resultJson) : undefined;
+        const record = isRecord(result) ? parseScopeRecord(result.scope) : null;
+        switch (record?.mode) {
+          case "all":
+            return { kind: "all" };
+          case "only":
+            return pickOf(
+              record.opened.flatMap((o) =>
+                o.by === "pinned" ? [o.subgraph] : [],
+              ),
+            );
+          case "route":
+            return { kind: "auto" };
+          default:
+            return undefined;
+        }
+      })
+      .find((c) => c !== undefined) ?? { kind: "auto" }
+  );
+}
+
+/**
+ * The subgraphs a question read, as its page names them: those opened for
+ * it in the order they were, then the base (every other subgraph uses it),
+ * each once.
+ */
+const readNames = (record: AskScopeRecord): string[] => [
+  ...new Set([
+    ...record.opened.flatMap((o) => (o.by === "base" ? [] : [o.subgraph])),
+    ...record.opened.flatMap((o) => (o.by === "base" ? [o.subgraph] : [])),
+  ]),
+];
+
+/** A Tag under an answer: a subgraph it read, that it widened, or that it read every one. */
+export type ScopeTag =
+  | { kind: "subgraph"; subgraph: string; label: string }
+  | { kind: "widened"; label: "Widened" }
+  | { kind: "all"; label: "All subgraphs" };
+
+/**
+ * The Tags of where a question read (its result's scope): one per subgraph
+ * it opened (readNames' order), and Widened once any was opened by `widen`;
+ * one All subgraphs for a question asked of every subgraph. None without a
+ * record (a version without subgraphs, an earlier contract, a malformed
+ * one).
+ *
+ * @example
+ * scopeTags({ mode: "route", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "widen" }], unopened: [], ignored: [] }).map((t) => t.label);
+ * // ["billing", "core", "Widened"]
+ * scopeTags({ mode: "all", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "all" }] }).map((t) => t.label); // ["All subgraphs"]
+ * scopeTags(undefined); // []
+ */
+export function scopeTags(record?: AskScopeRecord | null): ScopeTag[] {
+  if (!record) return [];
+  if (record.mode === "all") return [{ kind: "all", label: "All subgraphs" }];
+  const widened =
+    record.mode === "route" && record.opened.some((o) => o.by === "widen");
+  return [
+    ...readNames(record).map(
+      (subgraph): ScopeTag => ({ kind: "subgraph", subgraph, label: subgraph }),
+    ),
+    ...(widened ? [{ kind: "widened", label: "Widened" } as const] : []),
+  ];
+}
+
+/**
+ * A question's scope in a line: what it was asked with (`choice`) and, when
+ * it routed, what it read (its record).
+ *
+ * @example
+ * scopeLine({ kind: "auto" }, { mode: "route", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "route" }], unopened: [], ignored: [] }); // "Auto · billing, core"
+ * scopeLine({ kind: "pick", subgraphs: ["billing"] }); // "Only billing"
+ * scopeLine({ kind: "all" }); // "All subgraphs"
+ */
+export function scopeLine(
+  choice: ScopeChoice,
+  record?: AskScopeRecord | null,
+): string {
+  switch (choice.kind) {
+    case "all":
+      return "All subgraphs";
+    case "pick":
+      return `Only ${choice.subgraphs.join(", ")}`;
+    case "auto": {
+      const read = record?.mode === "route" ? readNames(record) : [];
+      return read.length ? `Auto · ${read.join(", ")}` : "Auto";
+    }
+  }
+}
+
+/**
+ * Where a `not_opened` question looked, in a sentence, after its label
+ * (CANNOT_ANSWER_LABELS.not_opened): the subgraphs it read. Undefined
+ * without a record that names them, or for one asked of every subgraph.
+ *
+ * @example
+ * notFoundIn({ mode: "only", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "pinned" }], unopened: ["usage"] }); // "Not found in billing and core."
+ */
+export function notFoundIn(record?: AskScopeRecord | null): string | undefined {
+  const read = record && record.mode !== "all" ? readNames(record) : [];
+  return read.length ? `Not found in ${andList(read)}.` : undefined;
+}
+
+/** Where a question is shown, for searchRest: the Analyst's page, or Founder's. */
+export type SearchRestContext = {
+  surface: "analyst" | "founder";
+  // The ontology's subgraphScopes: choosing subgraphs is on.
+  subgraphScopes: boolean;
+  // The viewer may ask questions of the ontology.
+  canAsk: boolean;
+  // The ontology's loads, undefined while they are read.
+  loads: readonly Pick<FoundryLoad, "id" | "status">[] | undefined;
+};
+
+/**
+ * Whether a question offers Search the rest (asking it again of every
+ * subgraph, searchRestRequest), and how: `primary` for one not found in
+ * what it read (`not_opened`), `secondary` for an answer that left
+ * subgraphs unopened. `none` for one asked of every subgraph, a version
+ * without subgraphs or an earlier contract (no record), while choosing
+ * subgraphs is off, for a viewer who can't ask, a load that can't be asked
+ * about (neither ready nor partial, or not in the loads read), and on
+ * Founder's page, where Founder asks again itself.
+ */
+export function searchRest(
+  q: FoundryQuestion,
+  ctx: SearchRestContext,
+): "primary" | "secondary" | "none" {
+  if (ctx.surface === "founder" || !ctx.subgraphScopes || !ctx.canAsk)
+    return "none";
+  const status = ctx.loads?.find((l) => l.id === q.loadId)?.status;
+  if (status !== "ready" && status !== "partial") return "none";
+  const view = questionView(q);
+  if (view.kind !== "answered" && view.kind !== "cannot_answer") return "none";
+  const record = view.result.scope;
+  if (!record || record.mode === "all") return "none";
+  if (view.kind === "cannot_answer")
+    return view.result.kind === "not_opened" ? "primary" : "none";
+  return record.unopened.length ? "secondary" : "none";
+}
+
+/**
+ * Search the rest's request: the same question, in its thread, about its
+ * load, its focus and its day, asked of every subgraph, with a new client
+ * token.
+ *
+ * @example
+ * searchRestRequest({ id: "q2", question: "Which invoices are overdue?", loadId: "l1", threadId: "q1" }, "q1", "t1");
+ * // { question: "Which invoices are overdue?", threadId: "q1", loadId: "l1", scope: { all: {} }, clientToken: "t1" }
+ */
+export function searchRestRequest(
+  q: FoundryQuestion,
+  thread: string,
+  clientToken: string,
+): AskQuestionRequest {
+  const validAt = questionValidAt(q);
+  return {
+    question: q.question || "",
+    threadId: thread,
+    ...(q.loadId ? { loadId: q.loadId } : {}),
+    ...(q.focusJson ? { focusJson: q.focusJson } : {}),
+    ...(validAt ? { validAt } : {}),
+    scope: { all: {} },
+    clientToken,
+  };
+}
+
+/**
+ * A question's `scope` to send: the control's choice once the asker changed
+ * it, else undefined, so the question keeps its thread's. A change to Auto
+ * sends auto, which starts routing afresh.
+ *
+ * @example
+ * scopeRequest({ kind: "auto" }, true); // { auto: {} }
+ * scopeRequest({ kind: "pick", subgraphs: ["billing"] }, true); // { pick: { subgraphs: ["billing"] } }
+ * scopeRequest({ kind: "all" }, false); // undefined
+ */
+export function scopeRequest(
+  choice: ScopeChoice,
+  changed: boolean,
+): FoundryQuestionScope | undefined {
+  if (!changed) return undefined;
+  switch (choice.kind) {
+    case "auto":
+      return { auto: {} };
+    case "pick":
+      return { pick: { subgraphs: [...choice.subgraphs] } };
+    case "all":
+      return { all: {} };
+  }
+}
+
+/** One choice of the Analyst's scope control; a pick's sits under "Only". */
+export type ScopeOption = {
+  choice: ScopeChoice;
+  label: string;
+  group?: "Only";
+};
+
+/**
+ * The scope control's choices for a version's subgraphs (`names`, in name
+ * order): none for a version without them or while choosing them is off
+ * (`flagOn`, the ontology's subgraphScopes), so no control; Auto and All for
+ * one who reads part of the load (`partial`), who can't pick; else Auto,
+ * All, then each subgraph alone, under Only.
+ *
+ * @example
+ * scopeOptions(["billing", "core"], false, true).map((o) => o.label); // ["Auto", "All subgraphs", "billing", "core"]
+ * scopeOptions(["billing", "core"], true, true).map((o) => o.label); // ["Auto", "All subgraphs"]
+ * scopeOptions([], false, true); // []
+ */
+export function scopeOptions(
+  names: readonly string[],
+  partial: boolean,
+  flagOn: boolean,
+): ScopeOption[] {
+  if (!names.length || !flagOn) return [];
+  const always: ScopeOption[] = [
+    { choice: { kind: "auto" }, label: "Auto" },
+    { choice: { kind: "all" }, label: "All subgraphs" },
+  ];
+  return partial
+    ? always
+    : [
+        ...always,
+        ...names.map(
+          (name): ScopeOption => ({
+            choice: { kind: "pick", subgraphs: [name] },
+            label: name,
+            group: "Only",
+          }),
+        ),
+      ];
 }
 
 /**
