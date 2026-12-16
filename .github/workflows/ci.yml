@@ -29,8 +29,11 @@ jobs:
       # holds the OS and architecture, the lockfile and the tools' configs,
       # so a change to any of them starts from empty caches. Every tool
       # re-hashes each file's content against its entry, so a stale entry
-      # only costs time; delete this step and the --cache flags to go back.
-      - uses: actions/cache@v4
+      # only costs time; delete this step, its save and the --cache flags to
+      # go back. Only pushes to dev and main save a new entry (below), so pull
+      # requests read the last one and add none.
+      - id: check-tools
+        uses: actions/cache/restore@v4
         with:
           path: |
             tsconfig.tsbuildinfo
@@ -47,6 +50,14 @@ jobs:
       # One worker per vCPU: Vitest's default leaves one idle, which is half
       # of a 2-vCPU runner.
       - run: pnpm test --maxWorkers=100%
+      - if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            tsconfig.tsbuildinfo
+            .eslintcache
+            .prettiercache
+          key: ${{ steps.check-tools.outputs.cache-primary-key }}
       # foundry refuses every draft, load and question of an ontology agent
       # that speaks another agent contract, so a change to local/compose.yaml
       # checks the pair it pins: its agent must speak the contract its foundry
