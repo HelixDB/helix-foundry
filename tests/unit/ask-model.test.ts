@@ -3076,6 +3076,12 @@ describe("subgraph scopes", () => {
     ],
     unopened: ["usage"],
   };
+  // A pick of the base alone: the engine records it as base.
+  const BASE_ONLY: AskScopeRecord = {
+    mode: "only",
+    opened: [{ subgraph: "core", by: "base" }],
+    unopened: ["billing", "usage"],
+  };
   const ALL: AskScopeRecord = {
     mode: "all",
     opened: [
@@ -3433,6 +3439,18 @@ describe("subgraph scopes", () => {
       ],
       ["6e a recorded pick", thread({ record: ONLY }), only("billing")],
       [
+        "6e a recorded pick of the base",
+        thread({ record: BASE_ONLY }),
+        only("core"),
+      ],
+      [
+        "6e a recorded pick of the base, holding part of the load",
+        thread({ record: BASE_ONLY }),
+        auto,
+        split,
+        true,
+      ],
+      [
         "6e a recorded pick, holding part of the load",
         thread({ record: ONLY }),
         auto,
@@ -3513,6 +3531,24 @@ describe("subgraph scopes", () => {
         ),
       };
       expect(threadScope([q1, q2, q3, q4, q5], split)).toEqual(auto);
+    });
+
+    it("keeps a pick of the base past its first follow-up", () => {
+      // Q1 picks core, the base; Q2 sends none and is recorded as base
+      // alone; Q3 sends none and still reads only core.
+      const q1 = {
+        id: "q1",
+        createdAt: "2026-12-01T10:01:00Z",
+        scope: pick("core"),
+        resultJson: JSON.stringify(answeredWith(BASE_ONLY)),
+      };
+      const q2 = {
+        id: "q2",
+        createdAt: "2026-12-01T10:02:00Z",
+        resultJson: JSON.stringify(answeredWith(BASE_ONLY)),
+      };
+      expect(threadScope([q1], split)).toEqual(only("core"));
+      expect(threadScope([q1, q2], split)).toEqual(only("core"));
     });
 
     it("breaks a tie of times by id, as the worker does", () => {

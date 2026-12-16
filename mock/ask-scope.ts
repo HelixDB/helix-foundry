@@ -124,7 +124,7 @@ const within = (split: readonly string[], names: readonly string[]) => [
  * - 2, choosing subgraphs off: all;
  * - 3 to 5, sent auto (a route with no start), a pick (as 6b) or all;
  * - 6, sent none: the newest row sent a scope or holding a record decides:
- *   a pick, the record's pinned names (6b, 6e): only those the version
+ *   a pick, the record's pinned names, else its base (6b, 6e): only those the version
  *   has, or a route starting from them once one is gone or the asker holds
  *   part of the load; all (6c, 6f); auto or a recorded route (6d): a route
  *   starting from what that route opened but its base; no such row (6a): a
@@ -175,10 +175,19 @@ export function resolveScope(
     switch (record?.mode) {
       case "all":
         return { all: {} };
-      case "only":
-        return pickOf(
-          record.opened.flatMap((o) => (o.by === "pinned" ? [o.subgraph] : [])),
+      case "only": {
+        // A pin of the base is recorded as base alone: still that pick.
+        const pinned = record.opened.flatMap((o) =>
+          o.by === "pinned" ? [o.subgraph] : [],
         );
+        return pickOf(
+          pinned.length
+            ? pinned
+            : record.opened.flatMap((o) =>
+                o.by === "base" ? [o.subgraph] : [],
+              ),
+        );
+      }
       case "route":
         return routed(record);
     }

@@ -2664,7 +2664,9 @@ export function questionScope(
  * The newest question that was sent a scope, or whose result recorded one
  * parseScopeRecord reads, decides (others, queued or from before scopes,
  * are skipped): all stays all; a pick stays that pick while the version has
- * every name it names and the asker may pick, else routes (from them); auto
+ * every name it names and the asker may pick, else routes (from them), a
+ * recorded pick being its pinned names, or its base when it pinned none (a
+ * pick of the base, which the engine records as base); auto
  * or a recorded route routes. With no such question, it routes. Choosing
  * subgraphs being off (rule 2: every question reads all) is the control's
  * to hide, so isn't asked here.
@@ -2705,12 +2707,20 @@ export function threadScope(
         switch (record?.mode) {
           case "all":
             return { kind: "all" };
-          case "only":
-            return pickOf(
-              record.opened.flatMap((o) =>
-                o.by === "pinned" ? [o.subgraph] : [],
-              ),
+          case "only": {
+            // The engine records a pin of the base as base alone: it is
+            // still that pick.
+            const pinned = record.opened.flatMap((o) =>
+              o.by === "pinned" ? [o.subgraph] : [],
             );
+            return pickOf(
+              pinned.length
+                ? pinned
+                : record.opened.flatMap((o) =>
+                    o.by === "base" ? [o.subgraph] : [],
+                  ),
+            );
+          }
           case "route":
             return { kind: "auto" };
           default:

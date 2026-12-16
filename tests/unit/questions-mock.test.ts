@@ -1693,13 +1693,19 @@ describe("questions of Contracts by area, split into core and billing", () => {
         loads,
       }),
     ).toBe("primary");
-    // A follow-up keeps the pick. A pick of the base alone records no
-    // pinned name (the base is listed as base), so the one after reads
-    // that record as a pick of nothing and routes, as the worker does.
+    // Follow-ups keep the pick. A pick of the base alone records no pinned
+    // name (the base is listed as base), so each reads its base as the
+    // pick, as the worker does: Q1 pick, Q2 none, Q3 none all stay on core.
     const kept = await asked({ question: INVOICES, threadId: q.id });
-    expect(kept.record.mode).toBe("only");
+    expect(kept.record).toEqual(record);
     const again = await asked({ question: INVOICES, threadId: q.id });
-    expect(again.record.mode).toBe("route");
+    expect(again.record).toEqual(record);
+    expect(
+      threadScope(
+        (await call("GET", `${AQ}?threadId=${q.id}`)).body.questions,
+        ["billing", "core"],
+      ),
+    ).toEqual({ kind: "pick", subgraphs: ["core"] });
     // Searching the rest reads every subgraph, and the thread stays there
     // until auto is sent.
     const rest = await asked({

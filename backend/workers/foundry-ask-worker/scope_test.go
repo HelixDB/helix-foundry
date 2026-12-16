@@ -38,7 +38,9 @@ const (
 	routeRecord = `{"mode":"route","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"start"},` +
 		`{"subgraph":"usage","by":"route"},{"subgraph":"support","by":"widen"},{"subgraph":"hr","by":"focus"}],"unopened":[],"ignored":["bilings"]}`
 	onlyRecord = `{"mode":"only","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"pinned"}],"unopened":["usage"]}`
-	allRecord  = `{"mode":"all","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"all"},{"subgraph":"usage","by":"all"}]}`
+	// baseOnlyRecord is a pick of the base alone: the engine records it as base.
+	baseOnlyRecord = `{"mode":"only","opened":[{"subgraph":"core","by":"base"}],"unopened":["billing","usage"]}`
+	allRecord      = `{"mode":"all","opened":[{"subgraph":"core","by":"base"},{"subgraph":"billing","by":"all"},{"subgraph":"usage","by":"all"}]}`
 	// badRecord is one DecodeAskScopeRecord refuses: a pick never widens.
 	badRecord = `{"mode":"only","opened":[{"subgraph":"billing","by":"widen"}],"unopened":[]}`
 )
@@ -123,6 +125,10 @@ func TestResolveScope(t *testing.T) {
 			want: `{"route":{"start":["billing"]}}`},
 		{name: "6e a recorded pick the version dropped", split: []string{"core", "usage"}, thread: []model.ThreadScopeRow{recorded(onlyRecord)},
 			want: `{"route":{"start":[]}}`},
+		{name: "6e a recorded pick of the base", split: split, thread: []model.ThreadScopeRow{recorded(baseOnlyRecord)},
+			want: `{"only":["core"]}`},
+		{name: "6e a recorded pick of the base, holding part of the load", split: split, partial: true,
+			thread: []model.ThreadScopeRow{recorded(baseOnlyRecord)}, want: `{"route":{"start":["core"]}}`},
 		// 6f
 		{name: "6f a recorded all", split: split, thread: []model.ThreadScopeRow{recorded(allRecord), sent(pick(t, "billing"))},
 			want: `{"all":{}}`},
@@ -148,6 +154,17 @@ func TestResolveScope(t *testing.T) {
 		q3 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q2Row, q1})
 		if wire(t, q2) != `{"only":["billing"]}` || wire(t, q3) != `{"only":["billing"]}` {
 			t.Fatalf("q2 %s, q3 %s: a pick stays a pick", wire(t, q2), wire(t, q3))
+		}
+	})
+	// The engine leaves a pinned base out of the pinned names: a pick of the
+	// base still sticks past the follow-up that inherited it.
+	t.Run("a pick of the base sticks", func(t *testing.T) {
+		q1 := model.ThreadScopeRow{ID: "q-1", Scope: pick(t, "core"), Record: json.RawMessage(baseOnlyRecord)}
+		q2 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q1})
+		q2Row := model.ThreadScopeRow{ID: "q-2", Record: json.RawMessage(baseOnlyRecord)}
+		q3 := resolveScope(split, true, false, nil, []model.ThreadScopeRow{q2Row, q1})
+		if wire(t, q2) != `{"only":["core"]}` || wire(t, q3) != `{"only":["core"]}` {
+			t.Fatalf("q2 %s, q3 %s: a pick of the base stays a pick", wire(t, q2), wire(t, q3))
 		}
 	})
 	t.Run("all sticks until auto is sent", func(t *testing.T) {

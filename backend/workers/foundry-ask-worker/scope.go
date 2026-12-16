@@ -39,7 +39,9 @@ var routeHints = []ontologyagent.AskOpenedBy{
 //   - 6c, all: AskAll;
 //   - 6d, auto, or none with a recorded route: AskRoute starting from what
 //     that route opened, but its base, that the version has;
-//   - 6e, none with a recorded pick: as 6b, with its pinned names;
+//   - 6e, none with a recorded pick: as 6b, with its pinned names, or, when
+//     it pinned none (a pick of the base, which the engine records as
+//     base), its base names;
 //   - 6f, none with a recorded all: AskAll.
 //
 // For example:
@@ -90,7 +92,12 @@ func scopeOf(split []string, partial bool, sent model.QuestionScope, record *ont
 	case ontologyagent.AskScopeAll:
 		return ontologyagent.AskAll{}
 	case ontologyagent.AskScopeOnly:
-		return pickOf(split, partial, opened(record, ontologyagent.OpenedPinned))
+		// A pin of the base is recorded as base alone: it is still that pick.
+		pinned := opened(record, ontologyagent.OpenedPinned)
+		if len(pinned) == 0 {
+			pinned = opened(record, ontologyagent.OpenedBase)
+		}
+		return pickOf(split, partial, pinned)
 	default:
 		return ontologyagent.AskRoute{Start: within(split, opened(record, routeHints...))}
 	}
