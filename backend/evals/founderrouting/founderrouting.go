@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"strings"
+	"testing/fstest"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -33,7 +35,28 @@ import (
 )
 
 //go:embed *.go testdata
-var sources embed.FS
+var own embed.FS
+
+// sources are what the harness hash covers: this package's files, and
+// agent's eval hooks under agent/ (agent.EvalHooks), which assemble what
+// Request sends.
+var sources = func() fs.FS {
+	all := fstest.MapFS{}
+	for prefix, from := range map[string]fs.FS{"": own, "agent/": agent.EvalHooks} {
+		err := fs.WalkDir(from, ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			raw, err := fs.ReadFile(from, path)
+			all[prefix+path] = &fstest.MapFile{Data: raw}
+			return err
+		})
+		if err != nil {
+			panic(err) // embedded files: they read
+		}
+	}
+	return all
+}()
 
 //go:embed testdata/cases.json
 var cases []byte

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -307,4 +309,40 @@ func TestRequestSize(t *testing.T) {
 		t.Logf("%s: %d tools, %d bytes, about %d input tokens", asker, len(req.Tools), bytes, bytes/4)
 		assert.Greater(t, bytes, len(req.System))
 	}
+}
+
+// The harness hash covers agent's eval hooks: the eval's Sources hold the
+// file as agent embeds it, beside the package's own, and an edit to it alone
+// changes the hash.
+func TestHarnessCoversTheEvalHooks(t *testing.T) {
+	info := founderrouting.Eval.Info()
+	hooks, err := fs.ReadFile(agent.EvalHooks, "eval_hooks.go")
+	require.NoError(t, err)
+	held, err := fs.ReadFile(info.Sources, "agent/eval_hooks.go")
+	require.NoError(t, err)
+	assert.Equal(t, hooks, held)
+	for _, own := range []string{"founderrouting.go", "grade.go", "testdata/cases.json"} {
+		_, err := fs.Stat(info.Sources, own)
+		assert.NoError(t, err, own)
+	}
+
+	copied := fstest.MapFS{}
+	require.NoError(t, fs.WalkDir(info.Sources, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := fs.ReadFile(info.Sources, path)
+		copied[path] = &fstest.MapFile{Data: raw}
+		return err
+	}))
+	sha := func(sources fs.FS) string {
+		t.Helper()
+		s, err := runner.HarnessSHA(append(runner.HarnessSources(), runner.Source{Name: "eval/" + info.Name, FS: sources}), info.Cases)
+		require.NoError(t, err)
+		return s
+	}
+	before := sha(info.Sources)
+	assert.Equal(t, before, sha(copied), "a copy hashes the same")
+	copied["agent/eval_hooks.go"] = &fstest.MapFile{Data: append(slices.Clone(hooks), "\n// edited\n"...)}
+	assert.NotEqual(t, before, sha(copied), "an edit to the hooks changes the hash")
 }
