@@ -825,6 +825,68 @@ describe("visual plans", () => {
       });
   });
 
+  it("draw hours of the day and days of the week as bars in their order, never a line (contract 4.46.0)", () => {
+    const byHour: OntologyQuery = {
+      ...BY_STATUS,
+      return: {
+        group_count: {
+          at: 0,
+          prop: "opened_at",
+          bucket: "hour_of_day",
+          time_zone: "Europe/Berlin",
+        },
+      },
+    };
+    // Every hour, as the engine orders them, early hours first.
+    const hours = output({
+      kind: "group_count",
+      groups: [
+        ...Array.from({ length: 24 }, (_, h) => ({
+          value: { untrusted: `${String(h).padStart(2, "0")}:00` } as {
+            untrusted: string;
+          } | null,
+          count: (h * 7) % 5,
+        })),
+        { value: null, count: 2 },
+      ],
+      total_groups: 25,
+    });
+    for (const hint of [{}, { kind: "line" as const }, { kind: "bar" as const }]) {
+      const plan = visualPlan(hours, byHour, hint);
+      expect(plan.title).toBe("Invoices by hour of day (Berlin) of opened at");
+      const chart = chartOf(plan);
+      expect(chart.kind).toBe("bar");
+      expect(chart.label).toBe("Invoice opened at by hour of day (Berlin)");
+      // In the hours' order, not most first, the absent group last.
+      expect(chart.points.slice(0, 24).map((p) => p.label)).toEqual(
+        Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`),
+      );
+      // An hour is no number and no date: its column is text.
+      expect(plan.kind === "chart" && plan.table.columns[0]?.numeric).toBe(false);
+      expect(plan.note).not.toContain("A line needs");
+    }
+    const byDay: OntologyQuery = {
+      ...BY_STATUS,
+      return: {
+        group_count: { at: 0, prop: "signed_on", bucket: "day_of_week" },
+      },
+    };
+    const days = output({
+      kind: "group_count",
+      groups: ["Mon", "Tue", "Sun"].map((d, i) => ({
+        value: { untrusted: d },
+        count: 3 - i,
+      })),
+      total_groups: 3,
+    });
+    expect(chartOf(visualPlan(days, byDay, { kind: "line" }))).toMatchObject({
+      kind: "bar",
+      points: [{ label: "Mon" }, { label: "Tue" }, { label: "Sun" }],
+    });
+    // A table asked is a table.
+    expect(visualPlan(days, byDay, { kind: "table" }).kind).toBe("table");
+  });
+
   it("draw counts by calendar period as a line in time order, only when the output holds every period", () => {
     const byYear: OntologyQuery = {
       ...BY_STATUS,

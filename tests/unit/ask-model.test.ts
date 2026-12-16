@@ -16,6 +16,7 @@ import {
   askOntologyId,
   askSuggestions,
   askView,
+  bucketWords,
   budgetFull,
   citationHref,
   citationText,
@@ -30,6 +31,7 @@ import {
   parseAskResult,
   parseQuery,
   parseTarget,
+  periodsOf,
   plainText,
   queryText,
   questionFocus,
@@ -1416,6 +1418,57 @@ describe("the query renderer", () => {
       contractErrors("read_request#/$defs/Query", {
         start: { type: "A" },
         return: { group_count: { at: 0, prop: "x", bucket: "fortnight" } },
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("reads and parses hours of the day, days of the week and time zones (contract 4.46.0)", () => {
+    const hourly: OntologyQuery = {
+      start: { type: "Ticket" },
+      return: {
+        group_count: {
+          at: 0,
+          prop: "opened_at",
+          bucket: "hour_of_day",
+          time_zone: "Europe/Berlin",
+        },
+      },
+    };
+    expect(contractErrors("read_request#/$defs/Query", hourly)).toEqual([]);
+    expect(parseQuery(hourly)?.return).toEqual(hourly.return);
+    expect(queryText(hourly).returns).toBe(
+      "Count by hour of day (Berlin) of Ticket.opened_at",
+    );
+    const weekly: OntologyQuery = {
+      start: { type: "Ticket" },
+      return: {
+        aggregate: {
+          fn: "sum",
+          at: 0,
+          prop: "minutes",
+          group_by: { at: 0, prop: "opened_at", bucket: "day_of_week" },
+          limit: 7,
+        },
+      },
+    };
+    expect(contractErrors("read_request#/$defs/Query", weekly)).toEqual([]);
+    expect(parseQuery(weekly)?.return).toEqual(weekly.return);
+    expect(queryText(weekly).returns).toBe(
+      "Sum of Ticket.minutes by day of week of Ticket.opened_at",
+    );
+    // A zone without a bucket means nothing: the engine refuses it, and a
+    // query read without trust keeps neither; UTC reads as no zone.
+    expect(periodsOf({ time_zone: "Europe/Berlin" })).toEqual({});
+    expect(periodsOf({ bucket: "fortnight", time_zone: "Europe/Berlin" })).toEqual({});
+    expect(periodsOf({ bucket: "month", time_zone: 3 })).toEqual({ bucket: "month" });
+    expect(bucketWords({ bucket: "month", time_zone: "UTC" })).toBe("month");
+    expect(bucketWords({ bucket: "day_of_week", time_zone: "America/Argentina/Buenos_Aires" })).toBe(
+      "day of week (Buenos Aires)",
+    );
+    expect(
+      contractErrors("read_request#/$defs/Query", {
+        start: { type: "A" },
+        return: { group_count: { at: 0, prop: "x", time_zone: 9 } },
       }).length,
     ).toBeGreaterThan(0);
   });

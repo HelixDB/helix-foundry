@@ -797,6 +797,110 @@ key = ["deal_id"]
       });
   });
 
+  it("groups by hour of day and day of week, in a time zone, as the engine does (contract 4.46.0)", () => {
+    const g = new MockGraph().view("load_1");
+    const deal = (k: string, props: Record<string, unknown>) =>
+      g.addNode("Deal", { entity_key: k, deal_id: k, name: k, ...props });
+    // Berlin falls back on Oct 25 2026: 00:30 and 01:30 UTC are both 02:30
+    // there; it springs forward on Mar 29: 01:00 UTC is 03:00, no 02:00.
+    deal("d1", { closed_at: HelixDateTime.parse("2026-10-25T00:30:00Z"), amount: 10, opened_on: "2026-03-14" });
+    deal("d2", { closed_at: HelixDateTime.parse("2026-10-25T01:30:00Z"), amount: 20, opened_on: "2026-03" });
+    deal("d3", { closed_at: HelixDateTime.parse("2026-03-29T01:00:00Z"), amount: 5, opened_on: "2026-03-16" });
+    deal("d4", { closed_at: HelixDateTime.parse("2026-03-31T23:30:00Z"), amount: 1 });
+    deal("d5", { amount: 7 });
+    const model = evaluate(
+      g,
+      compile(`version = "draft"
+[types.Deal]
+description = "A sale."
+props = { deal_id = "string", amount = "integer", opened_on = "date", closed_at = "datetime" }
+key = ["deal_id"]
+`),
+    );
+    const answer = (ret: object) =>
+      read(model, { query: { start: { type: "Deal" }, return: ret } as never });
+    const groups = (ret: object) => {
+      const a = answer(ret);
+      if (!("ok" in a)) throw new Error(JSON.stringify(a));
+      return (
+        (a.ok as { result: unknown }).result as {
+          groups: { value: { untrusted: string } | null; count?: number; aggregate?: number }[];
+        }
+      ).groups.map((x) => [x.value?.untrusted ?? null, x.count ?? x.aggregate]);
+    };
+    // UTC: every hour once, in the hours' order, absent last.
+    expect(groups({ group_count: { at: 0, prop: "closed_at", bucket: "hour_of_day" } })).toEqual([
+      ["00:00", 1],
+      ["01:00", 2],
+      ["23:00", 1],
+      [null, 1],
+    ]);
+    // Berlin: the repeated hour sums into one label, the skipped one has none.
+    expect(
+      groups({ group_count: { at: 0, prop: "closed_at", bucket: "hour_of_day", time_zone: "Europe/Berlin" } }),
+    ).toEqual([
+      ["01:00", 1],
+      ["02:00", 2],
+      ["03:00", 1],
+      [null, 1],
+    ]);
+    // A calendar period in a zone: 23:30 UTC on Mar 31 is April in Berlin.
+    expect(
+      groups({ group_count: { at: 0, prop: "closed_at", bucket: "month", time_zone: "Europe/Berlin" } }),
+    ).toEqual([
+      ["2026-03", 1],
+      ["2026-04", 1],
+      ["2026-10", 2],
+      [null, 1],
+    ]);
+    // Days of the week, Monday first, not most first; a date is its own day,
+    // and one to the month has none.
+    expect(
+      groups({
+        aggregate: {
+          fn: "sum",
+          at: 0,
+          prop: "amount",
+          group_by: { at: 0, prop: "closed_at", bucket: "day_of_week", time_zone: "Europe/Berlin" },
+        },
+      }),
+    ).toEqual([
+      ["Wed", 1],
+      ["Sun", 35],
+      [null, 7],
+    ]);
+    expect(
+      groups({ group_count: { at: 0, prop: "opened_on", bucket: "day_of_week", time_zone: "Asia/Tokyo" } }),
+    ).toEqual([
+      ["Mon", 1],
+      ["Sat", 1],
+      [null, 3],
+    ]);
+    // A date has no hour; a cyclic bucket's limit keeps its cycle; a zone
+    // reads a bucket and is one the IANA database names, in its own case.
+    for (const [ret, pointer] of [
+      [{ group_count: { at: 0, prop: "opened_on", bucket: "hour_of_day" } }, "/return/group_count/bucket"],
+      [{ group_count: { at: 0, prop: "closed_at", bucket: "hour_of_day", limit: 23 } }, "/return/group_count/limit"],
+      [
+        {
+          aggregate: { fn: "sum", at: 0, prop: "amount", group_by: { at: 0, prop: "closed_at", bucket: "day_of_week" }, limit: 6 },
+        },
+        "/return/aggregate/limit",
+      ],
+      [{ group_count: { at: 0, prop: "closed_at", time_zone: "Europe/Berlin" } }, "/return/group_count/time_zone"],
+      [{ group_count: { at: 0, prop: "closed_at", bucket: "day", time_zone: "Mars/Olympus" } }, "/return/group_count/time_zone"],
+      [
+        {
+          aggregate: { fn: "sum", at: 0, prop: "amount", group_by: { at: 0, prop: "closed_at", bucket: "day", time_zone: "europe/berlin" } },
+        },
+        "/return/aggregate/group_by/time_zone",
+      ],
+    ] as const)
+      expect(answer(ret), JSON.stringify(ret)).toMatchObject({
+        error: { code: "invalid", pointer },
+      });
+  });
+
   it("answers typed queries: rows along steps, counts, text and ids", () => {
     const { model } = load();
     const ok = (q: Parameters<typeof query>[1]) => {

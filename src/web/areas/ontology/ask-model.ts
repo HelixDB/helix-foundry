@@ -14,6 +14,7 @@ import type {
   QuestionBudget,
   QuestionStatus,
   QueryBucket,
+  QueryPeriods,
   QueryExpr,
   QueryMeasure,
   QueryOutput,
@@ -22,6 +23,7 @@ import type {
   VisualKind,
 } from "../../../shared/wfe";
 import { cannotAnswerKind } from "../../../shared/foundry-ask";
+import { zoneCity } from "../../../shared/time-zone";
 import { entityRef, type EntityRef } from "../../../shared/foundry-read";
 import { formatDate, plural } from "../../kit/util";
 import { sentence } from "../../api";
@@ -358,7 +360,27 @@ const BUCKETS = new Set<QueryBucket>([
   "month",
   "quarter",
   "year",
+  "hour_of_day",
+  "day_of_week",
 ]);
+
+/**
+ * A group's bucket and its zone as a query holds them (contract 4.38.0,
+ * 4.46.0): a bucket the engine names, with its `time_zone` when it is text;
+ * nothing for no bucket, or one the engine doesn't name, whose zone means
+ * nothing without it.
+ *
+ * @example
+ * periodsOf({ bucket: "hour_of_day", time_zone: "Europe/Berlin" }); // { bucket: "hour_of_day", time_zone: "Europe/Berlin" }
+ * periodsOf({ time_zone: "Europe/Berlin" }); // {}
+ */
+export function periodsOf(g: Record<string, unknown>): QueryPeriods {
+  if (!BUCKETS.has(g.bucket as QueryBucket)) return {};
+  return {
+    bucket: g.bucket as QueryBucket,
+    ...(str(g.time_zone) ? { time_zone: g.time_zone as string } : {}),
+  };
+}
 
 function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
   if (!isRecord(x)) return undefined;
@@ -398,11 +420,6 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
       : position(x.count.distinct_at) !== undefined
         ? { count: { distinct_at: x.count.distinct_at as number } }
         : undefined;
-  // A bucket (contract 4.38.0) is kept when it is one the engine names.
-  const bucket = (g: Record<string, unknown>) =>
-    BUCKETS.has(g.bucket as QueryBucket)
-      ? { bucket: g.bucket as QueryBucket }
-      : {};
   if (
     isRecord(x.group_count) &&
     position(x.group_count.at) !== undefined &&
@@ -412,7 +429,7 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
       group_count: {
         at: x.group_count.at as number,
         prop: x.group_count.prop as string,
-        ...bucket(x.group_count),
+        ...periodsOf(x.group_count),
         ...(num(x.group_count.limit) !== undefined
           ? { limit: x.group_count.limit as number }
           : {}),
@@ -434,7 +451,7 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
         ...measure,
         group_by:
           isRecord(g) && position(g.at) !== undefined && str(g.prop)
-            ? { at: g.at as number, prop: g.prop as string, ...bucket(g) }
+            ? { at: g.at as number, prop: g.prop as string, ...periodsOf(g) }
             : null,
         ...(num(a.limit) !== undefined ? { limit: a.limit as number } : {}),
       },
@@ -1596,15 +1613,31 @@ export const AGGREGATE_FN = {
 } as const;
 
 /**
- * The words a bucketed group (contract 4.38.0) puts before what it groups
- * by: "month of " for a group by month; nothing without a bucket.
+ * A bucket in words, and its zone's city when it isn't UTC (contract
+ * 4.38.0, 4.46.0): "month", "hour of day (Berlin)"; empty without a bucket.
  *
  * @example
- * periodOf("month"); // "month of "
- * periodOf(undefined); // ""
+ * bucketWords({ bucket: "hour_of_day", time_zone: "Europe/Berlin" }); // "hour of day (Berlin)"
+ * bucketWords({ bucket: "month", time_zone: "UTC" }); // "month"
+ * bucketWords({}); // ""
  */
-const periodOf = (bucket: QueryBucket | undefined) =>
-  bucket ? `${bucket} of ` : "";
+export const bucketWords = (p: QueryPeriods) =>
+  p.bucket
+    ? p.bucket.replaceAll("_", " ") +
+      (p.time_zone && p.time_zone !== "UTC"
+        ? ` (${zoneCity(p.time_zone)})`
+        : "")
+    : "";
+
+/**
+ * The words a bucketed group puts before what it groups by: "month of "
+ * for a group by month; nothing without a bucket.
+ *
+ * @example
+ * periodOf({ bucket: "month" }); // "month of "
+ * periodOf({}); // ""
+ */
+const periodOf = (p: QueryPeriods) => (p.bucket ? `${bucketWords(p)} of ` : "");
 
 /**
  * A typed query as a readable path, with its filters and what it returns,
@@ -1660,13 +1693,13 @@ export function queryText(q: OntologyQuery): QueryText {
       : "count" in r
         ? `Count of distinct ${at(r.count.distinct_at ?? last)}`
         : "group_count" in r
-          ? `Count by ${periodOf(r.group_count.bucket)}${at(r.group_count.at)}.${r.group_count.prop}` +
+          ? `Count by ${periodOf(r.group_count)}${at(r.group_count.at)}.${r.group_count.prop}` +
             (r.group_count.limit !== undefined
               ? ` · top ${r.group_count.limit}`
               : "")
           : `${AGGREGATE_FN[r.aggregate.fn]} of ${col(r.aggregate)}` +
             (r.aggregate.group_by
-              ? ` by ${periodOf(r.aggregate.group_by.bucket)}${col(r.aggregate.group_by)}`
+              ? ` by ${periodOf(r.aggregate.group_by)}${col(r.aggregate.group_by)}`
               : "");
   return { path, filters, returns };
 }

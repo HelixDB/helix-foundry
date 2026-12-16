@@ -3943,11 +3943,33 @@ export type QueryExpr =
   | { ratio: [string, string] };
 
 /**
- * A calendar period a date or datetime groups by (contract 4.38.0), in UTC,
- * named as its groups' values are: "2026-03-14", "2026-W11", "2026-03",
- * "2026-Q1", "2026". A date coarser than the bucket keeps its own period.
+ * A calendar period a date or datetime groups by (contract 4.38.0), named as
+ * its groups' values are: "2026-03-14", "2026-W11", "2026-03", "2026-Q1",
+ * "2026". A date coarser than the bucket keeps its own period. Or, cyclic
+ * (contract 4.46.0), whatever the date: a datetime's hour of day ("00:00" to
+ * "23:00"; a date has none) or a date's or datetime's day of week ("Mon" to
+ * "Sun"; a date to the month or year has none), every group kept in that
+ * order. UTC unless a `time_zone` says otherwise (QueryPeriods).
  */
-export type QueryBucket = "day" | "week" | "month" | "quarter" | "year";
+export type QueryBucket =
+  | "day"
+  | "week"
+  | "month"
+  | "quarter"
+  | "year"
+  | "hour_of_day"
+  | "day_of_week";
+
+/**
+ * What a `group_count` or a `group_by` groups a date or datetime by: no
+ * bucket (its values), or a bucket read in an IANA `time_zone`
+ * ("Europe/Berlin"; UTC when left out), never a zone without a bucket
+ * (contract 4.46.0). A date is its own day in any zone; `where` and `today`
+ * stay UTC.
+ */
+export type QueryPeriods =
+  | { bucket?: never; time_zone?: never }
+  | { bucket: QueryBucket; time_zone?: string };
 
 /**
  * What a column, an order or an aggregate reads of each entity: one prop,
@@ -4008,15 +4030,14 @@ export type OntologyQuery = {
         group_count: {
           at: number;
           prop: string;
-          bucket?: QueryBucket;
           limit?: number;
-        };
+        } & QueryPeriods;
       }
     | {
         aggregate: {
           fn: "sum" | "avg" | "min" | "max";
           at: number;
-          group_by?: { at: number; prop: string; bucket?: QueryBucket } | null;
+          group_by?: ({ at: number; prop: string } & QueryPeriods) | null;
           limit?: number;
         } & QueryMeasure;
       };
