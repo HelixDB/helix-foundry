@@ -32,6 +32,7 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/snapshot"
@@ -175,9 +176,8 @@ func (l Layout) BatchResults(b int) string { return fmt.Sprintf("%sresults/%06d.
 type Files struct {
 	Store snapshot.Store
 	// Dir holds the temporary files a write fills before its upload, and a
-	// step's copy of its plan: each unlinked as it is created, so it lives
-	// only while open, and a worker that dies (an OOM kill, a panic) leaves
-	// no one's clues or profiles behind on the pod.
+	// step's copy of its plan. Workers unlink them on creation where
+	// possible, so a crash leaves no clues or profiles behind on the pod.
 	Dir string
 }
 
@@ -201,18 +201,31 @@ func (f *Files) Create() (*Lines, error) {
 	return &Lines{file: file, buf: buf, gz: gzip.NewWriter(buf), sum: sum}, nil
 }
 
-// temp creates a temporary file in f.Dir, unlinked: it is gone once
-// closed, or once the process ends, however it ends.
+// temp unlinks the file immediately except on Windows, which requires
+// closing the handle first.
 func (f *Files) temp(pattern string) (*os.File, error) {
 	file, err := os.CreateTemp(f.Dir, pattern)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Remove(file.Name()); err != nil {
-		_ = file.Close() // best-effort: the error says why
-		return nil, err
+	if runtime.GOOS != "windows" {
+		if err := os.Remove(file.Name()); err != nil {
+			_ = file.Close() // best-effort: the error says why
+			return nil, err
+		}
 	}
 	return file, nil
+}
+
+func closeTempFile(f *os.File) {
+	if f == nil {
+		return
+	}
+	name := f.Name()
+	_ = f.Close()
+	if runtime.GOOS == "windows" && name != "" {
+		_ = os.Remove(name)
+	}
 }
 
 // Write appends v as one line.
@@ -247,7 +260,8 @@ func (w *Lines) Upload(ctx context.Context, store snapshot.Store, key string) (m
 // Close closes the temporary file, which goes with it; Upload closes it
 // too.
 func (w *Lines) Close() {
-	_ = w.file.Close() // best-effort: unlinked, the file is gone either way
+	closeTempFile(w.file)
+	w.file = nil
 }
 
 // Put writes every value of values as one file under key.
