@@ -990,6 +990,38 @@ button.ak-card:hover {
   margin-top: 10px;
 }
 
+/* Where a question of a version with subgraphs read: its Tags, and an
+   answer's Search the rest beside them. */
+.ak-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-1) var(--hf-space-15);
+  min-width: 0;
+}
+.ak-scope-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The scope control's value is cut short before it pushes past the bar. */
+.ak-scope-control {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ak-scope-control .hf-menu-trigger {
+  max-width: 100%;
+}
+.ak-scope-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The composer (../agent/agent.css .ag-composer), pinned under a thread's
    conversation on the page's dots. */
 .ak-dock {
@@ -1055,6 +1087,13 @@ button.ak-card:hover {
     border-color var(--hf-duration) var(--hf-ease),
     background-color var(--hf-duration) var(--hf-ease),
     color var(--hf-duration) var(--hf-ease);
+}
+.ak-suggestion > span:not(.hf-tag) {
+  flex: 1;
+  min-width: 0;
+}
+.ak-suggestion > .hf-tag {
+  flex: none;
 }
 .ak-suggestion > svg {
   flex: none;
