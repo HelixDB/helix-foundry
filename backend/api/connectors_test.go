@@ -1471,8 +1471,6 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 	}
 }
 
-// A Convex connector stores its deployment's URL as an https origin and
-// its chosen tables; the deploy key never comes back.
 // offlineNotion discovers users, pages and one database's table without
 // dialing Notion.
 type offlineNotion struct{ connector.Kind }
@@ -1493,18 +1491,23 @@ func TestNotionConnectorConfig(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		config   *foundryv1.NotionConnectorConfig
+		hint     string
 		settings string
 		back     *foundryv1.NotionConnectorConfig
 	}{
-		{&foundryv1.NotionConnectorConfig{Token: " ntn_0123456789abcdef4f2a\n"}, `{}`, &foundryv1.NotionConnectorConfig{Pages: &every}},
-		{&foundryv1.NotionConnectorConfig{Token: "secret_0123456789abcdef4f2a", Pages: &every}, `{}`, &foundryv1.NotionConnectorConfig{Pages: &every}},
+		{&foundryv1.NotionConnectorConfig{Token: " ntn_0123456789abcdef4f2a\n"}, "ntn…4f2a", `{}`, &foundryv1.NotionConnectorConfig{Pages: &every}},
+		{&foundryv1.NotionConnectorConfig{Token: "secret_0123456789abcdef4f2a", Pages: &every}, "secret…4f2a", `{}`,
+			&foundryv1.NotionConnectorConfig{Pages: &every}},
 		{&foundryv1.NotionConnectorConfig{Token: "ntn_0123456789abcdef4f2a", Tables: []string{" pages", "accounts", "pages"}, Pages: &rows},
-			`{"tables":["pages","accounts"],"pages":"database_rows"}`,
+			"ntn…4f2a", `{"tables":["pages","accounts"],"pages":"database_rows"}`,
 			&foundryv1.NotionConnectorConfig{Tables: []string{"pages", "accounts"}, Pages: &rows}},
 	} {
 		kind, src, secretless, err := sourceFromProto(catalog, notion(tc.config))
 		if err != nil || kind.Name() != "notion" || secretless || src.Secret != strings.TrimSpace(tc.config.GetToken()) {
 			t.Fatalf("source = (%v, %+v, %v, %v)", kind, src, secretless, err)
+		}
+		if hint := kind.Hint(src.Secret); hint != tc.hint {
+			t.Fatalf("hint of %q = %q, want %q", src.Secret, hint, tc.hint)
 		}
 		settings, err := kind.Prepare(src)
 		if err != nil || string(settings) != tc.settings {
@@ -1530,6 +1533,9 @@ func TestNotionConnectorConfig(t *testing.T) {
 		Config: notion(&foundryv1.NotionConnectorConfig{Token: "ntn_0123456789abcdef4f2a", Tables: []string{"pages", "accounts"}, Pages: &rows})})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if hint := created.GetConnector().GetSecretHint(); hint != "ntn…4f2a" {
+		t.Fatalf("secret hint = %q", hint)
 	}
 	id := created.GetConnector().GetId()
 	update := func(n *foundryv1.NotionConnectorConfig) (*foundryv1.ConnectorResponse, error) {
@@ -1561,6 +1567,8 @@ func TestNotionConnectorConfig(t *testing.T) {
 	}
 }
 
+// A Convex connector stores its deployment's URL as an https origin and
+// its chosen tables; the deploy key never comes back.
 func TestConvexConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	// Built here, so no scanner takes the fixture for a real key.

@@ -102,7 +102,9 @@ func (k *notionKind) Start(ctx context.Context, src Source, tables []Table) (Sta
 //
 // Under NotionDatabaseRows the pages table follows the rows of the data
 // sources the settings choose (rowsOf), whichever tables this read
-// follows, and the trash only for those rows; step 5 is skipped.
+// follows, and the trash only for those rows; step 5 is skipped. A read
+// that follows pages is refused while a chosen data source's table names
+// none Notion shares (unlisted).
 //
 // A search Notion cuts at its result limit before it reaches back expires
 // the cursor, so the syncer reads in full.
@@ -147,6 +149,9 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		rowsOf[s.id] = settings.rowsOf(s.table.Name)
 	}
 	rowsOnly := settings.Pages == NotionDatabaseRows
+	if t := settings.unlisted(sources); t != "" && slices.ContainsFunc(tables, func(t Table) bool { return t.Name == "pages" }) {
+		return nil, notionUnlisted(t)
+	}
 	pages := false
 	followed := map[string]string{} // the data sources' tables this read follows, by data source id
 	for _, t := range tables {

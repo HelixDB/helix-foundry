@@ -3799,10 +3799,15 @@ export function documentStreams(
     return [
       {
         stream: notionRowsOnly(s.notion) ? notionRowsStream : notionStream,
-        documents: (notionRowsOnly(s.notion)
-          ? notionRowTables(s.notion).flatMap(notionRowPages)
-          : notionPages
-        ).map((p) => ({
+        // A choice without the pages table syncs no stream of it, so the
+        // syncer's prune empties its set.
+        documents: (s.notion.tables?.length &&
+        !s.notion.tables.includes("pages")
+          ? null
+          : notionRowsOnly(s.notion)
+            ? notionRowTables(s.notion).flatMap(notionRowPages)
+            : notionPages
+        )?.map((p) => ({
           externalId: p.id,
           // notion.go's version: "2|", the page's last edit in RFC 3339
           // (Go's, no trailing zeros) and the week of its weekly re-read,

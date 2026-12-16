@@ -481,6 +481,30 @@ describe("Slack's, Notion's, Attio's, HubSpot's and Google Workspace's documents
     expect(every!.description).toMatch(/^Each Notion page shared with/);
   });
 
+  it("writes no Notion page once the choice leaves out the pages table, and empties its set", async () => {
+    await connect("Tables only", {
+      notion: { token: "ntn_tables1234", tables: ["users", "customer_accounts"] },
+    });
+    expect(await setOf("pages")).toBeUndefined();
+    const connectorId = await connect("Acme Notion", {
+      notion: { token: "ntn_every1234" },
+    });
+    const pages = await setOf("pages");
+    expect(pages).toMatchObject({ documents: 60 });
+    const patched = await call("PATCH", `${WS}/connectors/${connectorId}`, {
+      config: {
+        notion: {
+          token: "",
+          tables: ["users", "customer_accounts"],
+          pages: "NOTION_PAGES_UNSPECIFIED",
+        },
+      },
+    });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    vi.setSystemTime(Date.now() + 3000);
+    expect(await setOf("pages")).toMatchObject({ id: pages!.id, documents: 0 });
+  });
+
   it("fills Attio's Notes with each note that has a body, and none without note:read", async () => {
     const token = (word = "") => word + "n".repeat(60 - word.length) + "4f2a";
     const connectorId = await connect("Acme CRM", {

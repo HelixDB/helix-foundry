@@ -121,6 +121,58 @@ func TestNotionDatabaseRows(t *testing.T) {
 			t.Fatalf("pages = %q, documents = %q", got, docs.putNames())
 		}
 	})
+	// A chosen database renamed in Notion (Accounts to Customers) leaves its
+	// old table name in the choice, and the syncer passes only the tables it
+	// still discovers: the pass is refused rather than empty the pages table
+	// of that database's rows and their documents.
+	renamed := func(t *testing.T) *notionEdits {
+		e := workspace(t, nil)
+		e.sources["ds_1"] = notionTestSource("ds_1", "Customers", "2026-01-01T00:00:00.000Z", `{}`)
+		return e
+	}
+	for name, tables := range map[string][]string{
+		"a full read":               {"users", "pages", "deals"},
+		"a lone reconcile of pages": {"users", "pages"},
+	} {
+		t.Run("refuses "+name+" once a chosen database is renamed", func(t *testing.T) {
+			e := renamed(t)
+			var in []Table
+			sinks, writers := map[string]*rowSink{}, map[string]RowWriter{}
+			for _, name := range tables {
+				in = append(in, Table{Name: name})
+				sinks[name] = &rowSink{}
+				writers[name] = sinks[name]
+			}
+			docs := &granolaDocs{want: map[string]bool{"pages": true}}
+			_, err := e.kind(nil).SyncPass(ctx, chosen, in, writers, docs)
+			if msg := refusedMessage(t, err); !strings.Contains(msg, "table accounts") {
+				t.Fatalf("refusal = %q", msg)
+			}
+			if len(sinks["pages"].rows) != 0 || len(docs.puts) != 0 || len(docs.drops) != 0 {
+				t.Fatalf("pages = %v, documents = %q, drops = %q", sinks["pages"].rows, docs.putNames(), docs.drops)
+			}
+		})
+	}
+	// A database the choice leaves out may be renamed: its rows were never
+	// the pages table's.
+	t.Run("reads on once a database left out is renamed", func(t *testing.T) {
+		e := workspace(t, nil)
+		e.sources["ds_3"] = notionTestSource("ds_3", "Launches", "2026-01-03T00:00:00.000Z", `{}`)
+		sinks, docs := pass(t, e, chosen, "users", "pages")
+		if got := pageIDs(sinks["pages"]); !slices.Equal(got, chosenRows) || len(docs.drops) != 0 {
+			t.Fatalf("pages = %q, drops = %q", got, docs.drops)
+		}
+	})
+	// Every page needs no database by name: a rename there loses nothing.
+	t.Run("reads every shared page once a chosen database is renamed", func(t *testing.T) {
+		e := renamed(t)
+		sinks, _ := pass(t, e, Source{Secret: notionTestSecret, Settings: json.RawMessage(`{"tables":["users","pages","accounts"]}`)},
+			"users", "pages")
+		if got := len(sinks["pages"].rows); got != 5 {
+			t.Fatalf("pages = %d rows, want 5", got)
+		}
+	})
+
 	// Every shared page, as before the choice: an unchosen data source's
 	// rows too, and the page that is no row.
 	t.Run("holds every shared page without database rows only", func(t *testing.T) {
@@ -194,4 +246,20 @@ func TestNotionDatabaseRows(t *testing.T) {
 			}
 		})
 	}
+	// A change read of pages is refused as a full read is once a chosen
+	// database is renamed: none of its rows is upserted or deleted.
+	t.Run("refuses a change read of pages once a chosen database is renamed", func(t *testing.T) {
+		e := workspace(t, nil)
+		cursor := cursorOf(t, e, followed)
+		e.sources["ds_1"] = notionTestSource("ds_1", "Customers", "2026-01-01T00:00:00.000Z", `{}`)
+		w := newNotionChanges()
+		w.held = map[string]bool{"row_a1": true, "row_a2": true, "row_d1": true}
+		_, err := e.kind(nil).Changes(ctx, chosen, []Table{{Name: "pages"}, {Name: "deals"}}, cursor, w)
+		if msg := refusedMessage(t, err); !strings.Contains(msg, "table accounts") {
+			t.Fatalf("refusal = %q", msg)
+		}
+		if len(w.log) != 0 || len(w.drops) != 0 {
+			t.Fatalf("changes = %q, drops = %q", w.log, w.drops)
+		}
+	})
 }

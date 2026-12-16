@@ -189,6 +189,31 @@ func (s NotionSettings) rowsOf(table string) bool {
 	return s.Pages != NotionDatabaseRows || len(s.Tables) == 0 || slices.Contains(s.Tables, table)
 }
 
+// unlisted is the first data source's table the settings choose under
+// NotionDatabaseRows that sources names none of, "" when each is named. A
+// table is named by its data source's title, so one renamed or unshared in
+// Notion leaves its name in the choice: a pages table read without it
+// would lose that data source's rows and their documents, unasked.
+func (s NotionSettings) unlisted(sources []notionSource) string {
+	if s.Pages != NotionDatabaseRows {
+		return ""
+	}
+	for _, t := range s.Tables {
+		if !notionFixedTable(t) && !slices.ContainsFunc(sources, func(src notionSource) bool { return src.table.Name == t }) {
+			return t
+		}
+	}
+	return ""
+}
+
+// notionUnlisted refuses a read of the pages table whose chosen database
+// Notion no longer names so: it keeps what the table and its stream hold
+// until the choice is made again.
+func notionUnlisted(table string) error {
+	return refused(nil, "the chosen Notion database of table %s is no longer shared with this integration, or was renamed: "+
+		"choose the connection's tables again", table)
+}
+
 // notionFixedTable says a table is users or pages, not a data source's.
 func notionFixedTable(name string) bool { return name == "users" || name == "pages" }
 
@@ -396,7 +421,8 @@ func (k *notionKind) SyncDocuments(ctx context.Context, src Source, table Table,
 //
 // Under NotionDatabaseRows the pages table is the rows of the data sources
 // the settings choose (rowsOf), whichever of their tables this pass reads,
-// and no search lists the other pages.
+// and no search lists the other pages; a pass of it is refused while a
+// chosen data source's table names none Notion lists (unlisted).
 func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, docs DocumentWriter) ([]Table, error) {
 	settings := notionSettingsOf(src.Settings)
 	c := k.client(src.Secret)
@@ -427,6 +453,9 @@ func (k *notionKind) SyncPass(ctx context.Context, src Source, tables []Table, r
 		if _, ok := read[table.Name]; ok && !slices.ContainsFunc(sources, func(s notionSource) bool { return s.table.Name == table.Name }) {
 			return written, refused(nil, "Notion no longer shares the database of table %s with this integration; try again", table.Name)
 		}
+	}
+	if t := settings.unlisted(sources); pages != nil && t != "" {
+		return written, notionUnlisted(t)
 	}
 	queried := map[string]bool{}
 	for _, s := range sources {
