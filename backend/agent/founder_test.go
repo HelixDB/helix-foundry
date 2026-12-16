@@ -274,7 +274,7 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-25", PromptVersion)
+	assert.Equal(t, "assistant-26", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
@@ -315,10 +315,24 @@ func TestFounderOffersTheFixForAnOntologyGap(t *testing.T) {
 	assert.Contains(t, botPrompt, "When an answer lacks a property or link the ontology doesn't declare, prepare no generate_ontology for it")
 }
 
+// An answer not found in the subgraphs it read is asked again of all of them, in the same
+// thread, unless the person chose those subgraphs: then Founder says so and offers the rest.
+// The rule follows the gap rule, and names the Analyst to no one.
+func TestFounderSearchesTheRestOfAnAnswerNotFound(t *testing.T) {
+	rule := `When helix_foundry_ask ends cannot_answer with kind not_opened, the answer wasn't found in what it read (result.scope says which subgraphs). ` +
+		`Unless the person chose those subgraphs, ask again in the same thread with scope {"mode": "all"} and say what the first try read. ` +
+		`If they chose them, tell them and offer to search the rest. ` +
+		`When the person names the subgraphs to ask about, pass them as scope {"mode": "pick", "subgraphs": [...]}.`
+	assert.Contains(t, systemPrompt, rule)
+	assert.Less(t, strings.Index(systemPrompt, "Other kinds aren't fixed this way"), strings.Index(systemPrompt, rule))
+	assert.NotContains(t, rule, "Analyst")
+	assert.GreaterOrEqual(t, maxAsksPerTurn, 2, "a turn may ask again")
+}
+
 // Founder's voice, as the voice eval (voice_eval_test.go) measures it: the
 // rules its checks count, so a change to them is a change of both.
 func TestFounderIsToldHowItSounds(t *testing.T) {
-	assert.Equal(t, "assistant-25", PromptVersion)
+	assert.Equal(t, "assistant-26", PromptVersion)
 	for _, rule := range []string{
 		"direct, dry, terse, never sycophantic",
 		"Most replies are one to three sentences",
