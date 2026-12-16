@@ -549,9 +549,12 @@ test("creates a database in this computer's Helix, without a plan or keys to rev
   await page.getByRole("button", { name: "Skip" }).click();
   // This install has no SMTP, so nothing promises an email.
   await expect(
-    page.getByText("Foundry creates it, its agent drafts it, then Foundry loads it.", {
-      exact: true,
-    }),
+    page.getByText(
+      "Foundry creates it, its agent drafts it, then Foundry loads it.",
+      {
+        exact: true,
+      },
+    ),
   ).toBeVisible();
   await expect(page.getByText(/emails you/)).toHaveCount(0);
   await page.getByRole("button", { name: "Create and generate" }).click();

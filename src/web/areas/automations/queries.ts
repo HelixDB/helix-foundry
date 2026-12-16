@@ -55,7 +55,10 @@ const at = (ws: string) => `/v1/workspaces/${enc(ws)}/foundry/automations`;
  * until it is read, or when the JSON leaves a false out, says none.
  */
 export function useSendsEmail(ws: string): boolean {
-  const list = useQuery({ ...automationQueries.list(ws), enabled: SELF_HOSTED });
+  const list = useQuery({
+    ...automationQueries.list(ws),
+    enabled: SELF_HOSTED,
+  });
   return !SELF_HOSTED || !!list.data?.email;
 }
 
