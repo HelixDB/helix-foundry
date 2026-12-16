@@ -1,7 +1,7 @@
 # The backend's fast checks, on every pull request (with no paths filter, so
 # they can be a required check): build, vet, gofmt, golangci-lint and
-# generated code. backend.yml runs its tests and builds its image on changes
-# to backend/.
+# generated code. backend.yml runs its tests on changes to backend/, and
+# foundry-image.yml builds and starts its image.
 name: Backend check
 on:
   # Pushes only to the integration and release branches: a pull request's
@@ -33,6 +33,9 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
       - run: go build ./...
+      # The image's build (Dockerfile): static, with no cgo. foundry-image.yml
+      # builds and starts the image itself when its inputs change.
+      - run: CGO_ENABLED=0 go build -o /dev/null ./cmd/foundry
       - run: go vet ./...
       - name: gofmt
         run: |

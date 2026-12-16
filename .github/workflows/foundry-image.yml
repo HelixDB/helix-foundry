@@ -18,7 +18,8 @@
 # local/compose.yaml, which CI's required check checks again as a pair
 # (ci.yml).
 #
-# backend.yml builds the image on every change to backend/.
+# backend-check.yml builds the image's binary (CGO_ENABLED=0 ./cmd/foundry)
+# on every pull request.
 name: Foundry image
 
 on:
