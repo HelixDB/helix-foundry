@@ -37,19 +37,46 @@
     calc(var(--hf-space-15) + env(safe-area-inset-bottom));
 }
 
-/* A new chat: the question to answer and the composer under it, near the
-   middle of the page but pinned a fixed distance from the top (not centred
-   with flex), so switching suggestion kinds, whose cards differ in height,
-   only grows the page downward. */
+/* A new chat: the question to answer and the composer under it in the
+   middle of the page, as a new agent's are, and the suggestions hanging
+   under them. The middle track holds the first and the tracks either side
+   share what is left, so switching suggestion kinds, whose cards differ in
+   height, only grows the page downward while they fit under the middle. */
 .fd-start {
-  justify-content: flex-start;
-  padding-top: clamp(var(--hf-space-6), 32vh, 360px);
-  padding-bottom: var(--hf-space-8);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto 1fr;
+  gap: 0;
+  padding-bottom: var(--hf-space-4);
+}
+.fd-hero,
+.fd-tail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hf-space-2);
+  min-width: 0;
+}
+.fd-hero {
+  grid-row: 2;
+}
+.fd-tail {
+  grid-row: 3;
+  align-self: start;
+  padding-top: var(--hf-space-2);
+}
+.fd-tail:empty {
+  display: none;
 }
 @media (max-width: 640px) {
   /* A phone keeps the suggestions in view under the composer. */
   .fd-start {
+    grid-template-rows: auto auto 1fr;
     padding-top: clamp(var(--hf-space-4), 10vh, 96px);
+  }
+  .fd-hero {
+    grid-row: 1;
+  }
+  .fd-tail {
+    grid-row: 2;
   }
 }
 .fd-start .ag-runtime {
