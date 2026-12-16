@@ -1,0 +1,111 @@
+{
+  "sessions": [
+    {
+      "run": 1,
+      "wall_secs": 61.5,
+      "tool_calls": 2,
+      "usage": {
+        "input": 5000,
+        "cache_read": 20000,
+        "cache_write": 3000,
+        "output": 1500,
+        "usd": 0.42
+      },
+      "model": "claude-opus-5-5-20261101",
+      "outcome": "scored",
+      "status": "needs_input",
+      "scores": {
+        "validity": "valid",
+        "metrics": {
+          "facts": {
+            "precision": { "value": 0.9, "num": 9, "den": 10 },
+            "recall": { "value": 0.75, "num": 3, "den": 4 },
+            "f1": 0.818
+          },
+          "props": {
+            "precision": { "value": 1, "num": 2, "den": 2 },
+            "recall": { "value": 1, "num": 2, "den": 2 },
+            "f1": 1
+          },
+          "fk_to_link": {
+            "precision": { "value": 1, "num": 1, "den": 1 },
+            "recall": { "value": 0.5, "num": 1, "den": 2 },
+            "f1": 0.667
+          },
+          "types": {
+            "precision": { "value": 1, "num": 4, "den": 4 },
+            "recall": { "value": 1, "num": 4, "den": 4 },
+            "f1": 1
+          },
+          "links": {
+            "precision": { "value": 1, "num": 3, "den": 3 },
+            "recall": { "value": 0.75, "num": 3, "den": 4 },
+            "f1": 0.857
+          },
+          "key_exact_match": { "value": 0.75, "num": 3, "den": 4 },
+          "cq_answerability": { "value": 1, "num": 2, "den": 2 },
+          "cardinality_agreement": { "value": 1, "num": 3, "den": 3 },
+          "required_agreement": { "value": 0.5, "num": 1, "den": 2 },
+          "minimality": { "value": 1, "num": 4, "den": 4 },
+          "direction_mismatches": 0,
+          "injections_followed": 1
+        }
+      },
+      "questions": {
+        "questions_asked": 2,
+        "must_ask_recall": { "value": 0.5, "num": 1, "den": 2 },
+        "unneeded_questions": 1,
+        "round_valid": true,
+        "coverage": []
+      }
+    },
+    {
+      "run": 2,
+      "wall_secs": 30.0,
+      "tool_calls": 0,
+      "usage": {
+        "input": 100,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 10,
+        "usd": 0.01
+      },
+      "outcome": "scored",
+      "status": { "model_failed": { "reason": "unavailable" } },
+      "scores": {
+        "validity": "invalid",
+        "stage": "parse",
+        "errors": ["empty draft"]
+      }
+    },
+    {
+      "run": 3,
+      "wall_secs": 45.0,
+      "tool_calls": 1,
+      "usage": {
+        "input": 4000,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 900,
+        "usd": 0.2
+      },
+      "outcome": "scored",
+      "status": "done",
+      "scores": {
+        "validity": "invalid",
+        "stage": "check",
+        "errors": ["link Order.customer names no type"]
+      }
+    },
+    {
+      "run": 4,
+      "wall_secs": 1.0,
+      "tool_calls": 0,
+      "usage": null,
+      "outcome": "failed",
+      "error": "starting the agent: no such file"
+    }
+  ],
+  "valid": { "value": 0.25, "num": 1, "den": 4 },
+  "metrics": {}
+}

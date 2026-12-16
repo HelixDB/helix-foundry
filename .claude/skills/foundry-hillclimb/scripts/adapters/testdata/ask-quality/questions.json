@@ -1,0 +1,23 @@
+{
+  "as_of": "2026-03-07T07:00:00Z",
+  "questions": [
+    {
+      "id": "current.refresh.title.0",
+      "tag": "KU",
+      "split": "dev",
+      "phrasing": "template",
+      "mode": "refresh",
+      "text": "What is Pat Example's job title?",
+      "class": "current"
+    },
+    {
+      "id": "asof.history.manager.1",
+      "tag": "TR",
+      "split": "held_out",
+      "phrasing": "template",
+      "mode": "history",
+      "text": "Who managed the Acme Freight account in January?",
+      "class": "asof"
+    }
+  ]
+}

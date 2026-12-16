@@ -1,0 +1,9 @@
+{"event":"turn_started","contract_version":"4.40.0","model":{"provider":"anthropic","name":"claude-opus-5-5-20261101"}}
+{"event":"progress","text":"Reading the orders table."}
+{"event":"tool_call","name":"read_rows","args_summary":"orders, 20 rows"}
+{"event":"tool_result","name":"read_rows","ok":true,"summary":"20 rows"}
+{"event":"tool_call","name":"profile","args_summary":"customers"}
+{"event":"tool_result","name":"profile","ok":false,"summary":"no such table"}
+{"event":"question","question":{"text":"Is a shipment late after 3 days?"}}
+{"event":"turn_finished","status":"needs_input","summary":"Asked one question."}
+{"status":"needs_input","usage":{"input":5000,"cache_read":20000,"cache_write":3000,"output":1500,"usd":0.42},"draft":{"ontology_toml":"","mappings_toml":""}}
