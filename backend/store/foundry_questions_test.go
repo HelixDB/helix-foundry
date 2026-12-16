@@ -1230,7 +1230,7 @@ func TestFoundryQuestionThreadScopes(t *testing.T) {
 	require.NoError(t, f.db.SetFoundryQuestionSeen(ctx, f.id(7), &seen, items))
 	ask(8, thread, nil, nil)
 	ask(9, thread, nil, &agent)
-	ask(10, thread, model.ScopeAll{}, nil) // after both
+	ask(10, thread, model.ScopeAll{}, nil)   // after both
 	ask(11, f.id(11), model.ScopeAll{}, nil) // another thread
 
 	scopes := func(n, limit int) []model.ThreadScopeRow {

@@ -202,7 +202,7 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.Fo
 	out := &foundryv1.FoundryOntology{
 		Id: o.ID, Name: o.Name, CreatedAt: timestamppb.New(o.CreatedAt), PartialAccess: granted.Partial,
 		SubgraphScopes: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs,
-		CurrentLoad: &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.VersionLabel(), VersionId: load.VersionID},
+		CurrentLoad:    &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.VersionLabel(), VersionId: load.VersionID},
 	}
 	if load.FinishedAt != nil {
 		out.CurrentLoad.FinishedAt = timestamppb.New(*load.FinishedAt)
