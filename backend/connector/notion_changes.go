@@ -100,6 +100,10 @@ func (k *notionKind) Start(ctx context.Context, src Source, tables []Table) (Sta
 //  5. The other pages a search lists, newest edit first, back to
 //     notionSearchLag before the cursor.
 //
+// Under NotionDatabaseRows the pages table follows the rows of the data
+// sources the settings choose (rowsOf), whichever tables this read
+// follows, and the trash only for those rows; step 5 is skipped.
+//
 // A search Notion cuts at its result limit before it reaches back expires
 // the cursor, so the syncer reads in full.
 //
@@ -117,6 +121,7 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	if err := json.Unmarshal(cursor, &prev); err != nil || prev.Since.IsZero() || prev.Full.IsZero() {
 		return nil, fmt.Errorf("decode notion change cursor: %w", ErrCursorExpired)
 	}
+	settings := notionSettingsOf(src.Settings)
 	c := k.client(src.Secret)
 	listed, err := k.listed(ctx, c, src)
 	if err != nil {
@@ -137,6 +142,11 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 		}
 	}
 	sources := notionSources(listed)
+	rowsOf := map[string]bool{} // the data sources the pages table holds the rows of, by id
+	for _, s := range sources {
+		rowsOf[s.id] = settings.rowsOf(s.table.Name)
+	}
+	rowsOnly := settings.Pages == NotionDatabaseRows
 	pages := false
 	followed := map[string]string{} // the data sources' tables this read follows, by data source id
 	for _, t := range tables {
@@ -213,7 +223,8 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 				return err
 			}
 		}
-		if !pages {
+		// Under rows only, the pages table holds no other page.
+		if !pages || rowsOnly && !rowsOf[p.dataSourceID] {
 			return nil
 		}
 		if p.created.Before(full) && held(p.id) {
@@ -254,7 +265,8 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 	queried := map[string]bool{}
 	for _, s := range sources {
 		table, whole := followed[s.id]
-		if !whole && !pages {
+		toPages := pages && rowsOf[s.id]
+		if !whole && !toPages {
 			continue
 		}
 		queried[s.id] = true
@@ -272,7 +284,7 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 					return err
 				}
 			}
-			if !pages {
+			if !toPages {
 				return nil
 			}
 			return page(p)
@@ -281,7 +293,7 @@ func (k *notionKind) Changes(ctx context.Context, src Source, tables []Table, cu
 			return nil, err
 		}
 	}
-	if !pages {
+	if !pages || rowsOnly {
 		return done()
 	}
 	listedPages := map[string]bool{}

@@ -1235,6 +1235,14 @@ func TestSignedInWidening(t *testing.T) {
 		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `{}`, true},
 		{"google", `{"drive_folders":{"folder_ids":["f1"]}}`, `[]`, true},
 		{"linear", `{}`, `{}`, false},
+		{"notion", `{}`, `{"tables":["pages","accounts"]}`, false},
+		{"notion", `{"tables":["pages","accounts"]}`, `{"tables":["accounts"]}`, false},
+		{"notion", `{"tables":["pages","accounts"]}`, `{"tables":["pages","accounts","deals"]}`, true},
+		{"notion", `{"tables":["pages","accounts"]}`, `{}`, true},
+		{"notion", `{}`, `{"pages":"database_rows"}`, false},
+		{"notion", `{"pages":"database_rows"}`, `{}`, true},
+		{"notion", `{"tables":["pages","accounts"],"pages":"database_rows"}`, `{"tables":["pages","accounts"]}`, true},
+		{"notion", `{"tables":["pages","accounts"],"pages":"database_rows"}`, `{"tables":["pages","accounts"],"pages":"database_rows"}`, false},
 	} {
 		if got := widening(tc.kind, json.RawMessage(tc.was), json.RawMessage(tc.now)) != ""; got != tc.widens {
 			t.Errorf("%s %s → %s widens = %v", tc.kind, tc.was, tc.now, got)
@@ -1259,5 +1267,28 @@ func TestSignedInWidening(t *testing.T) {
 	}
 	if err := s.signedInSettings(as("user-2"), kind, current, connector.Source{Settings: json.RawMessage(`{"region":"us","project_id":"1","event_days":90}`)}); err != nil {
 		t.Fatalf("another member's change of event days = %v", err)
+	}
+
+	// A signed-in Notion connection: another member narrows its tables or
+	// reads database rows only, and only its member reads every page again.
+	notion, err := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{}).Kind("notion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := &foundrymodel.Connector{WorkspaceID: "ws-1", Kind: "notion", Name: "Wiki",
+		Config:  json.RawMessage(`{"tables":["pages","accounts","deals"],"pages":"database_rows"}`),
+		Account: &foundrymodel.ConnectorAccount{ID: "acct-2", UserID: "user-1"}}
+	narrow := connector.Source{Settings: json.RawMessage(`{"tables":["pages","accounts"],"pages":"database_rows"}`)}
+	if err := s.signedInSettings(as("user-2"), notion, pages, narrow); err != nil {
+		t.Fatalf("another member narrows Notion's tables = %v", err)
+	}
+	everyPage := connector.Source{Settings: json.RawMessage(`{"tables":["pages","accounts","deals"]}`)}
+	err = s.signedInSettings(as("user-2"), notion, pages, everyPage)
+	if reasonOf(err) != "ACCOUNT_OWNER_ONLY" || !strings.Contains(status.Convert(err).Message(),
+		"Only Ada Lovelace can add tables, sync every table or read every shared page") || !strings.Contains(status.Convert(err).Message(), "You can narrow them") {
+		t.Fatalf("another member reads every Notion page = %v", err)
+	}
+	if err := s.signedInSettings(as("user-1"), notion, pages, everyPage); err != nil {
+		t.Fatalf("the account's member reads every Notion page = %v", err)
 	}
 }

@@ -866,12 +866,6 @@ func TestKeyOnlyConnectorConfigs(t *testing.T) {
 		{"granola", "grn_0123456789abcdef4f2a", "grn…4f2a", func(key string) *foundryv1.ConnectorConfig {
 			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Granola{Granola: &foundryv1.GranolaConnectorConfig{ApiKey: key}}}
 		}},
-		{"notion", "ntn_0123456789abcdef4f2a", "ntn…4f2a", func(key string) *foundryv1.ConnectorConfig {
-			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{Token: key}}}
-		}},
-		{"notion", "secret_0123456789abcdef4f2a", "secret…4f2a", func(key string) *foundryv1.ConnectorConfig {
-			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{Token: key}}}
-		}},
 	} {
 		t.Run(tc.hint, func(t *testing.T) {
 			kind, src, secretless, err := sourceFromProto(catalog, tc.config("  "+tc.key+"\n"))
@@ -1479,6 +1473,94 @@ func TestSevdeskConnectorConfig(t *testing.T) {
 
 // A Convex connector stores its deployment's URL as an https origin and
 // its chosen tables; the deploy key never comes back.
+// offlineNotion discovers users, pages and one database's table without
+// dialing Notion.
+type offlineNotion struct{ connector.Kind }
+
+func (offlineNotion) Discover(context.Context, connector.Source) (connector.Discovery, error) {
+	return connector.Discovery{Tables: []connector.Table{{Name: "users", PrimaryKey: []string{"user_id"}},
+		{Name: "pages", PrimaryKey: []string{"page_id"}}, {Name: "accounts", PrimaryKey: []string{"page_id"}}}}, nil
+}
+
+// A Notion connector stores its tables and which pages it reads; the
+// secret never comes back, and the config always says which pages. An
+// update that leaves the pages choice out keeps the stored one.
+func TestNotionConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	rows, every := foundryv1.NotionPages_NOTION_PAGES_DATABASE_ROWS, foundryv1.NotionPages_NOTION_PAGES_UNSPECIFIED
+	notion := func(n *foundryv1.NotionConnectorConfig) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: n}}
+	}
+	for _, tc := range []struct {
+		config   *foundryv1.NotionConnectorConfig
+		settings string
+		back     *foundryv1.NotionConnectorConfig
+	}{
+		{&foundryv1.NotionConnectorConfig{Token: " ntn_0123456789abcdef4f2a\n"}, `{}`, &foundryv1.NotionConnectorConfig{Pages: &every}},
+		{&foundryv1.NotionConnectorConfig{Token: "secret_0123456789abcdef4f2a", Pages: &every}, `{}`, &foundryv1.NotionConnectorConfig{Pages: &every}},
+		{&foundryv1.NotionConnectorConfig{Token: "ntn_0123456789abcdef4f2a", Tables: []string{" pages", "accounts", "pages"}, Pages: &rows},
+			`{"tables":["pages","accounts"],"pages":"database_rows"}`,
+			&foundryv1.NotionConnectorConfig{Tables: []string{"pages", "accounts"}, Pages: &rows}},
+	} {
+		kind, src, secretless, err := sourceFromProto(catalog, notion(tc.config))
+		if err != nil || kind.Name() != "notion" || secretless || src.Secret != strings.TrimSpace(tc.config.GetToken()) {
+			t.Fatalf("source = (%v, %+v, %v, %v)", kind, src, secretless, err)
+		}
+		settings, err := kind.Prepare(src)
+		if err != nil || string(settings) != tc.settings {
+			t.Fatalf("prepare(%v) = (%s, %v), want %s", tc.config, settings, err, tc.settings)
+		}
+		got, err := configToProto("notion", settings)
+		if err != nil || !proto.Equal(got, notion(tc.back)) {
+			t.Fatalf("config of %s = (%v, %v)", settings, got, err)
+		}
+	}
+	if _, err := configToProto("notion", []byte("not json")); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+
+	ctx := context.Background()
+	s, store, _ := connectorService(t, "http://unused", proPlan)
+	k, err := catalog.Kind("notion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.deps.ConnectorCatalog = connector.NewCatalogOf(offlineNotion{k})
+	created, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Notion",
+		Config: notion(&foundryv1.NotionConnectorConfig{Token: "ntn_0123456789abcdef4f2a", Tables: []string{"pages", "accounts"}, Pages: &rows})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.GetConnector().GetId()
+	update := func(n *foundryv1.NotionConnectorConfig) (*foundryv1.ConnectorResponse, error) {
+		store.syncs = nil
+		return s.UpdateConnector(ctx, &foundryv1.UpdateConnectorRequest{WorkspaceId: "ws-1", Id: id, Config: notion(n)})
+	}
+	// A client that doesn't know the choice leaves it out: it stays, and
+	// nothing changed, so no sync is queued.
+	resp, err := update(&foundryv1.NotionConnectorConfig{Tables: []string{"pages", "accounts"}})
+	if err != nil || string(store.rows[id].Config) != `{"tables":["pages","accounts"],"pages":"database_rows"}` || len(store.syncs) != 0 ||
+		resp.GetConnector().GetConfig().GetNotion().GetPages() != rows {
+		t.Fatalf("an update without the pages choice = (%v, %v): stored %s, %d syncs", resp, err, store.rows[id].Config, len(store.syncs))
+	}
+	// Set to every page, it reads every page, and the change reads in full.
+	if _, err := update(&foundryv1.NotionConnectorConfig{Tables: []string{"pages", "accounts"}, Pages: &every}); err != nil ||
+		string(store.rows[id].Config) != `{"tables":["pages","accounts"]}` || len(store.syncs) != 1 ||
+		store.syncs[0].Mode != foundrymodel.ConnectorSyncFull {
+		t.Fatalf("every page = %v: stored %s, syncs %v", err, store.rows[id].Config, store.syncs)
+	}
+	// Left out on a connection reading every page, it still reads every page.
+	if _, err := update(&foundryv1.NotionConnectorConfig{Tables: []string{"accounts", "pages", "users"}}); err != nil ||
+		string(store.rows[id].Config) != `{"tables":["accounts","pages","users"]}` {
+		t.Fatalf("a new table choice = %v: stored %s", err, store.rows[id].Config)
+	}
+	// A choice database rows only can't narrow to is refused, saving nothing.
+	if _, err := update(&foundryv1.NotionConnectorConfig{Tables: []string{"accounts"}, Pages: &rows}); status.Code(err) != codes.InvalidArgument ||
+		string(store.rows[id].Config) != `{"tables":["accounts","pages","users"]}` {
+		t.Fatalf("rows only without pages = %v: stored %s", err, store.rows[id].Config)
+	}
+}
+
 func TestConvexConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	// Built here, so no scanner takes the fixture for a real key.

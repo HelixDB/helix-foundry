@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -263,7 +264,11 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	var discovery *connector.Discovery
 	settingsChanged := false
 	if req.GetConfig() != nil {
-		kind, src, secretless, err := sourceFromProto(catalog, req.GetConfig())
+		config, err := keepNotionPages(current, req.GetConfig())
+		if err != nil {
+			return nil, err
+		}
+		kind, src, secretless, err := sourceFromProto(catalog, config)
 		if err != nil {
 			return nil, err
 		}
@@ -376,6 +381,25 @@ func (s *Service) UpdateConnector(ctx context.Context, req *foundryv1.UpdateConn
 	return s.connectorResponse(ctx, stored, discovery)
 }
 
+// keepNotionPages is config with a Notion connection's stored pages choice
+// in it when config leaves it unset, so an update from a client that
+// doesn't know the choice never widens a connection to every shared page.
+// Its tables are config's own, as every kind's are: an update sends the
+// whole choice.
+func keepNotionPages(current *foundrymodel.Connector, config *foundryv1.ConnectorConfig) (*foundryv1.ConnectorConfig, error) {
+	notion := config.GetNotion()
+	if notion == nil || notion.Pages != nil || current.Kind != "notion" {
+		return config, nil
+	}
+	stored, err := configToProto(current.Kind, current.Config)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read connector %s settings: %v", current.ID, err)
+	}
+	config = proto.Clone(config).(*foundryv1.ConnectorConfig)
+	config.GetNotion().Pages = stored.GetNotion().Pages
+	return config, nil
+}
+
 // signedInSettings refuses what a signed-in connector's new settings may not
 // do: carry a credential, or, for anyone but the member whose access it
 // reads with, widen what it reads (widening). That access may reach what
@@ -393,7 +417,7 @@ func (s *Service) signedInSettings(ctx context.Context, kind connector.Kind, cur
 	if widens := widening(kind.Name(), current.Config, settings); widens != "" && actor(ctx).UserID != current.Account.UserID {
 		msg := fmt.Sprintf("Only %s can %s: %s reads with their %s access", s.connectedBy(ctx, current.Account), widens, current.Name,
 			kind.DisplayName())
-		if kind.Name() == "github" || kind.Name() == "google" {
+		if kind.Name() == "github" || kind.Name() == "google" || kind.Name() == "notion" {
 			msg += ". You can narrow them"
 		}
 		return foundryPrecondition(current.WorkspaceID, "ACCOUNT_OWNER_ONLY", msg)
@@ -408,7 +432,10 @@ func (s *Service) signedInSettings(ctx context.Context, kind connector.Kind, cur
 //   - PostHog: another project of what the member can see (signed in, it
 //     reads one region only);
 //   - Google Workspace: a Drive folder current doesn't name, or none named
-//     (every file) where current names some.
+//     (every file) where current names some;
+//   - Notion: a table current doesn't choose, none chosen (every table)
+//     where current chooses some, or every shared page where current reads
+//     the chosen databases' rows alone.
 //
 // Every other kind reads all its account can, whatever its settings.
 func widening(kind string, current, settings json.RawMessage) string {
@@ -444,6 +471,25 @@ func widening(kind string, current, settings json.RawMessage) string {
 		}
 		for _, id := range now.Folders.IDs {
 			if !slices.Contains(was.Folders.IDs, id) {
+				return widens
+			}
+		}
+	case "notion":
+		const widens = "add tables, sync every table or read every shared page"
+		var was, now connector.NotionSettings
+		if json.Unmarshal(current, &was) != nil || json.Unmarshal(settings, &now) != nil {
+			return widens
+		}
+		switch {
+		case was.Pages == connector.NotionDatabaseRows && now.Pages != connector.NotionDatabaseRows:
+			return widens
+		case len(now.Tables) == 0 && len(was.Tables) > 0:
+			return widens
+		case len(now.Tables) == 0, len(was.Tables) == 0:
+			return ""
+		}
+		for _, table := range now.Tables {
+			if !slices.Contains(was.Tables, table) {
 				return widens
 			}
 		}
@@ -673,7 +719,12 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		}
 		name, settings, secret = foundrymodel.ConnectorKindSlack, slack, strings.TrimSpace(sl.GetBotToken())
 	case *foundryv1.ConnectorConfig_Notion:
-		name, settings, secret = "notion", struct{}{}, strings.TrimSpace(k.Notion.GetToken())
+		n := k.Notion
+		notion := connector.NotionSettings{Tables: n.GetTables()}
+		if n.GetPages() == foundryv1.NotionPages_NOTION_PAGES_DATABASE_ROWS {
+			notion.Pages = connector.NotionDatabaseRows
+		}
+		name, settings, secret = "notion", notion, strings.TrimSpace(n.GetToken())
 	case *foundryv1.ConnectorConfig_Google:
 		g := k.Google
 		name, secret = "google", strings.TrimSpace(g.GetServiceAccountKey())
@@ -920,7 +971,17 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Slack{Slack: out}}, nil
 	case "notion":
-		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{}}}, nil
+		var n connector.NotionSettings
+		if err := json.Unmarshal(settings, &n); err != nil {
+			return nil, err
+		}
+		pages := foundryv1.NotionPages_NOTION_PAGES_UNSPECIFIED
+		if n.Pages == connector.NotionDatabaseRows {
+			pages = foundryv1.NotionPages_NOTION_PAGES_DATABASE_ROWS
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Notion{Notion: &foundryv1.NotionConnectorConfig{
+			Tables: n.Tables, Pages: &pages,
+		}}}, nil
 	case "google":
 		var g connector.GoogleSettings
 		if err := json.Unmarshal(settings, &g); err != nil {
