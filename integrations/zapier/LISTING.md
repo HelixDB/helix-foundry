@@ -34,8 +34,8 @@ Before sending data, make an API source in Foundry: Connectors › New connector
 
 ## Reviewer test account
 
-- **Email:** integration-testing@zapier.com. Foundry has no password sign-in (only its sign-in providers), so the reviewer signs in with Google as that address: confirm with Zapier that the mailbox is a Google account, or invite it through a provider it can use.
-- **Workspace:** "Zapier review", on the Foundry Pro plan, with the sample company (Acme Corp) loaded so questions have answers, and an API source named "Zapier".
+- **Email:** zapier-review@testmail.helix-db.com, with a password (Foundry's email and password sign-in), given to Zapier in the submission form. Helix reads that inbox, so the account needs nothing from Zapier's own mailbox.
+- **Workspace:** "Zapier review", on the Free plan (every Zapier action works on it), with the sample company (Acme Corp) loaded so questions have answers, and an API source named "Zapier".
 - **Expiry:** none.
 - **Role:** admin of that workspace only; no Helix staff access.
 
