@@ -322,7 +322,7 @@ func TestFounderSearchesTheRestOfAnAnswerNotFound(t *testing.T) {
 	rule := `When helix_foundry_ask ends cannot_answer with kind not_opened, the answer wasn't found in what it read (result.scope says which subgraphs). ` +
 		`Unless the person chose those subgraphs, ask again in the same thread with scope {"mode": "all"} and say what the first try read. ` +
 		`If they chose them, tell them and offer to search the rest. ` +
-		`When the person names the subgraphs to ask about, pass them as scope {"mode": "pick", "subgraphs": [...]}.`
+		`When the person names subgraphs to ask about that helix_foundry_get_ontology lists in current_load.subgraphs, pass them as scope {"mode": "pick", "subgraphs": [...]}; when it lists none, leave scope out.`
 	assert.Contains(t, systemPrompt, rule)
 	assert.Less(t, strings.Index(systemPrompt, "Other kinds aren't fixed this way"), strings.Index(systemPrompt, rule))
 	assert.NotContains(t, rule, "Analyst")

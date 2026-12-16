@@ -207,6 +207,7 @@ type subgraphsBackend struct {
 	foundryv1.FoundryServiceClient
 	loadVersion string
 	noLoad      bool
+	partial     bool
 	versionErr  error
 	reads       []string
 }
@@ -221,6 +222,10 @@ func subgraphsVersion(id string, names ...string) *foundryv1.OntologyVersion {
 
 func (b *subgraphsBackend) GetFoundryOntology(context.Context, *foundryv1.GetFoundryOntologyRequest, ...grpc.CallOption) (*foundryv1.FoundryOntologyResponse, error) {
 	o := &foundryv1.FoundryOntology{Id: "ontology-1", CurrentVersionId: proto.String("v-current"), Subgraphs: subgraphsVersion("v-current", "core", "sales").Subgraphs}
+	if b.partial {
+		// As the API answers one holding part of the load: no subgraphs to pick.
+		o.PartialAccess, o.Subgraphs = true, nil
+	}
 	if !b.noLoad {
 		o.CurrentLoad = &foundryv1.FoundryOntologyCurrentLoad{Id: "load-1", Version: "foundry-v1", VersionId: b.loadVersion}
 	}
@@ -354,6 +359,16 @@ func TestAGranteesCurrentLoadNamesItsVersionsSubgraphs(t *testing.T) {
 	require.NotNil(t, out.CurrentVersion)
 	assert.Equal(t, []string{"archive", "core"}, out.Ontology.CurrentLoad.Subgraphs)
 	assert.Equal(t, []string{"v-old"}, b.reads, "the version it reads already, read once")
+
+	// One that holds part of the load may not pick, so is offered nothing to pick from: a pick
+	// from them is refused (checkScopePick).
+	out, _, err = (&Service{Foundry: &subgraphsBackend{loadVersion: "v-old", partial: true}}).GetFoundryOntology(context.Background(), key, &Call{},
+		OntologyInput{WorkspaceID: "01JZZZZZZZZZZZZZZZZZZZZZZW", OntologyID: "01JZZZZZZZZZZZZZZZZZZZZZZA"})
+	require.NoError(t, err)
+	require.NotNil(t, out.Ontology.CurrentLoad)
+	assert.True(t, out.Ontology.PartialAccess)
+	assert.Nil(t, out.Ontology.CurrentLoad.Subgraphs)
+	assert.Nil(t, out.Ontology.Subgraphs)
 
 	// One whose grants cover no load has none to name.
 	out, _, err = (&Service{Foundry: &subgraphsBackend{noLoad: true}}).GetFoundryOntology(context.Background(), key, &Call{},
