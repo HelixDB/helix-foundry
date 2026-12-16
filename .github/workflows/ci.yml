@@ -193,6 +193,26 @@ jobs:
             playwright-report
             test-results
           retention-days: 7
+  # Each dev or main push saves a new next-e2e cache (about 200 MB); only the
+  # newest is read (restore-keys picks the latest), so the older copies on the
+  # same branch are deleted rather than left to push out other jobs' caches.
+  # Never on a pull request: this job may delete caches.
+  prune-next-e2e-cache:
+    needs: e2e-shard
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?key=next-e2e-&ref=$GITHUB_REF&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[] | "\(.id) \(.key)"' | tail -n +2 | while read -r id key; do
+            echo "Deleting $key"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null
+          done
   # The required `e2e` check: green when every shard is, or when `changes`
   # succeeded and found nothing the e2e reads (the shards skipped). A failed
   # or cancelled `changes` is red, never a skip.
