@@ -248,20 +248,25 @@ export function VersionSubgraphs({
           },
           {
             key: "ask",
-            label: "",
+            label: <span className="hf-sr-only">Ask</span>,
+            // No type icon: the column holds buttons, not values.
+            className: "on-actions",
             width: 130,
             sortable: false,
             // Asks about the subgraph: the Analyst's page asks only it
-            // (`subgraph`), Founder's starts a chat about it (`about`).
+            // (`subgraph`) in a new thread (`new`, so a phone opens its
+            // composer, not the thread list), Founder's starts a chat about
+            // it (`about`). The name keeps the visible text.
             render: (r) => (
               <ButtonLink
                 size="sm"
                 variant="ghost"
                 icon={CornerDownRight}
-                aria-label={`Ask about ${r.name}`}
+                aria-label={`Ask about it: ${r.name}`}
                 to={paths.ask(o, {
                   subgraph: r.name,
                   about: `the ${r.name} subgraph`,
+                  new: true,
                 })}
                 onClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => e.stopPropagation()}

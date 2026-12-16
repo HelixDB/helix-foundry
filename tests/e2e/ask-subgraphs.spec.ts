@@ -244,7 +244,8 @@ test("a subgraph's Ask about it opens the Analyst asking only it", async ({
   await page.goto(
     "/ontology/ont_acme_areas/versions/ver_areas_2?tab=subgraphs",
   );
-  await page.getByRole("link", { name: "Ask about billing" }).click();
+  // Its name keeps the words it shows, and the subgraph's name.
+  await page.getByRole("link", { name: "Ask about it: billing" }).click();
   await expect(page).toHaveURL(/\/ask\/ont_acme_areas\?.*subgraph=billing/);
   await expect(control(page)).toHaveAccessibleName("Subgraphs: Only billing");
   const sent = nextAsk(page);
@@ -270,6 +271,94 @@ test("a subgraph's Ask about it opens the Analyst asking only it", async ({
   await page.goto(`${AREAS}?new=1&subgraph=nosuch`);
   await expect(page).not.toHaveURL(/subgraph=/);
   await expect(control(page)).toHaveAccessibleName("Subgraphs: Auto");
+});
+
+test("on a phone, Ask about it opens a new thread's composer asking only it", async ({
+  page,
+}) => {
+  await ready(page);
+  // The ontology has a thread already, so a phone's /ask shows the list.
+  const first = await page.request.post(
+    `/papi${WS}/ontologies/ont_acme_areas/questions`,
+    {
+      data: { question: CUSTOMERS, clientToken: "phone-thread" },
+      headers: {
+        origin: new URL(page.url()).origin,
+        "x-helix-csrf": await csrfToken(page),
+      },
+    },
+  );
+  expect(first.status()).toBe(200);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    "/ontology/ont_acme_areas/versions/ver_areas_2?tab=subgraphs",
+  );
+  await page.getByRole("link", { name: "Ask about it: billing" }).click();
+  await expect(page).toHaveURL(/\/ask\/ont_acme_areas\?.*subgraph=billing/);
+  // The composer, not the threads, and the pick the link promised.
+  await expect(
+    page.getByRole("form", { name: "Ask a question" }),
+  ).toBeVisible();
+  await expect(control(page)).toHaveAccessibleName("Subgraphs: Only billing");
+  const sent = nextAsk(page);
+  await askFrom(page, INVOICES);
+  expect((await sent).postDataJSON().scope).toEqual({
+    pick: { subgraphs: ["billing"] },
+  });
+});
+
+test("a pick is its thread's: New thread starts on Auto", async ({ page }) => {
+  await ready(page);
+  await page.goto(`${AREAS}?new=1`);
+  await chooseScope(page, "billing");
+  const picked = nextAsk(page);
+  await askFrom(page, INVOICES);
+  expect((await picked).postDataJSON().scope).toEqual({
+    pick: { subgraphs: ["billing"] },
+  });
+  await expect(tagsOf(page, INVOICES)).toHaveText(["billing", "core"], {
+    timeout: 20_000,
+  });
+  await expect(control(page)).toHaveAccessibleName("Subgraphs: Only billing");
+  // A new thread routes until its asker chooses.
+  await page.getByRole("link", { name: "New thread" }).click();
+  await expect(
+    page.getByRole("form", { name: "Ask a question" }),
+  ).toBeVisible();
+  await expect(control(page)).toHaveAccessibleName("Subgraphs: Auto");
+  const routed = nextAsk(page);
+  await askFrom(page, CUSTOMERS);
+  expect((await routed).postDataJSON().scope).toBeUndefined();
+  await expect(tagsOf(page, CUSTOMERS)).toHaveText(["core"], {
+    timeout: 20_000,
+  });
+});
+
+test("a pick of the base sticks past its follow-ups", async ({ page }) => {
+  await ready(page);
+  await page.goto(`${AREAS}?new=1`);
+  // core is the base: the engine records its pin as base alone.
+  await chooseScope(page, "core");
+  const first = nextAsk(page);
+  await askFrom(page, CUSTOMERS);
+  expect((await first).postDataJSON().scope).toEqual({
+    pick: { subgraphs: ["core"] },
+  });
+  await expect(tagsOf(page, CUSTOMERS, 0)).toHaveText(["core"], {
+    timeout: 20_000,
+  });
+  // Q2 and Q3 send none, and each stays on core.
+  for (const n of [1, 2]) {
+    await expect(control(page)).toHaveAccessibleName("Subgraphs: Only core");
+    const sent = nextAsk(page);
+    await askFrom(page, CUSTOMERS);
+    expect((await sent).postDataJSON().scope).toBeUndefined();
+    await expect(tagsOf(page, CUSTOMERS, n)).toHaveText(["core"], {
+      timeout: 20_000,
+    });
+  }
+  // What Q3 recorded is still the pick: the next reads only core too.
+  await expect(control(page)).toHaveAccessibleName("Subgraphs: Only core");
 });
 
 test("a version past the versions list reads its subgraphs from itself", async ({
@@ -441,6 +530,36 @@ test("Founder's answers show their Tags, and never Search the rest", async ({
   await expect(
     article.getByRole("list", { name: "Subgraphs read" }).getByRole("listitem"),
   ).toHaveText(["core"], { timeout: 20_000 });
+  await expect(
+    page.getByRole("button", { name: "Search the rest" }),
+  ).toHaveCount(0);
+  await expect(control(page)).toHaveCount(0);
+});
+
+test("Founder's inline answer in a chat turn shows its Tags, and no Search the rest", async ({
+  page,
+}) => {
+  await mock.configure({
+    askStepMs: 100,
+    agentStepMs: 100,
+    agentDeltaMs: 10,
+    subgraphFixture: true,
+  });
+  await signIn(page);
+  await page.goto(`${AREAS}`);
+  const composer = page
+    .getByRole("main")
+    .getByRole("form", { name: "Message Founder" });
+  await composer.getByRole("textbox", { name: "Message" }).fill(CUSTOMERS);
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
+  const log = page.getByRole("main").getByRole("log", { name: "Conversation" });
+  // The answer card in Founder's turn: where it read (core, leaving
+  // billing unopened), but no Search the rest (Founder asks again itself).
+  const inline = log.locator(".ak-inline");
+  await expect(
+    inline.getByRole("list", { name: "Subgraphs read" }).getByRole("listitem"),
+  ).toHaveText(["core"], { timeout: 20_000 });
+  await expect(inline.getByRole("region", { name: "Answer" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Search the rest" }),
   ).toHaveCount(0);

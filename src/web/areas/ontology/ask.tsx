@@ -551,7 +551,12 @@ export function AskPage() {
                 : undefined
             }
             suggestions={suggestions}
-            onAsked={(q) => setThread(q.threadId || q.id)}
+            onAsked={(q) => {
+              // The choice was this thread's: the next new thread routes
+              // until its asker chooses, as a follow-up's choice clears.
+              setChosen(null);
+              setThread(q.threadId || q.id);
+            }}
           />
         </div>
       </div>
