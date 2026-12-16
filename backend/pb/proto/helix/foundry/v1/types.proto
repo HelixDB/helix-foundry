@@ -1964,6 +1964,11 @@ message FoundryOntology {
   // grants: those of the version its load is read at, and empty with
   // partial_access.
   repeated OntologyVersionSubgraph subgraphs = 16;
+  // Whether a question of a version with subgraphs may pick them
+  // (AskFoundryQuestionRequest.scope): the deployment's
+  // foundry.ontology.split_subgraphs. Off, every question reads every
+  // subgraph.
+  bool subgraph_scopes = 17;
 }
 
 message FoundryOntologyLastLoad {
@@ -2727,6 +2732,29 @@ message FoundryQuestion {
   // The caller's own rating of its answer (RateFoundryQuestion); unset until
   // they rate it.
   FoundryQuestionRating my_rating = 19;
+  // The scope it was asked with, as sent; unset when none was, so it read
+  // where its thread did. Where it read is result_json's scope.
+  FoundryQuestionScope scope = 20;
+}
+
+// FoundryQuestionScope is where a question of a version with subgraphs
+// reads (AskFoundryQuestionRequest.scope).
+message FoundryQuestionScope {
+  // The Analyst routes: it opens the subgraphs the question needs, and
+  // widens on a miss.
+  message Auto {}
+  // Only these subgraphs, and those they use: 1 to 16 of the version's
+  // subgraphs, each once.
+  message Pick {
+    repeated string subgraphs = 1;
+  }
+  // Every subgraph.
+  message All {}
+  oneof mode {
+    Auto auto = 1;
+    Pick pick = 2;
+    All all = 3;
+  }
 }
 
 // FoundryQuestionRating is one person's grade of a question's answer.

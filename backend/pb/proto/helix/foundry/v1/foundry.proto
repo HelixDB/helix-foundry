@@ -2599,6 +2599,12 @@ message AskFoundryQuestionRequest {
   // FAILED_PRECONDITION for anyone who reads the load through grants, even
   // all of it.
   string valid_at = 9;
+  // Where the Analyst reads, on a version with subgraphs: auto (it routes,
+  // and widens on a miss), pick (only these) or all. Unset keeps the
+  // thread's (a new thread routes); a sent auto starts routing afresh. A
+  // version without subgraphs reads everything whatever is sent, and refuses
+  // pick.
+  FoundryQuestionScope scope = 10;
 }
 message FoundryQuestionResponse {
   FoundryQuestion question = 1;

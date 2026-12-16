@@ -624,8 +624,15 @@ func TestGranteeAnswers(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 			if sg := o.GetSubgraphs(); len(sg) != 1 || sg[0].GetName() != "core" || sg[0].GetDescription() != "Customers." || sg[0].GetTypes() != 2 ||
-				o.GetCurrentVersionId() != "" || o.GetPartialAccess() {
+				o.GetCurrentVersionId() != "" || o.GetPartialAccess() || o.GetSubgraphScopes() {
 				t.Fatalf("%s: %+v", name, o)
+			}
+			// The deployment's flag, as the host's caller is told it.
+			s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = true
+			o, err = read()
+			s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = false
+			if err != nil || !o.GetSubgraphScopes() {
+				t.Fatalf("%s with the flag on: %+v, %v", name, o, err)
 			}
 		}
 		got, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "ver-1"})

@@ -1111,6 +1111,23 @@ func TestFoundryOntologyLifecycle(t *testing.T) {
 		}
 	})
 
+	// Whether a question may pick subgraphs is the deployment's flag, said by
+	// the one ontology and the list alike, with or without a current version.
+	t.Run("says whether questions may pick subgraphs", func(t *testing.T) {
+		s, _, _ := foundryService(t)
+		for _, flag := range []bool{false, true} {
+			s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = flag
+			got, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if err != nil || got.GetOntology().GetSubgraphScopes() != flag {
+				t.Fatalf("flag %t: get says %t, %v", flag, got.GetOntology().GetSubgraphScopes(), err)
+			}
+			list, err := s.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
+			if err != nil || len(list.GetOntologies()) != 1 || list.GetOntologies()[0].GetSubgraphScopes() != flag {
+				t.Fatalf("flag %t: the list says %+v, %v", flag, list, err)
+			}
+		}
+	})
+
 	// Deleting cancels the live job and deletes the ontology's loads from
 	// the database, which keeps everything else; until they are gone, no
 	// other ontology may be bound to it.

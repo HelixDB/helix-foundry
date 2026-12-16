@@ -201,6 +201,7 @@ func (s *Service) granteeFoundryOntology(ctx context.Context, o *foundrymodel.Fo
 	}
 	out := &foundryv1.FoundryOntology{
 		Id: o.ID, Name: o.Name, CreatedAt: timestamppb.New(o.CreatedAt), PartialAccess: granted.Partial,
+		SubgraphScopes: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs,
 		CurrentLoad: &foundryv1.FoundryOntologyCurrentLoad{Id: load.ID, Version: load.VersionLabel(), VersionId: load.VersionID},
 	}
 	if load.FinishedAt != nil {
@@ -293,7 +294,7 @@ func (s *Service) foundryOntologyResponse(ctx context.Context, o *foundrymodel.F
 func (s *Service) foundryOntologyToProto(ctx context.Context, o *foundrymodel.FoundryOntology) (*foundryv1.FoundryOntology, error) {
 	out := &foundryv1.FoundryOntology{
 		Id: o.ID, Name: o.Name, ProjectId: o.ProjectID, TenantId: o.TenantID, CurrentVersionId: o.CurrentVersionID,
-		CreatedAt: timestamppb.New(o.CreatedAt), AutoRefresh: o.AutoRefresh,
+		CreatedAt: timestamppb.New(o.CreatedAt), AutoRefresh: o.AutoRefresh, SubgraphScopes: s.deps.Cfg.Foundry.Ontology.SplitSubgraphs,
 	}
 	if o.RefreshDueAt != nil {
 		out.RefreshDueAt = timestamppb.New(*o.RefreshDueAt)
