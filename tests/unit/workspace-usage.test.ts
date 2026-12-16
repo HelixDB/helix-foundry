@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpMethod } from "@/shared/route-template";
 import { compileTemplate, matchTemplate } from "@/shared/route-template";
 import type * as wfe from "@/shared/wfe";
-import { limitGroups } from "@/web/areas/workspace/limits";
+import {
+  UPLOAD_COUNTS_MS,
+  heldCounts,
+  limitsView,
+} from "@/web/areas/workspace/limits";
 import {
   USAGE_WARNING,
   capBars,
@@ -439,7 +443,7 @@ describe("daysNote", () => {
   });
 });
 
-describe("limitGroups", () => {
+describe("limitsView", () => {
   const limits: wfe.FoundryLimits = {
     loadMaxUsdMicros: "20000000",
     questionMaxUsdMicros: "500000",
@@ -463,28 +467,177 @@ describe("limitGroups", () => {
     questionsRunning: 2,
     granteeQuestionsPerHour: 10,
   };
-  const outline = (groups: ReturnType<typeof limitGroups>) =>
-    groups.map((g) => [g.label, g.rows.map((r) => [r.label, r.value])]);
+  const outline = (sections: ReturnType<typeof limitsView>["sections"]) =>
+    sections.map((s) => [s.label, s.rows.map((r) => [r.label, r.limit])]);
+  const row = (v: ReturnType<typeof limitsView>, key: string) =>
+    v.sections.flatMap((s) => s.rows).find((r) => r.key === key);
+  const month: wfe.FoundryUsage = {
+    resetsAt: "2027-01-01T00:00:00Z",
+    tasks: [
+      entry("FOUNDRY_USAGE_TASK_LOADS", 12_400_000, 50_000_000),
+      entry("FOUNDRY_USAGE_TASK_API_SOURCES", 0, 20_000_000),
+      entry("FOUNDRY_USAGE_TASK_QUESTIONS", 12_000_000, 15_000_000, 1_000_000),
+      entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 0),
+    ],
+  };
 
-  it("groups the monthly caps and every fixed limit, in order", () => {
+  it("rows each monthly cap with its spend, API sources' as part of Loads', with when they reset", () => {
+    const v = limitsView(month, limits, {});
+    expect(v.resets).toBe("January 1");
     expect(
-      outline(
-        limitGroups(limits, {
-          tasks: [
-            entry("FOUNDRY_USAGE_TASK_LOADS", 0, 50_000_000),
-            entry("FOUNDRY_USAGE_TASK_API_SOURCES", 0, 20_000_000),
-            entry("FOUNDRY_USAGE_TASK_QUESTIONS", 0, 15_000_000),
-            entry("FOUNDRY_USAGE_TASK_REVIEW_ADVICE", 0),
-          ],
-        }),
-      ),
+      v.month.map((r) => [r.key, r.use?.used, r.limit, r.use?.level, r.hint]),
     ).toEqual([
       [
-        "Spending",
+        "FOUNDRY_USAGE_TASK_LOADS",
+        "$12.40",
+        "$50.00",
+        "room",
+        "Reading documents into your ontologies",
+      ],
+      [
+        "FOUNDRY_USAGE_TASK_API_SOURCES",
+        "$0",
+        "$20.00",
+        "room",
+        "Part of Loads’ cap",
+      ],
+      [
+        "FOUNDRY_USAGE_TASK_QUESTIONS",
+        "$12.00",
+        "$15.00",
+        "warn",
+        "Answering questions about the data",
+      ],
+    ]);
+    // What running questions hold sits after the spend, paler.
+    const q = v.month[2]!.use!;
+    expect(q.fill).toBeCloseTo(0.8);
+    expect(q.held).toBeCloseTo(1 / 15);
+    expect(q.note).toBe("$1.00 held for questions running");
+    expect(q.said).toBe(
+      "$12.00 of $15.00, $1.00 held for questions running, 87% used",
+    );
+    // A cap nothing holds anything of says nothing of it.
+    expect(v.month[0]!.use!.note).toBeUndefined();
+    expect(v.month[0]!.use!.said).toBe("$12.40 of $50.00, 25% used");
+  });
+
+  it("says a spent cap is reached, and never fills past it", () => {
+    const v = limitsView(
+      {
+        tasks: [
+          entry(
+            "FOUNDRY_USAGE_TASK_QUESTIONS",
+            15_000_000,
+            15_000_000,
+            500_000,
+          ),
+        ],
+      },
+      limits,
+      {},
+    );
+    expect(v.month[0]!.use).toMatchObject({
+      fill: 1,
+      held: 0,
+      level: "full",
+      said: "$15.00 of $15.00, $0.50 held for questions running, Cap reached",
+    });
+  });
+
+  it("holds every cap's place with a dash until the month is read", () => {
+    const v = limitsView(undefined, limits, {});
+    expect(v.resets).toBe("");
+    expect(v.month.map((r) => r.label)).toEqual([
+      "Loads",
+      "API sources",
+      "Questions",
+      "Run assessments",
+      "Review suggestions",
+    ]);
+    expect(
+      new Set(
+        v.month.map((r) => [r.use?.used, r.limit, r.use?.fill].join("|")),
+      ),
+    ).toEqual(new Set(["—|—|0"]));
+    expect(v.month[1]!.hint).toBe("Part of Loads’ cap");
+    expect(v.month[0]!.use!.said).toBe("Not read yet");
+  });
+
+  it("puts what the workspace holds against its limits in their sections, and says the fullest on each", () => {
+    const v = limitsView(month, limits, {
+      uploadedDocuments: 37,
+      documentSets: 17,
+      apiSources: 20,
+    });
+    expect(
+      ["uploadedDocuments", "documentSets", "apiSources"].map((k) => {
+        const r = row(v, k)!;
+        return [r.limit, r.use?.used, r.use?.level, r.use?.said];
+      }),
+    ).toEqual([
+      ["200", "37", "room", "37 of 200, 19% used"],
+      ["20", "17", "warn", "17 of 20, 85% used"],
+      ["20", "20", "full", "20 of 20, Limit reached"],
+    ]);
+    expect(v.sections.map((s) => [s.label, s.level])).toEqual([
+      ["Each load and question", "room"],
+      ["Documents", "warn"],
+      ["Synced data", "full"],
+      ["Ontologies", "room"],
+      ["Analyst", "room"],
+    ]);
+    // Full outranks warn in one section.
+    expect(
+      limitsView(month, limits, { uploadedDocuments: 170, documentSets: 20 })
+        .sections[1]!.level,
+    ).toBe("full");
+    // A workspace past a limit (legacy sets) fills the bar, no further.
+    expect(
+      row(limitsView(month, limits, { documentSets: 24 }), "documentSets")!.use,
+    ).toMatchObject({ used: "24", fill: 1, level: "full" });
+  });
+
+  it("shows a count not read yet as a dash, one that couldn't be read in words, and no use until the limits are read", () => {
+    expect(
+      row(limitsView(month, limits, {}), "uploadedDocuments"),
+    ).toMatchObject({
+      limit: "200",
+      use: { used: "—", fill: 0, said: "Up to 200; counting" },
+    });
+    expect(
+      row(limitsView(month, limits, { apiSources: null }), "apiSources")!.use,
+    ).toEqual({
+      used: "Couldn’t count",
+      fill: 0,
+      held: 0,
+      level: "room",
+      said: "Up to 20; how many there are couldn’t be read",
+    });
+    const none = row(
+      limitsView(month, undefined, { uploadedDocuments: 3 }),
+      "uploadedDocuments",
+    )!;
+    expect(none.limit).toBe("—");
+    expect(none.use).toBeUndefined();
+    // A limit of zero has no room: anything counted fills it.
+    expect(
+      row(
+        limitsView(month, { apiSources: 0 }, { apiSources: 1 }),
+        "apiSources",
+      ),
+    ).toMatchObject({ limit: "0", use: { fill: 1, level: "full" } });
+    expect(
+      row(limitsView(month, {}, { apiSources: 0 }), "apiSources")!.use,
+    ).toMatchObject({ fill: 1, level: "full", said: "0 of 0, Limit reached" });
+  });
+
+  it("sections every fixed limit, in order, each by its key", () => {
+    const v = limitsView(month, limits, {});
+    expect(outline(v.sections)).toEqual([
+      [
+        "Each load and question",
         [
-          ["Loads each month", "$50.00"],
-          ["API sources each month", "$20.00"],
-          ["Questions each month", "$15.00"],
           ["One load", "$20.00"],
           ["One question", "$0.50"],
           ["A restricted member’s questions each month", "$10.00"],
@@ -498,17 +651,18 @@ describe("limitGroups", () => {
           ["A text document", "1 MB"],
           ["A table file", "3 MB"],
           ["A PDF", "3 MB"],
+          ["Pages read of a PDF", "150"],
           ["Documents a connection keeps per set", "1,000"],
         ],
       ],
       [
-        "Data",
+        "Synced data",
         [
+          ["API sources", "20"],
+          ["Send tokens per API source", "10"],
           ["Rows in a synced table", "2,000,000"],
           ["A synced table", "2 GB"],
           ["Syncs running at once", "3"],
-          ["API sources", "20"],
-          ["Send tokens per API source", "10"],
         ],
       ],
       [
@@ -528,62 +682,106 @@ describe("limitGroups", () => {
         ],
       ],
     ]);
-  });
-
-  it("says API sources' cap is part of Loads', and a PDF's pages", () => {
-    const groups = limitGroups(limits, {
-      tasks: [entry("FOUNDRY_USAGE_TASK_API_SOURCES", 0, 20_000_000)],
-    });
-    expect(groups[0]!.rows[0]!.hint).toBe("Part of Loads’ cap");
-    expect(groups[1]!.rows.find((r) => r.label === "A PDF")?.hint).toBe(
-      "At most 150 pages: a longer one isn’t read",
-    );
+    // Every FoundryLimits field shows once, by its key.
+    const keys = v.sections.flatMap((s) => s.rows.map((r) => r.key));
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(new Set(keys)).toEqual(new Set(Object.keys(limits)));
+    // Only what the workspace holds has a use.
+    expect(
+      v.sections.flatMap((s) => s.rows.filter((r) => r.use).map((r) => r.key)),
+    ).toEqual(["uploadedDocuments", "documentSets", "apiSources"]);
   });
 
   it("reads a draft's tables at zero as no limit, and fields the WFE left out as zero", () => {
-    const groups = limitGroups({}, {});
-    expect(
-      groups
-        .find((g) => g.label === "Ontologies")
-        ?.rows.find((r) => r.label === "Tables a draft reads")?.value,
-    ).toBe("No limit");
-    expect(groups[0]!.rows.map((r) => r.value)).toEqual(["$0", "$0", "$0"]);
-    expect(groups[1]!.rows.map((r) => r.value)).toEqual([
+    const v = limitsView({}, {}, {});
+    expect(row(v, "generationTables")!.limit).toBe("No limit");
+    expect(v.sections[0]!.rows.map((r) => r.limit)).toEqual(["$0", "$0", "$0"]);
+    expect(v.sections[1]!.rows.map((r) => r.limit)).toEqual([
       "0",
       "0",
       "0 B",
       "0 B",
       "0 B",
+      "0",
       "0",
     ]);
+    expect(v.month).toEqual([]);
   });
 
-  it("shows a dash for every value until they are read, each cap included", () => {
-    const groups = limitGroups(undefined, undefined);
-    expect(groups.map((g) => g.label)).toEqual([
-      "Spending",
-      "Documents",
-      "Data",
-      "Ontologies",
-      "Analyst",
-    ]);
-    expect(groups[0]!.rows.map((r) => r.label).slice(0, 5)).toEqual([
-      "Loads each month",
-      "API sources each month",
-      "Questions each month",
-      "Run assessments each month",
-      "Review suggestions each month",
-    ]);
-    expect(new Set(groups.flatMap((g) => g.rows.map((r) => r.value)))).toEqual(
-      new Set(["—"]),
-    );
-    // The limits without the month: the caps wait, the rest show.
-    const noMonth = limitGroups(limits, undefined);
-    expect(noMonth[0]!.rows[0]).toEqual({
-      label: "Loads each month",
-      value: "—",
+  it("shows a dash for every fixed limit until they are read", () => {
+    const v = limitsView(month, undefined, {});
+    expect(
+      new Set(v.sections.flatMap((s) => s.rows.map((r) => r.limit))),
+    ).toEqual(new Set(["—"]));
+    expect(v.sections.every((s) => s.level === "room")).toBe(true);
+  });
+});
+
+describe("heldCounts", () => {
+  const now = new Date("2026-12-16T12:00:00Z");
+
+  it("counts uploads as the backend's cap does, the sets people made, and the API sources", () => {
+    expect(
+      heldCounts(
+        [
+          { id: "d1", status: "uploaded" },
+          { id: "d2", status: "uploaded", setId: "s1" },
+          // Waiting for its bytes: it holds a place for 15 minutes.
+          {
+            id: "d3",
+            status: "pending_upload",
+            createdAt: "2026-12-16T11:46:00Z",
+          },
+          // Abandoned: no longer counts.
+          {
+            id: "d4",
+            status: "pending_upload",
+            createdAt: "2026-12-16T11:44:00Z",
+          },
+          { id: "d5", status: "pending_upload" },
+          { id: "d6", status: "deleted" },
+        ],
+        [
+          { id: "s1", documents: 3 },
+          { id: "s2" },
+          { id: "s3", documents: 9, connector: { connectorId: "c1" } },
+          { id: "s4", documents: 4, connector: null },
+        ],
+        [
+          { id: "c1", kind: "granola" },
+          { id: "c2", kind: "events" },
+          { id: "c3", kind: "events" },
+        ],
+        now,
+      ),
+    ).toEqual({ uploadedDocuments: 3, documentSets: 3, apiSources: 2 });
+  });
+
+  it("keeps each list's count unset until it is read, and null when it couldn't be", () => {
+    expect(heldCounts(undefined, undefined, undefined, now)).toEqual({
+      uploadedDocuments: undefined,
+      documentSets: undefined,
+      apiSources: undefined,
     });
-    expect(noMonth[4]!.rows[0]!.value).toBe("30");
+    expect(heldCounts([], null, [], now)).toEqual({
+      uploadedDocuments: 0,
+      documentSets: null,
+      apiSources: 0,
+    });
+    // An upload's place lasts UPLOAD_COUNTS_MS, to the millisecond.
+    const at = (ms: number) => [
+      {
+        id: "d",
+        status: "pending_upload" as const,
+        createdAt: new Date(now.getTime() - ms).toISOString(),
+      },
+    ];
+    expect(
+      heldCounts(at(UPLOAD_COUNTS_MS), [], [], now).uploadedDocuments,
+    ).toBe(1);
+    expect(
+      heldCounts(at(UPLOAD_COUNTS_MS + 1), [], [], now).uploadedDocuments,
+    ).toBe(0);
   });
 });
 

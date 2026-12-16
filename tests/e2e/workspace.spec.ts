@@ -274,28 +274,61 @@ test("opens Settings from the account menu, its pages from the Settings panel", 
     "page",
   );
   const limits = page.locator(".wk-settings");
-  await expect(limits.locator(".hf-panel-head h3")).toHaveText([
-    "Spending",
+  await expect(
+    limits.locator(".hf-panel-head h3, .wk-limit-section h3"),
+  ).toHaveText([
+    "This month",
+    "Each load and question",
     "Documents",
-    "Data",
+    "Synced data",
     "Ontologies",
     "Analyst",
   ]);
-  for (const [label, value] of [
-    ["Loads each month", "$100.00"],
-    ["One load", "$20.00"],
-    ["Uploaded documents", "200"],
-    ["Document sets", "20"],
-    ["A text document", "1 MB"],
-    ["Questions asked an hour", "30"],
+  // This month is open, a row a cap with its spend said in words.
+  await expect(
+    limits
+      .getByRole("table", { name: "This month" })
+      .getByRole("meter", { name: "Loads" }),
+  ).toHaveAttribute("aria-valuetext", /^<?\$[\d.]+ of \$100\.00, \d+% used$/);
+  // Every other section is closed until opened.
+  const section = (name: string) =>
+    limits.locator(".wk-limit-section", {
+      has: page.getByRole("heading", { name }),
+    });
+  for (const name of ["Documents", "Synced data", "Analyst"])
+    await expect(section(name)).not.toHaveAttribute("open");
+  await expect(
+    limits.getByRole("table", { name: "Documents" }),
+  ).not.toBeVisible();
+  await section("Documents").locator("summary").click();
+  await section("Synced data").locator("summary").click();
+  await expect(section("Documents")).toHaveAttribute("open");
+  // What Acme holds (its General set, empty, and no API source).
+  for (const [table, name, said] of [
+    ["Documents", "Uploaded documents", "0 of 200, 0% used"],
+    ["Documents", "Document sets", "1 of 20, 5% used"],
+    ["Synced data", "API sources", "0 of 20, 0% used"],
+  ])
+    await expect(
+      limits.getByRole("table", { name: table }).getByRole("meter", { name }),
+    ).toHaveAttribute("aria-valuetext", said);
+  for (const [table, label, value] of [
+    ["Documents", "A text document", "1 MB"],
+    ["Synced data", "Send tokens per API source", "10"],
   ])
     await expect(
       limits
-        .locator(".hf-kv-row")
-        .filter({ hasText: label })
-        .first()
-        .locator("dd"),
+        .getByRole("table", { name: table })
+        .getByRole("row", { name: new RegExp(`^${label}`) }),
     ).toContainText(value);
+  await section("Analyst").locator("summary").click();
+  await expect(
+    limits
+      .getByRole("table", { name: "Analyst" })
+      .getByRole("row", { name: /^Questions asked an hour/ }),
+  ).toContainText("30");
+  await limits.getByRole("link", { name: "Spend by day" }).click();
+  await expect(page).toHaveURL(/\/settings\/usage$/);
 
   // Observability: the workspace at a glance.
   await panel.getByRole("link", { name: "Observability" }).click();

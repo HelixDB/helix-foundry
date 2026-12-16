@@ -1,0 +1,229 @@
+/* Settings › Limits (limits-page.tsx): tables of three columns, the same
+   widths in every one so they line up down the page: a limit's name (its
+   line more under it), what is used of it (a bar and the amount) and the
+   limit, right-aligned. This month's is a panel; the other sections are
+   disclosures in one panel, closed until opened. A bar is --hf-chart-1,
+   warning from 80% and danger once full, as Usage's caps are, and its
+   value text says so in words. */
+.wk-limit-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.wk-limit-col-use {
+  width: 19rem;
+}
+.wk-limit-col-limit {
+  width: 8rem;
+}
+.wk-limit-table th,
+.wk-limit-table td {
+  max-width: none;
+  padding: 11px var(--hf-space-2);
+  overflow: visible;
+  border: 0;
+  border-top: 1px solid var(--hf-border);
+  text-align: left;
+  white-space: normal;
+  vertical-align: middle;
+}
+.wk-limit-table tbody tr:first-child > * {
+  border-top: 0;
+}
+.wk-limit-table thead th {
+  padding-block: 8px;
+  border-top: 0;
+  border-bottom: 1px solid var(--hf-border);
+  background: var(--hf-surface);
+  color: var(--hf-muted);
+  font-family: var(--hf-font-mono);
+  font-size: var(--hf-text-xs);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.wk-limit-table thead th:last-child,
+.wk-limit-table .wk-limit-value {
+  text-align: right;
+}
+.wk-limit-table tbody th {
+  background: none;
+  font-weight: 400;
+}
+.wk-limit-label {
+  display: block;
+  color: var(--hf-text);
+  font-size: var(--hf-text-sm);
+}
+.wk-limit-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  line-height: 1.4;
+}
+.wk-limit-value {
+  color: var(--hf-text);
+  font-size: var(--hf-text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* A value not read yet: its dash. */
+.wk-limit-value.is-empty,
+.wk-limit-used.is-empty {
+  color: var(--hf-muted);
+  font-weight: 400;
+}
+
+/* What is used: the bar, then the amount at its end. */
+.wk-limit-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.5rem;
+  align-items: center;
+  gap: 14px;
+}
+.wk-limit-used {
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  text-align: right;
+  white-space: nowrap;
+}
+.wk-limit-used.is-warn {
+  color: var(--hf-warning-text);
+}
+.wk-limit-used.is-full {
+  color: var(--hf-danger-text);
+  font-weight: 600;
+}
+.wk-limit-bar {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-sunken);
+}
+.wk-limit-fill {
+  flex: none;
+  height: 100%;
+  background: var(--hf-chart-1);
+  transition: width var(--hf-duration) var(--hf-ease);
+}
+.wk-limit-fill.is-warn {
+  background: var(--hf-warning);
+}
+.wk-limit-fill.is-full {
+  background: var(--hf-danger);
+}
+/* What running questions hold: the bar's colour, paler. */
+.wk-limit-fill.is-held {
+  opacity: 0.4;
+}
+
+/* The other sections: one panel, a disclosure each, its head the
+   section's name, how many limits it holds and, when one is near or at
+   its end, a tag saying so. */
+.wk-limit-section + .wk-limit-section {
+  border-top: 1px solid var(--hf-border);
+}
+.wk-limit-section > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px var(--hf-space-2);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.wk-limit-section > summary::-webkit-details-marker {
+  display: none;
+}
+.wk-limit-section > summary:hover {
+  background: var(--hf-hover);
+}
+.wk-limit-section > summary:focus-visible {
+  outline-offset: -2px;
+}
+.wk-limit-section:first-child > summary {
+  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
+}
+.wk-limit-section:last-child:not([open]) > summary {
+  border-radius: 0 0 var(--hf-radius-lg) var(--hf-radius-lg);
+}
+.wk-limit-section:only-child:not([open]) > summary {
+  border-radius: var(--hf-radius-lg);
+}
+.wk-limit-section h3 {
+  margin: 0;
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+  font-weight: 600;
+}
+.wk-limit-count {
+  margin-right: auto;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+}
+.wk-limit-chevron {
+  flex: none;
+  color: var(--hf-muted);
+  transition: transform var(--hf-duration) var(--hf-ease);
+}
+.wk-limit-section[open] > summary .wk-limit-chevron {
+  transform: rotate(90deg);
+}
+.wk-limit-section[open] > summary {
+  border-bottom: 1px solid var(--hf-border);
+}
+
+/* A phone: the name across the row, then the bar and the limit under it. */
+@media (max-width: 640px) {
+  .wk-limit-table,
+  .wk-limit-table tbody {
+    display: block;
+  }
+  .wk-limit-table colgroup {
+    display: none;
+  }
+  .wk-limit-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    padding: 11px var(--hf-space-2);
+    border-top: 1px solid var(--hf-border);
+  }
+  .wk-limit-table tbody tr:first-child {
+    border-top: 0;
+  }
+  .wk-limit-table tbody tr > * {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border-top: 0;
+  }
+  .wk-limit-table tbody th {
+    grid-column: 1;
+  }
+  .wk-limit-value {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .wk-limit-use {
+    grid-column: 1 / -1;
+  }
+  .wk-limit-use:not(:empty) {
+    padding-top: 8px;
+  }
+  .wk-limit-meter {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .wk-limit-table thead:not(.hf-sr-only) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wk-limit-fill,
+  .wk-limit-chevron {
+    transition: none;
+  }
+}
