@@ -272,6 +272,14 @@ func TestGraphTimeoutFromEnvironment(t *testing.T) {
 		"foundry.graph.retry_backoff (FOUNDRY_GRAPH_RETRY_BACKOFF) is 5m0s, under twice helix_timeout_secs (FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS) (180s): raise the backoff to at least 6m0s") {
 		t.Fatalf("load = %v", err)
 	}
+	// Raising the timeout alone names both values to raise at once.
+	t.Setenv("HELIX_FOUNDRY__GRAPH__LEASE", "")
+	t.Setenv("HELIX_FOUNDRY__GRAPH__RETRY_BACKOFF", "")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(),
+		"foundry.graph.lease (FOUNDRY_GRAPH_LEASE) is 2m0s and foundry.graph.retry_backoff (FOUNDRY_GRAPH_RETRY_BACKOFF) is 2m0s, "+
+			"under twice helix_timeout_secs (FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS) (180s): raise the lease and the backoff to at least 6m0s") {
+		t.Fatalf("load = %v", err)
+	}
 }
 
 // An install keeps its audit log for ever unless its .env says otherwise,

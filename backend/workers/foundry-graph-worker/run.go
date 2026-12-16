@@ -991,22 +991,37 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 
 // sweepFailed opens the agent's error for the constraint sweep that follows
 // a load's writes (the engine's IngestError::Sweep, "sweeping the created
-// entities: …"), whose outcome_unknown names no mapping: no chunk's write
-// was in doubt, and the store didn't answer the sweep's reads in time.
+// entities: …"), whose outcome_unknown names no mapping: the rows were
+// written, and the sweep, which reads the load and records its rule breaks,
+// didn't finish.
 const sweepFailed = "sweeping the created entities: "
 
-// inDoubt words an Ingest that ended outcome_unknown. A sweep's timeout comes
-// after the rows were written, so it says so with what the store said (the
-// job keeps a failure's message alone), and, on a standalone install, which
-// setting gives each Helix request longer; anything else is a write that may
-// not have landed, the retry waiting for it to settle either way.
+// storeTimedOut opens the engine's words for a store that didn't answer in
+// time (StoreError::Timeout, "the store did not answer within 60s"); any
+// other unanswered request (a connection refused or reset, an answer cut
+// short, an error answer) reaches the worker with the store's own text.
+const storeTimedOut = "the store did not answer within "
+
+// inDoubt words an Ingest that ended outcome_unknown. A sweep's failure comes
+// after the rows were written, so it says so: a timeout with the engine's
+// words for it (they name only the time) and, on a standalone install, which
+// setting gives each Helix request longer; any other failure with no store
+// text, which may name the gateway, and no hint, as a longer timeout doesn't
+// help it. Anything else is a write that may not have landed. The retry
+// waits for the database to settle either way, and the agent's whole error
+// stays in the failure's Err for the logs.
 func inDoubt(result ontologyagent.IngestResult, local bool) error {
-	if why, ok := strings.CutPrefix(result.Error, sweepFailed); ok && result.Mapping == "" {
+	why, sweep := strings.CutPrefix(result.Error, sweepFailed)
+	switch {
+	case sweep && result.Mapping == "" && strings.HasPrefix(why, storeTimedOut):
 		message := clip("the rows were written, but the constraint sweep after the write timed out (" + why + "); Helix will retry")
 		if local {
 			message += " (raising FOUNDRY_GRAPH_HELIX_TIMEOUT_SECS, with FOUNDRY_GRAPH_LEASE and FOUNDRY_GRAPH_RETRY_BACKOFF at least twice it, gives it longer)"
 		}
 		return retry(message, errors.New(result.Error))
+	case sweep && result.Mapping == "":
+		return retry("the rows were written, but the constraint sweep after the write could not reach the database; Helix will retry",
+			errors.New(result.Error))
 	}
 	return retry("a write may not have landed; Helix will retry once the database settles",
 		fmt.Errorf("mapping %s pass %s chunk %d: %s", result.Mapping, result.Pass, result.Chunk, result.Error))
