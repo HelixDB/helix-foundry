@@ -197,12 +197,12 @@ func TestNotionConnector(t *testing.T) {
 	t.Run("takes a choice of tables and database rows only", func(t *testing.T) {
 		kind := notionKindAt(t, "http://unused")
 		for raw, want := range map[string]string{
-			`{"tables":[" pages","accounts","pages",""]}`:                       `{"tables":["pages","accounts"]}`,
-			`{"pages":"database_rows"}`:                                         `{"pages":"database_rows"}`,
-			`{"tables":["users","pages","accounts"],"pages":"database_rows"}`:   `{"tables":["users","pages","accounts"],"pages":"database_rows"}`,
-			`{"tables":[],"pages":""}`:                                          `{}`,
-			`{"tables":["accounts"]}`:                                           `{"tables":["accounts"]}`,
-			`{"tables":["pages","data_source"],"pages":"database_rows"}`:        `{"tables":["pages","data_source"],"pages":"database_rows"}`,
+			`{"tables":[" pages","accounts","pages",""]}`:                     `{"tables":["pages","accounts"]}`,
+			`{"pages":"database_rows"}`:                                       `{"pages":"database_rows"}`,
+			`{"tables":["users","pages","accounts"],"pages":"database_rows"}`: `{"tables":["users","pages","accounts"],"pages":"database_rows"}`,
+			`{"tables":[],"pages":""}`:                                        `{}`,
+			`{"tables":["accounts"]}`:                                         `{"tables":["accounts"]}`,
+			`{"tables":["pages","data_source"],"pages":"database_rows"}`:      `{"tables":["pages","data_source"],"pages":"database_rows"}`,
 		} {
 			settings, err := kind.Prepare(Source{Secret: notionTestSecret, Settings: json.RawMessage(raw)})
 			if err != nil || string(settings) != want {
