@@ -65,7 +65,7 @@ import { handleWorkos } from "./workos";
 // githubInstalled, directoryTeams, directoryEntitled, directoryIssues,
 // directorySyncMs, remindersPerHour, remindersPerClientPerHour, assessEnabled,
 // assessMs, assessOutcome, automationClockMs, automationStepMs,
-// automationRunsPerDay, automationsDisabled, automationAnswer,
+// automationRunsPerDay, automationsDisabled, localMail, automationAnswer,
 // automationCount, automationSuggestionsMs, automationSuggestionsOutcome,
 // automationSuggestionsAi, slackAvailable, slackInstallAllowed,
 // slackTeamTaken, slackEmailMismatch, slackFeedOff, slackScopesOld,

@@ -31,7 +31,6 @@ import type {
   FoundryAutomation,
   FoundryAutomationRun,
 } from "../../../shared/wfe";
-import { SELF_HOSTED } from "../../../shared/deployment";
 import { ApiError, sentence as asSentence } from "../../api";
 import {
   Button,
@@ -79,6 +78,7 @@ import {
   saveLayout,
   updateAutomation,
   useNames,
+  useSendsEmail,
 } from "./queries";
 import {
   ApproveDialog,
@@ -343,10 +343,8 @@ function Editor({
     navigate = useNavigate(),
     qc = useQueryClient(),
     lists = useNames(ws);
-  // Whether notify steps email: the list's, else (unread, or a false the
-  // JSON left out) the build's.
-  const email =
-    useQuery(automationQueries.list(ws)).data?.email ?? !SELF_HOSTED;
+  // Whether notify steps email (useSendsEmail).
+  const email = useSendsEmail(ws);
   const phone = useMedia("(max-width: 760px)");
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") as Tab | null;
