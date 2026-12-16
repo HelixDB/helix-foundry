@@ -22,7 +22,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
   it("is 4.46.0, the engine that takes declared unique keys, says a provider's refusals, caps a question's reads, writes in a workspace's answer style and groups by hour of day, day of week and time zone", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.46.0 sha256:c82c0efa65183a8a");
+    expect(AGENT_CONTRACT_VERSION).toBe("4.46.0 sha256:c2c37fa64f3976dd");
   });
 
   it("takes an answer style, every field optional, and refuses one out of its bounds", () => {

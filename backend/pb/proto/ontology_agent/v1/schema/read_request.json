@@ -160,7 +160,7 @@
       "unevaluatedProperties": false
     },
     "Bucket": {
-      "description": "A calendar period, or the hour of day (`00:00` to `23:00`) or day of week (`Mon` to `Sun`)\nwhatever the date: those come in that order, every one kept (a `limit` of at least 24 or 7).",
+      "description": "A calendar period, an hour of day or a day of week.",
       "type": "string",
       "enum": [
         "day",
@@ -636,7 +636,6 @@
           "type": "string"
         },
         "time_zone": {
-          "description": "The IANA time zone a `bucket` reads a datetime in, as `group_count`'s.",
           "type": [
             "string",
             "null"
@@ -681,7 +680,6 @@
           "type": "string"
         },
         "time_zone": {
-          "description": "The IANA time zone a `bucket` reads a datetime in (`Europe/Berlin`); UTC if absent.\nA date is its own day in any zone. A fall-back hour counts in one group, a skipped\nhour has none; `where` and `today` stay UTC.",
           "type": [
             "string",
             "null"
