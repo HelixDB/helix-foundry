@@ -1264,7 +1264,9 @@ export const isEnding = (tool: string) =>
 
 /**
  * A step's heading: what its tool does (a search without a type searched
- * every type), or, for the call that ended the question, how it ended. An
+ * every type, or, asked to read only some subgraphs, the subgraphs it read,
+ * as the engine searches only their types), or, for the call that ended the
+ * question, how it ended. An
  * `open_subgraphs` step names what it opened: the engine's own open at the
  * start (its call id is `open_subgraphs`) started there, and a model's open
  * widened when the question's `record` says one of its subgraphs was opened
@@ -1274,6 +1276,7 @@ export const isEnding = (tool: string) =>
  * stepHeading({ callId: "a", tool: "answer", input: {}, result: { kind: "ended", summary: "answer: ended the question" } }); // "Answered"
  * stepHeading({ callId: "b", tool: "answer", input: {} }); // "Answer"
  * stepHeading({ callId: "c", tool: "find_entities", input: { by: "text", value: "Acme" } }); // "Searched every type"
+ * stepHeading({ callId: "c", tool: "find_entities", input: { by: "text", value: "Acme" } }, { mode: "only", opened: [{ subgraph: "core", by: "base" }, { subgraph: "billing", by: "pinned" }], unopened: ["usage"] }); // "Searched billing and core"
  * stepHeading({ callId: "open_subgraphs", tool: "open_subgraphs", input: { subgraphs: ["billing"], reason: "start" } }); // "Started in billing"
  * stepHeading({ callId: "d", tool: "open_subgraphs", input: { subgraphs: ["usage"], reason: "Usage per account." } }); // "Opened usage"
  */
@@ -1282,7 +1285,9 @@ export function stepHeading(step: AskStep, record?: AskScopeRecord): string {
     step.tool === "find_entities" &&
     !str(isRecord(step.input) ? step.input.type : undefined)
   )
-    return "Searched every type";
+    return record?.mode === "only"
+      ? `Searched ${andList(readNames(record))}`
+      : "Searched every type";
   if (step.tool === "open_subgraphs") {
     const i = isRecord(step.input) ? step.input : {};
     const names = (Array.isArray(i.subgraphs) ? i.subgraphs : []).filter(

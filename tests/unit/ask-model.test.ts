@@ -841,6 +841,54 @@ describe("step inputs and entity names", () => {
     ).toBe("Matching “Acme”");
   });
 
+  it("reads a search without a type asked of some subgraphs as a search of those", () => {
+    const search = step("find_entities", { by: "text", value: "Paris" });
+    const only: AskScopeRecord = {
+      mode: "only",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "usage", by: "pinned" },
+      ],
+      unopened: ["billing"],
+    };
+    // The engine searched only the types of what the pick read: the pick,
+    // then the base, as its Tags and "Not found in" name them.
+    expect(stepHeading(search, only)).toBe("Searched usage and core");
+    expect(
+      stepHeading(search, {
+        mode: "only",
+        opened: [{ subgraph: "billing", by: "pinned" }],
+        unopened: [],
+      }),
+    ).toBe("Searched billing");
+    // Routed, asked of every subgraph, or with no record (a version
+    // without subgraphs), it searched every type.
+    for (const record of [
+      undefined,
+      {
+        mode: "route",
+        opened: [{ subgraph: "core", by: "base" }],
+        unopened: ["billing", "usage"],
+        ignored: [],
+      },
+      {
+        mode: "all",
+        opened: [
+          { subgraph: "core", by: "base" },
+          { subgraph: "billing", by: "all" },
+        ],
+      },
+    ] satisfies (AskScopeRecord | undefined)[])
+      expect(stepHeading(search, record)).toBe("Searched every type");
+    // A typed search keeps its heading under a pick.
+    expect(
+      stepHeading(
+        step("find_entities", { type: "Account", by: "text", value: "x" }),
+        only,
+      ),
+    ).toBe("Found entities");
+  });
+
   it("names an entity as a lookup of every type by name wrote it, its type's first", () => {
     const by = (type: string | undefined, value: string): AskStep => ({
       callId: "f",
