@@ -4,10 +4,10 @@
 # foundry-image.yml builds and starts the image itself.
 name: Backend
 on:
-  # Pushes only to the integration and release branches: a pull request's
+  # Pushes only to dev and main: a pull request's
   # commits run once, on pull_request. Any other branch can be run by hand.
   push:
-    branches: [dev, main, "local-[0-9]*"]
+    branches: [dev, main]
     paths:
       - backend/**
       - .github/workflows/backend.yml

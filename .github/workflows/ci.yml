@@ -1,10 +1,10 @@
 name: CI
 on:
-  # Pull requests run on pull_request; pushes only to the integration and
-  # release branches (local-<version>), so a pull request's commits don't run
-  # twice. Any other branch can be run by hand.
+  # Pull requests run on pull_request; pushes only to dev and main, so a pull
+  # request's commits don't run twice. Release tags point at commits main has
+  # already run. Any other branch can be run by hand.
   push:
-    branches: [dev, main, "local-[0-9]*"]
+    branches: [dev, main]
   pull_request:
   workflow_dispatch:
 permissions:
