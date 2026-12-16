@@ -966,6 +966,28 @@ func TestAnswer(t *testing.T) {
 		}
 	})
 
+	// A question of a split version records where it read (contract
+	// 4.48.0); the result is stored as sent, its scope with it, and one whose
+	// scope the backend can't read is answered all the same.
+	t.Run("keeps a result's scope, and its answer when the scope can't be read", func(t *testing.T) {
+		schema := contracttest.Schema(t, "ask_result.json")
+		for scope, readable := range map[string]bool{
+			`{"mode":"route","opened":[{"subgraph":"core","by":"base"}],"unopened":["hr"],"ignored":[]}`: true,
+			`{"mode":"only","opened":[{"subgraph":"core","by":"widen"}],"unopened":[]}`:                  false,
+		} {
+			result := strings.Replace(answeredResult, `"queries":[]`, `"queries":[],"scope":`+scope, 1)
+			if err := contracttest.Validate(t, schema, []byte(result)); (err == nil) != readable {
+				t.Fatalf("%s: %v", scope, err)
+			}
+			h := newHarness(t)
+			h.agent.ask = answer(result)
+			settled := h.run(t, question(1))
+			if len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered || string(settled[0].Result) != result {
+				t.Fatalf("%s: settled %+v", scope, settled)
+			}
+		}
+	})
+
 	// A question with no thread history and a version with no generation
 	// and no set still asks, with empty arrays where the schema needs them.
 	t.Run("asks without history or a generation", func(t *testing.T) {

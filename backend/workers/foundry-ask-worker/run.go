@@ -631,6 +631,11 @@ func (r *runner) ask(ctx context.Context, q *model.FoundryQuestion, request []by
 	if err != nil {
 		return retry("the agent's answer could not be read; Helix will retry", err)
 	}
+	if result.ScopeErr != nil {
+		// The result is stored as the agent sent it; the website reads its
+		// scope without trust and shows no route for one it can't read.
+		log.From(ctx).Warn("foundry-ask-worker: the agent's scope could not be read", "question", q.ID, "err", result.ScopeErr)
+	}
 	u := result.Usage
 	a.began = true
 	a.outcome = model.FoundryQuestionOutcome{
