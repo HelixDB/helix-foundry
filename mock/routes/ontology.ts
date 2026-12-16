@@ -1110,12 +1110,18 @@ const listed = (v: StoredVersion): OntologyVersion => ({
   splitAvailable: false,
 });
 /**
- * Whether a version can be split into subgraphs now: the deployment's flag
- * (`subgraphSplit`, on unless false), and what :revise asks of any version,
- * an agent version with a generation and a finished draft.
+ * The deployment's foundry.ontology.split_subgraphs (`subgraphSplit`, on
+ * unless false): splitting a version, and choosing where a question of a
+ * split one reads (FoundryOntology.subgraphScopes, ./questions.ts).
+ */
+export const splitSubgraphsOn = () => knobs.subgraphSplit !== false;
+/**
+ * Whether a version can be split into subgraphs now: the deployment's flag,
+ * and what :revise asks of any version, an agent version with a generation
+ * and a finished draft.
  */
 const splitAvailable = (v: StoredVersion) =>
-  knobs.subgraphSplit !== false &&
+  splitSubgraphsOn() &&
   v.format === "ONTOLOGY_FORMAT_AGENT_BUNDLE" &&
   state.generations.some((g) => g.id === v.generationId) &&
   v.definition.status === "done" &&
@@ -1414,7 +1420,7 @@ export const ontologyRoutes: MockRoute[] = [
         } satisfies OntologyGenerationResponse);
       };
       if (hasPartition) {
-        if (knobs.subgraphSplit === false)
+        if (!splitSubgraphsOn())
           return foundryPrecondition(
             scope.m.workspaceId,
             subgraphs.SPLIT_OFF,
