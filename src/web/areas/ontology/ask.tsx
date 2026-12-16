@@ -251,8 +251,11 @@ export type ScopeSetup = {
  * else from the version itself: one past the list's 100, and every
  * grantee's, who may read only the load's version (projected, for one who
  * reads part of it). Nothing is read while choosing subgraphs is off.
+ * While the loads list is read (`loadPending`), which load is asked isn't
+ * known yet, so neither are its names: the setup isn't settled, and a
+ * `?subgraph=` link opened afresh waits for them rather than being dropped.
  */
-function useScopeSetup(versionId: string): ScopeSetup {
+function useScopeSetup(versionId: string, loadPending: boolean): ScopeSetup {
   const { id: ws, grantee } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     partial = useReadsPart();
@@ -278,9 +281,19 @@ function useScopeSetup(versionId: string): ScopeSetup {
       options: version
         ? scopeOptions(names, partial, !!ontology.subgraphScopes)
         : [],
-      settled: !on || !!version || own.isError,
+      settled:
+        !ontology.subgraphScopes ||
+        (!loadPending && (!versionId || !!version || own.isError)),
     }),
-    [names, partial, version, ontology.subgraphScopes, on, own.isError],
+    [
+      names,
+      partial,
+      version,
+      ontology.subgraphScopes,
+      loadPending,
+      versionId,
+      own.isError,
+    ],
   );
 }
 
@@ -419,7 +432,7 @@ export function AskPage() {
   }).data?.version;
   // Where a question of a version with subgraphs reads: the control's
   // choices, and a new thread's choice, preselected by `?subgraph=`.
-  const scope = useScopeSetup(load?.versionId || "");
+  const scope = useScopeSetup(load?.versionId || "", selection.pending);
   const [picked, setChosen] = useState<ScopeChoice | null>(null);
   // A choice the load's version can't take (another load was chosen since)
   // is no choice.

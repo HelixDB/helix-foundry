@@ -271,6 +271,15 @@ test("a subgraph's Ask about it opens the Analyst asking only it", async ({
   await page.goto(`${AREAS}?new=1&subgraph=nosuch`);
   await expect(page).not.toHaveURL(/subgraph=/);
   await expect(control(page)).toHaveAccessibleName("Subgraphs: Auto");
+
+  // Opened afresh (a shared link, a reload), it waits for the loads list
+  // to say which load, and so which names, it asks: a slow list keeps it.
+  await page.route(/\/foundry\/ontologies\/ont_acme_areas\/loads/, (route) =>
+    setTimeout(() => void route.continue(), 1500),
+  );
+  await page.goto(`${AREAS}?new=1&subgraph=billing`);
+  await expect(control(page)).toHaveAccessibleName("Subgraphs: Only billing");
+  await expect(page).toHaveURL(/subgraph=billing/);
 });
 
 test("on a phone, Ask about it opens a new thread's composer asking only it", async ({
