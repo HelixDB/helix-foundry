@@ -585,6 +585,48 @@ describe("widening a signed-in connector", () => {
     );
   });
 
+  it("is a Notion table not synced before, every table, or every shared page where it read database rows only", () => {
+    const rows = "NOTION_PAGES_DATABASE_ROWS" as const,
+      every = "NOTION_PAGES_UNSPECIFIED" as const,
+      was = { notion: { tables: ["pages", "projects"], pages: rows } };
+    // Fewer tables, or the same choice, narrows or keeps it.
+    expect(
+      widensReach(was, { notion: { tables: ["pages"], pages: rows } }),
+    ).toBe(false);
+    expect(widensReach(was, was)).toBe(false);
+    // A new table, every table, or every shared page widens it.
+    expect(
+      widensReach(was, {
+        notion: { tables: ["pages", "projects", "users"], pages: rows },
+      }),
+    ).toBe(true);
+    expect(widensReach(was, { notion: { pages: rows } })).toBe(true);
+    expect(
+      widensReach(was, {
+        notion: { tables: ["pages", "projects"], pages: every },
+      }),
+    ).toBe(true);
+    // Leaving the mode out keeps the stored one.
+    expect(
+      widensReach(was, { notion: { tables: ["pages", "projects"] } }),
+    ).toBe(false);
+    // From every table and page, a choice or database rows only narrows it.
+    expect(
+      widensReach(
+        { notion: {} },
+        { notion: { tables: ["pages", "projects"], pages: rows } },
+      ),
+    ).toBe(false);
+    expect(
+      widenRefusal({
+        kind: "notion",
+        account: { connectedBy: "Ada Lovelace" },
+      }),
+    ).toBe(
+      "Only Ada Lovelace, whose Notion access it reads with, can add tables, sync every table or read every shared page. You can remove some.",
+    );
+  });
+
   it("is never another kind's settings", () => {
     expect(
       widensReach(

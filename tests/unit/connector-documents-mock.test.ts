@@ -446,6 +446,41 @@ describe("Slack's, Notion's, Attio's, HubSpot's and Google Workspace's documents
     expect(again!.source!.version).not.toBe(newest!.source!.version);
   });
 
+  it("keeps Notion's Pages to the chosen databases' rows under database rows only, and every page again once it's off", async () => {
+    const token = "ntn_rows1234";
+    const connectorId = await connect("Acme Notion", {
+      notion: {
+        token,
+        tables: ["pages", "customer_accounts"],
+        pages: "NOTION_PAGES_DATABASE_ROWS",
+      },
+    });
+    const pages = await setOf("pages");
+    // Customer Accounts' 38 rows, none of Projects' or the free pages.
+    expect(pages).toMatchObject({ name: "Pages", documents: 38 });
+    expect(pages!.description).toBe(
+      "Each row of the Notion databases the connection syncs, as Markdown: its title and page id, then the " +
+        "row's page content as Notion exports it. Pages outside those databases are not read.",
+    );
+    const docs = (await page(`setId=${pages!.id}`)).documents;
+    expect(docs.map((d) => d.name)).toContain("Globex");
+    expect(
+      externalIds(docs).every((id) => /^1b7e00(0\d|1\d|2\d|3\d)-/.test(id!)),
+    ).toBe(true);
+    // Every page again: the settings change syncs in full, and the set says
+    // so.
+    const patched = await call("PATCH", `${WS}/connectors/${connectorId}`, {
+      config: {
+        notion: { token: "", tables: [], pages: "NOTION_PAGES_UNSPECIFIED" },
+      },
+    });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    vi.setSystemTime(Date.now() + 3000);
+    const every = await setOf("pages");
+    expect(every).toMatchObject({ id: pages!.id, documents: 60 });
+    expect(every!.description).toMatch(/^Each Notion page shared with/);
+  });
+
   it("fills Attio's Notes with each note that has a body, and none without note:read", async () => {
     const token = (word = "") => word + "n".repeat(60 - word.length) + "4f2a";
     const connectorId = await connect("Acme CRM", {

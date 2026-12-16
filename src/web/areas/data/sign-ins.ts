@@ -507,7 +507,10 @@ export function widensRepos(was: readonly string[], now: readonly string[]) {
  * repositories (widensRepos); PostHog's project changed, which reads
  * another project with the member's access (its region is US Cloud,
  * fixed); Google's Drive folders, as GitHub's repositories (by id, as
- * Drive's ids are). No other kind's settings reach further.
+ * Drive's ids are); Notion's tables, as GitHub's repositories (by name),
+ * and every shared page where it read the chosen databases' rows alone (a
+ * config that leaves its pages out keeps them). No other kind's settings
+ * reach further.
  */
 export function widensReach(
   was: ConnectorConfig | null | undefined,
@@ -531,6 +534,17 @@ export function widensReach(
       (id) => !(before.folderIds || []).includes(id),
     );
   }
+  if ("notion" in now) {
+    const before = was && "notion" in was ? was.notion : {},
+      wasRows = before.pages === "NOTION_PAGES_DATABASE_ROWS";
+    // An update that leaves pages out keeps the stored choice.
+    if (wasRows && now.notion.pages && now.notion.pages !== before.pages)
+      return true;
+    const chosen = before.tables || [],
+      choosing = now.notion.tables || [];
+    if (!choosing.length) return chosen.length > 0;
+    return !!chosen.length && choosing.some((t) => !chosen.includes(t));
+  }
   return false;
 }
 
@@ -541,6 +555,8 @@ export function widenRefusal(c: Pick<Connector, "kind" | "account">) {
     provider = providerName(c.kind);
   if (c.kind === "posthog")
     return `Only ${who}, whose ${provider} access it reads with, can change its project.`;
+  if (c.kind === "notion")
+    return `Only ${who}, whose ${provider} access it reads with, can add tables, sync every table or read every shared page. You can remove some.`;
   return c.kind === "google"
     ? `Only ${who}, whose ${provider} access it reads with, can add Drive folders or read every one. You can remove some.`
     : `Only ${who}, whose ${provider} access it reads with, can add repositories or read every one. You can remove some.`;

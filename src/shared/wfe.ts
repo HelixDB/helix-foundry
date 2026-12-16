@@ -1241,11 +1241,28 @@ export type SlackConnectorConfig = {
     }
   | { helixApp: SlackAppCredential; botToken?: never }
 );
-/** v1NotionConnectorConfig: an internal integration's secret (ntn_… or secret_…). */
+/**
+ * v1NotionConnectorConfig: an internal integration's secret (ntn_… or
+ * secret_…), the tables it syncs and which pages it reads.
+ */
 export type NotionConnectorConfig = {
   // Write-only.
   token?: string;
+  // As a test names them (users, pages and a table per shared data
+  // source); empty means every table.
+  tables?: string[];
+  // Which pages the pages table and its documents hold. An update that
+  // leaves it out keeps the stored choice; a response always sets it.
+  pages?: NotionPages;
 };
+/**
+ * v1NotionPages: every page shared with the integration, or the chosen
+ * databases' rows alone (every database's when no table is chosen), with
+ * pages and a database's table among the chosen tables.
+ */
+export type NotionPages =
+  | "NOTION_PAGES_UNSPECIFIED"
+  | "NOTION_PAGES_DATABASE_ROWS";
 /**
  * v1GoogleWorkspaceConnectorConfig: Drive, Calendar and the Directory, read
  * as one Workspace user through a service account with domain-wide

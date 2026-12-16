@@ -22,6 +22,7 @@ import type {
   ClickHouseConnectorConfig,
   MongoDBConnectorConfig,
   ConvexConnectorConfig,
+  NotionConnectorConfig,
   KlaviyoConnectorConfig,
   MetaAdsConnectorConfig,
   GoogleAdsConnectorConfig,
@@ -1887,6 +1888,41 @@ const notionStream: MockStream = {
     "Each Notion page shared with the integration, database rows included, as Markdown: its title and " +
     "page id, then the page's content as Notion exports it.",
   mediaType: "text/markdown",
+};
+// The same set under database rows only, as notion.go's notionRowsStream.
+const notionRowsStream: MockStream = {
+  ...notionStream,
+  description:
+    "Each row of the Notion databases the connection syncs, as Markdown: its title and page id, then the " +
+    "row's page content as Notion exports it. Pages outside those databases are not read.",
+};
+// Whether a Notion connection reads only its databases' rows.
+const notionRowsOnly = (n: NotionConnectorConfig) =>
+  n.pages === "NOTION_PAGES_DATABASE_ROWS";
+// The databases whose rows a Notion connection's pages hold under database
+// rows only: the chosen ones, else every shared one.
+const notionRowTables = (n: NotionConnectorConfig) =>
+  notionTables.filter(
+    (t) =>
+      t.name !== "users" &&
+      t.name !== "pages" &&
+      (!n.tables?.length || n.tables.includes(t.name)),
+  );
+// A database's rows as pages: the first as its preview names them, the rest
+// numbered, each with notionRow's id and url.
+const notionRowPages = (t: NotionTable) => {
+  const first = t.name === "projects" ? 101 : 1;
+  return Array.from({ length: t.rows }, (_, i) => {
+    const title = String(t.preview[i]?.name ?? `${t.name} ${i + 1}`),
+      row = notionRow(first + i, title, {});
+    return {
+      id: row.page_id,
+      title,
+      url: row.url,
+      editedAt: new Date(row.last_edited_at).toISOString(),
+      owner: PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!,
+    };
+  });
 };
 const googleStream: MockStream = {
   name: "docs",
@@ -3762,8 +3798,11 @@ export function documentStreams(
   if ("notion" in s)
     return [
       {
-        stream: notionStream,
-        documents: notionPages.map((p) => ({
+        stream: notionRowsOnly(s.notion) ? notionRowsStream : notionStream,
+        documents: (notionRowsOnly(s.notion)
+          ? notionRowTables(s.notion).flatMap(notionRowPages)
+          : notionPages
+        ).map((p) => ({
           externalId: p.id,
           // notion.go's version: "2|", the page's last edit in RFC 3339
           // (Go's, no trailing zeros) and the week of its weekly re-read,
@@ -9873,11 +9912,45 @@ export function prepare(
       };
     }
     case "notion": {
-      if (signIn) return signedIn(kind, { notion: {} }, workspaceId);
+      // notion.go's Prepare: its tables, each once (none: every table), and
+      // which pages it reads; database rows only keeps the pages table to
+      // the chosen databases' rows, so it needs that table and a
+      // database's.
+      const tables = [
+          ...new Set(
+            ((raw.tables || []) as unknown[]).map((t) => String(t).trim()),
+          ),
+        ].filter(Boolean),
+        pages = raw.pages ?? "NOTION_PAGES_UNSPECIFIED";
+      if (
+        pages !== "NOTION_PAGES_UNSPECIFIED" &&
+        pages !== "NOTION_PAGES_DATABASE_ROWS"
+      )
+        return invalid(
+          "read every shared page, or only the rows of the chosen databases",
+        );
+      const rowsOnly = pages === "NOTION_PAGES_DATABASE_ROWS";
+      if (rowsOnly && tables.length && !tables.includes("pages"))
+        return invalid(
+          "database rows only keeps the pages table to the chosen databases' rows: choose the pages table too",
+        );
+      if (
+        rowsOnly &&
+        tables.length &&
+        !tables.some((t) => t !== "users" && t !== "pages")
+      )
+        return invalid(
+          "database rows only keeps the pages table to the chosen databases' rows: choose a database's table too",
+        );
+      const notion: NotionConnectorConfig = {
+        ...(tables.length ? { tables } : {}),
+        ...(rowsOnly ? { pages } : {}),
+      };
+      if (signIn) return signedIn(kind, { notion }, workspaceId);
       const token = String(raw.token || "").trim();
       if (!/^(ntn|secret)_[A-Za-z0-9]+$/.test(token))
         return invalid("enter a Notion integration secret (ntn_…)");
-      return { kind, settings: { notion: {} }, secret: token, workspaceId };
+      return { kind, settings: { notion }, secret: token, workspaceId };
     }
     case "google": {
       // Drive folders, as google.go's googleFolderIDs takes them: set, even
@@ -11143,6 +11216,7 @@ export function syncTables(
           "mongodb",
           "convex",
           "powerbi",
+          "notion",
         ] as const
       )
         .map((k) => (s as Partial<Record<typeof k, { tables?: string[] }>>)[k])
@@ -11173,7 +11247,16 @@ export function syncTables(
           calcom: calcomObjects,
           granola: granolaObjects,
           slack: slackObjects,
-          notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+          notion: notionTables.map((t) =>
+            object(
+              t.name,
+              [],
+              [],
+              t.name === "pages" && "notion" in s && notionRowsOnly(s.notion)
+                ? notionRowTables(s.notion).reduce((n, d) => n + d.rows, 0)
+                : t.rows,
+            ),
+          ),
           google: googleObjects,
           databuddy: databuddyObjects,
           klaviyo: klaviyoObjects,
