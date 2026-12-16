@@ -233,6 +233,42 @@ describe("custom events of API calls", () => {
       "question_refused",
     ],
     [
+      "a question sent a scope, by its kind only",
+      () =>
+        askQuestion("ws", "o", {
+          loadId: "l",
+          question: "?",
+          clientToken: "t",
+          scope: { pick: { subgraphs: ["billing"] } },
+        }),
+      [{ job: "question", scope: "pick" }, "q_1"],
+      "question_refused",
+    ],
+    [
+      "a question asked of every subgraph",
+      () =>
+        askQuestion("ws", "o", {
+          loadId: "l",
+          question: "?",
+          clientToken: "t",
+          scope: { all: {} },
+        }),
+      [{ job: "question", scope: "all" }, "q_1"],
+      "question_refused",
+    ],
+    [
+      "a question sent auto",
+      () =>
+        askQuestion("ws", "o", {
+          loadId: "l",
+          question: "?",
+          clientToken: "t",
+          scope: { auto: {} },
+        }),
+      [{ job: "question", scope: "auto" }, "q_1"],
+      "question_refused",
+    ],
+    [
       "the sample's load",
       () =>
         createLoad(

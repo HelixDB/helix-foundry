@@ -552,7 +552,18 @@ export const askQuestion = async (
       throw e;
     },
   );
-  jobStarted({ job: "question", sample }, r.question.id);
+  // The scope's kind, when one was sent: never the subgraphs it names.
+  const scope = body.scope
+    ? "pick" in body.scope
+      ? "pick"
+      : "all" in body.scope
+        ? "all"
+        : "auto"
+    : undefined;
+  jobStarted(
+    { job: "question", sample, ...(scope && { scope }) },
+    r.question.id,
+  );
   return r;
 };
 

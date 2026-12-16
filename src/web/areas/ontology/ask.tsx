@@ -332,7 +332,8 @@ function useSubgraphPreset(scope: ScopeSetup): ScopeChoice | undefined {
 /**
  * The scope control in the conversation's bar: what the next question reads
  * (`value`), and the choices: Auto, All subgraphs, then each subgraph alone
- * under Only. Nothing when there are no choices.
+ * under Only. Nothing when there are no choices. Choosing another reports
+ * its kind (analyst_scope_chosen), never the subgraphs it names.
  */
 function ScopeControl({
   options,
@@ -349,7 +350,11 @@ function ScopeControl({
     <MenuItem
       key={o.label}
       checked={sameChoice(o.choice, value)}
-      onSelect={() => onChange(o.choice)}
+      onSelect={() => {
+        if (!sameChoice(o.choice, value))
+          trackEvent("analyst_scope_chosen", { scope: o.choice.kind });
+        onChange(o.choice);
+      }}
     >
       {o.label}
     </MenuItem>
@@ -811,13 +816,17 @@ export function ThreadView({
               {...(scope && !readOnly
                 ? {
                     searchBusy: asker.pending || isLiveQuestion(last),
-                    onSearchRest: (asked: FoundryQuestion) =>
+                    onSearchRest: (
+                      asked: FoundryQuestion,
+                      placement: SearchTheRest["placement"],
+                    ) =>
                       void asker
                         .send(
                           searchRestRequest(asked, thread, crypto.randomUUID()),
                         )
                         .then((sent) => {
                           if (!sent) return;
+                          trackEvent("question_searched_rest", { placement });
                           setChosen(null);
                           stick.current = true;
                         }),
@@ -1111,7 +1120,10 @@ export function QuestionCard({
   asked?: boolean;
   avatar?: boolean;
   compact?: boolean;
-  onSearchRest?: (q: FoundryQuestion) => void;
+  onSearchRest?: (
+    q: FoundryQuestion,
+    placement: SearchTheRest["placement"],
+  ) => void;
   searchBusy?: boolean;
 }) {
   const { id: ws, notify } = useWorkspace(),
@@ -1178,7 +1190,7 @@ export function QuestionCard({
       : {
           placement,
           busy: searchBusy,
-          onSearch: () => onSearchRest?.(q),
+          onSearch: () => onSearchRest?.(q, placement),
         };
   // The cited entities are named as their pages name them, once near the
   // view: a long thread doesn't read the names of every answer it holds.
