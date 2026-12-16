@@ -223,6 +223,13 @@ func foundryOperationSchema(s *Service, allows func(string) bool) *jsonschema.Sc
 	return schema
 }
 
+// askInputSchema is helix_foundry_ask's input schema, its scope's modes listed.
+func askInputSchema() *jsonschema.Schema {
+	schema := schemaFor[AskFoundryInput]()
+	schema.Properties["scope"].Properties["mode"].Enum = []any{scopeAuto, scopePick, scopeAll}
+	return schema
+}
+
 // everyOperation allows every operation the host offers: an MCP client's.
 func everyOperation(string) bool { return true }
 
