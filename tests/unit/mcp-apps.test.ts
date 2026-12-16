@@ -453,6 +453,150 @@ describe("a compact card (Settings › Threads' Answers)", () => {
   });
 });
 
+describe("an ontology with subgraphs", () => {
+  // Asked of only usage: not found there, and billing never opened.
+  const NOT_OPENED = {
+    status: "cannot_answer",
+    kind: "not_opened",
+    reason: "No invoice is in what it read.",
+    gap: "Invoices",
+    queries: [],
+    usage: USAGE,
+    scope: {
+      mode: "only",
+      opened: [
+        { subgraph: "core", by: "base" },
+        { subgraph: "usage", by: "pinned" },
+      ],
+      unopened: ["billing"],
+    },
+  };
+  const ROUTED = {
+    mode: "route",
+    opened: [
+      { subgraph: "core", by: "base" },
+      { subgraph: "billing", by: "widen" },
+    ],
+    unopened: ["usage"],
+    ignored: [],
+  };
+  const notOpened = (meta: Record<string, unknown> = { ask_url: ASK }) =>
+    answerCard({
+      structuredContent: {
+        id: "q_1",
+        question: "Which invoices are overdue?",
+        status: "cannot_answer",
+        result: NOT_OPENED,
+      },
+      _meta: { [META_KEY]: meta },
+    });
+  const withScope = (scope: unknown) => {
+    const r = answered();
+    const sc = r.structuredContent as { result: Record<string, unknown> };
+    sc.result = { ...sc.result, scope };
+    return r;
+  };
+  const tags = (html: string) =>
+    [
+      ...(html.split('aria-label="Subgraphs read"')[1] ?? "").matchAll(
+        /<li>.*?<\/li>/g,
+      ),
+    ].map((m) => m[0].replace(/<[^>]+>/g, ""));
+
+  it("holds the fixtures to the engine's contract", () => {
+    expect(contractErrors("ask_result", NOT_OPENED)).toEqual([]);
+    expect(contractErrors("ask_result", { ...STORED, scope: ROUTED })).toEqual(
+      [],
+    );
+  });
+
+  it("tags an answer with the subgraphs it read, and that it widened", () => {
+    const html = render(answerCard(withScope(ROUTED)));
+    expect(tags(html)).toEqual(["billing", "core", "Widened"]);
+    expect(
+      tags(
+        render(
+          answerCard(
+            withScope({
+              mode: "all",
+              opened: [
+                { subgraph: "core", by: "base" },
+                { subgraph: "billing", by: "all" },
+              ],
+            }),
+          ),
+        ),
+      ),
+    ).toEqual(["All subgraphs"]);
+  });
+
+  it("tags nothing on a version without subgraphs, or a malformed record", () => {
+    expect(render(answerCard(answered()))).not.toContain("Subgraphs read");
+    expect(
+      render(answerCard(withScope({ ...ROUTED, mode: "everywhere" }))),
+    ).not.toContain("Subgraphs read");
+  });
+
+  it("says a question not found in what it read was looked for there, and drafts nothing", () => {
+    const card = notOpened();
+    if (card?.kind !== "question") throw new Error("not a question");
+    expect(draftLink(card)).toBeUndefined();
+    const html = render(card);
+    expect(html).toContain("Not found in what it read");
+    expect(html).toContain(
+      "Not found in usage and core. No invoice is in what it read. Ask it again of every subgraph to search the rest.",
+    );
+    expect(html).not.toContain("This ontology can’t answer that");
+    expect(html).not.toContain("Draft a new version with this");
+    expect(html).not.toContain("It lacks:");
+    expect(tags(html)).toEqual(["usage", "core"]);
+  });
+
+  it("says what it read without a reason, and folds it under Details when compact", () => {
+    const bare = answerCard({
+      structuredContent: {
+        id: "q_1",
+        status: "cannot_answer",
+        result: { ...NOT_OPENED, reason: "" },
+      },
+    });
+    expect(render(bare)).toContain(
+      "Not found in usage and core. What it read doesn’t say.",
+    );
+    const html = render(notOpened({ ask_url: ASK, display: "compact" }));
+    const [head, details] = html.split("<summary>Details</summary>");
+    expect(head).toContain("Not found in what it read");
+    expect(head).not.toContain("Not found in usage and core.");
+    expect(details).toContain("Not found in usage and core.");
+    expect(details).not.toContain("Draft a new version with this");
+  });
+
+  it("tags where a question that stopped at its limit read", () => {
+    const html = render(
+      answerCard({
+        structuredContent: {
+          id: "q_1",
+          status: "failed",
+          result: {
+            status: "budget_exhausted",
+            queries: [],
+            usage: USAGE,
+            scope: ROUTED,
+          },
+        },
+      }),
+    );
+    expect(html).toContain("Stopped at this question’s limit");
+    expect(tags(html)).toEqual(["billing", "core", "Widened"]);
+  });
+
+  it("titles a compact not_opened by what it is, whatever its gap", () => {
+    expect(
+      missingTitle({ kind: "not_opened", gap: "Invoices", reason: "No." }),
+    ).toBe("Not found in what it read");
+  });
+});
+
 describe("the views the Go module embeds", () => {
   it.each(VIEWS)(
     "$out is what $entry builds (pnpm mcp-apps)",

@@ -1,11 +1,13 @@
 import { Component, Fragment, type ReactNode } from "react";
 import {
   Ban,
+  Boxes,
   CircleAlert,
   ExternalLink,
   FileQuestion,
   Gauge,
   LoaderCircle,
+  SearchX,
   type LucideIcon,
 } from "lucide-react";
 import { Button, Tag, cx, formatRelative } from "../web/kit";
@@ -13,8 +15,11 @@ import {
   CANNOT_ANSWER_LABELS,
   answerView,
   budgetStop,
+  notFoundIn,
+  scopeTags,
   type AnswerPart,
 } from "../web/areas/ontology/ask-model";
+import type { AskScopeRecord } from "../shared/wfe";
 import { drawable, placeVisuals } from "../web/areas/ontology/ask-visuals";
 import { AskVisual } from "../web/areas/ontology/ask-visual";
 import {
@@ -185,6 +190,26 @@ function Answered({
   );
 }
 
+/**
+ * Where a question of a version with subgraphs read, under its outcome, as
+ * the Analyst's Tags say it: each subgraph it read, Widened once it widened,
+ * or All subgraphs. Nothing for a version without subgraphs. The card asks
+ * nothing again: the agent that asked does, with all.
+ */
+function ScopeTags({ record }: { record?: AskScopeRecord | null }) {
+  const tags = scopeTags(record);
+  if (!tags.length) return null;
+  return (
+    <ul className="ak-scope-tags" aria-label="Subgraphs read">
+      {tags.map((t) => (
+        <li key={`${t.kind}:${t.label}`}>
+          <Tag icon={t.kind === "subgraph" ? undefined : Boxes}>{t.label}</Tag>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** What the question came to, or how far it is. */
 function Body({ card, open }: { card: QuestionCard; open: Open }) {
   const { view } = card;
@@ -232,8 +257,17 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
     }
     case "cannot_answer": {
       const { result } = view,
-        draft = draftLink(card);
-      const details = (
+        draft = draftLink(card),
+        // Not found in the subgraphs it read: the rest may hold it, so it
+        // says where it looked, never what the ontology lacks.
+        notOpened = result.kind === "not_opened";
+      const details = notOpened ? (
+        <>
+          {notFoundIn(result.scope)}{" "}
+          {result.reason || "What it read doesn’t say."} Ask it again of every
+          subgraph to search the rest.
+        </>
+      ) : (
         <>
           {result.kind && <Tag>{CANNOT_ANSWER_LABELS[result.kind]}</Tag>}{" "}
           {result.reason || "What it holds doesn’t say."}
@@ -249,7 +283,11 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
       );
       return card.compact ? (
         <div className="mx-stack">
-          <Note icon={FileQuestion} tone="muted" title={missingTitle(result)} />
+          <Note
+            icon={notOpened ? SearchX : FileQuestion}
+            tone="muted"
+            title={missingTitle(result)}
+          />
           <details className="mx-more">
             <summary>Details</summary>
             <div className="mx-stack">
@@ -261,9 +299,13 @@ function Body({ card, open }: { card: QuestionCard; open: Open }) {
       ) : (
         <div className="mx-stack">
           <Note
-            icon={FileQuestion}
+            icon={notOpened ? SearchX : FileQuestion}
             tone="muted"
-            title="This ontology can’t answer that"
+            title={
+              notOpened
+                ? CANNOT_ANSWER_LABELS.not_opened
+                : "This ontology can’t answer that"
+            }
           >
             {details}
           </Note>
@@ -339,6 +381,11 @@ export function AnswerView({
             }
           >
             <Body card={card} open={open} />
+            <ScopeTags
+              record={
+                "result" in card.view ? card.view.result?.scope : undefined
+              }
+            />
           </Drawn>
           {(card.askUrl || card.finishedAt) && (
             <footer className="mx-foot">
