@@ -11,7 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { PanelRight, Search, X } from "lucide-react";
+import { PanelRight, SquarePen, X } from "lucide-react";
+import { FOUNDER } from "../../shared/deployment";
 import { SkeletonText, cx, useMedia, useStoredState } from "../kit";
 import {
   canManage,
@@ -20,19 +21,23 @@ import {
   type ShellWorkspace,
 } from "../ui";
 import { AccountMenu } from "../areas/workspace/account-menu";
+import { useAreaLevels } from "../areas/workspace/roles-access";
+import { areaOfPath, areaOfSection } from "../areas/workspace/roles-model";
+import { settingsGroups } from "../areas/workspace/settings-pages";
+import { paths } from "../paths";
 import { useWatchedJobs } from "../areas/ontology/use-watched-jobs";
 import { FeedbackButton } from "./feedback";
-import { WorkspaceSwitcher } from "../areas/workspace/switcher";
 import {
   activeSection,
   childActive,
-  footNav,
   granteeNav,
   navSection,
+  newChat,
   onboardingNav,
   primaryNav,
   secondaryNav,
   sectionSidebars,
+  sidebarBlocks,
   type NavItem,
 } from "./nav";
 import {
@@ -52,12 +57,8 @@ import {
   maxSectionOffset,
   storedSectionOffset,
 } from "./section-offset";
-import {
-  ariaAssistantShortcut,
-  ariaShortcut,
-  assistantShortcut,
-  shortcut,
-} from "./shortcut";
+import { ariaAssistantShortcut, assistantShortcut } from "./shortcut";
+import type { SectionId, SidebarSection } from "./types";
 
 // The generations and loads this browser started, followed from any page
 // (the Ontology area's), above Feedback: its code loads once there is one.
@@ -309,10 +310,12 @@ function NavLinks({
   );
 }
 
-// What the open section shows under the sections, with the line above it a
-// handle: a pointer, a finger or the keys move it, between right under the
-// sections and what the content keeps (section-offset.ts). What was chosen
-// stays stored while a short window can't give it, so a taller one has it back.
+// What the sidebar shows under the sections (sidebarBlocks: the section's
+// own content, then the threads), one region that scrolls, with the line
+// above it a handle: a pointer, a finger or the keys move it, between right
+// under the sections and what the content keeps (section-offset.ts). What
+// was chosen stays stored while a short window can't give it, so a taller
+// one has it back.
 function SectionSplit({
   label,
   children,
@@ -379,9 +382,7 @@ function SectionSplit({
           move(to);
         }}
       />
-      <section className="hf-sidebar-section" aria-label={label}>
-        {children}
-      </section>
+      <div className="hf-sidebar-section">{children}</div>
     </div>
   );
 }
@@ -395,18 +396,20 @@ function SectionSplit({
  * rail the names are hidden but still name each row (and show in its page
  * preview, else its tooltip, its title). A section's link previews its
  * page (usePagePreviews). Top to bottom: the mark, the drawer's close
- * button, the workspace, search, the sections, what the open section shows
- * under them
- * (Ask's threads, labelled only), then the jobs this browser follows
- * (labelled only: the section's sidebar has them beside the rail), then the
- * foot, held to the bottom: Founder's dock (a column's icon, as Founder's
- * link wears the agent's; first, as Founder's page has none, so the rows
- * under it stay put), the foot's sections (Connectors), Feedback, settings
- * and the account. While the
- * workspace is onboarding it holds only the mark, the workspace, the way
- * back to the onboarding, Feedback and the account; for a grantee, no
- * search, Connectors or settings, and only Analyst, Dashboards, Ontologies
- * and the Explorer.
+ * button, New chat, a button (New thread without Founder: Ask's page,
+ * which has no link of its own; newChat), the sections, what the sidebar
+ * shows under them (labelled only, sidebarBlocks: the open section's own
+ * content, as Agents' list, then the threads, wherever the section has no
+ * panel), then the jobs this browser follows (labelled only: the section's
+ * sidebar has them beside the rail), then the foot, held to the bottom:
+ * Founder's dock (a column's icon, as Founder's page wears the agent's;
+ * first, as Founder's page has none, so the rows under it stay put),
+ * Feedback, settings and the account, whose menu also switches workspace.
+ * The command palette has no row: ⌘K
+ * (Shell.tsx) opens it, or the phone's bar. While the workspace is
+ * onboarding it holds only the mark, the way back to the
+ * onboarding, Feedback and the account; for a grantee, no Connectors or
+ * settings, and only New chat, Dashboards, Ontologies and the Explorer.
  */
 export function Sidebar({
   workspaces,
@@ -425,13 +428,33 @@ export function Sidebar({
   onSwitch: (id: string) => void;
 }) {
   const shell = useShell(),
-    { onboarding, grantee } = useWorkspace(),
-    { pathname } = useLocation(),
-    section = activeSection(pathname),
-    shown = navSection(section),
-    full = !onboarding && !grantee,
-    open = onboarding || rail ? undefined : section && sectionSidebars[section],
-    extra = open && (!open.shows || open.shows(pathname)) ? open : undefined,
+    { onboarding, grantee, role } = useWorkspace(),
+    { pathname, search } = useLocation(),
+    // What the user's role has Hidden (Settings › Roles) has no link; where
+    // that is Settings' own pages, Settings opens Usage's pages where they
+    // show, else Appearance.
+    levels = useAreaLevels(),
+    shows = (id: SectionId) => levels(areaOfSection(id)) !== "hidden",
+    settingsTo = shows("settings")
+      ? paths.settings()
+      : settingsGroups(role, grantee)
+          .flatMap((g) => g.pages)
+          .map((p) => paths.settings(p.tab))
+          .find(
+            (to) => areaOfPath(to) && levels(areaOfPath(to)) !== "hidden",
+          ) || paths.settings("appearance"),
+    shown = navSection(activeSection(pathname)),
+    chat = newChat(pathname, search),
+    // Ask's threads only where the role has Ask, a section's own only
+    // where it has the section.
+    blocks =
+      onboarding || rail
+        ? []
+        : sidebarBlocks(pathname).filter((b) =>
+            b === sectionSidebars.ask
+              ? shows("ask")
+              : levels(areaOfPath(pathname)) !== "hidden",
+          ),
     hovers = useMedia("(hover: hover) and (pointer: fine)"),
     [previewsOn] = usePreviewsSetting(),
     previews = usePagePreviews(previewsOn && hovers && !onClose && !onboarding);
@@ -447,6 +470,7 @@ export function Sidebar({
       <X size={18} aria-hidden />
     </button>
   );
+  const label = FOUNDER ? "New chat" : "New thread";
   return (
     <div className={cx("hf-sidebar-inner", rail && "is-rail")}>
       <div className="hf-brand-row">
@@ -464,60 +488,40 @@ export function Sidebar({
         {!rail && close}
       </div>
       {rail && close}
-      <WorkspaceSwitcher
-        workspaces={workspaces}
-        current={current}
-        onSwitch={onSwitch}
-      />
-      {full && (
-        <button
-          type="button"
-          className="hf-nav-link hf-search-button"
-          aria-label="Search"
-          aria-keyshortcuts={ariaShortcut}
-          title={rail ? `Search (${shortcut})` : undefined}
-          onClick={() => shell.openPalette()}
+      {!onboarding && shows("ask") && (
+        <Link
+          to={chat.to}
+          className={cx("hf-nav-link hf-new-chat", chat.current && "is-active")}
+          title={rail ? label : undefined}
+          aria-current={chat.current ? "page" : undefined}
+          onClick={onClose}
         >
-          <Search size={17} aria-hidden />
-          <span className="hf-nav-text">Search</span>
-          <kbd className="hf-nav-kbd" aria-hidden>
-            {shortcut}
-          </kbd>
-        </button>
+          <SquarePen size={17} aria-hidden />
+          <span className="hf-nav-text">{label}</span>
+        </Link>
       )}
       <nav
         aria-label="Main navigation"
-        className={cx("hf-nav", extra && "has-section")}
+        className={cx("hf-nav", blocks.length > 0 && "has-section")}
       >
         <NavLinks
-          items={onboarding ? onboardingNav : grantee ? granteeNav : primaryNav}
+          items={
+            onboarding
+              ? onboardingNav
+              : (grantee ? granteeNav : primaryNav).filter((n) => shows(n.id))
+          }
           label="Workspace"
           rail={rail}
           onNavigate={onClose}
           preview={previews.bind}
         />
-        {!extra && <div className="hf-nav-spacer" />}
+        {!blocks.length && <div className="hf-nav-spacer" />}
       </nav>
-      {extra && (
-        <SectionSplit key={section} label={extra.label}>
-          <ChromeBoundary
-            name={extra.label}
-            fallback={
-              <p className="hf-section-panel-note">
-                This part of the sidebar hit a problem. Reload to try again.
-              </p>
-            }
-          >
-            <Suspense
-              fallback={
-                <div className="hf-section-panel-note" aria-busy="true">
-                  <SkeletonText lines={4} />
-                </div>
-              }
-            >
-              <extra.component onNavigate={onClose} />
-            </Suspense>
-          </ChromeBoundary>
+      {blocks.length > 0 && (
+        <SectionSplit label={blocks.map((b) => b.label).join(" and ")}>
+          {blocks.map((b) => (
+            <SidebarBlock key={b.label} block={b} onNavigate={onClose} />
+          ))}
         </SectionSplit>
       )}
       {!rail && (
@@ -551,30 +555,13 @@ export function Sidebar({
             </kbd>
           </button>
         )}
-        {full && (
-          <nav aria-label="Data" className="hf-foot-nav">
-            {footNav.map((n) => {
-              const active = shown === n.id;
-              return (
-                <NavLink
-                  key={n.id}
-                  n={n}
-                  active={active}
-                  current={active}
-                  rail={rail}
-                  onNavigate={onClose}
-                  preview={previews.bind(n)}
-                />
-              );
-            })}
-          </nav>
-        )}
         <FeedbackButton rail={rail} />
-        {full &&
+        {!onboarding &&
+          !grantee &&
           secondaryNav.map((n) => (
             <NavLink
               key={n.id}
-              n={n}
+              n={{ ...n, to: settingsTo }}
               active={shown === n.id}
               current={shown === n.id}
               rail={rail}
@@ -583,10 +570,48 @@ export function Sidebar({
             />
           ))}
         <div className="hf-account-row">
-          <AccountMenu user={user} current={current} />
+          <AccountMenu
+            user={user}
+            current={current}
+            workspaces={workspaces}
+            onSwitch={onSwitch}
+          />
         </div>
       </div>
       {previews.card}
     </div>
+  );
+}
+
+// One block of what the sidebar shows under the sections, named by its
+// label; one that fails or is loading leaves the others be.
+function SidebarBlock({
+  block,
+  onNavigate,
+}: {
+  block: SidebarSection;
+  onNavigate?: () => void;
+}) {
+  return (
+    <section className="hf-sidebar-block" aria-label={block.label}>
+      <ChromeBoundary
+        name={block.label}
+        fallback={
+          <p className="hf-section-panel-note">
+            This part of the sidebar hit a problem. Reload to try again.
+          </p>
+        }
+      >
+        <Suspense
+          fallback={
+            <div className="hf-section-panel-note" aria-busy="true">
+              <SkeletonText lines={4} />
+            </div>
+          }
+        >
+          <block.component onNavigate={onNavigate} />
+        </Suspense>
+      </ChromeBoundary>
+    </section>
   );
 }

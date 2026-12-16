@@ -110,7 +110,7 @@ export function founderParams(
 export type FounderThread = {
   id: string;
   title: string;
-  // Its last activity (threadGroups groups by it).
+  // Its last activity, when its row says it changed.
   last: string;
   // A turn of it is queued or running.
   live: boolean;

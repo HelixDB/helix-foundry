@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/helixdb/helix-foundry/backend/access"
@@ -77,6 +78,24 @@ func (s *founderStore) ListFoundryAgentThreads(_ context.Context, ws string, pri
 		}
 	}
 	return out, "", nil
+}
+
+func (s *founderStore) GetFoundryAgentThreadKeeping(ctx context.Context, ws, userID string) (foundrymodel.FoundryAgentThreadKeeping, error) {
+	return s.agent.GetFoundryAgentThreadKeeping(ctx, ws, userID)
+}
+
+func (s *founderStore) UpdateFoundryAgentThread(ctx context.Context, ws, userID, id string, change foundrymodel.FoundryAgentThreadChange) (
+	*foundrymodel.FoundryAgentThread, error) {
+	return s.agent.UpdateFoundryAgentThread(ctx, ws, userID, id, change)
+}
+
+func (s *founderStore) CreateFoundryAgentThreadGroup(ctx context.Context, g *foundrymodel.FoundryAgentThreadGroup, limit int) (
+	*foundrymodel.FoundryAgentThreadGroup, error) {
+	return s.agent.CreateFoundryAgentThreadGroup(ctx, g, limit)
+}
+
+func (s *founderStore) SetFoundryAgentThreadAutoSettle(ctx context.Context, ws, userID string, setting foundrymodel.FoundryThreadAutoSettle) error {
+	return s.agent.SetFoundryAgentThreadAutoSettle(ctx, ws, userID, setting)
 }
 
 func (s *founderStore) RecordFoundryAgentThreadGrants(ctx context.Context, ws, id string, granted *foundrymodel.FoundryAgentThreadGrants) error {
@@ -209,6 +228,31 @@ func TestRestrictedMembersTalkToFounder(t *testing.T) {
 		_, err = client.DeleteFoundryAgentThread(eve, &foundryv1.DeleteFoundryAgentThreadRequest{WorkspaceId: "ws-1", Id: mine.GetThreadId()})
 		require.NoError(t, err)
 		assert.NotContains(t, store.agent.threads, mine.GetThreadId())
+	})
+
+	t.Run("keeps its own threads, never the whole view's", func(t *testing.T) {
+		_, err := client.UpdateFoundryAgentThread(eve, &foundryv1.UpdateFoundryAgentThreadRequest{WorkspaceId: "ws-1", Id: "th-old", Pinned: proto.Bool(true)})
+		assert.Equal(t, codes.NotFound, status.Code(err))
+		assert.Nil(t, store.agent.threads["th-old"].PinnedAt)
+
+		sent, err := send("eve-keep", nil)
+		require.NoError(t, err)
+		group, err := client.CreateFoundryAgentThreadGroup(eve, &foundryv1.CreateFoundryAgentThreadGroupRequest{WorkspaceId: "ws-1", Name: "Billing",
+			ClientToken: "eve-group"})
+		require.NoError(t, err)
+		kept, err := client.UpdateFoundryAgentThread(eve, &foundryv1.UpdateFoundryAgentThreadRequest{WorkspaceId: "ws-1", Id: sent.GetTurn().GetThreadId(),
+			Pinned: proto.Bool(true), GroupId: proto.String(group.GetGroup().GetId())})
+		require.NoError(t, err)
+		assert.NotNil(t, kept.GetThread().GetPinnedAt())
+		assert.Equal(t, group.GetGroup().GetId(), kept.GetThread().GetGroupId())
+		_, err = client.SetFoundryAgentThreadSettings(eve, &foundryv1.SetFoundryAgentThreadSettingsRequest{WorkspaceId: "ws-1",
+			AutoSettle: foundryv1.FoundryThreadAutoSettle_FOUNDRY_THREAD_AUTO_SETTLE_WEEK})
+		require.NoError(t, err)
+		listed, err := client.ListFoundryAgentThreads(eve, &foundryv1.ListFoundryAgentThreadsRequest{WorkspaceId: "ws-1"})
+		require.NoError(t, err)
+		assert.Equal(t, foundryv1.FoundryThreadAutoSettle_FOUNDRY_THREAD_AUTO_SETTLE_WEEK, listed.GetAutoSettle())
+		require.Len(t, listed.GetGroups(), 1)
+		assert.Equal(t, "Billing", listed.GetGroups()[0].GetName())
 	})
 
 	t.Run("relays no draft's answers", func(t *testing.T) {

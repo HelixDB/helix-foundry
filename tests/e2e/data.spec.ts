@@ -2632,7 +2632,7 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
     details: [expect.objectContaining({ reason: "FOUNDRY_PRO_REQUIRED" })],
   });
 
-  // The gate leads to Plan & billing; after checkout, Data offers databases.
+  // The gate leads to Settings › Plan; after checkout, Data offers databases.
   await gate.getByRole("link", { name: "Upgrade to Pro" }).click();
   await expect(page).toHaveURL(/\/settings\/billing$/);
   await page.getByRole("button", { name: "Upgrade", exact: true }).click();
@@ -3153,6 +3153,7 @@ test("lists connections by category, with the kinds to add under them", async ({
     "Amazon RDS and Aurora",
     "Google Cloud SQL",
     "Azure Database",
+    "PlanetScale",
     "Amazon S3",
   ]);
   // A connection's page marks its category.
@@ -3751,13 +3752,13 @@ test("opens a connector's form from a link to its workspace", async ({
   await expect(addData(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/ontology\/new$/);
   await expect(
-    page.getByRole("button", { name: "Workspace: Initech" }),
+    page.getByRole("button", { name: "Account and workspace: Initech" }),
   ).toBeVisible();
 
   // With another workspace open, the link opens its own, and it stays chosen.
   await page.goto(link);
   await expect(
-    page.getByRole("button", { name: "Workspace: Acme" }),
+    page.getByRole("button", { name: "Account and workspace: Acme" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { level: 1, name: "PostgreSQL" }),
@@ -3765,7 +3766,7 @@ test("opens a connector's form from a link to its workspace", async ({
   await page.goto("/");
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
   await expect(
-    page.getByRole("button", { name: "Workspace: Acme" }),
+    page.getByRole("button", { name: "Account and workspace: Acme" }),
   ).toBeVisible();
 
   // A workspace the user isn't in switches nothing, and a kind Foundry
@@ -3779,7 +3780,7 @@ test("opens a connector's form from a link to its workspace", async ({
   ).toBeVisible();
   await expect(page).toHaveURL(/\/data\/new$/);
   await expect(
-    page.getByRole("button", { name: "Workspace: Acme" }),
+    page.getByRole("button", { name: "Account and workspace: Acme" }),
   ).toBeVisible();
 });
 

@@ -125,6 +125,7 @@ describe("the catalog", () => {
       "rds",
       "cloudsql",
       "azure",
+      "planetscale",
       "s3",
       "stripe",
       "workos",
@@ -223,7 +224,7 @@ describe("the kinds a workspace may add", () => {
     ]);
     expect(
       addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug),
-    ).toEqual(["mysql", "rds", "cloudsql", "azure"]);
+    ).toEqual(["mysql", "rds", "cloudsql", "azure", "planetscale"]);
   });
 
   it("offers a hosted database as the first engine offered, available while either engine is", () => {
@@ -239,6 +240,7 @@ describe("the kinds a workspace may add", () => {
       ["rds", "postgres", true],
       ["cloudsql", "postgres", true],
       ["azure", "postgres", true],
+      ["planetscale", "postgres", true],
     ]);
     expect(hosted([{ kind: "stripe" }])).toEqual([]);
   });
@@ -284,6 +286,7 @@ describe("the kinds a workspace may add", () => {
       "rds",
       "cloudsql",
       "azure",
+      "planetscale",
       "s3",
     ]);
     expect(

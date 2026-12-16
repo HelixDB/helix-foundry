@@ -20,13 +20,14 @@ import {
 // the load's competency questions its Questions, which fill it (while the
 // ontology has no question, they are one-click asks instead); a
 // message is a thread of Founder's, whose answers are the Analyst's, inline.
-// Founder in the nav (and /) always opens a new chat. Its threads are the
-// dock's, in the sidebar by recency (the dock goes on from the page's), one
-// line each, with a context menu, and with the Analyst's threads from before
-// Founder under them, read only. A thread opens to the side of the page's
-// own. The page has no dock. On a phone the threads are in the drawer. The
-// Load picker's load goes with each message, as does an entity's name from
-// its page.
+// New chat at the sidebar's top (and /) always opens a new chat. Its threads
+// are the dock's, in the sidebar by recency (the dock goes on from the
+// page's), one line each, with a context menu, and with the Analyst's
+// threads from before Founder under Settled, read only. How a person keeps
+// them (pins, groups, Settled) is threads.spec.ts's. A thread opens to the
+// side of the page's own. The page has no dock. On a phone the threads are
+// in the drawer. The Load picker's load goes with each message, as does an
+// entity's name from its page.
 
 const dockOf = (page: Page) =>
   page.getByRole("complementary", { name: "Founder" });
@@ -73,8 +74,8 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
   await expect(
     page
       .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("link", { name: "Founder", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
+      .locator('[aria-current="page"]'),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("heading", { level: 1, name: HELLO }),
   ).toBeVisible();
@@ -125,8 +126,7 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
       .getByRole("region", { name: "Answer" }),
   ).toBeVisible();
   // The bar holds the thread's title, written once its first turn ended
-  // (the mock's: the message's first 6 words); the sidebar lists it today,
-  // open.
+  // (the mock's: the message's first 6 words); the sidebar lists it, open.
   await expect(
     page.getByRole("heading", {
       level: 1,
@@ -136,7 +136,7 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
   ).toBeVisible();
   await expect(
     threadsOf(page)
-      .getByRole("list", { name: "Today" })
+      .getByRole("list", { name: "Threads" })
       .getByRole("link", { name: /^What is each customer under contract/ }),
   ).toHaveAttribute("aria-current", "page");
   // The conversation followed its end, the reply's composer pinned at the
@@ -256,13 +256,10 @@ test("opens a thread started in the dock, and shows no dock of its own", async (
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Founder in the nav opens a new chat, never the dock's thread, which the
-  // sidebar lists and opens.
-  await page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Founder", exact: true })
-    .click();
-  await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
+  // New chat opens a new chat, never the dock's thread, which the sidebar
+  // lists and opens.
+  await page.getByRole("link", { name: "New chat" }).click();
+  await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?new=1$/);
   await expect(
     page.getByRole("heading", { level: 1, name: HELLO }),
   ).toBeVisible();
@@ -327,7 +324,12 @@ test("opens an Analyst thread from before Founder read only, from the sidebar", 
     { question, clientToken: "e2e-analyst-thread" },
   );
   await page.goto("/ask/ont_acme_contracts");
-  // Under Founder's threads, in Earlier questions.
+  // Under Founder's threads, in Settled's Earlier questions: Settled opens
+  // to show them.
+  const settled = threadsOf(page).getByRole("button", { name: /^Settled/ });
+  await expect(settled).toHaveAttribute("aria-expanded", "false");
+  await expect(settled).toHaveText("Settled1");
+  await settled.click();
   const link = threadsOf(page)
     .getByRole("list", { name: "Earlier questions" })
     .getByRole("link", { name: /^How are the invoices doing\?/ });
@@ -499,11 +501,16 @@ const chat = (id: string, title: string, at: Date): FoundryAgentThread => ({
   updatedAt: at.toISOString(),
 });
 
-test("groups Founder's threads by when they last changed, the Analyst's under them", async ({
+test("lists Founder's threads by recency, those idle past a day and the Analyst's under Settled", async ({
   page,
 }) => {
   await listThreads(page, [
     chat("thr_now", "Who signed the services agreement?", new Date()),
+    chat(
+      "thr_hours",
+      "Which customers renew next?",
+      new Date(Date.now() - 3 * 3_600_000),
+    ),
     chat(
       "thr_week",
       "Which invoices bill no customer under contract?",
@@ -528,28 +535,38 @@ test("groups Founder's threads by when they last changed, the Analyst's under th
   await signIn(page);
   await page.goto("/ask/ont_acme_contracts");
   const threads = threadsOf(page);
-  await expect(threads.getByRole("heading", { level: 2 })).toHaveText([
-    "Today",
-    "Previous 7 days",
-    "Older",
-    "Earlier questions",
+  // No groups by date: the recent ones, newest first, with how long ago.
+  await expect(threads.getByRole("heading", { level: 2 })).toHaveCount(0);
+  await expect(
+    threads.getByRole("list", { name: "Threads" }).getByRole("link"),
+  ).toHaveText([
+    "Who signed the services agreement?now",
+    "Which customers renew next?3h",
   ]);
+  // Untouched for over a day (the setting none was chosen of), they are
+  // Settled, closed until opened, with the Analyst's earlier questions.
+  const settled = threads.getByRole("button", { name: /^Settled/ });
+  await expect(settled).toHaveText("Settled4");
+  await expect(settled).toHaveAttribute("aria-expanded", "false");
   await expect(
-    threads.getByRole("list", { name: "Today" }).getByRole("link"),
-  ).toHaveText(["Who signed the services agreement?now"]);
-  await expect(
-    threads.getByRole("list", { name: "Previous 7 days" }).getByRole("link"),
-  ).toHaveText([/^Which invoices bill no customer under contract\?\dd$/]);
+    threads.getByRole("list", { name: "Settled threads" }),
+  ).toHaveCount(0);
+  await settled.click();
+  await expect(settled).toHaveAttribute("aria-expanded", "true");
   // From four weeks, the day it last changed.
   await expect(
-    threads.getByRole("list", { name: "Older" }).getByRole("link"),
+    threads.getByRole("list", { name: "Settled threads" }).getByRole("link"),
   ).toHaveText([
+    /^Which invoices bill no customer under contract\?\dd$/,
     /^What did Globex sign last year\?\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
     /^Untitled\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
   ]);
   await expect(
     threads.getByRole("list", { name: "Earlier questions" }).getByRole("link"),
   ).toHaveText(["Who renewed last quarter?now"]);
+  // This browser keeps it open.
+  await page.reload();
+  await expect(settled).toHaveAttribute("aria-expanded", "true");
   // Each opens on Founder's page: a chat, or the Analyst's thread.
   await expect(
     threads.getByRole("link", { name: /^Who signed the services/ }),
@@ -590,16 +607,11 @@ test("on a phone, opens a new chat, with Founder's threads in the drawer", async
   const drawer = page.getByRole("dialog", { name: "Navigation" });
   const sections = drawer.getByRole("navigation", { name: "Main navigation" });
   await expect(sections.getByRole("link")).toHaveCount(4);
-  await expect(
-    sections.getByRole("link", { name: "Founder", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
+  const newChat = drawer.getByRole("link", { name: "New chat" });
+  await expect(newChat).toHaveAttribute("aria-current", "page");
   const threads = drawer.getByRole("region", { name: "Threads" });
-  await expect(threads.getByRole("link", { name: "New chat" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
   await expect(
-    threads.getByRole("list", { name: "Today" }).getByRole("link"),
+    threads.getByRole("list", { name: "Threads" }).getByRole("link"),
   ).toHaveText([/^What ontologies do I have/]);
   await threads
     .getByRole("link", { name: /^What ontologies do I have/ })
@@ -609,10 +621,10 @@ test("on a phone, opens a new chat, with Founder's threads in the drawer", async
   await expect(
     logOf(page).getByText(/^This workspace has \d+ ontologies: /),
   ).toBeVisible({ timeout: 20_000 });
-  // With no way back but the drawer's: Founder there is a new chat again.
+  // With no way back but the drawer's: New chat there is a new chat again.
   await expect(main.getByRole("button", { name: "Threads" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open navigation" }).click();
-  await sections.getByRole("link", { name: "Founder", exact: true }).click();
+  await newChat.click();
   await expect(drawer).toHaveCount(0);
   await expect(
     page.getByRole("heading", { level: 1, name: HELLO }),
@@ -742,12 +754,13 @@ test("an answer on Founder's page: the question as its heading in a bubble, Work
 
 test("marks a live thread Working in place of its time", async ({ page }) => {
   await listThreads(page, [
+    // Newest first: the live one a second after the other.
     { ...chat("thr_live", "Who signed?", new Date()), live: true },
-    chat("thr_idle", "What did Globex sign?", new Date()),
+    chat("thr_idle", "What did Globex sign?", new Date(Date.now() - 1000)),
   ]);
   await signIn(page);
   await page.goto("/ask/ont_acme_contracts");
-  const today = threadsOf(page).getByRole("list", { name: "Today" });
+  const today = threadsOf(page).getByRole("list", { name: "Threads" });
   await expect(today.getByRole("link")).toHaveText([
     "Who signed?",
     "What did Globex sign?now",
@@ -773,7 +786,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   const first = await startFounderThread(page, "What ontologies do I have?");
   const second = await startFounderThread(page, "Which loads are current?");
   await page.goto(`/ask/ont_acme_contracts?chat=${first}`);
-  const today = threadsOf(page).getByRole("list", { name: "Today" }),
+  const today = threadsOf(page).getByRole("list", { name: "Threads" }),
     row = (name: RegExp) => today.getByRole("link", { name });
   const menu = page.getByRole("menu", { name: /^Thread: / });
   // The thread is read and its composer focused before the menu takes the
@@ -786,13 +799,17 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   ).toBeFocused();
 
   // A right-click opens it, its first item focused; Escape closes it and
-  // gives the focus back to the row.
+  // gives the focus back to the row. Pin, Settle and the groups to move it
+  // to are threads.spec.ts's.
   await row(/^Which loads are current/).click({ button: "right" });
   await expect(menu.getByRole("menuitem")).toHaveText([
     "Open",
     "Open to the side",
     "Open in new browser tab",
     "Copy link",
+    "Pin",
+    "Settle",
+    "New group…",
     "Delete",
   ]);
   await expect(

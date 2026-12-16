@@ -1,6 +1,12 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type {
   AgentActionResponse,
   AgentRuntime,
+  AgentThreadGroupResponse,
+  AgentThreadSettings,
+  AgentThreadUpdateResponse,
+  CreateAgentThreadGroupRequest,
+  UpdateAgentThreadGroupRequest,
   FoundryAgentHostPairingResponse,
   FoundryAgentHostResponse,
   FoundryAgentRuntimeResponse,
@@ -32,6 +38,10 @@ import {
   reduceTurnEvents,
   type TurnStream,
 } from "./model";
+import {
+  applyThreadChange,
+  type ThreadChange,
+} from "../ontology/thread-organize";
 
 // Founder's WFE calls (src/shared/wfe.ts "Agent"), and the analytics
 // each reports: never the text, a name or a payload.
@@ -241,6 +251,87 @@ export async function removeQueuedMessage(ws: string, turnId: string) {
 /** Deletes one of the caller's threads; a live turn of it stops. */
 export const deleteAgentThread = (ws: string, id: string) =>
   api(`${at(ws)}/threads/${enc(id)}`, undefined, "DELETE");
+
+/** The WFE call that makes a change to how the caller keeps their threads. */
+const threadCall = (ws: string, c: ThreadChange) => {
+  switch (c.kind) {
+    case "thread":
+      return api<AgentThreadUpdateResponse>(
+        `${at(ws)}/threads/${enc(c.id)}`,
+        c.patch,
+        "PATCH",
+      );
+    case "renameGroup":
+      return api<AgentThreadGroupResponse>(
+        `${at(ws)}/thread-groups/${enc(c.id)}`,
+        { name: c.name } satisfies UpdateAgentThreadGroupRequest,
+        "PATCH",
+      );
+    case "deleteGroup":
+      return api(`${at(ws)}/thread-groups/${enc(c.id)}`, undefined, "DELETE");
+    case "autoSettle":
+      return api<AgentThreadSettings>(
+        `${at(ws)}/thread-settings`,
+        { autoSettle: c.autoSettle } satisfies AgentThreadSettings,
+        "PUT",
+      );
+  }
+};
+
+/**
+ * Makes a change to how the caller keeps their threads (a pin, a group, a
+ * settle mark, a group renamed or deleted, the auto-settle setting): shown
+ * in the cached list at once, put back as it was when the WFE refuses it
+ * (the refusal is thrown), and read again either way.
+ */
+export async function changeThreads(
+  qc: QueryClient,
+  ws: string,
+  c: ThreadChange,
+) {
+  const { queryKey } = agentQueries.threads(ws);
+  await qc.cancelQueries({ queryKey });
+  const before = qc.getQueryData<ThreadsData>(queryKey);
+  qc.setQueryData<ThreadsData>(queryKey, (d) =>
+    d && d !== "off" ? applyThreadChange(d, c, new Date().toISOString()) : d,
+  );
+  try {
+    await threadCall(ws, c);
+  } catch (e) {
+    qc.setQueryData(queryKey, before);
+    throw e;
+  } finally {
+    void qc.invalidateQueries({ queryKey });
+  }
+}
+type ThreadsData = ListAgentThreadsResponse | "off";
+
+/**
+ * Makes one of the caller's groups of threads (its own client token, so the
+ * WFE makes it once) and adds it last to the cached list once made.
+ */
+export async function createThreadGroup(
+  qc: QueryClient,
+  ws: string,
+  name: string,
+) {
+  const { group } = await api<AgentThreadGroupResponse>(
+    `${at(ws)}/thread-groups`,
+    {
+      name,
+      clientToken: crypto.randomUUID(),
+    } satisfies CreateAgentThreadGroupRequest,
+  );
+  qc.setQueryData<ThreadsData>(agentQueries.threads(ws).queryKey, (d) =>
+    d && d !== "off"
+      ? {
+          ...d,
+          groups: [...(d.groups || []).filter((g) => g.id !== group.id), group],
+        }
+      : d,
+  );
+  return group;
+}
 
 /**
  * Runs the action as shown: its payload's hash. The agent goes on from it in

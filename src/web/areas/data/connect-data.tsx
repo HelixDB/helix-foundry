@@ -29,6 +29,7 @@ import {
   catalogGroups,
   catalogSlug,
   catalogTitle,
+  providerEngines,
   connectorProvider,
   isEventSource,
   isGatewaySource,
@@ -55,10 +56,11 @@ import { AgentSignIn, SignInReturn } from "./sign-in";
 // `teams` entry).
 //
 // Hosted databases (Supabase, Neon, Amazon RDS and Aurora, Google Cloud SQL,
-// Azure Database) are PostgreSQL and MySQL connections too: each tile,
-// /data/new/<provider> and add=<provider> open its engine's form with the
-// service's guide (model.ts DATABASE_PROVIDERS), a service of both engines
-// with a choice of engine above the form. A tile counts the connections
+// Azure Database, PlanetScale) are PostgreSQL and MySQL connections too: each
+// tile, /data/new/<provider> and add=<provider> open its engine's form with
+// the service's guide (model.ts DATABASE_PROVIDERS), a service of several
+// engines with a choice of engine above the form (PlanetScale's Postgres,
+// Neki and MySQL, providerEngines). A tile counts the connections
 // whose host is the service's (connectorProvider).
 
 // Set per stamp in next.config.ts: empty where API sources take pieces only
@@ -311,16 +313,16 @@ export function KindForm({
 }) {
   const { id } = useWorkspace(),
     kinds = useQuery(connectorKindsQuery(id));
-  // A hosted database's engines the WFE offers, and the one its form is for
-  // (the first offered until another is chosen).
+  // A hosted database's engines whose kinds the WFE offers, and the one its
+  // form is for (the first offered until another is chosen).
   const engines = provider
-      ? DATABASE_PROVIDERS[provider].kinds.filter((k) =>
-          (kinds.data?.kinds || []).some((o) => o.kind === k),
+      ? providerEngines(provider).filter((e) =>
+          (kinds.data?.kinds || []).some((o) => o.kind === e.kind),
         )
       : [],
-    [engine, setEngine] = useState<(typeof engines)[number] | null>(null),
-    kind: ConnectorKindName =
-      (engine && engines.includes(engine) ? engine : engines[0]) ?? entryKind;
+    [picked, setPicked] = useState<string | null>(null),
+    engine = engines.find((e) => e.value === picked) ?? engines[0],
+    kind: ConnectorKindName = engine?.kind ?? entryKind;
   const bound = useQuery({
       ...signInQuery(id, signIn || ""),
       enabled: !!signIn,
@@ -366,12 +368,9 @@ export function KindForm({
     <div className="dc-engine">
       <Segmented
         label="Engine"
-        value={kind}
-        onChange={(v) => setEngine(v as (typeof engines)[number])}
-        options={engines.map((k) => ({
-          value: k,
-          label: catalogTitle(k) || k,
-        }))}
+        value={engine!.value}
+        onChange={setPicked}
+        options={engines.map((e) => ({ value: e.value, label: e.label }))}
       />
     </div>
   );
@@ -396,10 +395,16 @@ export function KindForm({
     <>
       {choice}
       <ConnectionForm
-        key={kind + (teams ? ":teams" : "") + (provider ?? "")}
+        key={
+          kind +
+          (teams ? ":teams" : "") +
+          (provider ?? "") +
+          (engine?.value ?? "")
+        }
         kind={kind}
         teams={teams}
         provider={provider}
+        engine={engine?.value}
         setup={chosen.s3}
         slack={chosen.slack}
         // Where Helix's Slack app reads Slack, it is how Slack connects:

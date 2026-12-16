@@ -79,7 +79,10 @@ test.beforeEach(async () => {
 test("runs on the default", async ({ page }) => {
   await signIn(page);
   await page.goto("/settings");
-  await page.getByRole("tab", { name: "AI models" }).click();
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("link", { name: "AI models" })
+    .click();
   await expect(page).toHaveURL(/\/settings\/ai$/);
   await expect(radio(page, "Default")).toBeChecked();
   await expect(

@@ -267,7 +267,7 @@ test("a question it can't answer says what it lacks and drafts the version that 
   expect(url.searchParams.get("goal")).toContain("Which invoices are unpaid");
 });
 
-/** A result as the Foundry MCP returns it to a workspace with compact answer cards (Settings › Answers). */
+/** A result as the Foundry MCP returns it to a workspace with compact answer cards (Settings › Threads' Answers). */
 const compact = (r: ReturnType<typeof asked>) => ({
   ...r,
   _meta: { [META]: { ...r._meta[META], display: "compact" } },

@@ -281,14 +281,15 @@ test("a restricted member sees only what their sources cover", async ({
   // Founder opens on the one ontology shared with her.
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts/);
   const nav = as.getByRole("list", { name: "Workspace" });
-  await expect(nav.getByRole("link")).toHaveText([
-    "Founder",
-    "Dashboards",
-    "Ontologies",
-  ]);
-  await expect(as.getByRole("navigation", { name: "Data" })).toHaveCount(0);
-  await expect(as.getByRole("link", { name: "Settings" })).toHaveCount(0);
-  await expect(as.getByRole("button", { name: "Search" })).toHaveCount(0);
+  await expect(nav.getByRole("link")).toHaveText(["Dashboards", "Ontologies"]);
+  await expect(as.getByRole("link", { name: "New chat" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(as.getByRole("link", { name: "Connectors" })).toHaveCount(0);
+  await expect(
+    as.getByRole("link", { name: "Settings", exact: true }),
+  ).toHaveCount(0);
   await expect(
     as.getByRole("combobox", { name: "Load", exact: true }),
   ).toHaveCount(0);
@@ -409,12 +410,21 @@ test("a restricted member sees only what their sources cover", async ({
     await as.goto(path);
     await expect(as, path).toHaveURL(/\/ask(\/|\?|$)|\/ontology\/ont_/);
   }
+  // Her Settings is Personal alone (her theme and threads), opening on
+  // Appearance.
   await as.getByRole("button", { name: "Account" }).click();
-  await expect(as.getByRole("menuitem", { name: "Settings" })).toHaveCount(0);
+  await expect(as.getByRole("menu").getByRole("menuitem")).toHaveText([
+    "All workspaces",
+    "Create workspace",
+    "Settings",
+    "Slack",
+    "Sign out",
+  ]);
+  await as.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(as).toHaveURL(/\/settings\/appearance$/);
   await expect(
-    as.getByRole("menuitem", { name: "Plan & billing" }),
-  ).toHaveCount(0);
-  await as.keyboard.press("Escape");
+    as.getByRole("navigation", { name: "Settings pages" }).getByRole("heading"),
+  ).toHaveText(["Personal"]);
 
   // Nothing she did asked for what the WFE refuses her, or read the
   // database.
@@ -461,7 +471,7 @@ test("a grantee asks Founder about what's shared, and gets no cards", async ({
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts$/);
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Ontologies"]);
+  ).toHaveText(["Dashboards", "Ontologies"]);
   await expect(
     as.getByRole("heading", {
       level: 1,
@@ -569,7 +579,7 @@ test("a member who can't query reads only what their sources cover", async ({
   // ontology he reads, and offers no other.
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Ontologies"]);
+  ).toHaveText(["Dashboards", "Ontologies"]);
   await as.goto("/ask");
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts/);
   await as.getByRole("combobox", { name: "Ontology" }).click();
@@ -1045,9 +1055,9 @@ test("offers a grantee nothing of the sample or of getting into production", asy
   await signIn(as, "eve@example.com");
   await expect(as).toHaveURL(/\/ask\/ont_acme_contracts/);
   await expect(composerOf(as)).toBeVisible();
-  await expect(
-    as.getByRole("region", { name: "Getting into production" }),
-  ).toHaveCount(0);
+  await expect(as.getByRole("region", { name: "Getting started" })).toHaveCount(
+    0,
+  );
   await expect(as.getByRole("region", { name: "Sample data" })).toHaveCount(0);
   // The page it can't have sends it home.
   await as.goto("/ontology/sample");
@@ -1088,16 +1098,16 @@ test("a member reading through grants isn't sent to query the database", async (
   await signIn(as, "alan@example.com");
   await as.goto("/ask/ont_acme_contracts");
   await expect(composerOf(as)).toBeVisible();
-  await expect(
-    as.getByRole("region", { name: "Getting into production" }),
-  ).toHaveCount(0);
+  await expect(as.getByRole("region", { name: "Getting started" })).toHaveCount(
+    0,
+  );
   // Given it back he stays restricted, so he still reads through grants.
   await mock.configure({ memberQueryRead: true });
   await as.reload();
   await expect(composerOf(as)).toBeVisible();
-  await expect(
-    as.getByRole("region", { name: "Getting into production" }),
-  ).toHaveCount(0);
+  await expect(as.getByRole("region", { name: "Getting started" })).toHaveCount(
+    0,
+  );
 });
 
 test("the Analyst's threads say why they can't be read, with a retry", async ({
@@ -1119,6 +1129,8 @@ test("the Analyst's threads say why they can't be read, with a retry", async ({
   );
   await page.goto("/ask/ont_acme_contracts");
   const threads = page.getByRole("navigation", { name: "Threads" });
+  // The earlier questions are under Settled, which shows while they fail.
+  await threads.getByRole("button", { name: /^Settled/ }).click();
   await expect(threads.getByRole("alert")).toContainText(
     "Couldn’t read the earlier questions: the questions couldn't be read",
     { timeout: 15_000 },
@@ -1206,7 +1218,7 @@ test("giving a member sources restricts them, and taking them away widens nothin
   await signIn(as, "alan@example.com");
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Ontologies"]);
+  ).toHaveText(["Dashboards", "Ontologies"]);
 
   // His last source taken away, he reads nothing, not everything.
   const again = await openSources(page, "people", "Alan Turing");
@@ -1229,10 +1241,10 @@ test("giving a member sources restricts them, and taking them away widens nothin
   await as.goto("/data");
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Agents", "Ontologies"]);
+  ).toHaveText(["Dashboards", "Agents", "Ontologies", "Connectors"]);
   await expect(
     as
-      .getByRole("navigation", { name: "Data" })
+      .getByRole("list", { name: "Workspace" })
       .getByRole("link", { name: "Connectors" }),
   ).toHaveAttribute("aria-current", "page");
 });

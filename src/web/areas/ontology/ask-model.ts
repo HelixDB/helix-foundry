@@ -2279,48 +2279,6 @@ export function threadsOf(questions: readonly FoundryQuestion[]): Thread[] {
     .sort((a, b) => b.last.localeCompare(a.last));
 }
 
-/** A heading of the thread list: when its threads were last asked in. */
-export type ThreadGroup<T = Thread> = {
-  label: "Today" | "Previous 7 days" | "Older";
-  threads: T[];
-};
-
-/**
- * Threads, newest first as threadsOf sorts them, grouped by when their
- * newest question was asked (`last`; Founder's threads too, founder-model.ts),
- * in local time: today (or later, for a clock behind the server's), the 7
- * days before today, then older or undated. Each group keeps its threads'
- * order; empty groups are left out.
- *
- * @example
- * const at = (id: string, last: Date) => ({ id, questions: [], last: last.toISOString(), live: false });
- * threadGroups(
- *   [at("a", new Date(2026, 9, 22, 9)), at("b", new Date(2026, 9, 15, 0)), at("c", new Date(2026, 9, 14, 23))],
- *   new Date(2026, 9, 22, 15),
- * ).map((g) => [g.label, g.threads.map((t) => t.id)]);
- * // [["Today", ["a"]], ["Previous 7 days", ["b"]], ["Older", ["c"]]]
- */
-export function threadGroups<T extends { last: string }>(
-  threads: readonly T[],
-  now: Date,
-): ThreadGroup<T>[] {
-  const day = (back: number) =>
-    new Date(now.getFullYear(), now.getMonth(), now.getDate() - back).getTime();
-  const today = day(0),
-    week = day(7);
-  // An unreadable date is NaN, which no comparison holds: Older.
-  const labelOf = (t: T): ThreadGroup["label"] => {
-    const at = Date.parse(t.last);
-    return at >= today ? "Today" : at >= week ? "Previous 7 days" : "Older";
-  };
-  return (["Today", "Previous 7 days", "Older"] as const)
-    .map((label) => ({
-      label,
-      threads: threads.filter((t) => labelOf(t) === label),
-    }))
-    .filter((g) => g.threads.length > 0);
-}
-
 /**
  * Up to four questions a new thread may start from: an agent draft's
  * competency questions, the ones it was drafted to answer, each once. None

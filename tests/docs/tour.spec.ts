@@ -51,7 +51,7 @@ test("tour: video", async ({ browser }) => {
   await caption(page, "1. Connect and sync your data, and upload documents");
   await click(
     page
-      .getByRole("navigation", { name: "Data" })
+      .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Connectors" }),
   );
   await page.waitForTimeout(2000);
@@ -113,11 +113,7 @@ test("tour: video", async ({ browser }) => {
   await page.waitForTimeout(2500);
 
   await caption(page, "6. Ask it questions in plain language");
-  await click(
-    page
-      .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("link", { name: "Founder", exact: true }),
-  );
+  await click(page.getByRole("link", { name: "New chat" }));
   const suggestion = page
     .getByRole("group", { name: "Suggested questions" })
     .getByRole("button")

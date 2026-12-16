@@ -20,6 +20,7 @@ export function Dialog({
   variant = "center",
   className,
   hideTitle,
+  replayBlock,
   children,
 }: {
   title: string;
@@ -33,6 +34,9 @@ export function Dialog({
   // Keeps the title for screen readers only and drops the built-in close
   // button: the content must render its own visible close control.
   hideTitle?: boolean;
+  // Leaves the whole dialog, title included, out of session replay
+  // (data-replay-block): for one naming a person, as its page's lists are.
+  replayBlock?: boolean;
   children?: ReactNode;
 }) {
   const preview = usePreview(),
@@ -64,6 +68,7 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-label={title}
+      data-replay-block={replayBlock || undefined}
       className={cx(
         "hf-dialog",
         `hf-dialog--${size}`,
@@ -111,6 +116,7 @@ export function ConfirmDialog({
   tone = "default",
   pending,
   requireText,
+  replayBlock,
   onConfirm,
   onCancel,
   children,
@@ -124,6 +130,8 @@ export function ConfirmDialog({
   pending?: boolean;
   // When set, the user must type this text before confirming.
   requireText?: string;
+  // As Dialog's: left out of session replay whole.
+  replayBlock?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
   children?: ReactNode;
@@ -136,6 +144,7 @@ export function ConfirmDialog({
       description={description}
       onClose={onCancel}
       size="sm"
+      replayBlock={replayBlock}
       footer={
         <>
           <Button

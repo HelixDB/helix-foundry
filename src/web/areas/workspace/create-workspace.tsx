@@ -1,21 +1,9 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
-import { LOCAL, TEAM } from "../../../shared/deployment";
-import {
-  Button,
-  Dialog,
-  DropdownMenu,
-  MenuItem,
-  MenuLabel,
-  MenuSeparator,
-} from "../../kit";
+import { LOCAL } from "../../../shared/deployment";
+import { Button, Dialog } from "../../kit";
 import { firstTouch, trackEvent } from "../../analytics";
-import { paths } from "../../paths";
-import type { ShellWorkspace } from "../../ui";
 import { createWorkspace, slugify } from "../../workspaces";
-import { initials } from "./people";
 
 // Creates a workspace in the stamp's default region and opens it.
 export function CreateWorkspaceDialog({
@@ -100,78 +88,5 @@ export function CreateWorkspaceDialog({
         </div>
       </form>
     </Dialog>
-  );
-}
-
-// The sidebar's workspace menu: switch, see them all, or create one.
-export function WorkspaceSwitcher({
-  workspaces,
-  current,
-  onSwitch,
-}: {
-  workspaces: ShellWorkspace[];
-  current: ShellWorkspace;
-  onSwitch: (id: string) => void;
-}) {
-  const [creating, setCreating] = useState(false),
-    navigate = useNavigate();
-  return (
-    <>
-      <DropdownMenu
-        label={`Workspace: ${current.name}`}
-        className="hf-switcher"
-        triggerClassName="hf-switcher-trigger"
-        trigger={
-          <>
-            <span className="hf-ws-mark" aria-hidden>
-              {initials(current.name)}
-            </span>
-            <span className="hf-switcher-text">
-              <strong>{current.name}</strong>
-            </span>
-            <ChevronsUpDown
-              size={14}
-              className="hf-switcher-chevron"
-              aria-hidden
-            />
-          </>
-        }
-      >
-        <MenuLabel>Workspaces</MenuLabel>
-        {workspaces.map((w) => (
-          <MenuItem
-            key={w.id}
-            checked={w.id === current.id}
-            onSelect={() => {
-              if (w.id === current.id) return;
-              onSwitch(w.id);
-              navigate(paths.home());
-            }}
-          >
-            {w.name}
-          </MenuItem>
-        ))}
-        <MenuSeparator />
-        <MenuItem icon={LayoutGrid} to={paths.workspaces()}>
-          All workspaces
-        </MenuItem>
-        {/* A team install has its one workspace. */}
-        {!TEAM && (
-          <MenuItem icon={Plus} onSelect={() => setCreating(true)}>
-            Create workspace
-          </MenuItem>
-        )}
-      </DropdownMenu>
-      {creating && (
-        <CreateWorkspaceDialog
-          onClose={() => setCreating(false)}
-          onCreated={(id) => {
-            setCreating(false);
-            onSwitch(id);
-            navigate(paths.home());
-          }}
-        />
-      )}
-    </>
   );
 }

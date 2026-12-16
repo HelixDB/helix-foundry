@@ -141,6 +141,9 @@ const (
 	// API doesn't serve, which the host records (api.RecordHostChange).
 	ActionAgentKeyUpdated
 
+	// FoundryService again: actions added since, appended.
+	ActionRolePermissionsSet
+
 	actionCount
 )
 
@@ -287,6 +290,7 @@ var actionSpecs = [...]actionSpec{
 	ActionSlackUninstalled:            {"slack_uninstalled", AreaSlack, byWorker, "Slack was uninstalled"},
 	ActionAgentHostPaired:             {"agent_host_paired", AreaFounder, byWorker, "Paired a Founder helper"},
 	ActionAgentKeyUpdated:             {"agent_key_updated", AreaAccess, byHost, "Updated an agent key"},
+	ActionRolePermissionsSet:          {"role_permissions_set", AreaAccess, byAPI, "Changed what roles can do"},
 }
 
 // Every action has a spec: the table is as long as the set.

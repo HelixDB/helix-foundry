@@ -824,6 +824,37 @@ describe("mock questions", () => {
     });
   });
 
+  it("counts a question against the day and month of its latest claim, as the backend's charged_at", async () => {
+    const { load } = await loaded();
+    Object.assign(config, { askStepMs: 100 });
+    // Asked in October's last second, claimed in November's first.
+    vi.setSystemTime(new Date("2026-10-31T23:59:59.950Z"));
+    const q = (await ask({ loadId: load })).body.question;
+    // Queued, it counts nowhere.
+    expect((await call("GET", Q)).body.budget.spentUsdMicros).toBe("0");
+    later(10_000);
+    const done = (await call("GET", `${Q}/${q.id}`)).body.question;
+    expect(done.status).toBe("answered");
+    expect(done.startedAt).toMatch(/^2026-11-01T00:00:00/);
+    expect(Number(done.usdMicros)).toBeGreaterThan(0);
+    expect((await call("GET", Q)).body.budget.spentUsdMicros).toBe(
+      done.usdMicros,
+    );
+    const usage = (await call("GET", "/v1/workspaces/ws_acme/foundry/usage"))
+      .body.usage;
+    expect(
+      usage.days.filter(
+        (d: { task: string }) => d.task === "FOUNDRY_USAGE_TASK_QUESTIONS",
+      ),
+    ).toEqual([
+      {
+        day: "2026-11-01T00:00:00Z",
+        task: "FOUNDRY_USAGE_TASK_QUESTIONS",
+        spentUsdMicros: done.usdMicros,
+      },
+    ]);
+  });
+
   // A model priced free is charged nothing, as the worker charges it: the
   // budget says unmetered, a running question reserves nothing (so a cancel
   // charges nothing), its result spends $0, and a stop at its limits names

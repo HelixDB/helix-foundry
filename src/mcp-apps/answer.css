@@ -61,7 +61,7 @@ body {
 .mx-foot > :only-child {
   margin-left: auto;
 }
-/* A compact card's folds (Settings › Answers): the rest of the answer, its
+/* A compact card's folds (Settings › Threads’ Answers): the rest of the answer, its
    sources, and why an ontology can't answer. */
 .mx-more {
   display: grid;

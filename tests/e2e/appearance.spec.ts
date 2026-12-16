@@ -36,7 +36,7 @@ const dataFont = (page: Page) =>
 async function openAppearance(page: Page) {
   await page.goto("/settings/appearance");
   await expect(
-    page.getByRole("tab", { name: "Appearance", selected: true }),
+    page.getByRole("heading", { level: 1, name: "Appearance" }),
   ).toBeVisible();
 }
 
@@ -68,13 +68,15 @@ test("switches the font, keeps it across a reload, and fetches Geist only once c
   );
   expect(preloaded).toHaveLength(5);
 
-  // Second among Settings' tabs, after General.
+  // First of the Settings panel's pages, under Personal.
   await page.goto("/settings");
-  const tabs = page.getByRole("tablist", { name: "Settings" }).getByRole("tab");
-  await expect(tabs.nth(0)).toHaveText("General");
-  await expect(tabs.nth(1)).toHaveText("Appearance");
-  await page.getByRole("tab", { name: "Appearance" }).click();
+  const pages = page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("link");
+  await expect(pages.nth(0)).toHaveText("Appearance");
+  await pages.nth(0).click();
   await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await expect(pages.nth(0)).toHaveAttribute("aria-current", "page");
   const helix = page.getByRole("radio", { name: "Helix Mono" }),
     geistCard = page.getByRole("radio", { name: "Geist" });
   await expect(helix).toBeChecked();
@@ -174,7 +176,7 @@ test("switches the font from the command palette", async ({ page }) => {
   expect(await dataFont(page)).toBeNull();
 });
 
-test("the theme is the account menu's: a change in either shows in the other", async ({
+test("the theme is the palette's too: a change in either shows in the other", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "light" });
@@ -189,11 +191,14 @@ test("the theme is the account menu's: a change in either shows in the other", a
   expect(
     await page.evaluate(() => document.documentElement.dataset.theme),
   ).toBe("dark");
-  await page.getByRole("button", { name: "Account" }).click();
+  // The palette offers the themes not in use.
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Search your workspace" });
+  await palette.getByRole("combobox").fill("theme");
   await expect(
-    page.getByRole("menuitemradio", { name: "Dark" }),
-  ).toHaveAttribute("aria-checked", "true");
-  await page.getByRole("menuitemradio", { name: "Light" }).click();
+    palette.getByRole("option", { name: /Use the dark theme/ }),
+  ).toHaveCount(0);
+  await palette.getByRole("option", { name: /Use the light theme/ }).click();
   await expect(themes.getByRole("radio", { name: "Light" })).toHaveAttribute(
     "aria-checked",
     "true",

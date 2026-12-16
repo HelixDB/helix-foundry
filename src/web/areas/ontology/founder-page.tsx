@@ -49,7 +49,7 @@ import { OntologyPicker, ontologyName, useOntology } from "./scope";
 
 // /ask/:ontologyId where the build has Founder: Founder, full page. The
 // Analyst page's chrome (its slim bar with the thread's title and the
-// Ontology and Load pickers, Getting into production's card under it)
+// Ontology and Load pickers, Getting started's card under it)
 // around the dock's conversation (its turns, the Analyst's cited answers
 // inline, cards, Undo) and composer, which sends this page (the ontology
 // and the load picked) with each message. Its

@@ -163,10 +163,8 @@ test("says it is sample data, and its link back to the tour shows every step don
   // beside it, even once the workspace has an ontology.
   const panel = page.getByRole("complementary", { name: "Ontologies" });
   await expect(panel).toHaveCount(0);
-  // Nor is Getting into production, which is the Analyst's.
-  const production = page.getByRole("region", {
-    name: "Getting into production",
-  });
+  // Nor is Getting started, which is the Analyst's.
+  const production = page.getByRole("region", { name: "Getting started" });
   await expect(production).toHaveCount(0);
 
   // From here on, nothing is written: reads over POST aside, no call at all.
@@ -221,23 +219,26 @@ test("says it is sample data, and its link back to the tour shows every step don
   ).toHaveCount(1);
   await page.goto("/data/documents");
   await expect(explorer(page).getByText("Acme Corp sample")).toBeVisible();
-  // The sample isn't the workspace's own ontology: creating one comes first.
+  // The sample isn't the workspace's own data: connecting some comes first,
+  // and its question waits for it, however much the sample was asked.
   await page.goto("/ask");
   await expect(page).toHaveURL(/\/ask\/[^/]+$/);
   await expect(production).toContainText("0 of 2");
   // The page beside the rail and the sidebar is under 1100px wide, so it
   // starts minimised: open it.
-  const toggle = production.getByRole("button", {
-    name: /^Getting into production/,
-  });
+  const toggle = production.getByRole("button", { name: /^Getting started/ });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
+  const current = production.locator('[aria-current="step"]');
+  await expect(current).toContainText("Load your own data");
+  await expect(current).toContainText(
+    "The sample shows how it works. Connect your own data to build an ontology of it.",
+  );
   await expect(
-    production.getByRole("link", { name: "New ontology" }),
+    current.getByRole("link", { name: "Connect data" }),
   ).toHaveAttribute("href", "/ontology/new");
-  // The prompt waits for an ontology of the workspace's own.
   await expect(
-    production.getByRole("button", { name: "Copy prompt" }),
+    production.getByRole("button", { name: "Ask a question" }),
   ).toBeDisabled();
   // Making one of the workspace's own is no longer the sample.
   await page.goto("/ontology/new");

@@ -80,7 +80,8 @@ async function load() {
   const guide = (
     form: ConnectionForm,
     provider?: Parameters<typeof guides.ConnectionGuide>[0]["provider"],
-  ) => html(createElement(guides.ConnectionGuide, { form, provider }));
+    engine?: string,
+  ) => html(createElement(guides.ConnectionGuide, { form, provider, engine }));
   const form = <K extends CredentialKind>(
     kind: K,
     patch: Partial<FormOf<K>> = {},
@@ -148,7 +149,9 @@ describe("every guide's links", () => {
       ),
       t.guide(t.form("postgres", { cdc: true })),
       t.guide(t.form("mysql", { cdc: true })),
-      t.guide(t.form("mysql", { host: "aws.connect.psdb.cloud" })),
+      t.guide(t.form("mysql", { cdc: true }), "planetscale"),
+      t.guide(t.form("postgres", { cdc: true }), "planetscale", "postgres"),
+      t.guide(t.form("postgres", { cdc: true }), "planetscale", "neki"),
       t.guide(t.form("sqlserver", { host: "acme.database.windows.net" })),
       // The steps a typed value fills in or picks.
       t.guide(
@@ -721,17 +724,54 @@ describe("database guides", () => {
     expect(out).toContain("binlog_row_image = FULL");
   });
 
-  it("PlanetScale makes a read-only password in its dashboard, not a user in SQL", async () => {
+  it("PlanetScale MySQL makes a Read-only password in Settings, not a user in SQL", async () => {
     const t = await load();
     const markup = t.guide(
       t.form("mysql", { host: "aws.connect.psdb.cloud", cdc: true }),
+      "planetscale",
     );
     expect(text(markup)).not.toContain("CREATE USER");
     expect(text(markup)).toContain("Read-only");
-    expect(text(markup)).toContain("Create password");
+    expect(text(markup)).toContain("Generate password");
+    expect(text(markup)).toContain("VStream");
     expect(hrefs(markup)).toContain(
-      "https://planetscale.com/docs/vitess/connecting/connection-strings",
+      "https://planetscale.com/docs/vitess/security/password-roles",
     );
+  });
+
+  it("PlanetScale Postgres makes a pg_read_all_data role, on port 5432, with logical CDC from its Parameters", async () => {
+    const t = await load();
+    const plain = text(
+      t.guide(t.form("postgres", {}), "planetscale", "postgres"),
+    );
+    expect(plain).toContain("pg_read_all_data");
+    expect(plain).toContain("horizon.psdb.cloud");
+    expect(plain).toContain("6432 is PgBouncer");
+    expect(plain).not.toContain("Replication on");
+    expect(plain).not.toContain("CREATE ROLE");
+    const cdc = t.guide(
+      t.form("postgres", { cdc: true }),
+      "planetscale",
+      "postgres",
+    );
+    expect(text(cdc)).toContain("with Replication on");
+    expect(text(cdc)).toContain("wal_level");
+    expect(text(cdc)).toContain("CREATE PUBLICATION");
+    expect(text(cdc)).not.toContain("WITH REPLICATION");
+    expect(hrefs(cdc)).toContain(
+      "https://planetscale.com/docs/postgres/integrations/logical-cdc",
+    );
+  });
+
+  it("PlanetScale Neki says it is in preview, keeps the username as shown, and has no CDC yet", async () => {
+    const t = await load();
+    const neki = text(
+      t.guide(t.form("postgres", { cdc: true }), "planetscale", "neki"),
+    );
+    expect(neki).toContain("Platform Preview");
+    expect(neki).toContain("router group");
+    expect(neki).toContain("leave change data capture off");
+    expect(neki).not.toContain("CREATE PUBLICATION");
   });
 
   it("Azure SQL Database makes a contained user, with no USE", async () => {

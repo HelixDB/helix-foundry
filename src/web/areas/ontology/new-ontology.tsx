@@ -45,7 +45,7 @@ import {
 } from "../documents/documents-api";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { DASHBOARD_URL } from "../workspace/members";
-import { CreateWorkspaceDialog } from "../workspace/switcher";
+import { CreateWorkspaceDialog } from "../workspace/create-workspace";
 import { AgentSetup } from "./agent-setup";
 import { CompanyPanel } from "./company-step";
 import { createDatabase, createProject, databasesQuery } from "./databases-api";

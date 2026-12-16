@@ -13,6 +13,7 @@ type permission string
 
 const (
 	permRead        permission = "workspace.read"
+	permOwnership   permission = "workspace.ownership.manage"
 	permMembers     permission = "workspace.members.manage"
 	permBilling     permission = "workspace.billing.manage"
 	permSettings    permission = "workspace.settings.manage"
@@ -30,7 +31,7 @@ const (
 // member reads them only through source grants, which a team install doesn't offer
 // yet), so they can ask and explore every ontology.
 var rolePermissions = map[directory.Role]map[permission]bool{
-	directory.RoleOwner: set(permRead, permMembers, permBilling, permSettings, permConnectors, permOntology, permEnrichment,
+	directory.RoleOwner: set(permRead, permOwnership, permMembers, permBilling, permSettings, permConnectors, permOntology, permEnrichment,
 		permAI, permCredentials, permQueryRead, permQueryWrite),
 	directory.RoleAdmin: set(permRead, permMembers, permBilling, permSettings, permConnectors, permOntology, permCredentials,
 		permQueryRead, permQueryWrite),
@@ -211,6 +212,11 @@ var permissions = map[string][]permission{
 	foundry("ListFoundryAgentThreads"):           {permRead},
 	foundry("GetFoundryAgentThread"):             {permRead},
 	foundry("DeleteFoundryAgentThread"):          {permRead},
+	foundry("UpdateFoundryAgentThread"):          {permRead},
+	foundry("CreateFoundryAgentThreadGroup"):     {permRead},
+	foundry("UpdateFoundryAgentThreadGroup"):     {permRead},
+	foundry("DeleteFoundryAgentThreadGroup"):     {permRead},
+	foundry("SetFoundryAgentThreadSettings"):     {permRead},
 	foundry("ListFoundryAgentTurnEvents"):        {permRead},
 	foundry("CancelFoundryAgentTurn"):            {permRead},
 	foundry("EditFoundryAgentTurn"):              {permRead},
@@ -228,6 +234,8 @@ var permissions = map[string][]permission{
 	foundry("SetFoundryAccessGrants"):            {permMembers},
 	foundry("PreviewFoundryAccessChange"):        {permOntology},
 	foundry("ListFoundrySourceAudiences"):        {permMembers},
+	foundry("GetFoundryRolePermissions"):         {permRead},
+	foundry("SetFoundryRolePermissions"):         {permOwnership},
 	foundry("ListFoundryDashboards"):             {permRead},
 	foundry("GetFoundryDashboard"):               {permRead},
 	foundry("CreateFoundryDashboard"):            {permRead},

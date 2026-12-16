@@ -129,7 +129,13 @@ type FoundryAgentThread struct {
 	// threads leaves it out, since Slack's terms forbid copying what the
 	// search returned.
 	SlackSearched bool
-	CreatedAt     time.Time
+	// How its person keeps it (FoundryAgentThreadChange), none of it
+	// activity: when they pinned it (nil: not pinned), the group of theirs
+	// it is in ("" none), and their settle mark (nil: never marked).
+	PinnedAt  *time.Time
+	GroupID   string
+	Mark      *FoundryThreadMark
+	CreatedAt time.Time
 	// UpdatedAt is its last activity: a turn sent, or a turn ending.
 	UpdatedAt time.Time
 }

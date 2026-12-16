@@ -2,10 +2,9 @@ PostgreSQL mark from Devicon v2.17.0 (MIT).
 Source: https://github.com/devicons/devicon/tree/v2.17.0
 Original file: icons/postgresql/postgresql-original.svg. See LICENSE.
 
-Amazon S3 SVG supplied by the user, from Terence Eden / SuperTiny.
-Source: https://icon-icons.com/icon/amazon/130997
-License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
-Pasted markup was normalized to valid XML and the white background rectangle was removed.
+Amazon S3 service icon from AWS's official Architecture Icons (release 07302021, Arch_Storage/64/Arch_Amazon-Simple-Storage-Service_64.svg, as the npm package aws-svg-icons 3.0.0-2021-07-30 vendors it): the white bucket on the Storage category's green gradient, the tile the AWS console shows for S3. The tile is part of the icon and fills the logo's box (`tileLogos` in `src/web/kit/SourceLogo.tsx`), and it reads on both themes, so there is no dark variant. Only the XML declaration, Sketch comment and description, the px width and height and the unused xlink namespace were removed and the title set to "Amazon S3"; the tile and glyph are unmodified.
+Source: https://cdn.jsdelivr.net/npm/aws-svg-icons@3.0.0-2021-07-30/lib/Architecture-Service-Icons_07302021/Arch_Storage/64/Arch_Amazon-Simple-Storage-Service_64.svg
+Used to name the integration (nominative use); the mark belongs to its owner.
 
 MySQL wordmark supplied by the user as MySQL-Logo.wine.svg.
 Source: https://www.logo.wine/logo/MySQL
@@ -115,35 +114,88 @@ License: https://creativecommons.org/publicdomain/zero/1.0/
 
 Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.
 
-Oracle has no logo file: Oracle's Third Party Usage Guidelines for Oracle Logos (https://www.oracle.com/legal/logos/) allow its logos only to those it licenses (Oracle PartnerNetwork members, or by written permission), and Simple Icons no longer carries the mark, so `src/web/kit/SourceLogo.tsx` draws Lucide's Database icon for it.
-
-Amazon Redshift has no logo file: Simple Icons carried an `amazonredshift` mark (13.0.0 has it) but dropped it (15.22.0 and 16.35.0 have none), and Amazon's own icons come under AWS's trademark terms, so `src/web/kit/SourceLogo.tsx` draws Lucide's Warehouse icon for it.
-
-Convex has no logo file: Convex publishes no trademark terms that license its mark to third parties, so `src/web/kit/SourceLogo.tsx` draws Lucide's Orbit icon for it.
-
-Shopify has no logo file: no licence that lets Foundry vendor Shopify's bag mark has been checked against Shopify's brand terms yet, so `src/web/kit/SourceLogo.tsx` draws Lucide's ShoppingBag icon for it.
-
-Klaviyo has no logo file: Simple Icons has no Klaviyo mark, and Klaviyo publishes no trademark terms that license its logo to third parties, so `src/web/kit/SourceLogo.tsx` draws Lucide's Megaphone icon for it.
-
-Meta Ads has no logo file: Meta's brand guidelines (https://about.meta.com/brand/resources/) let others use Meta's logos only with Meta's permission, so `src/web/kit/SourceLogo.tsx` draws Lucide's Megaphone icon for it.
-
-Google Ads has no logo file: Google's brand terms (https://about.google/brand-resource-center/) license the Google Ads mark case by case, for partners in its programmes, so Simple Icons' Google Ads mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's Megaphone icon for it.
-
-Amazon Seller Central has no logo file: Amazon's marks come under its trademark guidelines, which license them case by case (Simple Icons' `amazon` mark is CC0 as a file but not a trademark licence), so `src/web/kit/SourceLogo.tsx` draws Lucide's ShoppingCart icon for it.
-
-sevdesk has no logo file: neither Simple Icons nor Devicon carries its mark, and sevdesk publishes no terms that license it to third parties, so `src/web/kit/SourceLogo.tsx` draws Lucide's ReceiptText icon for it.
-
-SAP HANA has no logo file: SAP's trademark guidelines (https://www.sap.com/about/legal/trademark.html) let third parties name SAP products in text but give the SAP logo only under licence, as official partner logos, so Simple Icons' SAP mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap icon for it.
+Amazon smile mark for Amazon Seller Central, from Wikimedia Commons' copy of Amazon's file (author Amazon.com, Inc., marked public domain there as a text logo): black "a" and the orange #f90 smile. `amazon-dark.svg` makes the black "a" white for the dark theme. Only the 2500px width and height were dropped and a title added; the artwork is unmodified.
+Source: https://commons.wikimedia.org/wiki/File:Amazon_icon.svg
+Brand guidelines: https://www.amazon.com/gp/help/customer/display.html?nodeId=201909000
+Used to name the integration (nominative use); the mark belongs to its owner.
 
 Microsoft 365 and SharePoint app icons from Microsoft's Fluent UI product icons, served by Microsoft's own CDN, unmodified: `microsoft365.svg` is `m365_48x1.svg` and `sharepoint.svg` is `sharepoint_48x1.svg`. Both read on either theme, so neither has a dark variant. They name the Microsoft service a connection reads.
 Source: https://res-1.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/m365_48x1.svg and .../sharepoint_48x1.svg
 Brand guidelines: https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks
 
-Power BI has no logo file: Microsoft's Power BI mark is not under a licence that lets Foundry draw it (Simple Icons dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's ChartColumnBig icon for it.
-
-The hosted database cards (`DATABASE_PROVIDERS` in `src/web/areas/data/model.ts`) reuse the Supabase and Neon logomarks above. Amazon RDS and Aurora, Google Cloud SQL and Azure Database have no logo file: their marks are licensed by AWS's, Google's and Microsoft's trademark guidelines case by case, so `src/web/kit/SourceLogo.tsx` draws Lucide's ServerCog, CloudCog and Cloud icons for them.
+The hosted database cards (`DATABASE_PROVIDERS` in `src/web/areas/data/model.ts`) reuse the Supabase and Neon logomarks above, and Amazon RDS and Aurora, Google Cloud SQL and Azure Database have theirs below.
 
 HubSpot sprocket from Simple Icons v16.35.0 (CC0), using HubSpot's brand color #FF7A59.
 Brand guidelines: https://www.hubspot.com/style-guide
 Source: https://github.com/simple-icons/simple-icons
 License: https://creativecommons.org/publicdomain/zero/1.0/
+
+
+Shopify shopping bag, the full-colour logomark (#95BF47 and #5E8E3E with a white S) from Shopify's official brand assets page, unmodified artwork. Its greens read on either theme, so it has no dark variant.
+Source: https://shopify-assets.shopifycdn.com/shopifycloud/brochure/assets/brand-assets/shopify-logo-shopping-bag-full-color-66166b2e55d67988b56b4bd28b63c271e2b9713358cb723070a92bde17ad7d63.svg
+Brand guidelines: https://www.shopify.com/brand-assets (Trademark Usage Guidelines)
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+SAP logo (the blue gradient SAP box) for SAP HANA, from Wikimedia Commons' copy of SAP SE's official file (credited there to SAP's design system, https://www.sap.com/design-system/digital/foundations/identity/logo; Commons lists the file as public domain, trademarked). Its paths, points and gradient stops are unchanged; the file's `<style>` classes became `fill`/`fill-rule` attributes, the gradient id became `sap-gradient`, and the width and height went, keeping the viewBox. It reads on either theme, so it has no dark variant.
+Brand guidelines: https://www.sap.com/about/legal/trademark.html
+Source: https://commons.wikimedia.org/wiki/File:SAP_2011_logo.svg
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+sevdesk app mark (the white bar chart on its orange-red #FB523B rounded square), taken from the logo that sevdesk's own site serves in its header and on its press page (https://sevdesk.de/presse/). sevdesk publishes no licence for the file. Only the square icon was kept: the "sevdesk" wordmark paths were removed, the viewBox was cropped to the icon (0 0 36 36), and the width and height were dropped. The icon's paths, its fill colours and its rounded clipPath are unchanged. It reads on both themes, so there is no dark variant.
+Source: https://cdn.prod.website-files.com/65c9eb8b18a74904c71e4d3c/65ddcb8c00788f194d437e5d_sevdesk_logo.svg
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Convex color symbol from its official brand kit, unmodified artwork in #F3B01C, #8D2676 and #EE342F; only the width and height were dropped and the viewBox tightened from 0 0 184 188 to the symbol.
+Source: https://www.convex.dev/resources/logos.zip (Logos/SVG/symbol-color.svg)
+Brand guidelines: https://www.convex.dev/brand
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Amazon RDS service icon from AWS's official Architecture Icons (release 07302021, Arch_Database/64/Arch_Amazon-RDS_64.svg, as the npm package aws-svg-icons 3.0.0-2021-07-30 vendors it): the white database glyph on the Database category's blue gradient (#2E27AD to #527FFF), the tile the AWS console still shows for Aurora and RDS (AWS's newer icon packages colour that category magenta). The tile is part of the icon, and the icon reads on both themes, so there is no dark variant. Only the XML declaration, Sketch comment and description, the px width and height and the unused xlink namespace were removed and the title set to "Amazon RDS"; the tile and glyph are unmodified. It stands for RDS and Aurora.
+Source: https://cdn.jsdelivr.net/npm/aws-svg-icons@3.0.0-2021-07-30/lib/Architecture-Service-Icons_07302021/Arch_Database/64/Arch_Amazon-RDS_64.svg
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Amazon Redshift service icon from AWS's official Architecture Icons (release 07302021, Arch_Analytics/Arch_64/Arch_Amazon-Redshift_64.svg, as the npm package aws-svg-icons 3.0.0-2021-07-30 vendors it): the white glyph on the Analytics category's purple gradient, the tile the AWS console shows for Redshift (AWS's newer icon packages make it a flat #8C4FFF). The tile is part of the icon, and the icon reads on both themes, so there is no dark variant. Only the XML declaration, Sketch comment and description, the px width and height and the unused xlink namespace were removed and the title set to "Amazon Redshift"; the tile and glyph are unmodified.
+Source: https://cdn.jsdelivr.net/npm/aws-svg-icons@3.0.0-2021-07-30/lib/Architecture-Service-Icons_07302021/Arch_Analytics/Arch_64/Arch_Amazon-Redshift_64.svg
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Oracle mark from Simple Icons 13.21.0 (CC0), using Oracle's red #F80000. Simple Icons dropped it in 14.0.0, so 13.21.0 is the last release that has it. The only change is that #F80000 is set as the path's fill. It reads on both themes, so there is no dark variant.
+Brand guidelines: https://www.oracle.com/legal/logos.html
+Source: https://github.com/simple-icons/simple-icons/blob/13.21.0/icons/oracle.svg
+License: https://creativecommons.org/publicdomain/zero/1.0/
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Google Ads colour logomark from Google's own product logo set (the icon ads.google.com serves), unmodified artwork in Google's #FBBC04, #4285F4 and #34A853. The empty 192px canvas rectangle and the outer group were removed and the viewBox tightened to the mark.
+Source: https://www.gstatic.com/images/branding/productlogos/ads/v5/192px.svg
+Brand guidelines: https://about.google/brand-resource-center/brand-elements/
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Microsoft Power BI product icon (the yellow bar-chart mark introduced in 2020), full colour, from Wikimedia Commons' copy of Microsoft's file (credited "Microsoft", marked public domain there). Its yellows and oranges read on both themes, so it has no dark variant. The XML declaration, Sketch comment and description were removed, the title set to "Power BI", the 630px width and height dropped and the viewBox tightened from 0 0 630 630 to the bars (77.5 0 475 630); the artwork, gradients and shadow filter are unmodified.
+Source: https://commons.wikimedia.org/wiki/File:New_Power_BI_Logo.svg (https://upload.wikimedia.org/wikipedia/commons/c/cf/New_Power_BI_Logo.svg)
+Brand guidelines: https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Microsoft Azure "A" mark from Microsoft's official Azure Public Service Icons (V21), unmodified: the file is used exactly as shipped, with its own tight 18x18 viewBox and gradients.
+Source: https://arch-center.azureedge.net/icons/Azure_Public_Service_Icons_V21.zip (Icons/other/10018-icon-service-Azure-A.svg)
+Terms: Microsoft_Terms_of_Use.pdf and Azure_Icons_FAQ.pdf in the same archive.
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Meta full-colour logomark (the blue infinity mark with its gradients), from Wikimedia Commons' cropped copy of Meta's primary logo (meta-logo-primary_standardsize.svg from about.facebook.com), marked public domain there; unmodified paths and gradients. The width/height, description and unused namespaces were dropped and a viewBox around the mark added. Meta's own brand kit (https://about.meta.com/brand/resources/meta/company-brand/) offers only lockups whose gradient is an embedded raster image, so it was not used.
+Source: https://commons.wikimedia.org/wiki/File:Meta_Platforms_Inc._logo_(cropped).svg
+Brand guidelines: https://about.meta.com/brand/resources/meta/company-brand/
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Klaviyo flag mark, its official icon (the flag alone is klaviyo.com's favicon and app icon), taken from the Klaviyo wordmark SVG in klaviyo.com's site header. Only the flag's path was kept, unmodified, with the viewBox tightened around it. Its colour is Klaviyo's charcoal #232426, as the favicon shows it. `klaviyo-dark.svg` is the same path in #ffffff. Neither Simple Icons nor Devicon carries a Klaviyo mark, and Klaviyo publishes no licence for its logo.
+Source: https://www.klaviyo.com/ (header logo, viewBox 0 0 581 172, path `M581 45.371h-67.818V0H581l-14.236 22.686z`)
+Brand announcement: https://www.klaviyo.com/newsroom/klaviyo-rebrand
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Google Cloud SQL product icon from Google Cloud's official icon set (core products, Unique Icons/Cloud SQL/SVG/CloudSQL-512-color.svg), in Google's blue, red, yellow and green, which read on both themes, so it has no dark variant. The transparent bounding-box rectangle, the generator comment and the stylesheet were removed (each path's class became its fill), and the 512 canvas was tightened to the artwork (viewBox 52 52 408 408); the paths are unmodified.
+Icons page: https://cloud.google.com/icons
+Source: https://services.google.com/fh/files/misc/core-products-icons.zip
+Brand guidelines: https://about.google/brand-resource-center
+Used to name the integration (nominative use); the mark belongs to its owner.
+
+Microsoft Teams app icon, the current Fluent icon Microsoft introduced in October 2025, from Wikimedia Commons' copy of Microsoft's file (Commons gives its source as https://www.microsoft.com/microsoft-365, author Microsoft, tagged PD-Textlogo and Trademark). The artwork and its tight viewBox are unchanged. It reads on either theme, so it has no dark variant. Microsoft's Fabric CDN (the source of `microsoft365.svg` and `sharepoint.svg`) still serves only the older 2019 Teams icon as `teams_48x1.svg`, so it was not used.
+Source: https://commons.wikimedia.org/wiki/File:Microsoft_Office_Teams_(2025%E2%80%93present).svg
+Brand guidelines: https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks
+Used to name the integration (nominative use); the mark belongs to its owner.

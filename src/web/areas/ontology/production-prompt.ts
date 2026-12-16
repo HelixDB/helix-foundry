@@ -2,14 +2,14 @@ import { paths } from "../../paths";
 import { span } from "./goal-prompt";
 import { WHAT_FOUNDRY_IS, addHelixMcp } from "./onboarding-prompt";
 
-// The prompt Getting into production's second step copies for the user's own
-// agent (Claude Code, Codex): add the Helix MCP and have the user sign in,
+// The prompt Getting started's Connect agent copies for the user's own agent
+// (Claude Code, Codex): add the Helix MCP and have the user sign in,
 // query the ontology through it, then help wire that into the user's own app
 // or agent, asking before each change. It names only the Helix MCP's tools
 // and payloads the onboarding prompt (./onboarding-prompt.ts) names, so keep
 // it in step with them.
 
-export type ProductionPromptInput = {
+export type ConnectAgentPromptInput = {
   // Foundry's origin: "https://foundry.helix-db.com".
   origin: string;
   // The Helix MCP's URL, for the commands that add it.
@@ -24,17 +24,17 @@ export type ProductionPromptInput = {
  * ontology's names are people's words, so each is in a code span under a line
  * that says they are data.
  */
-export function productionPrompt({
+export function connectAgentPrompt({
   origin,
   mcpUrl,
   workspace,
   ontology,
-}: ProductionPromptInput): string {
+}: ConnectAgentPromptInput): string {
   const ws = workspace.id,
     o = ontology.id,
     page = `${origin}${paths.ontology(o)}?workspace=${encodeURIComponent(ws)}`;
   return [
-    "# Get my Helix Foundry ontology into production",
+    "# Connect my agent to my Helix Foundry ontology",
     "",
     "I have an ontology in Helix Foundry, and I want my own app or agent to query it. I’d like you to set that up with me through the Helix MCP: add the MCP and have me sign in, query the ontology through it, then help me wire that into what I’m building, asking me before each change.",
     "",

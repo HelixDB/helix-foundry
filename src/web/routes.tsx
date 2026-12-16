@@ -9,6 +9,9 @@ import {
 import { SELF_HOSTED } from "../shared/deployment";
 import { partnerApps } from "./areas/workspace/partner-apps";
 import { granteeRedirect } from "./areas/workspace/access-model";
+import { useAreaLevels } from "./areas/workspace/roles-access";
+import { areaOfPath, areaOfSection } from "./areas/workspace/roles-model";
+import { primaryNav } from "./shell/nav";
 import { paths } from "./paths";
 import { NotFound } from "./shell/ErrorBoundary";
 
@@ -111,7 +114,8 @@ function ToAgents() {
 // the first ontology arrives stays mounted. A grantee (restricted to what
 // source grants give) is never onboarding, and stays on Ask, its
 // ontologies' overviews, Slack's link page and Founder in Slack
-// (granteeRedirect).
+// (granteeRedirect). Where the user's role has Ask Hidden (Settings ›
+// Roles), / opens the first section it has.
 export function WorkspaceRoutes({
   onboarding,
   grantee,
@@ -121,10 +125,16 @@ export function WorkspaceRoutes({
   grantee: boolean;
   workflows: boolean;
 }) {
-  const { pathname, search } = useLocation();
+  const { pathname, search } = useLocation(),
+    levels = useAreaLevels();
   const offered = (page: ReactNode) => (onboarding ? <ToOnboarding /> : page);
   const away = grantee ? granteeRedirect(pathname, workflows) : undefined;
   if (away) return <Navigate to={away} replace />;
+  const home =
+    pathname === "/" &&
+    levels(areaOfPath(pathname)) === "hidden" &&
+    primaryNav.find((n) => levels(areaOfSection(n.id)) !== "hidden");
+  if (home) return <Navigate to={home.to} replace />;
   return (
     <Routes>
       <Route
