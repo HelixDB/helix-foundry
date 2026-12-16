@@ -17,11 +17,7 @@ import type {
   QueryExpr,
   QueryPeriods,
 } from "../../src/shared/wfe";
-import {
-  WEEKDAYS,
-  cycleOf,
-  cyclePlace,
-} from "../../src/shared/query-buckets";
+import { WEEKDAYS, cycleOf, cyclePlace } from "../../src/shared/query-buckets";
 import { normName } from "./extract";
 import {
   HelixDateTime,
@@ -1356,14 +1352,20 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
     limit: number,
     limitAt: string,
   ) => {
-    const { bucket, time_zone } = g as { bucket?: QueryBucket; time_zone?: string };
+    const { bucket, time_zone } = g as {
+      bucket?: QueryBucket;
+      time_zone?: string;
+    };
     if (time_zone !== undefined && !ianaZone(time_zone))
       return bad(
         `${pointer}/time_zone`,
         `\`${time_zone}\` is not an IANA time zone, such as \`Europe/Berlin\` or \`UTC\``,
       );
     if (time_zone !== undefined && !bucket)
-      return bad(`${pointer}/time_zone`, "a `time_zone` reads a `bucket`: give one");
+      return bad(
+        `${pointer}/time_zone`,
+        "a `time_zone` reads a `bucket`: give one",
+      );
     if (!bucket) return undefined;
     const t = timeTypeOf(g.at, g.prop);
     if (!t)
@@ -1769,8 +1771,9 @@ const DAY = 86_400_000;
 export function ianaZone(zone: string): boolean {
   let resolved: string;
   try {
-    resolved = new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions()
-      .timeZone;
+    resolved = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+    }).resolvedOptions().timeZone;
   } catch {
     return false;
   }
@@ -1919,7 +1922,8 @@ function ordered<G extends { value: GroupValue }>(
             : a.value === null
               ? 1
               : -1
-          : (cyclePlace(String(a.value)) ?? 0) - (cyclePlace(String(b.value)) ?? 0),
+          : (cyclePlace(String(a.value)) ?? 0) -
+            (cyclePlace(String(b.value)) ?? 0),
       )
       .slice(0, limit);
   if (bucket) {

@@ -7,7 +7,15 @@
 import type { QueryBucket } from "./wfe";
 
 /** The days of the week as `day_of_week` names them, Monday first (ISO 8601). */
-export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+export const WEEKDAYS = [
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+  "Sun",
+] as const;
 
 /**
  * How many groups a cyclic bucket has, which a query's `limit` must keep;

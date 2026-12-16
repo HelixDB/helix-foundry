@@ -851,7 +851,11 @@ describe("visual plans", () => {
       ],
       total_groups: 25,
     });
-    for (const hint of [{}, { kind: "line" as const }, { kind: "bar" as const }]) {
+    for (const hint of [
+      {},
+      { kind: "line" as const },
+      { kind: "bar" as const },
+    ]) {
       const plan = visualPlan(hours, byHour, hint);
       expect(plan.title).toBe("Invoices by hour of day (Berlin) of opened at");
       const chart = chartOf(plan);
@@ -859,10 +863,15 @@ describe("visual plans", () => {
       expect(chart.label).toBe("Invoice opened at by hour of day (Berlin)");
       // In the hours' order, not most first, the absent group last.
       expect(chart.points.slice(0, 24).map((p) => p.label)).toEqual(
-        Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`),
+        Array.from(
+          { length: 24 },
+          (_, h) => `${String(h).padStart(2, "0")}:00`,
+        ),
       );
       // An hour is no number and no date: its column is text.
-      expect(plan.kind === "chart" && plan.table.columns[0]?.numeric).toBe(false);
+      expect(plan.kind === "chart" && plan.table.columns[0]?.numeric).toBe(
+        false,
+      );
       expect(plan.note).not.toContain("A line needs");
     }
     const byDay: OntologyQuery = {

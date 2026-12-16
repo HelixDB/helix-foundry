@@ -666,14 +666,33 @@ describe("tileGlyph", () => {
   });
 
   it("draws hours of the day and days of the week as bars, a line asked too (contract 4.46.0)", () => {
-    const hourly = { group_count: { at: 0, prop: "opened_at", bucket: "hour_of_day", time_zone: "Europe/Berlin" } },
-      weekly = { ...SUM_BY, aggregate: { ...SUM_BY.aggregate, group_by: { at: 0, prop: "opened_at", bucket: "day_of_week" }, limit: 7 } };
+    const hourly = {
+        group_count: {
+          at: 0,
+          prop: "opened_at",
+          bucket: "hour_of_day",
+          time_zone: "Europe/Berlin",
+        },
+      },
+      weekly = {
+        ...SUM_BY,
+        aggregate: {
+          ...SUM_BY.aggregate,
+          group_by: { at: 0, prop: "opened_at", bucket: "day_of_week" },
+          limit: 7,
+        },
+      };
     expect(glyph(hourly, "line")).toBe("bar");
     expect(glyph(weekly, "line")).toBe("bar");
     expect(glyph(hourly)).toBe("bar");
     expect(glyph(weekly, "table")).toBe("table");
     // A calendar period keeps its line.
-    expect(glyph({ group_count: { at: 0, prop: "opened_at", bucket: "month" } }, "line")).toBe("line");
+    expect(
+      glyph(
+        { group_count: { at: 0, prop: "opened_at", bucket: "month" } },
+        "line",
+      ),
+    ).toBe("line");
   });
 
   it("draws rows as a table unless asked for a chart", () => {

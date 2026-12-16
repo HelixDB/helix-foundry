@@ -1459,12 +1459,19 @@ describe("the query renderer", () => {
     // A zone without a bucket means nothing: the engine refuses it, and a
     // query read without trust keeps neither; UTC reads as no zone.
     expect(periodsOf({ time_zone: "Europe/Berlin" })).toEqual({});
-    expect(periodsOf({ bucket: "fortnight", time_zone: "Europe/Berlin" })).toEqual({});
-    expect(periodsOf({ bucket: "month", time_zone: 3 })).toEqual({ bucket: "month" });
+    expect(
+      periodsOf({ bucket: "fortnight", time_zone: "Europe/Berlin" }),
+    ).toEqual({});
+    expect(periodsOf({ bucket: "month", time_zone: 3 })).toEqual({
+      bucket: "month",
+    });
     expect(bucketWords({ bucket: "month", time_zone: "UTC" })).toBe("month");
-    expect(bucketWords({ bucket: "day_of_week", time_zone: "America/Argentina/Buenos_Aires" })).toBe(
-      "day of week (Buenos Aires)",
-    );
+    expect(
+      bucketWords({
+        bucket: "day_of_week",
+        time_zone: "America/Argentina/Buenos_Aires",
+      }),
+    ).toBe("day of week (Buenos Aires)");
     expect(
       contractErrors("read_request#/$defs/Query", {
         start: { type: "A" },
