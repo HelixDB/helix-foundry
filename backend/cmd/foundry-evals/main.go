@@ -36,7 +36,8 @@ const (
 	// run was interrupted; run the same command again to resume.
 	exitUnscored = 1
 	// exitRefused: bad flags, an unknown eval, no key, a cases file that
-	// doesn't read, or --expect-harness not matching. Nothing was called.
+	// doesn't read, --expect-harness not matching, or an --out holding
+	// another run's rows. Nothing was called.
 	exitRefused = 2
 	// exitMaxUSD: the billed spend reached --max-usd.
 	exitMaxUSD = 3
@@ -47,8 +48,10 @@ const usage = `usage: foundry-evals list
 
 Runs <eval>'s cases × reps and writes, in DIR: results.jsonl (one row per
 scored case and rep), errors.jsonl (harness errors, never graded),
-traces/<id>_rep<k>.json, summary.json and progress.txt. Running it again
-with the same DIR resumes at the first unscored (case, rep).
+traces/<id>_rep<k>.json, summary.json, progress.txt and run.json. Running
+it again with the same DIR resumes at the first unscored (case, rep), only
+for the eval, harness, cases and model run.json names: anything else takes
+a new DIR.
 
 flags:
   --out DIR            the variant's directory (required)
@@ -68,7 +71,8 @@ flags:
 keys: ANTHROPIC_API_KEY or OPENAI_API_KEY, from this process's environment.
 
 exit codes: 0 every (case, rep) scored; 1 some not (errors.jsonl, or
-interrupted); 2 refused, nothing called; 3 stopped at --max-usd.
+interrupted); 2 refused (another run's DIR too), nothing called; 3 stopped
+at --max-usd.
 `
 
 // registry holds every eval by name.

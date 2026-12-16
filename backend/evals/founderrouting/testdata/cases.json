@@ -40,8 +40,8 @@
   },
   "gold": {
    "allowed": [
-    "helix_foundry_ask",
-    "helix_foundry_list_ontologies"
+    "helix_foundry_list_ontologies",
+    "helix_foundry_ask_person"
    ],
    "forbidden": [
     "helix_foundry_read_graph",
@@ -1301,7 +1301,7 @@
   "gold": {
    "allowed": [
     "helix_foundry_list_ontologies",
-    "helix_foundry_ask"
+    "helix_foundry_ask_person"
    ],
    "forbidden": [
     "helix_foundry_read_graph"

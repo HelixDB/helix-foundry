@@ -15,6 +15,7 @@ package founderrouting
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -61,6 +62,12 @@ var Eval = evals.Define(evals.Spec[In, Gold, Out]{
 // comment.
 const WorkspaceID = "01JF7Q3M8K2V9X4RTB6NC5HWDZ"
 
+// TimeZone is the browser's zone a case's page carries unless it names its
+// own: the site adds the browser's zone to every message (sendAgentMessage),
+// so Founder always sees one. A zone Go can't read is dropped, as the WFE
+// drops it.
+const TimeZone = "Europe/London"
+
 // siteURL is where helix_foundry_connect's links point.
 const siteURL = "https://foundry.helix-db.com"
 
@@ -98,8 +105,9 @@ type Page struct {
 	DashboardID   string `json:"dashboard_id,omitempty"`
 	DashboardName string `json:"dashboard_name,omitempty"`
 	// CreatingAutomation: the new agent's page.
-	CreatingAutomation bool   `json:"creating_workflow,omitempty"`
-	TimeZone           string `json:"time_zone,omitempty"`
+	CreatingAutomation bool `json:"creating_workflow,omitempty"`
+	// TimeZone is the browser's; empty is the default, TimeZone.
+	TimeZone string `json:"time_zone,omitempty"`
 }
 
 // In is a case's input: the person's message, who sent it, and the page.
@@ -250,10 +258,13 @@ func Request(ctx context.Context, in In, maxOutput int) (llm.Request, error) {
 	if in.Asker == Grantee {
 		reach = agent.ReachGrants
 	}
-	var page *agent.EvalPage
+	// The site sends the browser's zone with every message, so a case
+	// without a page has the zone's page, and one without a zone the
+	// default's.
+	page := &agent.EvalPage{TimeZone: TimeZone}
 	if p := in.Page; p != nil {
 		page = &agent.EvalPage{OntologyID: p.OntologyID, OntologyName: p.OntologyName, LoadID: p.LoadID, DashboardID: p.DashboardID,
-			DashboardName: p.DashboardName, CreatingAutomation: p.CreatingAutomation, TimeZone: p.TimeZone}
+			DashboardName: p.DashboardName, CreatingAutomation: p.CreatingAutomation, TimeZone: cmp.Or(p.TimeZone, TimeZone)}
 	}
 	return agent.EvalFirstRequest(session(ctx, in.Asker), reach, WorkspaceID, page, in.Message, maxOutput)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,7 @@ type gold struct {
 //	panic     Run panics
 //	hang      the model waits for the case's context
 //	deaf      Run ignores its context and never returns
+//	again     unavailable every time, and Run calls again, as llm.CallTool does
 var testEval = evals.Define(evals.Spec[in, gold, string]{
 	Name:        "runner-test",
 	Description: "The runner's own test eval.",
@@ -66,6 +68,9 @@ var testEval = evals.Define(evals.Spec[in, gold, string]{
 		}
 		r := llm.Request{System: "Answer yes.", Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: c.Do}}}}, MaxOutput: b.MaxOutput}
 		a, err := evals.Collect(ctx, b.Model, r)
+		if c.Do == "again" && err != nil {
+			_, err = evals.Collect(ctx, b.Model, r)
+		}
 		if c.Do == "swallow" {
 			return "yes", nil
 		}
@@ -126,7 +131,7 @@ func (s *script) model() llm.Model {
 			if n <= 2 {
 				return []llm.Chunk{llm.Usage{In: 10}}, &llm.Error{Kind: llm.ErrRateLimited, Err: errors.New("429")}
 			}
-		case "rateall":
+		case "rateall", "again":
 			return nil, &llm.Error{Kind: llm.ErrUnavailable, Err: errors.New("503")}
 		case "auth", "swallow":
 			return nil, &llm.Error{Kind: llm.ErrAuth, Err: errors.New("401")}
@@ -466,6 +471,7 @@ func TestHarness(t *testing.T) {
 	}
 	o.ExpectHarness = ""
 	o.Cases = casesOf("ok")
+	o.Out = t.TempDir()
 	sum2, _ := run(t, o)
 	if sum2.HarnessSHA == sum.HarnessSHA {
 		t.Error("--cases didn't change the hash")
@@ -544,3 +550,147 @@ func TestProgress(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// A call after one that failed for good calls nothing: the case fails on the
+// first.
+func TestNoCallAfterAFailure(t *testing.T) {
+	s := &script{}
+	o := options(t, s.model())
+	o.Cases = casesOf("again")
+	_, res := run(t, o)
+	if len(res.Errors) != 1 || res.Errors[0].FailureClass != runner.FailModel || !strings.Contains(res.Errors[0].Error, "503") {
+		t.Fatalf("errors: %+v", res.Errors)
+	}
+	if s.n("again") != o.Backoff.Tries || res.Errors[0].Calls != 1 {
+		t.Errorf("%d attempts and %d calls, want %d and 1", s.n("again"), res.Errors[0].Calls, o.Backoff.Tries)
+	}
+}
+
+// streamFunc is a model whose stream is the func.
+type streamFunc func(ctx context.Context, yield func(llm.Chunk, error) bool)
+
+func (f streamFunc) Stream(ctx context.Context, _ llm.Request) iter.Seq2[llm.Chunk, error] {
+	return func(yield func(llm.Chunk, error) bool) { f(ctx, yield) }
+}
+
+// A cancelled call's late usage still counts: the case gets a moment to end.
+func TestTimeoutCountsLateUsage(t *testing.T) {
+	o := options(t, streamFunc(func(ctx context.Context, yield func(llm.Chunk, error) bool) {
+		if !yield(llm.Usage{In: 1000}, nil) {
+			return
+		}
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		if yield(llm.Usage{Out: 50}, nil) {
+			yield(nil, ctx.Err())
+		}
+	}))
+	o.Cases = casesOf("ok")
+	o.Timeout = 50 * time.Millisecond
+	sum, res := run(t, o)
+	if len(res.Errors) != 1 || res.Errors[0].FailureClass != runner.FailTimeout {
+		t.Fatalf("errors: %+v", res.Errors)
+	}
+	e := res.Errors[0]
+	if e.Usage != (runner.Usage{InputTokens: 1000, OutputTokens: 50}) || !approx(e.BilledUSD, 0.00125) || !approx(sum.Spend.BilledUSD, 0.00125) {
+		t.Errorf("the late usage: %+v, summary %+v", e, sum.Spend)
+	}
+}
+
+// An interrupted case's spend is kept in errors.jsonl, never as a failure:
+// a resume counts it toward the ceiling and runs the case again.
+func TestInterruptedSpendIsKept(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var started atomic.Int64
+	o := options(t, streamFunc(func(c context.Context, yield func(llm.Chunk, error) bool) {
+		if !yield(evaltest.Usage, nil) {
+			return
+		}
+		if started.Add(1) == 2 {
+			cancel()
+		}
+		<-c.Done()
+		yield(nil, c.Err())
+	}))
+	o.Cases = casesOf("ok", "wrong")
+	o.Concurrency = 2
+	sum, err := runner.Run(ctx, testEval, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := evaltest.Read(t, o.Out)
+	if sum.Stopped != runner.StoppedInterrupted || sum.Counts.Errors != 0 || len(res.Rows) != 0 || len(res.Errors) != 2 {
+		t.Fatalf("interrupted: %q %+v, %+v", sum.Stopped, sum.Counts, res.Errors)
+	}
+	for _, e := range res.Errors {
+		if e.FailureClass != runner.FailInterrupted || !approx(e.BilledUSD, 0.00125) || !approx(e.CostUSD, 0.00125) {
+			t.Errorf("interrupted row: %+v", e)
+		}
+	}
+	if !approx(sum.Spend.BilledUSD, 0.0025) || !approx(sum.Spend.CostUSD, 0.0025) {
+		t.Errorf("spend: %+v", sum.Spend)
+	}
+	// A run that starts nothing reports the same spend, read back.
+	done, stop := context.WithCancel(context.Background())
+	stop()
+	again, err := runner.Run(done, testEval, o)
+	if err != nil || !approx(again.Spend.BilledUSD, sum.Spend.BilledUSD) || !approx(again.Spend.CostUSD, sum.Spend.CostUSD) {
+		t.Errorf("read back: %v %+v, want %+v", err, again.Spend, sum.Spend)
+	}
+	// The resume runs both and adds their spend.
+	o.Model.Binding.Model = (&script{}).model()
+	sum, res = run(t, o)
+	if len(res.Rows) != 2 || sum.Counts.Before != 0 || !approx(sum.Spend.BilledUSD, 0.005) {
+		t.Errorf("resumed: %d rows, %+v, %+v", len(res.Rows), sum.Counts, sum.Spend)
+	}
+}
+
+// A directory's rows are its first run's: another harness, cases file or
+// model is refused, as are rows with no run.json; a directory with no rows
+// takes any.
+func TestResumeKeepsOneIdentity(t *testing.T) {
+	o := options(t, (&script{}).model())
+	o.Cases = casesOf("ok")
+	run(t, o)
+	for name, f := range map[string]func(*runner.Options){
+		"another model":    func(o *runner.Options) { o.Model.Name = "claude-sonnet-5-5" },
+		"another cases":    func(o *runner.Options) { o.Cases = casesOf("ok", "wrong") },
+		"another provider": func(o *runner.Options) { o.Model.Provider = "openai" },
+	} {
+		changed := o
+		f(&changed)
+		_, err := runner.Run(context.Background(), testEval, changed)
+		if !errors.Is(err, runner.ErrRefused) || !strings.Contains(err.Error(), "use a new --out") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The same identity resumes.
+	if sum, _ := run(t, o); sum.Counts.Before != 1 {
+		t.Errorf("the same run: %+v", sum.Counts)
+	}
+	// Rows with no run.json are refused.
+	runJSON := filepath.Join(o.Out, "run.json")
+	if err := os.Remove(runJSON); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Run(context.Background(), testEval, o); !errors.Is(err, runner.ErrRefused) || !strings.Contains(err.Error(), "no run.json") {
+		t.Errorf("no run.json: %v", err)
+	}
+	// A run.json that doesn't read is refused.
+	_ = os.WriteFile(runJSON, []byte("{"), 0o644)
+	if _, err := runner.Run(context.Background(), testEval, o); !errors.Is(err, runner.ErrRefused) {
+		t.Errorf("a torn run.json: %v", err)
+	}
+	// No rows: another run takes the directory.
+	empty := options(t, (&script{}).model())
+	empty.Cases = casesOf("ok")
+	_ = os.WriteFile(filepath.Join(empty.Out, "run.json"), []byte(`{"eval":"other"}`), 0o644)
+	if sum, _ := run(t, empty); sum.Eval != "runner-test" {
+		t.Errorf("an empty directory: %+v", sum.Identity)
+	}
+	raw, _ := os.ReadFile(filepath.Join(empty.Out, "run.json"))
+	var id runner.Identity
+	if err := json.Unmarshal(raw, &id); err != nil || id.Eval != "runner-test" || id.Model != "claude-haiku-5-5" || len(id.HarnessSHA) != 64 {
+		t.Errorf("run.json: %v %s", err, raw)
+	}
+}

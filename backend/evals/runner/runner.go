@@ -195,6 +195,10 @@ func Run(ctx context.Context, e evals.Eval, o Options) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	id := Identity{Eval: info.Name, HarnessSHA: harness, CasesSHA: sha(raw), Role: string(info.Role), Provider: string(o.Model.Provider), Model: o.Model.Name}
+	if err := claim(filepath.Join(o.Out, "run.json"), id, before.lines > 0); err != nil {
+		return Summary{}, err
+	}
 	results, err := openJSONL(resultsPath)
 	if err != nil {
 		return Summary{}, err
@@ -217,9 +221,8 @@ func Run(ctx context.Context, e evals.Eval, o Options) (Summary, error) {
 	metrics, _ := json.Marshal(info.Metrics)
 	r := &run{o: o, info: info, results: results, errs: errs, before: before}
 	sum := Summary{
-		Eval: info.Name, Description: info.Description, Target: string(info.Target), Role: string(info.Role),
-		Provider: string(o.Model.Provider), Model: o.Model.Name, ModelSource: ModelSource,
-		HarnessSHA: harness, CasesSHA: sha(raw), Reps: o.Reps, Metrics: metrics,
+		Identity: id, Description: info.Description, Target: string(info.Target), ModelSource: ModelSource,
+		Reps: o.Reps, Metrics: metrics,
 		Tape: o.TapePath, Replay: o.Tape != nil && o.Tape.Mode() == tape.Replay, StartedAt: started.UTC().Format(time.RFC3339),
 		Counts: Counts{Cases: len(cases), Planned: len(cases) * o.Reps, Before: len(cases)*o.Reps - len(tasks)},
 	}
@@ -351,6 +354,10 @@ func (r *run) tick(total int) (stop func()) {
 	return func() { close(quit); <-finished }
 }
 
+// settle is how long a case past its ceiling, or interrupted, has to end its
+// calls before its row is written without what they still report.
+const settle = 2 * time.Second
+
 // result is what one (case, rep) came to.
 type result struct {
 	out   evals.Output
@@ -382,12 +389,30 @@ func (r *run) one(ctx context.Context, t task) {
 	select {
 	case res = <-done:
 	case <-cctx.Done():
-		res = result{err: cctx.Err()}
+		// A cancelled call may still report what it used: give the case a
+		// moment to end, so its spend is counted.
+		grace := time.NewTimer(settle)
+		select {
+		case res = <-done:
+		case <-grace.C:
+			res = result{err: cctx.Err()}
+		}
+		grace.Stop()
 	}
 	snap := rec.snapshot()
+	costMicros, billedMicros := snap.micros, caseMicros.Load()
+	r.costMicros.Add(costMicros)
 	if ctx.Err() != nil {
-		// Interrupted, not failed: no row, so a resume runs it again.
+		// Interrupted, not failed: no results row, so a resume runs it
+		// again; a row in errors.jsonl only keeps what it spent.
 		r.interrupted.Add(1)
+		if snap.usage != (Usage{}) || billedMicros > 0 {
+			r.noteWrite(r.errs.write(ErrorRow{
+				PromptID: t.c.ID, Rep: t.rep, FailureClass: FailInterrupted, Error: "the run was interrupted before the case ended",
+				Model: r.o.Model.Name, Usage: snap.usage, LatencyS: snap.seconds, Retries: snap.retries, Calls: len(snap.calls),
+				CostUSD: usd(costMicros), BilledUSD: usd(billedMicros),
+			}))
+		}
 		return
 	}
 	switch {
@@ -398,8 +423,6 @@ func (r *run) one(ctx context.Context, t task) {
 		err := cmp.Or(snap.failed, res.err)
 		res.class, res.err = classify(err), err
 	}
-	costMicros := snap.micros
-	r.costMicros.Add(costMicros)
 	var output json.RawMessage
 	if res.err == nil {
 		output, _ = res.out.JSON()
@@ -418,7 +441,7 @@ func (r *run) one(ctx context.Context, t task) {
 		r.noteWrite(r.errs.write(ErrorRow{
 			PromptID: t.c.ID, Rep: t.rep, FailureClass: res.class, Error: res.err.Error(), Model: r.o.Model.Name,
 			Usage: snap.usage, LatencyS: snap.seconds, Retries: snap.retries, Calls: len(snap.calls),
-			CostUSD: usd(costMicros), BilledUSD: usd(caseMicros.Load()),
+			CostUSD: usd(costMicros), BilledUSD: usd(billedMicros),
 		}))
 		return
 	}
@@ -433,7 +456,7 @@ func (r *run) one(ctx context.Context, t task) {
 		PromptID: t.c.ID, Rep: t.rep, Prompt: t.c.Prompt, Tags: t.c.Tags,
 		Grade: res.grade.Scores, Explanation: res.grade.Explanation, Status: status,
 		Model: r.o.Model.Name, Usage: snap.usage, LatencyS: snap.seconds, Retries: snap.retries, Calls: len(snap.calls),
-		CostUSD: usd(costMicros), BilledUSD: usd(caseMicros.Load()),
+		CostUSD: usd(costMicros), BilledUSD: usd(billedMicros),
 		Meta: RowMeta{Eval: r.info.Name, ModelSource: ModelSource},
 	}))
 }

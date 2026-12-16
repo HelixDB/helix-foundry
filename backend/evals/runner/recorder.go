@@ -80,7 +80,8 @@ type Call struct {
 
 // recorder is the model a case's Run calls: it reads each answer whole
 // (retrying what may pass), keeps it for the trace and the row, then
-// streams it on.
+// streams it on. Once a call failed for good, it calls nothing more
+// (errAfterFailure).
 type recorder struct {
 	inner    llm.Model
 	backoff  Backoff
@@ -97,8 +98,21 @@ type recorder struct {
 	failed    error // the first call that failed for good
 }
 
+// errAfterFailure is every call of a case after one failed for good: the
+// runner fails the case on that one, so a later call (llm.CallTool trying
+// again after a retryable refusal the recorder gave up on) would only spend.
+// It wraps no *llm.Error, so CallTool doesn't try again.
+var errAfterFailure = errors.New("an earlier call of this case failed for good")
+
 func (r *recorder) Stream(ctx context.Context, req llm.Request) iter.Seq2[llm.Chunk, error] {
 	return func(yield func(llm.Chunk, error) bool) {
+		r.mu.Lock()
+		failed := r.failed != nil
+		r.mu.Unlock()
+		if failed {
+			yield(nil, errAfterFailure)
+			return
+		}
 		c := Call{request: req}
 		c.Request, _ = tape.Canonical(req)
 		for attempt := 0; ; attempt++ {

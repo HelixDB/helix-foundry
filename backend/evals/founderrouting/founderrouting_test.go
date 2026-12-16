@@ -185,10 +185,24 @@ func TestRequest(t *testing.T) {
 	}
 	assert.NotContains(t, names, "helix_foundry_prepare_operation")
 
-	// A page that names nothing kept (a zone Go doesn't know) shows none.
-	bare, err := founderrouting.Request(t.Context(), founderrouting.In{Message: "hi", Asker: founderrouting.Owner, Page: &founderrouting.Page{TimeZone: "Mars/Olympus"}}, 0)
+	// No page is the site's page of the browser's zone alone; a page with no
+	// zone takes the default; a page that names nothing kept (a zone Go
+	// doesn't know) shows none.
+	zoneOnly := []llm.Block{llm.Text{Text: `<page_context>{"time_zone":"` + founderrouting.TimeZone + `"}</page_context>` + "\n\nhi"}}
+	assert.Equal(t, zoneOnly, firstMessage(t, nil))
+	assert.Equal(t, zoneOnly, firstMessage(t, &founderrouting.Page{}))
+	assert.Equal(t, []llm.Block{llm.Text{Text: `<page_context>{"time_zone":"America/Chicago"}</page_context>` + "\n\nhi"}},
+		firstMessage(t, &founderrouting.Page{TimeZone: "America/Chicago"}))
+	assert.Equal(t, []llm.Block{llm.Text{Text: "hi"}}, firstMessage(t, &founderrouting.Page{TimeZone: "Mars/Olympus"}))
+}
+
+// firstMessage is an owner's "hi" from page, as the request's opening
+// message.
+func firstMessage(t *testing.T, page *founderrouting.Page) []llm.Block {
+	t.Helper()
+	req, err := founderrouting.Request(t.Context(), founderrouting.In{Message: "hi", Asker: founderrouting.Owner, Page: page}, 0)
 	require.NoError(t, err)
-	assert.Equal(t, []llm.Block{llm.Text{Text: "hi"}}, bare.Messages[0].Content)
+	return req.Messages[0].Content
 }
 
 func TestEvalFirstRequestRefuses(t *testing.T) {
@@ -198,15 +212,15 @@ func TestEvalFirstRequestRefuses(t *testing.T) {
 	assert.ErrorContains(t, err, "needs the session's")
 }
 
-// routed answers each case's request as a model that asks the data when it
-// is offered a page, lists the ontologies without one, and answers words to
+// routed answers each case's request as a model that asks the data when its
+// page names an ontology, lists the ontologies without one, and answers words to
 // a greeting.
 func routed(_ context.Context, r llm.Request) ([]llm.Chunk, error) {
 	text := r.Messages[0].Content[0].(llm.Text).Text
 	switch {
 	case strings.Contains(text, "what can you do"):
 		return evaltest.Text("I answer questions about your data, build dashboards and agents. Where do you want to start?"), nil
-	case strings.Contains(text, "<page_context>"):
+	case strings.Contains(text, `"ontology_id"`):
 		return evaltest.Tool("helix_foundry_ask", `{"workspace_id":"`+founderrouting.WorkspaceID+`","question":"x"}`), nil
 	}
 	return evaltest.Tool("helix_foundry_list_ontologies", `{"workspace_id":"`+founderrouting.WorkspaceID+`"}`), nil

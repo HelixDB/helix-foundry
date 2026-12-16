@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
@@ -88,11 +90,15 @@ const (
 	FailGrade FailureClass = "grade_error"
 	// FailPanic: Run or Grade panicked.
 	FailPanic FailureClass = "panic"
+	// FailInterrupted: the run stopped before the case ended. Written only
+	// for a case that used tokens, to keep its spend: never a failure the
+	// counts or the exit code see.
+	FailInterrupted FailureClass = "interrupted"
 )
 
 // ErrorRow is one line of errors.jsonl: a (case, rep) the harness couldn't
 // score. It never occupies the slot in results.jsonl, so a resume runs it
-// again.
+// again; its spend counts toward the directory's.
 type ErrorRow struct {
 	PromptID     string       `json:"prompt_id"`
 	Rep          int          `json:"rep"`
@@ -138,17 +144,24 @@ type Spend struct {
 	MaxUSD    float64 `json:"max_usd,omitempty"`
 }
 
+// Identity is what a directory's rows were made by, kept in its run.json
+// from its first run. A resume with another is refused (ErrRefused): its
+// rows would sit beside the earlier ones under one summary.
+type Identity struct {
+	Eval       string `json:"eval"`
+	HarnessSHA string `json:"harness_sha"`
+	CasesSHA   string `json:"cases_sha"`
+	Role       string `json:"role"`
+	Provider   string `json:"provider"`
+	Model      string `json:"model"`
+}
+
 // Summary is summary.json.
 type Summary struct {
-	Eval        string          `json:"eval"`
+	Identity
 	Description string          `json:"description"`
 	Target      string          `json:"target"`
-	Role        string          `json:"role"`
-	Provider    string          `json:"provider"`
-	Model       string          `json:"model"`
 	ModelSource string          `json:"model_source"`
-	HarnessSHA  string          `json:"harness_sha"`
-	CasesSHA    string          `json:"cases_sha"`
 	Reps        int             `json:"reps"`
 	Metrics     json.RawMessage `json:"metrics"`
 	Counts      Counts          `json:"counts"`
@@ -212,7 +225,8 @@ type prior struct {
 	done   map[slot]bool
 	billed float64
 	cost   float64
-	rows   int
+	// lines are the rows read from either file.
+	lines int
 }
 
 type slot struct {
@@ -242,17 +256,48 @@ func readPrior(results, errs string) (prior, error) {
 			if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &r) != nil || r.PromptID == "" || r.Rep == nil {
 				continue
 			}
+			p.lines++
 			p.billed += r.BilledUSD
+			p.cost += r.CostUSD
 			if path == results {
-				p.cost += r.CostUSD
-				if s := (slot{r.PromptID, *r.Rep}); !p.done[s] {
-					p.done[s] = true
-					p.rows++
-				}
+				p.done[slot{r.PromptID, *r.Rep}] = true
 			}
 		}
 	}
 	return p, nil
+}
+
+// claim makes path (a directory's run.json) id. A directory with rows keeps
+// the identity that wrote them: another, or rows with no run.json, is
+// refused, so a changed harness, cases file or model takes a new --out.
+func claim(path string, id Identity, hasRows bool) error {
+	if !hasRows {
+		return writeJSON(path, id)
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return refuse("%s holds rows but no run.json: use a new --out", filepath.Dir(path))
+	}
+	if err != nil {
+		return err
+	}
+	var was Identity
+	if err := json.Unmarshal(raw, &was); err != nil {
+		return refuse("%s: %v", path, err)
+	}
+	var differ []string
+	for _, f := range [][3]string{
+		{"eval", was.Eval, id.Eval}, {"harness_sha", was.HarnessSHA, id.HarnessSHA}, {"cases_sha", was.CasesSHA, id.CasesSHA},
+		{"role", was.Role, id.Role}, {"provider", was.Provider, id.Provider}, {"model", was.Model, id.Model},
+	} {
+		if f[1] != f[2] {
+			differ = append(differ, fmt.Sprintf("%s %s, now %s", f[0], f[1], f[2]))
+		}
+	}
+	if len(differ) > 0 {
+		return refuse("%s holds another run's rows (%s): use a new --out", filepath.Dir(path), strings.Join(differ, "; "))
+	}
+	return nil
 }
 
 func writeJSON(path string, v any) error {

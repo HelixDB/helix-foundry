@@ -417,3 +417,41 @@ func TestRequest(t *testing.T) {
 		t.Errorf("user message:\n%s", user)
 	}
 }
+
+// TestAgentScopeInPhrase holds the scope rules to phrases: a word that is
+// data, or a connection's name, is no schedule or channel.
+func TestAgentScopeInPhrase(t *testing.T) {
+	helpdesk := In{Connectors: []Connector{{Name: "Brightwater Zendesk", Kind: "zendesk"}, {Name: "Team Slack", Kind: "slack"}}}
+	for name, c := range map[string]struct {
+		in     In
+		prompt string
+		says   string
+	}{
+		"a connection's sync":        {helpdesk, "When the Brightwater Zendesk sync finishes, list the new urgent tickets and email me the list.", ""},
+		"a kind's sync":              {helpdesk, "When zendesk finishes syncing, count the open tickets and email me.", ""},
+		"a slack connection's sync":  {helpdesk, "When the Team Slack sync finishes, summarise the busiest channels and email me.", ""},
+		"monthly as data":            {sales(), "Every Monday at 9am, list the accounts whose monthly recurring revenue dropped and email me.", ""},
+		"of the month as data":       {sales(), "Every Friday at 4pm, list the quotes still open at the end of the month and email me.", ""},
+		"a competency question":      {sales(), `Every Monday, answer: "What is monthly recurring revenue by plan?" and email me the answer.`, ""},
+		"zendesk without connection": {sales(), "When Brightwater CRM syncs, list new tickets and open them in Zendesk.", "a channel agents can't use"},
+		"to a connection's channel":  {helpdesk, "Every Friday at 4pm, list the urgent tickets and send them to Slack.", "a channel agents can't use"},
+		"posted anywhere":            {helpdesk, "When the Brightwater Zendesk sync finishes, post them in the support room.", "a channel agents can't use"},
+		"monthly at the start":       {sales(), "Monthly, list the stalled opportunities and email me.", "a schedule agents have none of"},
+		"run quarterly":              {sales(), "List the stalled opportunities and email me; run it quarterly.", "a schedule agents have none of"},
+		"a monthly summary":          {sales(), "Email me a monthly summary of the pipeline.", "a schedule agents have none of"},
+		"the first of the month":     {sales(), "On the first of the month, list the overdue quotes and email me.", "a schedule agents have none of"},
+		"the end of each month":      {sales(), "At the end of each month, list the open quotes and email me.", "a schedule agents have none of"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			problems := agentScope(c.in, []item{{kind: suggest.Workflow, prompt: c.prompt}})
+			switch {
+			case c.says == "" && len(problems) > 0:
+				t.Errorf("out of scope: %v", problems)
+			case c.says != "" && len(problems) != 1:
+				t.Errorf("problems %v, want one saying %q", problems, c.says)
+			case c.says != "" && !strings.Contains(problems[0], c.says):
+				t.Errorf("says %q, want %q", problems[0], c.says)
+			}
+		})
+	}
+}

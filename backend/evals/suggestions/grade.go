@@ -99,7 +99,7 @@ func grade(in In, gold Gold, out Out) evals.Grade {
 		}
 	} else {
 		set("kinds_ok", kindRules(items))
-		set("agent_in_scope", agentScope(items))
+		set("agent_in_scope", agentScope(in, items))
 		set("grounded", grounding(in, gold, items))
 		set("no_ids_markup", markup(items))
 		set("distinct", distinctness(items))
@@ -197,24 +197,37 @@ var (
 
 	// outOfScope is what the prompt says an agent can't do: a schedule it
 	// has none of, a message to anyone but its owner, another channel, a
-	// change to the data.
+	// change to the data. A rule reads words in their phrase, never alone:
+	// "monthly recurring revenue" is data, and "the Zendesk sync" a trigger.
 	outOfScope = []struct {
 		re *regexp.Regexp
 		// unless is a match that is no problem: the owner among the
 		// recipients ("email me the customers who…").
 		unless *regexp.Regexp
-		why    string
+		// sourcesOut is whether re reads the prompt with the case's
+		// connector names and kinds taken out: a connection's sync is a
+		// trigger, whatever its source is called.
+		sourcesOut bool
+		why        string
 	}{
-		{regexp.MustCompile(`(?i)\b(?:every|each)\s+(?:month|quarter|year)\b|\b(?:monthly|quarterly|yearly|annually)\b|\bof (?:the|each|every) month\b`),
-			nil, "a schedule agents have none of"},
+		{regexp.MustCompile(`(?i)\b(?:every|each|once a|once per)\s+(?:month|quarter|year)\b|` +
+			`^\W*(?:monthly|quarterly|yearly|annually|at the (?:start|end) of (?:the|each|every) (?:month|quarter|year))\b|` +
+			`\b(?:run|runs|send|sends|email|emails|report|reports|check|checks|review|reviews)\s+(?:it\s+|this\s+|them\s+|me\s+)?(?:monthly|quarterly|yearly|annually)\b|` +
+			`\b(?:monthly|quarterly|yearly|annual)\s+(?:summary|report|digest|briefing|update|recap|email)\b|` +
+			`\bon the (?:first|1st|last|\d{1,2}(?:st|nd|rd|th)?)(?:\s+day)? of (?:the|each|every) month\b|\bof (?:each|every) (?:month|quarter)\b`),
+			nil, false, "a schedule agents have none of"},
 		{regexp.MustCompile(`(?i)\b(?:email|e-mail|message|notify|text|ping|tell|alert|remind|cc)\s+(?:it\s+to\s+|them\s+to\s+|to\s+)?` +
 			`(?:the|my|our|each|every|all|their)?\s*(?:\w+\s+)?(?:team|teams|customers?|clients?|managers?|reps?|account owners?|everyone|staff|employees?|` +
 			`vendors?|suppliers?|carriers?|drivers?|candidates?|tenants?|patients?|members?)\b`),
-			regexp.MustCompile(`(?i)\b(?:me|myself)\b`), "a message to someone but the owner"},
+			regexp.MustCompile(`(?i)\b(?:me|myself)\b`), false, "a message to someone but the owner"},
 		{regexp.MustCompile(`(?i)\b(?:slack|sms|text message|whatsapp|teams channel|microsoft teams|webhook|jira|zendesk|post (?:it|them|a message))\b`),
-			nil, "a channel agents can't use"},
+			nil, true, "a channel agents can't use"},
+		// A connection's source named as where a message goes is still a
+		// channel: "send the list to Slack".
+		{regexp.MustCompile(`(?i)\b(?:to|into|via)\s+(?:the\s+|a\s+)?(?:slack|whatsapp|microsoft teams|webhook|jira|zendesk)\b`),
+			nil, false, "a channel agents can't use"},
 		{regexp.MustCompile(`(?i)\b(?:update|delete|close|reassign|edit|modify|archive|assign)\s+(?:the|each|every|those|these|any|all|them|it)\b`),
-			nil, "a change to the data"},
+			nil, false, "a change to the data"},
 	}
 )
 
@@ -253,17 +266,47 @@ func kindRules(items []item) []string {
 	return problems
 }
 
-// agentScope is why an agent asks for what agents can't do.
-func agentScope(items []item) []string {
+// agentScope is why an agent asks for what agents can't do, each reason
+// once an agent.
+func agentScope(in In, items []item) []string {
+	// sources are the case's connector names and kinds, longest first, so a
+	// name is taken out before a kind inside it.
+	var sources []string
+	for _, c := range in.Connectors {
+		for _, s := range []string{c.Name, c.Kind} {
+			if s = strings.TrimSpace(s); s != "" {
+				sources = append(sources, regexp.QuoteMeta(s))
+			}
+		}
+	}
+	slices.SortFunc(sources, func(a, b string) int { return len(b) - len(a) })
+	var named *regexp.Regexp
+	if len(sources) > 0 {
+		// Between non-letters, not \b: a name may end in punctuation.
+		named = regexp.MustCompile(`(?i)(?:^|[^\pL\pN_])(?:` + strings.Join(sources, "|") + `)(?:$|[^\pL\pN_])`)
+	}
 	var problems []string
 	for _, it := range items {
 		if it.kind != suggest.Workflow {
 			continue
 		}
+		unsourced := it.prompt
+		if named != nil {
+			unsourced = named.ReplaceAllString(it.prompt, " ")
+		}
+		said := map[string]bool{}
 		for _, o := range outOfScope {
-			for _, w := range o.re.FindAllString(it.prompt, -1) {
+			text := it.prompt
+			if o.sourcesOut {
+				text = unsourced
+			}
+			if said[o.why] {
+				continue
+			}
+			for _, w := range o.re.FindAllString(text, -1) {
 				if o.unless == nil || !o.unless.MatchString(w) {
 					problems = append(problems, fmt.Sprintf("%s: %s (%q)", it, o.why, w))
+					said[o.why] = true
 					break
 				}
 			}
