@@ -53,6 +53,7 @@ import {
   isHanaCloudHost,
   SAP_HANA_PORT,
   providerHints,
+  providerPlaceholders,
   tlsHint,
   keySummary,
   relatedTables,
@@ -194,6 +195,7 @@ export function ConnectionForm({
   focusCredential = false,
   teams = false,
   provider,
+  engine,
   onDone,
 }: {
   kind: CredentialKind;
@@ -208,6 +210,9 @@ export function ConnectionForm({
   // The hosted service whose picker card opened the form: its guide and
   // placeholders until the host names another.
   provider?: DatabaseProvider;
+  // Which of the card's engines the form is for, where one kind has two
+  // (PlanetScale's Postgres and Neki): its guide and placeholders.
+  engine?: string;
   // The kind's S3 role setup, where role access is configured.
   setup?: S3ConnectorSetup | null;
   // Slack's setup, where a connection may read through Helix's Slack app.
@@ -612,7 +617,9 @@ export function ConnectionForm({
         {signingIn && signInKind ? (
           <SignInGuide kind={signInKind} installUrl={installUrl} />
         ) : (
-          !editing && <ConnectionGuide form={form} provider={service} />
+          !editing && (
+            <ConnectionGuide form={form} provider={service} engine={engine} />
+          )
         )}
         {editing &&
           form.kind === "microsoft365" &&
@@ -2446,7 +2453,7 @@ export function ConnectionForm({
                   key === "password" && editing
                     ? "Leave blank to keep the stored password"
                     : (service &&
-                        DATABASE_PROVIDERS[service].placeholders[
+                        providerPlaceholders(service, engine)[
                           key as "host" | "database" | "user"
                         ]) ||
                       placeholder
@@ -2469,7 +2476,7 @@ export function ConnectionForm({
             <summary>
               How to connect {DATABASE_PROVIDERS[service].title}
             </summary>
-            <ConnectionGuide form={form} provider={service} />
+            <ConnectionGuide form={form} provider={service} engine={engine} />
           </details>
         )}
         {(!editing ||

@@ -11,3 +11,13 @@ func RuleMethods() []string {
 	slices.Sort(out)
 	return out
 }
+
+// UseMethods are the methods the uses table names, sorted.
+func UseMethods() []string {
+	out := make([]string, 0, len(uses))
+	for m := range uses {
+		out = append(out, m)
+	}
+	slices.Sort(out)
+	return out
+}

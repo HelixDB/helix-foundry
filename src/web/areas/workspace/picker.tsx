@@ -6,7 +6,7 @@ import { Button } from "../../kit";
 import { GatePage } from "../../sign-in";
 import type { ShellWorkspace } from "../../ui";
 import { initials, roleLabel } from "./people";
-import { CreateWorkspaceDialog } from "./switcher";
+import { CreateWorkspaceDialog } from "./create-workspace";
 
 // Choose a workspace: shown at /workspaces, and whenever the browser has not
 // chosen one yet among several. With none, it offers to create the first.

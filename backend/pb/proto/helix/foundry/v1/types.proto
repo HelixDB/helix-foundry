@@ -2490,6 +2490,83 @@ message FoundryUsage {
   int64 total_usd_micros = 3;
   // One entry per task, in FoundryUsageTask's order.
   repeated FoundryUsageEntry tasks = 4;
+  // What each UTC day of the month spent, by task, for the tasks whose
+  // spend is kept with its time: LOADS, by the day its job was created (as
+  // the cap counts it), and QUESTIONS, by the day it was charged. Only days
+  // a task spent on, oldest first, LOADS before QUESTIONS on a day.
+  // API_SOURCES, WORKFLOW_ASSESSMENTS and REVIEW_ADVICE keep a month's sum
+  // alone, so they have no days.
+  repeated FoundryUsageDay days = 5;
+}
+
+// FoundryUsageDay is what one task spent on one UTC day.
+message FoundryUsageDay {
+  // The day's first instant, 00:00 UTC.
+  google.protobuf.Timestamp day = 1;
+  FoundryUsageTask task = 2;
+  // In millionths of a US dollar, a running job's spend so far included.
+  int64 spent_usd_micros = 3;
+}
+
+// FoundryLimits are the fixed limits this deployment holds every workspace
+// to, read from its configuration and the backend's own constants: what
+// refuses or stops work past them. The monthly caps are FoundryUsageEntry's
+// cap_usd_micros. Amounts are millionths of a US dollar; sizes are bytes.
+message FoundryLimits {
+  // Spending. One load's or extract's model spend
+  // (foundry.graph.max_job_usd).
+  int64 load_max_usd_micros = 1;
+  // One question's (foundry.ask.max_usd).
+  int64 question_max_usd_micros = 2;
+  // What one grantee's questions may spend in a month, within the
+  // workspace's (foundry.ask.grantee_monthly_usd).
+  int64 grantee_questions_monthly_usd_micros = 3;
+
+  // Documents. One text document (Markdown, MDX, plain text), one table
+  // file and one PDF (foundry.documents.max_bytes, max_table_bytes,
+  // max_pdf_bytes).
+  int64 text_document_max_bytes = 4;
+  int64 table_document_max_bytes = 5;
+  int64 pdf_document_max_bytes = 6;
+  // The most pages a PDF that is read may have
+  // (foundry.documents.worker.max_pages).
+  int32 pdf_max_pages = 7;
+  // Uploaded documents a workspace holds (foundry.documents.max_per_workspace);
+  // a connector's documents take no place in it.
+  int32 uploaded_documents = 8;
+  // Document sets a workspace creates, and a generation reads at most.
+  int32 document_sets = 9;
+  // Documents a connector keeps of one stream: the newest at the source
+  // (foundry.documents.max_per_stream).
+  int32 connector_set_documents = 10;
+
+  // Data. One synced table's rows and bytes (foundry.sync.max_rows_per_table,
+  // max_table_bytes).
+  int64 synced_table_max_rows = 11;
+  int64 synced_table_max_bytes = 12;
+  // Syncs of the workspace that run at once, in each of two classes: API
+  // sources', and the rest (foundry.sync.max_running_per_workspace).
+  int32 syncs_running = 13;
+  // Live API sources a workspace has, and live send tokens a source has
+  // (foundry.events.max_sources_per_workspace, max_tokens_per_source).
+  int32 api_sources = 14;
+  int32 api_source_tokens = 15;
+
+  // Ontologies. Tables, synced and table files, one generation reads
+  // (foundry.ontology.max_tables); 0 when there is no limit.
+  int32 generation_tables = 16;
+  // Generations a workspace starts in an hour (foundry.ontology.per_hour).
+  int32 generations_per_hour = 17;
+  // Loads an ontology keeps, the current one included
+  // (foundry.graph.retain_loads).
+  int32 loads_kept = 18;
+
+  // Questions. Asked in an hour and running at once in a workspace
+  // (foundry.ask.per_hour, max_running), and asked in an hour by one grantee
+  // (foundry.ask.grantee_per_hour).
+  int32 questions_per_hour = 19;
+  int32 questions_running = 20;
+  int32 grantee_questions_per_hour = 21;
 }
 
 // FoundryQuestionEvent is one event of a question's run, in order from seq 1.
@@ -3932,6 +4009,49 @@ message FoundryAgentThread {
   FoundryAgentSurface surface = 6;
   // A turn of it is queued or running; held turns don't count.
   bool live = 7;
+  // When its person pinned it; unset: not pinned. Pinned threads never
+  // read settled.
+  google.protobuf.Timestamp pinned_at = 8;
+  // The person's group it is in (FoundryAgentThreadGroup.id); empty: none.
+  string group_id = 9;
+  // How its person last marked it: SETTLED, or KEPT once taken back out of
+  // Settled; UNSPECIFIED: never marked, or the mark taken off.
+  FoundryThreadSettle settle_mark = 10;
+  // When settle_mark was set; unset without one.
+  google.protobuf.Timestamp settle_marked_at = 11;
+}
+
+// FoundryThreadSettle is a settle mark a person sets on their thread.
+enum FoundryThreadSettle {
+  // No mark: as a value to set, it takes the mark off.
+  FOUNDRY_THREAD_SETTLE_UNSPECIFIED = 0;
+  // Settled by hand, until the thread changes after it.
+  FOUNDRY_THREAD_SETTLE_SETTLED = 1;
+  // Taken back out of Settled by hand: its idle clock starts again.
+  FOUNDRY_THREAD_SETTLE_KEPT = 2;
+}
+
+// FoundryThreadAutoSettle is how long a person's thread that isn't working
+// stays unchanged before it reads settled, per person and workspace.
+enum FoundryThreadAutoSettle {
+  // Never chosen: a day. Never stored.
+  FOUNDRY_THREAD_AUTO_SETTLE_UNSPECIFIED = 0;
+  // Threads settle only by hand.
+  FOUNDRY_THREAD_AUTO_SETTLE_OFF = 1;
+  FOUNDRY_THREAD_AUTO_SETTLE_HOUR = 2;
+  FOUNDRY_THREAD_AUTO_SETTLE_DAY = 3;
+  FOUNDRY_THREAD_AUTO_SETTLE_THREE_DAYS = 4;
+  FOUNDRY_THREAD_AUTO_SETTLE_WEEK = 5;
+}
+
+// FoundryAgentThreadGroup is a person's named group of their threads in a
+// workspace.
+message FoundryAgentThreadGroup {
+  string id = 1;
+  // Trimmed, 1 to 80 characters, unique among the person's groups whatever
+  // its case.
+  string name = 2;
+  google.protobuf.Timestamp created_at = 3;
 }
 
 // FoundryAgentRuntime is where a local install's Assistant runs a
@@ -4294,6 +4414,74 @@ message FoundryAnswerSettings {
   // Who last changed it, and when; unset until someone did.
   string updated_by_user_id = 6;
   google.protobuf.Timestamp updated_at = 7;
+}
+
+// FoundryRole is a workspace role whose levels its owners set in Settings ›
+// Roles. Owners are none: they may do everything, always.
+enum FoundryRole {
+  FOUNDRY_ROLE_UNSPECIFIED = 0;
+  FOUNDRY_ROLE_ADMIN = 1;
+  FOUNDRY_ROLE_MEMBER = 2;
+}
+
+// FoundryArea is a part of Foundry whose reads and writes a role's level
+// governs, each the methods of its pages.
+enum FoundryArea {
+  FOUNDRY_AREA_UNSPECIFIED = 0;
+  // Analyst questions.
+  FOUNDRY_AREA_ANALYST = 1;
+  // Founder threads.
+  FOUNDRY_AREA_FOUNDER = 2;
+  FOUNDRY_AREA_DASHBOARDS = 3;
+  // Agents: automations.
+  FOUNDRY_AREA_AGENTS = 4;
+  // Ontologies, with their versions, generations, loads, reviews and the
+  // Explorer.
+  FOUNDRY_AREA_ONTOLOGIES = 5;
+  // Connectors, with documents and Slack.
+  FOUNDRY_AREA_CONNECTORS = 6;
+  // Usage and observability: use cases, spend and activity.
+  FOUNDRY_AREA_USAGE = 7;
+  // The workspace's Settings pages.
+  FOUNDRY_AREA_SETTINGS = 8;
+}
+
+// FoundryAreaLevel is what a role may do in an area.
+enum FoundryAreaLevel {
+  FOUNDRY_AREA_LEVEL_UNSPECIFIED = 0;
+  // Gone for the role: its pages are hidden, and the API refuses its reads
+  // and writes.
+  FOUNDRY_AREA_LEVEL_HIDDEN = 1;
+  // Read only: the API refuses the area's writes.
+  FOUNDRY_AREA_LEVEL_VIEW = 2;
+  // What the role does there without Roles.
+  FOUNDRY_AREA_LEVEL_EDIT = 3;
+}
+
+// FoundryRolePermission is one role's level in one area.
+message FoundryRolePermission {
+  FoundryRole role = 1;
+  FoundryArea area = 2;
+  FoundryAreaLevel level = 3;
+  // What the role does in the area without Roles, and the most it may be
+  // given: an admin edits every area; a member edits the Analyst, Founder,
+  // dashboards and agents, and views the rest. Answered only; a set ignores
+  // it.
+  FoundryAreaLevel default_level = 4;
+}
+
+// FoundryRolePermissions are what a workspace's admins and members may do
+// in each area, as its owners set it.
+message FoundryRolePermissions {
+  // Every role and area, in the Roles page's order: admins' areas, then
+  // members'.
+  repeated FoundryRolePermission permissions = 1;
+  // Whether the caller may change them: owners.
+  bool can_change = 2;
+  // Who last set a level away from its default, and when; unset while every
+  // level is at its default.
+  string updated_by_user_id = 3;
+  google.protobuf.Timestamp updated_at = 4;
 }
 
 // FoundryDashboardShare is a dashboard's public snapshot.

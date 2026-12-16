@@ -302,7 +302,7 @@ describe("the answer view", () => {
   });
 });
 
-describe("a compact card (Settings › Answers)", () => {
+describe("a compact card (Settings › Threads' Answers)", () => {
   const CANNOT = {
     id: "q_1",
     question: "Which shipments carry chemicals?",

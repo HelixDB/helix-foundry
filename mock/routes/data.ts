@@ -84,6 +84,7 @@ import {
   slackInstallOf,
   slackRemoved,
 } from "./slack";
+import { onMemberLeft } from "./workspaces";
 
 // The Data area's WFE routes: connector kinds, connectors (test, create,
 // read, edit, delete), their syncs and synced tables. Credentials are kept
@@ -370,10 +371,25 @@ export function refusedFor(reason: string, message: string): MockReply {
 }
 
 /**
- * Breaks the accounts `accountBroken` names, once each: BreakConnectorAccounts
- * as the WFE runs it when the member leaves, which also ends the connector's
- * live syncs.
+ * Breaks a connector's account for `reason`, once: BreakConnectorAccounts,
+ * which also ends the connector's live syncs.
  */
+function breakAccount(c: StoredConnector, reason: BreakReason, at: string) {
+  if (!c.account || c.account.broken) return;
+  c.account.broken = BROKEN[reason];
+  c.account.brokenAt = at;
+  for (const s of syncs)
+    if (s.connectorId === c.id && live(s)) {
+      s.status = "CONNECTOR_SYNC_STATUS_FAILED";
+      s.error = brokenMessage(c);
+      s.finishedAt = at;
+      // A running sync's next attempt fails for good on the account
+      // (the syncer's accountFailure), which pauses its schedule.
+      if (s.startedAt) c.paused = s.error;
+    }
+}
+
+/** Breaks the accounts `accountBroken` names, once each. */
 function applyBreaks() {
   const asked = knobs.accountBroken;
   if (!asked) return;
@@ -381,20 +397,18 @@ function applyBreaks() {
   const at = now();
   for (const [connectorId, reason] of Object.entries(asked)) {
     const c = connectors.get(connectorId);
-    if (!c?.account || c.account.broken || !BROKEN[reason]) continue;
-    c.account.broken = BROKEN[reason];
-    c.account.brokenAt = at;
-    for (const s of syncs)
-      if (s.connectorId === c.id && live(s)) {
-        s.status = "CONNECTOR_SYNC_STATUS_FAILED";
-        s.error = brokenMessage(c);
-        s.finishedAt = at;
-        // A running sync's next attempt fails for good on the account
-        // (the syncer's accountFailure), which pauses its schedule.
-        if (s.startedAt) c.paused = s.error;
-      }
+    if (c && BROKEN[reason]) breakAccount(c, reason, at);
   }
 }
+
+// A member who leaves breaks every live connector account they signed in
+// to in the workspace (member_left), as the WFE does when it removes them.
+onMemberLeft((ws, userId) => {
+  const at = now();
+  for (const c of connectors.values())
+    if (c.workspaceId === ws && c.account?.userId === userId)
+      breakAccount(c, "member_left", at);
+});
 
 /** The member's name, or "a former member" once they have left. */
 function connectedBy(c: StoredConnector, a: StoredAccount) {

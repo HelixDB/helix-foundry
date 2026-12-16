@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +28,7 @@ const foundryAgentThreadScans = 10
 // transcript are written only while its worker holds its lease.
 
 const foundryAgentThreadColumns = `id, workspace_id, principal_kind, user_id, kind, title, runtime, runtime_session_id, granted_targets, slack_searched,
-  created_at, updated_at,
+  pinned_at, group_id, settle_mark, settle_marked_at, created_at, updated_at,
   (SELECT JSON_ARRAYAGG(JSON_ARRAY(i.connector_id, i.item_key)) FROM foundry_agent_thread_source_items i WHERE i.thread_id = foundry_agent_threads.id)`
 
 // foundryAgentThreadReads are a thread's first turn's surface, whether a
@@ -542,35 +544,46 @@ WHERE id=? AND workspace_id=? AND title=? AND deleted_at IS NULL`, to, id, works
 }
 
 // ListFoundryAgentThreads returns the principal's live chats of the workspace,
-// most recently active first, a page of limit at a time: never the threads
-// their automations' runs run in. With keep, only the threads a restricted
-// member made (granted_targets set, in SQL) that keep keeps: rows are read
-// limit+1 at a time until a page is full, at most foundryAgentThreadScans
-// reads, after which the page ends early with a token past the rows read.
+// a page of limit at a time: the pinned ones first, last pinned first, then
+// the rest, most recently active first; never the threads their automations'
+// runs run in. A page token names the order's segment (foundryThreadPage)
+// and the thread it ends on, so paging is consistent across both. With
+// keep, only the threads a restricted member made (granted_targets set, in
+// SQL) that keep keeps: rows are read limit+1 at a time until a page is
+// full, at most foundryAgentThreadScans reads (the pinned segment's last
+// one too), after which the page ends early with a token past the rows read.
 func (s *mysqlDB) ListFoundryAgentThreads(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal,
 	keep func(*model.FoundryAgentThread) bool, pageToken string, limit int) ([]*model.FoundryAgentThread, string, error) {
 	p, err := foundryAgentPrincipalColumns(principal)
 	if err != nil {
 		return nil, "", err
 	}
+	at, err := decodeFoundryThreadPage(pageToken)
+	if err != nil {
+		return nil, "", err
+	}
 	var out []*model.FoundryAgentThread
-	var last *model.FoundryAgentThread
 	for range foundryAgentThreadScans {
 		conds := []string{"workspace_id=?", "user_id=?", "principal_kind=?", "kind='chat'", "deleted_at IS NULL"}
 		args := []any{workspaceID, p.ID, p.Kind.String()}
 		if keep != nil {
 			conds = append(conds, "granted_targets IS NOT NULL")
 		}
-		if pageToken != "" {
-			cursor, err := decodeTimeIDCursor(pageToken)
-			if err != nil {
-				return nil, "", err
-			}
-			conds = append(conds, "(updated_at < ? OR (updated_at = ? AND id < ?))")
-			args = append(args, cursor.CreatedAt, cursor.CreatedAt, cursor.ID)
+		// The pinned are few: their segment is sorted by pin. The rest
+		// read in the list index's order.
+		column := "updated_at"
+		if at.Pinned {
+			column = "pinned_at"
+			conds = append(conds, "pinned_at IS NOT NULL")
+		} else {
+			conds = append(conds, "pinned_at IS NULL")
+		}
+		if at.After != nil {
+			conds = append(conds, "("+column+" < ? OR ("+column+" = ? AND id < ?))")
+			args = append(args, at.After.CreatedAt, at.After.CreatedAt, at.After.ID)
 		}
 		rows, err := s.db.QueryContext(ctx, "SELECT "+foundryAgentThreadColumns+foundryAgentThreadReads+" FROM foundry_agent_threads"+
-			whereClause(conds)+fmt.Sprintf(" ORDER BY updated_at DESC, id DESC LIMIT %d", limit+1), args...)
+			whereClause(conds)+fmt.Sprintf(" ORDER BY %s DESC, id DESC LIMIT %d", column, limit+1), args...)
 		if err != nil {
 			return nil, "", err
 		}
@@ -583,19 +596,68 @@ func (s *mysqlDB) ListFoundryAgentThreads(ctx context.Context, workspaceID strin
 				out = append(out, t)
 			}
 			if len(out) > limit {
-				next, err := encodeTimeIDCursor(out[limit-1].UpdatedAt, out[limit-1].ID)
+				next, err := foundryThreadPageAfter(out[limit-1]).encode()
 				return out[:limit], next, err
 			}
-			last = t
+			at = foundryThreadPageAfter(t)
 		}
 		if len(read) <= limit {
-			return out, "", nil
-		}
-		if pageToken, err = encodeTimeIDCursor(last.UpdatedAt, last.ID); err != nil {
-			return nil, "", err
+			if !at.Pinned {
+				return out, "", nil
+			}
+			// Every pinned thread read: the rest, from the most recent.
+			at = foundryThreadPage{}
 		}
 	}
-	return out, pageToken, nil
+	next, err := at.encode()
+	return out, next, err
+}
+
+// foundryThreadPage is where a page of ListFoundryAgentThreads starts: in
+// the pinned segment (by pinned_at) or the rest (by updated_at), after the
+// thread After names, or at the segment's start when After is nil. The
+// zero value is the rest's start; no token is the pinned segment's start.
+type foundryThreadPage struct {
+	Pinned bool          `json:"pinned"`
+	After  *timeIDCursor `json:"after,omitempty"`
+}
+
+// foundryThreadPageAfter is the place right after t in its segment.
+func foundryThreadPageAfter(t *model.FoundryAgentThread) foundryThreadPage {
+	if t.PinnedAt != nil {
+		return foundryThreadPage{Pinned: true, After: &timeIDCursor{CreatedAt: t.PinnedAt.UTC(), ID: t.ID}}
+	}
+	return foundryThreadPage{After: &timeIDCursor{CreatedAt: t.UpdatedAt.UTC(), ID: t.ID}}
+}
+
+func (p foundryThreadPage) encode() (string, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", fmt.Errorf("encode page token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// decodeFoundryThreadPage reads a token encode made, "" being the pinned
+// segment's start; any other is ErrInvalidPageToken.
+func decodeFoundryThreadPage(token string) (foundryThreadPage, error) {
+	if token == "" {
+		return foundryThreadPage{Pinned: true}, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return foundryThreadPage{}, fmt.Errorf("%w: %v", ErrInvalidPageToken, err)
+	}
+	var p foundryThreadPage
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return foundryThreadPage{}, fmt.Errorf("%w: %v", ErrInvalidPageToken, err)
+	}
+	if p.After != nil && (p.After.CreatedAt.IsZero() || strings.TrimSpace(p.After.ID) == "") {
+		return foundryThreadPage{}, fmt.Errorf("%w: missing cursor fields", ErrInvalidPageToken)
+	}
+	return p, nil
 }
 
 // MarkFoundryAgentThreadSlackSearched records that a turn of the thread
@@ -1638,9 +1700,10 @@ func scanFoundryAgentThreadReads(scanner rowScanner) (*model.FoundryAgentThread,
 func scanFoundryAgentThread(scanner rowScanner, extra ...any) (*model.FoundryAgentThread, error) {
 	var t model.FoundryAgentThread
 	var runtime, kind, principalKind, owner string
-	var session, granted, items sql.NullString
+	var session, granted, items, group, mark sql.NullString
+	var pinned, marked sql.NullTime
 	if err := scanner.Scan(append([]any{&t.ID, &t.WorkspaceID, &principalKind, &owner, &kind, &t.Title, &runtime, &session, &granted, &t.SlackSearched,
-		&t.CreatedAt, &t.UpdatedAt, &items}, extra...)...); err != nil {
+		&pinned, &group, &mark, &marked, &t.CreatedAt, &t.UpdatedAt, &items}, extra...)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -1650,6 +1713,20 @@ func scanFoundryAgentThread(scanner rowScanner, extra ...any) (*model.FoundryAge
 	var err error
 	if t.Principal, err = model.ParseFoundryAgentPrincipal(principalKind, owner); err != nil {
 		return nil, fmt.Errorf("read foundry agent thread %s: %w", t.ID, err)
+	}
+	if pinned.Valid {
+		t.PinnedAt = &pinned.Time
+	}
+	t.GroupID = group.String
+	switch {
+	case mark.Valid != marked.Valid:
+		return nil, fmt.Errorf("read foundry agent thread %s: a settle mark has its time, and only a mark has one", t.ID)
+	case mark.Valid:
+		settle, err := model.ParseFoundryThreadSettle(mark.String)
+		if err != nil {
+			return nil, fmt.Errorf("read foundry agent thread %s: %w", t.ID, err)
+		}
+		t.Mark = &model.FoundryThreadMark{Settle: settle, At: marked.Time}
 	}
 	if granted.Valid {
 		g, err := parseGrantedTargets(granted.String)

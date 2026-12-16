@@ -17,20 +17,20 @@ import { automationsUnavailable } from "./model";
 import { automationQueries } from "./queries";
 import { automationStatus } from "./parts";
 
-// The Automations section's list, in the shell's sidebar under the
-// sections while an automation or one of its runs is open (shell.ts): New
-// automation, then the workspace's automations by recency, each with its
-// status as a dot, to go between them. The shell renders it outside the
-// page's routes: it reads the open automation from the path and the list
-// from the query the pages share.
+// The Agents section's list, in the shell's sidebar under the sections on
+// every /agents page (shell.ts), above the threads: its head, "Agents" with
+// New agent (+), then the workspace's agents by recency, each with its
+// status as a dot and when it last ran. Runs are on the agent's Runs tab.
+// The shell renders it outside the page's routes: it reads the open agent
+// from the path and the list from the query the pages share.
 
 export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
   const { id: ws } = useWorkspace(),
     { pathname } = useLocation(),
     now = useNow(60_000);
   const list = useQuery(automationQueries.list(ws));
-  const open = openAutomation(pathname);
-  const all = list.data?.automations || [];
+  const open = openAutomation(pathname),
+    all = list.data?.automations || [];
   const row = (a: FoundryAutomation) => {
     const on = a.id === open,
       status = automationStatus(a);
@@ -58,18 +58,20 @@ export function AutomationList({ onNavigate }: { onNavigate?: () => void }) {
   };
   return (
     <div className="au-panel">
-      {list.data?.canCreate && (
-        <div className="au-panel-head">
+      <div className="au-panel-head">
+        <h2 className="au-panel-title">Agents</h2>
+        {list.data?.canCreate && (
           <ButtonLink
             to={paths.newAutomation()}
             icon={Plus}
-            className="au-new"
+            variant="ghost"
+            size="sm"
+            aria-label="New agent"
+            title="New agent"
             onClick={onNavigate}
-          >
-            New agent
-          </ButtonLink>
-        </div>
-      )}
+          />
+        )}
+      </div>
       <nav className="au-list" aria-label="Agents">
         {list.isPending ? (
           <div className="au-note" aria-busy="true">

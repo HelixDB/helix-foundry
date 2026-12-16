@@ -63,7 +63,13 @@ import { loadPropDecisions, servableLoad } from "./loads";
 import { ontologyById, workspaceOntologies } from "./ontologies";
 import { sourceId } from "./ontology-agent";
 import { ontologyVersion, versionInputs, versionScope } from "./ontology";
-import { manages, queryReads, rawAccess } from "./workspaces";
+import {
+  manages,
+  memberDirectory,
+  onMemberLeft,
+  queryReads,
+  rawAccess,
+} from "./workspaces";
 
 // Foundry's source grants (backend/access, backend/api/access*.go) and the
 // WFE's agents' keys (service credentials), with the backend's rules and
@@ -223,6 +229,7 @@ const knobs = config as typeof config & {
   directoryReadFailures?: number;
   directoryIssues?: DirectoryIssue[];
   directorySyncMs?: number;
+  directoryRoles?: boolean;
 };
 // Whether Acme's directory has been synced since the reset, when last, and
 // until when a sync asked for now runs.
@@ -381,7 +388,7 @@ function directoryOf(ws: string): WorkspaceDirectory {
       name: db.workspaces.get(ws)?.displayName || "",
       state: "DIRECTORY_STATE_LINKED",
     },
-    rolesFromDirectory: false,
+    rolesFromDirectory: !!knobs.directoryRoles,
     groups: ACME_GROUPS.map((g) => ({
       id: g.groupId,
       name: g.name,
@@ -397,6 +404,45 @@ function directoryOf(ws: string): WorkspaceDirectory {
     managedMemberCount: people.size,
   };
 }
+
+/**
+ * The directory managing a member, as the WFE names it, once Acme's Okta is
+ * synced: everyone its groups hold. Their roles come from those groups with
+ * `{"directoryRoles": true}` (owners keep theirs).
+ */
+function directoryOfMember(
+  m: Membership,
+): { provider: string; roles: boolean } | undefined {
+  syncDirectoryIfAsked();
+  return m.workspaceId === "ws_acme" &&
+    directorySynced &&
+    ACME_GROUPS.some((g) => g.members.includes(m.userId))
+    ? { provider: "Okta", roles: !!knobs.directoryRoles }
+    : undefined;
+}
+
+memberDirectory.of = directoryOfMember;
+
+// A member who leaves takes what grants gave them: their own grants and
+// their teams (RemoveFoundryAccessMember). Their restriction stays, so one
+// let back in is still restricted, with no grants.
+onMemberLeft((ws, userId) => {
+  state.grants = state.grants.filter(
+    (g) =>
+      !(
+        g.workspaceId === ws &&
+        g.principal.kind === "KIND_USER" &&
+        g.principal.id === userId
+      ),
+  );
+  for (const t of state.teams.filter((t) => t.workspaceId === ws)) {
+    t.memberUserIds = t.memberUserIds.filter((u) => u !== userId);
+    if (t.directory)
+      t.directory.leftOutUserIds = t.directory.leftOutUserIds.filter(
+        (u) => u !== userId,
+      );
+  }
+});
 
 const notEntitled = () =>
   fail(
@@ -506,6 +552,7 @@ onReset(() => {
   delete knobs.directoryReadFailures;
   delete knobs.directoryIssues;
   delete knobs.directorySyncMs;
+  delete knobs.directoryRoles;
   directorySynced = false;
   directorySyncedAt = undefined;
   directoryPendingUntil = 0;
@@ -1181,11 +1228,21 @@ const RULES: Record<string, Rule> = {
   [`DELETE ${W}/agent/threads/{id}`]: "workspace",
   [`GET ${W}/agent/turns/{id}/events`]: "workspace",
   [`POST ${W}/agent/turns/{id}:cancel`]: "workspace",
+  // How it keeps its own threads: pins, groups, settle marks and the
+  // auto-settle setting are each person's, a grantee's too.
+  [`PATCH ${W}/agent/threads/{id}`]: "workspace",
+  [`POST ${W}/agent/thread-groups`]: "workspace",
+  [`PATCH ${W}/agent/thread-groups/{id}`]: "workspace",
+  [`DELETE ${W}/agent/thread-groups/{id}`]: "workspace",
+  [`PUT ${W}/agent/thread-settings`]: "workspace",
   // Slack: a grantee sees the install and links (and unlinks) its own Slack
   // account; its Slack turns are then read-only Founder, as here.
   // How the workspace's answers read: a grantee reads them, and its
   // answers follow them.
   [`GET ${W}/answer-settings`]: "workspace",
+  // What each role may do: a grantee reads it, so its shell hides what
+  // its role's levels hide.
+  [`GET ${W}/roles`]: "workspace",
   [`GET ${W}/slack`]: "workspace",
   [`POST ${W}/slack/links:preview`]: "workspace",
   [`POST ${W}/slack/links`]: "workspace",

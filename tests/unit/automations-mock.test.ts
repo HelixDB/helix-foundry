@@ -240,6 +240,29 @@ describe("approval", () => {
   });
 });
 
+describe("a member who leaves", () => {
+  it("has the active automations they own paused, and no one else's", async () => {
+    const ada = await active(chain(manual, tell));
+    const alan = await create(chain(manual, tell), "usr_alan");
+    expect((await approve(alan, "usr_alan")).body.automation.status).toBe(
+      "active",
+    );
+    const drafted = await create(chain(manual, tell), "usr_alan");
+    expect(
+      (await call("DELETE", "/v1/workspaces/ws_acme/members/usr_alan")).status,
+    ).toBe(200);
+    const read = async (id: string) =>
+      (await call("GET", `${A}/${id}`)).body.automation;
+    expect(await read(alan.id)).toMatchObject({
+      status: "paused",
+      pausedReason: "owner_lost_access",
+    });
+    // One waiting for approval stays as it is; Ada's runs on.
+    expect((await read(drafted.id)).status).toBe("needs_approval");
+    expect((await read(ada.id)).status).toBe("active");
+  });
+});
+
 describe("runs", () => {
   it("walks a run a step at a time, its findings its owner's to read", async () => {
     const a = await active(

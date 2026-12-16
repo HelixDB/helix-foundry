@@ -1,0 +1,1251 @@
+{
+  "defaults": {
+    "admin": {
+      "agents": "edit",
+      "analyst": "edit",
+      "connectors": "edit",
+      "dashboards": "edit",
+      "founder": "edit",
+      "ontologies": "edit",
+      "settings": "edit",
+      "usage": "edit"
+    },
+    "member": {
+      "agents": "edit",
+      "analyst": "edit",
+      "connectors": "view",
+      "dashboards": "edit",
+      "founder": "edit",
+      "ontologies": "view",
+      "settings": "view",
+      "usage": "view"
+    }
+  },
+  "uses": {
+    "FoundryEventsService_CallFoundryGateway": {
+      "need": "free"
+    },
+    "FoundryEventsService_CallSlackForRelay": {
+      "need": "free"
+    },
+    "FoundryEventsService_ClaimFoundryRelayDeliveries": {
+      "need": "free"
+    },
+    "FoundryEventsService_CreateFoundryReminder": {
+      "need": "free"
+    },
+    "FoundryEventsService_GetSharedFoundryDashboard": {
+      "need": "free"
+    },
+    "FoundryEventsService_ReceiveSlackRequest": {
+      "need": "free"
+    },
+    "FoundryEventsService_RecordFoundrySlackFeedGaps": {
+      "need": "free"
+    },
+    "FoundryEventsService_RedeemFoundryRelayCode": {
+      "need": "free"
+    },
+    "FoundryEventsService_RevokeFoundryRelayToken": {
+      "need": "free"
+    },
+    "FoundryEventsService_SendFoundryEvents": {
+      "need": "free"
+    },
+    "FoundryEventsService_StartFoundryRelaySlackInstall": {
+      "need": "free"
+    },
+    "FoundryEventsService_StopFoundryReminders": {
+      "need": "free"
+    },
+    "FoundryEventsService_ValidateFoundryEventSourceToken": {
+      "need": "free"
+    },
+    "FoundryEventsService_ValidateFoundryRelayToken": {
+      "need": "free"
+    },
+    "FoundryService_AddFoundryDashboardQuestionVisual": {
+      "need": "edit",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_AnswerOntologyGeneration": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ApproveFoundryAutomation": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_AskFoundryQuestion": {
+      "need": "edit",
+      "areas": [
+        "analyst",
+        "founder",
+        "agents"
+      ]
+    },
+    "FoundryService_AssessFoundryWorkflowRun": {
+      "need": "edit",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_AuthorizeConnectorSignIn": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_AuthorizeFoundryRelayLink": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_BatchSettleFoundryReviews": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_CancelFoundryAgentTurn": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_CancelFoundryAutomationRun": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_CancelFoundryLoad": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_CancelFoundryPro": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_CancelFoundryQuestion": {
+      "need": "edit",
+      "areas": [
+        "analyst"
+      ]
+    },
+    "FoundryService_CancelOntologyGeneration": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_CompleteFoundryDocumentUpload": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CompleteFoundryOntologyDocumentUpload": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CompleteFoundryRelayLink": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CreateConnector": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CreateFoundryAgentHostPairing": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_CreateFoundryAgentThreadGroup": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_CreateFoundryAutomation": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_CreateFoundryDashboard": {
+      "need": "edit",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_CreateFoundryDocument": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CreateFoundryDocumentSet": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CreateFoundryEventSourceToken": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CreateFoundryLoad": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_CreateFoundryOntology": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_CreateFoundryOntologyDocument": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CreateFoundryOntologyDocumentSet": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_CreateFoundryProCheckout": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_CreateFoundrySlackLink": {
+      "need": "free"
+    },
+    "FoundryService_CreateFoundryTeam": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_CreateFoundryWorkflow": {
+      "need": "edit",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_CreateOntologyVersion": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_DeleteConnector": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_DeleteFoundryAgentThread": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_DeleteFoundryAgentThreadGroup": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_DeleteFoundryAutomation": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_DeleteFoundryDashboard": {
+      "need": "edit",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_DeleteFoundryDocument": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_DeleteFoundryDocumentSet": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_DeleteFoundryLoad": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_DeleteFoundryOntology": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_DeleteFoundryOntologyDocument": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_DeleteFoundryOntologyDocumentSet": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_DeleteFoundryReviewDecision": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_DeleteFoundrySlackLink": {
+      "need": "free"
+    },
+    "FoundryService_DeleteFoundrySlackUserSearch": {
+      "need": "free"
+    },
+    "FoundryService_DeleteFoundryTeam": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_DeleteFoundryWorkflow": {
+      "need": "edit",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_DetectFoundryAIDefault": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_DisconnectFoundrySlack": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_DismissFoundryAgentAction": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_DismissFoundryHealFinding": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_DraftFoundryGoal": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_DrawFoundryReviewSpotChecks": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_EditFoundryAgentTurn": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_ExecuteFoundryAgentAction": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_ExportFoundryAuditEvents": {
+      "need": "view",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_FinishConnectorSignIn": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_FinishFoundrySlackInstall": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_FinishFoundrySlackUserSearch": {
+      "need": "free"
+    },
+    "FoundryService_FinishFoundryWorkflowRun": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_GenerateOntology": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetConnector": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetConnectorSignIn": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_GetConnectorSync": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_GetCurrentOntologyVersion": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents",
+        "usage"
+      ]
+    },
+    "FoundryService_GetFoundryAI": {
+      "need": "view",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_GetFoundryAgentRuntime": {
+      "need": "view",
+      "areas": [
+        "settings",
+        "founder"
+      ]
+    },
+    "FoundryService_GetFoundryAgentThread": {
+      "need": "view",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_GetFoundryAnswerSettings": {
+      "need": "view",
+      "areas": [
+        "settings",
+        "analyst",
+        "founder"
+      ]
+    },
+    "FoundryService_GetFoundryAutomation": {
+      "need": "view",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_GetFoundryAutomationRun": {
+      "need": "view",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_GetFoundryDashboard": {
+      "need": "view",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_GetFoundryDashboardSettings": {
+      "need": "view",
+      "areas": [
+        "settings",
+        "dashboards"
+      ]
+    },
+    "FoundryService_GetFoundryDataLayout": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_GetFoundryDocument": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetFoundryDocumentBytes": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetFoundryDocumentContent": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetFoundryEnrichment": {
+      "need": "view",
+      "areas": [
+        "settings",
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetFoundryLoad": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents",
+        "usage"
+      ]
+    },
+    "FoundryService_GetFoundryOntology": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents",
+        "usage"
+      ]
+    },
+    "FoundryService_GetFoundryOntologyDocument": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetFoundryPlan": {
+      "need": "free"
+    },
+    "FoundryService_GetFoundryQuestion": {
+      "need": "view",
+      "areas": [
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents"
+      ]
+    },
+    "FoundryService_GetFoundryRelay": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_GetFoundryReviewSummary": {
+      "need": "free"
+    },
+    "FoundryService_GetFoundryRolePermissions": {
+      "need": "free"
+    },
+    "FoundryService_GetFoundrySlack": {
+      "need": "free"
+    },
+    "FoundryService_GetFoundrySlackUserSearch": {
+      "need": "free"
+    },
+    "FoundryService_GetFoundryUsage": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_GetFoundryWorkflow": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_GetFoundryWorkflowInsights": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_GetFoundryWorkflowRun": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_GetMyFoundryAccess": {
+      "need": "free"
+    },
+    "FoundryService_GetOntologyGeneration": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_GetOntologyVersion": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents",
+        "usage"
+      ]
+    },
+    "FoundryService_ListConnectorKinds": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListConnectorSyncs": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_ListConnectors": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryAccess": {
+      "need": "view",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_ListFoundryAgentThreads": {
+      "need": "view",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_ListFoundryAgentTurnEvents": {
+      "need": "view",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_ListFoundryAuditEvents": {
+      "need": "view",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_ListFoundryAutomationRuns": {
+      "need": "view",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_ListFoundryAutomationSuggestions": {
+      "need": "view",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_ListFoundryAutomations": {
+      "need": "view",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_ListFoundryDashboards": {
+      "need": "view",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_ListFoundryDocumentSets": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryDocuments": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryEventBatches": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_ListFoundryEventPieces": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_ListFoundryEventSourceTokens": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_ListFoundryHealFindings": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryLoads": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents",
+        "usage"
+      ]
+    },
+    "FoundryService_ListFoundryOllamaModels": {
+      "need": "view",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_ListFoundryOntologies": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents",
+        "usage"
+      ]
+    },
+    "FoundryService_ListFoundryOntologyDocumentSets": {
+      "need": "view",
+      "areas": [
+        "connectors",
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryOntologyDocuments": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryPlans": {
+      "need": "free"
+    },
+    "FoundryService_ListFoundryQuestionEvents": {
+      "need": "view",
+      "areas": [
+        "analyst",
+        "founder",
+        "agents"
+      ]
+    },
+    "FoundryService_ListFoundryQuestions": {
+      "need": "view",
+      "areas": [
+        "analyst",
+        "founder",
+        "agents"
+      ]
+    },
+    "FoundryService_ListFoundryRelayLinks": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_ListFoundryReviewCards": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryReviewDecisions": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryReviewLabels": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryReviewSpotChecks": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundryReviews": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListFoundrySlackLinks": {
+      "need": "view",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_ListFoundrySourceAudiences": {
+      "need": "view",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_ListFoundryWorkflowRunAccesses": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_ListFoundryWorkflowRuns": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_ListFoundryWorkflows": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_ListOntologyGenerations": {
+      "need": "view",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ListOntologyVersions": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents",
+        "usage"
+      ]
+    },
+    "FoundryService_MoveFoundryDocument": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_MoveFoundryOntologyDocument": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_PauseFoundryAutomation": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_PinFoundryDashboard": {
+      "need": "edit",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_PreviewFoundryAccessChange": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "connectors"
+      ]
+    },
+    "FoundryService_PreviewFoundryDashboardTile": {
+      "need": "view",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_PreviewFoundrySlackLink": {
+      "need": "free"
+    },
+    "FoundryService_PublishFoundryDashboard": {
+      "need": "edit",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_PutFoundryDataLayout": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_RateFoundryQuestion": {
+      "need": "edit",
+      "areas": [
+        "analyst",
+        "founder"
+      ]
+    },
+    "FoundryService_ReadFoundryGraph": {
+      "need": "view",
+      "areas": [
+        "ontologies",
+        "analyst",
+        "founder",
+        "dashboards",
+        "agents"
+      ]
+    },
+    "FoundryService_RefreshFoundryAgentAction": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_ResearchFoundryCompany": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_ResumeFoundryAutomation": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_ResumeFoundryPro": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_ReviseOntologyVersion": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_RevokeFoundryAgentHost": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_RevokeFoundryEventSourceToken": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_RevokeFoundryRelayLink": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_RunFoundryAutomation": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_SendFoundryAgentMessage": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_SetCurrentFoundryLoad": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_SetCurrentOntologyVersion": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_SetFoundryAccessGrants": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_SetFoundryAgentThreadSettings": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_SetFoundryMemberRestricted": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_SetFoundryRolePermissions": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_SetFoundrySlackAccess": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_SettleFoundryReview": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_SettleFoundryReviewLabel": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_StartConnectorSignIn": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_StartFoundryRelayLink": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_StartFoundrySlackInstall": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_StartFoundrySlackUserSearch": {
+      "need": "free"
+    },
+    "FoundryService_StartFoundryWorkflowRun": {
+      "need": "view",
+      "areas": [
+        "usage"
+      ]
+    },
+    "FoundryService_StopFoundryLoadEnrichment": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_SyncConnector": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_TestConnector": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UnlinkFoundryRelay": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UnpublishFoundryDashboard": {
+      "need": "edit",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_UpdateConnector": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UpdateFoundryAI": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_UpdateFoundryAgentRuntime": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_UpdateFoundryAgentThread": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_UpdateFoundryAgentThreadGroup": {
+      "need": "edit",
+      "areas": [
+        "founder"
+      ]
+    },
+    "FoundryService_UpdateFoundryAnswerSettings": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_UpdateFoundryAutomation": {
+      "need": "edit",
+      "areas": [
+        "agents"
+      ]
+    },
+    "FoundryService_UpdateFoundryDashboard": {
+      "need": "edit",
+      "areas": [
+        "dashboards"
+      ]
+    },
+    "FoundryService_UpdateFoundryDashboardSettings": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_UpdateFoundryDocument": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UpdateFoundryDocumentSet": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UpdateFoundryEnrichment": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    },
+    "FoundryService_UpdateFoundryOntology": {
+      "need": "edit",
+      "areas": [
+        "ontologies"
+      ]
+    },
+    "FoundryService_UpdateFoundryOntologyDocumentSet": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UpdateFoundryRelay": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UpdateFoundrySlack": {
+      "need": "edit",
+      "areas": [
+        "connectors"
+      ]
+    },
+    "FoundryService_UpdateFoundryTeam": {
+      "need": "edit",
+      "areas": [
+        "settings"
+      ]
+    }
+  }
+}

@@ -231,7 +231,25 @@ export type DatabaseProvider =
   | "neon"
   | "rds"
   | "cloudsql"
-  | "azure";
+  | "azure"
+  | "planetscale";
+
+type ProviderPlaceholders = Partial<
+  Record<"host" | "database" | "user", string>
+>;
+
+/**
+ * One engine a hosted database's card offers: the kind its connection is
+ * (`kind`), its label in the form's Engine choice, and its placeholders where
+ * they differ from the provider's. A provider without `engines` offers its
+ * kinds as themselves.
+ */
+export type ProviderEngine = {
+  value: string;
+  kind: "postgres" | "mysql";
+  label: string;
+  placeholders?: ProviderPlaceholders;
+};
 export const DATABASE_PROVIDERS: Record<
   DatabaseProvider,
   {
@@ -243,7 +261,9 @@ export const DATABASE_PROVIDERS: Record<
     // The engines it runs, the first its card opens with.
     kinds: readonly ("postgres" | "mysql")[];
     // The form's placeholders, where they differ from a plain database's.
-    placeholders: Partial<Record<"host" | "database" | "user", string>>;
+    placeholders: ProviderPlaceholders;
+    // Engines of the same kind told apart (PlanetScale's Postgres and Neki).
+    engines?: readonly ProviderEngine[];
   }
 > = {
   supabase: {
@@ -290,7 +310,75 @@ export const DATABASE_PROVIDERS: Record<
     kinds: ["postgres", "mysql"],
     placeholders: { host: "app.postgres.database.azure.com" },
   },
+  // Postgres and Neki (its sharded Postgres, in preview) connect as
+  // PostgreSQL, Vitess as MySQL (whose change data capture follows
+  // PlanetScale's VStream).
+  planetscale: {
+    name: "PlanetScale",
+    title: "PlanetScale",
+    description: "Tables from PlanetScale Postgres, Neki or MySQL (Vitess)",
+    kinds: ["postgres", "mysql"],
+    placeholders: {},
+    engines: [
+      {
+        value: "postgres",
+        kind: "postgres",
+        label: "Postgres",
+        placeholders: {
+          host: "abcdefghij-useast1-1.horizon.psdb.cloud",
+          user: "foundry.abcdefghijkl",
+        },
+      },
+      {
+        value: "neki",
+        kind: "postgres",
+        label: "Neki",
+        placeholders: { database: "postgres" },
+      },
+      {
+        value: "mysql",
+        kind: "mysql",
+        label: "MySQL (Vitess)",
+        placeholders: { host: "aws.connect.psdb.cloud" },
+      },
+    ],
+  },
 };
+
+/**
+ * The engines `provider`'s card offers, in order: its own `engines`, else
+ * each of its kinds by its name.
+ *
+ * ```ts
+ * providerEngines("rds").map((e) => e.label); // ["PostgreSQL", "MySQL"]
+ * providerEngines("planetscale").map((e) => e.value); // ["postgres", "neki", "mysql"]
+ * ```
+ */
+export const providerEngines = (
+  provider: DatabaseProvider,
+): readonly ProviderEngine[] =>
+  DATABASE_PROVIDERS[provider].engines ??
+  DATABASE_PROVIDERS[provider].kinds.map((kind) => ({
+    value: kind,
+    kind,
+    label: kind === "postgres" ? "PostgreSQL" : "MySQL",
+  }));
+
+/**
+ * The placeholders of `provider`'s form, its `engine`'s over its own.
+ *
+ * ```ts
+ * providerPlaceholders("planetscale", "neki").database; // "postgres"
+ * ```
+ */
+export const providerPlaceholders = (
+  provider: DatabaseProvider,
+  engine?: string,
+): ProviderPlaceholders => ({
+  ...DATABASE_PROVIDERS[provider].placeholders,
+  ...DATABASE_PROVIDERS[provider].engines?.find((e) => e.value === engine)
+    ?.placeholders,
+});
 export const isDatabaseProvider = (v: string): v is DatabaseProvider =>
   Object.hasOwn(DATABASE_PROVIDERS, v);
 
@@ -311,6 +399,7 @@ export function detectProvider(host: string): DatabaseProvider | undefined {
   if (/\.neon\.tech$/.test(h)) return "neon";
   if (/\.rds\.amazonaws\.com(\.cn)?$/.test(h)) return "rds";
   if (/\.sql\.goog$/.test(h)) return "cloudsql";
+  if (/\.psdb\.cloud$/.test(h)) return "planetscale";
   if (
     /\.(postgres|mysql)\.database\.(azure\.com|usgovcloudapi\.net|chinacloudapi\.cn)$/.test(
       h,
@@ -429,6 +518,16 @@ export function providerHints(
     if (pooler && user && !user.includes("."))
       hints.push(
         `On Supabase’s pooler the username is the role, a dot and the project ref: ${user}.<project-ref>. Without it the pooler answers “Tenant or user not found”.`,
+      );
+  }
+  if (provider === "planetscale") {
+    if (form.kind === "mysql" && host.endsWith(".horizon.psdb.cloud"))
+      hints.push(
+        "This is a PlanetScale Postgres host: choose Postgres as the engine.",
+      );
+    if (form.kind === "postgres" && form.port.trim() === "6432")
+      hints.push(
+        "Port 6432 is PlanetScale’s PgBouncer, in transaction mode, which doesn’t keep the prepared statements a sync reads with: use port 5432.",
       );
   }
   if (provider === "neon" && /^ep-[^.]+-pooler\./.test(host))
@@ -1456,7 +1555,7 @@ export type Addable = CatalogEntry & { available: boolean };
  * ).map((k) => [k.kind, k.available]);
  * // [["snowflake", false], ["stripe", true]]
  * addableKinds([{ kind: "mysql" }], { gateway: false }).map(catalogSlug);
- * // ["mysql", "rds", "cloudsql", "azure"]
+ * // ["mysql", "rds", "cloudsql", "azure", "planetscale"]
  */
 export function addableKinds(
   offered: readonly { kind: string; available?: boolean }[],

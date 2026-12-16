@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1221,8 +1221,7 @@ func TestPlanCalls(t *testing.T) {
 	// A step holds one batch of its plan at a time, whatever the plan's
 	// size: batches come from a local copy in the plan's order of calls,
 	// skips and carries left out, and a batch asked for again (a reclaim,
-	// an abandon) is the same batch. The copy, people's clues, has no name
-	// on disk: it goes with the process however that ends.
+	// an abandon) is the same batch.
 	t.Run("reads the plan's calls a batch at a time", func(t *testing.T) {
 		ctx := context.Background()
 		dir := t.TempDir()
@@ -1239,8 +1238,9 @@ func TestPlanCalls(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if left, _ := os.ReadDir(dir); len(left) != 0 { // a worker that dies leaves no copy
-			t.Fatalf("the plan's copy is in %s: %v", dir, left)
+		t.Cleanup(p.close)
+		if runtime.GOOS != "windows" {
+			assertNoTempFiles(t, dir)
 		}
 		if p.total != 2*BatchSize+7 || p.batchLen(2) != 7 || p.batchLen(3) != 0 {
 			t.Fatalf("total %d, batch 2 of %d", p.total, p.batchLen(2))
@@ -1273,8 +1273,6 @@ func TestPlanCalls(t *testing.T) {
 			t.Fatalf("batch 3 = %v", got)
 		}
 		p.close()
-		if left, _ := os.ReadDir(dir); len(left) != 0 {
-			t.Fatalf("the plan's copy is left: %v", left)
-		}
+		assertNoTempFiles(t, dir)
 	})
 }

@@ -69,7 +69,7 @@ func TestEveryMethodIsCatalogued(t *testing.T) {
 			t.Errorf("the audit catalog names %s, which no service serves", method)
 		}
 	}
-	if len(served) != 218 || len(entries()) != 116 {
+	if len(served) != 225 || len(entries()) != 117 {
 		t.Errorf("%d methods, %d recorded: update the counts with the catalog", len(served), len(entries()))
 	}
 }
@@ -87,6 +87,11 @@ var auditPinnedSkips = map[string]auditSkipReason{
 	foundryv1.FoundryService_ResearchFoundryCompany_FullMethodName:              skipDraft,
 	foundryv1.FoundryService_DraftFoundryGoal_FullMethodName:                    skipDraft,
 	foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName:             skipPieceSend,
+	foundryv1.FoundryService_UpdateFoundryAgentThread_FullMethodName:            skipPersonal,
+	foundryv1.FoundryService_CreateFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
+	foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
+	foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName:       skipPersonal,
+	foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName:       skipPersonal,
 	foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName:            skipInternalDoor,
 	foundryv1.FoundryEventsService_CreateFoundryReminder_FullMethodName:         skipInternalDoor,
 	foundryv1.FoundryEventsService_StopFoundryReminders_FullMethodName:          skipInternalDoor,

@@ -56,7 +56,7 @@ func TestUnknownMethodsDeny(t *testing.T) {
 }
 
 // A grantee only ever reads, apart from asking and cancelling its own
-// questions, talking to Founder in its own threads, linking its own Slack
+// questions, talking to Founder in its own threads and keeping them, linking its own Slack
 // account and signing it in for Founder's search, starting and finishing its
 // own workflow runs, a partner app's install sending to its API sources, and a
 // key with the Syncs permission syncing a connector: no other method whose name
@@ -67,6 +67,10 @@ func TestGranteesNeverWrite(t *testing.T) {
 		"Revoke", "Stop", "Resume", "Detect", "Send", "Validate", "Start", "Finish", "Assess", "Execute", "Refresh", "Dismiss"}
 	runs := []string{foundryv1.FoundryService_StartFoundryWorkflowRun_FullMethodName, foundryv1.FoundryService_FinishFoundryWorkflowRun_FullMethodName}
 	threads := []string{foundryv1.FoundryService_SendFoundryAgentMessage_FullMethodName, foundryv1.FoundryService_DeleteFoundryAgentThread_FullMethodName,
+		// How it keeps its own threads: pins, groups, marks, its setting.
+		foundryv1.FoundryService_UpdateFoundryAgentThread_FullMethodName, foundryv1.FoundryService_CreateFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName, foundryv1.FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName,
+		foundryv1.FoundryService_SetFoundryAgentThreadSettings_FullMethodName,
 		// Its own Slack account, and its sign-in for Founder's search.
 		foundryv1.FoundryService_CreateFoundrySlackLink_FullMethodName, foundryv1.FoundryService_DeleteFoundrySlackLink_FullMethodName,
 		foundryv1.FoundryService_StartFoundrySlackUserSearch_FullMethodName, foundryv1.FoundryService_FinishFoundrySlackUserSearch_FullMethodName,

@@ -8,8 +8,6 @@ import { expect, signIn, signInToNewWorkspace, test } from "./support/mock";
 // don't. A previewed page leaves no trace: the title, the address, what the
 // browser stores and what is sent stay as they were.
 
-const HELLO = "What do you want to know about Customer contracts?";
-
 const sidebar = (page: Page) => page.locator("aside.hf-sidebar");
 const card = (page: Page) => page.getByTestId("page-preview");
 /** The page in the card, in miniature. */
@@ -71,7 +69,8 @@ test("resting on a section shows its page, inert, and leaves no trace until the 
   await expect(card(page)).toBeVisible();
   await expect(card(page)).toContainText("Agents");
   await expect(card(page)).toContainText("Opens your agents");
-  await expect(miniature(page).locator("h1")).toHaveText("Agents");
+  // /agents opens a new agent's page, in the card too.
+  await expect(miniature(page).locator("h1")).toHaveText("New agent");
   // The page in it is shown, not open: inert. The card is the pointer's
   // (the sidebar's link is the accessible one): hidden from assistive tech,
   // and no link of its own in the page's.
@@ -89,9 +88,10 @@ test("resting on a section shows its page, inert, and leaves no trace until the 
   expect(box!.y).toBeLessThan(item!.y + item!.height);
   expect(box!.y + box!.height).toBeGreaterThan(item!.y);
 
-  // Founder's page focuses its composer: not in a preview.
-  await link(sidebar(page), "Founder").hover();
-  await expect(miniature(page)).toContainText(HELLO);
+  // The new agent's page focuses its composer: not in a preview.
+  await expect(
+    miniature(page).locator('textarea[aria-label="Message"]'),
+  ).toBeVisible();
   expect(await focusInCard(page)).toBe(false);
   // Ontologies opens the ontology last opened: the preview follows it.
   await link(sidebar(page), "Ontologies").hover();
@@ -139,37 +139,39 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   await expect(card(page)).toContainText("Opens workspace settings", {
     timeout: 400,
   });
-  await expect(miniature(page).locator("h1")).toHaveText("Settings");
+  // Settings opens on General.
+  await expect(miniature(page).locator("h1")).toHaveText("General");
   await page.waitForTimeout(800);
   expect(await traces(page)).toEqual(before);
   expect(sent).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
   // The rows a pointer crosses on its way to the card switch nothing.
-  await link(sidebar(page), "Founder").hover();
-  await expect(card(page)).toContainText("Opens a new chat");
+  await link(sidebar(page), "Dashboards").hover();
+  await expect(card(page)).toContainText("Opens your dashboards");
   const thumb = (await miniature(page).boundingBox())!;
   await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2, {
     steps: 12,
   });
   await page.waitForTimeout(400);
-  await expect(card(page)).toContainText("Opens a new chat");
+  await expect(card(page)).toContainText("Opens your dashboards");
   // Leaving the link and the card closes it.
   await page.mouse.move(900, 700);
   await expect(card(page)).toHaveCount(0);
 
   // The keyboard's focus shows it as well, beside the focused link; Escape
-  // during the wait stops it opening.
+  // during the wait stops it opening. New chat, above the sections, has
+  // none.
   await page.goto("/agents");
+  await expect(page).toHaveURL(/\/agents\/new$/);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Agents" }),
+    page.getByRole("heading", { level: 1, name: "New agent" }),
   ).toBeVisible();
   const atAgents = await traces(page),
     sentAtAgents = sends(page);
-  await page.getByRole("button", { name: "Search" }).focus();
-  await page.keyboard.press("Tab");
-  await expect(link(sidebar(page), "Founder")).toBeFocused();
-  await expect(card(page)).toContainText("Opens a new chat");
+  await page.getByRole("link", { name: "New chat" }).focus();
+  await page.waitForTimeout(500);
+  await expect(card(page)).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect(link(sidebar(page), "Dashboards")).toBeFocused();
   await expect(miniature(page).locator("h1")).toHaveText("Dashboards");
@@ -179,19 +181,19 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
   await expect(link(sidebar(page), "Dashboards")).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(500);
   await expect(card(page)).toHaveCount(0);
   // Enter on the link is the way in from the keyboard; on the page already
   // open it closes the card.
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   await expect(link(sidebar(page), "Agents")).toBeFocused();
   await expect(card(page)).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(card(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page).toHaveURL(/\/agents\/new$/);
   await page.keyboard.press("Shift+Tab");
   await expect(card(page)).toBeVisible();
   await page.keyboard.press("Enter");

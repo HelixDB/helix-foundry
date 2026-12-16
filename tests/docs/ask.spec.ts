@@ -43,10 +43,7 @@ test("ask: a new thread and a thread", async ({ page }) => {
   await expect(
     page.getByRole("heading", { level: 1, name: "Version 3" }),
   ).toBeVisible();
-  await page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Founder", exact: true })
-    .click();
+  await page.getByRole("link", { name: "New chat" }).click();
   await newThread(page);
   const suggestions = page.getByRole("group", { name: "Suggested questions" });
   await expect(suggestions.getByRole("button").first()).toBeVisible();

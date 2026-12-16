@@ -693,6 +693,7 @@ export function restrictedHoldingNothing(
  *     granteeRedirect("/agents/a") // "/ask"
  *     granteeRedirect("/data/slack") // undefined
  *     granteeRedirect("/settings/slack") // undefined
+ *     granteeRedirect("/settings/threads") // undefined
  *     granteeRedirect("/settings/members") // "/ask"
  *     granteeRedirect("/oauth/authorize") // undefined: only owners and admins connect apps, it says
  */
@@ -721,13 +722,27 @@ export function granteeRedirect(
         ? undefined
         : `/explore/${second}/records`;
     case "settings":
-      return second === "slack" && third === undefined ? undefined : "/ask";
+      // Its own Slack link, and the Personal pages: the theme and how its
+      // threads settle are a grantee's own.
+      return (second === "slack" ||
+        second === "appearance" ||
+        second === "threads") &&
+        third === undefined
+        ? undefined
+        : "/ask";
     // A partner app's consent page says that only owners and admins
     // connect apps.
     case "oauth":
       return undefined;
     case "data":
-      return second === "slack" && third === undefined ? undefined : "/ask";
+      // Its own Slack link, and the Personal pages: the theme and how its
+      // threads settle are a grantee's own.
+      return (second === "slack" ||
+        second === "appearance" ||
+        second === "threads") &&
+        third === undefined
+        ? undefined
+        : "/ask";
     case "agents":
     case "workflows":
     case "automations":

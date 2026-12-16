@@ -711,6 +711,15 @@
 .hf-logo.is-wordmark img {
   width: 88%;
 }
+/* A tile logo is its own box (areas' CSS that enlarges a glyph leaves it be). */
+.hf-logo.is-tile {
+  border: 0;
+  background: none;
+}
+.hf-logo.is-tile img {
+  width: 100%;
+  height: 100%;
+}
 .hf-logo.is-generic {
   background: var(--hf-sunken);
   color: var(--hf-text-2);

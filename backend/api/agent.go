@@ -535,6 +535,14 @@ func (s *Service) ListFoundryAgentThreads(ctx context.Context, req *foundryv1.Li
 	for _, t := range threads {
 		out.Threads = append(out.Threads, agentThreadToProto(t))
 	}
+	// A person's groups and setting; a bot keeps none.
+	if person, ok := principal.(foundrymodel.AgentPerson); ok {
+		keeping, err := s.deps.DB.GetFoundryAgentThreadKeeping(ctx, ws, person.UserID)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "read your thread groups: %v", err)
+		}
+		threadKeepingToProto(out, keeping)
+	}
 	return out, nil
 }
 
@@ -993,6 +1001,7 @@ func agentThreadToProto(t *foundrymodel.FoundryAgentThread) *foundryv1.FoundryAg
 	if t.Surface == foundrymodel.FoundryAgentSurfaceSlack {
 		out.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
 	}
+	threadMarkToProto(out, t)
 	return out
 }
 

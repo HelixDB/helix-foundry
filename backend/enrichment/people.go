@@ -24,7 +24,7 @@ const PersonBytes = 49
 
 // People are a load's people as the engine's Clues sends them, in entity
 // order, kept for Planner.Plan. Each person's clues go to one JSON line of
-// an unlinked temporary file in Files.Dir (gone however the worker ends);
+// a temporary file in Files.Dir;
 // memory holds only fixed-size words per person (PersonBytes), whatever
 // their clues hold, and max bounds how many people there are. Plan finds
 // people by their clues' hashes and reads their lines back by offset: it
@@ -127,11 +127,11 @@ func (p *People) Add(c Clue) error {
 	return nil
 }
 
-// Close closes the file, which goes with it (it is unlinked); a nil People
-// is none.
+// Close releases the temporary file. A nil People has no file to release.
 func (p *People) Close() {
 	if p != nil {
-		_ = p.file.Close() // best-effort: unlinked, the file is gone either way
+		closeTempFile(p.file)
+		p.file = nil
 	}
 }
 

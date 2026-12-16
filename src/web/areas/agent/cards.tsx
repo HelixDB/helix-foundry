@@ -24,6 +24,7 @@ import { announceSettled, settledDecision } from "../reviews/settled";
 import { useNames } from "../automations/queries";
 import { dashboardPaths } from "../dashboards/paths";
 import { dashboardQueries } from "../dashboards/queries";
+import { useAreaAccess } from "../workspace/roles-access";
 import {
   autoState,
   cardState,
@@ -91,6 +92,8 @@ export function ActionCard(props: {
  * the person whose thread it is sees it (threads are private), and Run is
  * theirs alone: the WFE answers anyone else NOT_FOUND. Run waits while the
  * thread's turn is live (`busy`); an expired confirmation offers Refresh.
+ * Run, Refresh and Dismiss need Founder at Edit (Settings › Roles): at View
+ * the card only shows.
  */
 function PreparedCard({
   action,
@@ -104,7 +107,8 @@ function PreparedCard({
   const { id: ws } = useWorkspace(),
     qc = useQueryClient(),
     navigate = useNavigate(),
-    { pathname } = useLocation();
+    { pathname } = useLocation(),
+    edit = useAreaAccess("founder") === "edit";
   const now = useNow(5000),
     state = cardState(action, now),
     card = parseCard(action.operation || "", action.displayJson),
@@ -254,7 +258,7 @@ function PreparedCard({
         <AutomationProposal payloadJson={action.payloadJson || ""} />
       )}
       <FullRequest action={action} />
-      {state.kind === "waiting" && (
+      {edit && state.kind === "waiting" && (
         <>
           <div className="ag-card-actions">
             <Button
@@ -285,7 +289,7 @@ function PreparedCard({
           </p>
         </>
       )}
-      {(state.kind === "expired" || state.kind === "unreadable") && (
+      {edit && (state.kind === "expired" || state.kind === "unreadable") && (
         <div className="ag-card-actions">
           {state.kind === "expired" && (
             <Button

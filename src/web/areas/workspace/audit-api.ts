@@ -12,7 +12,7 @@ import {
   auditSearch,
 } from "./audit-model";
 
-// Settings › Audit log's calls (src/shared/wfe.ts "Workspace: audit log"):
+// Settings › Security's audit log's calls (src/shared/wfe.ts "Workspace: audit log"):
 // List a page at a time, and Export's pages for a download. The filter
 // rides in every page's token, so a page is always asked with the query
 // its first page was.

@@ -321,7 +321,7 @@ test("refuses edits from members and shows validation and worker failures", asyn
   await expect(
     page.getByRole("button", { name: "Create version", exact: true }),
   ).toBeDisabled();
-  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: /^Account and workspace: / }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   await signIn(page, "alan@example.com");

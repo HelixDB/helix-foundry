@@ -12,12 +12,12 @@ const rows = (page: Page) =>
   grid(page).locator('[role=row][aria-rowindex]:not([aria-rowindex="1"])');
 
 test("records the suite's changes, the directory's too", async ({ page }) => {
-  await page.goto("/settings/audit");
+  await page.goto("/settings/security");
   await expect(grid(page)).not.toHaveAttribute("aria-busy", "true");
   // A local install has no plan's gate and nothing kept in the Helix
   // dashboard.
   await expect(page.getByText("Free shows the last 30 days")).toHaveCount(0);
-  await expect(page.getByText(/changed in Helix/)).toHaveCount(0);
+  await expect(page.getByText(/the Helix dashboard keeps them/)).toHaveCount(0);
 
   const search = page.getByRole("searchbox", { name: "Search the audit log" });
   for (const action of [

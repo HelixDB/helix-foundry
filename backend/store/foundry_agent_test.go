@@ -1071,8 +1071,9 @@ func TestFoundryAgentThreadsKeepFillsAPage(t *testing.T) {
 	assert.Equal(t, f.threadID(1), rest[0].ID)
 	assert.Empty(t, next)
 
-	// Keeping none, a page of 1 reads two rows at a time: ten reads (20 rows)
-	// end it with nothing and a token, which reads the last 3 and ends.
+	// Keeping none, a page of 1 reads two rows at a time: ten reads (the
+	// pinned threads, none, then 18 rows) end it with nothing and a token,
+	// which reads the last 5 and ends.
 	nothing := func(*model.FoundryAgentThread) bool { return false }
 	none, next, err := f.db.ListFoundryAgentThreads(ctx, f.workspaceID, agentPerson, nothing, "", 1)
 	require.NoError(t, err)

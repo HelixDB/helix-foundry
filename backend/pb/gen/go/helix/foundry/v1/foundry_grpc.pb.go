@@ -129,6 +129,11 @@ const (
 	FoundryService_ListFoundryAgentThreads_FullMethodName               = "/helix.foundry.v1.FoundryService/ListFoundryAgentThreads"
 	FoundryService_GetFoundryAgentThread_FullMethodName                 = "/helix.foundry.v1.FoundryService/GetFoundryAgentThread"
 	FoundryService_DeleteFoundryAgentThread_FullMethodName              = "/helix.foundry.v1.FoundryService/DeleteFoundryAgentThread"
+	FoundryService_UpdateFoundryAgentThread_FullMethodName              = "/helix.foundry.v1.FoundryService/UpdateFoundryAgentThread"
+	FoundryService_CreateFoundryAgentThreadGroup_FullMethodName         = "/helix.foundry.v1.FoundryService/CreateFoundryAgentThreadGroup"
+	FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName         = "/helix.foundry.v1.FoundryService/UpdateFoundryAgentThreadGroup"
+	FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName         = "/helix.foundry.v1.FoundryService/DeleteFoundryAgentThreadGroup"
+	FoundryService_SetFoundryAgentThreadSettings_FullMethodName         = "/helix.foundry.v1.FoundryService/SetFoundryAgentThreadSettings"
 	FoundryService_ListFoundryAgentTurnEvents_FullMethodName            = "/helix.foundry.v1.FoundryService/ListFoundryAgentTurnEvents"
 	FoundryService_CancelFoundryAgentTurn_FullMethodName                = "/helix.foundry.v1.FoundryService/CancelFoundryAgentTurn"
 	FoundryService_EditFoundryAgentTurn_FullMethodName                  = "/helix.foundry.v1.FoundryService/EditFoundryAgentTurn"
@@ -153,6 +158,8 @@ const (
 	FoundryService_UpdateFoundryDashboardSettings_FullMethodName        = "/helix.foundry.v1.FoundryService/UpdateFoundryDashboardSettings"
 	FoundryService_GetFoundryAnswerSettings_FullMethodName              = "/helix.foundry.v1.FoundryService/GetFoundryAnswerSettings"
 	FoundryService_UpdateFoundryAnswerSettings_FullMethodName           = "/helix.foundry.v1.FoundryService/UpdateFoundryAnswerSettings"
+	FoundryService_GetFoundryRolePermissions_FullMethodName             = "/helix.foundry.v1.FoundryService/GetFoundryRolePermissions"
+	FoundryService_SetFoundryRolePermissions_FullMethodName             = "/helix.foundry.v1.FoundryService/SetFoundryRolePermissions"
 	FoundryService_ListFoundryAutomations_FullMethodName                = "/helix.foundry.v1.FoundryService/ListFoundryAutomations"
 	FoundryService_GetFoundryAutomation_FullMethodName                  = "/helix.foundry.v1.FoundryService/GetFoundryAutomation"
 	FoundryService_CreateFoundryAutomation_FullMethodName               = "/helix.foundry.v1.FoundryService/CreateFoundryAutomation"
@@ -425,6 +432,16 @@ type FoundryServiceClient interface {
 	ListFoundryAgentThreads(ctx context.Context, in *ListFoundryAgentThreadsRequest, opts ...grpc.CallOption) (*ListFoundryAgentThreadsResponse, error)
 	GetFoundryAgentThread(ctx context.Context, in *GetFoundryAgentThreadRequest, opts ...grpc.CallOption) (*FoundryAgentThreadResponse, error)
 	DeleteFoundryAgentThread(ctx context.Context, in *DeleteFoundryAgentThreadRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// How a person keeps their threads: pinned, in groups of their own and
+	// settled, per person and workspace, wherever they may list their
+	// threads. None of it is a thread's activity. Whether a thread reads
+	// settled is the site's to work out from its mark, its updated_at and the
+	// person's auto-settle setting: the server only stores marks.
+	UpdateFoundryAgentThread(ctx context.Context, in *UpdateFoundryAgentThreadRequest, opts ...grpc.CallOption) (*FoundryAgentThreadResponse, error)
+	CreateFoundryAgentThreadGroup(ctx context.Context, in *CreateFoundryAgentThreadGroupRequest, opts ...grpc.CallOption) (*FoundryAgentThreadGroupResponse, error)
+	UpdateFoundryAgentThreadGroup(ctx context.Context, in *UpdateFoundryAgentThreadGroupRequest, opts ...grpc.CallOption) (*FoundryAgentThreadGroupResponse, error)
+	DeleteFoundryAgentThreadGroup(ctx context.Context, in *DeleteFoundryAgentThreadGroupRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	SetFoundryAgentThreadSettings(ctx context.Context, in *SetFoundryAgentThreadSettingsRequest, opts ...grpc.CallOption) (*FoundryAgentThreadSettingsResponse, error)
 	ListFoundryAgentTurnEvents(ctx context.Context, in *ListFoundryAgentTurnEventsRequest, opts ...grpc.CallOption) (*ListFoundryAgentTurnEventsResponse, error)
 	CancelFoundryAgentTurn(ctx context.Context, in *CancelFoundryAgentTurnRequest, opts ...grpc.CallOption) (*FoundryAgentTurnResponse, error)
 	// A held turn's new text: a message waiting its turn in its thread.
@@ -471,6 +488,11 @@ type FoundryServiceClient interface {
 	// answer cards follow it; only an owner or admin changes it.
 	GetFoundryAnswerSettings(ctx context.Context, in *GetFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
 	UpdateFoundryAnswerSettings(ctx context.Context, in *UpdateFoundryAnswerSettingsRequest, opts ...grpc.CallOption) (*FoundryAnswerSettingsResponse, error)
+	// What the workspace's admins and members may do in each area
+	// (FoundryRolePermissions, Settings › Roles): any member reads it, so the
+	// site hides what is hidden to them; only an owner sets it.
+	GetFoundryRolePermissions(ctx context.Context, in *GetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error)
+	SetFoundryRolePermissions(ctx context.Context, in *SetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error)
 	// Automations (package automation): a person's graph of steps, WHEN its
 	// trigger fires (a schedule, or a sync, load, upload or draft that ended)
 	// THEN Assistant steps, approved actions, conditions and emails, run as
@@ -518,8 +540,9 @@ type FoundryServiceClient interface {
 	//
 	// The UTC calendar month's spend of loads, of API sources' extraction no
 	// person started, and of questions, each with its cap: the sums the caps
-	// check. Spend on the workspace's own model key counts, as Helix's monthly
-	// caps count it. Any member may read it.
+	// check, with loads' and questions' by day. Spend on the workspace's own
+	// model key counts, as Helix's monthly caps count it. With it, the fixed
+	// limits every workspace has. Any member may read it.
 	GetFoundryUsage(ctx context.Context, in *GetFoundryUsageRequest, opts ...grpc.CallOption) (*FoundryUsageResponse, error)
 	// Helix Foundry audit log: who changed what in the workspace, newest first
 	//
@@ -1850,6 +1873,56 @@ func (c *foundryServiceClient) DeleteFoundryAgentThread(ctx context.Context, in 
 	return out, nil
 }
 
+func (c *foundryServiceClient) UpdateFoundryAgentThread(ctx context.Context, in *UpdateFoundryAgentThreadRequest, opts ...grpc.CallOption) (*FoundryAgentThreadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryAgentThreadResponse)
+	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryAgentThread_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CreateFoundryAgentThreadGroup(ctx context.Context, in *CreateFoundryAgentThreadGroupRequest, opts ...grpc.CallOption) (*FoundryAgentThreadGroupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryAgentThreadGroupResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CreateFoundryAgentThreadGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) UpdateFoundryAgentThreadGroup(ctx context.Context, in *UpdateFoundryAgentThreadGroupRequest, opts ...grpc.CallOption) (*FoundryAgentThreadGroupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryAgentThreadGroupResponse)
+	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DeleteFoundryAgentThreadGroup(ctx context.Context, in *DeleteFoundryAgentThreadGroupRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) SetFoundryAgentThreadSettings(ctx context.Context, in *SetFoundryAgentThreadSettingsRequest, opts ...grpc.CallOption) (*FoundryAgentThreadSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryAgentThreadSettingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_SetFoundryAgentThreadSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *foundryServiceClient) ListFoundryAgentTurnEvents(ctx context.Context, in *ListFoundryAgentTurnEventsRequest, opts ...grpc.CallOption) (*ListFoundryAgentTurnEventsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFoundryAgentTurnEventsResponse)
@@ -2084,6 +2157,26 @@ func (c *foundryServiceClient) UpdateFoundryAnswerSettings(ctx context.Context, 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryAnswerSettingsResponse)
 	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryAnswerSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryRolePermissions(ctx context.Context, in *GetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryRolePermissionsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryRolePermissions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) SetFoundryRolePermissions(ctx context.Context, in *SetFoundryRolePermissionsRequest, opts ...grpc.CallOption) (*FoundryRolePermissionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryRolePermissionsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_SetFoundryRolePermissions_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2837,6 +2930,16 @@ type FoundryServiceServer interface {
 	ListFoundryAgentThreads(context.Context, *ListFoundryAgentThreadsRequest) (*ListFoundryAgentThreadsResponse, error)
 	GetFoundryAgentThread(context.Context, *GetFoundryAgentThreadRequest) (*FoundryAgentThreadResponse, error)
 	DeleteFoundryAgentThread(context.Context, *DeleteFoundryAgentThreadRequest) (*emptypb.Empty, error)
+	// How a person keeps their threads: pinned, in groups of their own and
+	// settled, per person and workspace, wherever they may list their
+	// threads. None of it is a thread's activity. Whether a thread reads
+	// settled is the site's to work out from its mark, its updated_at and the
+	// person's auto-settle setting: the server only stores marks.
+	UpdateFoundryAgentThread(context.Context, *UpdateFoundryAgentThreadRequest) (*FoundryAgentThreadResponse, error)
+	CreateFoundryAgentThreadGroup(context.Context, *CreateFoundryAgentThreadGroupRequest) (*FoundryAgentThreadGroupResponse, error)
+	UpdateFoundryAgentThreadGroup(context.Context, *UpdateFoundryAgentThreadGroupRequest) (*FoundryAgentThreadGroupResponse, error)
+	DeleteFoundryAgentThreadGroup(context.Context, *DeleteFoundryAgentThreadGroupRequest) (*emptypb.Empty, error)
+	SetFoundryAgentThreadSettings(context.Context, *SetFoundryAgentThreadSettingsRequest) (*FoundryAgentThreadSettingsResponse, error)
 	ListFoundryAgentTurnEvents(context.Context, *ListFoundryAgentTurnEventsRequest) (*ListFoundryAgentTurnEventsResponse, error)
 	CancelFoundryAgentTurn(context.Context, *CancelFoundryAgentTurnRequest) (*FoundryAgentTurnResponse, error)
 	// A held turn's new text: a message waiting its turn in its thread.
@@ -2883,6 +2986,11 @@ type FoundryServiceServer interface {
 	// answer cards follow it; only an owner or admin changes it.
 	GetFoundryAnswerSettings(context.Context, *GetFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
 	UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error)
+	// What the workspace's admins and members may do in each area
+	// (FoundryRolePermissions, Settings › Roles): any member reads it, so the
+	// site hides what is hidden to them; only an owner sets it.
+	GetFoundryRolePermissions(context.Context, *GetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error)
+	SetFoundryRolePermissions(context.Context, *SetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error)
 	// Automations (package automation): a person's graph of steps, WHEN its
 	// trigger fires (a schedule, or a sync, load, upload or draft that ended)
 	// THEN Assistant steps, approved actions, conditions and emails, run as
@@ -2930,8 +3038,9 @@ type FoundryServiceServer interface {
 	//
 	// The UTC calendar month's spend of loads, of API sources' extraction no
 	// person started, and of questions, each with its cap: the sums the caps
-	// check. Spend on the workspace's own model key counts, as Helix's monthly
-	// caps count it. Any member may read it.
+	// check, with loads' and questions' by day. Spend on the workspace's own
+	// model key counts, as Helix's monthly caps count it. With it, the fixed
+	// limits every workspace has. Any member may read it.
 	GetFoundryUsage(context.Context, *GetFoundryUsageRequest) (*FoundryUsageResponse, error)
 	// Helix Foundry audit log: who changed what in the workspace, newest first
 	//
@@ -3498,6 +3607,21 @@ func (UnimplementedFoundryServiceServer) GetFoundryAgentThread(context.Context, 
 func (UnimplementedFoundryServiceServer) DeleteFoundryAgentThread(context.Context, *DeleteFoundryAgentThreadRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryAgentThread not implemented")
 }
+func (UnimplementedFoundryServiceServer) UpdateFoundryAgentThread(context.Context, *UpdateFoundryAgentThreadRequest) (*FoundryAgentThreadResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryAgentThread not implemented")
+}
+func (UnimplementedFoundryServiceServer) CreateFoundryAgentThreadGroup(context.Context, *CreateFoundryAgentThreadGroupRequest) (*FoundryAgentThreadGroupResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryAgentThreadGroup not implemented")
+}
+func (UnimplementedFoundryServiceServer) UpdateFoundryAgentThreadGroup(context.Context, *UpdateFoundryAgentThreadGroupRequest) (*FoundryAgentThreadGroupResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryAgentThreadGroup not implemented")
+}
+func (UnimplementedFoundryServiceServer) DeleteFoundryAgentThreadGroup(context.Context, *DeleteFoundryAgentThreadGroupRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteFoundryAgentThreadGroup not implemented")
+}
+func (UnimplementedFoundryServiceServer) SetFoundryAgentThreadSettings(context.Context, *SetFoundryAgentThreadSettingsRequest) (*FoundryAgentThreadSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetFoundryAgentThreadSettings not implemented")
+}
 func (UnimplementedFoundryServiceServer) ListFoundryAgentTurnEvents(context.Context, *ListFoundryAgentTurnEventsRequest) (*ListFoundryAgentTurnEventsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAgentTurnEvents not implemented")
 }
@@ -3569,6 +3693,12 @@ func (UnimplementedFoundryServiceServer) GetFoundryAnswerSettings(context.Contex
 }
 func (UnimplementedFoundryServiceServer) UpdateFoundryAnswerSettings(context.Context, *UpdateFoundryAnswerSettingsRequest) (*FoundryAnswerSettingsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryAnswerSettings not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryRolePermissions(context.Context, *GetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryRolePermissions not implemented")
+}
+func (UnimplementedFoundryServiceServer) SetFoundryRolePermissions(context.Context, *SetFoundryRolePermissionsRequest) (*FoundryRolePermissionsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SetFoundryRolePermissions not implemented")
 }
 func (UnimplementedFoundryServiceServer) ListFoundryAutomations(context.Context, *ListFoundryAutomationsRequest) (*ListFoundryAutomationsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryAutomations not implemented")
@@ -5711,6 +5841,96 @@ func _FoundryService_DeleteFoundryAgentThread_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FoundryService_UpdateFoundryAgentThread_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateFoundryAgentThreadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).UpdateFoundryAgentThread(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_UpdateFoundryAgentThread_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).UpdateFoundryAgentThread(ctx, req.(*UpdateFoundryAgentThreadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CreateFoundryAgentThreadGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateFoundryAgentThreadGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CreateFoundryAgentThreadGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CreateFoundryAgentThreadGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CreateFoundryAgentThreadGroup(ctx, req.(*CreateFoundryAgentThreadGroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_UpdateFoundryAgentThreadGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateFoundryAgentThreadGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).UpdateFoundryAgentThreadGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_UpdateFoundryAgentThreadGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).UpdateFoundryAgentThreadGroup(ctx, req.(*UpdateFoundryAgentThreadGroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DeleteFoundryAgentThreadGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteFoundryAgentThreadGroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DeleteFoundryAgentThreadGroup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DeleteFoundryAgentThreadGroup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DeleteFoundryAgentThreadGroup(ctx, req.(*DeleteFoundryAgentThreadGroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_SetFoundryAgentThreadSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetFoundryAgentThreadSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).SetFoundryAgentThreadSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_SetFoundryAgentThreadSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).SetFoundryAgentThreadSettings(ctx, req.(*SetFoundryAgentThreadSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FoundryService_ListFoundryAgentTurnEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListFoundryAgentTurnEventsRequest)
 	if err := dec(in); err != nil {
@@ -6139,6 +6359,42 @@ func _FoundryService_UpdateFoundryAnswerSettings_Handler(srv interface{}, ctx co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).UpdateFoundryAnswerSettings(ctx, req.(*UpdateFoundryAnswerSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryRolePermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryRolePermissionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryRolePermissions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryRolePermissions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryRolePermissions(ctx, req.(*GetFoundryRolePermissionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_SetFoundryRolePermissions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetFoundryRolePermissionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).SetFoundryRolePermissions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_SetFoundryRolePermissions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).SetFoundryRolePermissions(ctx, req.(*SetFoundryRolePermissionsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -7541,6 +7797,26 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FoundryService_DeleteFoundryAgentThread_Handler,
 		},
 		{
+			MethodName: "UpdateFoundryAgentThread",
+			Handler:    _FoundryService_UpdateFoundryAgentThread_Handler,
+		},
+		{
+			MethodName: "CreateFoundryAgentThreadGroup",
+			Handler:    _FoundryService_CreateFoundryAgentThreadGroup_Handler,
+		},
+		{
+			MethodName: "UpdateFoundryAgentThreadGroup",
+			Handler:    _FoundryService_UpdateFoundryAgentThreadGroup_Handler,
+		},
+		{
+			MethodName: "DeleteFoundryAgentThreadGroup",
+			Handler:    _FoundryService_DeleteFoundryAgentThreadGroup_Handler,
+		},
+		{
+			MethodName: "SetFoundryAgentThreadSettings",
+			Handler:    _FoundryService_SetFoundryAgentThreadSettings_Handler,
+		},
+		{
 			MethodName: "ListFoundryAgentTurnEvents",
 			Handler:    _FoundryService_ListFoundryAgentTurnEvents_Handler,
 		},
@@ -7635,6 +7911,14 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateFoundryAnswerSettings",
 			Handler:    _FoundryService_UpdateFoundryAnswerSettings_Handler,
+		},
+		{
+			MethodName: "GetFoundryRolePermissions",
+			Handler:    _FoundryService_GetFoundryRolePermissions_Handler,
+		},
+		{
+			MethodName: "SetFoundryRolePermissions",
+			Handler:    _FoundryService_SetFoundryRolePermissions_Handler,
 		},
 		{
 			MethodName: "ListFoundryAutomations",

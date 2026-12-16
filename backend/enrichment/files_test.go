@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -84,13 +85,22 @@ func ExampleLoadLayout() {
 	// ws/ws_1/enrichment/ont_1/loads/load_1/profiles.jsonl.gz
 }
 
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("temporary files left in %s: %v", dir, entries)
+	}
+}
+
 func TestFiles(t *testing.T) {
 	ctx := context.Background()
 
 	// A step's files are gzipped JSON lines, read back one at a time, and
-	// the digest of what was uploaded is the digest of the object. One
-	// being written has no name on disk: a worker that dies writing it
-	// leaves no one's profile behind.
+	// the digest of what was uploaded is the digest of the object.
 	t.Run("writes gzipped lines and digests the object", func(t *testing.T) {
 		store := newMemStore()
 		files := &Files{Store: store, Dir: t.TempDir()}
@@ -98,13 +108,15 @@ func TestFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(w.Close)
 		if err := w.Write(Result{Outcome: Accepted, ProfileID: "li:ada"}); err != nil {
 			t.Fatal(err)
 		}
-		if entries, _ := os.ReadDir(files.Dir); len(entries) != 0 {
-			t.Fatalf("a file being written is in %s: %v", files.Dir, entries)
+		if runtime.GOOS != "windows" {
+			assertNoTempFiles(t, files.Dir)
 		}
 		w.Close()
+		assertNoTempFiles(t, files.Dir)
 		applied, err := Put(ctx, files, "k", []Result{{Outcome: NotFound}, {Outcome: Accepted, ProfileID: "li:ada"}})
 		if err != nil {
 			t.Fatal(err)
@@ -120,10 +132,7 @@ func TestFiles(t *testing.T) {
 		if _, err := gzip.NewReader(bytes.NewReader(store.objects["k"])); err != nil {
 			t.Fatalf("the object is not gzip: %v", err)
 		}
-		entries, _ := os.ReadDir(files.Dir)
-		if len(entries) != 0 {
-			t.Fatalf("temporary files left: %v", entries)
-		}
+		assertNoTempFiles(t, files.Dir)
 	})
 
 	// A reader can tell a file never written from one it can't read.
