@@ -8926,7 +8926,10 @@ type AskFoundryQuestionRequest struct {
 	// and widens on a miss), pick (only these) or all. Unset keeps the
 	// thread's (a new thread routes); a sent auto starts routing afresh. A
 	// version without subgraphs reads everything whatever is sent, and refuses
-	// pick.
+	// pick. Pick names subgraphs of the asked load's version; it is
+	// FAILED_PRECONDITION where choosing subgraphs is off
+	// (FoundryOntology.subgraph_scopes), and INVALID_ARGUMENT from one who
+	// reads part of the load through grants, as is a scope with no mode.
 	Scope *FoundryQuestionScope `protobuf:"bytes,10,opt,name=scope,proto3" json:"scope,omitempty"`
 }
 

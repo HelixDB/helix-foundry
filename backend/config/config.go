@@ -1581,10 +1581,12 @@ type OntologyConfig struct {
 	RevisionLane bool        `koanf:"revision_lane"`
 	Agent        AgentConfig `koanf:"agent"`
 	// SplitSubgraphs lets :revise take a partition, which splits a version
-	// into subgraphs (HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS); off by
-	// default. It gates nothing else: a split already queued still runs,
-	// split versions still read and load, and making a version current
-	// still moves the load between versions that differ in subgraphs alone.
+	// into subgraphs (HELIX_FOUNDRY__ONTOLOGY__SPLIT_SUBGRAPHS), and a
+	// question pick the subgraphs it reads (its scope's pick; auto and all
+	// are taken either way); off by default. It gates nothing else: a split
+	// already queued still runs, split versions still read and load, and
+	// making a version current still moves the load between versions that
+	// differ in subgraphs alone.
 	SplitSubgraphs bool `koanf:"split_subgraphs"`
 }
 

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,6 +45,11 @@ func TestNewScopePick(t *testing.T) {
 			pick, err := NewScopePick(tc.names)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || pick.Subgraphs() != nil {
 				t.Errorf("%s: %v, %v; want %q", name, pick.Subgraphs(), err, tc.want)
+			}
+			// The API tells a count or a repeat from a name, which it checks
+			// against the version's list first.
+			if counted := strings.HasPrefix(tc.want, "scope.pick names 1 to"); errors.Is(err, ErrScopePickNames) != counted {
+				t.Errorf("%s: errors.Is(%v, ErrScopePickNames) = %t", name, err, !counted)
 			}
 		}
 	})
@@ -89,9 +95,9 @@ func TestQuestionScopeJSON(t *testing.T) {
 	})
 	t.Run("reads what MySQL's JSON column gives back", func(t *testing.T) {
 		for raw, want := range map[string]QuestionScope{
-			`{"auto": {}}`:                    ScopeAuto{},
-			` {"all": {}} `:                   ScopeAll{},
-			`{"pick": ["usage", "billing"]}`:  pick,
+			`{"auto": {}}`:                               ScopeAuto{},
+			` {"all": {}} `:                              ScopeAll{},
+			`{"pick": ["usage", "billing"]}`:             pick,
 			"{\n  \"pick\": [\"billing\", \"usage\"]\n}": pick,
 		} {
 			got, err := ParseQuestionScope([]byte(raw))

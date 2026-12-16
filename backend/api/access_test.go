@@ -725,6 +725,31 @@ func TestGranteeAnswers(t *testing.T) {
 			t.Fatalf("read %+v", reader.requests)
 		}
 	})
+	// One who holds the whole load picks among the subgraphs of the version
+	// it is read at, as its ontology lists them.
+	t.Run("picks the load's version's subgraphs", func(t *testing.T) {
+		version, err := store.GetOntologyVersion(ctx, "ont-1", "ver-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		version.Subgraphs = []foundrymodel.OntologyVersionSubgraph{{Name: "billing", Types: 1}, {Name: "core", Types: 2}}
+		s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = true
+		defer func() { version.Subgraphs, s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = nil, false }()
+		pick := func(token string, names ...string) (*foundryv1.FoundryQuestionResponse, error) {
+			return client.AskFoundryQuestion(ctx, &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1",
+				Question: "Who pays?", ClientToken: token, Scope: &foundryv1.FoundryQuestionScope{
+					Mode: &foundryv1.FoundryQuestionScope_Pick_{Pick: &foundryv1.FoundryQuestionScope_Pick{Subgraphs: names}}}})
+		}
+		got, err := pick("agent-pick", "core")
+		if err != nil || !slices.Equal(got.GetQuestion().GetScope().GetPick().GetSubgraphs(), []string{"core"}) {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		_, err = pick("agent-pick-unknown", "usage")
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "scope.pick names `usage`; this version's subgraphs are billing, core" {
+			t.Fatalf("an unknown name: %v", err)
+		}
+		store.questions = slices.DeleteFunc(store.questions, func(q *foundrymodel.FoundryQuestion) bool { return q.ID == got.GetQuestion().GetId() })
+	})
 	t.Run("asks the current load, in its own threads", func(t *testing.T) {
 		hostAsked, err := client.AskFoundryQuestion(as(person), &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1",
 			Question: "How many customers?", ClientToken: "host-1"})

@@ -8784,7 +8784,7 @@
         },
         "scope": {
           "$ref": "#/definitions/v1FoundryQuestionScope",
-          "description": "Where the Analyst reads, on a version with subgraphs: auto (it routes,\nand widens on a miss), pick (only these) or all. Unset keeps the\nthread's (a new thread routes); a sent auto starts routing afresh. A\nversion without subgraphs reads everything whatever is sent, and refuses\npick."
+          "description": "Where the Analyst reads, on a version with subgraphs: auto (it routes,\nand widens on a miss), pick (only these) or all. Unset keeps the\nthread's (a new thread routes); a sent auto starts routing afresh. A\nversion without subgraphs reads everything whatever is sent, and refuses\npick. Pick names subgraphs of the asked load's version; it is\nFAILED_PRECONDITION where choosing subgraphs is off\n(FoundryOntology.subgraph_scopes), and INVALID_ARGUMENT from one who\nreads part of the load through grants, as is a scope with no mode."
         }
       },
       "description": "AskFoundryQuestionRequest queues a question of a ready or partial load\n(FAILED_PRECONDITION otherwise, or when the workspace has spent this\nmonth's questions budget; RESOURCE_EXHAUSTED past its questions an hour).\nThe same client_token returns the question it queued."

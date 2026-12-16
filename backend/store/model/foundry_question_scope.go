@@ -33,9 +33,9 @@ func (ScopeAuto) isQuestionScope() {}
 func (ScopePick) isQuestionScope() {}
 func (ScopeAll) isQuestionScope()  {}
 
-// errPickNames is the API's words for a pick of no names, too many or one
-// named twice.
-var errPickNames = fmt.Errorf("scope.pick names 1 to %d subgraphs, each once", MaxSubgraphs)
+// ErrScopePickNames is NewScopePick's refusal of a pick of no names, too
+// many or one named twice, in the API's words.
+var ErrScopePickNames = fmt.Errorf("scope.pick names 1 to %d subgraphs, each once", MaxSubgraphs)
 
 // errScopeShape is what a stored or sent scope that is none of the three
 // reads as.
@@ -52,7 +52,7 @@ var errScopeShape = errors.New(`a question's scope is {"auto":{}}, {"pick":[...]
 func NewScopePick(names []string) (ScopePick, error) {
 	sorted := slices.Sorted(slices.Values(names))
 	if len(sorted) == 0 || len(sorted) > MaxSubgraphs || len(slices.Compact(slices.Clone(sorted))) != len(sorted) {
-		return ScopePick{}, errPickNames
+		return ScopePick{}, ErrScopePickNames
 	}
 	if i := slices.IndexFunc(sorted, func(n string) bool { return !ValidSubgraphName(n) }); i >= 0 {
 		return ScopePick{}, fmt.Errorf("scope.pick names %q, which is not a subgraph's name", sorted[i])
@@ -76,7 +76,7 @@ func MarshalQuestionScope(scope QuestionScope) ([]byte, error) {
 		return []byte(`{"all":{}}`), nil
 	case ScopePick:
 		if len(s.subgraphs) == 0 {
-			return nil, errPickNames
+			return nil, ErrScopePickNames
 		}
 		return json.Marshal(map[string][]string{"pick": s.subgraphs})
 	default:

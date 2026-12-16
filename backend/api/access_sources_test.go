@@ -100,6 +100,33 @@ func TestGranteeFollowsSlack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Holding part of the load, she can't pick subgraphs, whatever she names
+	// (one of them or not), so a pick never tells her a withheld one's name;
+	// auto and all are hers.
+	s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = true
+	version, err := store.GetOntologyVersion(ctx, "ont-5", "ver-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version.Subgraphs = []foundrymodel.OntologyVersionSubgraph{{Name: "chatter", Types: 1}, {Name: "deals", Types: 1}}
+	for _, names := range [][]string{{"chatter"}, {"nothing"}} {
+		_, err := client.AskFoundryQuestion(ctx, &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-5", Question: "Who?",
+			ClientToken: "slack-pick-" + names[0], Scope: &foundryv1.FoundryQuestionScope{
+				Mode: &foundryv1.FoundryQuestionScope_Pick_{Pick: &foundryv1.FoundryQuestionScope_Pick{Subgraphs: names}}}})
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() !=
+			"you can ask about every subgraph you can read, or all of them; picking isn't offered with partial access" {
+			t.Fatalf("a pick of %v with part of the load: %v", names, err)
+		}
+	}
+	all, err := client.AskFoundryQuestion(ctx, &foundryv1.AskFoundryQuestionRequest{WorkspaceId: "ws-1", OntologyId: "ont-5", Question: "Who?",
+		ClientToken: "slack-all", ThreadId: asked.GetQuestion().GetId(),
+		Scope: &foundryv1.FoundryQuestionScope{Mode: &foundryv1.FoundryQuestionScope_All_{All: &foundryv1.FoundryQuestionScope_All{}}}})
+	if err != nil || all.GetQuestion().GetScope().GetAll() == nil {
+		t.Fatalf("all with part of the load: %+v, %v", all, err)
+	}
+	store.questions = store.questions[:len(store.questions)-1]
+	version.Subgraphs, s.deps.Cfg.Foundry.Ontology.SplitSubgraphs = nil, false
+
 	stored := store.questions[len(store.questions)-1]
 	if stored.Seen == nil || !slices.Equal(stored.Seen.Sets, []access.SetRef{{SetID: "set-slack", ConnectorID: "conn-slack"}}) ||
 		!slices.Equal(stored.SeenItems, []access.ItemRef{{ConnectorID: "conn-slack", Item: "C1"}}) {
